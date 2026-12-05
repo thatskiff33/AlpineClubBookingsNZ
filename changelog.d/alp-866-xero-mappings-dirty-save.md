@@ -1,0 +1,2 @@
+- **Xero Setup's Account mapping step saves only when something has changed (#5735).**
+  **Save Changes** used to be enabled as soon as an officer pressed **Edit Mappings**, so saving an unchanged form sent both the account-mapping and the item-code saves, and each wrote an audit row saying the mappings were updated. Save now stays disabled until an account, credit-note item, hut-fee item or joining-fee item differs from what is saved, and a save sends only the part that changed. If one part fails to save, the form stays changed and **Save Changes** retries just that part.

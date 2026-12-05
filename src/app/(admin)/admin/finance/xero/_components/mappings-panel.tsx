@@ -32,6 +32,7 @@ import {
   MAPPING_LABELS,
 } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
+import { mappingsFormChanges } from "./mappings-form-changes"
 import {
   CREDIT_ITEM_MAPPING_KEYS,
   formatReferenceCacheLabel,
@@ -197,30 +198,48 @@ export function MappingsPanel({
     }
   }
 
+  // Save is dirty-gated (#5735): what differs from the last saved copy, part
+  // by part, so an unchanged form sends nothing and a save sends only the
+  // route whose part changed.
+  const changes = accountMappings && savedMappings
+    ? mappingsFormChanges({
+        accounts: { saved: savedMappings, current: accountMappings },
+        hutFees: { saved: savedHutFeeItemCodes, current: hutFeeItemCodes },
+        joiningFees: { saved: savedEntranceFeeItemCodes, current: entranceFeeItemCodes },
+      })
+    : null
+  const dirty = changes !== null && (changes.accounts || changes.itemCodes)
+
   const saveMappings = async () => {
-    if (!accountMappings) return
+    if (!accountMappings || !changes || !dirty) return
     setSaving(true)
     setError("")
     setRowRefusal(null)
     setSaved(false)
     try {
-      const savedAccounts = await fetchJson<AccountMappings>(
-        "/api/admin/xero/account-mappings",
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accountMappings) },
-        "Failed to save mappings"
-      )
-      const savedItemCodes = await fetchJson<ItemCodeResponse>(
-        "/api/admin/xero/item-code-mappings",
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeSaveBody(savedHutFeeItemCodes, hutFeeItemCodes), entranceFees: entranceFeeItemCodes }) },
-        "Failed to save item code mappings"
-      )
-      setAccountMappings(savedAccounts)
-      setSavedMappings(savedAccounts)
-      const hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
-      setHutFeeItemCodes(hutFees)
-      setSavedHutFeeItemCodes(hutFees)
-      setEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
-      setSavedEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
+      // Each part is re-seeded as soon as its own save answers, so after a
+      // failure only the part still unsaved stays dirty and a retry resends it.
+      if (changes.accounts) {
+        const savedAccounts = await fetchJson<AccountMappings>(
+          "/api/admin/xero/account-mappings",
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accountMappings) },
+          "Failed to save mappings"
+        )
+        setAccountMappings(savedAccounts)
+        setSavedMappings(savedAccounts)
+      }
+      if (changes.itemCodes) {
+        const savedItemCodes = await fetchJson<ItemCodeResponse>(
+          "/api/admin/xero/item-code-mappings",
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeSaveBody(savedHutFeeItemCodes, hutFeeItemCodes), entranceFees: entranceFeeItemCodes }) },
+          "Failed to save item code mappings"
+        )
+        const hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
+        setHutFeeItemCodes(hutFees)
+        setSavedHutFeeItemCodes(hutFees)
+        setEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
+        setSavedEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
+      }
       setEditing(false)
       setSaved(true)
       window.setTimeout(() => setSaved(false), 3000)
@@ -339,7 +358,7 @@ export function MappingsPanel({
           <div className="flex gap-2 pt-2">
             {isEditingMappings ? (
               <>
-                <Button onClick={() => void saveMappings()} disabled={saving || !accountMappings}>{saving ? "Saving..." : "Save Changes"}</Button>
+                <Button onClick={() => void saveMappings()} disabled={saving || !dirty}>{saving ? "Saving..." : "Save Changes"}</Button>
                 <Button variant="outline" onClick={cancelEditing} disabled={saving}>Cancel</Button>
               </>
             ) : (

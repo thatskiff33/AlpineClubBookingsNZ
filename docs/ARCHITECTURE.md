@@ -1778,7 +1778,12 @@ toggles), the older staged-but-ungated settings forms, the age-tier and
 notification settings panels, and two capacity cards. The last two panels were
 previously written up as blanket exemptions "because they are list sections";
 that is no longer the reason: list sections are in scope (see the per-row shape
-below), and these panels have not yet been brought onto the pattern. The
+below), and these panels have not yet been brought onto the pattern. The Xero
+Setup **Account Mappings** panel is no longer ungated: its Save waits for a
+change and sends only the part that changed (`mappings-form-changes.ts`,
+#5735), but it is not on `useSectionEditState`, because the hook cannot yet
+load on opening or keep the panel's per-row refusal; the follow-up that moves
+it is linked from #5735. The
 capacity cards were touched in #2724 but remain explicit, owner-accepted
 departures under #3441: `/admin/lodges/[id]` edits one per-lodge capacity field
 without Edit/Cancel and enables Save only when the value differs from the saved
