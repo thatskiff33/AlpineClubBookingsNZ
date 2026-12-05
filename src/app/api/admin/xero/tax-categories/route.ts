@@ -48,6 +48,12 @@ function refusalResponse(refusal: XeroTaxCategoryWriteRefusal) {
         { error: "Xero's tax rates could not be read, so the rate cannot be checked. Check the Xero connection and try again." },
         { status: 503 },
       );
+    case "xero-reconnected":
+      // #5368: Xero's rates came from another organisation than the one the mapping would be saved for.
+      return NextResponse.json(
+        { error: "Xero was reconnected to a different organisation while this was being saved. Nothing was saved. Reload the page and try again." },
+        { status: 409 },
+      );
     case "xero-code":
       return NextResponse.json({ error: refusal.message }, { status: 400 });
     case "unchanged":

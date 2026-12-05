@@ -863,7 +863,8 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoices` | Positive booking-modification delta invoices. Since #3530 (stage 2b) itemised from the edit's stored lines when they sum exactly to what the invoice bills; otherwise the single price-adjustment line, with the reason under `requestPayload.priceLines`. |
 | `xero-modification-credit-notes` | Negative booking-modification credit notes. Itemised the same way, every sign inverted, only when the note returns the whole reduction (#3530). |
 | `xero-modification-line-items` | The itemised lines on a booking-edit document (#3530): loads the codes the original invoice uses, renders one Xero line per stored line, one `Adjustment agreed with member: <note>` line per COMPLETED review share settled against the modification (stage 2c — how a parked edit's closure reads on its invoice or note), and the fee line; records `{source, reason, storedSumCents, sharesSumCents, billedCents}`. Selection is `booking-modification-document-lines` (pure); the per-line sentence is `booking-modification-lines`; the share rows are `edit-financial-review-charge-shape`'s. |
-| `xero-hut-fee-line-codes` | Pure, no provider or database calls: the hut-fee item-code and account-code precedence (#1930 E4), extracted from `buildInvoiceLineItems` so the original invoice and the itemised modification documents code a night's money identically. |
+| `xero-hut-fee-line-codes` | Pure, no provider or database calls: the hut-fee item-code precedence (#1930 E4), extracted from `buildInvoiceLineItems` so the original invoice and the itemised modification documents code a night's money identically. |
+| `xero-hut-fee-account-rule` | Leaf, pure and Prisma-free: the one item-and-account rule every hut-fee line follows (#5703, `INV-SSOT`). `applyHutFeeLineCodes` leaves `DEFAULT_HUT_FEE_ACCOUNT_CODE` off a line that carries an item code unless the club chose it; `hutFeeMappingLineCodes` applies it straight to one resolved mapping (refund and account-credit notes, the applied-credit mint, change-fee and price-adjustment lines, the kept late-capture invoice). `xero-default-hut-fee-account-census` fails on a bare `"200"` under `src/lib`. |
 | `xero-entrance-fee-invoices` | One-off entrance-fee invoices per age tier. |
 | `xero-group-settlement-invoices` | Combined ORGANISER_PAYS internet-banking invoice across joiner bookings. |
 | `xero-group-settlement-invoice-outbox` | The combined invoice's outbox identity (#3642): the per-attempt CREATE key (attempt 0 keeps the pre-#3642 key), the VOID keys, the object-link shape, and the CREATE enqueue (`newAttempt` asks for a new invoice; otherwise the current attempt is returned or re-driven under its key). |
@@ -1217,7 +1218,10 @@ note.
    batch armed the breaker and condemned operations 2..N of that same batch,
    un-attempted, to wait for an admin's Requeue. The give-back also restores
    the queued request the handler saved its execution request over (#5228);
-   with no queued request to leave, the row is failed instead.
+   with no queued request to leave, the row is failed instead. The exception is
+   a booking invoice refused at its applied-credit allocation: it is given back
+   with the invoice already raised, and the replay reuses that invoice through
+   `Payment.xeroInvoiceId` rather than raising another (#5368).
 
    **What a PENDING outbox row holds (#5228, `INV-INT-041`).** The outbox
    claims a PENDING row from its `queueType` column and sends what
@@ -1257,9 +1261,11 @@ note.
    scan leaves them out (`NAMES_NO_QUEUE_TYPE`), so they never fill a batch
    ahead of the work behind them, the run counts them (`unclaimableRequest`,
    an amber cron warning), and the owner's
-   `pnpm run xero:stuck-queued-report` lists them and, with `--release`, fails
-   exactly those for an officer's Retry, which bills only what is still
-   uncovered (`xero-stuck-queued-request.realdb.test.ts`,
+   `pnpm run xero:stuck-queued-report` lists them and prints the command that
+   fails them; `--release <ids>` fails exactly the reviewed ids, and refuses,
+   releasing nothing, unless they are exactly the releasable rows then
+   (#5368), for an officer's Retry, which bills only what is still uncovered
+   (`xero-stuck-queued-request.realdb.test.ts`,
    `xero-released-refund-current-cap.realdb.test.ts`; runbook in
    [`MAINTENANCE.md`](../MAINTENANCE.md#release-xero-outbox-rows-stuck-without-a-queued-request-5228)).
 
@@ -2276,6 +2282,18 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
+**One floor alert per payment per recount (#5714).** A recount can decide one
+payment more than once: its retry, or the spill pass after an anchor whose
+figure moves that payment's share. It sends that payment's floor alerts once,
+those of its last decision, and none if the last decision found nothing
+wrong (`sendLastDecisionFloorAlerts`). **The limit:** the club format is read
+when the alerts are sent, at the end of the recount. A failure to read it is
+logged and that attempt's alerts are dropped while the recount succeeds;
+before #5714 the recount read it at the start, so the failure failed the
+event and it was retried. The held-alert sender (`withHeldFloorAlerts`)
+already behaves this way, and a later sync of the note decides the payment
+again.
+
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
 `xero-shared-note-counted-once.realdb.test.ts`,
@@ -2289,6 +2307,7 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `retire-unlisted-credit-note-allocations.test.ts`,
 `ib-settle-from-cash.realdb.test.ts`,
 `voided-modification-note-recount.realdb.test.ts`,
+`voided-modification-note-card-recount.realdb.test.ts`,
 `card-refund-ledger-never-lowered.realdb.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and

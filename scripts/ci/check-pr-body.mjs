@@ -4,6 +4,7 @@
  *
  *   pnpm run pr:check path/to/body.md
  *   pnpm run pr:check path/to/body.md --base origin/main
+ *   pnpm run pr:check path/to/body.md --branch lane/issue-5308
  *
  * `verify` runs gates that read the PR body rather than the code: the
  * concurrency declaration and the changelog fragment, (#4463) the plan
@@ -22,11 +23,23 @@
  * Changed files default to the diff against the merge-base with origin/main,
  * which is what both gates key their "is this sensitive / code-bearing?"
  * decisions on.
+ *
+ * #5308: the concurrency declaration and the plan deviation may instead be
+ * committed as `pr-notes/<branch>.md`, which the gates read when the body lacks
+ * the section. This runner reads that file as CI will, from HEAD and not the
+ * working tree. CI names the file from the pull request's head ref, the name
+ * the branch has on GitHub, so this runner names it from `--branch <name>`
+ * when given, else the current branch's upstream (its name on the remote),
+ * else the current branch (`notesBranch`). Every line for those two gates
+ * says where its section came from and which branch name it used:
+ * `(from description; branch x)`, `(from pr-notes/x.md; branch x)`,
+ * `(missing; branch x)`, or `(not required; branch x)` when the diff owes none.
  */
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 import {
+  ConcurrencyDeclarationError,
   gitContentsReader,
   validateConcurrencyDeclaration,
 } from "./check-pr-concurrency-declaration.mjs";
@@ -34,13 +47,17 @@ import { validateChangelogFragment } from "./check-pr-changelog-fragment.mjs";
 import { validateDeployFragment } from "./check-pr-deploy-fragment.mjs";
 import { planDeviationVerdict } from "./check-pr-plan-deviation.mjs";
 import { measurePrSize, prSizeVerdict } from "./check-pr-size.mjs";
-import { gitDiffChangedFiles, parseNameStatus } from "./pr-body.mjs";
+import { describeSectionSource, gitDiffChangedFiles, parseNameStatus, readPrNotes } from "./pr-body.mjs";
+import { gitTreeEntryAt } from "../lib/git-tree-entry.mjs";
+import { misnamedPrNotesHint, prNotesPath } from "../lib/pr-notes.mjs";
 
 function parseArgs(argv) {
-  const args = { file: null, base: "origin/main" };
+  const args = { file: null, base: "origin/main", branch: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--base") {
       args.base = argv[++i];
+    } else if (argv[i] === "--branch") {
+      args.branch = argv[++i] ?? "";
     } else if (!args.file) {
       args.file = argv[i];
     }
@@ -95,11 +112,74 @@ function changesAgainst(base) {
   }
 }
 
-const { file, base } = parseArgs(process.argv.slice(2));
+const gitText = (args) =>
+  execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/**
+ * The branch name the notes file is named from (#5308), and where it came
+ * from. CI uses the pull request's head ref, which is the branch's name on
+ * GitHub and can differ from the local name (a tool may push `alp-1` as
+ * `task/club/alp-1`). So, in order: `--branch <name>`; the upstream's name on
+ * its remote (`branch.<b>.merge` without `refs/heads/`) when the upstream
+ * is a real remote; the current branch. A detached HEAD with no `--branch`
+ * has no name, and so no notes file.
+ */
+function notesBranch(explicit) {
+  if (explicit !== null) return { name: explicit, from: "--branch" };
+  let current = "";
+  try {
+    current = gitText(["branch", "--show-current"]);
+  } catch {
+    // Not a branch checkout; treated as detached below.
+  }
+  if (current === "") return { name: null, from: "detached HEAD" };
+  try {
+    const remote = gitText(["config", "--get", `branch.${current}.remote`]);
+    const merge = gitText(["config", "--get", `branch.${current}.merge`]);
+    if (remote !== "" && remote !== "." && merge.startsWith("refs/heads/")) {
+      return { name: merge.slice("refs/heads/".length), from: `upstream ${remote}` };
+    }
+  } catch {
+    // No upstream configured: `git config --get` exits 1.
+  }
+  return { name: current, from: "current branch" };
+}
+
+/**
+ * The branch's notes file as CI will read it (#5308): from HEAD, under
+ * `branch`'s name, and only when this branch changed it. Returned as a
+ * reader the gates call only when the body lacks their section, as CI's do
+ * (`sectionSource`); it reads once. It gives `null` when there is none to
+ * read, and throws, failing the gate that needed it, when a file exists but
+ * cannot be read.
+ */
+function committedPrNotes(base, branch) {
+  let read;
+  return () => {
+    read ??= { notes: readCommittedPrNotes(base, branch) };
+    return read.notes;
+  };
+}
+
+function readCommittedPrNotes(base, branch) {
+  const path = prNotesPath(branch);
+  if (path === null) return null;
+  // CI reads the commit. An edit still in the working tree would otherwise
+  // pass or fail here on text that `verify` never sees.
+  const uncommitted = execFileSync("git", ["--literal-pathspecs", "status", "--porcelain", "--", path], {
+    encoding: "utf8",
+  });
+  if (uncommitted.trim() !== "") {
+    console.warn(`! ${path} has uncommitted changes. CI reads the committed file, and so does this check.`);
+  }
+  return readPrNotes({ branch, base, head: "HEAD", warn: (message) => console.warn(`! ${message}`) });
+}
+
+const { file, base, branch: branchArg } = parseArgs(process.argv.slice(2));
 
 if (!file) {
   console.error(
-    "Usage: pnpm run pr:check <body-file> [--base origin/main]\n\n" +
+    "Usage: pnpm run pr:check <body-file> [--base origin/main] [--branch <pushed-branch-name>]\n\n" +
       "Checks a PR body against the same validators the `verify` job runs, before\n" +
       "you open or edit the PR. Write the body to a file, check it, then pass that\n" +
       "same file to `gh pr create --body-file`.",
@@ -135,11 +215,18 @@ const diffSummary = diffKnown
   ? `${changedFiles.length} changed file(s) vs ${base}`
   : `an unresolved diff vs ${base}, so no diff context`;
 const failures = [];
+const branch = notesBranch(branchArg);
+const notes = diffKnown ? committedPrNotes(base, branch.name) : null;
+const notesHint = misnamedPrNotesHint({ changes, branch: branch.name });
+// Only these two gates read the notes file, so only their lines name a source
+// and the branch name the file was looked up under.
+const branchLabel = branch.name ? `branch ${branch.name}` : `no branch (${branch.from})`;
+const from = (source) => ` (${describeSectionSource(source)}; ${branchLabel})`;
 
 for (const [label, run] of [
   [
     "Concurrency declaration",
-    () => validateConcurrencyDeclaration(body, changedFiles, { contentsOf }),
+    () => from(validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes, notesHint }).source),
   ],
   [
     "Changelog fragment",
@@ -158,25 +245,32 @@ for (const [label, run] of [
             "diff readable (fetch the base branch, or pass --base <ref>) and run this again.",
         );
       }
-      return validateChangelogFragment(body, changes);
+      validateChangelogFragment(body, changes);
     },
   ],
   [
     "After-deploy steps",
     // #5379: the same refusal as the changelog gate on an unknown diff. The
     // validator refuses `null` itself, as CI does with no PR_BASE_SHA/PR_HEAD_SHA.
-    () => validateDeployFragment(body, changes, { contentsOf }),
+    () => {
+      validateDeployFragment(body, changes, { contentsOf });
+    },
   ],
 ]) {
   try {
-    run();
-    console.log(`  PASS  ${label}`);
+    console.log(`  PASS  ${label}${run() ?? ""}`);
   } catch (error) {
     // Report EVERY gate rather than stopping at the first. Each CI run only
     // ever tells you about one failure, which is what makes the remote loop so
     // slow; there is no reason to reproduce that here.
     failures.push(`${label}: ${error.message}`);
-    console.log(`  FAIL  ${label}`);
+    const suffix =
+      error instanceof ConcurrencyDeclarationError
+        ? from(error.source)
+        : label === "Concurrency declaration"
+          ? ` (${branchLabel})`
+          : "";
+    console.log(`  FAIL  ${label}${suffix}`);
   }
 }
 
@@ -192,18 +286,34 @@ try {
   // An unresolved base is reported once already by `changesAgainst`, and the
   // size verdict says it could not measure — a WARN, never a PASS.
 }
-for (const [label, verdict] of [
-  ["Plan deviation", planDeviationVerdict(body, { changedFiles })],
-  ["PR size", prSizeVerdict(body, size)],
+let planDeviation;
+let planDeviationSuffix;
+try {
+  // The same head-commit entry check as CI, at the commit this runner checks.
+  const notesEntryAt = (path) => gitTreeEntryAt({ commit: "HEAD", path });
+  planDeviation = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint, notesEntryAt });
+  // A refusal that judged no section (an unretirable or non-regular notes path) names only the branch.
+  planDeviationSuffix =
+    planDeviation.source === undefined && planDeviation.status !== "pass"
+      ? ` (${branchLabel})`
+      : from(planDeviation.source);
+} catch (error) {
+  // A notes file that exists but cannot be read fails the gate, as in CI.
+  planDeviation = { status: "fail", message: error.message };
+  planDeviationSuffix = ` (${branchLabel})`;
+}
+for (const [label, verdict, suffix] of [
+  ["Plan deviation", planDeviation, planDeviationSuffix],
+  ["PR size", prSizeVerdict(body, size), ""],
 ]) {
   if (verdict.status === "fail") {
     failures.push(`${label}: ${verdict.message}`);
-    console.log(`  FAIL  ${label}`);
+    console.log(`  FAIL  ${label}${suffix}`);
   } else if (verdict.status === "warn") {
     warnings.push(`${label}: ${verdict.message}`);
-    console.log(`  WARN  ${label}`);
+    console.log(`  WARN  ${label}${suffix}`);
   } else {
-    console.log(`  PASS  ${label}`);
+    console.log(`  PASS  ${label}${suffix}`);
   }
 }
 

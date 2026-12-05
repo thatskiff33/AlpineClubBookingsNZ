@@ -63,6 +63,7 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
     const cents = Math.min(Math.max(input.decidedCents, 0), input.payment.amountCents);
     return { refundedAmountCents: cents, status: cents === 0 ? "SUCCEEDED" : cents >= input.payment.amountCents ? "REFUNDED" : "PARTIALLY_REFUNDED", floorAlert: null, cardFloorAlert: null };
   },
+  sendLastDecisionFloorAlerts: async () => undefined,
 }));
 
 import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync } from "@/lib/xero-inbound/linked-refunded-total";

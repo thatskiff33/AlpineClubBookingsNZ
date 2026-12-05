@@ -2252,8 +2252,10 @@ charge throws -> release claim (unchanged)
              -> both clears and the two notices' owed markers in ONE
                 transaction (#5433 PR 4; no advisory lock, as before)
              -> ONE member email (saved-card-charge-failed) + ONE admin alert
-                (which says "stays pending" only when the claim release itself
-                succeeded; otherwise that the booking is stuck confirmed-unpaid),
+                (worded from the release's outcome, #5704: "stays pending" only
+                when it handed the booking back; "already paid" or "left as it
+                is" when it found the booking paid or cancelled; stuck
+                confirmed-unpaid when the release failed),
                 each sent after the commit or by a later run's sweep
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
@@ -2939,8 +2941,9 @@ hand-backs applied (`lateWinOwedAgain`). The officer's reopen rules apply,
 with no actor (origin `STRIPE`), and the claim also posts the task's R05 again:
 a whole R05 the dismissal reversed is posted at its chain's next key, a
 reduced task's rest withdrawal is reversed exactly (`restoreHandBackObligation`),
-so the journal owes what the task does. An officer's reopen of a dispute-loss
-hand-back restores it the same way, and dismissing it again withdraws it again.
+so the journal owes what the task does. An officer's reopen of any journal
+hand-back (a part to check too, #5480) restores it the same way, and dismissing
+it again withdraws it again.
 A refused or timed-out reopen leaves it DISMISSED and the alert names it. An
 edit's hand-back dismissed on a cancelled booking (only a lost dispute allows
 it; the dismissal's audit row records the booking's status) with no
@@ -5556,9 +5559,11 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   points at an invoice closes SUCCEEDED on it (#4710), never left RUNNING
 PENDING, never claimed, unresolved, request naming no queue type (left by a
   give-back before #5228) -> FAILED, code QUEUED_REQUEST_RELEASED, by the
-  owner's `pnpm run xero:stuck-queued-report --release`, only while still as
-  listed; request, response, Xero ids and keys kept; then Retry, which sizes a
-  refund note on today's cover
+  owner's `pnpm run xero:stuck-queued-report --release <ids>`, for exactly the
+  reviewed ids, all or none, and refused with nothing written unless they are
+  exactly the releasable rows found in its transaction (#5368); request,
+  response, Xero ids and keys kept; then Retry, which sizes a refund note on
+  today's cover
 primary booking invoice create saves its link -> worth gap check (#3980,
   INV-PAY-136), and again on its "invoice already exists" replay
   a second save of the same invoice stores nothing -> re-check from the first's

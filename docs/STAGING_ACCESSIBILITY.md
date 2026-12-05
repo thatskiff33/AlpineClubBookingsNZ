@@ -769,7 +769,8 @@ Stated limits:
 - Three of those untested screens still have no h1 in some states, as before
   this sweep: Membership Types and Subscription Categories while they load,
   and the induction print sheet while it loads and when its read fails.
-  `INV-PUB-006` records them as limits.
+  `INV-PUB-006` records them as limits. Superseded by the Club settings and
+  setup entry below (#5729).
 - A collapsed group on the member page puts its one-line preview inside its
   h2, so a screen reader hears the preview as part of the heading's name. That
   is how the group header was built before this sweep; only its level changed.

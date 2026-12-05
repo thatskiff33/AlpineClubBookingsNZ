@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import logger from "../../logger";
 import type {
   MemberMoneyAccount,
   MemberMoneyExportConflictReason,
@@ -9,6 +10,7 @@ import type {
   Prisma,
 } from "@prisma/client";
 import { MAX_INTEGER_CENTS } from "../../money-input";
+import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
@@ -593,6 +595,53 @@ export async function isCoverableConflict(db: Db, role: MemberMoneyExportDocumen
     select: { id: true },
   });
   return successor === null;
+}
+
+const COVERAGE_RACE_LOST_TWICE = Symbol("coverageRaceLostTwice");
+
+/**
+ * Whether `error` is the P2002 `retryLostCoverageRace` rethrew after a second
+ * loss, which it has already warned of as leaving no manifest row. A caller
+ * that logs an ordinary P2002 as "the first row stands" skips that line for
+ * this one: no first row of this document stands.
+ */
+export function isCoverageRaceLostTwice(error: unknown): boolean {
+  return typeof error === "object" && error !== null && COVERAGE_RACE_LOST_TWICE in error;
+}
+
+/**
+ * Run a manifest's short transaction, and once more if a COVERED plan lost the
+ * race for its unique coverage key (P2002). The loser rolled back whole, so it
+ * would be left with no manifest; the fresh transaction's precheck sees the
+ * winner and records CONFLICT `ALREADY_COVERED` (#5537, #5553). A second P2002
+ * means this document has no manifest row: it is warned here, with `context`
+ * (its role and keys), marked (`isCoverageRaceLostTwice`) and rethrown.
+ * `plannedCover` and `context` are read
+ * after the attempt fails, so a
+ * plan made inside the transaction can report itself.
+ */
+export async function retryLostCoverageRace<T>(
+  attempt: () => Promise<T>,
+  plannedCover: () => boolean,
+  context: () => { role: MemberMoneyExportDocumentRole } & Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!plannedCover() || !isPrismaKnownUniqueConstraintError(error)) throw error;
+  }
+  try {
+    return await attempt();
+  } catch (error) {
+    if (isPrismaKnownUniqueConstraintError(error)) {
+      logger.warn({ ...context(), err: error },
+        "An export document lost its coverage race twice; no manifest row was recorded for it (#5553)");
+      if (typeof error === "object" && error !== null) {
+        Object.defineProperty(error, COVERAGE_RACE_LOST_TWICE, { value: true });
+      }
+    }
+    throw error;
+  }
 }
 
 /**

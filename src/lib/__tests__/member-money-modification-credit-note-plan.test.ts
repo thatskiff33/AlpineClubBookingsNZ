@@ -87,6 +87,25 @@ describe("planModificationCreditNote (ALP-753)", () => {
     });
   });
 
+  it("covers a note sent to a separate refund account as booking revenue, whatever that account's class (#5566)", () => {
+    // Hut Fee Refunds may be the income account, another revenue account or an
+    // expense one (#5235). The economic slice is the same for each; only the
+    // frozen line codes, and so the payload hash, record where Xero was told
+    // to post it, so a replay keeps the account it was first sent to.
+    const sentTo = (accountCode: string) => planModificationCreditNote(input({ lines: [{ ...noteLine(4500), accountCode }] }));
+    const income = sentTo("200");
+    const expense = sentTo("480");
+    for (const plan of [income, expense]) {
+      expect(plan).toMatchObject({
+        outcome: "COVERED",
+        coverage: [{ account: "BOOKING_REVENUE", chargeIdentity: STAY, sliceKey: EVENT, coveredCents: 4500, taxCode: TAX }],
+      });
+    }
+    expect(expense.frozenMapping).toMatchObject({ lineCodes: [{ accountCode: "480" }] });
+    expect(income.frozenMapping).toMatchObject({ lineCodes: [{ accountCode: "200" }] });
+    expect(expense.payloadHash).not.toBe(income.payloadHash);
+  });
+
   it("covers each itemised settled review share as its own slice", () => {
     const plan = planModificationCreditNote(input({
       lines: [noteLine(3000), noteLine(1500)],
@@ -262,12 +281,19 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
     await expect(record({ lines: [noteLine(9999)] })).resolves.toBeUndefined();
     expect(mocks.writeExportManifest).toHaveBeenCalledTimes(1);
     expect(mocks.logInfo).toHaveBeenCalledWith(expect.objectContaining({ bookingId: BOOKING }), expect.stringContaining("first row stands"));
+    expect(mocks.logWarn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("no manifest row was recorded"));
   });
 
-  it("never throws: a unique-key race lost twice is noted, any other failure logged", async () => {
+  it("never throws: a unique-key race lost twice is warned of as leaving no manifest, any other failure logged", async () => {
     mocks.writeExportManifest.mockRejectedValueOnce(p2002()).mockRejectedValueOnce(p2002());
     await expect(record()).resolves.toBeUndefined();
-    expect(mocks.logInfo).toHaveBeenCalledWith(expect.objectContaining({ bookingId: BOOKING }), expect.stringContaining("first row stands"));
+    expect(mocks.writeExportManifest).toHaveBeenCalledTimes(2);
+    expect(mocks.logWarn).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "MODIFICATION_CREDIT_NOTE", bookingId: BOOKING, legacyKey: expect.any(String) }),
+      expect.stringContaining("no manifest row was recorded"),
+    );
+    // No first row of this note stands, so the harmless-duplicate line must not contradict the warning.
+    expect(mocks.logInfo).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("first row stands"));
     mocks.findMany.mockRejectedValueOnce(new Error("database gone"));
     await expect(record()).resolves.toBeUndefined();
     expect(mocks.logError).toHaveBeenCalledWith(expect.objectContaining({ bookingId: BOOKING }), expect.stringContaining("the note is unchanged"));
