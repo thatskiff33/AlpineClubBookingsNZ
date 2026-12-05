@@ -47,8 +47,12 @@ export const DEFAULT_TEST_TIMEOUT_MS = 5_000;
 export const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
 /** "Close to the limit": 80% of each default. */
 export const NEAR_FRACTION = 0.8;
-/** Far above any measurement, so a slow file is measured, not cut off. */
-const MEASURE_TIMEOUT_MS = 600_000;
+/**
+ * Far above any measurement, so a slow file is measured, not cut off. Also how
+ * the reporter tells a test on the run's limit from one with its own, so no
+ * suite may use this value: suites use up to 900 s, and the run stops at 30 min.
+ */
+const MEASURE_TIMEOUT_MS = 3_600_000;
 // The vitest run's limit: concurrency-lock-races takes about 9 minutes in CI.
 const RUN_TIMEOUT_MS = 30 * 60_000;
 const CACHE_DIRS = ["node_modules/.vitest-cache", "node_modules/.vite", "node_modules/.vite-temp"];
@@ -127,6 +131,8 @@ export function summariseTimings(timings) {
 
 const seconds = (ms) => (ms === null || ms === undefined ? "–" : (ms / 1000).toFixed(1));
 const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+const HOOK_NAME_CHARS = 90;
+const clip = (text) => (text.length > HOOK_NAME_CHARS ? `${text.slice(0, HOOK_NAME_CHARS - 1)}…` : text);
 
 /** The summary as the markdown table `docs/REALDB_COLD_TIMINGS.md` carries. */
 export function renderTimingsTable(summary) {
@@ -139,7 +145,7 @@ export function renderTimingsTable(summary) {
     const test = row.slowestTest
       ? `${seconds(row.slowestTest.ms)}${row.slowestTest.timeoutMs === null ? "" : ` (own ${seconds(row.slowestTest.timeoutMs)})`}`
       : "–";
-    const hook = row.slowestHook ? `${seconds(row.slowestHook.ms)} ${row.slowestHook.name}` : "–";
+    const hook = row.slowestHook ? `${seconds(row.slowestHook.ms)} ${clip(row.slowestHook.name)}` : "–";
     const flags = [...row.flags, row.error ? `error: ${row.error}` : ""].filter(Boolean).join("; ");
     lines.push(`| \`${row.file}\` | ${result} | ${seconds(row.wallMs)} | ${test} | ${cell(hook)} | ${cell(flags)} |`);
   }
@@ -249,9 +255,11 @@ function measureFile(file, port, quarantined) {
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       timeout: RUN_TIMEOUT_MS,
-      // The `realdb-all` job's env (.github/workflows/ci.yml).
+      // The `realdb-all` job's env (.github/workflows/ci.yml), and GitHub's
+      // `CI=true`, which minimum-stay-policy-trigger needs to run.
       env: {
         ...process.env,
+        CI: "true",
         RUN_CONCURRENCY_RACE_TESTS: "1",
         DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/tacbookings",
         CONCURRENCY_RACE_DATABASE_URL: raceUrl,
