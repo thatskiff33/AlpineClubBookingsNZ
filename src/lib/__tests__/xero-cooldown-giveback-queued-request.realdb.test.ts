@@ -23,7 +23,8 @@
  * - A booking invoice's applied-credit allocation (one case). This row IS given
  *   back, with the invoice already in Xero: the one cooldown give-back after a
  *   create that landed. The second pass meets that invoice, raises no other,
- *   allocates the credit and closes the row.
+ *   allocates the credit and closes the row, writing the card payment's link
+ *   from the payment the first pass kept on the row (#5721).
  *
  * What is driven through the app's own writers, and what is seeded:
  * - SEEDED: the booking and group histories (`booking-ledger-history`,
@@ -313,11 +314,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       // The row closes on the card payment the first pass sent, kept on the row through the give-back.
       expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: paid[0]!.paymentID } } });
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
-      // Known gap, #5721, pinned as it stands (runtime unchanged here): the row closes with no INVOICE_PAYMENT link for
-      // that card payment. Only the first run's final completion writes the link (`createXeroInvoiceForBooking`'s
-      // `extraLinks`), that run threw at the allocation before it, and the replay that closes the row writes none.
-      // When #5721 is fixed this assertion changes to expect the one link.
-      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([]);
+      // #5721: the first run threw at the allocation before its completion wrote the card payment's link; the replay
+      // that closes the row writes it, from the payment that run kept on the row, with no call to Xero to find it.
+      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amount: (PRICE - CREDIT) / 100 } }];
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
       // The first pass's refused allocation row stays FAILED, but the failures panel reads it as repaired, not active.
       const leftover = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { entityType: "ALLOCATION", status: "FAILED", requestPayload: { path: ["appliedCreditContext", "bookingId"], equals: bookingId } } });
@@ -331,6 +331,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       refuse.clear();
       await nothingMoreIsSent(invoiceRow, oneInvoice);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
+
+      // #5721: a further replay of the row (put back on the queue by hand) rewrites that one link and adds none.
+      await prisma.xeroSyncOperation.update({ where: { id: invoiceRow }, data: { status: "PENDING", startedAt: null, completedAt: null } });
+      expect(await runOutboxRow(prisma, invoiceRow, PREFIX)).toMatchObject({ processed: 1, succeeded: 1, failed: 0 });
+      expect(sent).toEqual(oneInvoice);
+      expect(paid, "no second card payment").toEqual(cardPayment);
+      expect(await prisma.xeroObjectLink.count({ where: { localModel: "Payment", localId: paymentId, role: "INVOICE_PAYMENT" } })).toBe(1);
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
     });
 
     it("a group settlement invoice refused by the breaker after its handler saved the invoice goes back PENDING with its queued request, and the next pass sends it once", async () => {
