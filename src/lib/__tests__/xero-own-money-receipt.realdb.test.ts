@@ -13,7 +13,17 @@
  *   genuinely new receipt is still granted (#5641's blanket refusal lifted);
  * - two approvals of one request at once: one lot and one operation;
  * - the refresh finding the receipt before the stamp: the overpayment cannot be
- *   converted in the gap, and the stamp then adopts that row.
+ *   converted in the gap, and the stamp then adopts that row;
+ * - the reconciliation read of a receipt spent in full (PAID in Xero), and its
+ *   stop once Xero says the bank transaction is deleted.
+ *
+ * FROZEN-CLOCK LIMITS (today is 1 July 2026, and the app dates each receipt
+ * today): the "not matched 30 days after its date" flag and the 90-day stop on
+ * reconciliation reads cannot be reached here, since no day passes. Both are
+ * pinned by unit tests with a given today and read time
+ * (`xero-cash-credit-mismatches.test.ts`, `xero-cash-credits-read.test.ts`).
+ * The snapshot's zeroing of a PAID receipt row is not asserted either: the
+ * stamp and the refresh carry the same frozen instant.
  *
  *   RUN_CONCURRENCY_RACE_TESTS=1 \
  *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
@@ -364,6 +374,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(history).not.toContain("Private note");
     expect(history).toContain("Own-money credit withdrawn: the money did not arrive.");
     expect((await db.auditLog.findFirstOrThrow({ where: { entityId: lot.id, action: "member.credit.receipt.withdraw" } })).details).toContain("Private note");
+    // The approvals list reads the request as withdrawn, and a decided request shows no live document notice.
+    const listed = (await credit.getAdminAdjustmentRequests("ALL")).find((row) => row.memberId === MEMBER)!;
+    expect(listed).toMatchObject({ status: "APPROVED", approvedCredit: null, receiptWithdrawn: true, ownMoneyDocumentNotice: null });
   });
 
   it("writes nothing when a merge moves the lot between the withdrawal's read and its claim", async () => {

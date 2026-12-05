@@ -1,7 +1,7 @@
 "use client"
 
-import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
-import { ownMoneyConfirmationForNotice, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
+import { OwnMoneyGrantConfirmationRecord, OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, ownMoneyConfirmationForNotice, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { fetchWithRecentAuth } from "@/components/confirm-its-you"
 
 import Link from "next/link"
@@ -152,6 +152,10 @@ interface CreditApprovalRequestData {
   xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null
   /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
   ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null
+  /** #5527: the approver's stored different-money confirmation, shown on a decided request. */
+  ownMoneyGrantConfirmation?: unknown
+  /** #5527: finance withdrew the approved receipt credit (the money never arrived). */
+  receiptWithdrawn?: boolean
   status: "PENDING" | "APPROVED" | "REJECTED"
   createdAt: string
   reviewedAt: string | null
@@ -921,6 +925,10 @@ export default function RefundRequestsPage() {
                               )}
                             </p>
                           )}
+                          {request.receiptWithdrawn ? (
+                            <p className="text-warning-11">{OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION}</p>
+                          ) : null}
+                          <OwnMoneyGrantConfirmationRecord stored={request.ownMoneyGrantConfirmation} />
                           {request.approvedCredit?.receiptStatus ? (
                             <p className={request.approvedCredit.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : request.approvedCredit.receiptStatus === "WAITING" ? "text-warning-11" : undefined}>
                               <span className="text-muted-foreground">Xero receipt:</span>{" "}

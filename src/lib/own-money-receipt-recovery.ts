@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
-import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } from "@/lib/admin-credit-grant-account";
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, OWN_MONEY_RECEIPT_AUDIT_ACTION } from "@/lib/admin-credit-grant-account";
 import { writeNotelessCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { readOwnMoneyOverpaymentPayload, ownMoneyOverpaymentReference, OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE } from "@/lib/own-money-overpayment-payload";
@@ -99,7 +99,7 @@ export async function recoverOwnMoneyReceipt(input: {
         });
       }
       await createAuditLog({
-        action: input.action === "withdraw" ? "member.credit.receipt.withdraw" : "member.credit.receipt.record_again",
+        action: OWN_MONEY_RECEIPT_AUDIT_ACTION[input.action],
         category: "payment", entityType: "MemberCredit", entityId: lot.id,
         memberId: input.adminId, targetId: owner.memberId, details: input.reason,
         metadata: { operationId: operation.id, approvalRequestId: lot.approvalRequestId, memberCreditId: lot.id, previousReference: ownMoneyOverpaymentReference(lot.id, payload.receiptGeneration),

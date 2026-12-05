@@ -80,14 +80,33 @@ export interface OwnMoneyGrantConfirmation {
  * stored without one, or one this reader cannot read.
  */
 export function ownMoneyConfirmedDocumentIds(stored: unknown): string[] {
-  if (!stored || typeof stored !== "object" || !("documents" in stored) || !Array.isArray(stored.documents)) return [];
-  return stored.documents.flatMap((document: unknown) =>
-    document && typeof document === "object" && "id" in document && typeof document.id === "string" ? [document.id] : []);
+  return readOwnMoneyGrantConfirmationRecord(stored)?.documents.map((document) => document.id) ?? [];
+}
+
+/** A decided grant's stored confirmation, as the approvals list shows it. */
+export interface OwnMoneyGrantConfirmationRecord {
+  confirmedAt: string;
+  documents: OwnMoneyExistingDocument[];
+}
+
+/** The one reader of `AdminCreditAdjustmentRequest.ownMoneyGrantConfirmation`: null when absent or unreadable. */
+export function readOwnMoneyGrantConfirmationRecord(stored: unknown): OwnMoneyGrantConfirmationRecord | null {
+  if (!stored || typeof stored !== "object" || !("documents" in stored) || !Array.isArray(stored.documents)) return null;
+  const confirmedAt = "confirmedAt" in stored && typeof stored.confirmedAt === "string" ? stored.confirmedAt : "";
+  const documents = (stored.documents as unknown[]).flatMap((document) =>
+    document && typeof document === "object" && "id" in document && typeof document.id === "string" ? [document as OwnMoneyExistingDocument] : []);
+  return { confirmedAt, documents };
 }
 
 export function ownMoneyConfirmationForNotice(notice: OwnMoneyDocumentNotice, confirmation?: OwnMoneyGrantConfirmation): OwnMoneyGrantConfirmation {
   return confirmation?.snapshot === notice.snapshot ? confirmation : { confirmed: false, snapshot: notice.snapshot };
 }
+
+/** #5527: the audit action of each receipt repair; the approvals list reads a withdrawal back by it. */
+export const OWN_MONEY_RECEIPT_AUDIT_ACTION = {
+  "record-again": "member.credit.receipt.record_again",
+  withdraw: "member.credit.receipt.withdraw",
+} as const;
 
 /** #5527: what the member's credit history shows for a withdrawn own-money credit; the officer's reason stays in the audit row. */
 export const OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION = "Own-money credit withdrawn: the money did not arrive.";

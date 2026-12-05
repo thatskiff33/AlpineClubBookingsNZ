@@ -528,12 +528,18 @@ credit on a booking.
 - **In Xero operations**, correct a mismatched receipt or remove a duplicate in
   Xero, then **Retry** to use the matching receipt. If the money arrived but
   no live receipt remains, choose **Record the receipt again**. If the money
-  never arrived, choose **Withdraw this credit** while it is wholly unspent.
+  never arrived, choose **Withdraw this credit** while it is wholly unspent;
+  the member's history then reads "the money did not arrive", the officer's
+  reason stays in the audit log, and Manual Credit Approvals shows the
+  approved request as withdrawn.
   If it has been used, check the affected bookings first. Do not create a
   receipt by hand or mark the operation resolved.
 - **Check existing money first.** Requester and approver see open or converted
-  overpayments and prepayments on the contact. For genuinely different money,
-  the approver confirms that on the record. If it is the same money, convert
+  overpayments and prepayments on the contact, and any document behind credit
+  the member holds from another contact after a merge. For genuinely different
+  money, the approver confirms that on the record; a decided request shows the
+  documents confirmed then, and the page never advises deducting that grant
+  as a duplicate of them. If it is the same money, convert
   the existing document instead. While a member's receipt is still being recorded,
   nothing on their Xero contact can be converted, and the app's own receipts
   are never offered for conversion.

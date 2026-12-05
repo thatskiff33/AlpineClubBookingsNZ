@@ -24,7 +24,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
-import { OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
+import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -130,7 +130,10 @@ type AdminAdjustmentRequestListRow = Prisma.AdminCreditAdjustmentRequestGetPaylo
 }>;
 
 export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & {
+  /** #5527: today's documents, for a pending receipt request only; a decided one shows its stored confirmation. */
   ownMoneyDocumentNotice: OwnMoneyDocumentNotice | null;
+  /** #5527: finance withdrew the approved receipt credit (its audit row names this request). */
+  receiptWithdrawn: boolean;
   approvedCredit: (NonNullable<AdminAdjustmentRequestListRow["approvedCredit"]> & { receiptStatus: OwnMoneyReceiptStatus | null }) | null;
 };
 
@@ -803,9 +806,21 @@ export async function getAdminAdjustmentRequests(
   });
   // #5527: an approved credit of the member's own money shows where its Xero receipt stands.
   const receipts = await ownMoneyReceiptStatuses(prisma, requests.flatMap((request) => request.approvedCredit?.id ?? []));
+  // A withdrawal unlinks the lot from its request, so the request is read as withdrawn from the
+  // withdrawal's audit row, which names it: one read for every such request on the page.
+  const unlinked = requests.filter((request) => request.status === AdminCreditAdjustmentRequestStatus.APPROVED && request.ownMoneyReceiptAccount && !request.approvedCredit);
+  const withdrawn = new Set(unlinked.length === 0 ? [] : (await prisma.auditLog.findMany({
+    where: { action: OWN_MONEY_RECEIPT_AUDIT_ACTION.withdraw, targetId: { in: [...new Set(unlinked.map((request) => request.memberId))] } },
+    select: { metadata: true },
+  })).flatMap(({ metadata }) => {
+    const id = metadata && typeof metadata === "object" && "approvalRequestId" in metadata ? metadata.approvalRequestId : null;
+    return typeof id === "string" ? [id] : [];
+  }));
+  // Today's documents only for a request still waiting: a decided one shows what was confirmed then.
   return Promise.all(requests.map(async (request) => ({
     ...request,
-    ownMoneyDocumentNotice: request.ownMoneyReceiptAccount ? await ownMoneyGrantDocumentNotice(request.memberId) : null,
+    ownMoneyDocumentNotice: request.ownMoneyReceiptAccount && request.status === AdminCreditAdjustmentRequestStatus.PENDING ? await ownMoneyGrantDocumentNotice(request.memberId) : null,
+    receiptWithdrawn: withdrawn.has(request.id),
     approvedCredit: request.approvedCredit ? { ...request.approvedCredit, receiptStatus: receipts.get(request.approvedCredit.id) ?? null } : null,
   })));
 }
