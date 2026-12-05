@@ -30,6 +30,12 @@
 // quarantined ones included and marked. Results are appended to `--out` one
 // JSON line per file, and a file already there is not run again, so a killed
 // run resumes where it stopped.
+//
+// While a file runs, the reporter appends one JSON line per finished test and
+// hook to `<out>.live.jsonl`, so a run that is killed still leaves what it
+// measured. If only the Vitest child died, its file's `--out` row carries those
+// tests and hooks and an error saying it stopped. If this script died too, the
+// next run moves the leftover lines to `<out>.stopped.jsonl` before it resumes.
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -160,9 +166,43 @@ export function renderTimingsTable(summary) {
   return `${lines.join("\n")}\n`;
 }
 
+/** The live record of the file being measured, and where a killed script's leftover is kept. */
+const liveRecordPath = (out) => `${resolve(out)}.live.jsonl`;
+const stoppedRecordPath = (out) => `${resolve(out)}.stopped.jsonl`;
+
+/** Appends one line to the live record as soon as it is known, so a killed run keeps it. */
+function record(line) {
+  const live = process.env.REALDB_COLD_TIMINGS_REPORT;
+  if (live) appendFileSync(live, `${JSON.stringify(line)}\n`);
+}
+
+/**
+ * What a live record holds. `ended` is false when the run was cut off before
+ * Vitest finished; a last line torn by the kill is dropped.
+ */
+export function readLiveRecord(path) {
+  const lines = !existsSync(path)
+    ? []
+    : readFileSync(path, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return [];
+        }
+      });
+  const of = (kind) => lines.filter((line) => line.kind === kind).map(({ kind: _kind, ...rest }) => rest);
+  return {
+    tests: of("test"),
+    hooks: of("hook"),
+    errors: of("error").map((line) => line.message),
+    ended: lines.some((line) => line.kind === "end"),
+  };
+}
+
 /**
  * The run's reporter: per test its time, state and own limit (null when it
- * used the run's limit), and per suite or test hook group its time.
+ * used the run's limit), and per suite or test hook group its time. Each is
+ * appended to the live record as it finishes, never held until the run ends.
  * Hook times come from the worker's throttled task updates, so each is good to
  * about 100 ms, and a group of same-kind hooks on one suite is timed together.
  * A test's time includes its `beforeEach`/`afterEach` hooks. Both are upper
@@ -170,9 +210,6 @@ export function renderTimingsTable(summary) {
  */
 export default class RealdbColdTimingsReporter {
   constructor() {
-    this.tests = [];
-    this.hooks = [];
-    this.errors = [];
     this.open = new Map();
   }
 
@@ -189,29 +226,29 @@ export default class RealdbColdTimingsReporter {
     // An empty hook group (most `beforeEach`es here) says nothing.
     if (ms === 0) return;
     const owner = entity.type === "module" ? "file" : entity.fullName;
-    this.hooks.push({ name: `${name} (${owner})`, ms });
+    record({ kind: "hook", name: `${name} (${owner})`, ms });
   }
 
   onTestCaseResult(testCase) {
     const result = testCase.result();
     const timeout = testCase.task.timeout;
-    this.tests.push({
+    record({
+      kind: "test",
       name: testCase.fullName,
       ms: Math.round(testCase.diagnostic()?.duration ?? 0),
       timeoutMs: timeout === MEASURE_TIMEOUT_MS || timeout === undefined ? null : timeout,
       state: result.state,
     });
-    for (const error of result.errors ?? []) this.errors.push(`${testCase.fullName}: ${error.message}`);
+    for (const error of result.errors ?? []) record({ kind: "error", message: `${testCase.fullName}: ${error.message}` });
   }
 
   onTestModuleEnd(testModule) {
-    for (const error of testModule.errors()) this.errors.push(error.message);
+    for (const error of testModule.errors()) record({ kind: "error", message: error.message });
   }
 
   onTestRunEnd(_modules, unhandledErrors) {
-    for (const error of unhandledErrors) this.errors.push(`unhandled: ${error.message}`);
-    const out = process.env.REALDB_COLD_TIMINGS_REPORT;
-    if (out) writeFileSync(out, JSON.stringify({ tests: this.tests, hooks: this.hooks, errors: this.errors }));
+    for (const error of unhandledErrors) record({ kind: "error", message: `unhandled: ${error.message}` });
+    record({ kind: "end" });
   }
 }
 
@@ -275,12 +312,17 @@ function psql(port, sql, runner) {
   if (run.status !== 0) throw new Error(`psql failed: ${run.stderr}`);
 }
 
-function measureFile(file, { port, raceUrl }, quarantined, runner) {
+/** Deleting Vite's and Vitest's caches is what makes the next run cold. */
+function clearTransformCaches() {
+  for (const dir of CACHE_DIRS) rmSync(resolve(REPO_ROOT, dir), { recursive: true, force: true });
+}
+
+function measureFile(file, { port, raceUrl, out }, quarantined, { runner, clearCaches }) {
   psql(port, `DROP DATABASE IF EXISTS ${RACE_DB} WITH (FORCE)`, runner);
   psql(port, `CREATE DATABASE ${RACE_DB} TEMPLATE ${TEMPLATE_DB}`, runner);
-  for (const dir of CACHE_DIRS) rmSync(resolve(REPO_ROOT, dir), { recursive: true, force: true });
-  const report = resolve(REPO_ROOT, "node_modules/.realdb-cold-timings-report.json");
-  rmSync(report, { force: true });
+  clearCaches();
+  const live = liveRecordPath(out);
+  writeFileSync(live, `${JSON.stringify({ kind: "file", file })}\n`);
   const started = performance.now();
   const run = runner(
     process.execPath,
@@ -291,24 +333,41 @@ function measureFile(file, { port, raceUrl }, quarantined, runner) {
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       timeout: RUN_TIMEOUT_MS,
-      env: vitestEnv(raceUrl, report),
+      env: vitestEnv(raceUrl, live),
     },
   );
   const wallMs = Math.round(performance.now() - started);
-  const recorded = existsSync(report)
-    ? JSON.parse(readFileSync(report, "utf8"))
-    : { tests: [], hooks: [], errors: [`no report (exit ${run.status ?? run.signal}): ${(run.stderr || run.stdout || "").slice(-ERROR_EXCERPT_CHARS)}`] };
+  const { ended, ...recorded } = readLiveRecord(live);
+  rmSync(live, { force: true });
+  if (!ended) {
+    // First, so the row's error excerpt says the figures are partial.
+    recorded.errors.unshift(
+      `stopped before the run ended (exit ${run.status ?? run.signal}), ${recorded.tests.length} tests and ${recorded.hooks.length} hooks recorded: ${(run.stderr || run.stdout || "").slice(-ERROR_EXCERPT_CHARS)}`,
+    );
+  }
   return { file, quarantined, wallMs, ...recorded };
 }
 
-export function main(argv, runner = spawnSync) {
+/**
+ * @param {string[]} argv
+ * @param {{ runner?: typeof spawnSync, clearCaches?: () => void }} [seams] Tests
+ *   replace both: the real ones run psql and Vitest and delete the checkout's caches.
+ */
+export function main(argv, { runner = spawnSync, clearCaches = clearTransformCaches } = {}) {
   const options = parseArgs(argv);
+  // A live record still here means this script was killed while measuring a file.
+  const leftover = liveRecordPath(options.out);
+  if (existsSync(leftover)) {
+    appendFileSync(stoppedRecordPath(options.out), readFileSync(leftover));
+    rmSync(leftover);
+    console.log(`Kept a killed run's partial figures in ${stoppedRecordPath(options.out)}`);
+  }
   const quarantine = new Set(readQuarantine());
   const files = options.files.length > 0 ? options.files : findRealdbFiles();
   const done = new Set(readDone(options.out).map((row) => row.file));
   for (const file of files) {
     if (done.has(file)) continue;
-    const timing = measureFile(file, options, quarantine.has(file), runner);
+    const timing = measureFile(file, options, quarantine.has(file), { runner, clearCaches });
     appendFileSync(options.out, `${JSON.stringify(timing)}\n`);
     const row = summariseFile(timing);
     console.log(`${row.status}\t${seconds(row.wallMs)}s\t${row.flags.join(", ")}\t${file}`);
