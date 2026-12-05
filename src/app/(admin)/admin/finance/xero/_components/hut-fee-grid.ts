@@ -101,7 +101,8 @@ export function hutFeeSaveBody(saved: HutFeeMap, current: HutFeeMap): HutFeeSave
  * How many saved cells a save would delete that the grid has no column for
  * (#5707): an all-ages code on a type that now prices by age group, or a code
  * for an age group no longer used. Only "Clear all" unsets one, so the form
- * says how many before the save.
+ * says how many before the save. Counted from the save body itself, so the
+ * notice and the request cannot disagree.
  */
 export function hiddenHutFeeClearCount(
   saved: HutFeeMap,
@@ -110,5 +111,5 @@ export function hiddenHutFeeClearCount(
   tiers: readonly string[],
 ): number {
   const shown = new Set(allHutFeeCellKeys(types, tiers));
-  return Object.keys(saved).filter((key) => !Object.hasOwn(current, key) && !shown.has(key)).length;
+  return Object.entries(hutFeeSaveBody(saved, current)).filter(([key, value]) => value === null && !shown.has(key)).length;
 }

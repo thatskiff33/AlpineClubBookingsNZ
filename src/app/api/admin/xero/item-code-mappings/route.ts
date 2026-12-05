@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
+import { isPrismaRecordNotFoundError } from "@/lib/prisma-errors";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { requireAdmin } from "@/lib/session-guards";
 import logger from "@/lib/logger";
@@ -17,8 +18,9 @@ const ENTRANCE_FEE_CATEGORIES = ["ADULT", "YOUTH", "CHILD", "FAMILY"] as const;
 // every scalar column of a create/update/upsert unless a `select` narrows it,
 // so an unnarrowed mutation still names `isMember` even though the reads
 // (`xero-item-code-mapping-rows`) no longer do — a draining old colour would
-// keep issuing that SQL. Every mutation in this route discards its return
-// value, so the minimal `id` projection is the correct narrowing: reusing the
+// keep issuing that SQL. Every create/update/upsert in this route discards its
+// return value, so the minimal `id` projection is the correct narrowing (the
+// hut-fee clear's delete selects only `itemCode`, for the audit row): reusing the
 // wider ITEM_CODE_MAPPING_SELECT would name columns no caller reads.
 const ITEM_CODE_MAPPING_WRITE_SELECT = { id: true } as const;
 
@@ -192,12 +194,25 @@ export async function PUT(request: NextRequest) {
         for (const { compositeKey, key, value } of hutFeeWrites) {
           const { membershipTypeId, seasonType, ageTier } = key;
           if (value === null) {
-            const where = { category: "HUT_FEE", membershipTypeId, seasonType, ageTier } as const;
-            const stored = await tx.xeroItemCodeMapping.findFirst({ where, select: { itemCode: true } });
-            const { count } = await tx.xeroItemCodeMapping.deleteMany({ where });
-            if (count > 0) {
-              const ofType = clearedHutFeeCells.get(membershipTypeId) ?? {};
-              clearedHutFeeCells.set(membershipTypeId, { ...ofType, [compositeKey]: stored?.itemCode ?? null });
+            // Find the row, then delete it by id and record the code the
+            // delete itself returned, so the audit row names the code this
+            // save removed even if another save changed it in between (#5707).
+            // A row gone before the delete (P2025) was not cleared by this save.
+            const stored = await tx.xeroItemCodeMapping.findFirst({
+              where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
+              select: { id: true },
+            });
+            if (stored) {
+              const removed = await tx.xeroItemCodeMapping
+                .delete({ where: { id: stored.id }, select: { itemCode: true } })
+                .catch((error: unknown) => {
+                  if (isPrismaRecordNotFoundError(error)) return null;
+                  throw error;
+                });
+              if (removed) {
+                const ofType = clearedHutFeeCells.get(membershipTypeId) ?? {};
+                clearedHutFeeCells.set(membershipTypeId, { ...ofType, [compositeKey]: removed.itemCode });
+              }
             }
           } else if (ageTier !== null) {
             await tx.xeroItemCodeMapping.upsert({
