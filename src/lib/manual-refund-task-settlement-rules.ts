@@ -111,12 +111,12 @@ export function cancelCardShortfallOccurrenceKey(bookingId: string, part: Cancel
 export type CardRefundState = "settled" | "on-its-way" | "paid-another-way" | "stalled";
 
 /**
- * #4097: where a card refund shortfall's cancel stands, read by the booking and
- * payment-link pages and handed to the pure narrative: each part's task status,
- * and the card part's own refund (#4125: a dead one too, `stalled`).
+ * #4097: where a card refund shortfall's cancel stands, read by the booking and payment-link pages and handed to
+ * the pure narrative: each part's task status, and the card part's own refund (#4125: a dead one too, `stalled`).
+ * #5355 (Q1): `declined`, what the member declined and the club kept: the bank part, and a cash cancel's own hand-back.
  */
 export type CardShortfallTaskStatuses = Partial<Record<CancelCardShortfallPart, "OPEN" | "COMPLETED" | "DISMISSED">> & {
-  card?: CardRefundState;
+  card?: CardRefundState; declined?: { bankPart: boolean; handBackCents: number };
 };
 
 /** Which part of a card refund shortfall this task is, or null for any other task. */

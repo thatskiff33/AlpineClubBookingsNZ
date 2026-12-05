@@ -24,6 +24,7 @@ import type { BookingNarrative, NarrativeEvent } from "@/lib/booking-narrative";
 import { formatCents } from "@/lib/utils";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundClause, withClubFollowUp } from "@/lib/booking-card-refund-copy";
+import { declinedRefundKeptClause } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CAPACITY_RACE_REFUND_EVENT_REASON, isCancelCardRefundEvent, isMadeBeforePaidAnotherWayEvent } from "@/lib/cancel-card-refund-event-reason";
 
 const STALLED_CARD_REFUND = "the card refund";
@@ -258,7 +259,8 @@ function cardShortfallClause(
       status === "COMPLETED"
         ? `${money(parts.bankCents)} was refunded to you by bank transfer`
         : status === "DISMISSED"
-          ? `the club has recorded the ${money(parts.bankCents)} as settled`
+          // #5355 (Q1): a bank part the member declined says so.
+          ? statuses.declined?.bankPart ? declinedRefundKeptClause(money(parts.bankCents)) : `the club has recorded the ${money(parts.bankCents)} as settled`
           : `${money(parts.bankCents)} is being refunded to you by bank transfer`,
     );
   }
@@ -417,6 +419,13 @@ export function buildCancelledPostPaymentNarrative(
     settlementClause = joinClauses(clauses, "");
     accountedCents = keptCents + told.saidCents;
     if (told.stalled) followUps.push(STALLED_CARD_REFUND);
+  } else if (snapshot?.refundMethod === "manual" && settledAmountCents > 0 && (cardShortfallStatuses.declined?.handBackCents ?? 0) > 0) {
+    // #5355 (Q1): the member declined the hand-back, so the club kept it; any part it did not cover is still being refunded.
+    const keptCents = Math.min(cardShortfallStatuses.declined!.handBackCents, settledAmountCents);
+    const clauses = [declinedRefundKeptClause(formatCents(keptCents, format))];
+    if (settledAmountCents > keptCents) clauses.push(`${formatCents(settledAmountCents - keptCents, format)} is being refunded to you by the club directly`);
+    if (retainedAmountCents > 0) clauses.push(`${formatCents(retainedAmountCents, format)} was retained`);
+    settlementClause = joinClauses(clauses, "");
   } else if (snapshot?.refundMethod === "manual" && settledAmountCents > 0) {
     // B5 (#2262): a cash / off-Xero settlement is handed back by a person, so
     // there is no settlement event YET — one is written when the club marks the

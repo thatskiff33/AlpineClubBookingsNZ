@@ -43,6 +43,8 @@ import {
 } from "@/components/admin/manual-refund-task-reopen-card";
 
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { setAsideLine, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { ManualRefundTaskDismissReasons } from "@/components/admin/manual-refund-task-dismiss-reasons";
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
@@ -93,6 +95,10 @@ interface ManualRefundTask {
   disputeReduction?: { reducedByCents: number; stillOwedCents: number } | null;
   /** #4516 (owner decision, 18 Nov 2026): set, the server refuses Mark paid (a lost dispute this refund takes), so none is offered. */
   markPaidRefusal?: string | null;
+  /** #5355: a bank or cash hand-back's Dismiss asks why, offering these (the server's rule). Optional, as above. */
+  dismissReasons?: HandBackDismissReason[];
+  /** #5355: the last "not now" an officer recorded on it. Optional, as above. */
+  setAside?: { at: string; byName: string | null; note: string } | null;
   /** #5005 child D: a cancelled imported booking's refund, which may be given as account credit instead. Optional, as above. */
   importedRefundCredit?: boolean;
   /** #4097: what a card cancellation's card refund could not carry - by bank transfer, or checked first. Optional, as above. */
@@ -889,6 +895,11 @@ export function ManualRefundTaskQueue() {
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground">{task.reason}</p>
+                      {task.setAside ? (
+                        <p className="text-xs text-muted-foreground" data-testid="manual-refund-task-set-aside">
+                          {setAsideLine({ on: clubTime.instantDate(new Date(task.setAside.at)), byName: task.setAside.byName, note: task.setAside.note })}
+                        </p>
+                      ) : null}
                       {task.bankRefundVoidFollowUp && task.amountCents !== null ? (
                         <p className="text-sm text-foreground" data-testid="manual-refund-task-bank-refund-void-question">
                           {bankRefundVoidQuestion({
@@ -997,8 +1008,10 @@ export function ManualRefundTaskQueue() {
                       ) : null}
                       {/* #5005 child D (owner decision O1): an imported booking's refund, the same amount as credit instead. */}
                       <ManualRefundTaskImportedCredit task={task} canEdit={canEdit} onCredited={load} />
-                      {/* #4042: a group organiser's hand-back is paid, never dismissed. #4516: nor, for now, a real bank or cash hand-back; its row says why. */}
-                      {task.groupOrganiserHandBack === true ? null : task.journalHandBackDismissRefusal ? (
+                      {/* #4042: a group organiser's hand-back is paid, never dismissed. #4516: a refused one's row says why. #5355: a bank or cash hand-back's Dismiss asks why. */}
+                      {task.groupOrganiserHandBack === true ? null : task.dismissReasons && task.dismissReasons.length > 0 ? (
+                        <ManualRefundTaskDismissReasons task={task} canEdit={canEdit} onDone={load} />
+                      ) : task.journalHandBackDismissRefusal ? (
                         <><p className="text-xs text-muted-foreground" data-testid="manual-refund-task-dismiss-unavailable">
                           {task.journalHandBackDismissRefusal}
                         </p><ManualRefundTaskDisputeReduction task={task} canEdit={canEdit} onReduced={load} /></>

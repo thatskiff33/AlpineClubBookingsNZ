@@ -1,7 +1,7 @@
 import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
-import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { isCancellationOwnHandBack, isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
@@ -48,10 +48,8 @@ export function isDismissibleCheckPart(task: HandBackFacts): boolean {
 /** The card disputes recorded on the task's booking (#5061, `readDisputesByBookingId`): id, status, cents and payment. */
 export type HandBackDisputes = readonly { stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number; paymentId: string | null }[];
 
-/** A cancellation's own journal hand-back: not a card shortfall part, nor an edit's or an appeal's hand-back. */
-export function isCancellationOwnHandBack(task: HandBackFacts): boolean {
-  return isJournalHandBackTask(task) && !isNonCancellationHandBackTask(task) && cancelCardShortfallPart(task) === null;
-}
+// #5355: moved to the plain population module, which the booking page's narrative reader also asks.
+export { isCancellationOwnHandBack };
 
 /**
  * The disputes on this task's own payment. A group organiser's settlement dispute (no payment, filed against the
