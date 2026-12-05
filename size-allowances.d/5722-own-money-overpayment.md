@@ -7,23 +7,25 @@ stays in these files is the call into them at the one place each flow already
 decides.
 
 file: src/lib/member-credit.ts
-lines: 1278
+lines: 1293
 reason: the request and the approval are the one place every manual credit
   is decided under the member's credit-ledger key; the receipt account joins
   the request's stored source and idempotent comparison, the legacy own-money
   refusal and the receipt queueing sit beside the goodwill note they replace,
-  and the two officer reads return each receipt's state. Moving those lines
+  and the two officer reads return each receipt's state (and, on the
+  approvals list, a withdrawn receipt credit read from its audit row). Moving those lines
   out would part the approval's checks from its guarded claim.
 
 file: src/app/(admin)/admin/finance/refund-requests/page.tsx
-lines: 1042
+lines: 1050
 reason: see the page's function entry below; the same lines.
 
 function: src/app/(admin)/admin/finance/refund-requests/page.tsx#RefundRequestsPage
-lines: 854
+lines: 858
 reason: the approval card shows where an own-money credit arrived, why
-  Approve is withheld on a legacy request, and the approved credit's receipt
-  state, inside the card it already renders; the page's split into per-section
+  Approve is withheld on a legacy request, the approved credit's receipt
+  state, and a decided grant's stored confirmation or withdrawal, inside the
+  card it already renders; the page's split into per-section
   components is its own refactor.
 
 file: src/app/(admin)/admin/membership/members/[id]/page.tsx
