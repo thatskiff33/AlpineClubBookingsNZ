@@ -201,6 +201,21 @@ export function readRowAccountId(row: PnlReportRow): string | null {
   return null;
 }
 
+/**
+ * Section-title keywords for the two sides of a Xero profit and loss. Xero
+ * titles its account sections "Income" / "Other Income" and "Less Cost of
+ * Sales" / "Less Operating Expenses"; the revenue and costs report pages and
+ * the revenue reconciliation all read them through these lists, so the three
+ * cannot disagree about which side a row sits on.
+ */
+export const PNL_INCOME_SECTION_KEYWORDS = ["income", "revenue"];
+export const PNL_EXPENSE_SECTION_KEYWORDS = [
+  "expense",
+  "cost of sales",
+  "cost of goods sold",
+  "direct costs",
+];
+
 /** First section whose title contains any of the keywords (case-insensitive). */
 export function findPnlSection(
   rows: PnlReportRow[],
@@ -223,6 +238,39 @@ export function findPnlSection(
   }
 
   return null;
+}
+
+/**
+ * Every section whose title contains any of the keywords (case-insensitive),
+ * outermost first. A matching section's own sub-sections are not listed again.
+ */
+export function findPnlSections(
+  rows: PnlReportRow[],
+  keywords: string[]
+): PnlReportRow[] {
+  const sections: PnlReportRow[] = [];
+
+  const visit = (row: PnlReportRow) => {
+    const title = row.title?.toLowerCase();
+    if (
+      row.rowType?.toLowerCase() === "section" &&
+      title &&
+      keywords.some((keyword) => title.includes(keyword))
+    ) {
+      sections.push(row);
+      return;
+    }
+
+    for (const nested of row.rows) {
+      visit(nested);
+    }
+  };
+
+  for (const row of rows) {
+    visit(row);
+  }
+
+  return sections;
 }
 
 /** Flatten all leaf "row" entries within a section into label/amount items. */
