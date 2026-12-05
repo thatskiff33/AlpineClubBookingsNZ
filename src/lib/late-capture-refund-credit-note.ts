@@ -25,7 +25,7 @@ import type { ClubTimeZone } from "@/lib/club-time";
 import { findLateCaptureRefundPaidAnotherWayCloses, type LateCaptureRefundPaidAnotherWay } from "@/lib/late-capture-paid-another-way";
 import { paidAnotherWayCloseXeroNote } from "@/lib/manual-refund-task-settlement-rules";
 import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
-import { readLateCaptureCardRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
+import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
 
 /**
@@ -72,12 +72,10 @@ export async function noteLateCaptureRefunds(params: {
 }): Promise<LateCaptureNoteResult> {
   const { paymentId, paymentIntentId } = params;
   try {
-    const receipt = await readLateCaptureXeroReceipt(paymentIntentId);
-    if (receipt.kind !== "recorded") return "nothing-owed";
-    const counted = await readLateCaptureCardRefunds(prisma, paymentId, paymentIntentId);
-    const refundedCents = counted.reduce((sum, refund) => sum + Math.max(0, refund.amountCents), 0);
-    const notableCents = lateCaptureNotableRefundCents(receipt, refundedCents);
-    const askCents = notableCents - (await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId));
+    const notable = await readLateCaptureNotableRefunds(prisma, paymentId, paymentIntentId);
+    if (!notable) return "nothing-owed";
+    const counted = notable.refunds;
+    const askCents = notable.notableCents - (await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId));
     if (askCents <= 0) return "nothing-owed";
     const clubZone = await readClubTimeZoneOutsideRequest();
     const dayOf = (refunds: typeof counted) =>

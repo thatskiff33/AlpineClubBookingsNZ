@@ -998,7 +998,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
         message: options?.paidAnotherWayTaskId
           ? "This paid-another-way close's own refund credit notes already cover what it paid back."
           : options?.cardRefundId
-          ? "This card refund's own refund credit notes already cover it, or it gets no note of its own."
+          ? "This card refund's own refund credit notes already cover it, its late capture's receipt leaves no room, or it gets no note of its own."
           : "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
       };
     }

@@ -34,6 +34,20 @@ export async function readLateCaptureCardRefunds(db: Pick<Prisma.TransactionClie
 }
 
 /**
+ * #4383: what a late capture's refund notes may answer at most - its counted
+ * refunds (`readLateCaptureCardRefunds`) capped at what its receipt recorded
+ * (`lateCaptureNotableRefundCents`) - with the receipt and refunds it was read
+ * from. Null without a receipt the app recorded: nothing is notable.
+ */
+export async function readLateCaptureNotableRefunds(db: NoteRoomStore, paymentId: string, paymentIntentId: string) {
+  const receipt = await readLateCaptureXeroReceipt(paymentIntentId, db);
+  if (receipt.kind !== "recorded") return null;
+  const refunds = await readLateCaptureCardRefunds(db, paymentId, paymentIntentId);
+  const refundedCents = refunds.reduce((sum, refund) => sum + Math.max(0, refund.amountCents), 0);
+  return { receipt, refunds, refundedCents, notableCents: lateCaptureNotableRefundCents(receipt, refundedCents) };
+}
+
+/**
  * The refund cents already noted for ONE late capture (round-3 R4), as the
  * note writer sizes its own ask: every refund-note create on the payment that
  * records this `paymentIntentId`, at the amount it recorded
@@ -82,14 +96,10 @@ export async function capLateCaptureCardRefundNoteCents(
   share: Pick<CardRefundNoteShare, "coveredCents" | "uncoveredCents">,
 ): Promise<number> {
   if (!(await findLateCapturePaymentIntents([paymentIntentId], db)).has(paymentIntentId)) return share.uncoveredCents;
-  const receipt = await readLateCaptureXeroReceipt(paymentIntentId, db);
-  if (receipt.kind !== "recorded") return share.uncoveredCents;
-  const refunds = await readLateCaptureCardRefunds(db, paymentId, paymentIntentId);
-  const refundedCents = refunds.reduce((sum, refund) => sum + Math.max(0, refund.amountCents), 0);
-  const notableCents = lateCaptureNotableRefundCents(receipt, refundedCents);
-  if (notableCents >= refundedCents) return share.uncoveredCents;
+  const notable = await readLateCaptureNotableRefunds(db, paymentId, paymentIntentId);
+  if (!notable || notable.notableCents >= notable.refundedCents) return share.uncoveredCents;
   const otherNotesCents = await sumLateCaptureNotedCents(db, paymentId, paymentIntentId, { exceptCardRefundId: cardRefundId });
-  return Math.max(0, Math.min(share.uncoveredCents, notableCents - otherNotesCents - share.coveredCents));
+  return Math.max(0, Math.min(share.uncoveredCents, notable.notableCents - otherNotesCents - share.coveredCents));
 }
 
 /**
