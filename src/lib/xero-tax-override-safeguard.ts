@@ -175,7 +175,7 @@ export async function recordXeroTaxOverrideMismatch(input: {
         }),
       );
     });
-    logger.warn({ bookingId, documentRole, providerInvoiceId, xeroSyncOperationId, lines }, `Xero changed the GST the app sent on a ${document}; GST overrides are paused until finance resumes them`);
+    logger.warn({ bookingId, documentRole, providerInvoiceId, xeroSyncOperationId, lines }, `Xero changed the GST the app sent on ${document} ${invoiceNumber ?? providerInvoiceId}; GST overrides are paused until finance resumes them`);
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       logger.info({ bookingId, providerInvoiceId, xeroSyncOperationId }, "This operation's GST mismatch was already recorded");
