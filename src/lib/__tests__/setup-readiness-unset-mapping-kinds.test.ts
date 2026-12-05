@@ -106,14 +106,17 @@ describe("the two kinds of undecided mapping in the setup snapshot", () => {
     expect(ACCOUNT_MAPPING_KEYS_ASKING_WHILE_UNSET).toContain("bankTransferRefundAccount");
     expect(fallbackKeys).not.toContain("bankTransferRefundAccount");
     expect(snapshot.xeroUnsetFallbackMappingLabels).not.toContain(bankTransferLabel);
+    // #5527: the bank account an own-money receipt is recorded against asks the same way.
     expect(snapshot.xeroUnsetMappingConsequences).toEqual([
       expect.stringMatching(new RegExp(`^${bankTransferLabel}: .*without a settling payment`)),
+      expect.stringMatching(new RegExp(`^${MAPPING_LABELS.memberOwnMoneyReceiptAccount}: .*cannot be requested`)),
     ]);
   });
 
   it("drops a key from both lists once a code is chosen", async () => {
     db.state.mappingRows = [
       { key: "bankTransferRefundAccount", code: "090" },
+      { key: "memberOwnMoneyReceiptAccount", code: "090" },
       ...Object.keys(ACCOUNT_MAPPING_FALLBACK_KEYS).map((key) => ({ key, code: "400" })),
     ];
     const snapshot = await getSetupDatabaseSnapshot();

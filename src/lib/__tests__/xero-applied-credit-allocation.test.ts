@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesWhere } from "./support/prisma-where";
 
 // In-memory Prisma stub shared across the handler tests. Its `groupBy`
 // faithfully honors the `appliedToBookingId: { not }` filter, so the retry test
@@ -24,6 +25,7 @@ const h = vi.hoisted(() => {
     amountCents: number;
     xeroCreditNoteId: string | null;
     type?: string;
+    ownMoneyReceiptAccount?: string;
   }
   interface GrantOperation {
     localId: string;
@@ -57,6 +59,7 @@ const h = vi.hoisted(() => {
 
   const prismaStub = {
     xeroSyncOperation: {
+      findFirst: async () => null,
       findMany: async (args?: { where?: { queueType?: string; localId?: { in?: string[] } } }) => {
         const where = args?.where;
         if (where?.queueType === "ADMIN_GRANT_CREDIT_NOTE") {
@@ -97,9 +100,16 @@ const h = vi.hoisted(() => {
         return { _sum: { amountCents: rows.length ? sum : null } };
       },
       // #4220: the one lot loader reads members by `{ in }` and groups the rows by `memberId`.
-      findMany: async ({ where }: { where: { memberId: string | { in: string[] } } }) =>
-        state.lots
-          .filter((l) => (typeof where.memberId === "string" ? l.memberId === where.memberId : where.memberId.in.includes(l.memberId)) && l.amountCents > 0)
+      findMany: async ({ where }: { where: { memberId?: string | { in: string[] }; id?: { in: string[] } } }) => {
+        if (where.id) {
+          return state.lots.filter((lot) => matchesWhere({
+            ...lot,
+            xeroCashCreditId: null,
+            approvalRequest: lot.ownMoneyReceiptAccount ? { ownMoneyReceiptAccount: lot.ownMoneyReceiptAccount } : null,
+          }, where));
+        }
+        return state.lots
+          .filter((l) => (typeof where.memberId === "string" ? l.memberId === where.memberId : where.memberId!.in.includes(l.memberId)) && l.amountCents > 0)
           .map((l) => ({
             id: l.id,
             memberId: l.memberId,
@@ -109,7 +119,8 @@ const h = vi.hoisted(() => {
             // #4988: the lot loader selects this column, and Prisma always returns it. Left
             // out, a row read as an opening credit (`undefined !== null`). None of these is one.
             openingCreditBatchId: null,
-          })),
+          }));
+      },
       updateMany: async ({
         where,
         data,
@@ -651,6 +662,20 @@ describe("allocateAppliedCreditForBooking (#1620 handler retry idempotency)", ()
     h.state.lots = [{ id: "c1", memberId: "m1", amountCents: 3000, xeroCreditNoteId: null, type: "ADMIN_ADJUSTMENT" }];
     h.state.appliedRows = [{ appliedToBookingId: "b1", type: "BOOKING_APPLIED", amountCents: -3000, xeroCreditNoteId: null }];
   }
+
+  it("a waiting receipt stops the planner before it can mint a second document for the same money", async () => {
+    notelessGrantLot();
+    h.state.lots[0].ownMoneyReceiptAccount = "MEMBER_RECEIPTS_BANK";
+
+    await expect(allocateAppliedCreditForBooking("b1", { syncOperation: xeroClaim("op1") })).rejects.toThrow(
+      "This credit's Xero receipt is still being recorded",
+    );
+
+    expect(h.state.joinRows).toEqual([]);
+    expect(h.state.appliedRows[0].xeroCreditNoteId).toBeNull();
+    expect(xeroClient.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+    expect(allocateCreditNoteToInvoice).not.toHaveBeenCalled();
+  });
 
   it("a noteless legacy adjustment with no grant note still starts the remainder mint (#4431)", async () => {
     notelessGrantLot();

@@ -324,6 +324,7 @@ describe("#4374 census: a completion inside its caller's transaction delivers th
       "src/lib/xero-admin-credit-deduction-correction.ts",
       "src/lib/xero-contact-create-recovery.ts",
       "src/lib/xero-kept-late-capture-invoice.ts",
+      "src/lib/xero-own-money-overpayment.ts",
     ]);
   });
 

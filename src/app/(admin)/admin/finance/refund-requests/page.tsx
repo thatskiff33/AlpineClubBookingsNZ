@@ -1,4 +1,7 @@
 "use client"
+
+import { OwnMoneyGrantConfirmationRecord, OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, ownMoneyConfirmationForNotice, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { fetchWithRecentAuth } from "@/components/confirm-its-you"
 
 import Link from "next/link"
@@ -7,8 +10,11 @@ import { useSession } from "next-auth/react"
 import { useSearchParams } from "next/navigation"
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync"
 import {
-  adjustmentAwaitsAccount,
+  adjustmentApprovalBlock,
   adjustmentSourceLabel,
+  OWN_MONEY_RECEIPT_STATUS_LABEL,
+  type OwnMoneyReceiptAccount,
+  type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
@@ -136,6 +142,7 @@ interface AdminActor {
 }
 
 interface CreditApprovalRequestData {
+  ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   id: string
   memberId: string
   amountCents: number
@@ -143,6 +150,12 @@ interface CreditApprovalRequestData {
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null
   /** #5204: set when the request converts a Xero overpayment or prepayment. */
   xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null
+  /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
+  ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null
+  /** #5527: the approver's stored different-money confirmation, shown on a decided request. */
+  ownMoneyGrantConfirmation?: unknown
+  /** #5527: finance withdrew the approved receipt credit (the money never arrived). */
+  receiptWithdrawn?: boolean
   status: "PENDING" | "APPROVED" | "REJECTED"
   createdAt: string
   reviewedAt: string | null
@@ -157,6 +170,8 @@ interface CreditApprovalRequestData {
   approvedCredit: {
     id: string
     createdAt: string
+    /** #5527: where the credit's Xero receipt stands; null for any other credit. */
+    receiptStatus?: OwnMoneyReceiptStatus | null
   } | null
 }
 
@@ -196,6 +211,7 @@ export default function RefundRequestsPage() {
   const { page, setPage, receive, fail, beginLoad, loadError } = refundPage
   const [reviewingRefundId, setReviewingRefundId] = useState<string | null>(null)
   const [reviewingCreditId, setReviewingCreditId] = useState<string | null>(null)
+  const [creditConfirmations, setCreditConfirmations] = useState<Record<string, OwnMoneyGrantConfirmation>>({})
   const [adminNotes, setAdminNotes] = useState("")
   const [approvedAmount, setApprovedAmount] = useState("")
   const [processingRefund, setProcessingRefund] = useState(false)
@@ -405,7 +421,9 @@ export default function RefundRequestsPage() {
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
+          body: JSON.stringify({ decision, ...(decision === "APPROVE" && request.ownMoneyReceiptAccount && request.ownMoneyDocumentNotice ? {
+            ownMoneyConfirmation: ownMoneyConfirmationForNotice(request.ownMoneyDocumentNotice, creditConfirmations[request.id]),
+          } : {}) }),
         }
       )
 
@@ -783,7 +801,8 @@ export default function RefundRequestsPage() {
               {queue.creditApprovals.map((request) => {
                 const isOwnRequest = session?.user?.id === request.requestedBy.id
                 const isReviewing = reviewingCreditId === request.id
-                const accountMissing = adjustmentAwaitsAccount(request)
+                // #5527: a request from before receipts, or one with no account, can only be rejected.
+                const approvalBlock = adjustmentApprovalBlock(request)
                 const creditLedgerHref = buildHrefWithReturnTo(
                   `${adminHref("member-detail", { id: request.member.id })}#account-credit`,
                   currentRefundRequestsPath
@@ -864,8 +883,19 @@ export default function RefundRequestsPage() {
                             {adjustmentSourceLabel(request)}
                           </p>
                         )}
+                        {request.status === "PENDING" && approvalBlock && approvalBlock !== adjustmentSourceLabel(request) ? (
+                          <p className="text-sm mt-2 text-warning-11">{approvalBlock}</p>
+                        ) : null}
                       </div>
 
+                      {request.status === "PENDING" && request.ownMoneyReceiptAccount && (
+                        <OwnMoneyGrantDocuments
+                          notice={request.ownMoneyDocumentNotice}
+                          confirmation={creditConfirmations[request.id]}
+                          onConfirm={isOwnRequest ? undefined : (confirmation) => setCreditConfirmations((current) => ({ ...current, [request.id]: confirmation }))}
+                          disabled={!canEditFinance || isReviewing}
+                        />
+                      )}
                       {request.status !== "PENDING" && (
                         <div className="border-t pt-3 mt-3 text-sm space-y-1">
                           <p>
@@ -895,6 +925,16 @@ export default function RefundRequestsPage() {
                               )}
                             </p>
                           )}
+                          {request.receiptWithdrawn ? (
+                            <p className="text-warning-11">{OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION}</p>
+                          ) : null}
+                          <OwnMoneyGrantConfirmationRecord stored={request.ownMoneyGrantConfirmation} />
+                          {request.approvedCredit?.receiptStatus ? (
+                            <p className={request.approvedCredit.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : request.approvedCredit.receiptStatus === "WAITING" ? "text-warning-11" : undefined}>
+                              <span className="text-muted-foreground">Xero receipt:</span>{" "}
+                              {OWN_MONEY_RECEIPT_STATUS_LABEL[request.approvedCredit.receiptStatus]}
+                            </p>
+                          ) : null}
                         </div>
                       )}
 
@@ -906,7 +946,7 @@ export default function RefundRequestsPage() {
                             </span>
                           ) : (
                             <>
-                              {!accountMissing && (
+                              {!approvalBlock && (
                                 <ViewOnlyActionButton
                                   canEdit={canEditFinance}
                                   describeReason={false}
