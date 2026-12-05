@@ -74,6 +74,17 @@ export interface OwnMoneyGrantConfirmation {
   snapshot: string;
 }
 
+/**
+ * The Xero document rows (`XeroCashCredit.id`) an approver confirmed a grant was
+ * different money from, read from the stored confirmation; none for a grant
+ * stored without one, or one this reader cannot read.
+ */
+export function ownMoneyConfirmedDocumentIds(stored: unknown): string[] {
+  if (!stored || typeof stored !== "object" || !("documents" in stored) || !Array.isArray(stored.documents)) return [];
+  return stored.documents.flatMap((document: unknown) =>
+    document && typeof document === "object" && "id" in document && typeof document.id === "string" ? [document.id] : []);
+}
+
 export function ownMoneyConfirmationForNotice(notice: OwnMoneyDocumentNotice, confirmation?: OwnMoneyGrantConfirmation): OwnMoneyGrantConfirmation {
   return confirmation?.snapshot === notice.snapshot ? confirmation : { confirmed: false, snapshot: notice.snapshot };
 }

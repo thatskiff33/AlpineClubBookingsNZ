@@ -13,9 +13,10 @@ const document = {
   id: "local-document", xeroDocumentId: "xero-document", kind: "OVERPAYMENT", documentDate: new Date("2026-06-01T00:00:00.000Z"),
   totalCents: 30_000, remainingCents: 30_000, currencyCode: "NZD", backedCredits: [] as { amountCents: number }[],
 };
-function store(rows = [document], contactId: string | null = "contact") {
+function store(rows = [document], contactId: string | null = "contact", heldLots: { xeroCashCreditId: string }[] = []) {
   return {
     member: { findUnique: vi.fn().mockResolvedValue({ xeroContactId: contactId }) },
+    memberCredit: { findMany: vi.fn().mockResolvedValue(heldLots) },
     xeroCashCredit: { findMany: vi.fn().mockResolvedValue(rows) },
   } as unknown as Prisma.TransactionClient;
 }
@@ -24,6 +25,15 @@ describe("own-money approval confirmation", () => {
   it("needs no tick when there is no open or converted document", async () => {
     await expect(confirmOwnMoneyGrant(store([]), "member", "approver", undefined, confirmedAt)).resolves.toBeUndefined();
     await expect(confirmOwnMoneyGrant(store([{ ...document, remainingCents: 0 }]), "member", "approver", undefined, confirmedAt)).resolves.toBeUndefined();
+  });
+
+  it("lists a document backing a lot the member holds, used up and on another contact (#5527, after a merge)", async () => {
+    const elsewhere = { ...document, id: "merged-document", remainingCents: 0 };
+    const tx = store([elsewhere], "contact", [{ xeroCashCreditId: "merged-document" }]);
+    const notice = await ownMoneyGrantDocumentNotice("member", tx);
+    expect(notice.documents.map((row) => row.id)).toEqual(["merged-document"]);
+    expect(vi.mocked(tx.xeroCashCredit.findMany).mock.calls[0]![0]!.where).toEqual({ OR: [{ xeroContactId: "contact" }, { id: { in: ["merged-document"] } }] });
+    await expect(confirmOwnMoneyGrant(tx, "member", "approver", undefined, confirmedAt)).rejects.toThrow(OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE);
   });
 
   it("refuses an open document without the tick", async () => {

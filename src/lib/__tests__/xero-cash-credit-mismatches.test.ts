@@ -85,6 +85,15 @@ describe("xeroCashCreditMismatches", () => {
     expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/deduct this amount/) }]);
   });
 
+  it("never advises a deduction for a grant whose approver confirmed it was different money from this document (#5527)", () => {
+    // $300 converted in full, then a $300 receipt grant approved with the approver's confirmation naming this document.
+    const confirmed = backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierOwnMoneyGrantCents: 30_000, earlierConfirmedDifferentGrantCents: 30_000 });
+    expect(xeroCashCreditMismatches(document(30_000), confirmed, contacts)).toEqual([]);
+    // An unconfirmed grant beside it is still a possible duplicate.
+    const [flag] = xeroCashCreditMismatches(document(30_000), { ...confirmed, earlierOwnMoneyGrantCents: 40_000 }, contacts);
+    expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000 });
+  });
+
   it("splits a grant larger than the hold-back into the covered part and the possible duplicate", () => {
     // $300 overpayment, $200 converted, $100 held back, $250 granted: $100 covered, $150 may be held twice.
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierOwnMoneyGrantCents: 25_000 }), contacts);

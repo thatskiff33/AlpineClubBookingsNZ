@@ -51,6 +51,8 @@ export interface XeroCashCreditBacking {
   earlierOwnMoneyGrantCents: number;
   /** Of those, the cents of requests still pending: held back, but not yet the member's credit. */
   earlierPendingOwnMoneyGrantCents: number;
+  /** #5527: of those, grants whose approver confirmed on the record they were different money from this document. */
+  earlierConfirmedDifferentGrantCents?: number;
   /** #5527: the app created this overpayment for a credit of a member's own money. */
   appReceipt: boolean;
   /** #5527: a member on this document's contact has a credit whose Xero receipt is not recorded yet. */
@@ -209,11 +211,12 @@ export async function loadXeroCashCreditBacking(
     backing.possibleReceiptDuplicate = duplicates.has(document.id);
   }
   const earlierGrants = await earlierOwnMoneyGrantCentsByDocument(db, documents);
-  for (const [id, { cents, pendingCents }] of earlierGrants) {
+  for (const [id, { cents, pendingCents, confirmedDifferentCents }] of earlierGrants) {
     const backing = byDocument.get(id);
     if (!backing) continue;
     backing.earlierOwnMoneyGrantCents = cents;
     backing.earlierPendingOwnMoneyGrantCents = pendingCents;
+    backing.earlierConfirmedDifferentGrantCents = confirmedDifferentCents;
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {

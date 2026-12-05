@@ -95,13 +95,29 @@ export async function ownMoneyReceiptAccountCodes(): Promise<OwnMoneyReceiptAcco
   return Object.fromEntries(entries.filter(([, code]) => code !== undefined));
 }
 
+/**
+ * What the approver must check before granting a member's own money: the open
+ * or converted overpayments and prepayments on the member's Xero contact, and
+ * every document backing a lot the member holds, whatever its contact (credit a
+ * member merge brought from another contact's document), with a snapshot the
+ * approval compares under the member's key.
+ */
 export async function ownMoneyGrantDocumentNotice(
   memberId: string,
-  db: Pick<Prisma.TransactionClient, "member" | "xeroCashCredit"> = prisma,
+  db: Pick<Prisma.TransactionClient, "member" | "memberCredit" | "xeroCashCredit"> = prisma,
 ): Promise<OwnMoneyDocumentNotice> {
   const member = await db.member.findUnique({ where: { id: memberId }, select: { xeroContactId: true } });
-  const rows = member?.xeroContactId ? await db.xeroCashCredit.findMany({
-    where: { xeroContactId: member.xeroContactId },
+  const heldIds = [...new Set((await db.memberCredit.findMany({
+    where: { memberId, amountCents: { gt: 0 }, xeroCashCreditId: { not: null } },
+    select: { xeroCashCreditId: true },
+  })).flatMap((lot) => (lot.xeroCashCreditId ? [lot.xeroCashCreditId] : [])))];
+  const held = new Set(heldIds);
+  const where: Prisma.XeroCashCreditWhereInput[] = [
+    ...(member?.xeroContactId ? [{ xeroContactId: member.xeroContactId }] : []),
+    ...(heldIds.length > 0 ? [{ id: { in: heldIds } }] : []),
+  ];
+  const rows = where.length > 0 ? await db.xeroCashCredit.findMany({
+    where: { OR: where },
     select: {
       id: true, xeroDocumentId: true, kind: true, documentDate: true, totalCents: true,
       remainingCents: true, currencyCode: true,
@@ -113,7 +129,7 @@ export async function ownMoneyGrantDocumentNotice(
     ...row,
     documentDate: documentDate?.toISOString().slice(0, 10) ?? null,
     convertedCents: backedCredits.reduce((total, credit) => total + credit.amountCents, 0),
-  })).filter((row) => row.remainingCents > 0 || row.convertedCents > 0);
+  })).filter((row) => row.remainingCents > 0 || row.convertedCents > 0 || held.has(row.id));
   const snapshot = createHash("sha256").update(JSON.stringify({ contactId: member?.xeroContactId ?? null, documents })).digest("hex");
   return { documents, snapshot };
 }

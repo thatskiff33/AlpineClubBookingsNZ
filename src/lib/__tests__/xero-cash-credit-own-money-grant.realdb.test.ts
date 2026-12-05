@@ -14,7 +14,9 @@
  * that the grant is different money. A conversion changing that snapshot
  * after page load refuses approval, re-reading under the member key.
  * - convert, then a confirmed receipt for new money: granted, for the converting member,
- *   after a merge moves the lot, and for a member the contact is re-linked to;
+ *   after a merge moves the lot (whose document is then listed though it is on
+ *   another contact), and for a member the contact is re-linked to; a confirmed
+ *   grant is never flagged on that document as a duplicate to deduct;
  * - a receipt approved, then a conversion on the contact: refused until the
  *   receipt is recorded, so the two cannot be the same document in the app.
  *
@@ -201,6 +203,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(2 * CENTS);
     // The new lot waits for its receipt: one operation, and the converted document's flags are untouched.
     expect(await db.xeroSyncOperation.count({ where: { queueType: "OWN_MONEY_OVERPAYMENT" } })).toBe(1);
+    // The approver confirmed on the record this grant is not the converted overpayment's money, so the
+    // queue never advises deducting it as a possible duplicate.
+    expect((await flags()).mismatches.filter((flag) => flag.kind === "EARLIER_OWN_MONEY_GRANT")).toEqual([]);
   });
 
   it("needs no confirmation with no open or converted Xero document", async () => {
@@ -295,6 +300,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(CENTS);
 
     const { request } = await askReceipt("after-merge");
+    // The credit the merge brought from the other contact's overpayment is listed for the approver to check.
+    expect((await receipts.ownMoneyGrantDocumentNotice(MEMBER_ID, db)).documents.map((document) => document.id)).toEqual([CASH_ROW_ID]);
+    await expect(credit.reviewAdminAdjustmentRequest(MEMBER_ID, request.id, "APPROVE", APPROVER_ID)).rejects.toThrow(/confirm this grant is for different money/);
     await approve(request.id);
     expect(await balance()).toBe(2 * CENTS);
   });

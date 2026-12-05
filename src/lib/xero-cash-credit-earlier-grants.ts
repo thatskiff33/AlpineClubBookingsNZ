@@ -29,6 +29,7 @@
 import type { AdminCreditGrantAccount, Prisma } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates } from "@/lib/club-time";
 import { readClubTimeZoneThrough, type ClubTimeSettingsDelegate } from "@/lib/club-time-zone-runtime";
+import { ownMoneyConfirmedDocumentIds } from "@/lib/admin-credit-grant-account";
 
 /** A document as the earlier-grant count reads it: its contact and its date in Xero. */
 export interface EarlierGrantDocument {
@@ -58,6 +59,8 @@ export interface EarlierGrantCents {
   cents: number;
   /** Of `cents`, those of requests still waiting for approval: held back, but not yet the member's credit. */
   pendingCents: number;
+  /** #5527: of `cents`, grants whose approver confirmed, on the record, they were different money from this document. */
+  confirmedDifferentCents: number;
 }
 
 /** Per document id, the cents of ordinary grants that may already be its money. */
@@ -65,30 +68,33 @@ export async function earlierOwnMoneyGrantCentsByDocument(
   db: EarlierGrantDb,
   documents: readonly EarlierGrantDocument[],
 ): Promise<Map<string, EarlierGrantCents>> {
-  const byDocument = new Map<string, EarlierGrantCents>(documents.map((document) => [document.id, { cents: 0, pendingCents: 0 }]));
+  const byDocument = new Map<string, EarlierGrantCents>(documents.map((document) => [document.id, { cents: 0, pendingCents: 0, confirmedDifferentCents: 0 }]));
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   if (contactIds.length === 0) return byDocument;
   const members = await db.member.findMany({ where: { xeroContactId: { in: contactIds } }, select: { id: true, xeroContactId: true } });
   if (members.length === 0) return byDocument;
   const grants = await db.adminCreditAdjustmentRequest.findMany({
     where: { ...EARLIER_OWN_MONEY_GRANT_WHERE, memberId: { in: members.map((member) => member.id) } },
-    select: { memberId: true, amountCents: true, status: true, reviewedAt: true, createdAt: true },
+    select: { memberId: true, amountCents: true, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true },
   });
   if (grants.length === 0) return byDocument;
   // The club's calendar, read through the caller's client (it may hold the member's ledger key).
   const zone = await readClubTimeZoneThrough(db);
   // Approval is when a grant became credit; a request approved later than it was made counts from then,
   // and a pending one from when it was asked for.
-  const approved = grants.map((grant) => ({ ...grant, on: clubCalendarDateOf(grant.reviewedAt ?? grant.createdAt, zone) }));
+  const approved = grants.map((grant) => ({
+    ...grant, on: clubCalendarDateOf(grant.reviewedAt ?? grant.createdAt, zone), confirmedDifferentFrom: new Set(ownMoneyConfirmedDocumentIds(grant.ownMoneyGrantConfirmation)),
+  }));
   const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));
   for (const document of documents) {
     const from = document.documentDate ? calendarDateOfDateOnlyInstant(document.documentDate) : null;
-    const counted: EarlierGrantCents = { cents: 0, pendingCents: 0 };
+    const counted: EarlierGrantCents = { cents: 0, pendingCents: 0, confirmedDifferentCents: 0 };
     for (const grant of approved) {
       if (contactByMember.get(grant.memberId) !== document.xeroContactId) continue;
       if (from && compareCalendarDates(grant.on, from) < 0) continue;
       counted.cents += grant.amountCents;
       if (grant.status === "PENDING") counted.pendingCents += grant.amountCents;
+      if (grant.confirmedDifferentFrom.has(document.id)) counted.confirmedDifferentCents += grant.amountCents;
     }
     byDocument.set(document.id, counted);
   }

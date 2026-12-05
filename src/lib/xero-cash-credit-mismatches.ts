@@ -132,7 +132,10 @@ export function xeroCashCreditMismatches(
   // Past the hold-back, a grant may be the same money as the converted credit Xero still backs: a second part,
   // resolved differently, so the officer is never told to deduct credit the hold-back already accounts for.
   const grantCents = settled && !backing.appReceipt ? backing.earlierOwnMoneyGrantCents : 0;
-  const duplicateCents = Math.min(appCents, Math.max(0, grantCents - room.unconvertedCents));
+  // #5527: a grant whose approver confirmed on the record it was different money from this document is not
+  // advice to deduct: the stored confirmation is the approver's answer, read, never re-derived.
+  const unconfirmedGrantCents = Math.max(0, grantCents - (settled && !backing.appReceipt ? backing.earlierConfirmedDifferentGrantCents ?? 0 : 0));
+  const duplicateCents = Math.min(appCents, Math.max(0, unconfirmedGrantCents - room.unconvertedCents));
   if (coveredCents + duplicateCents > 0) {
     const pendingCents = Math.min(grantCents, backing.earlierPendingOwnMoneyGrantCents);
     mismatches.push(earlierGrantMismatch(word, splitByPending(coveredCents, duplicateCents, pendingCents)));
