@@ -4,13 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { LineAmountTypes, type LineItem } from "xero-node";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
-import { changeFeeLineItem } from "@/lib/xero-modification-line-items";
+import { CHANGE_FEE_LINE_DESCRIPTION, changeFeeLineItem } from "@/lib/xero-modification-line-items";
 import { stableDigest } from "@/lib/stable-digest";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import type { PostedRevenueLeg } from "@/lib/member-money/internal/components";
 import { buildPrimaryInvoiceLines, type PrimaryInvoiceLineInput } from "@/lib/xero-primary-invoice-lines";
 import { BASELINE_XERO_TAX_RENDERING, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import {
+  confirmBilledCombinedGroupInvoice,
   planCombinedGroupInvoice,
   planReplayedCombinedGroupInvoice,
   type CombinedGroupInvoiceChild,
@@ -138,9 +139,66 @@ describe("planCombinedGroupInvoice (#4525, ALP-437)", () => {
   });
 
   it("is ALREADY_COVERED when another invoice still covers one of a child's components", () => {
-    const result = plan(twoChildren(), { liveCoverage: [{ account: "BOOKING_REVENUE", chargeIdentity: stay("child-b") }] });
+    const result = plan(twoChildren(), { liveCoverage: [{ account: "BOOKING_REVENUE", chargeIdentity: stay("child-b"),
+      documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: "inv-child-b" }] });
     expect(result).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
     expect(result).not.toHaveProperty("coverage");
+  });
+});
+
+describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
+  const confirm = (children: CombinedGroupInvoiceChild[], billed: (lines: LineItem[]) => LineItem[]) => {
+    const planned = plan(children);
+    return confirmBilledCombinedGroupInvoice(planned, billed(planned.lines));
+  };
+  /** Two children at the same price, told apart only by their guests' names. */
+  const samePriced = () => twoChildren().map((c, index) => {
+    const priced = child(c.bookingId, c.lodgeId, 4500, 0, [leg(c.bookingId, "BOOKING_REVENUE", stay(c.bookingId), 9000)]);
+    return { ...priced, stayLines: priced.stayLines.map((line) => ({ ...line, description: `${index === 0 ? "Ana One" : "Ben Two"}: ${line.description}` })) };
+  });
+
+  it("stands when Xero bills the lines sent, its unit amounts and descriptions read back with rounding noise and padding", () => {
+    // The change-fee line is known by its exact words (`splitStayAndFeeCents`), so only stay lines are padded.
+    const result = confirm(twoChildren(), (lines) => lines.map((line) => ({ ...line, unitAmount: line.unitAmount! + 1e-9,
+      description: line.description === CHANGE_FEE_LINE_DESCRIPTION ? line.description : ` ${line.description} ` })));
+    expect(result).toMatchObject({ outcome: "COVERED" });
+  });
+
+  it("is a conflict when two same-priced children's lines come back swapped, every total the same", () => {
+    const children = samePriced();
+    const result = confirm(children, (lines) => {
+      const half = children[0]!.stayLines.length;
+      return [...lines.slice(half), ...lines.slice(0, half)];
+    });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringContaining("line 1's description differs"),
+      frozenMapping: { componentTaxCodes: [] } });
+    expect(result).not.toHaveProperty("coverage");
+  });
+
+  it("is a conflict when two children's stay lines come back swapped with the same total", () => {
+    const children = twoChildren();
+    const result = confirm(children, (lines) => {
+      const a = children[0]!.stayLines.length;
+      const b = children[1]!.stayLines.length;
+      return [...lines.slice(a, a + b), ...lines.slice(0, a), ...lines.slice(a + b)];
+    });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringMatching(/line 1's (quantity|unit amount) differs/) });
+  });
+
+  it("names the line when only a change-fee line differs, its cents the same: LINES_DIFFER, never a cents reason", () => {
+    const result = confirm(twoChildren(), (lines) => lines.map((line, index) =>
+      index === lines.length - 1 ? { ...line, quantity: 2, unitAmount: line.unitAmount! / 2 } : line));
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringContaining(`line ${twoChildren().flatMap((c) => [...c.stayLines, ...c.feeLines]).length}'s quantity differs`) });
+  });
+
+  it("is a conflict when Xero bills another number of lines", () => {
+    const result = confirm(twoChildren(), (lines) => [...lines, { description: "Rounding", quantity: 1, unitAmount: 0 }]);
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringMatching(/^the invoice Xero returned bills other lines than were planned: (\d+) lines planned, \d+ billed$/) });
+  });
+
+  it("keeps a conflict the primary invoice's own check finds first", () => {
+    const result = confirm(twoChildren(), (lines) => lines.map((line, index) => (index === 0 ? { ...line, unitAmount: line.unitAmount! - 1 } : line)));
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS", problem: "the invoice Xero returned bills other lines than were planned" });
   });
 });
 
