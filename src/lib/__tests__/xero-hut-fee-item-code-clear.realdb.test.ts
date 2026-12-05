@@ -31,7 +31,7 @@ vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")
 // The real audit writer, which one test makes refuse its next write.
 const auditFault = vi.hoisted(() => ({ failNext: false }));
 vi.mock("@/lib/audit", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/audit")>();
+  const actual = (await importOriginal()) as typeof import("@/lib/audit");
   return {
     ...actual,
     createAuditLog: (...args: Parameters<typeof actual.createAuditLog>) => {
