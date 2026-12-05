@@ -2368,7 +2368,9 @@ copies of `60_000` is open work in #5351 part E; #5349 is closed.
   at Node's default) needs a larger heap: set
   `NODE_OPTIONS=--max-old-space-size=<MiB>` on the command. The script passes
   exactly that one option to the measured Vitest run and drops any other
-  `NODE_OPTIONS`; keep the size below the machine's free memory.
+  `NODE_OPTIONS`. This value is a heap ceiling, not a memory reservation.
+  Keep it below the machine's free memory to leave room for PostgreSQL and
+  memory outside the Node heap.
 - **Not covered: the migration-drift job's five plain `.test.ts` database
   suites.** `xero-member-grouping-migration`, `email-message-annotation-strip`,
   `public-book-now-default-off-migration`, `booking-guest-range-triggers` and
