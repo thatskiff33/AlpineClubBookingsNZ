@@ -333,9 +333,11 @@ async function releaseIfVoidFinished(settlementId: string, invoiceId: string): P
  * writes the bound invoice's manifest if it has none yet (its own record
  * failed or has not run), and turns its ALREADY_COVERED conflict behind this
  * invoice's cover into cover at the next generation, under the conflict's
- * successor key (owner decision, 25 Nov 2026, #4525). Never on an invoice
- * carrying money: the caller decides that, and that invoice's replacement
- * keeps its conflict. Never throws: true once the invoice's manifests are
+ * successor key (owner decision, 25 Nov 2026, #4525). Then each child the
+ * released manifests froze gets the same for its own primary invoice's
+ * ALREADY_COVERED conflict (`coverPrimaryConflictAfterRelease`, #5478). Never
+ * on an invoice carrying money: the caller decides that, and that invoice's
+ * replacement, and a child's primary, keep their conflicts. Never throws: true once the invoice's manifests are
  * released (the retry's own failure is logged by the recorder), false when
  * the release itself failed and was logged.
  */

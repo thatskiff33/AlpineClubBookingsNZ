@@ -744,15 +744,51 @@ not say which child each bills. The replay reads its children from the stored
 request's `childBookingIds`. A request written before that key existed falls
 back to the children committed now, matched on totals only, so there a child
 swapped for another with the same charges would be covered in its place: a
-stated limit of those older rows. A primary invoice and a combined invoice
-never both live-cover one component (a partial unique index). A primary invoice
-raised for a child while a combined invoice covers its charge is refused by
-that index (P2002): its recorder, old or new code, plans no `ALREADY_COVERED`
-against combined cover, so it writes no manifest row and logs "Another run
-recorded the primary invoice's manifest first", and nothing records it later (a
-primary replay runs only when its CREATE runs again against an already-bound
-invoice, which nothing schedules). The combined cover stands, so nothing is
-recorded as billed twice; that primary invoice is a stated gap in the manifest.
+stated limit of those older rows. A built plan is also held to the lines Xero
+says the invoice bills, line by line in the order sent (#5479): the count, each
+line's trimmed description, quantity and unit amount in cents, after the
+primary invoice's own cents and tax check
+(`confirmBilledCombinedGroupInvoice`). The first difference is a conflict,
+`STAY_CENTS` on a stay line, `FEE_CENTS` on a change-fee line, so two children's
+lines swapped at the same total cover nothing. This relies on Xero echoing the
+descriptions it was sent; any other difference is a visible conflict.
+
+A primary invoice and a combined invoice never both live-cover one component
+(a partial unique index). A group child can still get a primary invoice of its
+own while the organiser's combined invoice covers its charge: the organiser
+pays by card after the Internet Banking combined invoice was raised, the
+settlement abandons that invoice and queues one primary invoice per child.
+That primary's recorder reads live invoice cover (`readLiveInvoiceCoverage`)
+in its own transaction and plans `ALREADY_COVERED` against it
+(`alreadyCoveredPlan`, the rule the combined invoice's plan uses too), so it
+records a visible conflict row with no coverage instead of meeting the index
+(#5478). A COVERED plan that loses the race for its coverage key retries once
+(`retryLostCoverageRace`) and then sees the winner. Cover on release extends to
+the primary: its conflict's successor, under the primary key plus
+`|after-release`, covers the components at the next generation once the
+combined cover is released. The recorder tries it after its own row; the
+release (`releaseCombinedGroupInvoiceManifest`, so the sweep too) tries it,
+after its release commits, for each child its released manifests froze
+(`coverPrimaryConflictAfterRelease`), re-planning from the stored lines of the
+CREATE operation that names the conflict's invoice. An update of that invoice
+stands on the successor. While the combined invoice carries money and keeps
+its cover, the conflict stays. The refund roles' own cover read does not yet
+skip released cover (`release: { is: null }`); that is #5724, separate from
+this. Primaries refused before this release have no row, and none is
+backfilled; a read-only query lists them:
+
+```sql
+SELECT o."id", o."localId" AS "paymentId", p."bookingId", o."xeroObjectId"
+FROM "XeroSyncOperation" o
+JOIN "Payment" p ON p."id" = o."localId"
+JOIN "Booking" b ON b."id" = p."bookingId"
+WHERE o."entityType" = 'INVOICE' AND o."operationType" = 'CREATE'
+  AND o."localModel" = 'Payment' AND o."status" = 'SUCCEEDED'
+  AND o."xeroObjectId" IS NOT NULL AND b."parentBookingId" IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM "MemberMoneyExportManifest" m
+    WHERE m."documentRole" = 'PRIMARY_BOOKING_INVOICE' AND m."bookingId" = b."id");
+```
+
 Coverage ends only by an insert-only `MemberMoneyExportCoverageRelease` row,
 written by `releaseCombinedGroupInvoiceManifest` (from the void handlers, the
 recorder or the payments cycle's sweep below) when Xero holds the invoice void
