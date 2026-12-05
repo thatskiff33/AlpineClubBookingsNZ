@@ -35,6 +35,7 @@ import {
   type CalendarDate,
   type ClubDateFormat,
 } from "@/lib/club-time";
+import { formatCentsPlain } from "@/lib/utils";
 
 export type RevenueGranularity = "daily" | "weekly" | "monthly";
 
@@ -187,6 +188,40 @@ export function buildRevenueSeries(
     granularity,
     data: Array.from(buckets.values()),
   };
+}
+
+/** The CSV heading of each revenue period's start as an ISO date (#5348). */
+const REVENUE_PERIOD_START_CSV_HEADING = "Period start (ISO)";
+
+/**
+ * The reports CSV's booked-revenue table: a heading row, then one row per
+ * bucket. The first column is the bucket's `periodStart` as written by
+ * `buildRevenueSeries` (the bucket key, a club-calendar date-only value), so
+ * the file sorts and imports the same in every club date format (#5348). The
+ * second is the period text in the club's format, exactly as the chart's
+ * tooltip writes it.
+ */
+export function buildRevenueCsvRows(
+  granularity: RevenueGranularity,
+  data: readonly Pick<
+    RevenueDataPoint,
+    "periodStart" | "tooltipLabel" | "revenueCents" | "bookingCount"
+  >[],
+): string[][] {
+  return [
+    [
+      REVENUE_PERIOD_START_CSV_HEADING,
+      getRevenueGranularityLabel(granularity),
+      "Booked Revenue",
+      "Distinct Bookings",
+    ],
+    ...data.map((entry) => [
+      entry.periodStart,
+      entry.tooltipLabel,
+      formatCentsPlain(entry.revenueCents),
+      String(entry.bookingCount),
+    ]),
+  ];
 }
 
 export function buildBookingTrendSeries(
