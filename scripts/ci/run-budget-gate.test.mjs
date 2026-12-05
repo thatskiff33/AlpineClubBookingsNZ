@@ -47,6 +47,36 @@ describe("planBudgetGate", () => {
     });
   });
 
+  it("adds --main-push on a push to main, and on nothing else (#5686)", () => {
+    const push = { BUDGET_BASE: "abc123", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" };
+    expect(planBudgetGate(push)).toEqual({
+      ok: true,
+      fetch: null,
+      gate: { command: "pnpm", args: ["run", "quality:budget", "--base", "abc123", "--main-push"] },
+    });
+    // With a trusted upstream too: the flag never sits where `--upstream-ref` reads its value.
+    const withUpstream = planBudgetGate({ ...push, BUDGET_UPSTREAM_REPO: "owner/repo" });
+    expect(withUpstream.ok && withUpstream.gate.args).toEqual([
+      "run",
+      "quality:budget",
+      "--base",
+      "abc123",
+      "--main-push",
+      "--upstream-ref",
+      UPSTREAM_LOCAL_REF,
+    ]);
+
+    for (const other of [
+      { GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/12/merge" },
+      { GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/heads/main" },
+      { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/epic/5686" },
+      { GITHUB_EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/main" },
+    ]) {
+      const plan = planBudgetGate({ BUDGET_BASE: "origin/main", ...other });
+      expect(plan.ok && plan.gate.args).toEqual(["run", "quality:budget", "--base", "origin/main"]);
+    }
+  });
+
   it.each([
     "owner",
     "owner/repo/extra",
