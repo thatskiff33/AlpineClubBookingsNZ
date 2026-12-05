@@ -917,7 +917,7 @@ export async function createXeroInvoiceForBooking(
     // by hand. The operations panel's payment repair must NOT be used on an
     // email-only PARTIAL — it records a payment against an unpaid
     // Internet Banking invoice — and is refused for exactly that case
-    // (partialInvoiceOperationHasPaymentFault in xero-operation-retry.ts).
+    // (partialInvoiceOperationHasPaymentFault in xero-partial-invoice-retry.ts).
     const invoiceEmailGate = shouldEmailInvoice
       ? await resolveBookingEmailGate(
           { bookingId },
