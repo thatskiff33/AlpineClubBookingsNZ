@@ -21,7 +21,7 @@ import {
   writeWithLiveCharge,
 } from "./refund-family";
 import { postRefundObligation, refundDebtor } from "./refund-obligations";
-import { postCloseOut } from "./refund-closes";
+import { closeOutRevenue, postCloseOut } from "./refund-closes";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 
 /**
@@ -247,8 +247,8 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
  * still open, Cr booking revenue for `amountCents` gross, taxed as the booking was (its tax anchor date), and
  * collected from the receipts on the task's payment, oldest first, as far as they still hold money. Keyed by the
  * chain tip of `refund-close-out:<task>`, so a hand-back kept, put back on the queue (`reverseHandBackCloseOut`) and
- * kept again posts again, while a replay posts nothing. No live R05 (a task raised before the journal, or on a
- * booking whose R01 is not in it): nothing posts. Called after the dismissal's status claim, under its `lock(1)`,
+ * kept again posts again, while a replay posts nothing. Before M4d, a booking with R01 has no R05: debit the
+ * receivable instead. Without R01 nothing posts. Called after the dismissal's status claim, under its `lock(1)`,
  * booking row and Payment row; a refusal rolls the dismissal back. A debt whose open cents differ from the task's
  * amount (census-flagged drift) is not closed out at either figure: `"debt-differs"`, which the door refuses.
  */
@@ -263,13 +263,22 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
   if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return "nothing";
   await lockMemberMoneyPayment(tx, input.bookingId);
   const live = (await refundObligationChain(tx, "hand-back", input.taskId)).live;
-  if (!live) return "nothing";
   const eventKey = await memberMoneyChainTip(tx, memberMoneyEventKeys.refundCloseOut(input.taskId));
   if (await eventPosted(tx, eventKey)) return "nothing";
-  if (refundFamilyOpenCents(await readMemberMoneyApplicationState(tx, input.bookingId), live) !== input.amountCents) return "debt-differs";
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   const booking = { bookingId: input.bookingId, lodgeId };
-  const tip = await refundFamilyTip(tx, context, booking, live, await refundDebtor(tx, input.bookingId, "booking-row"));
+  const debtor = await refundDebtor(tx, input.bookingId, "booking-row");
+  const reason = "Hand-back declined by the member: the club keeps it";
+  if (!live) {
+    await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, reason,
+      source: { kind: "OFFICER_FACT", id: input.taskId, version: eventKey }, legs: [
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: input.amountCents, debtor, booking, evidence: { unapplied: true, recordId: input.taskId } },
+        await closeOutRevenue(tx, context, booking, input.taskId, input.amountCents, eventKey),
+      ] }, { liveChargeCents: await readBookingLiveChargeCents(tx, input.bookingId) + input.amountCents });
+    return "posted";
+  }
+  if (refundFamilyOpenCents(await readMemberMoneyApplicationState(tx, input.bookingId), live) !== input.amountCents) return "debt-differs";
+  const tip = await refundFamilyTip(tx, context, booking, live, debtor);
   if (!tip) throw new MemberMoneyPlanError([`hand-back ${input.taskId} names a refund debt with no live tip, so the club cannot keep it`]);
   const rows = input.paymentId === null ? [] : await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId, amountCents: { gt: 0 } },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
@@ -278,7 +287,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
   return (await postCloseOut(tx, context, { booking, rootKey: live, tip, receipts, recordId: input.taskId, restCents: input.amountCents, eventKey,
-    actorMemberId: input.actorMemberId, reason: "Hand-back declined by the member: the club keeps it" })) > 0 ? "posted" : "nothing";
+    actorMemberId: input.actorMemberId, reason })) > 0 ? "posted" : "nothing";
 }
 
 /**

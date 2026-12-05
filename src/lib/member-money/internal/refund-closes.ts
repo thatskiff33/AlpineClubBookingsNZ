@@ -40,6 +40,15 @@ import type { CardRefundObligationRef } from "./refund-reservations";
 
 type Db = Prisma.TransactionClient;
 
+export async function closeOutRevenue(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], booking: { bookingId: string; lodgeId: string }, recordId: string, grossCents: number, eventKey: MemberMoneyEventKey) {
+  const first = memberMoneyEventKeys.refundCloseOut(recordId);
+  const prior = first === eventKey ? null : await tx.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: first }, select: { journal: { select: { lines: { where: { account: "BOOKING_REVENUE" } } } } } });
+  const line = prior?.journal?.lines[0];
+  const treatment = line ? { frozenTax: line.taxCode === null ? "untaxed" as const : { taxCode: line.taxCode, grossCents: line.grossCents!, netCents: line.netCents!, taxCents: line.taxCents! } }
+    : { taxAnchorDate: await readBookingTaxAnchorDate(tx, booking.bookingId, context.zone) };
+  return { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents, booking, ...treatment, chargeIdentity: refundCloseOutIdentity(booking.bookingId, recordId), evidence: { recordId, restCents: grossCents } } as const;
+}
+
 export type PaidAnotherWayRest = "club-keeps" | "still-owed";
 
 export interface PaidAnotherWayJournalClose {
@@ -168,8 +177,7 @@ export async function postCloseOut(tx: Db, context: Parameters<typeof writeWithL
     reason: args.reason,
     legs: [
       { type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: input.restCents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence },
-      { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: input.restCents, booking,
-        taxAnchorDate: await readBookingTaxAnchorDate(tx, booking.bookingId, context.zone), chargeIdentity: refundCloseOutIdentity(booking.bookingId, input.recordId), evidence },
+      await closeOutRevenue(tx, context, booking, input.recordId, input.restCents, eventKey),
     ],
     applications }, { liveChargeCents: liveAfter });
   return 1;
