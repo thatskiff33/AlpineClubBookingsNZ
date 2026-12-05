@@ -27,6 +27,10 @@ export default defineConfig({
     // The async-local-storage global sits between them: Next captures it at
     // MODULE EVALUATION, so it must be set before vitest.setup.ts imports
     // anything that reaches Next. See that file for why it is not a one-liner.
+    // #5351: vitest.setup.ts also applies the realdb timeout policy
+    // (`src/lib/__tests__/support/realdb-timeouts.ts`) to `*.realdb.test.ts`
+    // files. It is not a `projects` split by file pattern: tried for #5351,
+    // that split collected no files. See docs/TESTING.md, "Realdb timeout policy".
     setupFiles: [
       "./vitest.clock-setup.ts",
       "./vitest.async-local-storage-setup.ts",
