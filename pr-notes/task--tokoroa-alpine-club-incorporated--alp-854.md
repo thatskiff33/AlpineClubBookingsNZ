@@ -24,7 +24,17 @@ in `src/lib/xero-membership-sync.ts` (blanked by the `charge` rule; nothing
 reads it back). Because a subscription invoice's email error is now readable,
 Xero Operations would have told an officer to send it from Xero; a PARTIAL
 subscription invoice row now points to its charge's Retry on the Subscriptions
-page instead. Booking rows keep their wording.
+page instead. Booking rows keep their wording. So that change did not grow
+`xero-operation-retry.ts` or its retry decision past their size limits, the
+"is this partial invoice a payment problem" check and both refusal texts moved
+unchanged into `src/lib/xero-partial-invoice-retry.ts`.
+
+Pre-existing, outside #5718 and not changed: in one `kept-change-realdb` run,
+`edit-quoted-figures.realdb.test.ts` ("the date-only writer refuses the earlier
+tier's split without writing anything") failed once. It passed in three later
+full runs and on its own; this branch touches no booking-edit code.
+
+- None — built to the plan in #5718.
 
 ## Concurrency And Lock Impact
 
