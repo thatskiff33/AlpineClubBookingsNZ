@@ -33,10 +33,10 @@ function makeRepo(extraFiles) {
   return root;
 }
 
-function runGate(root, body) {
+function runGate(root, body, extraArgs = []) {
   const bodyPath = join(root, "body.md");
   writeFileSync(bodyPath, body);
-  const result = spawnSync(process.execPath, [script, bodyPath, "--base", "base"], {
+  const result = spawnSync(process.execPath, [script, bodyPath, "--base", "base", ...extraArgs], {
     cwd: root,
     encoding: "utf8",
   });
@@ -300,6 +300,109 @@ describe("pr:check offline gate runner", () => {
     expect(result.output).toContain("PASS  PR size");
     expect(result.output).not.toContain("warning(s)");
     expect(result.status).toBe(0);
+  });
+
+  /*
+    #5308: both sections may come from the branch's committed notes file. The
+    fixture's branch is `work`, so the file is `pr-notes/work.md`.
+  */
+  it("passes on the committed notes file alone and names each section's source", () => {
+    const sections = BODY_WITHOUT_FRAGMENT.slice(BODY_WITHOUT_FRAGMENT.indexOf("## Plan Deviation"));
+    const summaryOnly = "## Summary\n\n- documents a thing\n";
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/work.md": sections });
+    let result = runGate(root, summaryOnly);
+    // A docs-only diff owes no declaration, but a notes file that has one is
+    // still judged, exactly as the description's would be.
+    expect(result.output).toContain("PASS  Concurrency declaration (from pr-notes/work.md; branch work)");
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md; branch work)");
+    expect(result.status, result.output).toBe(0);
+
+    result = runGate(root, BODY_WITHOUT_FRAGMENT);
+    expect(result.output).toContain("PASS  Concurrency declaration (from description; branch work)");
+    expect(result.output).toContain("PASS  Plan deviation (from description; branch work)");
+
+    // CI reads the commit, so an uncommitted edit to the file changes nothing.
+    writeFileSync(join(root, "pr-notes", "work.md"), "# emptied\n");
+    result = runGate(root, summaryOnly);
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md; branch work)");
+  });
+
+  it("never takes a changelog marker from the notes file", () => {
+    root = makeRepo({
+      "src/lib/thing.ts": "export const value = 1;\n",
+      "pr-notes/work.md": `${BODY_WITHOUT_FRAGMENT}\nchangelog: none — internal refactor\n`,
+    });
+    const { status, output } = runGate(root, BODY_WITHOUT_FRAGMENT);
+    expect(output).toContain("FAIL  Changelog fragment");
+    expect(status).toBe(1);
+  });
+
+  it("reports a section found nowhere as missing", () => {
+    root = makeRepo({ "prisma/schema.prisma": "model A { id Int @id }\n", "pr-notes/other.md": BODY_WITHOUT_FRAGMENT });
+    const result = runGate(root, "## Summary\n\n- changes the schema\n\nchangelog: none — test fixture\n");
+    expect(result.output).toContain("FAIL  Concurrency declaration (missing; branch work)");
+    expect(result.output).toContain("FAIL  Plan deviation (missing; branch work)");
+    // The misnamed file is still not read; the message only points at it.
+    expect(result.output).toContain("Found pr-notes/other.md; this branch's file is pr-notes/work.md.");
+    expect(result.status).toBe(1);
+  });
+
+  /*
+    #5308 review: CI names the notes file from the pull request's head ref, the
+    branch's name on GitHub. Locally that is the upstream's remote name when
+    one is set, `--branch` when given, else the current branch.
+  */
+  const NOTES_ONLY_BODY = "## Summary\n\n- documents a thing\n";
+  const PLAN_NOTES = "## Plan Deviation\n\n- None\n";
+
+  it("names the notes file from the upstream's remote name when it differs from the local branch", () => {
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/task--club--work.md": PLAN_NOTES });
+    const remote = mkdtempSync(join(tmpdir(), "pr-body-remote-"));
+    try {
+      execFileSync("git", ["init", "--quiet", "--bare", remote]);
+      const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+      git("remote", "add", "origin", remote);
+      git("push", "--quiet", "-u", "origin", "work:task/club/work");
+      const result = runGate(root, NOTES_ONLY_BODY);
+      expect(result.output).toContain("PASS  Plan deviation (from pr-notes/task--club--work.md; branch task/club/work)");
+      expect(result.status, result.output).toBe(0);
+    } finally {
+      rmSync(remote, { recursive: true, force: true });
+    }
+  });
+
+  it("names the notes file from the current branch when there is no upstream", () => {
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/task--club--work.md": PLAN_NOTES });
+    const result = runGate(root, NOTES_ONLY_BODY);
+    expect(result.output).toContain("FAIL  Plan deviation (missing; branch work)");
+    expect(result.output).toContain("Found pr-notes/task--club--work.md; this branch's file is pr-notes/work.md.");
+    expect(result.status).toBe(1);
+  });
+
+  it("names the notes file from --branch when given", () => {
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/task--club--work.md": PLAN_NOTES });
+    const result = runGate(root, NOTES_ONLY_BODY, ["--branch", "task/club/work"]);
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/task--club--work.md; branch task/club/work)");
+    expect(result.status, result.output).toBe(0);
+  });
+
+  it("reads no notes file on a detached HEAD unless --branch names one", () => {
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/work.md": PLAN_NOTES });
+    execFileSync("git", ["checkout", "--quiet", "--detach"], { cwd: root });
+    let result = runGate(root, NOTES_ONLY_BODY);
+    expect(result.output).toContain("FAIL  Plan deviation (missing; no branch (detached HEAD))");
+    expect(result.status).toBe(1);
+    result = runGate(root, NOTES_ONLY_BODY, ["--branch", "work"]);
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md; branch work)");
+    expect(result.status, result.output).toBe(0);
+  });
+
+  it("fails a pull request that writes a notes path the release step cannot retire", () => {
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/sub/work.md": PLAN_NOTES });
+    const result = runGate(root, BODY_WITHOUT_FRAGMENT);
+    expect(result.output).toContain("FAIL  Plan deviation (branch work)");
+    expect(result.output).toContain("pr-notes/sub/work.md cannot be a notes file");
+    expect(result.status).toBe(1);
   });
 
   /*

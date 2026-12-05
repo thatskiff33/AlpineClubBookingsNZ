@@ -78,6 +78,7 @@ import {
   releaseDateToday,
 } from "./compile-changelog.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { PR_NOTES_DIR } from "../lib/pr-notes.mjs";
 import {
   compareReleaseParts as compareParts,
   formatReleaseParts as formatParts,
@@ -152,6 +153,7 @@ export const RELEASE_PREP_PATHS = Object.freeze([
   "package.json",
   FRAGMENTS_DIRNAME,
   ALLOWANCE_DIR,
+  PR_NOTES_DIR,
   UPGRADING_PATH,
   RELEASE_NOTES_DIR,
 ]);
@@ -900,7 +902,8 @@ export function prepareRelease({
   if (docs.describe.length === 0) log("  - nothing to change");
   docs.describe.forEach((line) => log(`  - ${line}`));
 
-  // Stage deletions too: the compiler removes consumed fragments and spent allowances.
+  // Stage deletions too: the compiler removes consumed fragments, spent allowances
+  // and merged PR notes files (#5308).
   const stagePaths = RELEASE_PREP_PATHS.filter(
     (relative) => fs.existsSync(path.join(repoRoot, relative)),
   );
