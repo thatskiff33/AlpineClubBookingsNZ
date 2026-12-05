@@ -2542,7 +2542,7 @@ describe("outcome writes never replace a recorded success (#4356, INV-INT-029)",
       const { row, store } = oneRow("RUNNING");
       onModuleClient(store);
       await expect(
-        completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { ...lateObject, responsePayload: { emailError: "smtp down" }, lastErrorMessage: "late" }),
+        completeXeroSyncOperation(xeroClaim("op_shared", EARLIER), { ...lateObject, responsePayload: { invoiceSendError: "smtp down" }, lastErrorMessage: "late" }),
       ).resolves.toBeNull();
       expect(row).toMatchObject({ status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT, xeroObjectId: null });
       expect(trace).not.toHaveBeenCalled();

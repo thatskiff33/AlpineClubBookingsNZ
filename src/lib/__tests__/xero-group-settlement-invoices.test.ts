@@ -368,10 +368,13 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
           cancelledAfterInvoiceCreation: true,
-          invoiceEmailSuppressed: true,
+          invoiceSendSkipped: true,
         }),
       })
     );
+    // #5718: "never emailed" survives the real payload redactor.
+    const { sanitizeForJson } = (await vi.importActual("@/lib/xero-sync")) as typeof import("@/lib/xero-sync");
+    expect(sanitizeForJson(mocks.completeSync.mock.calls.at(-1)?.[1].responsePayload)).toMatchObject({ invoiceSendSkipped: true });
   });
 
   it("voids and suppresses email when cancellation wins while createInvoices is in flight", async () => {
@@ -412,7 +415,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
           cancelledAfterInvoiceCreation: true,
-          invoiceEmailSuppressed: true,
+          invoiceSendSkipped: true,
         }),
       })
     );
@@ -1212,7 +1215,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
           cancelledAfterInvoiceCreation: true,
-          invoiceEmailSuppressed: true,
+          invoiceSendSkipped: true,
         }),
       })
     );
@@ -1340,6 +1343,9 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
         responsePayload: expect.objectContaining({ abandonedAfterInvoiceCreation: true }),
       })
     );
+    // #5718: "never emailed" survives the real payload redactor.
+    const { sanitizeForJson } = (await vi.importActual("@/lib/xero-sync")) as typeof import("@/lib/xero-sync");
+    expect(sanitizeForJson(mocks.completeSync.mock.calls.at(-1)?.[1].responsePayload)).toMatchObject({ invoiceSendSkipped: true });
   });
 
   it("does not email an invoice the settlement stopped pointing at before the email gate", async () => {
@@ -1355,7 +1361,9 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
 
     expect(mocks.accountingApi.emailInvoice).not.toHaveBeenCalled();
     const completion = mocks.completeSync.mock.calls.at(-1)?.[1];
-    expect(completion.responsePayload).toMatchObject({ abandonedBeforeInvoiceEmail: true });
+    // #5718: through the real payload redactor, which blanks any key that says "email".
+    const { sanitizeForJson } = (await vi.importActual("@/lib/xero-sync")) as typeof import("@/lib/xero-sync");
+    expect(sanitizeForJson(completion.responsePayload)).toMatchObject({ abandonedBeforeInvoiceSend: true, invoiceSendSkipped: true });
     // The link was written ACTIVE beside the pointer; whoever retired the
     // invoice deactivated it, so the completion writes none.
     expect(completion.extraLinks).toBeUndefined();
