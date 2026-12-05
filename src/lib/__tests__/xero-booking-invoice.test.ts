@@ -1055,6 +1055,36 @@ describe("createXeroInvoiceForBooking", () => {
       expect(mocks.allocateAppliedCreditForBooking).toHaveBeenCalledTimes(2);
     });
 
+    // #5721: the run that sent the card payment threw before its completion wrote the payment's link, so the
+    // replay that closes the row writes it, from the payment that run stored, and never asks Xero for it.
+    it("writes the card payment's INVOICE_PAYMENT link on the replay from the stored payment, and none when no payment is stored", async () => {
+      const replay = async (stored: unknown) => {
+        mocks.completeXeroSyncOperation.mockClear();
+        mocks.prisma.xeroSyncOperation.findUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
+          (args?.select?.responsePayload ? { responsePayload: stored } : { invoiceEmailDelivery: null }));
+        mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ xeroInvoiceId: "inv_1", xeroInvoiceNumber: "INV-1" }));
+        await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_replay") })).resolves.toBe("inv_1");
+        return mocks.completeXeroSyncOperation.mock.calls.at(-1)![1] as { status: string; extraLinks?: unknown[] };
+      };
+      try {
+        // A failed first run's row (`failXeroSyncOperation` keeps the payment beside the error).
+        const failedRun = await replay({ error: { message: "allocation refused" }, payment: { paymentID: "xpay_1", amount: 70, invoiceNumber: "INV-1" } });
+        expect(failedRun.status).toBe("SUCCEEDED");
+        expect(failedRun.extraLinks).toEqual([{
+          localModel: "Payment", localId: "pay_1", xeroObjectType: "PAYMENT", xeroObjectId: "xpay_1", xeroObjectNumber: "INV-1",
+          role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amount: 70 },
+        }]);
+        // A waiting run's kept outcome names the same payment, under the same key.
+        const waitedRun = await replay({ allocationWaiting: true, invoice: {}, payment: { paymentID: "xpay_1", amount: 70 } });
+        expect(waitedRun.extraLinks).toEqual([expect.objectContaining({ role: "INVOICE_PAYMENT", xeroObjectId: "xpay_1" })]);
+        // No payment stored (none was sent, or its write failed): no id is guessed and none is looked up.
+        for (const stored of [null, { payment: null, paymentSkipped: true }]) expect((await replay(stored)).extraLinks).toEqual([]);
+        for (const call of Object.values(mocks.xeroClientInstance.accountingApi)) expect(call).not.toHaveBeenCalled();
+      } finally {
+        mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ invoiceEmailDelivery: null });
+      }
+    });
+
     it("still fails a queued run whose card allocation failed for good, or whose invoice email failed", async () => {
       mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking());
       const refused = new Error("Xero refused the allocation");
