@@ -10,19 +10,25 @@ No owner decision changed. Revision 1 of the plan was approved by the lane
 The Account Mappings panel is dirty-gated through `mappings-form-changes.ts`
 rather than the shared `useSectionEditState` hook, for two reasons:
 
-1. The hook seeds its snapshot only from `initial`, an on-mount `load` or a
-   save, but this panel loads when it is opened while Xero is connected, and
-   again on **Refresh Xero reference data** (#5203).
-2. Adopting the hook's error handling (`saveRefusalFromResponse`,
-   `ApiRefusalError`) would replace the panel's `fetchJson`/`XeroRequestError`
-   path, its 403 handling and the per-row refusal `key` (#5235).
+1. The hook supports `reload()`, but its initial `load` runs on mount. This
+   panel must wait until it is open and Xero is connected.
+2. The hook updates its saved snapshot only when the whole save succeeds. If
+   the account mappings save but the item codes fail, the panel must remember
+   the saved accounts so a retry sends only the item codes.
 
-Moving the panel onto the hook is a follow-up, linked from #5735. The panel
+Moving the panel onto the hook is tracked in #5752. The panel
 also sends only the route whose part changed: an account-only change now
 writes one audit row, not two, and an unchanged form sends nothing. The
 comparator tests live in `mappings-form-changes.test.ts`, not a new
 `hut-fee-grid.test.ts`, because `src/lib/__tests__/xero-hut-fee-grid.test.ts`
 already holds the grid model's tests. Neither route changes what it stores.
+
+The neighbouring tax controls already disable Save for an unchanged draft:
+`tax-category-mapping-card.tsx` compares the draft with the saved tax code;
+`club-tax-card.tsx` excludes an unchanged treatment from `readyToSave`.
+
+Known limit (#5753, already on main): **Refresh Xero reference data** while
+editing reloads the mappings and discards unsaved edits.
 
 ## Concurrency And Lock Impact
 

@@ -305,9 +305,9 @@ one button that reaches Xero at all only asks it a question.
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
 
-**Save Changes** is available once something on the step has changed, and a
-save sends only the part you changed: the account mappings, or the item codes
-(#5735).
+**Save Changes** is available once something on the step has changed. It saves
+the account mappings and credit-note items together, and the hut-fee and
+joining-fee items together. It sends only the group or groups you changed.
 
 Each account mapping offers only the kind of Xero account it can use: a bank
 mapping lists bank accounts, an income mapping lists revenue accounts, and so
