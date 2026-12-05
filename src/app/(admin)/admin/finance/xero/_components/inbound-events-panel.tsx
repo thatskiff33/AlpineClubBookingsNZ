@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { servedAdminPathname } from "@/lib/admin-hubs"
 import { Button } from "@/components/ui/button"
@@ -29,6 +29,7 @@ import {
   type ToggleSection,
 } from "./shared"
 import { xeroSectionId } from "./types"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   XERO_INBOUND_EVENT_CATEGORY_FILTERS,
   xeroInboundCategoryFilterValue,
@@ -95,6 +96,7 @@ export function InboundEventsPanel({
   // persisted zone rather than the viewer's (CT-4, #2870; INV-CONFIG-002).
   const clubTime = useClubTime()
   const [events, setEvents] = useState<XeroInboundEvent[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState("")
   const { error: actionError, attentionKey, fail: failAction, clear: clearActionError } = useActionFailure()
@@ -196,42 +198,27 @@ export function InboundEventsPanel({
   // in the alert above the card and the press clears the previous action's
   // failure. A load the panel runs itself (opening, a filter or page change,
   // the page's refresh token, after a replay) stays a passive notice (#4975).
-  const fetchEvents = useCallback(async (options?: { pressed?: boolean }) => {
-    setLoading(true)
-    if (options?.pressed) clearActionError()
-    else setLoadError("")
-    try {
-      const params = new URLSearchParams({
-        status: statusFilter,
-        eventCategory: categoryFilter,
-        source: "all",
-        localModel: localModelFilter,
-        localId: localIdFilter,
-        resourceId: resourceIdFilter,
-        eventType: eventTypeFilter,
-        page: String(page),
-        pageSize: String(ADMIN_LIST_DEFAULT_PAGE_SIZE),
-      })
-      if (createdFrom) params.set("createdFrom", createdFrom)
-      if (createdTo) params.set("createdTo", createdTo)
-      const data = await fetchJson<{ data?: XeroInboundEvent[]; total?: number }>(`/api/admin/xero/inbound-events?${params.toString()}`, undefined, "Failed to fetch Xero inbound events")
-      setEvents(data.data ?? [])
-      setTotal(data.total ?? 0)
-      setLoadError("")
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to load Xero inbound events"
-      if (options?.pressed) failAction(message)
-      else setLoadError(message)
-    } finally {
-      setLoading(false)
-    }
+  // The list request's query string: what the filters and page ask for.
+  const eventsQuery = useMemo(() => {
+    const params = new URLSearchParams({
+      status: statusFilter,
+      eventCategory: categoryFilter,
+      source: "all",
+      localModel: localModelFilter,
+      localId: localIdFilter,
+      resourceId: resourceIdFilter,
+      eventType: eventTypeFilter,
+      page: String(page),
+      pageSize: String(ADMIN_LIST_DEFAULT_PAGE_SIZE),
+    })
+    if (createdFrom) params.set("createdFrom", createdFrom)
+    if (createdTo) params.set("createdTo", createdTo)
+    return params.toString()
   }, [
     categoryFilter,
-    clearActionError,
     createdFrom,
     createdTo,
     eventTypeFilter,
-    failAction,
     localIdFilter,
     localModelFilter,
     page,
@@ -239,13 +226,38 @@ export function InboundEventsPanel({
     statusFilter,
   ])
 
-  useEffect(() => {
-    if (connected && open) void fetchEvents()
-  }, [connected, fetchEvents, open])
+  const fetchEvents = useCallback(async (options?: { pressed?: boolean }) => {
+    setLoading(true)
+    if (options?.pressed) clearActionError()
+    else setLoadError("")
+    try {
+      const data = await fetchJson<{ data?: XeroInboundEvent[]; total?: number }>(`/api/admin/xero/inbound-events?${eventsQuery}`, undefined, "Failed to fetch Xero inbound events")
+      setEvents(data.data ?? [])
+      setTotal(data.total ?? 0)
+      setLoadError("")
+      setLoaded(true)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to load Xero inbound events"
+      if (options?.pressed) failAction(message)
+      else setLoadError(message)
+      setLoaded(false)
+    } finally {
+      setLoading(false)
+    }
+  }, [clearActionError, eventsQuery, failAction])
 
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchEvents()
-  }, [connected, fetchEvents, open, refreshToken])
+  // One automatic load per opening, and again when the page's refresh token
+  // or the filters have changed since the last one (#5723). A failed read
+  // loads again on the next opening; a successful one stands until something
+  // changes or the admin presses Refresh.
+  useAutoLoadOncePerOpening({
+    active: connected && open,
+    needed: !loaded,
+    busy: loading,
+    load: fetchEvents,
+    refreshToken,
+    queryKey: eventsQuery,
+  })
 
   const replay = async (eventId: string) => {
     setReplayingEventId(eventId)
