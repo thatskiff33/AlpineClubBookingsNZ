@@ -25,6 +25,8 @@ import {
 import { clubFormatValues } from "@/lib/club-format-server";
 import { bankRefundVoidAnswerBodySchema, bankRefundVoidAnswerMessage, prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterCompletion } from "@/lib/bank-refund-void-answer";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
+import { dismissHandBackWithReason } from "@/lib/manual-refund-task-dismiss-reason";
+import { HAND_BACK_DISMISS_REASONS } from "@/lib/manual-refund-task-dismiss-reason-copy";
 
 const noteField = z.string().max(MANUAL_PAYMENT_NOTE_MAX).optional().nullable();
 // Explicit confirmation so closing a money task is never a single-click
@@ -99,6 +101,13 @@ const bodySchema = z.discriminatedUnion("resolution", [
       resolution: z.literal("dismissed"),
       note: noteField,
       confirmed: confirmedField,
+      /**
+       * #5355 (`INV-PAY-166`): why a real bank or cash hand-back is dismissed. Required on such a task and refused on
+       * any other, by the door under its locks, because which task this is is not this route's to read.
+       */
+      dismissReason: z.enum(HAND_BACK_DISMISS_REASONS).optional().nullable(),
+      /** #5355: "already paid another way" only, as Mark paid back asks it (`INV-PAY-116`): true for cash. */
+      handedBackInCash: z.boolean().optional().nullable(),
     })
     .strict(),
 ]);
@@ -182,6 +191,17 @@ export async function POST(
     // #4162: the "already in Xero" answer reads Xero HERE, before the completion's transaction, so no lock is held across it.
     const voidAnswer = parsed.data.resolution === "completed" ? parsed.data.bankRefundVoidAnswer : null;
     const bankRefundVoidAnswer = voidAnswer ? await prepareBankRefundVoidAnswer({ taskId: id, answer: voidAnswer, format }) : null;
+    // #5355: the four-way Dismiss of a bank or cash hand-back, each answer through its own door.
+    if (parsed.data.resolution === "dismissed" && parsed.data.dismissReason) {
+      const answered = await dismissHandBackWithReason({ taskId: id, reason: parsed.data.dismissReason, note: parsed.data.note ?? null,
+        handedBackInCash: parsed.data.handedBackInCash ?? null, actingMemberId: guard.session.user.id }, format);
+      revalidateAdminPage("payments");
+      revalidatePath(BOOKING_DETAIL_ROUTE_PATTERN, "page");
+      return NextResponse.json({ success: true, task: answered.task, message: answered.message });
+    }
+    if (parsed.data.resolution === "dismissed" && parsed.data.handedBackInCash != null) {
+      return NextResponse.json({ error: "Only an answer of already paid another way says how the money went back." }, { status: 400 });
+    }
     const result = await resolveManualRefundTask(
       parsed.data.resolution === "completed"
         ? {

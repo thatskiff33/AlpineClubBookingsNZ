@@ -1,0 +1,57 @@
+import "server-only";
+
+import type { ClubFormat } from "@/lib/club-format";
+import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { completionMessage } from "@/lib/manual-refund-task-copy";
+import {
+  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, type HandBackDismissReason,
+} from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
+import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
+import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
+
+/**
+ * #5355 (`INV-PAY-166`, owner decisions of 14 Nov 2026, comment 6863722255, and 15 Nov 2026, comment 6888293958, on
+ * #4516): THE FOUR-WAY DISMISS of a real bank or cash hand-back, one door per answer, each recording what it is and
+ * none moving money through Stripe or Xero:
+ *
+ * - "already paid another way": the existing Mark paid completion, unchanged ("recorded as a payment, like Mark
+ *   paid"): bank or cash stated, the refund allocation, the hand-back's R14, the booking ledger's line, the REFUNDED
+ *   event and the Xero note Mark paid already queues for that task. The officer records a transfer already made.
+ * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
+ *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim.
+ * - "not now": nothing in the money records; the task stays OPEN (`setAsideManualRefundTask`).
+ *
+ * Every answer needs a note. Which answers a task is offered is `handBackDismissReasons`, asked again by each door
+ * under its own locks, so a stale screen is refused rather than trusted.
+ */
+export type HandBackDismissRequest = {
+  taskId: string;
+  reason: HandBackDismissReason;
+  note: string | null;
+  /** "Already paid another way" only: true for cash, false for a bank transfer. Required there. */
+  handedBackInCash: boolean | null;
+  actingMemberId: string;
+};
+
+/** The door's answer: what it closed or set aside, and the officer's message. */
+export async function dismissHandBackWithReason(request: HandBackDismissRequest, format: ClubFormat) {
+  const note = normaliseManualPaymentNote(request.note);
+  if (!note) throw new ManualBookingPaymentError(HAND_BACK_DISMISS_NOTE_REQUIRED, 400);
+  const { taskId, actingMemberId } = request;
+  switch (request.reason) {
+    case "not-now":
+      return { task: await setAsideManualRefundTask({ taskId, note, actingMemberId }), message: HAND_BACK_DISMISS_REASON_MESSAGE["not-now"] };
+    case "paid-another-way": {
+      if (request.handedBackInCash === null) throw new ManualBookingPaymentError(HAND_BACK_PAID_WAY_REQUIRED, 400);
+      const task = await resolveManualRefundTask({ taskId, resolution: "completed", note, actingMemberId, confirmedAmountCents: null, direction: null,
+        recordedNightPrices: null, handedBackInCash: request.handedBackInCash, dismissReason: "paid-another-way" }, format);
+      return { task, message: completionMessage(task, format) };
+    }
+    default:
+      return {
+        task: await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format),
+        message: HAND_BACK_DISMISS_REASON_MESSAGE[request.reason],
+      };
+  }
+}

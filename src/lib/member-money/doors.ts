@@ -24,7 +24,7 @@ export { postBookingReceipts, type BookingReceiptDecision } from "./internal/boo
 // a "Paid another way" close's R14, and which debt a recovery row pays.
 export { closeKeptCaptureReturn, postRefundObligation, withdrawRefundObligation, type RefundObligationDoor } from "./internal/refund-obligations";
 // #4516 (M4d): bank and cash hand-backs, and a late capture the treasurer keeps.
-export { postHandBackObligation, postHandBackPayment, postKeptCapture, reverseKeptCapture } from "./internal/hand-backs";
+export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseHandBackCloseOut, reverseKeptCapture } from "./internal/hand-backs";
 // #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { restoreHandBackObligation } from "./internal/hand-backs";
 export { reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";

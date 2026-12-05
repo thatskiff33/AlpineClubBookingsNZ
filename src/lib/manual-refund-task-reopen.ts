@@ -212,6 +212,8 @@ const REOPEN_TASK_SELECT = Prisma.validator<Prisma.ManualRefundTaskSelect>()({
   note: true,
   completedAt: true,
   completedByMemberId: true,
+  // #5355: what a four-way dismissal recorded, which the reopen undoes (a kept hand-back's close-out).
+  dismissalOutcome: true,
   // #3827: whether a cancellation has since counted this task out.
   // #3949: and whether the group organiser paid for it, whom its money goes back to.
   booking: { select: { memberId: true, status: true, organiserSettled: true, parentBookingId: true, payment: { select: { source: true } }, organisation: { select: { name: true, email: true } } } },
@@ -330,8 +332,9 @@ async function reopenInTransaction(
   if (reopenBy.by === "late-win" && !disputeLoss) {
     throw new ManualBookingPaymentError(LATE_WIN_REOPEN_NOT_DISPUTE_LOSS_MESSAGE, 409);
   }
-  // #5197: the Payment row (the dismissal's order), then the disputes re-read under every lock above.
-  if (disputeLoss && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+  // #5197: the Payment row (the dismissal's order), then the disputes re-read under every lock above. #5355: so does
+  // a hand-back the club kept, whose close-out the reopen reverses (the keep's own order).
+  if ((disputeLoss || task.dismissalOutcome === "CLUB_KEEPS") && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
   if (reopenBy.by === "late-win") await assertLateWinDisputeWon(tx, task, reopenBy.disputeId);
 
   // #3827 (`INV-PAY-117`): a cancellation since the dismissal sized its refund
@@ -390,6 +393,8 @@ async function reopenInTransaction(
       status: ManualRefundTaskStatus.OPEN,
       completedAt: null,
       completedByMemberId: null,
+      // #5355: the outcome described the dismissal undone here; the audit entry keeps it.
+      dismissalOutcome: null,
     },
   });
   if (claimed.count === 0) {
@@ -413,6 +418,7 @@ async function reopenInTransaction(
           details: `Stripe dispute ${reopenBy.disputeId} was recorded lost, and this hand-back was dismissed because the cardholder had the money back. Stripe now reports the dispute won, so the club holds the money again and owes the member.`,
           extraMetadata: { lateWinDisputeId: reopenBy.disputeId },
         }),
+    ...(task.dismissalOutcome && reopenBy.by === "officer" ? { extraMetadata: { dismissalOutcome: task.dismissalOutcome } } : {}),
     store: tx,
   });
   return task;

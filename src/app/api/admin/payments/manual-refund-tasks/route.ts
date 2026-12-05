@@ -173,6 +173,10 @@ export async function GET(request: NextRequest) {
         reason: true,
         createdAt: true,
         paymentId: true,
+        // #5355: the last "not now" an officer recorded on it.
+        setAsideAt: true,
+        setAsideNote: true,
+        setAsideBy: { select: { firstName: true, lastName: true } },
         booking: { select: handBackBookingSummary },
       },
     }),

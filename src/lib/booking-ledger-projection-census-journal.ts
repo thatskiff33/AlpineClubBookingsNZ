@@ -34,6 +34,9 @@
  * the two agree exactly when the journal kept what the record says. A close-out
  * whose record is gone, or says otherwise, disagrees. A kept rest the journal
  * never closed out is the refund census's (`KEPT_REST_WITHOUT_CLOSE_OUT`).
+ * #5355: a bank or cash hand-back the member declined (DISMISSED,
+ * `dismissalOutcome` CLUB_KEEPS) is closed out under its own task's id, and its
+ * record keeps the whole of its amount (`keptByCloseOutRecord`).
  *
  * #4516 (M4d): a late capture the treasurer keeps, and no invoice already bills,
  * is the other journal charge with no legacy line (`kept-capture:<intent>`).
@@ -136,7 +139,7 @@ export function journalChargeComparison(row: BookingLedgerCensusRow): {
     }
     ledgerCents += line.amountCents;
   }
-  const keptByRecord = new Map(row.tasks.map((task) => [task.id, paidAnotherWayUnpaidCents({ amountCents: task.amountCents, raisedAmountCents: task.raisedAmountCents ?? null })]));
+  const keptByRecord = new Map(row.tasks.map((task) => [task.id, keptByCloseOutRecord(task)]));
   for (const component of row.journal.components) {
     const recordId = refundCloseOutRecordOfIdentity(component.chargeIdentity);
     if (recordId !== null) ledgerCents += keptByRecord.get(recordId) ?? 0;
@@ -149,6 +152,15 @@ export function journalChargeComparison(row: BookingLedgerCensusRow): {
       deltaCents: columnCents - ledgerCents, explainedBy: [] },
     integrity,
   };
+}
+
+/**
+ * What a close-out's record says the club kept: a part "Paid another way" close its unpaid rest, and (#5355) a
+ * hand-back the member declined its whole amount, while it stays dismissed that way.
+ */
+function keptByCloseOutRecord(task: BookingLedgerCensusRow["tasks"][number]): number {
+  if (task.status === "DISMISSED" && task.dismissalOutcome === "CLUB_KEEPS") return task.amountCents ?? 0;
+  return paidAnotherWayUnpaidCents({ amountCents: task.amountCents, raisedAmountCents: task.raisedAmountCents ?? null });
 }
 
 /**

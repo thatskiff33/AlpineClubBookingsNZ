@@ -6,7 +6,7 @@ import { refundCloseOutIdentity } from "./booking-charges";
 import { eventPosted, readBookingLiveChargeCents, readBookingTaxAnchorDate } from "./booking-journal-read";
 import { lineDebtor, ownedBy, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
-import { memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
+import { memberMoneyApplicationKeys, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import type { MemberMoneyApplicationPlan, MemberMoneySource } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import {
@@ -117,16 +117,33 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
   }
 
   // 3. The rest the club keeps: a retained charge, paid from the debt, and collected from what the receipts still hold.
-  if (input.rest === "club-keeps" && input.restCents > 0) posted += await postCloseOut(tx, at, { booking, rootKey: live, tip, receipts, input });
+  if (input.rest === "club-keeps" && input.restCents > 0) {
+    posted += await postCloseOut(tx, at, { booking, rootKey: live, tip, receipts, recordId: input.recordId, restCents: input.restCents,
+      eventKey: memberMoneyEventKeys.refundCloseOut(input.recordId), actorMemberId: input.actorMemberId, reason: "Part refund paid another way: the club keeps the rest" });
+  }
   return posted;
 }
 
-async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
+/**
+ * A CLOSE-OUT: the rest of a refund debt the club keeps, cleared into a retained booking charge taxed like the
+ * charge (on the booking's tax anchor date), paid from the debt's live tip for what is still open, and collected
+ * from what `receipts` still hold, in their order. One per close record (`refundCloseOutIdentity`), under `eventKey`:
+ * a part "Paid another way" close's own key, or (#5355) the chain tip of a declined hand-back's, so a hand-back kept,
+ * put back on the queue and kept again posts again. A replay of a posted key posts nothing. Returns the batches posted.
+ */
+export async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
   booking: { bookingId: string; lodgeId: string }; rootKey: string; tip: NonNullable<Awaited<ReturnType<typeof refundFamilyTip>>>;
-  receipts: ReadonlyArray<{ transactionId: string; line: { id: string } }>; input: PaidAnotherWayJournalClose;
+  receipts: ReadonlyArray<{ transactionId: string; line: { id: string } }>;
+  /** The record the kept money is the club's by: a close record, or a declined hand-back's task. */
+  recordId: string;
+  /** What the club keeps: the component's gross. */
+  restCents: number;
+  eventKey: MemberMoneyEventKey;
+  actorMemberId: string | null;
+  reason: string;
 }): Promise<number> {
-  const { booking, tip, input } = args;
-  const eventKey = memberMoneyEventKeys.refundCloseOut(input.recordId);
+  const { booking, tip, eventKey } = args;
+  const input = { recordId: args.recordId, restCents: args.restCents, actorMemberId: args.actorMemberId };
   if (await eventPosted(tx, eventKey)) return 0;
   const state = await readMemberMoneyApplicationState(tx, booking.bookingId);
   const totals = memberMoneyApplicationTotals(state);
@@ -148,7 +165,7 @@ async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveChar
   const evidence = { recordId: input.recordId, restCents: input.restCents };
   const source: MemberMoneySource = { kind: "OFFICER_FACT", id: input.recordId, version: eventKey };
   await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, source,
-    reason: "Part refund paid another way: the club keeps the rest",
+    reason: args.reason,
     legs: [
       { type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: input.restCents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence },
       { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: input.restCents, booking,
