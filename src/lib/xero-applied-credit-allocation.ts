@@ -54,7 +54,7 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
-import { resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
+import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { OPENING_CREDITS_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import logger from "@/lib/logger";
@@ -151,10 +151,10 @@ async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedM
   // #4632: the note settles the booking's invoice, so it carries the booking's treatment.
   const anchor = { kind: "booking", bookingId } as const;
   const taxRendering = await resolveXeroTaxRendering(anchor);
-  const exemptLineTax = codings.some((coding) => coding.taxCategory === "EXEMPT")
+  const exemptLine = codings.some((coding) => coding.taxCategory === "EXEMPT")
     ? await resolveXeroCategoryLineTax(anchor, "EXEMPT")
     : undefined;
-  return { codings, taxRendering, exemptLineTax };
+  return { codings, taxRendering, exemptLine };
 }
 
 /**
@@ -246,15 +246,17 @@ async function mintAppliedCreditRemainderNote(params: {
 
   // Before the contact lookup, which can create a Xero contact: a line whose
   // tax Xero cannot carry is refused with nothing written (#4988).
-  const { codings, taxRendering, exemptLineTax } = await resolveMintLines(bookingId, mintGroups);
+  const { codings, taxRendering, exemptLine } = await resolveMintLines(bookingId, mintGroups);
   const lineItems = mintLineItems(
     codings,
     `Account credit applied to booking ${storedShortBookingId(bookingId)}`,
     taxRendering,
-    exemptLineTax,
+    exemptLine?.lineTax,
   );
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
+  // #5368: a reconnect since the Exempt code was judged sends nothing.
+  if (exemptLine) assertXeroLineTaxSentToJudgedOrganisation(exemptLine, tenantId);
   const contactId = await findOrCreateXeroContact(memberId, { createdByMemberId });
 
   // Club calendar day: the note's date decides its GST period, and the UTC day

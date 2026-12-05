@@ -91,7 +91,11 @@ vi.mock("@/lib/xero-connection", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-connection")),
   readXeroConnection: h.connection,
 }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.rates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.rates,
+  readXeroTaxRatesForMappings: h.rates,
+}));
 
 import { auth } from "@/lib/auth";
 import { MAPPINGS_CHANGED_WHILE_SAVING, MAPPINGS_SAVE_CONTENDED } from "@/lib/xero-account-mapping-save";

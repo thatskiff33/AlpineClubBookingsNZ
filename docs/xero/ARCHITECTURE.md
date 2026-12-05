@@ -1259,9 +1259,11 @@ note.
    scan leaves them out (`NAMES_NO_QUEUE_TYPE`), so they never fill a batch
    ahead of the work behind them, the run counts them (`unclaimableRequest`,
    an amber cron warning), and the owner's
-   `pnpm run xero:stuck-queued-report` lists them and, with `--release`, fails
-   exactly those for an officer's Retry, which bills only what is still
-   uncovered (`xero-stuck-queued-request.realdb.test.ts`,
+   `pnpm run xero:stuck-queued-report` lists them and prints the command that
+   fails them; `--release <ids>` fails exactly the reviewed ids, and refuses,
+   releasing nothing, unless they are exactly the releasable rows then
+   (#5368), for an officer's Retry, which bills only what is still uncovered
+   (`xero-stuck-queued-request.realdb.test.ts`,
    `xero-released-refund-current-cap.realdb.test.ts`; runbook in
    [`MAINTENANCE.md`](../MAINTENANCE.md#release-xero-outbox-rows-stuck-without-a-queued-request-5228)).
 
