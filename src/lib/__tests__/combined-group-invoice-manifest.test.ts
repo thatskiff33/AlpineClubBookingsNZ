@@ -44,7 +44,7 @@ vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 // The primary-conflict pass of the sweep has its own suite (`primary-invoice-manifest.test.ts`); here only its merge.
 const primarySweep = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/member-money/internal/primary-invoice-manifest", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/member-money/internal/primary-invoice-manifest")>()),
+  ...((await importOriginal()) as typeof import("@/lib/member-money/internal/primary-invoice-manifest")),
   sweepCoverablePrimaryConflicts: primarySweep,
 }));
 
