@@ -39,7 +39,10 @@
     "vitest.stryker.config.mts",
     // Loaded by the fixture's index.html, which the Vite server in
     // scripts/e2e-contracts/dialog-viewport.pw.ts serves (#4967); never imported.
-    "scripts/e2e-contracts/fixtures/dialog-viewport/main.tsx"
+    "scripts/e2e-contracts/fixtures/dialog-viewport/main.tsx",
+    // Its default export is a Vitest reporter the script passes to its own
+    // `vitest run` by file path (#5351), so nothing imports the class.
+    "scripts/ci/realdb-cold-timings.mjs"
     // NOTE: the five documented operator CLIs listed here until #2850 —
     // xero-booking-repair, xero-refund-note-link-repair,
     // backfill-orphaned-applied-credits, audit-ib-hold-clearing and

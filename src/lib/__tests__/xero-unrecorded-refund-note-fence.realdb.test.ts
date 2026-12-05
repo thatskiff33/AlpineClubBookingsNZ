@@ -60,6 +60,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 
 (RUN ? describe : describe.skip)(
   "a refund note Xero made but the app could not record fences the payment's later refund notes until Resolve by hand - real PostgreSQL (#4688)",
+  // Keep: a cold stand-alone test took 37.1 s (docs/REALDB_COLD_TIMINGS.md); the realdb policy's REALDB_TEST_TIMEOUT_MS would fail it.
   { timeout: 180_000 },
   () => {
     async function clearRun() {
