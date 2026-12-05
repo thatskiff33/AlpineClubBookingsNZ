@@ -40,7 +40,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
  * whose keys this source does not spell; a method or `module.fn()` call, and a
  * function passed around as a value; a key added by mutation after the object
  * is built (`x.key = ...`, `Object.assign`); a computed key from anything but a
- * string constant. Names are matched by text, not by scope, so a same-named
+ * string constant; a destructured variable or parameter (`const { outcome } =
+ * params`, `function finish({ outcome })`); a value read off an object's
+ * property (`built.payload`, `...summary.stored`, `ns.CONST`). No writer uses
+ * the last two today. Names are matched by text, not by scope, so a same-named
  * variable elsewhere in the file can add a key it does not store: that errs
  * toward a failure, never a miss. Reads source from disk, so `test:related`
  * cannot select it: run it with `pnpm run test:named`.
