@@ -6,7 +6,6 @@ import {
   TRANSACTION_CONTENDED_MESSAGE,
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
 } from "@/lib/transaction-contended-response";
-import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
 import { mintedSavedCardChargeKey } from "@/lib/saved-card-charge-key";
 
 const mocks = vi.hoisted(() => ({
@@ -266,8 +265,9 @@ function makeBooking(overrides: Record<string, unknown> = {}) {
  */
 function primeBooking(
   booking: ReturnType<typeof makeBooking>,
-  releaseStatus: string = "CONFIRMED"
+  releaseStatus: string | null = "CONFIRMED"
 ) {
+  // `null`: the booking is gone by the release's status re-read.
   mocks.bookingFindUnique.mockImplementation(
     async ({ select }: { select?: { status?: boolean } }) =>
       select?.status &&
@@ -275,7 +275,7 @@ function primeBooking(
       mocks.bookingUpdateMany.mock.calls.some(
         ([call]) => call?.where?.status === "PENDING" && call?.data?.status === "CONFIRMED"
       )
-        ? { status: releaseStatus }
+        ? releaseStatus === null ? null : { status: releaseStatus }
         : booking
   );
 }
@@ -831,6 +831,18 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
   });
 
+  it("reports an already paid booking, not a failed charge, when the charge throws without an answer but the webhook won the release race", async () => {
+    // A dropped connection may have captured; the webhook then settled it.
+    primeBooking(makeBooking(), "PAID");
+    mocks.chargePaymentMethod.mockRejectedValue(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+
+    const response = await POST(makeRequest(), { params });
+
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toBe("The card charge returned an error, but the booking is already paid; admins have been alerted.");
+    expect(releaseCall()).toBeUndefined();
+  });
+
   it("releases the claim and alerts when the Stripe charge itself fails (#1418)", async () => {
     primeBooking(makeBooking());
     mocks.chargePaymentMethod.mockRejectedValue(new Error("card_declined"));
@@ -893,12 +905,9 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const body = await res.json();
 
     expect(res.status).toBe(502);
-    // #5279: the booking is still CONFIRMED, so the officer is not told it was
-    // returned to pending — only that the job's recovery will return it.
-    expect(body.error).toMatch(/^The card charge failed/);
-    expect(body.error).not.toMatch(/was returned to pending/);
-    expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    expect(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE).toMatch(/returns it to pending automatically/);
+    expect(body.error).toBe(
+      "The card charge failed and admins have been alerted. The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.",
+    );
     const releaseBudgets = mocks.transaction.mock.calls.filter(
       ([, options]) => (options as { maxWait?: number } | undefined)?.maxWait === 5_000,
     );
@@ -1044,8 +1053,9 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(res.status).toBe(409);
     expect(releaseCall()).toBeUndefined();
     expect(body.paymentStatus).toBe("requires_action");
-    expect(body.error).not.toMatch(/stays pending/);
-    expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
+    expect(body.error).toBe(
+      'Stripe reported the payment as "requires_action". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.',
+    );
   });
 
   it("does NOT release a claim the webhook has already settled: the retrieve said processing, the booking reads PAID under the release's locks — the stale answer is refused by the row's own guard and the booking is left alone (#3267)", async () => {
@@ -1059,6 +1069,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "processing". The booking was already paid.');
     expect(settleCall("pi_race")?.[0].where).toEqual({ id: ATTEMPT_ROW_ID, status: { in: ["PENDING", "PROCESSING"] } });
     expect(mocks.reconcilePaymentAggregates).not.toHaveBeenCalled();
     expect(releaseCall()).toBeUndefined();
@@ -1079,11 +1090,23 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "processing". The booking was left as it is: its status is "Cancelled".');
     expect(releaseCall()).toBeUndefined();
     const said = (calls: unknown[][], needle: string) =>
       calls.some((call) => typeof call[1] === "string" && call[1].includes(needle));
     expect(said(vi.mocked(logger.error).mock.calls, "lost its CONFIRMED claim to another actor")).toBe(true);
     expect(said(vi.mocked(logger.warn).mock.calls, "already PAID at release")).toBe(false);
+  });
+
+  it("says the booking could not be found when it is gone by the release (#5346)", async () => {
+    primeBooking(makeBooking(), null);
+    mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_gone", status: "requires_action", amount: 10000, payment_method: "pm_1" });
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "requires_action". The booking could not be found.');
+    expect(releaseCall()).toBeUndefined();
   });
 
   describe("the card is read under the locks (#3267 fix round)", () => {
