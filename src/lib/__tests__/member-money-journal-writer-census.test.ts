@@ -108,6 +108,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the export document roles that carry the journal's GST, named on the finance card (a type import of the role enum)",
     importOnly: false,
   },
+  // #5473: the slice documents' one send-time planner carries the overrides mode its plan was made under.
+  "src/lib/xero-line-tax-send.ts": {
+    reason: "the line tax overrides mode a supplementary invoice or edit credit note was planned and sent under (a type import)",
+    importOnly: false,
+  },
 };
 /**
  * M3b (#4627): THE POSTING CALLERS, exactly. Each posts through
