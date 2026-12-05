@@ -2906,8 +2906,9 @@ DISMISSED: `lock(1)`, the booking row and the Payment row, then the
 status-guarded claim writing `dismissalOutcome`, then the journal posts (a
 close-out, or the debt withdrawn exactly); a lost claim posts nothing. "Not
 now" is OPEN -> OPEN, writing only the set-aside columns. A missing reason is
-refused (400), task OPEN. DISMISSED -> OPEN clears `dismissalOutcome` and
-undoes what it posted: a close-out is reversed, a withdrawn debt restored. See
+refused (400), task OPEN; a keep whose open debt differs from the task is
+refused (409). DISMISSED -> OPEN clears `dismissalOutcome` and any set-aside,
+and undoes what it posted: a close-out is reversed, a withdrawn debt restored. See
 [`INV-PAY-174`](invariants/payment-and-settlement.md#inv-pay-174). Every other
 kind keeps its dismissal.
 
