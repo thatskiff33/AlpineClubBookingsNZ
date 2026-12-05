@@ -789,23 +789,30 @@ after you connect a different organisation it is not used.
 
 ### Resume the club's GST figures after Xero changed them
 
-A new booking invoice tells Xero the GST on each line, shared out from the
-club's own figure, so Xero's GST and the club's records agree to the cent. After
-each booking invoice is raised or updated, the app checks Xero kept it.
+A new booking invoice, a booking change's supplementary invoice and a booking
+change's credit note tell Xero the GST on each line, shared out from the club's
+own figure, so Xero's GST and the club's records agree to the cent. After each
+one is raised (and each booking invoice updated), the app checks Xero kept it.
 
-If Xero changed the GST on any line, the app pauses: new invoices go to Xero
-without the club's GST figures and Xero works the GST out itself. **GST
-overrides paused** appears on the Finance dashboard and in the Xero health
-check, and the **GST overrides** card on **Finance → Xero** lists each invoice
-with the GST sent and the GST Xero holds on each line.
+If Xero changed the GST on any line, the app pauses: new invoices and credit
+notes go to Xero without the club's GST figures and Xero works the GST out
+itself. **GST overrides paused** appears on the Finance dashboard and in the
+Xero health check, and the **GST overrides** card on **Finance → Xero** lists
+each flagged document by kind ("Invoice", "Supplementary invoice" or "Edit
+credit note") with the GST sent and the GST Xero holds on each line.
 
-1. Open each listed invoice in Xero and check its GST.
-2. On the card, tick **I've checked these invoices in Xero** and write what you
+1. Open each listed invoice or credit note in Xero and check its GST.
+2. On the card, tick **I've checked these in Xero** and write what you
    found.
 3. Choose **I've checked these, resume**. This needs finance edit access.
 
 Resuming changes nothing in Xero and re-sends nothing; the next new invoices
-carry the club's figures again. An invoice flagged after you opened the card
+and credit notes carry the club's figures again. Documents sent before this
+was released (#5473), or while paused, keep the GST Xero worked out, which can
+differ from the club's records by a cent or so a line; the app does not
+correct them. Check that treatment with the club's accountant.
+Combined group settlement invoices, refund notes and account-credit notes
+still let Xero work out their GST. An invoice flagged after you opened the card
 keeps the pause on until it is checked too. How it works:
 [The journal's GST on each line](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208).
 
