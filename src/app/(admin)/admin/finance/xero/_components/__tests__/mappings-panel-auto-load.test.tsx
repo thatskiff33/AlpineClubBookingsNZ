@@ -185,3 +185,57 @@ describe("MappingsPanel — auto-load runs once per opening (#5203)", () => {
     expect(mappingsRequests()).toBe(2);
   });
 });
+
+describe("MappingsPanel — a deleted membership type's item-code cell is never sent back (#5628)", () => {
+  const ITEM_CODES_URL = "/api/admin/xero/item-code-mappings";
+  const LIVE_CELL = "type-full_WINTER_ADULT";
+  // A cell of a type the grid does not show: deleted, or merged into another.
+  const GONE_CELL = "type-gone_WINTER_ADULT";
+  const storedCells = {
+    [LIVE_CELL]: { itemCode: "HUT-FULL" },
+    [GONE_CELL]: { itemCode: "HUT-GONE" },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.startsWith(MAPPINGS_URL)) return {};
+      // Both the load and the save's answer carry the gone type's cell.
+      if (url.startsWith(ITEM_CODES_URL)) return { hutFees: storedCells, entranceFees: {} };
+      if (url.startsWith("/api/admin/membership-types") && init?.method === undefined) {
+        return {
+          membershipTypes: [
+            { id: "type-full", key: "FULL", name: "Full", isActive: true, bookingBehavior: "MEMBER_RATE", ageGroupsApply: true },
+          ],
+        };
+      }
+      return referenceRead(url);
+    });
+  });
+
+  /** The hut-fee cells of every item-code save the panel sent. */
+  function savedHutFeeBodies(): Array<Record<string, unknown>> {
+    return mockFetchJson.mock.calls
+      .filter(([url, init]) => String(url).startsWith(ITEM_CODES_URL) && init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init.body)).hutFees);
+  }
+
+  async function saveOnce(expectedSaves: number) {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(savedHutFeeBodies()).toHaveLength(expectedSaves));
+    await settle();
+  }
+
+  it("leaves the cell out of the first save after loading and out of the next save after a save's answer", async () => {
+    render(panel(true));
+    await settle();
+
+    await saveOnce(1);
+    await saveOnce(2);
+
+    for (const body of savedHutFeeBodies()) {
+      expect(body).toEqual({ [LIVE_CELL]: { itemCode: "HUT-FULL" } });
+    }
+  });
+});
