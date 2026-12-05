@@ -752,7 +752,12 @@ primary invoice's own cents and tax check
 (`combinedGroupInvoiceLines`, one function for both). The first difference is a
 `LINES_DIFFER` conflict covering nothing: every cents total agrees, so it is no
 stay or fee cents conflict, but the manifest cannot say which child each line
-bills. This relies on Xero echoing the descriptions it was sent; any difference
+bills. Live invoice cover is read last, after the journal and the billed lines
+(`alreadyCoveredPlan`, in the recorder): `ALREADY_COVERED` is the one conflict
+a release turns into cover, so it is recorded only for an invoice no other
+check refuses, and a `LINES_DIFFER` invoice behind an earlier invoice's cover
+stays `LINES_DIFFER` after that cover is released. This relies on Xero echoing
+the descriptions it was sent; any difference
 beyond the ends' whitespace is a visible conflict, the safe direction. Finance
 learns of one as of any manifest conflict today: the recorder's warning log
 line and the manifest row itself (`outcome = 'CONFLICT'`), since no officer
@@ -774,7 +779,7 @@ pays by card after the Internet Banking combined invoice was raised, the
 settlement abandons that invoice and queues one primary invoice per child.
 That primary's recorder reads live invoice cover (`readLiveInvoiceCoverage`)
 in its own transaction and plans `ALREADY_COVERED` against it
-(`alreadyCoveredPlan`, the rule the combined invoice's plan uses too), so it
+(`alreadyCoveredPlan`, the rule the combined invoice's recorder applies too), so it
 records a visible conflict row with no coverage instead of meeting the index
 (#5478). Its problem text names the invoice that held the cover when the row
 was written; that invoice may be void since. A COVERED plan that loses the
@@ -787,7 +792,8 @@ generation once the combined cover is released
 (`coverPrimaryConflictAfterRelease`). Three writers try it, each after its own
 commit: the recorder after its row; every release of a combined invoice's
 cover, for each child its released manifests froze, after retrying the
-settlement's bound replacement invoice (main's order); and the payments
+settlement's bound replacement invoice (the release commits, then the
+replacement, then the children); and the payments
 cycle's sweep below. The successor is planned from the stored request of the
 child's primary CREATE operation that linked the conflict's invoice. That
 operation records the invoice it linked in its request in the same transaction
@@ -826,7 +832,11 @@ so (manifests are write-once). It loses nothing: an update copies the issued
 invoice's amounts and covers no component. The refund roles' own cover read
 does not yet skip released cover (`release: { is: null }`); that is #5724,
 separate from this. Primaries refused before this release have no row, and
-none is backfilled; a read-only query lists them:
+none is backfilled. A read-only query lists the candidates: every group
+child's created primary invoice with no manifest row. That is wider than the
+refused ones (it includes a child invoice created before primary manifests were
+recorded) and misses an invoice whose CREATE operation linked it but never
+reached `SUCCEEDED`, so read each row against Xero before relying on it:
 
 ```sql
 SELECT o."id", o."localId" AS "paymentId", p."bookingId", o."xeroObjectId"

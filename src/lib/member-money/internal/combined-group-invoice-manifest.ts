@@ -283,8 +283,8 @@ async function releaseUnreleased(settlementId: string, invoiceId: string, reason
  * row commits: whichever commits second sees the other. Never throws: the
  * release has committed whatever happens here.
  *
- * After the settlement's replacement combined invoice has been retried, as on
- * main. In practice the two never claim one child: a child gets a primary
+ * After the settlement's replacement combined invoice has been retried, the
+ * order a release always had. In practice the two never claim one child: a child gets a primary
  * invoice of its own only from a card settlement (`settleConfirmedChildrenAndNotify`,
  * `enqueueChildInvoices`), which first clears any invoice the settlement was
  * bound to (`abandonGroupSettlementInvoiceInTx`) and leaves the child PAID, and

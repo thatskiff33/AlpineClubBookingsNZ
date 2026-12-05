@@ -7882,8 +7882,8 @@ live invoice cover in the transaction that writes its manifest, records
 a COVERED plan loses the coverage key (`retryLostCoverageRace`). Its successor
 is written in a transaction after that commit (the recorder's second step), and
 every combined release re-plans the released children's primary conflicts after
-its own commit: the group's replacement invoice first, then the children, the
-order `main` had. The successor's plan is read from the child's CREATE
+its own commit: the group's replacement invoice first, then the children. The
+successor's plan is read from the child's CREATE
 operation that linked the conflict's invoice. That operation records the
 invoice in its request in the transaction that links the payment
 (`persistPrimaryInvoiceLink`), before the recorder runs, so either side finds

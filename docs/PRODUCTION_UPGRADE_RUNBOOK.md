@@ -763,6 +763,24 @@ lists every one; these are in that class:
   wrong order or while a category charge, fee or assignment exists. After
   traffic has run against this shape it is not a release rollback: the backup
   taken before the window is the recovery.
+- `20270110010000_member_money_lines_differ` (#5479) — one new value,
+  `LINES_DIFFER`, on the money ledger's export-manifest conflict reason;
+  catalogue-only, no table lock, no rows changed. It is windowed because the
+  previous release's Prisma client refuses a value it does not know. Once the
+  new release has recorded a combined group invoice as `LINES_DIFFER`, the
+  previous release fails on re-recording that invoice: it logs "Could not
+  record the combined group invoice's export manifest" and writes nothing. No
+  money, booking or invoice changes, and nothing is sent to Xero differently;
+  the cost is that error on the old colour. Stop the old web colour **and
+  every old worker and cron runner** before migrating. In the shell that runs
+  the deploy, set `ALLOW_BREAKING_BLUE_GREEN_MIGRATIONS=1`, a non-empty
+  `BLUE_GREEN_MIGRATION_OVERRIDE_REASON` naming the migration, and
+  `BLUE_GREEN_OLD_APP_AND_WORKERS_STOPPED=1` only once everything old has
+  stopped. **Rollback:** PostgreSQL cannot drop an enum value, so its
+  `rollback.sql` changes nothing. It raises while any manifest row holds
+  `LINES_DIFFER`; then roll forward, or restore the backup taken before the
+  window (manifest rows are write-once and are never rewritten). With no such
+  row, start the previous release with the unused value in place.
 
 **If several are pending, they share ONE window.** `prisma migrate deploy` applies
 them in the same command — you do not stop and start the application repeatedly. Work
