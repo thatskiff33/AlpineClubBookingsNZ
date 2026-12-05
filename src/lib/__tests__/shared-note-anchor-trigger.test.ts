@@ -114,7 +114,7 @@ describe("the recount decides the anchor when the stored rule says so", () => {
     }));
     vi.doMock("@/lib/xero-inbound/xero-refunded-columns", () => ({
       decideXeroRefundedColumns: vi.fn(async () => ({ refundedAmountCents: 0, status: null, floorAlert: null, cardFloorAlert: null })),
-      sendCardLedgerFloorAlert: vi.fn(),
+      sendLastDecisionFloorAlerts: vi.fn(),
     }));
     vi.clearAllMocks();
     mocks.readNoteOwners.mockResolvedValue(new Map([[NOTE, { anchorPaymentId: ANCHOR, directPaymentIds: new Set() }]]));

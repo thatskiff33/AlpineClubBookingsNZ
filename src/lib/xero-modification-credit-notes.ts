@@ -30,6 +30,7 @@ import {
   invoicedPartyContactRepair,
 } from "@/lib/organisation-xero-contacts";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
@@ -236,7 +237,6 @@ export async function createXeroCreditNoteForModification(params: {
     repairExistingLink,
   });
   const refundMapping = await getResolvedAccountMapping("hutFeeRefunds");
-  const accountCode = refundMapping.code ?? "200";
   // #4632: a note returns money under the treatment the booking was charged under.
   const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId });
 
@@ -269,13 +269,8 @@ export async function createXeroCreditNoteForModification(params: {
     quantity: 1,
     unitAmount: refundAmountCents / 100,
     ...xeroLineTax(taxRendering),
+    ...hutFeeMappingLineCodes(refundMapping),
   };
-  if (refundMapping.itemCode) {
-    modRefundLineItem.itemCode = refundMapping.itemCode;
-  }
-  if (!refundMapping.itemCode || accountCode !== "200" || refundMapping.codeExplicitlyConfigured) {
-    modRefundLineItem.accountCode = accountCode;
-  }
 
   // The credit note and the allocation that settles it are both dated on the
   // club's calendar, not the UTC day, which is still yesterday for roughly the

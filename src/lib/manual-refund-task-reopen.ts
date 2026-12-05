@@ -13,6 +13,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
@@ -100,7 +101,7 @@ import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
  * CALL at all, so that exception has nothing to apply to.
  *
  * The global key is still taken first. A reopen puts a settled money question
- * back on the queue (and, for a dispute-loss hand-back, restores its debt), so
+ * back on the queue (and, for a journal hand-back, restores its debt), so
  * it joins the settlement cohort that cancel, capture and refund serialise on.
  * It used to have a second reason: a reopened edit review re-armed the
  * pending-review fence against edits in flight. Edit reviews can no longer be
@@ -244,7 +245,7 @@ export async function reopenManualRefundTask({
   if (!trimmedNote) {
     throw new ManualBookingPaymentError(REOPEN_NOTE_REQUIRED_MESSAGE, 400);
   }
-  // `INV-LOCK-004`: a dispute-loss hand-back's restored debt (#5197) posts on the journal read before the transaction.
+  // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
   return prisma.$transaction(async (tx) => {
     const task = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
@@ -283,10 +284,10 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
 
 /**
  * The reopen both doors share, in one transaction. Order (`INV-LOCK-002`): `lock(1)` first (the module docblock),
- * the task read, then for an appeal's hand-back its Payment row, as before. A dispute-loss hand-back (#5197) instead
- * takes its booking row straight after the read, re-reads the task under it, then its Payment row and the booking's
- * disputes: exactly the order its Dismiss and Reduce took (`lock(1)`, booking row, Payment row), and the restored
- * debt reads its debtor under that booking row.
+ * the task read, then for a journal hand-back (#5197, #5480) its booking row, and the task re-read under it; then a
+ * dispute-loss hand-back's Payment row and the booking's disputes, or an appeal's hand-back's Payment row: exactly
+ * the order its completion and dismissal take (`lock(1)`, booking row, Payment row), and the restored debt reads its
+ * debtor under that booking row.
  */
 async function reopenInTransaction(
   tx: Prisma.TransactionClient,
@@ -307,8 +308,9 @@ async function reopenInTransaction(
     throw new ManualBookingPaymentError("Refund task not found.", 404);
   }
   const disputeLoss = isDisputeLossHandBack(task);
-  if (disputeLoss) {
-    // #5197: the booking row before anything else row-level; the task re-read under it is the one decided on.
+  if (isJournalHandBackTask(task)) {
+    // #5197, #5480: the booking row before anything else row-level, for every journal hand-back, whose restored
+    // debt reads its debtor under it; the task re-read under it is the one decided on.
     await lockBookingRowForOwnerRead(tx, task.bookingId);
     task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
   }

@@ -56,6 +56,7 @@ import {
   getAuthenticatedXeroClient,
 } from "./xero-api-client";
 import { getResolvedAccountMapping } from "./xero-mappings";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { retryXeroWriteWithContactRepair, type FindOrCreateXeroContactOptions } from "./xero-contacts";
 import {
@@ -967,7 +968,6 @@ export async function createUnappliedXeroCreditNote(
     options,
   );
   const refundMapping = await getResolvedAccountMapping("hutFeeRefunds");
-  const accountCode = refundMapping.code ?? "200";
   // #4632: a note returns money under the treatment the booking was charged under.
   const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId: payment.booking.id });
 
@@ -1000,13 +1000,8 @@ export async function createUnappliedXeroCreditNote(
     quantity: 1,
     unitAmount: refundAmountCents / 100,
     ...xeroLineTax(taxRendering),
+    ...hutFeeMappingLineCodes(refundMapping),
   };
-  if (refundMapping.itemCode) {
-    creditLineItem.itemCode = refundMapping.itemCode;
-  }
-  if (!refundMapping.itemCode || accountCode !== "200" || refundMapping.codeExplicitlyConfigured) {
-    creditLineItem.accountCode = accountCode;
-  }
 
   // Club calendar day, for the same reason as the refund note above
   // (INV-DATE-019, #2834), read once outside the closure.
