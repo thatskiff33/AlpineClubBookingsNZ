@@ -172,7 +172,7 @@ export async function recordCombinedGroupInvoiceManifest(
           taxRendering: source.taxRendering,
           hutFeeMapping: source.lines.hutFeeMapping,
           hutFeeItemCodeMap: source.lines.hutFeeItemCodeMap,
-        }), source.billedLines, source.lines.byChild);
+        }), source.billedLines);
       }
       return planReplayedCombinedGroupInvoice({
         legacyKey,
@@ -257,9 +257,9 @@ export async function recordCombinedGroupInvoiceManifest(
 
 /**
  * Release every manifest of one combined invoice not yet released: its
- * attempt's row and any successor. Every release writer comes here, so each
- * release, once committed, retries the children's primary conflicts it was
- * blocking (#5478); the payments cycle's sweep heals a crash between the two.
+ * attempt's row and any successor. Each caller then retries the children's
+ * primary conflicts the release may have unblocked (`coverChildPrimaryConflicts`,
+ * #5478); the payments cycle's sweep heals a crash between the two.
  */
 async function releaseUnreleased(settlementId: string, invoiceId: string, reason: MemberMoneyExportCoverageReleaseReason): Promise<void> {
   const manifests = await prisma.memberMoneyExportManifest.findMany({
@@ -270,7 +270,6 @@ async function releaseUnreleased(settlementId: string, invoiceId: string, reason
   await prisma.$transaction(async (tx) => {
     for (const manifest of manifests) await releaseExportCoverage(tx, manifest.id, reason);
   });
-  await coverChildPrimaryConflicts(settlementId, invoiceId);
 }
 
 /**
@@ -279,6 +278,15 @@ async function releaseUnreleased(settlementId: string, invoiceId: string, reason
  * now. Runs after the release commits, as the recorder's step 2 runs after its
  * row commits: whichever commits second sees the other. Never throws: the
  * release has committed whatever happens here.
+ *
+ * After the settlement's replacement combined invoice has been retried, as on
+ * main. In practice the two never claim one child: a child gets a primary
+ * invoice of its own only from a card settlement (`settleConfirmedChildrenAndNotify`,
+ * `enqueueChildInvoices`), which first clears any invoice the settlement was
+ * bound to (`abandonGroupSettlementInvoiceInTx`) and leaves the child PAID, and
+ * a combined invoice bills only children not yet settled
+ * (`loadSettleableChildren`). So when this runs, any invoice the settlement is
+ * bound to bills none of the children whose primaries are retried here.
  */
 async function coverChildPrimaryConflicts(settlementId: string, invoiceId: string): Promise<void> {
   try {
@@ -294,7 +302,9 @@ async function releaseLikeAnyReleased(settlementId: string, invoiceId: string): 
     where: { documentRole: ROLE, settlementId, providerInvoiceId: invoiceId, release: { isNot: null } },
     select: { release: { select: { reason: true } } },
   });
-  if (released?.release) await releaseUnreleased(settlementId, invoiceId, released.release.reason);
+  if (!released?.release) return;
+  await releaseUnreleased(settlementId, invoiceId, released.release.reason);
+  await coverChildPrimaryConflicts(settlementId, invoiceId);
 }
 
 /**
@@ -342,7 +352,9 @@ const invoicePairKey = (settlementId: string, invoiceId: string) => `${settlemen
  */
 async function releaseIfVoidFinished(settlementId: string, invoiceId: string): Promise<void> {
   const reason = (await finishedVoidReasons([{ settlementId, invoiceId }])).get(invoicePairKey(settlementId, invoiceId));
-  if (reason) await releaseUnreleased(settlementId, invoiceId, reason);
+  if (!reason) return;
+  await releaseUnreleased(settlementId, invoiceId, reason);
+  await coverChildPrimaryConflicts(settlementId, invoiceId);
 }
 
 /**
@@ -352,11 +364,12 @@ async function releaseIfVoidFinished(settlementId: string, invoiceId: string): P
  * writes the bound invoice's manifest if it has none yet (its own record
  * failed or has not run), and turns its ALREADY_COVERED conflict behind this
  * invoice's cover into cover at the next generation, under the conflict's
- * successor key (owner decision, 25 Nov 2026, #4525). Each child the
+ * successor key (owner decision, 25 Nov 2026, #4525). Then each child the
  * released manifests froze gets the same for its own primary invoice's
- * ALREADY_COVERED conflict, once the release commits (`releaseUnreleased`,
- * #5478). Never on an invoice carrying money: the caller decides that, and
- * that invoice's replacement, and a child's primary, keep their conflicts. Never throws: true once the invoice's manifests are
+ * ALREADY_COVERED conflict (`coverChildPrimaryConflicts`, #5478). Never on an
+ * invoice carrying money: the caller decides that, and that invoice's
+ * replacement, and a child's primary, keep their conflicts. Never throws:
+ * true once the invoice's manifests are
  * released (the retry's own failure is logged by the recorder), false when
  * the release itself failed and was logged.
  */
@@ -385,6 +398,8 @@ export async function releaseCombinedGroupInvoiceManifest(input: {
         providerInvoiceId: settlement.xeroInvoiceId,
       });
     }
+    // The replacement first, then the children (#5478).
+    await coverChildPrimaryConflicts(settlementId, invoiceId);
   } catch (error) {
     logger.error({ err: error, settlementId, invoiceId }, "Could not release the combined group invoice's export coverage; the void is unchanged");
   }
@@ -425,6 +440,8 @@ export interface CombinedCoverSweepResult {
   primaryConflictsChecked: number;
   /** Of those, the conflicts whose successor the run wrote: their blocking cover had been released. */
   primaryConflictsCovered: number;
+  /** Of those, the conflicts whose re-plan failed (logged); the next run tries again. */
+  primaryConflictFailures: number;
   /** The run stopped at a cap: later VOIDs still owed a release, or later primary conflicts, were not read. */
   truncated: boolean;
   /** A sweep read failed; what it had not reached is left for the next run. */
@@ -497,12 +514,13 @@ export async function sweepVoidedCombinedGroupInvoiceCover(): Promise<CombinedCo
     ...voided,
     primaryConflictsChecked: primaries.checked,
     primaryConflictsCovered: primaries.covered,
+    primaryConflictFailures: primaries.failures,
     truncated: voided.truncated || primaries.truncated,
     failed: voided.failed || primaries.failed,
   };
 }
 
-async function releaseVoidedCover(): Promise<Omit<CombinedCoverSweepResult, "primaryConflictsChecked" | "primaryConflictsCovered">> {
+async function releaseVoidedCover(): Promise<Omit<CombinedCoverSweepResult, "primaryConflictsChecked" | "primaryConflictsCovered" | "primaryConflictFailures">> {
   const result = { checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false };
   try {
     const seen = new Set<string>();

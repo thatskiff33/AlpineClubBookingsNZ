@@ -2,9 +2,11 @@ import type { LineItem } from "xero-node";
 import type { MemberMoneyExportConflictReason } from "@prisma/client";
 import { providerAmountToCents } from "../../money-provider-amount";
 import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
+import { combinedGroupInvoiceLines } from "../../xero-group-settlement-invoice-line-order";
 import type { PrimaryInvoiceLineInput } from "../../xero-primary-invoice-lines";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import type { PostedRevenueLeg } from "./components";
+import { coveredPlanAsConflict } from "./covered-plan-conflict";
 import { alreadyCoveredPlan, type LiveInvoiceCoverage } from "./invoice-live-cover";
 import {
   confirmBilledPrimaryInvoice,
@@ -60,18 +62,6 @@ interface CombinedGroupInvoiceKey {
   liveCoverage: readonly LiveInvoiceCoverage[];
 }
 
-/**
- * The combined invoice's lines in the order sent, each flagged as a stay line
- * or a change-fee line: each child's stay lines, then its fee lines. The one
- * order the plan and its check against the billed lines read.
- */
-function combinedLineOrder(children: ReadonlyArray<Pick<CombinedGroupInvoiceChild, "stayLines" | "feeLines">>): { line: LineItem; stay: boolean }[] {
-  return children.flatMap((child) => [
-    ...child.stayLines.map((line) => ({ line, stay: true })),
-    ...child.feeLines.map((line) => ({ line, stay: false })),
-  ]);
-}
-
 /** Plan the combined invoice the sender built, child by child. */
 export function planCombinedGroupInvoice(input: CombinedGroupInvoiceKey & {
   children: readonly CombinedGroupInvoiceChild[];
@@ -79,7 +69,7 @@ export function planCombinedGroupInvoice(input: CombinedGroupInvoiceKey & {
   hutFeeMapping: PrimaryInvoiceLineInput["hutFeeMapping"];
   hutFeeItemCodeMap: PrimaryInvoiceLineInput["hutFeeItemCodeMap"];
 }): CombinedGroupInvoicePlan {
-  const lines = combinedLineOrder(input.children).map(({ line }) => line);
+  const lines = combinedGroupInvoiceLines(input.children);
   const coverage: PrimaryInvoiceCoverage[] = [];
   let conflict: { reason: MemberMoneyExportConflictReason; problem: string } | null = null;
   for (const child of input.children) {
@@ -173,14 +163,12 @@ function settle(
     },
     lineTotalCents,
   });
-  const conflictPlan = (reason: MemberMoneyExportConflictReason, problem: string): CombinedGroupInvoicePlan =>
-    ({ outcome: "CONFLICT", lines, reason, problem, ...rendering([]) });
-  if (childConflict) return conflictPlan(childConflict.reason, childConflict.problem);
-  const covered: CombinedGroupInvoicePlan = { outcome: "COVERED", lines, coverage, ...rendering(coverage) };
+  const covered = { outcome: "COVERED" as const, lines, coverage, ...rendering(coverage) };
+  if (childConflict) return coveredPlanAsConflict(covered, childConflict.reason, childConflict.problem);
   const live = alreadyCoveredPlan(covered, key.liveCoverage);
   if (live.outcome === "CONFLICT") return live;
   if (coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== lineTotalCents) {
-    return conflictPlan("STAY_CENTS", "the lines' total is not what the components carry");
+    return coveredPlanAsConflict(covered, "STAY_CENTS", "the lines' total is not what the components carry");
   }
   return covered;
 }
@@ -190,43 +178,32 @@ function settle(
  * primary invoice's own check (`confirmBilledPrimaryInvoice`, `INV-SSOT`): the
  * same stay and fee cents, the same tax on each line. Then line by line, in the
  * order sent, because the cents alone cannot see two children's lines swapped:
- * the count, each line's trimmed description, quantity and unit amount in cents.
- * `children` are the children the plan was made from. The first difference is
- * a conflict covering nothing, `FEE_CENTS` on a change-fee line, else (a stay
- * line, or another number of lines) `STAY_CENTS`.
+ * the count, each line's trimmed description, quantity and unit amount in
+ * cents. The first difference is a `LINES_DIFFER` conflict covering nothing: the
+ * cents agree, so it is no stay or fee cents conflict, but the manifest cannot
+ * say which child each line bills.
  */
 export function confirmBilledCombinedGroupInvoice(
   plan: CombinedGroupInvoicePlan,
   billedLines: ReadonlyArray<LineItem>,
-  children: ReadonlyArray<Pick<CombinedGroupInvoiceChild, "stayLines" | "feeLines">>,
 ): CombinedGroupInvoicePlan {
   const confirmed = confirmBilledPrimaryInvoice(plan, billedLines);
   if (confirmed.outcome !== "COVERED") return confirmed;
   const difference = firstLineDifference(confirmed.lines, billedLines);
   if (!difference) return confirmed;
-  const onFeeLine = difference.index !== null && combinedLineOrder(children)[difference.index]?.stay === false;
-  return {
-    legacyKey: confirmed.legacyKey,
-    payloadHash: confirmed.payloadHash,
-    lineTotalCents: confirmed.lineTotalCents,
-    lines: confirmed.lines,
-    outcome: "CONFLICT",
-    reason: onFeeLine ? "FEE_CENTS" : "STAY_CENTS",
-    problem: `the invoice Xero returned bills other lines than were planned: ${difference.problem}`,
-    frozenMapping: { ...confirmed.frozenMapping, componentTaxCodes: [] },
-  };
+  return coveredPlanAsConflict(confirmed, "LINES_DIFFER", `the invoice Xero returned bills other lines than were planned: ${difference}`);
 }
 
-/** The first planned line the billed invoice does not bill as planned (null index: another number of lines), or null when every line matches. */
-function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): { index: number | null; problem: string } | null {
-  if (planned.length !== billed.length) return { index: null, problem: `${planned.length} lines planned, ${billed.length} billed` };
+/** How the billed lines first differ from the planned ones, in words, or null when every line matches. */
+function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): string | null {
+  if (planned.length !== billed.length) return `${planned.length} lines planned, ${billed.length} billed`;
   for (let index = 0; index < planned.length; index += 1) {
     const want = planned[index]!;
     const got = billed[index]!;
     const line = `line ${index + 1}`;
-    if ((want.description ?? "").trim() !== (got.description ?? "").trim()) return { index, problem: `${line}'s description differs` };
-    if (Number(want.quantity ?? 1) !== Number(got.quantity ?? 1)) return { index, problem: `${line}'s quantity differs` };
-    if (providerAmountToCents(want.unitAmount) !== providerAmountToCents(got.unitAmount)) return { index, problem: `${line}'s unit amount differs` };
+    if ((want.description ?? "").trim() !== (got.description ?? "").trim()) return `${line}'s description differs`;
+    if (Number(want.quantity ?? 1) !== Number(got.quantity ?? 1)) return `${line}'s quantity differs`;
+    if (providerAmountToCents(want.unitAmount) !== providerAmountToCents(got.unitAmount)) return `${line}'s unit amount differs`;
   }
   return null;
 }

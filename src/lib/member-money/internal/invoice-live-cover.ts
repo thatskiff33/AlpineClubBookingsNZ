@@ -1,4 +1,5 @@
 import type { MemberMoneyAccount, MemberMoneyExportDocumentRole } from "@prisma/client";
+import { coveredPlanAsConflict } from "./covered-plan-conflict";
 import type { PrimaryInvoicePlan } from "./primary-invoice-plan";
 
 /**
@@ -34,16 +35,7 @@ export function alreadyCoveredPlan(
   if (plan.outcome !== "COVERED") return plan;
   const taken = coverTakenBy(plan, liveCoverage, ownInvoiceId);
   if (!taken) return plan;
-  return {
-    legacyKey: plan.legacyKey,
-    payloadHash: plan.payloadHash,
-    lineTotalCents: plan.lineTotalCents,
-    lines: plan.lines,
-    outcome: "CONFLICT",
-    reason: "ALREADY_COVERED",
-    problem: `${taken.chargeIdentity} is already covered by ${coveringDocument(taken)}`,
-    frozenMapping: { ...plan.frozenMapping, componentTaxCodes: [] },
-  };
+  return coveredPlanAsConflict(plan, "ALREADY_COVERED", `${taken.chargeIdentity} is already covered by ${coveringDocument(taken)}`);
 }
 
 /** The first live cover, not the plan's own invoice's, that holds one of a COVERED plan's components. */

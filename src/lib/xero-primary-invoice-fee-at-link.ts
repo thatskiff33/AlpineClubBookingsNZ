@@ -96,6 +96,17 @@ export const PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON =
 export const PRIMARY_INVOICE_FEE_AT_LINK_KEY = "primaryInvoiceBilledFee";
 
 /**
+ * The invoice a create operation's request payload says it linked, or null.
+ * `persistPrimaryInvoiceLink` writes it in the same transaction as the
+ * payment's link, before anything else reads the invoice, while the
+ * operation's own `xeroObjectId` is set only when it completes (#5478).
+ */
+export function primaryInvoiceLinkedByCreate(requestPayload: unknown): string | null {
+  const id = asRecord(asRecord(requestPayload)?.[PRIMARY_INVOICE_FEE_AT_LINK_KEY])?.xeroInvoiceId;
+  return typeof id === "string" ? id : null;
+}
+
+/**
  * The stored figures for `xeroInvoiceId`, read from a create operation's
  * request payload, or null when the payload holds none for that invoice.
  *

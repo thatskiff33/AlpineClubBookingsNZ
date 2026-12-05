@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
@@ -8,6 +9,7 @@ import { decodeRawRows } from "../../raw-sql-rows";
 import logger from "../../logger";
 import { providerAmountToCents } from "../../money-provider-amount";
 import { storedInvoiceRequestLines } from "../../xero-json";
+import { primaryInvoiceLinkedByCreate } from "../../xero-primary-invoice-fee-at-link";
 import { readBookingChargeLegs } from "./booking-journal-read";
 import {
   confirmBilledPrimaryInvoice,
@@ -62,12 +64,6 @@ export type PrimaryInvoiceManifestSource =
   | { kind: "REPLAY"; bookingId: string; storedLines: LineItem[] | null; storedLineAmountTypes: string | null };
 
 type Db = Prisma.TransactionClient;
-/**
- * The invoice the sender has just built and the plan confirmed against what
- * Xero billed. Its CREATE operation names the invoice only once it completes,
- * after the recorder runs, so the recorder's own step 2 re-plans from this.
- */
-type BuiltInvoice = { invoiceId: string; plan: PrimaryInvoicePlan };
 const ROLE = "PRIMARY_BOOKING_INVOICE" as const;
 
 function writePrimaryManifest(db: Db, bookingId: string, plan: PrimaryInvoicePlan, providerInvoiceId: string) {
@@ -97,11 +93,9 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
   const { bookingId } = source;
   const context = { bookingId, providerInvoiceId };
   let planOwn: (db: Db) => Promise<PrimaryInvoicePlan | null>;
-  let built: BuiltInvoice | undefined;
   if (source.kind === "BUILT") {
     const confirmed = source.plan && confirmBilledPrimaryInvoice(source.plan, source.billedLines);
     planOwn = async () => confirmed;
-    built = confirmed ? { invoiceId: providerInvoiceId, plan: confirmed } : undefined;
   } else {
     const { storedLines, storedLineAmountTypes } = source;
     if (!storedLines) return;
@@ -151,51 +145,71 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
     }
     if (!mayBeBlocked) return;
     // 2. Cover on release: the conflict's successor, once the cover it met has ended.
-    await coverPrimaryConflictAfterRelease(bookingId, built);
+    await coverPrimaryConflictAfterRelease(bookingId);
   } catch (error) {
     logger.error({ err: error, ...context }, "Could not record the primary invoice's export manifest; a replay tries again");
   }
 }
 
+/** What re-planning a primary ALREADY_COVERED conflict came to (#5478). */
+export type PrimaryConflictCoverOutcome =
+  /** This call wrote the conflict's successor: its components are covered now. */
+  | "COVERED"
+  /** Nothing written: no coverable conflict, cover still live, or no plan that covers (yet). */
+  | "UNCHANGED"
+  /** The attempt threw and was logged; the next release or sweep tries again. */
+  | "FAILED";
+
 /**
  * #5478: turn a child's primary ALREADY_COVERED conflict into cover once the
- * combined group invoice cover it met is released. The release
- * (`releaseCombinedGroupInvoiceManifest`, and the payments cycle's sweep
- * through it) calls this for each child after its release commits, as the
- * recorder's own step 2 runs after its row commits: whichever commits second
- * sees the other. Re-planned from `built` when it is the conflict's invoice
- * (the recorder's own run), else from the stored lines of the CREATE operation
- * that names the conflict's invoice; nothing when no such row stores lines yet
- * (the payments cycle's sweep tries again once that CREATE completes). Never
- * throws.
+ * combined group invoice cover it met is released. Called by the recorder
+ * after its own row commits (its step 2), by every release of a combined
+ * invoice's cover after that release commits (for each child the released
+ * manifests froze), and by the payments cycle's sweep. The recorder's row and
+ * the release commit in separate transactions, and each side re-plans after its
+ * own commit, so whichever commits second sees the other.
+ *
+ * The plan comes from the stored request of the child's primary CREATE
+ * operation that linked the conflict's invoice (`planFromLinkingCreate`). That
+ * operation records the invoice it linked in the same transaction as the
+ * payment's link, before the recorder runs, so it is found while the operation
+ * is still RUNNING, and after it FAILED or was resolved by hand. Never throws.
  */
-export async function coverPrimaryConflictAfterRelease(bookingId: string, built?: BuiltInvoice): Promise<boolean> {
+export async function coverPrimaryConflictAfterRelease(bookingId: string): Promise<PrimaryConflictCoverOutcome> {
   try {
-    return await coverConflictAfterRelease(bookingId, built);
+    return (await coverConflictAfterRelease(bookingId)) ? "COVERED" : "UNCHANGED";
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       logger.info({ bookingId }, "Another run covered the primary invoice's components first; the first row stands");
-      return false;
+      return "UNCHANGED";
     }
     logger.error({ err: error, bookingId }, "Could not cover the primary invoice's components after the cover it met was released");
-    return false;
+    return "FAILED";
   }
 }
 
-/** One page of the primary-conflict sweep, and how many pages one run reads at most. */
-const PRIMARY_CONFLICT_SWEEP_PAGE_SIZE = 100;
-const PRIMARY_CONFLICT_SWEEP_MAX_PAGES = 10;
+/** One page of the primary-conflict sweep, and how many pages one run reads at most (1,000 conflicts). */
+export const PRIMARY_CONFLICT_SWEEP_PAGE_SIZE = 100;
+export const PRIMARY_CONFLICT_SWEEP_MAX_PAGES = 10;
 const COVERABLE_PRIMARY_CONFLICT_ROW = z.object({ id: z.string(), bookingId: z.string() });
 
 /**
  * One page of the primary invoices' ALREADY_COVERED conflicts that may still
- * become cover: not released, no successor, by manifest id after `afterId`.
- * A healed conflict leaves the work set; one whose blocking cover is live (the
- * combined invoice carries money) stays and is re-planned each run. Exported
- * for its real-PostgreSQL proof.
+ * become cover, by manifest id: after `range.after` (exclusive) and up to
+ * `range.through` (inclusive), each bound optional. Exported for its
+ * real-PostgreSQL proof.
+ *
+ * The work set is `isCoverableConflict`'s rule in SQL (`INV-SSOT`: change both
+ * together; `primary-invoice-manifest-combined-cover.realdb.test.ts` holds them
+ * to the same rows): a PRIMARY ALREADY_COVERED conflict, not released, with no
+ * successor under `coveredAfterReleaseKey`. A healed conflict leaves it; one
+ * that cannot be covered yet (its blocking cover carries money, or the
+ * booking's charges no longer match the invoice) stays and is re-planned each
+ * run.
  */
-export async function readCoverablePrimaryConflictPage(afterId: string | null) {
-  const after = afterId === null ? Prisma.empty : Prisma.sql`AND m."id" > ${afterId}`;
+export async function readCoverablePrimaryConflictPage(range: { after?: string; through?: string }) {
+  const after = range.after === undefined ? Prisma.empty : Prisma.sql`AND m."id" > ${range.after}`;
+  const through = range.through === undefined ? Prisma.empty : Prisma.sql`AND m."id" <= ${range.through}`;
   const rows = await prisma.$queryRaw`
     SELECT m."id", m."bookingId"
     FROM "MemberMoneyExportManifest" m
@@ -206,10 +220,20 @@ export async function readCoverablePrimaryConflictPage(afterId: string | null) {
       AND NOT EXISTS (SELECT 1 FROM "MemberMoneyExportManifest" s
         WHERE s."documentRole" = m."documentRole" AND s."legacyKey" = m."legacyKey" || ${COVERED_AFTER_RELEASE})
       ${after}
+      ${through}
     ORDER BY m."id" ASC
     LIMIT ${PRIMARY_CONFLICT_SWEEP_PAGE_SIZE}
   `;
   return decodeRawRows(rows, COVERABLE_PRIMARY_CONFLICT_ROW, "coverable primary invoice conflicts");
+}
+
+export interface PrimaryConflictSweepResult {
+  checked: number;
+  covered: number;
+  /** Conflicts whose re-plan threw (each logged); the next run tries them again. */
+  failures: number;
+  truncated: boolean;
+  failed: boolean;
 }
 
 /**
@@ -218,23 +242,45 @@ export async function readCoverablePrimaryConflictPage(afterId: string | null) {
  * while the colours overlap): every primary ALREADY_COVERED conflict that may
  * still become cover is re-planned (`coverPrimaryConflictAfterRelease`), and
  * covered where no other invoice live-covers its components now. The payments
- * cycle runs it inside the combined cover sweep. Never throws: a failed read
- * says so in `failed`, a run that stops at its cap in `truncated`.
+ * cycle runs it inside the combined cover sweep.
+ *
+ * A run reads at most `PRIMARY_CONFLICT_SWEEP_MAX_PAGES` pages, starting at a
+ * random manifest id and wrapping round, so conflicts that stay blocked can
+ * never keep the ones after them unread run after run. Never throws: a failed
+ * read says so in `failed`, a run that stops at its cap in `truncated`, and a
+ * conflict whose re-plan threw counts in `failures`.
  */
-export async function sweepCoverablePrimaryConflicts(): Promise<{ checked: number; covered: number; truncated: boolean; failed: boolean }> {
-  const result = { checked: 0, covered: 0, truncated: false, failed: false };
+export async function sweepCoverablePrimaryConflicts(start: string = randomUUID()): Promise<PrimaryConflictSweepResult> {
+  const result = await sweepPrimaryConflictsFrom(start);
+  if (result.failures > 0) {
+    logger.warn({ failures: result.failures, checked: result.checked }, "The sweep could not re-plan some primary invoice ALREADY_COVERED conflicts; each is logged and the next run tries again");
+  }
+  return result;
+}
+
+async function sweepPrimaryConflictsFrom(start: string): Promise<PrimaryConflictSweepResult> {
+  const result: PrimaryConflictSweepResult = { checked: 0, covered: 0, failures: 0, truncated: false, failed: false };
   try {
-    let afterId: string | null = null;
-    for (let page = 0; page < PRIMARY_CONFLICT_SWEEP_MAX_PAGES; page += 1) {
-      const rows = await readCoverablePrimaryConflictPage(afterId);
-      for (const row of rows) {
-        result.checked += 1;
-        if (await coverPrimaryConflictAfterRelease(row.bookingId)) result.covered += 1;
+    // From `start` to the end, then from the beginning up to `start`.
+    const passes: { after?: string; through?: string }[] = [{ after: start }, { through: start }];
+    let pages = 0;
+    for (const pass of passes) {
+      let after = pass.after;
+      for (;;) {
+        if (pages === PRIMARY_CONFLICT_SWEEP_MAX_PAGES) return { ...result, truncated: true };
+        pages += 1;
+        const rows = await readCoverablePrimaryConflictPage({ after, through: pass.through });
+        for (const row of rows) {
+          result.checked += 1;
+          const outcome = await coverPrimaryConflictAfterRelease(row.bookingId);
+          if (outcome === "COVERED") result.covered += 1;
+          if (outcome === "FAILED") result.failures += 1;
+        }
+        if (rows.length < PRIMARY_CONFLICT_SWEEP_PAGE_SIZE) break;
+        after = rows[rows.length - 1]!.id;
       }
-      if (rows.length < PRIMARY_CONFLICT_SWEEP_PAGE_SIZE) return result;
-      afterId = rows[rows.length - 1]!.id;
     }
-    return { ...result, truncated: true };
+    return result;
   } catch (error) {
     logger.error({ err: error }, "Could not sweep the primary invoices' ALREADY_COVERED conflicts; the next run tries again");
     return { ...result, failed: true };
@@ -249,7 +295,7 @@ export async function sweepCoverablePrimaryConflicts(): Promise<{ checked: numbe
  * 25 Nov 2026, #4525). While that cover is live nothing is written. True when
  * this call wrote the successor.
  */
-async function coverConflictAfterRelease(bookingId: string, built: BuiltInvoice | undefined): Promise<boolean> {
+async function coverConflictAfterRelease(bookingId: string): Promise<boolean> {
   const conflictKey = buildXeroBookingInvoiceCorrelationKey(bookingId);
   const covered = await prisma.$transaction(async (tx) => {
     if (!(await isCoverableConflict(tx, ROLE, conflictKey))) return null;
@@ -258,9 +304,7 @@ async function coverConflictAfterRelease(bookingId: string, built: BuiltInvoice 
       select: { providerInvoiceId: true },
     });
     if (!conflict) return null;
-    const plan = built?.invoiceId === conflict.providerInvoiceId
-      ? built.plan
-      : await planFromStoredCreate(tx, bookingId, conflict.providerInvoiceId);
+    const plan = await planFromLinkingCreate(tx, bookingId, conflict.providerInvoiceId);
     if (plan?.outcome !== "COVERED") return null;
     const successor: PrimaryInvoicePlan = { ...plan, legacyKey: coveredAfterReleaseKey(conflictKey) };
     const live = await readLiveInvoiceCoverage(tx, plan.coverage);
@@ -273,17 +317,27 @@ async function coverConflictAfterRelease(bookingId: string, built: BuiltInvoice 
   return true;
 }
 
-/** The plan from the stored lines of the primary CREATE operation that names `invoiceId`, or null when none stores lines. */
-async function planFromStoredCreate(db: Db, bookingId: string, invoiceId: string): Promise<PrimaryInvoicePlan | null> {
+/**
+ * The plan from the stored lines of the booking's primary CREATE operation
+ * that linked `invoiceId`, or null when none stores lines. The operation is
+ * known by the invoice its request records as linked
+ * (`primaryInvoiceLinkedByCreate`, written with the payment's link) or, for an
+ * operation from before that record, by the `xeroObjectId` its completion
+ * sets. A row that names the invoice by completion is read first.
+ */
+async function planFromLinkingCreate(db: Db, bookingId: string, invoiceId: string): Promise<PrimaryInvoicePlan | null> {
   const rows = await db.xeroSyncOperation.findMany({
     where: {
       entityType: "INVOICE", operationType: "CREATE", localModel: "Payment",
-      correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId), xeroObjectId: invoiceId,
+      correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
     },
     orderBy: { createdAt: "asc" },
-    select: { requestPayload: true },
+    select: { requestPayload: true, xeroObjectId: true },
   });
-  for (const row of rows) {
+  const linking = rows
+    .filter((row) => row.xeroObjectId === invoiceId || primaryInvoiceLinkedByCreate(row.requestPayload) === invoiceId)
+    .sort((a, b) => Number(b.xeroObjectId === invoiceId) - Number(a.xeroObjectId === invoiceId));
+  for (const row of linking) {
     const { storedLines, storedLineAmountTypes } = storedInvoiceRequestLines(row.requestPayload);
     if (storedLines && storedLines.length > 0) {
       return planReplayedPrimaryBookingInvoice({ bookingId, storedLines, storedLineAmountTypes, postedLegs: await readBookingChargeLegs(db, bookingId) });
