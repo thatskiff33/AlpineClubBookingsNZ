@@ -4,15 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // that the inbound recount, the kept settle and the allocation write all take.
 // Each caller's own suite pins that it calls this; this pins the step itself.
 
-const mocks = vi.hoisted(() => ({ floor: vi.fn(), rows: vi.fn(), cap: vi.fn(), warn: vi.fn(), notify: vi.fn() }));
+const mocks = vi.hoisted(() => ({ floor: vi.fn(), rows: vi.fn(), cap: vi.fn(), warn: vi.fn(), error: vi.fn(), notify: vi.fn(), sendBank: vi.fn(), format: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({ bankTransferFloorCents: mocks.floor }));
+vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({ bankTransferFloorCents: mocks.floor, sendBankTransferFloorAlert: mocks.sendBank }));
+vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: mocks.format }));
 vi.mock("@/lib/organiser-child-refund", () => ({ capCardRefundedTotalAtStripeRefunds: mocks.cap }));
-vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn, info: vi.fn(), error: mocks.error, debug: vi.fn() } }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: mocks.notify }));
 // The status rule is the real one (`refundedTotalStatus`), reading the payment's rows on the caller's client.
 
-import { decideXeroRefundedColumns, sendCardLedgerFloorAlert } from "@/lib/xero-inbound/xero-refunded-columns";
+import { decideXeroRefundedColumns, sendCardLedgerFloorAlert, sendLastDecisionFloorAlerts } from "@/lib/xero-inbound/xero-refunded-columns";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
 const store = { paymentTransaction: { findMany: mocks.rows } } as never;
@@ -43,6 +44,7 @@ beforeEach(() => {
   mocks.floor.mockImplementation(async (_store: unknown, input: { xeroDerivedCents: number }) => ({ cents: input.xeroDerivedCents, alert: null }));
   // A captured receipt: a total falling to nothing returns the payment to SUCCEEDED.
   mocks.rows.mockResolvedValue([{ ...pendingPrimary[0], status: "SUCCEEDED" }]);
+  mocks.format.mockResolvedValue(CLUB_FORMAT_TEST);
 });
 
 describe("decideXeroRefundedColumns (#4449)", () => {
@@ -122,5 +124,61 @@ describe("decideXeroRefundedColumns (#4449)", () => {
         errorMessage: expect.stringMatching(/payment pay-1 .*raise-only floor, #1353/),
       });
     });
+  });
+});
+
+describe("sendLastDecisionFloorAlerts (#5714): each payment's floor alerts once, from its LAST decision", () => {
+  const card = (paymentId: string, xeroDerivedCents: number) => ({ paymentId, creditNoteId: null, xeroDerivedCents, ledgerCents: 6_000 });
+  const bank = (paymentId: string, xeroDerivedCents: number) => ({ paymentId, bookingId: `booking-${paymentId}`, creditNoteId: null, creditNoteNumber: null, xeroDerivedCents, floorCents: 6_000 });
+  const decision = (paymentId: string, alerts: { cardFloorAlert?: ReturnType<typeof card>; floorAlert?: ReturnType<typeof bank> } = {}) => ({
+    paymentId,
+    cardFloorAlert: alerts.cardFloorAlert ?? null,
+    floorAlert: alerts.floorAlert ?? null,
+  });
+  const sentCardMessages = () => mocks.notify.mock.calls.map(([alert]) => alert.errorMessage as string);
+
+  it("MUTATION (last, then filter): an alerting decision followed by a clean one sends nothing", async () => {
+    // Filtering for alerts before taking the last would send the stale first-pass alert here.
+    await sendLastDecisionFloorAlerts([decision("B", { cardFloorAlert: card("B", 1_000) }), decision("B")]);
+    await sendLastDecisionFloorAlerts([decision("B", { floorAlert: bank("B", 1_000) }), decision("B")]);
+    expect(mocks.notify).not.toHaveBeenCalled();
+    expect(mocks.sendBank).not.toHaveBeenCalled();
+    expect(mocks.format).not.toHaveBeenCalled();
+  });
+
+  it("a clean decision followed by an alerting one sends that one alert", async () => {
+    await sendLastDecisionFloorAlerts([decision("B"), decision("B", { cardFloorAlert: card("B", 1_000) })]);
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(sentCardMessages()[0]).toMatch(/payment B /);
+  });
+
+  it("MUTATION (last, not first): two alerting decisions send only the last one's alert", async () => {
+    await sendLastDecisionFloorAlerts([decision("B", { cardFloorAlert: card("B", 1_000) }), decision("B", { cardFloorAlert: card("B", 2_000) })]);
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(sentCardMessages()[0]).toContain("20.00");
+    expect(sentCardMessages()[0]).not.toContain("10.00");
+    mocks.notify.mockClear();
+    await sendLastDecisionFloorAlerts([decision("B", { floorAlert: bank("B", 1_000) }), decision("B", { floorAlert: bank("B", 2_000) })]);
+    expect(mocks.sendBank).toHaveBeenCalledTimes(1);
+    expect(mocks.sendBank).toHaveBeenCalledWith(bank("B", 2_000), CLUB_FORMAT_TEST);
+  });
+
+  it("two payments each send their own last decision's alert", async () => {
+    await sendLastDecisionFloorAlerts([
+      decision("A", { cardFloorAlert: card("A", 1_000) }),
+      decision("B", { floorAlert: bank("B", 1_000) }),
+      decision("A", { cardFloorAlert: card("A", 3_000) }),
+    ]);
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(sentCardMessages()[0]).toMatch(/payment A .*30\.00|30\.00.*payment A /);
+    expect(mocks.sendBank).toHaveBeenCalledTimes(1);
+    expect(mocks.sendBank).toHaveBeenCalledWith(bank("B", 1_000), CLUB_FORMAT_TEST);
+  });
+
+  it("the stated limit: a club format that cannot be read drops the alerts, logged, never thrown", async () => {
+    mocks.format.mockRejectedValueOnce(new Error("settings unreadable"));
+    await expect(sendLastDecisionFloorAlerts([decision("B", { cardFloorAlert: card("B", 1_000) })])).resolves.toBeUndefined();
+    expect(mocks.notify).not.toHaveBeenCalled();
+    expect(mocks.error).toHaveBeenCalledWith(expect.objectContaining({ paymentIds: ["B"] }), expect.stringContaining("#5714"));
   });
 });
