@@ -100,7 +100,12 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
   },
   // #5208: the GST safeguard compares the journal's planned line tax with Xero's reply.
   "src/lib/xero-tax-override-safeguard.ts": {
-    reason: "the line tax overrides a primary invoice sent, compared with Xero's reply (a type import)",
+    reason: "the line tax overrides a primary invoice, supplementary invoice or edit credit note sent, compared with Xero's reply, and the flagged document's role (type imports)",
+    importOnly: false,
+  },
+  // #5473: the three document roles the safeguard names, as the finance card words them.
+  "src/lib/xero-tax-override-document.ts": {
+    reason: "the export document roles that carry the journal's GST, named on the finance card (a type import of the role enum)",
     importOnly: false,
   },
 };
