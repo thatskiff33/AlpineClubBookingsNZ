@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * (`resolveRefundNoteEligibleCash`) over the real receipt verdict
  * (`readLateCaptureXeroReceipt`), so it bills Xero for $50 at most.
  *
+ * #5343: the same store sizes a card refund's own note at its enqueue
+ * (`enqueueXeroRefundCreditNoteOperation`), the row write a seam.
+ *
  * Storage is in memory and Xero is a seam: the note's line is the first
  * thing built from the sized amount, so it records the amount and stops the
  * run there, before any Xero write.
@@ -20,6 +23,7 @@ const state = vi.hoisted(() => ({
   source: "STRIPE" as "STRIPE" | "INTERNET_BANKING",
   billed: [] as number[],
   completed: [] as unknown[],
+  queued: [] as number[],
 }));
 
 const XERO_REACHED = "the note reached its Xero line";
@@ -81,6 +85,8 @@ vi.mock("@/lib/prisma", () => {
           where.queueType === "ADDITIONAL_CAPTURE_RECEIPT"
             ? [{ localId: "ptx_late", status: "SUCCEEDED", manuallyResolvedAt: null, requestPayload: receiptPayload(), responsePayload: null }]
             : [],
+        // #5343: no note of the refund's is already queued, so the enqueue writes its own row.
+        findFirst: async () => null,
       },
     },
   };
@@ -103,7 +109,7 @@ vi.mock("@/lib/xero-refund-note-in-flight", () => ({
 }));
 vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-resolved-in-xero-fences")),
-  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, unreadableOperationIds: [] }),
+  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, unreadableOperationIds: [], correlationKeys: [], operationIds: [] }),
   sumRefundCreditNoteCoverageCents: async () => state.coveredCents,
 }));
 vi.mock("@/lib/card-refund-paid-another-way-cash", async (importOriginal) => ({
@@ -119,6 +125,12 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
   completeXeroSyncOperation: async (_claim: unknown, outcome: unknown) => {
     state.completed.push(outcome);
+  },
+  // #5343: the enqueue's row - the amount it asks the note for.
+  findCanonicalPaymentRefundCreditNote: async () => null,
+  startXeroSyncOperation: async ({ requestPayload }: { requestPayload: { refundAmountCents: number } }) => {
+    state.queued.push(requestPayload.refundAmountCents);
+    return { id: "op_queued" };
   },
 }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
@@ -143,6 +155,7 @@ vi.mock("@/lib/xero-hut-fee-line-codes", async (importOriginal) => ({
 }));
 
 import { createXeroCreditNote } from "@/lib/xero-credit-notes";
+import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 
 const OVERSIZED_ASK = { refundMethod: "card", paymentIntentId: "pi_late", watermarkCents: 0, documentDate: "2026-06-25" } as const;
 
@@ -152,6 +165,7 @@ beforeEach(() => {
   state.source = "STRIPE";
   state.billed = [];
   state.completed = [];
+  state.queued = [];
 });
 
 describe("createXeroCreditNote: a late capture's note at execution time (#4383)", () => {
@@ -188,5 +202,23 @@ describe("createXeroCreditNote: a card refund's own note naming a late capture (
     state.plannedLegs = [8000];
     await expect(createXeroCreditNote("payment_1", 6000, OWN_NOTE_ASK)).rejects.toThrow(XERO_REACHED);
     expect(state.billed).toEqual([6000]);
+  });
+});
+
+describe("enqueueXeroRefundCreditNoteOperation: a card refund's own note naming a late capture (#5343)", () => {
+  // The same $60 ask, at the enqueue: the cap holds it there too, before any row is written.
+  const OWN_NOTE_QUEUE = { refundMethod: "card", paymentIntentId: "pi_late", cardRefundId: "re_2" } as const;
+
+  it("MUTATION: a $60 ask on an $80 capture its receipt recorded as $50 queues a $50 note", async () => {
+    state.source = "INTERNET_BANKING";
+    await expect(enqueueXeroRefundCreditNoteOperation("payment_1", 6000, OWN_NOTE_QUEUE)).resolves.toMatchObject({ queueOperationId: "op_queued" });
+    expect(state.queued).toEqual([5000]);
+  });
+
+  it("an uncapped receipt queues the refund's whole uncovered share, as before", async () => {
+    state.source = "INTERNET_BANKING";
+    state.plannedLegs = [8000];
+    await expect(enqueueXeroRefundCreditNoteOperation("payment_1", 6000, OWN_NOTE_QUEUE)).resolves.toMatchObject({ queueOperationId: "op_queued" });
+    expect(state.queued).toEqual([6000]);
   });
 });

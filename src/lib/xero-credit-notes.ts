@@ -51,10 +51,7 @@ import {
   startXeroSyncOperation,
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
-import {
-  callXeroApi,
-  getAuthenticatedXeroClient,
-} from "./xero-api-client";
+import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { getResolvedAccountMapping } from "./xero-mappings";
 import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";

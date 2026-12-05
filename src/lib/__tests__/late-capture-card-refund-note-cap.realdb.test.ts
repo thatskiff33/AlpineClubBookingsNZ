@@ -8,9 +8,13 @@
  * receipt is recorded by the REAL receipt worker
  * (`recordAdditionalCaptureReceipt`) against a fake Xero, from the plan it
  * stores before its Xero call: $50 on the invoice, $30 left for an officer.
- * (The worker plans a receipt only on a card payment; the stored plan is how
- * a capped receipt is read wherever it stands.) Then Stripe refunds the
- * capture $20 (r1) and $60 (r2).
+ * Then Stripe refunds the capture $20 (r1) and $60 (r2).
+ *
+ * THE APP DOES NOT PRODUCE THIS SHAPE TODAY. A card refund's own note exists
+ * only on an Internet Banking payment, and the worker's only plan writer
+ * stands down off a card payment ("not-a-card-booking"), so this plan is
+ * hand-seeded. The cap is a safeguard; this file proves it holds if a later
+ * change lets a capped receipt reach an Internet Banking payment.
  *
  * REAL: `charge.refunded` (`processStripeWebhookEvent`, every Stripe call
  * through the harness's one shared `@/lib/stripe` double); the note's enqueue
@@ -157,6 +161,7 @@ function stripeRefund(id: string, amount: number, created: number): Stripe.Refun
           kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: CARD_INTENT_ID, reason: `${P} held late capture`, status: "DISMISSED",
         },
       });
+      // Hand-seeded plan: no writer plans a capped receipt on an Internet Banking payment today (see the file header).
       const receipt = await prisma.xeroSyncOperation.create({
         data: {
           direction: "OUTBOUND", entityType: "PAYMENT", operationType: "CREATE", localModel: "PaymentTransaction", localId: CARD_TXN_ID,

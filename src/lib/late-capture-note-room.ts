@@ -87,6 +87,18 @@ export async function sumLateCaptureNotedCents(
  * cover. Applies only to a late capture whose receipt the app recorded for
  * less than was refunded: otherwise the refund's share
  * (`readCardRefundNoteShare`) stands as it always did.
+ *
+ * A SAFEGUARD, unreachable today: a card refund's own note exists only on an
+ * Internet Banking payment (`card-refund-own-note-share.ts`), and a receipt
+ * records less than gross only from a stored plan whose one writer stands
+ * down off a card payment (`additional-capture-xero-receipt.ts`,
+ * "not-a-card-booking"). It holds if a later change lets a capped receipt
+ * reach an Internet Banking payment.
+ *
+ * Stated limit: the other notes are every non-CANCELLED row, as main counts
+ * asks, so a sibling note that never lands (FAILED, refused, voided later)
+ * keeps holding its room until it is cancelled and the next note call runs.
+ * It under-notes for that while; it never notes past the receipt.
  */
 export async function capLateCaptureCardRefundNoteCents(
   db: NoteRoomStore,
