@@ -241,9 +241,35 @@ function readDone(out) {
   return readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }
 
+/** psql's environment: PATH and the disposable cluster's password, nothing else from the caller. */
+export function psqlEnv(callerEnv = process.env) {
+  return { PATH: callerEnv.PATH, PGPASSWORD: "postgres" };
+}
+
+/**
+ * The measured Vitest child's environment: PATH, a larger V8 heap when the
+ * caller's NODE_OPTIONS is exactly `--max-old-space-size=N`, and the
+ * `realdb-all` job's env (.github/workflows/ci.yml) pointed at the race
+ * database. GitHub's `CI=true` is set because minimum-stay-policy-trigger needs
+ * it to run. Nothing else from the caller reaches the child.
+ */
+export function vitestEnv(raceUrl, report, callerEnv = process.env) {
+  const nodeOptions = callerEnv.NODE_OPTIONS ?? "";
+  return {
+    PATH: callerEnv.PATH,
+    ...(/^--max-old-space-size=\d+$/.test(nodeOptions) && { NODE_OPTIONS: nodeOptions }),
+    CI: "true",
+    RUN_CONCURRENCY_RACE_TESTS: "1",
+    DATABASE_URL: raceUrl,
+    CONCURRENCY_RACE_DATABASE_URL: raceUrl,
+    DATA_MIGRATION_VERIFICATION_DATABASE_URL: raceUrl,
+    REALDB_COLD_TIMINGS_REPORT: report,
+  };
+}
+
 function psql(port, sql, runner) {
   const run = runner("psql", ["-X", "-h", "127.0.0.1", "-p", port, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qc", sql], {
-    env: { PATH: process.env.PATH, PGPASSWORD: "postgres" },
+    env: psqlEnv(),
     encoding: "utf8",
   });
   if (run.status !== 0) throw new Error(`psql failed: ${run.stderr}`);
@@ -265,18 +291,7 @@ function measureFile(file, { port, raceUrl }, quarantined, runner) {
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       timeout: RUN_TIMEOUT_MS,
-      // The `realdb-all` job's env (.github/workflows/ci.yml), and GitHub's
-      // `CI=true`, which minimum-stay-policy-trigger needs to run.
-      env: {
-        PATH: process.env.PATH,
-        ...(/^--max-old-space-size=\d+$/.test(process.env.NODE_OPTIONS ?? "") && { NODE_OPTIONS: process.env.NODE_OPTIONS }),
-        CI: "true",
-        RUN_CONCURRENCY_RACE_TESTS: "1",
-        DATABASE_URL: raceUrl,
-        CONCURRENCY_RACE_DATABASE_URL: raceUrl,
-        DATA_MIGRATION_VERIFICATION_DATABASE_URL: raceUrl,
-        REALDB_COLD_TIMINGS_REPORT: report,
-      },
+      env: vitestEnv(raceUrl, report),
     },
   );
   const wallMs = Math.round(performance.now() - started);

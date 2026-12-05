@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { main, parseArgs, renderTimingsTable, summariseFile, summariseTimings } from "./realdb-cold-timings.mjs";
+import { main, parseArgs, psqlEnv, renderTimingsTable, summariseFile, summariseTimings, vitestEnv } from "./realdb-cold-timings.mjs";
 
 describe("cold timings CLI safety", () => {
   it.each(["5432", "55441", "0", "65536", "55442/foo", "55442@remote"])('refuses port %s before running psql', (port) => {
@@ -14,6 +14,41 @@ describe("cold timings CLI safety", () => {
     expect(new URL(parseArgs(args).raceUrl).hostname).toBe("127.0.0.1");
     expect(() => parseArgs([...args, "--host", "elsewhere"])).toThrow("Unknown option --host");
   });
+});
+
+describe("cold timings child environments", () => {
+  const caller = {
+    PATH: "/usr/bin",
+    DATABASE_URL: "postgresql://prod.example/club",
+    PGHOST: "prod.example",
+    NODE_OPTIONS: "--require ./x.js",
+  };
+  const raceUrl = "postgresql://postgres:postgres@127.0.0.1:55442/concurrency_race_1881";
+
+  it("gives psql only PATH and the disposable password", () => {
+    expect(psqlEnv(caller)).toEqual({ PATH: "/usr/bin", PGPASSWORD: "postgres" });
+  });
+
+  it("keeps the caller's database settings and NODE_OPTIONS from the Vitest child", () => {
+    const env = vitestEnv(raceUrl, "report.json", caller);
+    expect(env.DATABASE_URL).toBe(raceUrl);
+    expect(env).not.toHaveProperty("PGHOST");
+    expect(env).not.toHaveProperty("NODE_OPTIONS");
+    expect(Object.values(env)).not.toContain(caller.DATABASE_URL);
+  });
+
+  it("passes an exact --max-old-space-size through", () => {
+    expect(vitestEnv(raceUrl, "report.json", { ...caller, NODE_OPTIONS: "--max-old-space-size=6144" }).NODE_OPTIONS).toBe(
+      "--max-old-space-size=6144",
+    );
+  });
+
+  it.each(["--require ./x.js", "--max-old-space-size=6144 --inspect", " --max-old-space-size=6144"])(
+    "drops NODE_OPTIONS %j",
+    (nodeOptions) => {
+      expect(vitestEnv(raceUrl, "report.json", { ...caller, NODE_OPTIONS: nodeOptions })).not.toHaveProperty("NODE_OPTIONS");
+    },
+  );
 });
 
 const test = (ms, overrides = {}) => ({ name: `test ${ms}`, ms, timeoutMs: null, state: "passed", ...overrides });
