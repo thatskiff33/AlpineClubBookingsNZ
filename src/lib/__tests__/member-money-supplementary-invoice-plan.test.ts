@@ -108,6 +108,26 @@ describe("planSupplementaryBookingInvoice (ALP-436)", () => {
     expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ account: "FEE_REVENUE", chargeIdentity: FEE, coveredCents: 2000 }] });
   });
 
+  it("covers a removed night sent to a separate refund account as booking revenue, freezing that account as sent (#5566)", () => {
+    // Hut Fee Refunds mapped to an expense account (#5235): the removed night's
+    // line is coded there, the added night's to income. The slice is still the
+    // stay charge's BOOKING_REVENUE movement; only the frozen line codes name
+    // the provider accounts.
+    const removed: LineItem = { description: "Night removed", quantity: 1, unitAmount: -45, accountCode: "480" };
+    const lines = [stayLine(9000), removed, changeFeeLineItem(2000, mapping, BASELINE)];
+    const plan = planSupplementaryBookingInvoice(input({ lines }));
+    expect(plan).toMatchObject({
+      outcome: "COVERED",
+      coverage: [
+        { account: "BOOKING_REVENUE", chargeIdentity: STAY, sliceKey: EVENT, coveredCents: 4500, taxCode: TAX },
+        { account: "FEE_REVENUE", chargeIdentity: FEE, coveredCents: 2000, taxCode: TAX },
+      ],
+    });
+    expect(plan.frozenMapping).toMatchObject({
+      lineCodes: [{ accountCode: "201" }, { accountCode: "480" }, { accountCode: "201" }],
+    });
+  });
+
   // #4632: the three treatments a tax period can hold. The sender renders the
   // invoice under the booking's own (its tax anchor: when it was made); the
   // manifest freezes exactly that rendering, and each line's own tax type.

@@ -8,6 +8,7 @@ type Log = { log(message: string): void };
 
 export declare const MainPushBaseError: { new (message?: string): Error; prototype: Error };
 export declare function gitIsAncestor(sha: string): boolean;
+export declare function isMainPush(env: Record<string, string | undefined>): boolean;
 export declare function resolveMainPushBase(options: {
   apiUrl?: string;
   repository: string;

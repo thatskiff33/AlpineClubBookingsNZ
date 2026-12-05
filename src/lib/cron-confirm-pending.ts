@@ -1,4 +1,4 @@
-import { recoverStaleSavedCardClaims, releaseSavedCardChargeClaim, runSavedCardClaimRelease } from "@/lib/saved-card-charge-claim";
+import { recoverStaleSavedCardClaims, releaseSavedCardChargeClaim, runSavedCardClaimRelease, savedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { writeZeroWorthConfirmPayment } from "@/lib/zero-worth-confirm-payment";
@@ -972,9 +972,10 @@ async function releaseChargeClaim(
     restoreHoldUntil: claim.previousHoldUntil,
     previousRange: { checkIn: claim.booking.checkIn, checkOut: claim.booking.checkOut },
   }), { bookingId: claim.booking.id, lodgeId: claim.booking.lodgeId });
-  // Committed, whether or not it found the claim still CONFIRMED: either way the
-  // booking is not stuck holding beds unpaid, which is what #3268's alert asks.
-  return outcome.ok;
+  // #5704: what the release did, as the officer routes read it (#5346). A
+  // committed release that found the booking paid or cancelled handed nothing
+  // back, and #3268's alert must not call that booking pending.
+  return savedCardReleaseOutcome(outcome);
 }
 
 /**
@@ -1540,7 +1541,8 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
         // #4300 (`INV-PAY-138`): superseded, so going back; nothing paid, so the
         // claim is released (beds and hold back to PENDING) for the next run.
         if (reconciliation.outcome === "superseded_capture") {
-          await releaseChargeClaim(resolution).catch((err) => logger.error({ err, bookingId: resolution.booking.id }, "Could not release the claim of a refused superseded charge (#4300)"));
+          // Never throws: a failed release is logged, audited and left for recovery.
+          await releaseChargeClaim(resolution);
           result.failedBookingIds.push(resolution.booking.id);
           continue;
         }
@@ -1758,13 +1760,11 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
       // Only roll back the capacity claim when Stripe never confirmed a
       // successful charge. If Stripe succeeded, leave the booking in its
       // claimed state for webhook/admin recovery.
-      // #3268: whether the release actually landed is threaded into the
+      // #3268, #5704: what the release actually did is threaded into the
       // terminal alert below, so it never says "stays pending" about a
-      // booking that is stuck CONFIRMED and unpaid.
-      let claimReleased = false;
-      if (claimForCharge && !paymentSucceeded) {
-        claimReleased = await releaseChargeClaim(claimForCharge);
-      } else if (paymentSucceeded) {
+      // booking that is stuck CONFIRMED and unpaid, paid, or cancelled.
+      const release = claimForCharge && !paymentSucceeded ? await releaseChargeClaim(claimForCharge) : null;
+      if (paymentSucceeded) {
         logger.error(
           { bookingId: candidate.id, job: "confirmPendingBookings" },
           "Stripe charge succeeded but local booking reconciliation failed; leaving booking claimed for webhook recovery"
@@ -1784,7 +1784,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
         // release-alert-retry behaviour, so the classifier can only narrow the
         // retry loop (INV-PAY-054).
         let escalatedAsTerminal = false;
-        if (claimForCharge) {
+        if (claimForCharge && release) {
           try {
             const failure = classifySavedCardChargeFailure(err, {
               holdOverdueWindows: splitSettlementExtensionNumber(
@@ -1806,7 +1806,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
                 paymentMethodId: claimForCharge.payment.stripePaymentMethodId,
                 paymentIntentId,
                 failure,
-                claimReleased,
+                release,
               });
               escalatedAsTerminal = true;
             }

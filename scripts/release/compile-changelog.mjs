@@ -31,7 +31,9 @@
  *      heading every time — see the sentinel constants below for why.
  *   4. Deletes the changelog fragments it consumed and committed, clean
  *      `size-allowances.d/*.md` files made inert by their merge to main.
- *      Untracked or locally edited allowance files are never deleted.
+ *      Untracked or locally edited allowance files are never deleted. The
+ *      merged `pr-notes/*.md` files go the same way, on the same terms (#5308):
+ *      a pull request's notes are read only while it is open.
  *   5. Validates every `changelog.d/*.deploy.md` after-deploy step (#5379)
  *      before anything is written, and refuses on a malformed one. Those are
  *      never changelog entries: `release:cut prepare` files them in the
@@ -48,9 +50,11 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
-import { ALLOWANCE_DIR, isReservedAllowanceName, isSafeAllowanceName } from "../lib/allowance-dir.mjs";
+import { ALLOWANCE_DIR, isReservedAllowanceName, retirablePathProblem } from "../lib/allowance-dir.mjs";
 import { deployFragmentProblems, isDeployFragmentName, parseDeployFragment } from "../lib/deploy-fragments.mjs";
+import { isRegularFileEntry, parseTreeEntry } from "../lib/git-tree-entry.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { PR_NOTES_DIR } from "../lib/pr-notes.mjs";
 import { FRAGMENTS_DIRNAME, rebaseFragmentLinks } from "./fragment-links.mjs";
 
 const REPO_ROOT = path.resolve(path.join(import.meta.dirname, "..", ".."));
@@ -281,17 +285,21 @@ export function deployFragmentRefusal(problems) {
 }
 
 /**
+ * The files in one per-PR directory that a release retires: `dirname`'s direct
+ * children as merged to origin/main, less the reserved names. `label` names
+ * one such file in a refusal.
+ *
  * Release-prep starts from current origin/main. Only that ref's files have
  * merged, even if a release-prep branch contains its own new commits. Never
  * include untracked or locally edited drafts.
  * Preflight the whole removal set before CHANGELOG.md is written.
  */
-export function retiredAllowancePaths(repoRoot) {
-  const dir = path.join(repoRoot, ALLOWANCE_DIR);
+function retiredMergedPaths(repoRoot, { dirname, label }) {
+  const dir = path.join(repoRoot, dirname);
   const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!dirStat) return [];
   if (!dirStat.isDirectory()) {
-    throw new Error(`${ALLOWANCE_DIR}/ must be a real directory, not a link or file.`);
+    throw new Error(`${dirname}/ must be a real directory, not a link or file.`);
   }
 
   let tracked;
@@ -301,54 +309,63 @@ export function retiredAllowancePaths(repoRoot) {
     });
     tracked = execFileSync(
       "git",
-      ["-C", repoRoot, "ls-tree", "-r", "-z", MERGED_ALLOWANCE_REF, "--", ALLOWANCE_DIR],
+      ["-C", repoRoot, "ls-tree", "-r", "-z", MERGED_ALLOWANCE_REF, "--", dirname],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
   } catch (error) {
     throw new Error(
-      `Cannot inspect merged ${ALLOWANCE_DIR}/ files: fetch ${MERGED_ALLOWANCE_REF} and start release-prep from it (${error.message}).`,
+      `Cannot inspect merged ${dirname}/ files: fetch ${MERGED_ALLOWANCE_REF} and start release-prep from it (${error.message}).`,
     );
   }
 
   const paths = [];
   for (const entry of tracked.split("\0").filter(Boolean)) {
-    const separator = entry.indexOf("\t");
-    if (separator < 0) throw new Error(`Malformed ${MERGED_ALLOWANCE_REF} allowance tree entry.`);
-    const [mode, type] = entry.slice(0, separator).split(" ");
-    const relative = entry.slice(separator + 1);
-    const parts = relative.split("/");
-    if (parts[0] !== ALLOWANCE_DIR || parts.length !== 2) {
-      throw new Error(`Unsafe allowance path in ${MERGED_ALLOWANCE_REF}: ${relative}`);
-    }
-    const name = parts[1];
+    const parsed = parseTreeEntry(entry);
+    if (parsed === null) throw new Error(`Malformed ${MERGED_ALLOWANCE_REF} ${label} tree entry.`);
+    const relative = parsed.path;
+    // The same rule the PR-time `pr-notes/` check applies (`retirablePathProblem`).
+    const problem = retirablePathProblem(relative, dirname);
+    if (problem !== null) throw new Error(`Unsafe ${label} ${problem} in ${MERGED_ALLOWANCE_REF}: ${relative}`);
+    const name = path.basename(relative);
     if (isReservedAllowanceName(name)) continue;
-    if (!isSafeAllowanceName(name)) {
-      throw new Error(`Unsafe allowance filename in ${MERGED_ALLOWANCE_REF}: ${relative}`);
-    }
-    if (type !== "blob" || !["100644", "100755"].includes(mode)) {
-      throw new Error(`Committed allowance must not be a symlink: ${relative}`);
+    if (!isRegularFileEntry(parsed)) {
+      throw new Error(`Committed ${label} must not be a symlink: ${relative}`);
     }
     try {
       execFileSync("git", ["-C", repoRoot, "diff", "--quiet", MERGED_ALLOWANCE_REF, "HEAD", "--", relative], {
         stdio: "ignore",
       });
     } catch {
-      throw new Error(`Merged allowance has branch edits; preserve it and re-run: ${relative}`);
+      throw new Error(`Merged ${label} has branch edits; preserve it and re-run: ${relative}`);
     }
     const absolute = path.join(dir, name);
     if (!fs.lstatSync(absolute).isFile()) {
-      throw new Error(`Committed allowance must be a regular file: ${relative}`);
+      throw new Error(`Committed ${label} must be a regular file: ${relative}`);
     }
     try {
       execFileSync("git", ["-C", repoRoot, "diff", "--quiet", "HEAD", "--", relative], {
         stdio: "ignore",
       });
     } catch {
-      throw new Error(`Committed allowance has local edits; preserve it and re-run: ${relative}`);
+      throw new Error(`Committed ${label} has local edits; preserve it and re-run: ${relative}`);
     }
     paths.push(relative);
   }
   return paths.sort((a, b) => compareFragmentNames(path.basename(a), path.basename(b)));
+}
+
+export function retiredAllowancePaths(repoRoot) {
+  return retiredMergedPaths(repoRoot, { dirname: ALLOWANCE_DIR, label: "allowance" });
+}
+
+/**
+ * The pull-request notes files a release deletes (#5308, owner decision D3,
+ * 29 Nov 2026). The `verify` gates read a notes file only at its own pull
+ * request's head commit, so one that has merged is never read again; the
+ * directory's `README.md` is reserved and stays.
+ */
+export function retiredPrNotesPaths(repoRoot) {
+  return retiredMergedPaths(repoRoot, { dirname: PR_NOTES_DIR, label: "PR note" });
 }
 
 function stripBlankEdges(lines) {
@@ -604,12 +621,14 @@ export function compileChangelog({
       `Nothing to compile: ${FRAGMENTS_DIRNAME}/ holds no fragments and "## Unreleased" has no ` +
         "entries. CHANGELOG.md was left unchanged.",
     );
-    log("  Any spent allowance fragments remain until a release is compiled.");
+    log("  Any spent allowance fragments and merged PR notes remain until a release is compiled.");
     logDeployFragments({ log, names: deployNames, consumed: false, dryRun });
-    return { written: false, version, date, fragments: [], retiredAllowances: [], foldedLegacyEntries: false, deploySteps };
+    return { written: false, version, date, fragments: [], retiredAllowances: [], retiredPrNotes: [], foldedLegacyEntries: false, deploySteps };
   }
 
   const retiredAllowances = hasEntries ? retiredAllowancePaths(repoRoot) : [];
+  const retiredPrNotes = hasEntries ? retiredPrNotesPaths(repoRoot) : [];
+  const retiredMerged = [...retiredAllowances, ...retiredPrNotes];
   const names = fragments.map((fragment) => fragment.name);
   if (dryRun) {
     log(`  Source is local ${MERGED_ALLOWANCE_REF}; refresh it before release prep.`);
@@ -630,9 +649,12 @@ export function compileChangelog({
     for (const relative of retiredAllowances) {
       log(`  - ${relative} (spent allowance; would be deleted)`);
     }
+    for (const relative of retiredPrNotes) {
+      log(`  - ${relative} (spent PR notes; would be deleted)`);
+    }
     logDeployFragments({ log, names: deployNames, consumed: consumed.length > 0, dryRun });
     log("[dry run] No files were changed.");
-    return { written: false, version, date, fragments: names, retiredAllowances, deploySteps, ...composed };
+    return { written: false, version, date, fragments: names, retiredAllowances, retiredPrNotes, deploySteps, ...composed };
   }
 
   // Snapshot every planned deletion before the first write. An ordinary I/O
@@ -642,7 +664,7 @@ export function compileChangelog({
   const removalPaths = [
     ...names.map((name) => path.join(fragmentsDir, name)),
     ...consumed.map(({ name }) => path.join(fragmentsDir, name)),
-    ...retiredAllowances.map((relative) => path.join(repoRoot, relative)),
+    ...retiredMerged.map((relative) => path.join(repoRoot, relative)),
   ];
   const fragmentBytes = new Map(
     [...fragments, ...consumed].map(({ name, bytes }) => [path.join(fragmentsDir, name), bytes]),
@@ -657,13 +679,13 @@ export function compileChangelog({
     }
     return { file, bytes, mode: stat.mode };
   });
-  if (retiredAllowances.length > 0) {
+  if (retiredMerged.length > 0) {
     try {
-      execFileSync("git", ["-C", repoRoot, "diff", "--quiet", "HEAD", "--", ...retiredAllowances], {
+      execFileSync("git", ["-C", repoRoot, "diff", "--quiet", "HEAD", "--", ...retiredMerged], {
         stdio: "ignore",
       });
     } catch {
-      throw new Error(`Merged allowance changed during release preflight; preserve it and rerun.`);
+      throw new Error(`Merged allowance or PR note changed during release preflight; preserve it and rerun.`);
     }
   }
   if (!fs.readFileSync(changelogPath).equals(originalChangelog)) {
@@ -740,8 +762,9 @@ export function compileChangelog({
       : "  No fragments were present.",
   );
   log(`  Retired ${retiredAllowances.length} committed size-allowance fragment(s).`);
+  log(`  Deleted ${retiredPrNotes.length} merged PR notes file(s).`);
   logDeployFragments({ log, names: deployNames, consumed: consumed.length > 0, dryRun });
-  return { written: hasEntries, version, date, fragments: names, retiredAllowances, deploySteps, ...composed };
+  return { written: hasEntries, version, date, fragments: names, retiredAllowances, retiredPrNotes, deploySteps, ...composed };
 }
 
 /** Say what happened to the after-deploy step fragments: consumed for `release:cut`, or left for it. */

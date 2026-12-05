@@ -23,7 +23,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-census-report";
-import { HAND_BACK_CENSUS_CLASSES } from "@/lib/member-money";
+import { HAND_BACK_CENSUS_CLASSES, memberMoneyEventKeys } from "@/lib/member-money";
 import { cleanHistories, historyNames, postHistoryEdit, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
 import {
   cancelGroupHistory,
@@ -36,6 +36,10 @@ import {
 } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
+import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
+import { memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
+import type { CalendarDate } from "@/lib/club-time";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -47,6 +51,8 @@ const D2 = new Date("2027-10-02T00:00:00.000Z");
 const GROUP_PAID = { organiserSettled: true, parentBookingId: "organiser", payment: { source: "INTERNET_BANKING" } };
 /** The edit's reduction: one night $15 cheaper. */
 const EDIT_CENTS = 1_500;
+/** The journal context the raisers post their refund debt (R05) under. */
+const JOURNAL = memberMoneyTestContext();
 
 let prisma: PrismaClient;
 let resolution: typeof import("@/lib/manual-refund-task-resolution");
@@ -59,12 +65,20 @@ async function census(): Promise<BookingLedgerCensusReport> {
 }
 
 /**
- * #5185: the member-money journal's hand-back checks are not this suite's. A hand-back completed onto the
- * organiser's mirror posts no hand-back payment (R14), so a debt its raise posted stays open in the journal: a known
- * M4d gap the hand-back census reports (`HAND_BACK_PAID_WITHOUT_EVENT`, `HAND_BACK_OBLIGATION_DRIFT`, report v3),
- * pinned below in `the joiner's own cancel` and left for its own change. This suite proves the legacy ledger.
+ * #5185: the member-money journal's hand-back checks (the hand-back census, report v3) are read apart from the legacy
+ * ledger's: `about` proves the legacy ledger, and `journalHandBackChecks` the journal where a case asserts it. Several
+ * cases start from a row dismissed by a direct write (`dismissedBeforeRefusal`), which leaves its debt live as an
+ * earlier release did, so the journal's checks are not asserted on every case.
  */
 const JOURNAL_HAND_BACK_CHECKS: readonly string[] = [...HAND_BACK_CENSUS_CLASSES, "JOURNAL_REFUND_PAYABLE"];
+
+/** #5480: what the journal's hand-back checks say about one booking: their findings and v3's disagreements. */
+function journalHandBackChecks(report: BookingLedgerCensusReport, bookingId: string): string[] {
+  return [
+    ...report.integrity.findings.filter((finding) => finding.bookingId === bookingId && JOURNAL_HAND_BACK_CHECKS.includes(finding.kind)).map((finding) => `${finding.kind} ${finding.lineId}`),
+    ...report.disagreements.filter((row) => row.bookingId === bookingId && JOURNAL_HAND_BACK_CHECKS.includes(row.identity)).map((row) => `${row.identity} ${row.columnCents}/${row.ledgerCents}`),
+  ];
+}
 
 /** Everything the census says about one booking, the journal's hand-back checks aside. */
 function about(report: BookingLedgerCensusReport, bookingId: string) {
@@ -107,6 +121,9 @@ async function editHandBack(childId: string, key: string): Promise<string> {
         adjusted: { refundAmountCents: EDIT_CENTS, hasSucceededPayment: false, refundHeldForDispute: false },
         editLabel: "date change",
         booking,
+        // #5480: with its refund debt (R05), as every real edit door raises it.
+        journal: JOURNAL,
+        actorMemberId: NAMES.officerId,
       }),
     ).toBe(true);
   });
@@ -126,7 +143,8 @@ async function appealHandBack(childId: string, cents: number): Promise<string> {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const booking = await tx.booking.findUniqueOrThrow({ where: { id: childId }, include: { payment: true } });
-    expect(await raiseRefundRequestHandBack(tx, { bookingId: childId, paymentId: booking.payment!.id, refundRequestId: request.id, amountCents: cents, booking })).toBe(1);
+    expect(await raiseRefundRequestHandBack(tx, { bookingId: childId, paymentId: booking.payment!.id, refundRequestId: request.id, amountCents: cents, booking,
+      journal: JOURNAL, actorMemberId: NAMES.officerId })).toBe(1); // #5480: with its R05, as the approval raises it
   });
   const task = await prisma.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: `refund-request-hand-back:${request.id}` }, select: { id: true, reason: true } });
   expect(task.reason).toContain("to the group organiser by bank transfer");
@@ -192,11 +210,69 @@ const money = async (bookingId: string) =>
     expect(await money(edited!)).toEqual([`BANK_RECEIPT:GROUP_SETTLEMENT:${GROUP_CHILD_CENTS}`, `BANK_REFUND:REVIEW_TASK:${-EDIT_CENTS}`]);
     const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: edited!, type: "REFUNDED" }, select: { amountCents: true, snapshot: true } });
     expect(event).toEqual({ amountCents: EDIT_CENTS, snapshot: { kind: "edit_refund_hand_back_completed", manualRefundTaskId: taskId } });
-    expect(about(await census(), edited!)).toEqual(PAID_BACK);
+    const report = await census();
+    expect(about(report, edited!)).toEqual(PAID_BACK);
+    expect(journalHandBackChecks(report, edited!)).toEqual([]); // #5480
     // COMPLETED is terminal: neither a second completion nor a reopen moves it again.
     await expect(complete(taskId)).rejects.toMatchObject({ status: 409 });
     await expect(reopen(taskId)).rejects.toMatchObject({ status: 409 });
     expect((await payment(edited!)).refundedAmountCents).toBe(EDIT_CENTS);
+  }, 300_000);
+
+  /**
+   * #5480 review: an edit's financial review (a legacy open task: no door raises one since #4317) whose refund goes to
+   * the organiser closes onto the child's mirror (`chooseReviewGroupSettlementMirrorRoute`), and its completion now
+   * posts as a review closed by hand on the ordinary route does: R05 (scope `review`) for the confirmed cents, then
+   * R14 by bank paying it, funded from no receipt. A journal refusal here would roll the officer's completion back,
+   * so this proves the postings commit, balance, leave the hand-back checks clean and are not repeated by a replay.
+   */
+  it("an edit review closed onto the mirror posts its R05 and R14 by bank; the booking balances, the checks are clean, a replay posts nothing", async () => {
+    const g = await settledGroup("review-mirror");
+    const [child] = g.children;
+    const guestId = `${child}-g1`;
+    const modificationId = `${child}-parked`;
+    // A parked edit's review, open against the child's own payment; its nights keep their prices, so the close needs none recorded.
+    await prisma.bookingModification.create({ data: { id: modificationId, bookingId: child!, memberId: NAMES.officerId, modificationType: "BATCH_MODIFY", previousData: {}, newData: {} } });
+    const booking = await prisma.booking.findUniqueOrThrow({ where: { id: child! }, select: { checkIn: true, checkOut: true, payment: { select: { id: true } } } });
+    const day = (date: Date) => date.toISOString().slice(0, 10) as CalendarDate;
+    const { raiseEditFinancialReviewTask } = await import("@/lib/edit-financial-review");
+    const { taskId } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      return raiseEditFinancialReviewTask({
+        occurrence: { bookingId: child!, bookingGuestId: guestId, cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [day(D2)], addedNightDates: [],
+          storedEvidence: { guestTotalCents: null, nightPrices: [] } },
+        guestMemberId: NAMES.memberId, bookingCheckIn: day(booking.checkIn), bookingCheckOut: day(booking.checkOut),
+        bookingModificationId: modificationId, paymentId: booking.payment!.id, guestsAddedByEdit: null, store: tx,
+      });
+    });
+    const closeReview = () => resolution.resolveManualRefundTask(
+      { taskId, resolution: "completed", note: "Priced from the booking's own payment history.", actingMemberId: NAMES.officerId,
+        confirmedAmountCents: EDIT_CENTS, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
+      CLUB_FORMAT_TEST,
+    );
+
+    await closeReview();
+
+    // Onto the mirror: the organiser's bank refund recorded on the child, the group's settlement untouched.
+    expect(await payment(child!)).toEqual({ status: "PARTIALLY_REFUNDED", amountCents: GROUP_CHILD_CENTS, refundedAmountCents: EDIT_CENTS });
+    expect(await money(child!)).toEqual([`BANK_RECEIPT:GROUP_SETTLEMENT:${GROUP_CHILD_CENTS}`, `BANK_REFUND:REVIEW_TASK:${-EDIT_CENTS}`]);
+    expect(await settlementStatus(g)).toBe("SUCCEEDED");
+    const linesOf = async (eventKey: string) => (await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey },
+      select: { journal: { select: { lines: { select: { account: true, side: true, amountCents: true } } } } } })).journal!.lines
+      .map((line) => `${line.side} ${line.account} ${line.amountCents}`).sort();
+    // MUTATION: gating `postHandBackCompletion` on `local-allocation` again posts neither entry here.
+    expect(await linesOf(memberMoneyEventKeys.refundObligation("review", taskId))).toEqual([`CREDIT REFUND_PAYABLE ${EDIT_CENTS}`, `DEBIT MEMBER_RECEIVABLE ${EDIT_CENTS}`]);
+    expect(await linesOf(memberMoneyEventKeys.handBackPaid(taskId))).toEqual([`CREDIT BANK ${EDIT_CENTS}`, `DEBIT REFUND_PAYABLE ${EDIT_CENTS}`]);
+    expect(memberMoneyConservationProblems(await prisma.$transaction((tx) => readMemberMoneyApplicationState(tx, child!)))).toEqual([]);
+    const report = await census();
+    expect(about(report, child!)).toEqual(PAID_BACK);
+    expect(journalHandBackChecks(report, child!)).toEqual([]);
+
+    // Replayed, the completion is refused and posts nothing more.
+    const events = await prisma.memberMoneyEvent.count({ where: { sourceIdentity: { in: [child!, taskId] } } });
+    await expect(closeReview()).rejects.toMatchObject({ status: 409 });
+    expect(await prisma.memberMoneyEvent.count({ where: { sourceIdentity: { in: [child!, taskId] } } })).toBe(events);
+    expect((await payment(child!)).refundedAmountCents).toBe(EDIT_CENTS);
   }, 300_000);
 
   it("an edit's: dismissed (before #4516) and reopened on a live child; after the group cancel a dismissal is refused naming the organiser, and paying it closes it", async () => {
@@ -256,9 +332,12 @@ const money = async (bookingId: string) =>
     expect(await settlementStatus(g)).toBe("SUCCEEDED");
     const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: child!, type: "REFUNDED", amountCents: remaining, snapshot: { path: ["kind"], equals: "refund_request_hand_back_completed" } }, select: { snapshot: true } });
     expect(event.snapshot).toEqual({ kind: "refund_request_hand_back_completed", manualRefundTaskId: taskId });
-    const found = about(await census(), child!);
+    const report = await census();
+    const found = about(report, child!);
     expect(found).toMatchObject({ disagreements: [], coverage: [], integrity: [] });
     expect(found.classes.filter((name) => name.startsWith("IN_FLIGHT"))).toEqual([]);
+    // #5480: the appeal's debt, posted with its concession at the approval, is paid by the mirror completion's R14.
+    expect(journalHandBackChecks(report, child!)).toEqual([]);
   }, 300_000);
 
   it("a hand-back past what the child's payment still holds is refused before the claim; the task stays OPEN", async () => {
@@ -312,13 +391,15 @@ const money = async (bookingId: string) =>
         );
         const paidBack = await census();
         expect(about(paidBack, joiner!)).toEqual(PAID_BACK);
-        // KNOWN M4d GAP (#5185): the cancel posted the hand-back's R05, and the mirror completion paid nothing in the
-        // journal, so the census reports the debt still open. Fixing the completion fails this, as it should.
-        expect(paidBack.integrity.findings.filter((finding) => finding.bookingId === joiner && finding.lineId === task.id).map((finding) => finding.kind).sort())
-          .toEqual(["HAND_BACK_OBLIGATION_DRIFT", "HAND_BACK_PAID_WITHOUT_EVENT"]);
-        expect(paidBack.disagreements.filter((row) => row.bookingId === joiner && row.identity === "JOURNAL_REFUND_PAYABLE")).toEqual([
-          expect.objectContaining({ columnCents: dueCents, ledgerCents: 0 }),
-        ]);
+        // #5480 (was the M4d gap #5185 pinned): the cancel posted the hand-back's R05 and the mirror completion pays it
+        // (R14, by bank, onto no receipt), so the journal's hand-back checks and report v3 read the joiner clean.
+        // MUTATION: gating `postHandBackCompletion` on `local-allocation` again reports HAND_BACK_OBLIGATION_DRIFT and
+        // HAND_BACK_PAID_WITHOUT_EVENT here, and v3 disagrees by the debt.
+        expect(journalHandBackChecks(paidBack, joiner!)).toEqual([]);
+        const r14 = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: memberMoneyEventKeys.handBackPaid(task.id) },
+          select: { journal: { select: { lines: { select: { account: true, side: true, amountCents: true } }, applications: { select: { amountCents: true } } } } } });
+        expect(r14.journal!.lines.map((line) => `${line.side} ${line.account} ${line.amountCents}`).sort()).toEqual([`CREDIT BANK ${dueCents}`, `DEBIT REFUND_PAYABLE ${dueCents}`]);
+        expect(r14.journal!.applications.map((application) => application.amountCents)).toEqual([dueCents]);
 
         // The organiser later cancels the group: the joiner's place is already gone, so only the other is refunded.
         await cancelGroupHistory(NAMES, g);

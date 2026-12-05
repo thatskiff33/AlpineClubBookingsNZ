@@ -503,7 +503,7 @@ function isOurs(marker: { subjectId: string; payload: unknown } | null): boolean
           paymentMethodId: pm,
           paymentIntentId: `pi_race_5433d_${ids.tag}`,
           failure: { outcome: "terminal", reason: "card_permanently_declined", stripeType: "card_error", stripeCode: "card_declined", declineCode: "lost_card", adviceCode: null, message: "Your card was declined." },
-          claimReleased: true,
+          release: { kind: "released" },
         }),
       );
     }

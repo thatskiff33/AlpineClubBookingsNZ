@@ -56,7 +56,7 @@ const HOSTILE_CHANGES = [
 describe("the epic-sync pull request description", () => {
   it("passes the concurrency-declaration gate against a diff full of sensitive paths", () => {
     const files = HOSTILE_CHANGES.map((change) => change.path);
-    expect(validateConcurrencyDeclaration(render(), files)).toEqual({ outcome: "complete" });
+    expect(validateConcurrencyDeclaration(render(), files)).toEqual({ outcome: "complete", source: "description" });
   });
 
   it("completes the declaration rather than waiving it, so the gate is really exercised", () => {
@@ -65,6 +65,7 @@ describe("the epic-sync pull request description", () => {
     // thing that actually breaks. Assert the outcome is the strict one.
     expect(validateConcurrencyDeclaration(render(), ["prisma/schema.prisma"])).toEqual({
       outcome: "complete",
+      source: "description",
     });
     expect(render()).not.toMatch(/^\s*-\s*\[[xX]\]\s*N\/A\b/m);
   });
@@ -147,6 +148,7 @@ describe("the epic-sync pull request description", () => {
     expect(body).toContain(branch);
     expect(validateConcurrencyDeclaration(body, ["prisma/schema.prisma"])).toEqual({
       outcome: "complete",
+      source: "description",
     });
   });
 
