@@ -35,7 +35,7 @@ import {
   sendXeroInvoiceEmail,
 } from "@/lib/xero-invoice-email";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { storedXeroInvoiceSendWithheldForEnvironment } from "@/lib/xero-booking-invoice-outcome";
+import { storedSubscriptionInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { seasonYearsLabel } from "@/lib/season-label";
 import {
@@ -611,7 +611,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
     );
     await completeXeroSyncOperation(input.syncOperation, {
       status: "PARTIAL",
-      responsePayload: { conflict: STRAY_INVOICE_AFTER_CLOSE_CODE, invoice: providerInvoice, adopted, email: null },
+      responsePayload: { conflict: STRAY_INVOICE_AFTER_CLOSE_CODE, invoice: providerInvoice, adopted },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId),
     });
@@ -649,11 +649,9 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
     await completeXeroSyncOperation(input.syncOperation, {
       status: emailPolicy.error ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {
-        invoice: providerInvoice, adopted, email: null,
-        emailError: emailPolicy.error ? emailPolicy.error.message : null,
-        // A THIRD reason distinct from a provider failure and from the club's own
-        // choice: this installation is a confirmed copy (#5420: a stored key the redactor keeps).
-        ...storedXeroInvoiceSendWithheldForEnvironment(emailPolicy.suppressedForNonProduction),
+        invoice: providerInvoice, adopted,
+        // A THIRD reason distinct from a provider failure and from the club's own choice: this installation is a confirmed copy.
+        ...storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: emailPolicy.error?.message ?? null, withheldForEnvironment: emailPolicy.suppressedForNonProduction }),
       },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId),
@@ -675,7 +673,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
       data: { status: "EMAILED", emailAttemptCount: { increment: 1 }, emailLastAttemptAt: new Date(), emailSentAt: new Date(), lastErrorCode: null, lastErrorMessage: null },
     });
     await completeXeroSyncOperation(input.syncOperation, {
-      responsePayload: { invoice: providerInvoice, adopted, email: response.body },
+      responsePayload: { invoice: providerInvoice, adopted, ...storedSubscriptionInvoiceSendOutcome({ accepted: true, response: response.body, error: null }) },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId),
     });
@@ -687,7 +685,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
       data: { status: "EMAIL_FAILED", emailAttemptCount: { increment: 1 }, emailLastAttemptAt: new Date(), lastErrorCode: "EMAIL_FAILED", lastErrorMessage: message },
     });
     await completeXeroSyncOperation(input.syncOperation, {
-      status: "PARTIAL", responsePayload: { invoice: providerInvoice, adopted, emailError: message },
+      status: "PARTIAL", responsePayload: { invoice: providerInvoice, adopted, ...storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: message }) },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId),
     });
