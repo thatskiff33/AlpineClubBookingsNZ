@@ -1,5 +1,5 @@
 /**
- * #5355 (`INV-PAY-166`, owner decision, 15 Nov 2026, comment 6888293958): the four-way Dismiss's doors against a fake
+ * #5355 (`INV-PAY-174`, owner decision, 15 Nov 2026, comment 6888293958): the four-way Dismiss's doors against a fake
  * store. "Not now" (`setAsideManualRefundTask`) writes the three set-aside columns behind a status guard and nothing
  * else; the dispatcher (`dismissHandBackWithReason`) sends each answer to its own door, every one needing a note and
  * "paid another way" also bank or cash. The journal side is proved on PostgreSQL (`hand-back-dismiss-reasons.realdb.test.ts`).

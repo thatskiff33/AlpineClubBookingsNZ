@@ -3444,7 +3444,7 @@ enum ManualRefundTaskStatus {
   DISMISSED
 }
 
-/// #5355 (`INV-PAY-166`): what an officer's dismissal of a bank or cash hand-back
+/// #5355 (`INV-PAY-174`): what an officer's dismissal of a bank or cash hand-back
 /// recorded in the member-money journal. `CLUB_KEEPS`: the member declined the
 /// refund, so its debt is closed out to booking revenue. `RAISED_IN_ERROR`: a
 /// duplicate or a refund recorded elsewhere, so its debt is withdrawn exactly.
@@ -3680,7 +3680,7 @@ model ManualRefundTask {
   completedByMemberId String?
   completedAt         DateTime?
   note                String?                @db.VarChar(500)
-  /// #5355 (`INV-PAY-166`, owner decision 14 Nov 2026 on #4516): why an officer
+  /// #5355 (`INV-PAY-174`, owner decision 14 Nov 2026 on #4516): why an officer
   /// dismissed a bank or cash hand-back, where the answer records something in
   /// the member-money journal: the member declined it so the club keeps it (a
   /// close-out), or it was raised in error (its debt withdrawn exactly). NULL on
@@ -3689,7 +3689,7 @@ model ManualRefundTask {
   /// Written in the dismissal's status claim and cleared in the reopen's. No
   /// CHECK during the colour overlap: the previous app version never names it.
   dismissalOutcome    ManualRefundTaskDismissalOutcome?
-  /// #5355 (`INV-PAY-166`, owner decision 15 Nov 2026 on #4516): the last "not
+  /// #5355 (`INV-PAY-174`, owner decision 15 Nov 2026 on #4516): the last "not
   /// now" an officer recorded on this OPEN hand-back: when, who and why. It
   /// moves no money and changes no status; the queue shows it. Overwritten by a
   /// later "not now", and left as history once the task closes.

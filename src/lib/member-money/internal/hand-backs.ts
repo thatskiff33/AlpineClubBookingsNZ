@@ -242,7 +242,7 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
 }
 
 /**
- * #5355 (`INV-PAY-166`, owner decisions of 14 Nov 2026 on #4516, Q4): a hand-back the member declined, so the club
+ * #5355 (`INV-PAY-174`, owner decisions of 14 Nov 2026 on #4516, Q4): a hand-back the member declined, so the club
  * keeps it. Its live debt is closed out (`postCloseOut`, the part close's own rule): Dr refund payable for what is
  * still open, Cr booking revenue for `amountCents` gross, taxed as the booking was (its tax anchor date), and
  * collected from the receipts on the task's payment, oldest first, as far as they still hold money. Keyed by the

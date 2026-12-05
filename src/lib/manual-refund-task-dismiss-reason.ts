@@ -11,7 +11,7 @@ import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 
 /**
- * #5355 (`INV-PAY-166`, owner decisions of 14 Nov 2026, comment 6863722255, and 15 Nov 2026, comment 6888293958, on
+ * #5355 (`INV-PAY-174`, owner decisions of 14 Nov 2026, comment 6863722255, and 15 Nov 2026, comment 6888293958, on
  * #4516): THE FOUR-WAY DISMISS of a real bank or cash hand-back, one door per answer, each recording what it is and
  * none moving money through Stripe or Xero:
  *

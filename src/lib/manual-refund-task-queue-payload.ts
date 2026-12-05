@@ -200,7 +200,7 @@ export type OpenManualRefundTaskPayload = {
   /** #4516 (owner decision, 18 Nov 2026): the server's refusal of Mark paid (a lost dispute it may take), or null. Set, the row offers no Mark paid. */
   markPaidRefusal: string | null;
   /**
-   * #5355 (`INV-PAY-166`): a real bank or cash hand-back's Dismiss asks why, offering these reasons (the server's own
+   * #5355 (`INV-PAY-174`): a real bank or cash hand-back's Dismiss asks why, offering these reasons (the server's own
    * rule, `handBackDismissReasons`). Empty on every other task, which keeps its own Dismiss.
    */
   dismissReasons: HandBackDismissReason[];

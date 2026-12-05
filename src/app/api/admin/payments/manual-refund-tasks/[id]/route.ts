@@ -101,7 +101,7 @@ const bodySchema = z.discriminatedUnion("resolution", [
       resolution: z.literal("dismissed"),
       note: noteField,
       confirmed: confirmedField,
-      /** #5355 (`INV-PAY-166`): a bank or cash hand-back's reason, which the door checks under its locks; and, for "paid another way" only, cash or bank. */
+      /** #5355 (`INV-PAY-174`): a bank or cash hand-back's reason, which the door checks under its locks; and, for "paid another way" only, cash or bank. */
       dismissReason: z.enum(HAND_BACK_DISMISS_REASONS).optional().nullable(),
       handedBackInCash: z.boolean().optional().nullable(),
     })

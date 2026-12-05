@@ -1,4 +1,4 @@
--- #5355 (INV-PAY-166): the four-way Dismiss on a bank or cash hand-back. One
+-- #5355 (INV-PAY-174): the four-way Dismiss on a bank or cash hand-back. One
 -- enum and four nullable columns on ManualRefundTask: why a dismissal was made
 -- where it records something in the member-money journal (dismissalOutcome),
 -- and the last "not now" an officer recorded on an open task (setAsideAt,

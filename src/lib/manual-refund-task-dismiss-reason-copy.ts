@@ -1,5 +1,5 @@
 /**
- * #5355 (`INV-PAY-166`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a bank or cash
+ * #5355 (`INV-PAY-174`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a bank or cash
  * hand-back, as the officer reads it. Dismissing one asks why, and each answer is recorded as what it is:
  *
  * - `paid-another-way`: the member already has the money, by bank transfer or in cash. Recorded as a payment, exactly

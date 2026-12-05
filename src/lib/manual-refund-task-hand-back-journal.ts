@@ -210,7 +210,7 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
 }
 
 /**
- * THE FOUR-WAY DISMISS RULE (#5355, `INV-PAY-166`, `INV-SSOT`): the reasons a real bank or cash hand-back's Dismiss
+ * THE FOUR-WAY DISMISS RULE (#5355, `INV-PAY-174`, `INV-SSOT`): the reasons a real bank or cash hand-back's Dismiss
  * offers (`asksReason`), in the dialog's order; none for any other task. The queue payload and the doors both ask it.
  * - "Paid another way" and "not now", always.
  * - "The member declined, so the club keeps it": not on an edit's refund nor an approved appeal's bank part
@@ -270,7 +270,7 @@ export async function decideJournalHandBackDismissal(tx: Prisma.TransactionClien
 }
 
 /**
- * #5355 (`INV-PAY-166`): the officer's reason, checked against that decision under the same locks. A bank or cash
+ * #5355 (`INV-PAY-174`): the officer's reason, checked against that decision under the same locks. A bank or cash
  * hand-back (`asksReason`) is dismissed only with a reason that records something: "the member declined, so the club
  * keeps it" where `dismissReasonsOf` offers it, or "raised in error". "Paid another way" is its completion, and
  * "not now" never reaches a claim (`manual-refund-task-dismiss-reason.ts`). A reason on any other task, or a missing
