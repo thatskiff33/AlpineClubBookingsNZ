@@ -211,7 +211,6 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(screen.getByText("Cash Credit")).toBeInTheDocument();
   });
 
-  // #5204: Convert asks for the two-person credit adjustment naming the document.
   it.each([
     ["NZD", "en-NZ", "$25.00"],
     ["EUR", "de-DE", "25,00 €"],
@@ -226,6 +225,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(form.getByRole("alert")).toHaveTextContent(`Enter a positive amount. For ${example}, enter 25.00.`);
   });
 
+  // #5204: Convert asks for the two-person credit adjustment naming the document.
   it("sends a linked member's document for approval as credit, never more than is left to convert", async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/admin/xero/organisation") return json(200, { shortCode: null });
