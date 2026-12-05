@@ -16,6 +16,7 @@ vi.mock("next-auth/react", () => ({
 }));
 
 import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallocated-payments/page";
+import { ClubFormatProvider } from "@/components/club-format-provider";
 
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
@@ -210,6 +211,20 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(screen.getByText("Cash Credit")).toBeInTheDocument();
   });
 
+  it.each([
+    ["NZD", "en-NZ", "$25.00"],
+    ["EUR", "de-DE", "25,00 €"],
+  ])("labels the amount and explains invalid input in the club's %s format", async (currencyCode, locale, example) => {
+    const queue = { ...QUEUE, rows: [{ ...QUEUE.rows[0]!, currencyCode }] };
+    fetchMock.mockImplementation(async (url: string) => json(200, url === "/api/admin/xero/organisation" ? { shortCode: null } : queue));
+    render(<ClubFormatProvider currencyCode={currencyCode} locale={locale}><XeroUnallocatedPaymentsPage /></ClubFormatProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Convert to credit" }));
+    const form = within(screen.getByRole("group", { name: "Convert this overpayment to credit" }));
+    fireEvent.change(form.getByRole("textbox", { name: `Amount (${currencyCode})` }), { target: { value: "" } });
+    fireEvent.click(form.getByRole("button", { name: "Send for approval" }));
+    expect(form.getByRole("alert")).toHaveTextContent(`Enter a positive amount. For ${example}, enter 25.00.`);
+  });
+
   // #5204: Convert asks for the two-person credit adjustment naming the document.
   it("sends a linked member's document for approval as credit, never more than is left to convert", async () => {
     fetchMock.mockImplementation(async (url: string) => {
@@ -225,7 +240,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(second!).getByText("Link the contact to a member to convert")).toBeInTheDocument();
 
     fireEvent.click(within(first!).getByRole("button", { name: "Convert to credit" }));
-    const amount = within(first!).getByLabelText("Amount ($)");
+    const amount = within(first!).getByRole("textbox", { name: "Amount (NZD)" });
     expect(amount).toHaveValue("100.00");
     fireEvent.change(amount, { target: { value: "100.01" } });
     fireEvent.click(within(first!).getByRole("button", { name: "Send for approval" }));
@@ -286,7 +301,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
     // #5204 second delta review, item 2: each part of the flag carries its own amount and advice.
     expect(part).toHaveTextContent(/123\.45: Held back from conversion to cover the grant\./);
     fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
-    expect(within(partly!).getByLabelText("Amount ($)")).toHaveValue("23.45");
+    expect(within(partly!).getByRole("textbox", { name: "Amount (NZD)" })).toHaveValue("23.45");
     expect(within(partly!).getByText(/may be the same money, and it counts in full.*applies the rest by hand in Xero/)).toBeInTheDocument();
   });
 });
