@@ -7,7 +7,7 @@ import { eventPosted, readBookingLiveChargeCents, readBookingTaxAnchorDate } fro
 import { CAPTURE_KINDS } from "../../booking-ledger-capture-kinds";
 import { bookingReceiptEventKey, bookingReceiptRow, chargeObligation, lineDebtor, moveMergedDebtorResidue, ownedBy } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
-import { memberMoneyApplicationKeys, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { memberMoneyApplicationKeys, memberMoneyEventKeys, walkMemberMoneyChain, type MemberMoneyEventKey } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyApplicationPlan } from "./plan";
 import { reverseMemberMoneyJournal } from "./post";
 import {
@@ -67,7 +67,8 @@ export async function postHandBackObligation(tx: Db, context: BookingJournalCont
 /**
  * #5197: a hand-back put back on the queue after its dismissal or rest withdrawal, posting its refund debt again so
  * the journal owes the member what the reopened task does. Its debt's trace decides how:
- * - the dismissal reversed its whole R05 (none live): an R05 for the task's amount at the chain's next key;
+ * - the dismissal reversed its whole R05 (none live): an R05 for the task's amount at the chain's next key, with
+ *   the reversed R05's own legs (an approved appeal's concession against goodwill only if that R05 carried it, #5480);
  * - a reduced hand-back's dismissal withdrew its open rest (`handBackRestWithdrawn`): that withdrawal reversed
  *   exactly, so the reductions stay and the rest is owed again;
  * - no trace (raised before the journal, or its R05 is live and nothing withdrew the rest): nothing posts.
@@ -79,8 +80,6 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
   amountCents: number;
   origin: MemberMoneyOrigin;
   actorMemberId: string | null;
-  /** #5480: an approved appeal's bank part, posted again with its concession legs as its raise posted it. */
-  concession?: boolean;
   reason: string;
 }): Promise<"reposted" | "rest-restored" | null> {
   if (isBookingJournalInactive(context)) return null;
@@ -89,9 +88,10 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
   const chain = await refundObligationChain(tx, "hand-back", input.taskId);
   if (!chain.live) {
     // The chain moved past its base only by reversing a posted R05: a debt that was never posted stays unposted.
-    if (chain.next === memberMoneyEventKeys.refundObligation("hand-back", input.taskId)) return null;
+    const reversed = await lastReversedHandBackObligation(tx, input.taskId);
+    if (!reversed) return null;
     await postRefundObligation(tx, context, { bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
-      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: input.concession, reason: input.reason });
+      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: reversed.concession, reason: input.reason });
     return "reposted";
   }
   const rest = await memberMoneyChainTip(tx, memberMoneyEventKeys.handBackRestWithdrawn(input.taskId));
@@ -105,6 +105,25 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   await moveMergedDebtorResidue(tx, context, { bookingId: input.bookingId, lodgeId }, await refundDebtor(tx, input.bookingId, "booking-row"), reversal);
   return "rest-restored";
+}
+
+/**
+ * #5480: the hand-back R05 a dismissal last reversed, or null when the chain never posted one. `concession` is
+ * whether its batch carried goodwill legs, so the restore posts the debt exactly as the dismissal withdrew it and
+ * never decides the concession a second time from the task (`INV-SSOT`).
+ */
+async function lastReversedHandBackObligation(tx: Db, taskId: string): Promise<{ eventKey: MemberMoneyEventKey; concession: boolean } | null> {
+  const reversedR05s: { eventKey: MemberMoneyEventKey; journalId: string }[] = [];
+  await walkMemberMoneyChain(memberMoneyEventKeys.refundObligation("hand-back", taskId), async (eventKey) => {
+    const journal = (await tx.memberMoneyEvent.findUnique({ where: { eventKey },
+      select: { journal: { select: { id: true, reversedBy: { select: { id: true } } } } } }))?.journal ?? null;
+    if (journal?.reversedBy) reversedR05s.push({ eventKey, journalId: journal.id });
+    return journal;
+  });
+  const reversed = reversedR05s.at(-1);
+  if (!reversed) return null;
+  const goodwill = await tx.memberMoneyLine.count({ where: { journalId: reversed.journalId, account: "GOODWILL" } });
+  return { eventKey: reversed.eventKey, concession: goodwill > 0 };
 }
 
 /** The live hand-back debt for this task, or the review debt a by-hand review posted in the same completion. */

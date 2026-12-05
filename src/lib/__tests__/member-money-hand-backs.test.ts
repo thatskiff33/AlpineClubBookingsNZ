@@ -190,19 +190,36 @@ describe("an approved appeal's bank part (#4516 review A)", () => {
     expect(t.caps()).toEqual([]);
   });
 
-  it("#5480: put back on the queue after its debt was withdrawn, it posts again with its concession, so the member still owes nothing", async () => {
+  /** Raise, dismiss (withdraw whole), then put back on the queue: what the repost carries. */
+  const reopened = async (concession: boolean) => {
     const t = await setup();
     await t.capture(10_000);
-    await appeal(t, "appeal-task", true);
+    await appeal(t, "appeal-task", concession);
     t.db.globalLockHeld = true;
     await withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "appeal-task", reason: "dismissed", senderKeyPrefix: "hand-back-dismiss:appeal-task" });
-    const restore = (concession: boolean) => restoreHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "appeal-task", amountCents: 10_000,
-      origin: "OFFICER", actorMemberId: OFFICER, concession, reason: "Hand-back put back on the queue by an officer: the refund is owed again" });
-    // MUTATION: dropping `concession` from the repost leaves the member owing the whole appeal here.
-    expect(await restore(true)).toBe("reposted");
+    const restored = await restoreHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "appeal-task", amountCents: 10_000,
+      origin: "OFFICER", actorMemberId: OFFICER, reason: "Hand-back put back on the queue by an officer: the refund is owed again" });
+    return { t, restored, repost: t.db.rows("memberMoneyEvent", { kind: "REFUND_OBLIGATION" }).map((e) => String(e.eventKey)).at(-1)! };
+  };
+
+  // #5480 (INV-SSOT): the repost copies the reversed R05's own legs, never a concession worked out again from the task.
+  it("#5480: put back on the queue, an R05 that carried the concession posts again with it, so the member still owes nothing", async () => {
+    const { t, restored, repost } = await reopened(true);
+    expect(restored).toBe("reposted");
+    // MUTATION: posting the repost without the reversed R05's goodwill legs leaves the member owing the whole appeal.
+    expect(t.linesOf(repost)).toEqual(["CREDIT MEMBER_RECEIVABLE 10000", "CREDIT REFUND_PAYABLE 10000", "DEBIT GOODWILL 10000", "DEBIT MEMBER_RECEIVABLE 10000"]);
     expect(balance(t, "GOODWILL")).toBe(10_000);
     expect(balance(t, "REFUND_PAYABLE")).toBe(-10_000);
     expect(balance(t, "MEMBER_RECEIVABLE")).toBe(0);
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("#5480: an R05 raised without the concession posts again without it, whatever kind the task is", async () => {
+    const { t, restored, repost } = await reopened(false);
+    expect(restored).toBe("reposted");
+    // MUTATION: always posting the concession (or deciding it from the appeal's occurrence key) adds goodwill legs here.
+    expect(t.linesOf(repost)).toEqual(["CREDIT REFUND_PAYABLE 10000", "DEBIT MEMBER_RECEIVABLE 10000"]);
+    expect(balance(t, "GOODWILL")).toBe(0);
     expect(t.caps()).toEqual([]);
   });
 });

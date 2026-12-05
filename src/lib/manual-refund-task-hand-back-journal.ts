@@ -2,7 +2,7 @@ import { ManualRefundTaskKind, type Prisma, type StripeDisputeStatus } from "@pr
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
-import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
@@ -316,8 +316,8 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
  * an officer reopens, not only a dispute-loss one: a card shortfall's part to check, whose dismissal withdrew its
  * debt (owner decision, 15 Nov 2026), owes it again too. The restore reads the debt's own trace, so a dismissal
  * that withdrew nothing (one made before #4516, or on a booking whose R01 is not in the journal) posts nothing. An
- * approved appeal's debt, which no dismissal withdraws today, would post again with its concession, as its raise
- * posted it, never as a plain debt the member then owes. With the reopen's status claim
+ * approved appeal's debt, which no dismissal withdraws today, would post again with the legs its reversed R05
+ * carried (its concession against goodwill), never decided again from the task. With the reopen's status claim
  * and under its locks (`lock(1)`, the booking row, then any Payment row), as the dismissal took them. A task the
  * journal holds no hand-back debt for posts nothing, as before.
  */
@@ -330,7 +330,6 @@ export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, 
   if (!isJournalHandBackTask(task) || task.amountCents === null) return;
   await restoreHandBackObligation(tx, journal, {
     bookingId: task.bookingId, taskId: task.id, amountCents: task.amountCents, origin: input.origin, actorMemberId: input.actorMemberId,
-    concession: isRefundRequestHandBackTask(task),
     reason: input.origin === "STRIPE"
       ? "Disputed card payment's hand-back reopened: Stripe reports the lost dispute won, so the club owes the member again"
       : isDisputeLossHandBack(task)

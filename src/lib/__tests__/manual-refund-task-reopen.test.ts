@@ -814,13 +814,13 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
 
     expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "updateMany"]);
     expect(mocks.restoreHandBackObligation).toHaveBeenCalledWith(tx, expect.anything(), {
-      bookingId: "booking-1", taskId: "task-1", amountCents: 6000, origin: "OFFICER", actorMemberId: "admin-1", concession: false,
+      bookingId: "booking-1", taskId: "task-1", amountCents: 6000, origin: "OFFICER", actorMemberId: "admin-1",
       reason: "Hand-back put back on the queue by an officer: the refund is owed again",
     });
     expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.restoreHandBackObligation.mock.invocationCallOrder[0]!);
   });
 
-  it("an approved appeal's bank part posts again with its concession, as its raise posted it", async () => {
+  it("an approved appeal's bank part takes its Payment row; the concession is the reversed R05's, never decided here", async () => {
     mocks.findUnique.mockResolvedValue({
       ...CHECK_PART,
       occurrenceKey: "refund-request-hand-back:req-1",
@@ -830,7 +830,8 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
     await reopen();
 
     expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
-    expect(mocks.restoreHandBackObligation).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ concession: true, origin: "OFFICER" }));
+    expect(mocks.restoreHandBackObligation).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ origin: "OFFICER" }));
+    expect(mocks.restoreHandBackObligation.mock.calls[0]![2]).not.toHaveProperty("concession");
   });
 
   it("CONTROL: a task the journal holds no hand-back debt for (a group organiser's) takes no booking row and restores nothing", async () => {
