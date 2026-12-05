@@ -9,6 +9,7 @@
  * now use `useAutoLoadOncePerOpening`.
  */
 
+import * as React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,6 +29,46 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 vi.mock("@/components/club-time-provider", () => ({
   useClubTime: () => ({ instantDateTime: () => "a date" }),
 }));
+
+// The design-system Select as a native <select>, named by its trigger's label,
+// so a save can make a real change first (#5735: an unchanged form cannot save).
+vi.mock("@/components/ui/select", () => {
+  const SelectTrigger = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
+  const Select = ({
+    value,
+    onValueChange,
+    children,
+  }: {
+    value?: string;
+    onValueChange?: (value: string) => void;
+    children?: React.ReactNode;
+  }) => {
+    const trigger = React.Children.toArray(children).find(
+      (child): child is React.ReactElement<{ "aria-label"?: string }> =>
+        React.isValidElement(child) && child.type === SelectTrigger,
+    );
+    return (
+      <select
+        aria-label={trigger?.props["aria-label"]}
+        value={value}
+        onChange={(event) => onValueChange?.(event.target.value)}
+      >
+        {children}
+      </select>
+    );
+  };
+  return {
+    Select,
+    SelectTrigger,
+    SelectContent: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+    SelectValue: () => null,
+    SelectItem: ({ value, children }: { value: string; children?: React.ReactNode }) => (
+      <option value={value}>{children}</option>
+    ),
+    SelectGroup: ({ children }: { children?: React.ReactNode }) => <optgroup>{children}</optgroup>,
+    SelectLabel: ({ children }: { children?: React.ReactNode }) => <option disabled>{children}</option>,
+  };
+});
 
 import { MappingsPanel } from "../mappings-panel";
 
@@ -202,6 +243,7 @@ describe("MappingsPanel — a deleted membership type's item-code cell is never 
       if (url.startsWith(MAPPINGS_URL)) return {};
       // Both the load and the save's answer carry the gone type's cell.
       if (url.startsWith(ITEM_CODES_URL)) return { hutFees: storedCells, entranceFees: {} };
+      if (url.startsWith("/api/admin/xero/items")) return { items: [{ code: "JOIN-A", name: "Joining fee" }], cache: null };
       if (url.startsWith("/api/admin/membership-types") && init?.method === undefined) {
         return {
           membershipTypes: [
@@ -222,6 +264,11 @@ describe("MappingsPanel — a deleted membership type's item-code cell is never 
 
   async function saveOnce(expectedSaves: number) {
     fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+    // A real change, so the save is allowed (#5735). Each save's answer carries
+    // no joining-fee code, so the next save can set it again.
+    fireEvent.change(screen.getByRole("combobox", { name: "Xero item for Adult joining fee" }), {
+      target: { value: "JOIN-A" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(savedHutFeeBodies()).toHaveLength(expectedSaves));
     await settle();
