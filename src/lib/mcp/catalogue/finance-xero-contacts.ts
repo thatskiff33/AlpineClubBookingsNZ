@@ -116,7 +116,7 @@ export const FINANCE_XERO_CONTACTS_MCP_ACTIONS: readonly McpAction[] = [
     id: "refresh_xero_cash_credits",
     title: "Refresh Xero overpayments and prepayments",
     summary:
-      "Reads every open overpayment and prepayment from Xero again and replaces the app's copy, then answers with the counts written and the refreshed list (amounts in integer cents). Changes nothing in Xero and is safe to repeat; limited to three a minute.",
+      "Reads every open overpayment and prepayment from Xero again and replaces the app's copy, then answers with the counts written and the refreshed list (amounts in integer cents). The list is null when the refresh was saved but could not be reloaded; read the queue again to see it. Changes nothing in Xero and is safe to repeat; limited to three a minute.",
     method: "POST",
     path: "/api/admin/xero/cash-credits",
     kind: "destructive",
