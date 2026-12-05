@@ -71,6 +71,11 @@ const STRIP = "stripXeroOrgShortCode(";
  * null`), so a lost race writes nothing. `completeXeroSyncOperation` is an
  * unguarded `update` by id and would defeat that, so this writer strips the
  * short code itself.
+ *
+ * `xero-object-link-create-only.ts` (#5721) is not a writer outside the
+ * funnel: it is the link funnel's create-only insert, moved out of
+ * `xero-sync.ts` for its size budget. Only `xero-sync.ts` may import it, which
+ * the first test below pins.
  */
 const KNOWN_URL_WRITER_FILES = [
   "src/lib/membership-cancellation-xero.ts",

@@ -98,7 +98,7 @@ export interface XeroObjectLinkInput {
    * one link both keep their keys (`xero-object-link-metadata-merge.ts`).
    */
   mergeMetadata?: boolean;
-  /** Leave an existing link untouched, including its activity and metadata. */
+  /** #5721: write only where no row exists for the key; an existing link keeps its activity and metadata (`xero-object-link-create-only.ts`). */
   createOnly?: boolean;
 }
 

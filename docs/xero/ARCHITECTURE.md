@@ -4384,6 +4384,9 @@ settled by owner decision on 1 and 2 August 2026, is three sentences long:
    `completeXeroSyncOperation`), each of which passes the value through
    `stripXeroOrgShortCode` on the way in — so none of the ~50 call sites that
    build a `xeroObjectUrl` and hand it to a funnel has to remember the rule.
+   The link funnel's create-only insert (#5721) lives beside it in
+   `xero-object-link-create-only.ts`, strips the same way, and is imported by
+   `xero-sync.ts` alone, which the guard below pins.
    Three files cannot use a funnel and write the column with direct Prisma
    calls: `membership-cancellation-xero.ts` (a first-writer-wins
    `INSERT … ON CONFLICT DO NOTHING` claim, which an upsert would hand to the
