@@ -587,6 +587,27 @@ describe("Xero item-code mappings route", () => {
     });
   });
 
+  it("PUT accepts a clear for a type that is gone or no longer carries hut fees: nothing to refuse (#5707)", async () => {
+    mockPrisma.xeroItemCodeMapping.deleteMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+    const res = await putItemCodeMappings(
+      makePutRequest({
+        hutFees: {
+          "type-deleted_WINTER_ADULT": null,
+          [`${BLOCKED_TYPE.id}_WINTER_ADULT`]: null,
+        },
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.membershipType.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.xeroItemCodeMapping.deleteMany).toHaveBeenCalledTimes(2);
+    const [audit] = vi.mocked(createAuditLog).mock.calls[0];
+    expect(JSON.parse(audit.details as string)).toMatchObject({
+      clearedHutFeeCells: [`${BLOCKED_TYPE.id}_WINTER_ADULT`],
+    });
+  });
+
   it("PUT lists no joining fee as cleared when its code was already blank", async () => {
     mockPrisma.xeroItemCodeMapping.updateMany.mockResolvedValueOnce({ count: 0 });
 

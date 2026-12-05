@@ -429,9 +429,11 @@ function HutFeeTable({
             // The first item IS the "there is anything to copy" check (#2801).
             const [firstItem] = items
             if (!firstItem) return
+            // Merged, not replaced: a saved cell the grid has no column for
+            // is not cleared by a copy (#5707).
             const filled: HutFeeMap = {}
             for (const key of allHutFeeCellKeys(rateTypes, tierValues)) filled[key] = { itemCode: firstItem.code }
-            setCodes(filled)
+            setCodes((prev) => ({ ...prev, ...filled }))
           }}>Copy first item to all</Button>
           <Button variant="outline" size="sm" onClick={() => setCodes({})}>Clear all</Button>
         </div>

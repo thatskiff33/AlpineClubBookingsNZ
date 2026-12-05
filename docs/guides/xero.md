@@ -390,10 +390,13 @@ pressing **Clear all**, and saving deletes that cell's stored item code
 came back on reload, and invoices kept using it. From the next invoice on, a
 guest line that used the cleared cell takes the same membership type and
 season's all-ages cell if that is set, and otherwise carries no item code and
-is coded by the hut-fee account mapping. Once every cell is cleared, hut-fee
-lines use the single hut-fee item code from the account mappings, as for a club
-that never mapped any cell. Invoices and credit notes already in Xero are not
-changed. The save's audit entry lists the cells it cleared. Clearing a
+is coded by the hut-fee account mapping. If no hut-fee item code is left
+stored at all, hut-fee lines use the single hut-fee item code from the account
+mappings, as for a club that never mapped any cell. **Clear all** clears only
+the membership types the grid lists: an inactive type, or one that no longer
+carries its own hut fees, keeps its stored codes, and they still count as
+mapped cells. Invoices and credit notes already in Xero are not changed. The
+save's audit entry lists the cells it cleared. Clearing a
 joining-fee item code already worked: it blanks the code and joining-fee lines
 use the single joining-fee item code from the account mappings.
 

@@ -1,7 +1,7 @@
 # Size allowances for #5707 (clearing a hut-fee item code deletes it)
 
 file: src/app/api/admin/xero/item-code-mappings/route.ts
-lines: 319
+lines: 322
 reason: the save's audit row lists the cells it cleared, which only the
   delete statements themselves can tell (their row counts), inside the save's
   one transaction (#5628). The lines sit at those statements and the audit

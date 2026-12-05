@@ -171,6 +171,22 @@ describe("MappingsPanel — clearing a hut-fee item code (#5707)", () => {
     await waitFor(() => expect(shownCells()).toEqual(["Not set", "Not set"]));
   });
 
+  it("Copy first item to all keeps a saved cell the grid has no column for", async () => {
+    // A Child cell saved before the club stopped using that age tier.
+    const hidden = "type-full_WINTER_CHILD";
+    stored = { ...stored, [hidden]: { itemCode: "HUT-B" } };
+    mountPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy first item to all" }));
+    await saveAndReload();
+
+    expect(itemCodePuts()).toEqual([
+      { [WINTER_ADULT]: { itemCode: "HUT-A" }, [SUMMER_ADULT]: { itemCode: "HUT-A" }, [hidden]: { itemCode: "HUT-B" } },
+    ]);
+    expect(stored[hidden]).toEqual({ itemCode: "HUT-B" });
+  });
+
   it("a save with no cell cleared names no cell as cleared", async () => {
     mountPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));

@@ -141,9 +141,11 @@ export async function PUT(request: NextRequest) {
     // Referenced membership types must exist and must own hut rate rows: every
     // MEMBER_RATE type plus the two the engine resolves BY KEY (NON_MEMBER,
     // FULL), whose rows are read whatever the row itself says (D2 invariant,
-    // `INV-MOD-007`; one home, `holdsHutRateRows`, #2933).
+    // `INV-MOD-007`; one home, `holdsHutRateRows`, #2933). A clear sets no
+    // code, so it is not checked: it deletes the cell's row if there is one (#5707).
+    const codeWrites = hutFeeWrites.filter((write) => write.value !== null);
     const referencedTypeIds = [
-      ...new Set(hutFeeWrites.map((write) => write.key.membershipTypeId)),
+      ...new Set(codeWrites.map((write) => write.key.membershipTypeId)),
     ];
     if (referencedTypeIds.length > 0) {
       const types = await prisma.membershipType.findMany({
@@ -151,7 +153,7 @@ export async function PUT(request: NextRequest) {
         select: { id: true, key: true, name: true, bookingBehavior: true },
       });
       const typeById = new Map(types.map((type) => [type.id, type]));
-      for (const { key } of hutFeeWrites) {
+      for (const { key } of codeWrites) {
         const type = typeById.get(key.membershipTypeId);
         if (!type) {
           return NextResponse.json(
@@ -175,7 +177,8 @@ export async function PUT(request: NextRequest) {
     // are the whole fence (docs/CONCURRENCY_AND_LOCKING.md).
     await prisma.$transaction(
       async (tx) => {
-        // The cells whose stored code this save removed, for the audit row (#5707).
+        // The cells whose stored code (or joining-fee row) this save removed,
+        // for the audit row (#5707).
         const clearedHutFeeCells: string[] = [];
         const clearedJoiningFeeCategories: string[] = [];
 
