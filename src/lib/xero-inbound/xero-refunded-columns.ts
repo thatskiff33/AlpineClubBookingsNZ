@@ -26,11 +26,12 @@
  */
 import { PaymentSource, PaymentStatus, type Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
+import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
 import { capCardRefundedTotalAtStripeRefunds } from "@/lib/organiser-child-refund";
 import { formatCents } from "@/lib/utils";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
-import { type BankTransferFloorAlert, bankTransferFloorCents } from "./credit-note-bank-transfer-floor";
+import { type BankTransferFloorAlert, bankTransferFloorCents, sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { refundedTotalStatus } from "./modification-note-refunds";
 
 /** F5 (#1353): the card ledger kept above what Xero shows, for the writer to alert after its commit. */
@@ -108,4 +109,46 @@ export async function sendCardLedgerFloorAlert(alert: CardLedgerFloorAlert, form
     operation: `inbound-credit-note-repair:${alert.creditNoteId ?? `recount:${alert.paymentId}`}`,
     errorMessage: `Xero-derived refund total (${formatCents(alert.xeroDerivedCents, format)}) for payment ${alert.paymentId} is below the local Stripe refund ledger (${formatCents(alert.ledgerCents, format)}). The local ledger was kept (raise-only floor, #1353). Likely causes: a missing refund-delta credit note in Xero, or a refund credit note voided in Xero after Stripe paid the refund out.`,
   });
+}
+
+/**
+ * #4449, #5714 (`INV-ADDPAY-021`): of several entries for one payment, the
+ * last, in the order each payment first appears. One rule for a sync's held
+ * alerts (`withHeldFloorAlerts`) and a recount's decisions
+ * (`sendLastDecisionFloorAlerts`).
+ */
+export function lastPerPayment<T extends { paymentId: string }>(entries: readonly T[]): T[] {
+  return [...new Map(entries.map((entry) => [entry.paymentId, entry] as const)).values()];
+}
+
+/** #5714: one recount decision of a payment and the floor alerts it returned, either or both null. */
+export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardFloorAlert"> & { paymentId: string };
+
+/**
+ * #5714 (`INV-ADDPAY-021`): a recount that decides one payment more than once
+ * (its retry, or the spill pass after the payment whose figure moved its
+ * share) sends that payment's floor alerts once, those of its LAST decision,
+ * which read what the earlier ones left. A last decision with no alert sends
+ * none. Sent outside any transaction; a failure to send is logged, never
+ * thrown, so it cannot mask the recount's own error.
+ *
+ * The limit: the club format is read here, when the alerts are sent at the
+ * end of the recount. A failure to read it is logged and that attempt's
+ * alerts are dropped while the recount itself succeeds; before #5714 the
+ * recount read it at the start, so the failure failed the event and it was
+ * retried. This is how the held-alert sender (`withHeldFloorAlerts`) already
+ * behaves, and a later sync of the note decides the payment again.
+ */
+export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[]): Promise<void> {
+  const last = lastPerPayment(decisions).filter((decision) => decision.floorAlert || decision.cardFloorAlert);
+  if (last.length === 0) return;
+  try {
+    const format = await getClubFormat();
+    for (const decision of last) {
+      if (decision.floorAlert) await sendBankTransferFloorAlert(decision.floorAlert, format);
+      if (decision.cardFloorAlert) await sendCardLedgerFloorAlert(decision.cardFloorAlert, format);
+    }
+  } catch (err) {
+    logger.error({ err, paymentIds: last.map((decision) => decision.paymentId) }, "Failed to send the recount's floor alerts (#5714)");
+  }
 }

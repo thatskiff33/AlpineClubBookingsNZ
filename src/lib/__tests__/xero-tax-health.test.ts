@@ -39,7 +39,7 @@ vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
 }));
 vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
-  readXeroTaxRatesOrNull: mocks.rates,
+  readXeroTaxRatesForMappingsOrNull: mocks.rates,
 }));
 vi.mock("@/lib/xero-organisation", () => ({ getXeroConnectedOrganisation: mocks.organisation }));
 vi.mock("@/lib/xero-tax-override-safeguard", async (importOriginal) => ({

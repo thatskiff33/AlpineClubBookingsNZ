@@ -17,7 +17,7 @@ import { getXeroConnectedOrganisation } from "@/lib/xero-organisation";
 import { xeroTaxCategoryLabel, xeroTaxCategoryRateProblem } from "@/lib/xero-tax-categories";
 import { loadXeroTaxCategoryMappings, type XeroTaxCategoryMappings } from "@/lib/xero-tax-category-mappings";
 import { xeroTaxCodeProblem, type XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
-import { readXeroTaxRatesOrNull } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappingsOrNull } from "@/lib/xero-tax-rates";
 import { countOpenXeroTaxOverrideMismatches, xeroTaxOverridePauseProblem } from "@/lib/xero-tax-override-safeguard";
 
 /**
@@ -60,14 +60,15 @@ export interface XeroTaxHealth {
 }
 
 export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
-  const [schedule, zone, rates, organisation, mappings, pausedDocuments] = await Promise.all([
+  const [schedule, zone, organisation, mappings, pausedDocuments] = await Promise.all([
     loadClubTaxSchedule(prisma),
     readClubTimeZoneOutsideRequest(),
-    readXeroTaxRatesOrNull(),
     getXeroConnectedOrganisation(),
     loadXeroTaxCategoryMappings(),
     countOpenXeroTaxOverrideMismatches(),
   ]);
+  // #5368: after the mappings, and from their organisation, because the mappings are judged against these rates.
+  const rates = await readXeroTaxRatesForMappingsOrNull(mappings);
   const today = clubToday(zone);
   const period = clubTaxPeriodOn(schedule, today);
   const problems: string[] = [];

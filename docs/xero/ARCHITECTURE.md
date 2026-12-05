@@ -1258,9 +1258,11 @@ note.
    scan leaves them out (`NAMES_NO_QUEUE_TYPE`), so they never fill a batch
    ahead of the work behind them, the run counts them (`unclaimableRequest`,
    an amber cron warning), and the owner's
-   `pnpm run xero:stuck-queued-report` lists them and, with `--release`, fails
-   exactly those for an officer's Retry, which bills only what is still
-   uncovered (`xero-stuck-queued-request.realdb.test.ts`,
+   `pnpm run xero:stuck-queued-report` lists them and prints the command that
+   fails them; `--release <ids>` fails exactly the reviewed ids, and refuses,
+   releasing nothing, unless they are exactly the releasable rows then
+   (#5368), for an officer's Retry, which bills only what is still uncovered
+   (`xero-stuck-queued-request.realdb.test.ts`,
    `xero-released-refund-current-cap.realdb.test.ts`; runbook in
    [`MAINTENANCE.md`](../MAINTENANCE.md#release-xero-outbox-rows-stuck-without-a-queued-request-5228)).
 
@@ -2277,6 +2279,18 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
+**One floor alert per payment per recount (#5714).** A recount can decide one
+payment more than once: its retry, or the spill pass after an anchor whose
+figure moves that payment's share. It sends that payment's floor alerts once,
+those of its last decision, and none if the last decision found nothing
+wrong (`sendLastDecisionFloorAlerts`). **The limit:** the club format is read
+when the alerts are sent, at the end of the recount. A failure to read it is
+logged and that attempt's alerts are dropped while the recount succeeds;
+before #5714 the recount read it at the start, so the failure failed the
+event and it was retried. The held-alert sender (`withHeldFloorAlerts`)
+already behaves this way, and a later sync of the note decides the payment
+again.
+
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
 `xero-shared-note-counted-once.realdb.test.ts`,
@@ -2290,6 +2304,7 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `retire-unlisted-credit-note-allocations.test.ts`,
 `ib-settle-from-cash.realdb.test.ts`,
 `voided-modification-note-recount.realdb.test.ts`,
+`voided-modification-note-card-recount.realdb.test.ts`,
 `card-refund-ledger-never-lowered.realdb.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and

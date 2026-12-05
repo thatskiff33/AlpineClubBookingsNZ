@@ -987,8 +987,8 @@ Pinned by `xero-invoicing-guard.test.ts`, the subscription-billing `route.test.t
 
 An outbound Xero row with an outbox queue type is PENDING only while its stored
 request is a queued request the outbox can claim and send under that queue
-type. A row the outbox cannot claim is skipped on every pass, and nothing fails
-or alerts.
+type. Otherwise the outbox skips it on every pass, and nothing fails or
+alerts.
 
 - **The column claims.** The outbox builds its claim from the immutable
   `queueType` column and reads the stored request only through
@@ -1006,10 +1006,10 @@ or alerts.
 - **Stuck rows are not sent from a guess.** The scan leaves out a PENDING row
   whose request names no queue type (`NAMES_NO_QUEUE_TYPE`), so nothing waits
   behind it; the run counts it (`unclaimableRequest`) and the cron run warns.
-  The owner's `pnpm run xero:stuck-queued-report --release` fails exactly the
-  rows still as listed (`QUEUED_REQUEST_RELEASED`), keeping request, response,
-  Xero ids and keys. A refund note's Retry bills only what is still
-  uncovered.
+  The owner's `pnpm run xero:stuck-queued-report --release <ids>` fails
+  the reviewed rows only if exactly those are releasable
+  (`QUEUED_REQUEST_RELEASED`), keeping request, response, Xero ids and keys. A
+  refund note's Retry bills only what is uncovered.
 - **No new lock.** Each write is a status- and claim-guarded compare-and-set
   (`INV-LOCK-001`), with no new key, order (`INV-LOCK-002`) or site
   (`INV-LOCK-003`).

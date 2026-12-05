@@ -851,10 +851,22 @@ through `returnOutboxRowToPending` (`xero-outbox-pending-request.ts`;
 `INV-INT-041`): the caller's own status and claim guard, unchanged, narrowed
 to the stored request the call read, so the request it leaves (kept, or the
 dispatch's queued request written back) is decided against the row as it
-stands. The owner's release (`releaseStuckQueuedRequestRows`,
+stands. The owner's release (`releaseReviewedStuckQueuedRequestRows`,
 `xero-stuck-queued-request.ts`) is the same shape the other way: PENDING ->
-FAILED, guarded on outbound, PENDING, `startedAt` null, unresolved, the
-reported queue type and the stored request it re-read.
+FAILED, guarded on outbound, PENDING, `startedAt` null, unresolved, and each
+row's queue type and stored request as read.
+
+It takes the ids the owner reviewed (#5368). One interactive transaction reads
+the releasable rows and refuses, writing nothing, unless they are exactly those
+ids; then one `updateMany`, limited to those ids and carrying the guard above
+per row, writes them, and the transaction rolls back unless its count is the
+number read. The safety comes from that guard and the id limit, not from a
+lock or isolation level (READ COMMITTED, no `FOR UPDATE`): a row stranded after
+the read is not one of the ids, so the write cannot reach it; a reviewed row a
+counterpart writer below changes after the read fails the re-checked guard
+(PostgreSQL re-evaluates an `UPDATE`'s `WHERE` on the newest row version), the
+count falls short and nothing is released. The transaction makes no provider
+call (`INV-LOCK-004`).
 
 Counterpart writers on the same row, each a status-guarded single-row write,
 so of any two exactly one wins and the loser writes nothing:
@@ -881,7 +893,15 @@ client (`store`). `INV-LOCK-002`: no new key or order. `INV-LOCK-003`: no new
 participant to register. Proven against real PostgreSQL by
 `xero-pending-request-transitions.realdb.test.ts` and
 `xero-stuck-queued-request.realdb.test.ts`; reconciled against #4356, #4373,
-#4673, #4686 and #4687, whose claim guards it keeps unchanged.
+#4673, #4686 and #4687, whose claim guards it keeps unchanged, and, for the
+reviewed-id release (#5368), against the outbox claim
+(`claimXeroSyncOperationToRunning`; only the outbox scan leaves stuck rows out,
+by `NAMES_NO_QUEUE_TYPE`, and at the edge the claim's status compare-and-set,
+PENDING to RUNNING, and the release's guarded PENDING-to-FAILED `updateMany`
+cannot both match one row, so whichever commits second writes nothing and the
+release rolls back) and the officer's Retry claim (`runWithClaimedOriginal`,
+which claims only FAILED or PARTIAL, so it can only follow a committed
+release).
 
 ### The Xero token refresh uses a row lease (#3454, #3806)
 
@@ -9705,7 +9725,17 @@ through the same write as a removal (its payment's `Payment` row, then the
 link, then the decision below); the payments it decided join the sync's
 recount (`held.recountedPaymentIds`, one floor alert per sync attempt). The
 links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`), so
-a sync stopped after the first of two finishes the second on its retry.
+a sync stopped after the first of two finishes the second on its retry. #5562:
+a card payment on an allocated invoice takes no lock there; after the removal,
+a plain read of every allocation link of the note, on or off
+(`readCardPaymentsCountingNoteAllocations`), names the card payments only, and
+they join the same recount, which decides each under its own claim
+(raise-only floor, #1353). A bank-transfer payment is not named there, so a
+retry that finds its link already off recounts and alerts it no more than
+before. #5714: a recount that decides one payment twice (its main pass, then
+the spill pass after an anchor whose figure moves that payment's share) sends
+that payment's floor alert once, with its last decision
+(`sendLastDecisionFloorAlerts`).
 
 **The allocation write decides a bank-transfer total (#4449).** For a
 modification note, an allocation write, turning a link on or (review item 4)
