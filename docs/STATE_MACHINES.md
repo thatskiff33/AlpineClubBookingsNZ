@@ -5774,11 +5774,13 @@ stateDiagram-v2
 - The pause is read outside any transaction when each outbox run builds a
   document's lines (`INV-LOCK-004`); a run already past that read still sends
   with overrides. Clearing re-sends nothing.
-- A create Xero answers with an earlier attempt's document, sent under other
-  line tax, records no row (`earlierAttemptSentOtherLineTax`). Only an attempt
-  whose operation names the document Xero raised, billing the same total,
-  counts (`readEarlierSentLines`); one refused or lost before that is compared
-  as a first send.
+- A create Xero may have answered with an earlier attempt's document records
+  no row. For a primary invoice that is any earlier attempt under the key that
+  stored other line tax. For a supplementary invoice or an edit credit note it
+  is one that billed the same total, sent other line tax and is not proved
+  refused (`readEarlierXeroAttempts`, `earlierAttemptSentOtherLineTax`): a
+  lost reply or an attempt still in flight counts, a validation refusal or a
+  429 does not and the resend is compared as a first send.
 
 Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
 `xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`

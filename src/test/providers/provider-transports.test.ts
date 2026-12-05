@@ -106,7 +106,7 @@ describe("provider transport mapping", () => {
       lineItems: [{ description: "a", quantity: 1, unitAmount: 90, taxType: "OUTPUT2", taxAmount }],
     }] }, undefined, undefined, key);
     const tax = async (reply: ReturnType<typeof note>) => (await reply).body.creditNotes![0].lineItems!.map((line) => line.taxAmount);
-    // 9000c at 15% is 1173.91c: Xero's own figure is 11.74, the journal's may be 11.73.
+    // 9000c at 15% is 1173.91c: the line's own GST, rounded half up, is 11.74; the journal's may be 11.73.
     expect(await tax(note(11.73, "n1"))).toEqual([11.73]);
     expect(await tax(note(undefined, "n2"))).toEqual([11.74]);
     session.recalculateTaxNext();
@@ -117,6 +117,13 @@ describe("provider transport mapping", () => {
     session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
     await expect(note(undefined, "n4")).rejects.toBeDefined();
     expect(await tax(note(11.73, "n4"))).toEqual([11.74]);
+    // A held reply: the note is made at once, a second request under its key is answered with it, and the first waits.
+    const release = session.holdReplyAfterApply("createCreditNotes");
+    const held = tax(note(undefined, "n5"));
+    expect(await tax(note(11.73, "n5"))).toEqual([11.74]);
+    expect(await Promise.race([held, Promise.resolve("in flight")])).toBe("in flight");
+    release();
+    expect(await held).toEqual([11.74]);
   });
 
   it("maps credit notes and allocations and preserves Xero validation failures", async () => {

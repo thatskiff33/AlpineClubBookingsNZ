@@ -859,12 +859,13 @@ after you connect a different organisation it is not used.
 A new booking invoice, a booking change's supplementary invoice and a booking
 change's credit note tell Xero the GST on each line, shared out from the club's
 own figure, so Xero's GST and the club's records agree to the cent. On a
-change, each line's GST is within a cent of what Xero would work out for that
-line on its own; a change whose GST cannot be shared that way goes with Xero's
+change, each line's GST is within a cent of that line's own GST at the club's
+rate; a change whose GST cannot be shared that way goes with Xero's
 own GST, and the app records why. After each one is raised (and each
 booking invoice updated), the app checks Xero kept it. A document whose first
-try was sent while paused and lost on the way back can pause the overrides
-when it is sent again; check it like any other.
+try got no answer from Xero (a timeout, or Xero was down) does not pause the
+overrides when it is sent again: Xero may hold the first try's document. One
+whose first try Xero refused is checked like any other.
 
 If Xero changed the GST on any line, the app pauses: new invoices and credit
 notes go to Xero without the club's GST figures and Xero works the GST out

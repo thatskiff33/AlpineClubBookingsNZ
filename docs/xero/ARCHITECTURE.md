@@ -712,14 +712,12 @@ How the pause meets queued and in-flight work:
   amounts, so it never adds or strips an override; it is still checked.
 - A retry under the same idempotency key is compared only on lines that
   attempt sent a `TaxAmount` for. Xero answers a replay with the ORIGINAL
-  invoice, so a reply is not compared at all when an earlier attempt under
-  the key that may have raised it (its operation holds the document's id, or
-  its stored response names one) billed the same total and sent other line
-  tax (sent while paused, or by the release before), or when the reply bills
-  other line amounts; the manifest still records the difference as a
-  `TAX_CENTS` or `STAY_CENTS` conflict. An attempt refused or lost before
-  Xero named a document never explains a reply: the pause can trip on a lost
-  reply's replay, but never miss a change (#5473 review).
+  invoice, so a reply is not compared at all when any earlier attempt under
+  the key sent other line tax (sent while paused, or by the release before)
+  or when it bills other line amounts; the manifest still records the
+  difference as a `TAX_CENTS` or `STAY_CENTS` conflict. That is the primary
+  invoice's rule; a supplementary invoice and an edit credit note read an
+  earlier attempt's outcome as well (Replays, below).
 - The check runs as soon as Xero answers. A run that dies before it is not
   checked again: the replay path records the manifest from the stored request
   and does not ask Xero for the invoice.
@@ -730,8 +728,8 @@ How the pause meets queued and in-flight work:
 **Supplementary invoices and edit credit notes (#5473).** Each is planned
 against the journal before it is sent (`planSupplementaryBookingInvoice`,
 `planModificationCreditNote`), with the pause read outside any transaction
-and the earlier attempts' lines under its key read before this attempt stores
-its request. A COVERED plan with overrides on carries the tax its slices moved
+and the earlier attempts under its key (the lines each stored and how it
+ended) read before this attempt stores its request. A COVERED plan with overrides on carries the tax its slices moved
 in the journal: the stay slices' summed tax across the stay lines and the fee
 component's across the fee line (`taxLinesFromJournal`). An edit's lines can
 net added and removed nights (+51.00 and −50.00 for a 1.00 slice), so the
@@ -748,21 +746,45 @@ invoice, and the recorder re-plans under the mode the send used and holds the
 result to the lines sent and returned (`confirmBilledSliceDocument`): a
 re-plan that now gives other tax (the journal moved in between) or a reply
 holding other tax is a `TAX_CENTS` conflict. Example at 15%: a 200.00 booking
-invoiced at 26.09, edited up 40.00 (5.21; Xero would work out 5.22) and down
-90.00 (11.73 across its lines; Xero would work out 11.75) leaves 19.57 in
-Xero, the journal's tax on 150.00
+invoiced at 26.09, edited up 40.00 (5.21; each line's own GST at the rate
+adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
+11.75) leaves 19.57 in Xero, the journal's tax on 150.00
 (`xero-slice-document-journal-tax.realdb.test.ts`).
 
-- **Replays.** When Xero answers with a document whose line tax is not what
-  this attempt sent, and an earlier attempt under the key that may have
-  raised it, billing the same total, sent other line tax (for example while
-  paused), no mismatch is recorded and the manifest is
-  planned from that earlier attempt's stored lines, never re-allocated, and
-  frozen `taxAllocation: "EARLIER_ATTEMPT"`. With no such attempt the
-  difference is a `TAX_CENTS` conflict and pauses the overrides. One reader
-  (`readEarlierSentLines`) and one predicate (`earlierAttemptSentOtherLineTax`)
-  decide both. Restating a queued invoice's amount drops the old amount's
-  stored lines.
+- **Replays.** Xero answers a repeated key with the document
+  the first request raised, so a reply holding other line tax than this
+  attempt sent may be an earlier attempt's document. Each earlier attempt
+  under the key is read with how it ended (`readEarlierXeroAttempts`):
+  `RAISED` (its operation holds the document's id, or its stored response
+  names one), `REFUSED` (its stored response proves Xero refused it and
+  created nothing: xero-node's rejection with a 4xx status other than 408,
+  which covers a validation refusal and a minute 429, or the stored day-limit
+  error; `responseProvesXeroRefusedCreate`), or `UNKNOWN` (anything else: no
+  response yet, a timeout or reset, a 408, a 5xx; read as "may be in Xero",
+  as the outbox reads its own rows, `INV-INT-041`). An earlier attempt counts
+  when it billed the same total, sent other line tax and was not `REFUSED`
+  (`earlierAttemptSentOtherLineTax`): then no mismatch is recorded and the
+  overrides are not paused. So a lost reply's replay, or a second attempt
+  overlapping one still in flight, does not pause the club; a refused first
+  attempt followed by a resend whose GST Xero changes is compared and does.
+  The manifest (`confirmBilledSliceDocument`) is planned from an earlier
+  attempt's stored lines, never re-allocated, and frozen
+  `taxAllocation: "EARLIER_ATTEMPT"` when that attempt is known to be the
+  document: it is `RAISED`, it sent line tax and Xero holds exactly that tax,
+  or the reply bills its lines and not the lines sent. When the only
+  explanation is an `UNKNOWN` attempt that sent no line tax (a paused send
+  whose reply was lost, then a resend at 5.21 that Xero answers with 5.22),
+  the document may equally be this attempt's with its GST changed, so the
+  manifest is a `TAX_CENTS` conflict holding the lines sent and no coverage,
+  as `confirmBilledPrimaryInvoice` records a primary invoice's, with a
+  warning in the log; the club is not paused. The document is never recorded
+  as plainly covered. No admin screen lists manifest conflicts yet, for any
+  document. A mismatch row was not used for it, because an open row is what
+  pauses, on this release and on the one before it. With no earlier attempt that counts the
+  difference is a mismatch row, the pause, and a `TAX_CENTS` conflict.
+  Restating a queued invoice's amount keeps the old request's stored lines
+  (they mark a document that may be in Xero); they bill another total, so
+  they never count.
 - **Voids.** Neither role has a coverage release, and both keys are fixed by
   the edit and its amount, so no app path re-raises a voided supplementary
   invoice or edit note: a resend under the key gets the voided document back,
@@ -773,13 +795,21 @@ Xero, the journal's tax on 150.00
   account-credit notes, and combined group settlement invoices all keep
   Xero's own tax.
 - **Limits.** A slice's tax is the journal's tax after the edit less its tax
-  before, so a line can carry a cent more or less than Xero's own figure for
-  it (never more), and a 1-cent slice can carry a cent of tax; Xero may refuse
-  it (the operation fails visibly) or change it (the pause). Proved only on
-  the stand-in, not on live Xero: that Xero keeps a `TaxAmount` sent on a
-  credit note line and on a supplementary invoice line, what it does with a
-  line whose `TaxAmount` is a cent from its rate, and whether it keeps an
-  idempotency key for a request that created nothing.
+  before, so a line can carry a cent more or less than the line's own GST at
+  the rate (never more), and a 1-cent slice can carry a cent of tax; Xero may
+  refuse it (the operation fails visibly) or change it (the pause). Proved
+  only on the stand-in, not on live Xero: that Xero keeps a `TaxAmount` sent
+  on a credit note line and on a supplementary invoice line, what it does with
+  a line whose `TaxAmount` is a cent from its rate, how Xero itself rounds a
+  line's GST (the stand-in rounds half up, as the app's own figure does),
+  whether it keeps an idempotency key for a request that created nothing, and
+  whether a validation refusal echoes the document under an all-zero id.
+  Two limits of the stored history: an operation stores its last call's reply,
+  so a create whose reply was lost, retried in the same run and then refused
+  reads as refused though the first request may have raised the document; and
+  an outbox row is reused across attempts, so only its last attempt is read.
+  Either can pause the overrides on a document Xero did not change; finance
+  checks it and resumes.
   Documents sent before the release, or while paused, keep Xero's own GST;
   nothing already sent is touched or re-sent.
 

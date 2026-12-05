@@ -302,7 +302,7 @@ describe("planSupplementaryBookingInvoice (ALP-436)", () => {
  * invoice billed 80.00 + 80.00 + 40.00 (26.09 of journal tax); an edit raised
  * the stay to 240.00. The edit's event corrects the whole 200.00 stay charge
  * (−26.09) and charges 240.00 again (31.30): its slice is 40.00 carrying 5.21,
- * where Xero's own figure for a 40.00 line is 5.22.
+ * where a 40.00 line's own GST at the rate is 5.22.
  */
 describe("the journal's GST on a supplementary invoice (#5473)", () => {
   const treatment = { registered: true as const, rateBasisPoints: 1500, taxCode: clubTaxCode(1500), xeroTaxType: "OUTPUT2" };
@@ -325,7 +325,7 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
   it("carries the slice's journal tax on the stay line and the fee's on the fee line", () => {
     const plan = planSupplementaryBookingInvoice(taxed());
     expect(plan.outcome).toBe("COVERED");
-    expect(splitTaxInclusiveGross(4000, treatment)!.taxCents).toBe(522); // Xero's own figure
+    expect(splitTaxInclusiveGross(4000, treatment)!.taxCents).toBe(522); // the line's own GST at the rate
     expect(lineTax(plan.lines)).toEqual([521, splitTaxInclusiveGross(2000, treatment)!.taxCents]);
     expect(plan.lines.map((line) => ({ ...line, taxAmount: undefined }))).toEqual(taxed().lines.map((line) => ({ ...line, taxAmount: undefined })));
     expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
@@ -457,7 +457,7 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
     const plan = () => planSupplementaryBookingInvoice(taxed());
     const replan = (lines: LineItem[]) => planSupplementaryBookingInvoice(taxed({ lines, taxOverrides: null }));
     const stored = (lines: LineItem[]) => sanitizeForJson(lines) as unknown as LineItem[];
-    /** Xero's own figure on each line, as a create without `TaxAmount` would come back. */
+    /** Each line's own GST at the rate, as the stand-in returns a create without `TaxAmount`. */
     const xeroOwn = (lines: LineItem[]) => lines.map((line) => ({ ...line, taxAmount: splitTaxInclusiveGross(Math.round((line.unitAmount ?? 0) * 100), treatment)!.taxCents / 100 }));
 
     it("keeps the plan when Xero returns the tax it was sent", () => {
@@ -501,7 +501,7 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
       // An attempt known to have raised it, beside the unknown one, is the evidence the unknown one lacks.
       expect(confirmBilledSliceDocument(plan(), { sent, billed, earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }, { lines: first, outcome: "RAISED" }], replan }))
         .toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
-      // Xero's own figure equal to the journal's is no difference at all: the plan stands.
+      // A reply whose tax equals the journal's is no difference at all: the plan stands.
       expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan })).toEqual(plan());
     });
 

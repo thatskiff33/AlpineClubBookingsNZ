@@ -15,18 +15,41 @@ lines can net added and removed nights, so each line takes its own GST at the
 rate the journal's tax code records and only the residual moves, a cent at
 most a line (`allocateTaxByLineSplit` beside `allocateTaxAcrossLines` in
 `member-money/internal/tax.ts`, chosen per group by `taxLinesFromJournal`);
-more is a `TAX_CENTS` conflict. The primary invoice keeps its #5208
-allocation, its frozen fixture unchanged.
+more is a `TAX_CENTS` conflict, and so is a residual that could only be
+placed on a line with no GST of its own or by moving a line's GST across
+zero. A group with no coverage and no journal tax takes the document's rate,
+so a fee invoice whose edit swaps nights at one price is covered. These
+documents freeze `taxAllocation.method: "JOURNAL_LINE_SPLIT"`. The primary
+invoice keeps its #5208 allocation (`JOURNAL_LARGEST_REMAINDER`), its frozen
+fixture unchanged.
 
-Earlier attempts. An earlier attempt explains a changed reply only when its
-operation names the document Xero raised and it billed the same total; a
-restate drops the old amount's stored lines. So a document first tried while
-paused whose reply was lost now pauses when resent (safe), where the plan had
-it recorded from the earlier lines.
+Earlier attempts. Each earlier attempt under a document's key is read with
+how it ended. On a supplementary invoice or an edit credit note, one that
+billed the same total and sent other line tax counts, and the reply is not
+compared, unless its stored response proves Xero refused it and created
+nothing (xero-node's rejection with a 4xx other than 408, or the stored
+day-limit error; `responseProvesXeroRefusedCreate` in `xero-json.ts`). So a
+lost reply, a 5xx, or an attempt still in flight does not pause the club,
+and a refused first attempt whose resend Xero changes still does. The plan
+had every earlier attempt count; the proved-refusal exception is the
+addition. The primary invoice's rule and `xero-booking-invoice.test.ts` are
+main's, unchanged: no change to it was needed. The restate of a queued
+supplementary invoice is main's too and keeps the stored request.
 
-Worked example. The note reads 11.73 where Xero would work out 11.75 (not
-11.74 as first sketched: the note itemises per night), with the same identity
-26.09 + 5.21 minus 11.73 = 19.57.
+Unknown outcome. When the only earlier attempt that explains a reply sent no
+line tax and its outcome is unknown (sent 5.21, Xero holds 5.22), the
+document may be that attempt's or this one's with its GST changed. Its
+manifest is a `TAX_CENTS` conflict holding the lines sent and no coverage, as
+`confirmBilledPrimaryInvoice` records a primary invoice's, never `COVERED`.
+A mismatch row that does not pause was not used: an open row is what pauses,
+on this release and on the draining one, so a non-pausing row would need a
+new column and a change to both pause reads. The manifest and a warning in
+the log are the record; no admin screen lists manifest conflicts yet, for
+any document kind.
+
+Worked example. The note reads 11.73 where each line's own GST at the rate
+adds up to 11.75 (not 11.74 as first sketched: the note itemises per night),
+with the same identity 26.09 + 5.21 minus 11.73 = 19.57.
 
 Void. No app path re-raises a voided supplementary invoice or edit note under
 a fresh key, so the void case is proved as "a resend gets the voided document
@@ -35,8 +58,16 @@ back, untouched" and stated as a limit.
 For the owner's demo-company pass, proved only on the Xero stand-in and not
 asserted as fact: whether Xero keeps a `TaxAmount` sent on a credit note
 line; whether it keeps one on a supplementary invoice line; what it does
-with a line whose `TaxAmount` is a cent from its rate; and whether it keeps
-an idempotency key for a request that created nothing.
+with a line whose `TaxAmount` is a cent from its rate; how Xero itself rounds
+a line's GST (the stand-in rounds half up); whether it keeps an idempotency
+key for a request that created nothing; and whether a validation refusal
+echoes the document under an all-zero id (the refusal test ignores one).
+
+Limits of the stored history, stated and not fixed here. An operation stores
+its last call's reply, so a create whose reply was lost, retried inside the
+same run and then refused reads as refused. An outbox row is reused across
+attempts, so only its last attempt is read. Either can pause the overrides on
+a document Xero did not change; finance checks it and resumes.
 
 - None — built to the plan in #5473 (journal GST behind the same safeguard; #5208's owner decision of 18 Nov 2026 covered the primary invoice only and is not cited for these kinds).
 
@@ -44,7 +75,7 @@ an idempotency key for a request that created nothing.
 
 - [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
-- Writer class(es), canonical lock key(s), and acquisition order: No new advisory-lock key, order or site (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). The supplementary invoice and edit credit note senders gain reads only before the send: the GST-override pause and the earlier attempts' stored lines under the document's idempotency key, both read outside any transaction (`INV-LOCK-004`), before the request payload is stored and before the supplementary sender's anchor-lock waiver transaction, which is unchanged. After the Xero create, one `XeroTaxOverrideMismatch` insert (with its audit row) in its own short transaction, unique on `xeroSyncOperationId`. The restate of a queued supplementary invoice (`restatePendingSupplementaryInvoiceAmount`, inside the enqueue's existing advisory-locked transaction) now also drops the old amount's stored lines from the same status-guarded `updateMany`; its lock, guard and order are unchanged. No booking status, payment, capacity or credit write changes.
+- Writer class(es), canonical lock key(s), and acquisition order: No new advisory-lock key, order or site (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). The supplementary invoice and edit credit note senders gain reads only before the send: the GST-override pause and the earlier attempts under the document's idempotency key (each one's stored request, stored response and Xero object id), both read outside any transaction (`INV-LOCK-004`), before the request payload is stored and before the supplementary sender's anchor-lock waiver transaction, which is unchanged. After the Xero create, one `XeroTaxOverrideMismatch` insert (with its audit row) in its own short transaction, unique on `xeroSyncOperationId`. The restate of a queued supplementary invoice (`xero-supplementary-invoice-enqueue.ts`) is unchanged from main. Two attempts under one key that overlap share the one active operation row, as before; the later one reads the earlier as an attempt of unknown outcome and records no mismatch (`xero-slice-document-journal-tax.realdb.test.ts`, case h). No booking status, payment, capacity or credit write changes.
 - Immutable pre-lock key source and mutable under-lock re-read: None taken: the mismatch row is keyed by the sync operation id; the manifests keep their own unique keys (role and legacy key, role/account/charge/slice coverage), unchanged.
 - Status-guarded claim and proof that a lost claim runs no side effect: The mismatch insert is unique on `xeroSyncOperationId`, so a second record for the same operation is a no-op and writes no audit row. The edit note's manifest keeps PR #5715's `retryLostCoverageRace` and `refuseCoveredSlices` exactly; the re-plan and the confirmation against the sent and returned lines run outside its transaction. The pause clear keeps its status-guarded `updateMany ... WHERE clearedAt IS NULL`.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: #5384 (#5208's primary invoice journal GST and the safeguard this extends; `xero-booking-invoice.test.ts` and the primary plan fixture unchanged and green); #5715 (merged into this branch; the note recorder is built on its retry, `xero-booking-invoice-manifest-round-trip.realdb.test.ts` green); #5713, #5726, #5697 (Xero sender and manifest neighbours, no lock change); #5722 (merged into this branch; its stand-in failure list kept beside this PR's, `xero-own-money-receipt.realdb.test.ts` green); #5734 (#5343's late-capture refund notes, merged into this branch: this PR stays out of `xero-credit-notes.ts` and that path, `late-capture-card-refund-note-cap.realdb.test.ts` green beside this PR's two files in `scripts/ci/kept-change-realdb.sh`). The migration only adds a nullable column (`docs/BLUE_GREEN_MIGRATION_SAFETY.tsv`).

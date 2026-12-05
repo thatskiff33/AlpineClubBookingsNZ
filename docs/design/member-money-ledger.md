@@ -839,10 +839,18 @@ step named above. One limit stands, shared with the supplementary
 invoice. The sender has no replay, so a manifest that failed to write stays
 unwritten until the same operation runs again. Since #5473 the manifest is held
 to the lines sent and the lines Xero returned (`confirmBilledSliceDocument`):
-when Xero answers a repeated key with a document an earlier attempt raised
-under other line tax (its operation names the document and its lines bill the
-same total), it is planned from that attempt's stored lines and frozen
-`taxAllocation: "EARLIER_ATTEMPT"`. The shared match also
+when Xero answers a repeated key with a document an earlier attempt is known
+to have raised under other line tax (its operation names the document, or
+Xero holds exactly the tax it sent, and its lines bill the same total), it is
+planned from that attempt's stored lines and frozen
+`taxAllocation: "EARLIER_ATTEMPT"`; when the earlier attempt sent no line tax
+and its outcome is unknown, the manifest is a `TAX_CENTS` conflict
+([Replays](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208)). The
+frozen `taxAllocation.method` says how a document's line tax was shared: a
+primary booking invoice carries `JOURNAL_LARGEST_REMAINDER` (the journal's
+figure shared in proportion to the lines), a supplementary invoice and an
+edit credit note carry `JOURNAL_LINE_SPLIT` (each line's own GST at the rate,
+with only the residual cents moved). The shared match also
 refuses a reversed share closure for both documents, which the reader already
 drops (`readReviewClosure`).
 

@@ -218,7 +218,7 @@ describe("planModificationCreditNote (ALP-753)", () => {
 /**
  * #5473: the journal's GST on an edit's credit note. The stay stood at 240.00
  * (31.30 of journal tax); an edit cut it to 150.00 (19.57). The note returns
- * 90.00 carrying 11.73, where Xero's own figure for a 90.00 line is 11.74.
+ * 90.00 carrying 11.73, where a 90.00 line's own GST at the rate is 11.74.
  */
 describe("the journal's GST on an edit's credit note (#5473)", () => {
   const treatment = { registered: true as const, rateBasisPoints: 1500, taxCode: clubTaxCode(1500), xeroTaxType: "OUTPUT2" };
@@ -235,7 +235,7 @@ describe("the journal's GST on an edit's credit note (#5473)", () => {
   it("returns the slice's journal tax, positive as the note's lines are", () => {
     const plan = planModificationCreditNote(taxed());
     expect(plan.outcome).toBe("COVERED");
-    expect(splitTaxInclusiveGross(9000, treatment)!.taxCents).toBe(1174); // Xero's own figure
+    expect(splitTaxInclusiveGross(9000, treatment)!.taxCents).toBe(1174); // the line's own GST at the rate
     expect(lineTax(plan.lines)).toEqual([1173]);
     expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [1173] });
     expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
