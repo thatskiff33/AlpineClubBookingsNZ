@@ -12,7 +12,7 @@ import {
   recordPrimaryInvoiceUpdateManifest,
   sweepCoverablePrimaryConflicts,
 } from "@/lib/member-money/internal/primary-invoice-manifest";
-import { releaseExportCoverage, writeExportManifest } from "@/lib/member-money/internal/store";
+import { isCoverableConflict, releaseExportCoverage, writeExportManifest } from "@/lib/member-money/internal/store";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { groupSettlementInvoiceCreateKey } from "@/lib/xero-group-settlement-invoice-outbox";
 import { sanitizeForJson } from "@/lib/xero-sync";
@@ -28,6 +28,17 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  * cover instead of meeting the partial unique index and recording nothing, and
  * the conflict's successor covers the charge once the combined cover is
  * released, from whichever of the recorder and the release commits second.
+ *
+ * What is truly raced, on two sessions: the primary recorder against the
+ * combined invoice's write (the recorder's insert waits on the partial unique
+ * index), and the primary recorder against the combined invoice's release (the
+ * release's transaction held open, uncommitted, while the recorder runs both
+ * its steps). The successor's writers (the recorder's step 2, the release's
+ * retry and the sweep) are sequenced here, not raced: each writes the
+ * successor under one manifest key in its own transaction, so two at once meet
+ * that key's unique index and the loser writes nothing
+ * (`coverPrimaryConflictAfterRelease` logs the first row standing); racing
+ * them would only re-prove that index.
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL the race harness uses, and owns its `race-5478-` rows.
@@ -106,12 +117,20 @@ const writeCombined = (c: Case) => db.$transaction((tx) => writeExportManifest(t
 /** What the void handler calls once Xero holds the combined invoice void. */
 const releaseCombined = (c: Case) => releaseCombinedGroupInvoiceManifest({ settlementId: c.g.settlement, invoiceId: c.combinedInvoice, reason: "VOIDED" });
 
-/** The child's primary invoice CREATE, completed: the row the release's retry re-plans from. */
-async function storeChildCreate(c: Case): Promise<void> {
+/**
+ * The child's primary invoice CREATE, as the sender leaves it when the recorder
+ * runs: still RUNNING, no `xeroObjectId` (set only on completion), its request
+ * holding the lines it sent and the invoice it linked (`persistPrimaryInvoiceLink`).
+ * `SUCCEEDED` is the same row once completed.
+ */
+async function storeChildCreate(c: Case, status: "RUNNING" | "SUCCEEDED" = "RUNNING"): Promise<void> {
   await db.xeroSyncOperation.create({ data: {
-    direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: c.child, status: "SUCCEEDED",
-    idempotencyKey: c.primaryKey, correlationKey: c.primaryKey, xeroObjectId: c.childInvoice,
-    requestPayload: sanitizeForJson({ invoices: [{ lineItems: STAY_LINES, lineAmountTypes: "Inclusive" }] }) as object,
+    direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: c.child, status,
+    idempotencyKey: c.primaryKey, correlationKey: c.primaryKey, xeroObjectId: status === "SUCCEEDED" ? c.childInvoice : null,
+    requestPayload: sanitizeForJson({
+      invoices: [{ lineItems: STAY_LINES, lineAmountTypes: "Inclusive" }],
+      primaryInvoiceBilledFee: { xeroInvoiceId: c.childInvoice },
+    }) as object,
   } });
 }
 const recordPrimary = (c: Case) => recordPrimaryInvoiceManifest(
@@ -120,10 +139,35 @@ const recordPrimary = (c: Case) => recordPrimaryInvoiceManifest(
 /** Every page of the sweep's work set. */
 async function readAllCoverablePrimaryConflicts() {
   const rows: Awaited<ReturnType<typeof readCoverablePrimaryConflictPage>> = [];
-  for (let page = await readCoverablePrimaryConflictPage(null); page.length > 0; page = await readCoverablePrimaryConflictPage(page.at(-1)!.id)) {
+  for (let page = await readCoverablePrimaryConflictPage({}); page.length > 0; page = await readCoverablePrimaryConflictPage({ after: page.at(-1)!.id })) {
     rows.push(...page);
   }
   return rows;
+}
+
+/** A later edit's charge on the child's stay: the stay charge's live gross grows by `cents`. */
+async function postStayIncrease(c: Case, cents: number): Promise<void> {
+  const booking = { bookingId: c.child, lodgeId: names.lodgeId };
+  const debtor = { kind: "MEMBER" as const, memberId: names.memberId };
+  const eventKey = `${memberMoneyEventKeys.bookingCharge(c.child)}:edit-1`;
+  // A second charge of a posted component is written under the global key, as every edit's writer holds it.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await postMemberMoneyEvent(tx, context, {
+      kind: "CHARGE", eventKey, origin: "APP", source: { kind: "BOOKING", id: c.child, version: "2" }, reason: "Synthetic edit",
+      obligations: [{ key: eventKey, kind: "CHARGE", debtor, faceCents: cents, evidence: {} }],
+      legs: [
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: cents, booking, debtor, obligationKey: eventKey, evidence: {} },
+        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: cents, booking, chargeIdentity: bookingChargeIdentity(c.child),
+          taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+      ] });
+  });
+}
+
+/** The combined manifest's id, to release it as a bare release row with no retry (a crash, or an old colour). */
+async function combinedManifestId(c: Case): Promise<string> {
+  return (await db.memberMoneyExportManifest.findUniqueOrThrow({
+    where: { documentRole_legacyKey: { documentRole: "COMBINED_GROUP_INVOICE", legacyKey: c.combinedKey } }, select: { id: true } })).id;
 }
 
 async function manifestsOf(c: Case) {
@@ -175,7 +219,7 @@ async function generations(c: Case) {
     ]);
   });
 
-  it("conflict first, then the combined invoice's release: the conflict's successor covers, and an update stands on it", async () => {
+  it("conflict first, then the combined invoice's release while the child's CREATE is still RUNNING: the successor covers, and an update stands on it", async () => {
     const c = await groupWithPostedChild("then-release");
     await writeCombined(c);
     await storeChildCreate(c);
@@ -263,8 +307,7 @@ async function generations(c: Case) {
       await storeChildCreate(c);
       await recordPrimary(c);
     }
-    const combinedId = (await db.memberMoneyExportManifest.findUniqueOrThrow({
-      where: { documentRole_legacyKey: { documentRole: "COMBINED_GROUP_INVOICE", legacyKey: healed.combinedKey } }, select: { id: true } })).id;
+    const combinedId = await combinedManifestId(healed);
     await db.$transaction((tx) => releaseExportCoverage(tx, combinedId, "VOIDED"));
     const conflictIds = async () => (await readAllCoverablePrimaryConflicts()).filter((row) => row.bookingId.startsWith(PREFIX)).map((row) => row.bookingId).sort();
     expect(await conflictIds()).toEqual(expect.arrayContaining([healed.child, blocked.child]));
@@ -276,5 +319,150 @@ async function generations(c: Case) {
     const remaining = await conflictIds();
     expect(remaining).toContain(blocked.child);
     expect(remaining).not.toContain(healed.child);
+  });
+  it("the recorder's own step 2 covers from a RUNNING CREATE when the cover is released between its two steps", async () => {
+    const c = await groupWithPostedChild("step-2");
+    await writeCombined(c);
+    await storeChildCreate(c);
+    const combinedId = await combinedManifestId(c);
+    // Release the combined cover as a bare row (no retry of the children) right after step 1 commits.
+    const original = db.$transaction.bind(db);
+    let calls = 0;
+    const transactions = vi.spyOn(db, "$transaction").mockImplementation((async (...args: Parameters<typeof db.$transaction>) => {
+      const result = await (original as (...a: unknown[]) => Promise<unknown>)(...args);
+      calls += 1;
+      if (calls === 1) await original((tx) => releaseExportCoverage(tx, combinedId, "VOIDED"));
+      return result;
+    }) as typeof db.$transaction);
+    try {
+      await recordPrimary(c);
+    } finally {
+      transactions.mockRestore();
+    }
+    expect(await manifestsOf(c)).toEqual([
+      expect.objectContaining({ legacyKey: c.primaryKey, outcome: "CONFLICT", reason: "ALREADY_COVERED" }),
+      expect.objectContaining({ legacyKey: `${c.primaryKey}|after-release`, outcome: "COVERED", providerInvoiceId: c.childInvoice }),
+    ]);
+  });
+
+  it("a CREATE that FAILED after linking the invoice still gives the plan; one that linked another invoice does not", async () => {
+    const failed = await groupWithPostedChild("failed-create");
+    await writeCombined(failed);
+    await storeChildCreate(failed);
+    await db.xeroSyncOperation.updateMany({ where: { correlationKey: failed.primaryKey }, data: { status: "FAILED" } });
+    await recordPrimary(failed);
+    await releaseCombined(failed);
+    expect((await manifestsOf(failed)).map((m) => m.outcome)).toEqual(["CONFLICT", "COVERED"]);
+
+    const other = await groupWithPostedChild("other-invoice");
+    await writeCombined(other);
+    await storeChildCreate({ ...other, childInvoice: `${other.childInvoice}-earlier` });
+    await recordPrimary(other);
+    await releaseCombined(other);
+    expect((await manifestsOf(other)).map((m) => m.outcome)).toEqual(["CONFLICT"]);
+  });
+
+  // Two sessions: the release's transaction is held open, uncommitted, while the recorder runs both its steps on
+  // another session. The recorder sees the cover still live and records the conflict; the release, committing
+  // second, sees that conflict and covers it.
+  it("a primary recorder racing the combined invoice's release: whichever commits second covers", async () => {
+    const c = await groupWithPostedChild("release-race");
+    await writeCombined(c);
+    await storeChildCreate(c);
+    const original = db.$transaction.bind(db);
+    let releaseHeld!: () => void;
+    const held = new Promise<void>((resolve) => { releaseHeld = resolve; });
+    let commitRelease!: () => void;
+    const barrier = new Promise<void>((resolve) => { commitRelease = resolve; });
+    let first = true;
+    const transactions = vi.spyOn(db, "$transaction").mockImplementation((async (fn: unknown, options?: unknown) => {
+      if (!first || typeof fn !== "function") return (original as (...a: unknown[]) => Promise<unknown>)(fn, options);
+      first = false;
+      return original(async (tx) => {
+        const result = await (fn as (t: typeof tx) => Promise<unknown>)(tx);
+        releaseHeld();
+        await barrier;
+        return result;
+      }, { timeout: 30_000 });
+    }) as typeof db.$transaction);
+    try {
+      const release = releaseCombined(c);
+      await held;
+      await recordPrimary(c);
+      // The recorder ran both steps while the release was uncommitted: the conflict only.
+      expect(await manifestsOf(c)).toEqual([expect.objectContaining({ legacyKey: c.primaryKey, outcome: "CONFLICT", reason: "ALREADY_COVERED" })]);
+      commitRelease();
+      await expect(release).resolves.toBe(true);
+    } finally {
+      commitRelease();
+      transactions.mockRestore();
+    }
+    expect(await manifestsOf(c)).toEqual([
+      expect.objectContaining({ legacyKey: c.primaryKey, outcome: "CONFLICT" }),
+      expect.objectContaining({ legacyKey: `${c.primaryKey}|after-release`, outcome: "COVERED", providerInvoiceId: c.childInvoice }),
+    ]);
+    expect(await generations(c)).toEqual([
+      { documentRole: "COMBINED_GROUP_INVOICE", coverageGeneration: 0 },
+      { documentRole: "PRIMARY_BOOKING_INVOICE", coverageGeneration: 1 },
+    ]);
+  });
+
+  // #5478 review item 6: what the ledger holds when the child's invoice or its charges change before the release.
+  it("keeps the conflict, visible, when the child's stay charge changed before the release (4500c billed, now 7500c)", async () => {
+    const c = await groupWithPostedChild("charge-changed");
+    expect(GROUP_CHILD_CENTS).toBe(4500);
+    await writeCombined(c);
+    await storeChildCreate(c);
+    await recordPrimary(c);
+    await postStayIncrease(c, 3000);
+    await releaseCombined(c);
+    // The invoice as created bills 4500c of a 7500c stay charge: no successor claims it whole.
+    expect((await manifestsOf(c)).map((m) => [m.outcome, m.reason])).toEqual([["CONFLICT", "ALREADY_COVERED"]]);
+    expect(await generations(c)).toEqual([{ documentRole: "COMBINED_GROUP_INVOICE", coverageGeneration: 0 }]);
+    expect((await readAllCoverablePrimaryConflicts()).map((row) => row.bookingId)).toContain(c.child);
+  });
+
+  it("an update sent before the successor exists stays PRIMARY_UNMATCHED; a later update stands on the successor", async () => {
+    const c = await groupWithPostedChild("early-update");
+    await writeCombined(c);
+    await storeChildCreate(c);
+    await recordPrimary(c);
+    const update = (n: number) => recordPrimaryInvoiceUpdateManifest({ bookingId: c.child, legacyKey: `${PREFIX}early-update-${n}`,
+      providerInvoiceId: c.childInvoice, lines: STAY_LINES, lineAmountTypes: LineAmountTypes.Inclusive, providerTotal: GROUP_CHILD_CENTS / 100 });
+    const updateRow = (n: number) => db.memberMoneyExportManifest.findUnique({
+      where: { documentRole_legacyKey: { documentRole: "PRIMARY_BOOKING_INVOICE_UPDATE", legacyKey: `${PREFIX}early-update-${n}` } },
+      select: { outcome: true, reason: true, frozenMapping: true },
+    });
+    await update(1);
+    await releaseCombined(c);
+    await update(2);
+    const successor = (await manifestsOf(c))[1]!;
+    expect(successor).toMatchObject({ outcome: "COVERED" });
+    expect(await updateRow(1)).toMatchObject({ outcome: "CONFLICT", reason: "PRIMARY_UNMATCHED" });
+    expect(await updateRow(2)).toMatchObject({ outcome: "COVERED", frozenMapping: { primaryManifestId: successor.id } });
+  });
+
+  // INV-SSOT: the sweep's SQL work set is isCoverableConflict's rule; this holds them to the same rows.
+  it("reads exactly the conflicts isCoverableConflict calls coverable", async () => {
+    const blocked = await groupWithPostedChild("rule-blocked");
+    const succeeded = await groupWithPostedChild("rule-successor");
+    const releasedConflict = await groupWithPostedChild("rule-released");
+    const covered = await groupWithPostedChild("rule-covered");
+    for (const c of [blocked, succeeded, releasedConflict]) {
+      await writeCombined(c);
+      await storeChildCreate(c);
+      await recordPrimary(c);
+    }
+    await releaseCombined(succeeded);
+    const conflictId = (await manifestsOf(releasedConflict))[0]!.id;
+    await db.$transaction((tx) => releaseExportCoverage(tx, conflictId, "VOIDED"));
+    await recordPrimary(covered);
+    const workSet = new Set((await readAllCoverablePrimaryConflicts()).map((row) => row.bookingId));
+    for (const c of [blocked, succeeded, releasedConflict, covered]) {
+      const coverable = await db.$transaction((tx) => isCoverableConflict(tx, "PRIMARY_BOOKING_INVOICE", c.primaryKey));
+      expect({ child: c.child, inWorkSet: workSet.has(c.child) }).toEqual({ child: c.child, inWorkSet: coverable });
+    }
+    expect(workSet.has(blocked.child)).toBe(true);
+    expect(workSet.has(succeeded.child)).toBe(false);
   });
 });
