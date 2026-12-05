@@ -144,6 +144,12 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
     expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
   });
 
+  it("records a CONFLICT when Xero bills the children's lines swapped, the total the same (#5479)", async () => {
+    await recordCombinedGroupInvoiceManifest(built([stayLine(8000), stayLine(9000)]), target);
+    expect(manifestRow()).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+    expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
+  });
+
   it("records ALREADY_COVERED when another invoice still covers a child's stay", async () => {
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([
       { account: "BOOKING_REVENUE", chargeIdentity: "booking:child-a:charge", documentRole: "PRIMARY_BOOKING_INVOICE",
