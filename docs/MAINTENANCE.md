@@ -2433,7 +2433,10 @@ with no task row behind it); and `KEEP_WITHOUT_EVENT`, a late capture the
 treasurer kept with no keep in the journal. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
-nothing here repairs it. During the blue/green switch that deploys M4d, the old
+nothing here repairs it. A hand-back paid onto a group organiser's settlement
+mirror, or put back on the queue after its dismissal, before the upgrade that
+posts those steps (#5480) stays listed and has no repair: acknowledge it as you
+do the blue/green ones below. During the blue/green switch that deploys M4d, the old
 colour can still raise or pay a hand-back after the new one's first event, and
 such a task is listed too: acknowledge those once the old colour has drained.
 

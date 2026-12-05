@@ -1248,11 +1248,13 @@ OPERATOR command ([maintenance](../MAINTENANCE.md#reconcile-and-census-card-refu
 A hand-back the club pays by bank transfer or in cash posts its refund debt
 (R05, scope `hand-back`) with the task, then pays it (R14, `hand-back-paid:<task>`)
 when the treasurer marks it paid. The payment is funded only from the receipts
-that completion placed the money on; a joiner's hand-back paid to the group
+that completion placed the money on. A joiner's hand-back paid to the group
 organiser onto the child's payment mirror (#3949) has none, so its R14, by bank,
-pays the debt funded from no receipt (#5480). Cash is never refused for a cap: the
-applied part trims to what the debt still has open, and the rest debits the
-owner's receivable. A task raised before this milestone has no debt in the
+pays the debt funded from no receipt (#5480). An edit review closed onto that
+mirror posts as one closed by hand on the ordinary route: its R05 (scope
+`review`), then that R14. Cash is never refused for a cap: the applied part
+trims to what the debt still has open, and the rest debits the owner's
+receivable. A task raised before this milestone has no debt in the
 journal, so its payment posts unapplied (Dr receivable, Cr bank or cash).
 Dismissing a real bank or cash hand-back, whenever it was raised, is refused
 for now, so its debt stays open until it is paid (owner decision, 14 Nov 2026,
