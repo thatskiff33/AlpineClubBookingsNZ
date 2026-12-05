@@ -358,6 +358,23 @@ line carries the item and your chosen account. Waiving an unpaid organiser
 extra is not a refund: its credit note uses the refunds account without the
 item.
 
+The finance dashboard's **Xero vs booking reconciliation** takes refunds off
+hut fee income either way, because booking revenue already leaves out refunded
+nights. A refund on a separate account is shown beside the income it reduces,
+and a refund on the income account itself is already netted in by Xero. So a
+correctly posted refund does not show as a variance in a month that also holds
+the invoice it refunds, and a real gap still does. Everything coded to the
+refund account is read as a refund, and the app codes more than refunds there:
+goodwill while **Goodwill & Write-Offs** is unset, spent opening credit while
+**Opening Credits** is unset, and credit a member had already paid for. Set
+those two mappings to keep the figure clean. If the refund account shows a
+credit balance for a month, the reconciliation reports **Check refund account**
+rather than a tie; a failed refund undone in a later month does this too.
+Changing the refund account makes earlier months show a gap equal to their
+refunds when the old account was separate from income, because only the
+current account is read
+([reconciliation contract](../finance-dashboard/finance-revenue-reconciliation-contract.md#gross-income-versus-refunds)).
+
 **Save refuses the wrong kind of account.** When you set or change a mapping,
 the app checks the code against your chart of accounts, reading it from Xero
 first if its copy is more than an hour old, and refuses, for example, an asset,

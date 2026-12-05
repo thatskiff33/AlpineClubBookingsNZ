@@ -12,6 +12,9 @@ import {
   listFinanceSnapshots,
 } from "@/lib/finance-sync-storage";
 import {
+  findPnlSections,
+  PNL_EXPENSE_SECTION_KEYWORDS,
+  PNL_INCOME_SECTION_KEYWORDS,
   readPnlPeriodLabel,
   readPnlReportPayload,
   readRowAccountId,
@@ -31,14 +34,6 @@ import type { ClubFormat } from "@/lib/club-format";
 
 // test seam
 export const UNMAPPED_FINANCE_CATEGORY_ID = "unmapped";
-
-const INCOME_SECTION_KEYWORDS = ["income", "revenue"];
-const EXPENSE_SECTION_KEYWORDS = [
-  "expense",
-  "cost of sales",
-  "cost of goods sold",
-  "direct costs",
-];
 
 type FinanceSnapshotRecord = Awaited<
   ReturnType<typeof listFinanceSnapshots>
@@ -541,35 +536,6 @@ async function loadChartOfAccountsContext(): Promise<ChartOfAccountsContext> {
   };
 }
 
-function findPnlSections(
-  rows: PnlReportRow[],
-  keywords: string[]
-): PnlReportRow[] {
-  const sections: PnlReportRow[] = [];
-
-  const visit = (row: PnlReportRow) => {
-    const title = row.title?.toLowerCase();
-    if (
-      row.rowType?.toLowerCase() === "section" &&
-      title &&
-      keywords.some((keyword) => title.includes(keyword))
-    ) {
-      sections.push(row);
-      return;
-    }
-
-    for (const nested of row.rows) {
-      visit(nested);
-    }
-  };
-
-  for (const row of rows) {
-    visit(row);
-  }
-
-  return sections;
-}
-
 function extractLinesFromSection(input: {
   section: PnlReportRow;
   kind: FinanceReportCategoryKindValue;
@@ -627,7 +593,9 @@ function extractPnlLines(input: {
   chart: ChartOfAccountsContext;
 }) {
   const keywords =
-    input.kind === "REVENUE" ? INCOME_SECTION_KEYWORDS : EXPENSE_SECTION_KEYWORDS;
+    input.kind === "REVENUE"
+      ? PNL_INCOME_SECTION_KEYWORDS
+      : PNL_EXPENSE_SECTION_KEYWORDS;
   const sections = findPnlSections(input.payload.rows, keywords);
 
   return sections.flatMap((section) =>
