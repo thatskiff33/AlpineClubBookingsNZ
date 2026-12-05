@@ -137,7 +137,8 @@ same **lodge edit** permission as the properties above.
    **Single beds** and **Minutes' walk to the lodge**, whether guests sleep in
    a **Room** or a **Dormitory** (or **Not stated**), the **Cancellation
    period**, the dates its **winter** and **summer seasons start** and **end**, and its
-   **Non-member rates** — what a non-member pays per person per night, as a plain number such as `45.50`, for each season and age group (Infant, Child, Youth,
+   **Non-member rates** — what a non-member pays per person per night, as a
+   plain number such as `45.50`, for each season and age group (Infant, Child, Youth,
    Adult) — then **Save**. With **Rates and season dates from the Fees page**
    on (the default), the rates and season dates are filled in for you instead
    and shown read-only; see below.

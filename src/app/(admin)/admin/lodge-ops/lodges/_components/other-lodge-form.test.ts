@@ -62,6 +62,16 @@ describe("other-lodge form: non-member rates", () => {
     );
   });
 
+  it("writes both refusals in the club's own currency (#5748)", () => {
+    const euro = { currencyCode: "EUR", locale: "de-DE" };
+    expect(validateForm(withRate("abc"), euro)).toBe(
+      "Enter the winter rate, adult. For 45,50\u00a0€, enter 45.50.",
+    );
+    expect(validateForm(withRate("100000"), euro)).toBe(
+      "Winter rate, Adult can be at most 99.999,99\u00a0€.",
+    );
+  });
+
   it("sends every rate field, each null when blank", () => {
     const payload = formPayload({ ...emptyForm, name: "Tararua Lodge" });
     for (const field of RATE_FIELD_NAMES) expect(payload[field]).toBeNull();

@@ -739,7 +739,7 @@ therefore keeps its **All** context rather than disappearing from view.
 
 Notes and constraints:
 
-- Prices are entered in dollars and stored as integer cents; dates are NZ
+- Prices are entered as plain numbers such as `540.00` and stored as integer cents; dates are NZ
   date-only nights.
 - School group requests add per-tier guest counts and a soft group-size cap
   that warns you to confirm a club member is staying with the group.

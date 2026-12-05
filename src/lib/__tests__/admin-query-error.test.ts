@@ -49,6 +49,19 @@ describe("readAdminQueryErrorMessage", () => {
     expect(message).not.toContain("outside the supported range");
   });
 
+  it("writes the amount refusal in the club's own currency (#5748)", () => {
+    // The route hands the schema the club's format, so a euro club writing in
+    // German format is not told to type dollars.
+    const parsed = adminPaymentsQuerySchema({ currencyCode: "EUR", locale: "de-DE" }).safeParse({
+      amountExact: "007.50",
+    });
+    if (parsed.success) throw new Error("expected the schema to refuse this query");
+
+    expect(parsed.error.flatten().fieldErrors.amountExact).toEqual([
+      "Enter an amount. For 125,00\u00a0€, enter 125.00 — no currency symbol, thousands separator, or leading zero.",
+    ]);
+  });
+
   it("quotes a cross-field refusal too", async () => {
     const message = await readAdminQueryErrorMessage(
       jsonResponse(refusalBody({ amountMin: "75", amountMax: "50" })),
