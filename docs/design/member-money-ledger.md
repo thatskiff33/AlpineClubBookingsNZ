@@ -766,13 +766,19 @@ records a visible conflict row with no coverage instead of meeting the index
 (`retryLostCoverageRace`) and then sees the winner. Cover on release extends to
 the primary: its conflict's successor, under the primary key plus
 `|after-release`, covers the components at the next generation once the
-combined cover is released. The recorder tries it after its own row; the
-release (`releaseCombinedGroupInvoiceManifest`, so the sweep too) tries it,
-after its release commits, for each child its released manifests froze
-(`coverPrimaryConflictAfterRelease`), re-planning from the stored lines of the
-CREATE operation that names the conflict's invoice. An update of that invoice
-stands on the successor. While the combined invoice carries money and keeps
-its cover, the conflict stays. The refund roles' own cover read does not yet
+combined cover is released. The recorder tries it after its own row; every
+release of a combined invoice's cover tries it, once the release commits, for
+each child its released manifests froze (`coverPrimaryConflictAfterRelease`),
+re-planning from the stored lines of the CREATE operation that names the
+conflict's invoice. A crash between the two, or an old-colour release while
+the colours overlap, is healed by the cover sweep below, which also re-plans
+every primary `ALREADY_COVERED` conflict with no successor
+(`sweepCoverablePrimaryConflicts`). An update of that invoice stands on the
+successor. While the combined invoice carries money and keeps its cover, the
+conflict stays. The successor is planned from the child's journal as it is
+then: a child whose charges changed after its primary invoice was raised
+plans a cents conflict, so no successor is written and the conflict stays
+visible. The refund roles' own cover read does not yet
 skip released cover (`release: { is: null }`); that is #5724, separate from
 this. Primaries refused before this release have no row, and none is
 backfilled; a read-only query lists them:

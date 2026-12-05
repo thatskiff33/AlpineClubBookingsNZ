@@ -7878,6 +7878,17 @@ takes no lock either: its release rows are keyed by manifest, so a sweep beside
 a handler's or recorder's release writes one row, and the release's own second
 pass and retry run as above.
 
+A group child's primary invoice raised while a combined invoice covers its
+components (#5478) follows the same pattern without a lock: its recorder reads
+live invoice cover in the transaction that writes its manifest, records
+`ALREADY_COVERED` when another invoice holds a component, and retries once if
+a COVERED plan loses the coverage key (`retryLostCoverageRace`). Its successor
+is written in a transaction after that commit; every combined release retries
+the released children's primary conflicts after its own commit, so whichever
+commits second sees the other, and the same sweep re-plans any primary
+conflict with no successor. The manifest key and the partial unique index on
+invoice-family coverage leave one cover per component.
+
 Releases are insert-only, one per manifest (`skipDuplicates`). The deferred
 `member_money_require_export_generation` refuses a later generation whose
 predecessor is not wholly released, at commit; it reads, never locks.
