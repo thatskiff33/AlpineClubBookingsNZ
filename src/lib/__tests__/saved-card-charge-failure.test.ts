@@ -705,6 +705,22 @@ describe("retireAndEscalateUnusableSavedCard (#3268; owed notices since #5433 PR
     expect(kinds()).toEqual([]);
   });
 
+  it("#5727: a release that handed nothing back but found the booking PENDING still emails the owner, and the admins' alert keeps the owner-email sentence", async () => {
+    await run({ release: { kind: "not-ours", statusFound: "PENDING" } });
+
+    expect(mockSendSavedCardChargeFailedEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
+    expect(alert.errorMessage).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+        'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+        'The booking was left as it is: its status is "Pending". ' +
+        `Stripe said: "${INCIDENT_MESSAGE}".`,
+    );
+    expect(kinds()).toEqual([]);
+  });
+
   it("#5727: a booking still pending after the release gets both notices, exactly as before", async () => {
     await run({ release: { kind: "released" } });
 
