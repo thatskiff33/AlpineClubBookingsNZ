@@ -60,6 +60,18 @@ interface CombinedGroupInvoiceKey {
   liveCoverage: readonly LiveInvoiceCoverage[];
 }
 
+/**
+ * The combined invoice's lines in the order sent, each flagged as a stay line
+ * or a change-fee line: each child's stay lines, then its fee lines. The one
+ * order the plan and its check against the billed lines read.
+ */
+function combinedLineOrder(children: ReadonlyArray<Pick<CombinedGroupInvoiceChild, "stayLines" | "feeLines">>): { line: LineItem; stay: boolean }[] {
+  return children.flatMap((child) => [
+    ...child.stayLines.map((line) => ({ line, stay: true })),
+    ...child.feeLines.map((line) => ({ line, stay: false })),
+  ]);
+}
+
 /** Plan the combined invoice the sender built, child by child. */
 export function planCombinedGroupInvoice(input: CombinedGroupInvoiceKey & {
   children: readonly CombinedGroupInvoiceChild[];
@@ -67,7 +79,7 @@ export function planCombinedGroupInvoice(input: CombinedGroupInvoiceKey & {
   hutFeeMapping: PrimaryInvoiceLineInput["hutFeeMapping"];
   hutFeeItemCodeMap: PrimaryInvoiceLineInput["hutFeeItemCodeMap"];
 }): CombinedGroupInvoicePlan {
-  const lines = input.children.flatMap((child) => [...child.stayLines, ...child.feeLines]);
+  const lines = combinedLineOrder(input.children).map(({ line }) => line);
   const coverage: PrimaryInvoiceCoverage[] = [];
   let conflict: { reason: MemberMoneyExportConflictReason; problem: string } | null = null;
   for (const child of input.children) {
@@ -179,37 +191,38 @@ function settle(
  * same stay and fee cents, the same tax on each line. Then line by line, in the
  * order sent, because the cents alone cannot see two children's lines swapped:
  * the count, each line's trimmed description, quantity and unit amount in cents.
- * `stayLineFlags[i]` says whether planned line `i` is a stay line. The first
- * difference is a conflict covering nothing, `STAY_CENTS` on a stay line else
- * `FEE_CENTS`.
+ * `children` are the children the plan was made from. The first difference is
+ * a conflict covering nothing, `FEE_CENTS` on a change-fee line, else (a stay
+ * line, or another number of lines) `STAY_CENTS`.
  */
 export function confirmBilledCombinedGroupInvoice(
   plan: CombinedGroupInvoicePlan,
   billedLines: ReadonlyArray<LineItem>,
-  stayLineFlags: readonly boolean[],
+  children: ReadonlyArray<Pick<CombinedGroupInvoiceChild, "stayLines" | "feeLines">>,
 ): CombinedGroupInvoicePlan {
   const confirmed = confirmBilledPrimaryInvoice(plan, billedLines);
   if (confirmed.outcome !== "COVERED") return confirmed;
   const difference = firstLineDifference(confirmed.lines, billedLines);
   if (!difference) return confirmed;
+  const onFeeLine = difference.index !== null && combinedLineOrder(children)[difference.index]?.stay === false;
   return {
     legacyKey: confirmed.legacyKey,
     payloadHash: confirmed.payloadHash,
     lineTotalCents: confirmed.lineTotalCents,
     lines: confirmed.lines,
     outcome: "CONFLICT",
-    reason: stayLineFlags[difference.index] === false ? "FEE_CENTS" : "STAY_CENTS",
+    reason: onFeeLine ? "FEE_CENTS" : "STAY_CENTS",
     problem: `the invoice Xero returned bills other lines than were planned: ${difference.problem}`,
     frozenMapping: { ...confirmed.frozenMapping, componentTaxCodes: [] },
   };
 }
 
-/** The first line the billed invoice does not bill as planned, or null when every line matches. */
-function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): { index: number; problem: string } | null {
-  for (let index = 0; index < Math.max(planned.length, billed.length); index += 1) {
-    const want = planned[index];
-    const got = billed[index];
-    if (!want || !got) return { index: Math.min(index, planned.length - 1), problem: `${planned.length} lines planned, ${billed.length} billed` };
+/** The first planned line the billed invoice does not bill as planned (null index: another number of lines), or null when every line matches. */
+function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): { index: number | null; problem: string } | null {
+  if (planned.length !== billed.length) return { index: null, problem: `${planned.length} lines planned, ${billed.length} billed` };
+  for (let index = 0; index < planned.length; index += 1) {
+    const want = planned[index]!;
+    const got = billed[index]!;
     const line = `line ${index + 1}`;
     if ((want.description ?? "").trim() !== (got.description ?? "").trim()) return { index, problem: `${line}'s description differs` };
     if (Number(want.quantity ?? 1) !== Number(got.quantity ?? 1)) return { index, problem: `${line}'s quantity differs` };

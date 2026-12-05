@@ -7,8 +7,10 @@ import { readBookingChargeLegs } from "@/lib/member-money/internal/booking-journ
 import { bookingChargeIdentity } from "@/lib/member-money/internal/booking-charges";
 import {
   coverPrimaryConflictAfterRelease,
+  readCoverablePrimaryConflictPage,
   recordPrimaryInvoiceManifest,
   recordPrimaryInvoiceUpdateManifest,
+  sweepCoverablePrimaryConflicts,
 } from "@/lib/member-money/internal/primary-invoice-manifest";
 import { releaseExportCoverage, writeExportManifest } from "@/lib/member-money/internal/store";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -114,6 +116,15 @@ async function storeChildCreate(c: Case): Promise<void> {
 }
 const recordPrimary = (c: Case) => recordPrimaryInvoiceManifest(
   { kind: "REPLAY", bookingId: c.child, storedLines: STAY_LINES, storedLineAmountTypes: "Inclusive" }, c.childInvoice);
+
+/** Every page of the sweep's work set. */
+async function readAllCoverablePrimaryConflicts() {
+  const rows: Awaited<ReturnType<typeof readCoverablePrimaryConflictPage>> = [];
+  for (let page = await readCoverablePrimaryConflictPage(null); page.length > 0; page = await readCoverablePrimaryConflictPage(page.at(-1)!.id)) {
+    rows.push(...page);
+  }
+  return rows;
+}
 
 async function manifestsOf(c: Case) {
   return db.memberMoneyExportManifest.findMany({
@@ -240,12 +251,30 @@ async function generations(c: Case) {
     expect(await manifestsOf(c)).toEqual([expect.objectContaining({ outcome: "CONFLICT", reason: "ALREADY_COVERED", providerInvoiceId: c.childInvoice })]);
     expect(await generations(c)).toEqual([{ documentRole: "COMBINED_GROUP_INVOICE", coverageGeneration: 0 }]);
 
-    // Released afterwards, by id as a sweep would: the release's retry covers through the successor.
-    await storeChildCreate(c);
+  });
+
+  // A crash between the combined invoice's release and its retry of the children, or an old-colour release,
+  // leaves the conflict behind released cover: the payments cycle's sweep covers it.
+  it("the sweep covers a conflict whose blocking cover was released with no retry, and leaves a blocked one", async () => {
+    const healed = await groupWithPostedChild("sweep-healed");
+    const blocked = await groupWithPostedChild("sweep-blocked");
+    for (const c of [healed, blocked]) {
+      await writeCombined(c);
+      await storeChildCreate(c);
+      await recordPrimary(c);
+    }
     const combinedId = (await db.memberMoneyExportManifest.findUniqueOrThrow({
-      where: { documentRole_legacyKey: { documentRole: "COMBINED_GROUP_INVOICE", legacyKey: c.combinedKey } }, select: { id: true } })).id;
+      where: { documentRole_legacyKey: { documentRole: "COMBINED_GROUP_INVOICE", legacyKey: healed.combinedKey } }, select: { id: true } })).id;
     await db.$transaction((tx) => releaseExportCoverage(tx, combinedId, "VOIDED"));
-    await releaseCombined(c);
-    expect((await manifestsOf(c)).map((m) => m.outcome)).toEqual(["CONFLICT", "COVERED"]);
+    const conflictIds = async () => (await readAllCoverablePrimaryConflicts()).filter((row) => row.bookingId.startsWith(PREFIX)).map((row) => row.bookingId).sort();
+    expect(await conflictIds()).toEqual(expect.arrayContaining([healed.child, blocked.child]));
+
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toMatchObject({ covered: 1, failed: false });
+    expect((await manifestsOf(healed)).map((m) => m.outcome)).toEqual(["CONFLICT", "COVERED"]);
+    expect((await manifestsOf(blocked)).map((m) => m.outcome)).toEqual(["CONFLICT"]);
+    // The healed conflict leaves the work set; the blocked one stays for the next run.
+    const remaining = await conflictIds();
+    expect(remaining).toContain(blocked.child);
+    expect(remaining).not.toContain(healed.child);
   });
 });

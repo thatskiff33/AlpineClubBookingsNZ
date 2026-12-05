@@ -147,12 +147,9 @@ describe("planCombinedGroupInvoice (#4525, ALP-437)", () => {
 });
 
 describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
-  /** Whether each planned line is a stay line: each child's stay lines, then its fee lines. */
-  const flagsOf = (children: CombinedGroupInvoiceChild[]) =>
-    children.flatMap((c) => [...c.stayLines.map(() => true), ...c.feeLines.map(() => false)]);
   const confirm = (children: CombinedGroupInvoiceChild[], billed: (lines: LineItem[]) => LineItem[]) => {
     const planned = plan(children);
-    return confirmBilledCombinedGroupInvoice(planned, billed(planned.lines), flagsOf(children));
+    return confirmBilledCombinedGroupInvoice(planned, billed(planned.lines), children);
   };
   /** Two children at the same price, told apart only by their guests' names. */
   const samePriced = () => twoChildren().map((c, index) => {
@@ -196,7 +193,7 @@ describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
 
   it("is a conflict when Xero bills another number of lines", () => {
     const result = confirm(twoChildren(), (lines) => [...lines, { description: "Rounding", quantity: 1, unitAmount: 0 }]);
-    expect(result).toMatchObject({ outcome: "CONFLICT", problem: expect.stringContaining("lines planned") });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS", problem: expect.stringMatching(/^the invoice Xero returned bills other lines than were planned: (\d+) lines planned, \d+ billed$/) });
   });
 
   it("keeps a conflict the primary invoice's own check finds first", () => {

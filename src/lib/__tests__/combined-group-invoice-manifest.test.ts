@@ -41,6 +41,12 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
+// The primary-conflict pass of the sweep has its own suite (`primary-invoice-manifest.test.ts`); here only its merge.
+const primarySweep = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/member-money/internal/primary-invoice-manifest", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/member-money/internal/primary-invoice-manifest")>()),
+  sweepCoverablePrimaryConflicts: primarySweep,
+}));
 
 import type { LineItem } from "xero-node";
 import { BASELINE_XERO_TAX_RENDERING } from "@/lib/xero-tax-rendering";
@@ -111,6 +117,7 @@ beforeEach(() => {
   mocks.manifests.findFirst.mockResolvedValue(null);
   mocks.$queryRaw.mockResolvedValue([]);
   mocks.groupBookingSettlement.findUnique.mockResolvedValue({ xeroInvoiceId: null, groupBooking: { organiserBookingId: "organiser-1" } });
+  primarySweep.mockResolvedValue({ checked: 0, covered: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
 });
 
 describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
@@ -353,8 +360,10 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
     beforeEach(() => {
       written.set(primaryKey("child-a"), { id: "primary-a", legacyKey: primaryKey("child-a"), outcome: "CONFLICT", reason: "ALREADY_COVERED",
         payloadHash: "p".repeat(64), providerInvoiceId: "inv-child-a" });
+      const unreleased = [[{ id: "manifest-0" }]];
       mocks.manifests.findMany.mockImplementation(async (args: { where: { release: { is?: null; isNot?: null } } }) =>
-        "isNot" in args.where.release ? [{ frozenMapping: { source: "BUILT", children: [{ bookingId: "child-a" }, { bookingId: "child-b" }] } }] : []);
+        "isNot" in args.where.release ? [{ frozenMapping: { source: "BUILT", children: [{ bookingId: "child-a" }, { bookingId: "child-b" }] } }]
+          : unreleased.shift() ?? []);
       mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
       mocks.xeroSyncOperation.findMany.mockImplementation(async (args: { where: { localModel: string; xeroObjectId?: string } }) =>
         args.where.localModel === "Payment" && args.where.xeroObjectId === "inv-child-a"
@@ -581,7 +590,9 @@ describe("releaseCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
   });
 
   it("sweeps again after its commit, so a successor its own record wrote beside the first pass is released too", async () => {
-    mocks.manifests.findMany.mockResolvedValueOnce([{ id: "manifest-1" }]).mockResolvedValueOnce([{ id: "successor-1" }]).mockResolvedValue([]);
+    const unreleased = [[{ id: "manifest-1" }], [{ id: "successor-1" }]];
+    mocks.manifests.findMany.mockImplementation(async (args: { where: { release: { is?: null } } }) =>
+      "is" in args.where.release ? unreleased.shift() ?? [] : []);
     mocks.groupBookingSettlement.findUnique.mockResolvedValue({ xeroInvoiceId: "inv-1", groupBooking: { organiserBookingId: "organiser-1" } });
     await releaseCombinedGroupInvoiceManifest({ settlementId: "settle-1", invoiceId: "inv-1", reason: "NOT_FOUND" });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany.mock.calls.map((call) => call[0].data[0])).toEqual([
@@ -656,7 +667,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
     await replacementBehindEarlier();
     // The old colour's handler finished the VOID and wrote no release: nothing else runs.
     expect(releasedIds.has("manifest-0")).toBe(false);
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 1, releaseFailures: 0, truncated: false, failed: false });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 1, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ manifestId: "manifest-0", reason: "VOIDED" })], skipDuplicates: true,
     });
@@ -677,7 +688,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
     await replacementBehindEarlier();
     await sweepVoidedCombinedGroupInvoiceCover();
     const before = { releases: mocks.tx.memberMoneyExportCoverageRelease.createMany.mock.calls.length, manifests: written.size };
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany.mock.calls).toHaveLength(before.releases);
     expect(written.size).toBe(before.manifests);
   });
@@ -685,7 +696,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
   it("never releases an invoice whose VOID found it carrying money, and the replacement keeps its conflict", async () => {
     voids[0]!.responsePayload = { invoiceNotVoidedCarriesMoney: true, invoiceState: { kind: "has_money" } };
     await replacementBehindEarlier();
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany).not.toHaveBeenCalled();
     expect(written.has(SUCCESSOR_KEY)).toBe(false);
   });
@@ -720,7 +731,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
 
   it("counts a release that failed as a failure, not a release", async () => {
     mocks.manifests.findMany.mockRejectedValue(new Error("down"));
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 0, releaseFailures: 1, truncated: false, failed: false });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 0, releaseFailures: 1, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
   });
 
   it("pages oldest VOID first by a keyset, stops at its cap and says so", async () => {
@@ -746,5 +757,14 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
   it("treats a statement returning an unexpected shape as a failed read", async () => {
     mocks.$queryRaw.mockResolvedValue([{ id: "void-0", created_at: new Date() }]);
     await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toMatchObject({ failed: true, released: 0 });
+  });
+
+  // #5478: the children's primary conflicts no release's own retry reached.
+  it("then re-plans the primary conflicts, and carries their counts, cap and failure into its own result", async () => {
+    primarySweep.mockResolvedValue({ checked: 3, covered: 1, truncated: true, failed: true });
+    voids = [];
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0,
+      truncated: true, failed: true, primaryConflictsChecked: 3, primaryConflictsCovered: 1 });
+    expect(primarySweep).toHaveBeenCalledOnce();
   });
 });

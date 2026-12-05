@@ -563,7 +563,8 @@ export async function readLiveInvoiceCoverage(
   return rows.map(({ manifest, ...row }) => ({ ...row, ...manifest }));
 }
 
-const COVERED_AFTER_RELEASE = "|after-release";
+/** What `coveredAfterReleaseKey` appends; exported only for a SQL read that joins a conflict to its successor. */
+export const COVERED_AFTER_RELEASE = "|after-release";
 /**
  * The key of the one manifest that covers what an `ALREADY_COVERED` conflict
  * under `conflictKey` could not, once the cover it met is released (#4525,

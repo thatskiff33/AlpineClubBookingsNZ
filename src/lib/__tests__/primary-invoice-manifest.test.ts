@@ -19,12 +19,13 @@ const mocks = vi.hoisted(() => {
   return {
     tx,
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     manifests: { findUnique: vi.fn() },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   };
 });
 vi.mock("@/lib/prisma", () => ({
-  prisma: { $transaction: mocks.$transaction, memberMoneyExportManifest: mocks.manifests },
+  prisma: { $transaction: mocks.$transaction, $queryRaw: mocks.$queryRaw, memberMoneyExportManifest: mocks.manifests },
 }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
@@ -36,6 +37,7 @@ import {
   coverPrimaryConflictAfterRelease,
   recordPrimaryInvoiceManifest,
   recordPrimaryInvoiceUpdateManifest,
+  sweepCoverablePrimaryConflicts,
 } from "@/lib/member-money/internal/primary-invoice-manifest";
 
 const TAX = "GST_INCLUSIVE_1500BP";
@@ -236,5 +238,46 @@ describe("recordPrimaryInvoiceUpdateManifest on a primary covered after release 
       lines, lineAmountTypes: LineAmountTypes.Inclusive, providerTotal: 90,
     });
     expect(committed.get("booking:child-a:invoice-update:1")).toMatchObject({ outcome: "CONFLICT", reason: "PRIMARY_UNMATCHED" });
+  });
+});
+
+describe("sweepCoverablePrimaryConflicts (#5478)", () => {
+  const statement = (call: unknown[]) => Prisma.sql(call[0] as TemplateStringsArray, ...call.slice(1));
+  const createRow = { requestPayload: { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] } };
+
+  it("covers a conflict whose blocking cover a crash or an old-colour release left released without a retry", async () => {
+    // Steps 1 and 2 of the recorder saw the cover live; it is released after, and no retry ran.
+    mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
+    mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
+    await recordPrimaryInvoiceManifest(replay, "inv-a");
+    expect(committed.has(SUCCESSOR_KEY)).toBe(false);
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow]);
+    mocks.$queryRaw.mockResolvedValueOnce([{ id: "primary-a", bookingId: BOOKING }]);
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 1, covered: 1, truncated: false, failed: false });
+    expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a" });
+  });
+
+  it("reads only unreleased primary ALREADY_COVERED conflicts with no successor, by a keyset on the manifest id", async () => {
+    mocks.$queryRaw.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `m-${String(i).padStart(3, "0")}`, bookingId: "child-none" })))
+      .mockResolvedValue([]);
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 100, covered: 0, truncated: false, failed: false });
+    const [first, second] = mocks.$queryRaw.mock.calls.map(statement);
+    expect(first!.sql).toMatch(/m\."outcome" = 'CONFLICT'/);
+    expect(first!.sql).toMatch(/m\."reason" = 'ALREADY_COVERED'/);
+    expect(first!.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM "MemberMoneyExportCoverageRelease" r WHERE r\."manifestId" = m\."id"\)/);
+    expect(first!.sql).toMatch(/s\."legacyKey" = m\."legacyKey" \|\| \?/);
+    expect(first!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", 100]);
+    expect(second!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", "m-099", 100]);
+  });
+
+  it("stops at its cap and says so", async () => {
+    mocks.$queryRaw.mockResolvedValue(Array.from({ length: 100 }, (_, i) => ({ id: `m-${i}`, bookingId: "child-none" })));
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toMatchObject({ truncated: true, failed: false });
+  });
+
+  it("never throws: a failed read says so", async () => {
+    mocks.$queryRaw.mockRejectedValue(new Error("down"));
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 0, covered: 0, truncated: false, failed: true });
+    expect(mocks.logger.error).toHaveBeenCalledOnce();
   });
 });
