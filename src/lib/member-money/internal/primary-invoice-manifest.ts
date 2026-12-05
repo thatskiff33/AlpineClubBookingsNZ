@@ -62,6 +62,12 @@ export type PrimaryInvoiceManifestSource =
   | { kind: "REPLAY"; bookingId: string; storedLines: LineItem[] | null; storedLineAmountTypes: string | null };
 
 type Db = Prisma.TransactionClient;
+/**
+ * The invoice the sender has just built and the plan confirmed against what
+ * Xero billed. Its CREATE operation names the invoice only once it completes,
+ * after the recorder runs, so the recorder's own step 2 re-plans from this.
+ */
+type BuiltInvoice = { invoiceId: string; plan: PrimaryInvoicePlan };
 const ROLE = "PRIMARY_BOOKING_INVOICE" as const;
 
 function writePrimaryManifest(db: Db, bookingId: string, plan: PrimaryInvoicePlan, providerInvoiceId: string) {
@@ -91,9 +97,11 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
   const { bookingId } = source;
   const context = { bookingId, providerInvoiceId };
   let planOwn: (db: Db) => Promise<PrimaryInvoicePlan | null>;
+  let built: BuiltInvoice | undefined;
   if (source.kind === "BUILT") {
     const confirmed = source.plan && confirmBilledPrimaryInvoice(source.plan, source.billedLines);
     planOwn = async () => confirmed;
+    built = confirmed ? { invoiceId: providerInvoiceId, plan: confirmed } : undefined;
   } else {
     const { storedLines, storedLineAmountTypes } = source;
     if (!storedLines) return;
@@ -143,12 +151,8 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
     }
     if (!mayBeBlocked) return;
     // 2. Cover on release: the conflict's successor, once the cover it met has ended.
-    await coverPrimaryConflictAfterRelease(bookingId);
+    await coverPrimaryConflictAfterRelease(bookingId, built);
   } catch (error) {
-    if (isPrismaKnownUniqueConstraintError(error)) {
-      logger.info(context, "Another run recorded this primary invoice's manifest at the same moment; the first row stands");
-      return;
-    }
     logger.error({ err: error, ...context }, "Could not record the primary invoice's export manifest; a replay tries again");
   }
 }
@@ -159,13 +163,15 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
  * (`releaseCombinedGroupInvoiceManifest`, and the payments cycle's sweep
  * through it) calls this for each child after its release commits, as the
  * recorder's own step 2 runs after its row commits: whichever commits second
- * sees the other. Re-planned from the stored lines of the CREATE operation
- * that names the conflict's invoice; nothing when no such row stores lines (a
- * later replay of that CREATE records it). Never throws.
+ * sees the other. Re-planned from `built` when it is the conflict's invoice
+ * (the recorder's own run), else from the stored lines of the CREATE operation
+ * that names the conflict's invoice; nothing when no such row stores lines yet
+ * (the payments cycle's sweep tries again once that CREATE completes). Never
+ * throws.
  */
-export async function coverPrimaryConflictAfterRelease(bookingId: string): Promise<boolean> {
+export async function coverPrimaryConflictAfterRelease(bookingId: string, built?: BuiltInvoice): Promise<boolean> {
   try {
-    return await coverConflictAfterRelease(bookingId);
+    return await coverConflictAfterRelease(bookingId, built);
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       logger.info({ bookingId }, "Another run covered the primary invoice's components first; the first row stands");
@@ -243,7 +249,7 @@ export async function sweepCoverablePrimaryConflicts(): Promise<{ checked: numbe
  * 25 Nov 2026, #4525). While that cover is live nothing is written. True when
  * this call wrote the successor.
  */
-async function coverConflictAfterRelease(bookingId: string): Promise<boolean> {
+async function coverConflictAfterRelease(bookingId: string, built: BuiltInvoice | undefined): Promise<boolean> {
   const conflictKey = buildXeroBookingInvoiceCorrelationKey(bookingId);
   const covered = await prisma.$transaction(async (tx) => {
     if (!(await isCoverableConflict(tx, ROLE, conflictKey))) return null;
@@ -252,7 +258,9 @@ async function coverConflictAfterRelease(bookingId: string): Promise<boolean> {
       select: { providerInvoiceId: true },
     });
     if (!conflict) return null;
-    const plan = await planFromStoredCreate(tx, bookingId, conflict.providerInvoiceId);
+    const plan = built?.invoiceId === conflict.providerInvoiceId
+      ? built.plan
+      : await planFromStoredCreate(tx, bookingId, conflict.providerInvoiceId);
     if (plan?.outcome !== "COVERED") return null;
     const successor: PrimaryInvoicePlan = { ...plan, legacyKey: coveredAfterReleaseKey(conflictKey) };
     const live = await readLiveInvoiceCoverage(tx, plan.coverage);

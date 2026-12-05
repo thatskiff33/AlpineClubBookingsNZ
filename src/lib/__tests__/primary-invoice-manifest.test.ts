@@ -169,6 +169,21 @@ describe("recordPrimaryInvoiceManifest against live combined cover (#5478)", () 
     expect(coverageWrites).toEqual([[expect.objectContaining({ manifestId: committed.get(SUCCESSOR_KEY)!.id, coverageGeneration: 1 })]]);
   });
 
+  it("covers a built invoice from its own plan: its CREATE operation names the invoice only once it completes", async () => {
+    const plan = {
+      outcome: "COVERED" as const, legacyKey: KEY, payloadHash: "a".repeat(64), lineTotalCents: 9000, lines,
+      coverage: [{ account: "BOOKING_REVENUE" as const, chargeIdentity: STAY, coveredCents: 9000, taxCode: TAX }],
+      frozenMapping: { source: "BUILT", componentTaxCodes: [] },
+    };
+    mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
+    mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
+    await recordPrimaryInvoiceManifest({ kind: "BUILT", bookingId: BOOKING, plan, billedLines: lines }, "inv-a");
+    expect(committed.get(KEY)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
+    expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a", lineTotalCents: 9000 });
+    expect(mocks.tx.xeroSyncOperation.findMany).not.toHaveBeenCalled();
+    expect(coverageWrites).toEqual([[expect.objectContaining({ chargeIdentity: STAY, coverageGeneration: 1 })]]);
+  });
+
   it("keeps the conflict if cover ends before the primary CREATE has stored its invoice", async () => {
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     await recordPrimaryInvoiceManifest(replay, "inv-a");

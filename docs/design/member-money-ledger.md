@@ -770,7 +770,8 @@ combined cover is released. The recorder tries it after its own row; every
 release of a combined invoice's cover tries it, once the release commits, for
 each child its released manifests froze (`coverPrimaryConflictAfterRelease`),
 re-planning from the stored lines of the CREATE operation that names the
-conflict's invoice. A crash between the two, or an old-colour release while
+conflict's invoice (the recorder of a just-built invoice uses the plan it
+holds: its CREATE names the invoice only on completion). A crash between the two, or an old-colour release while
 the colours overlap, is healed by the cover sweep below, which also re-plans
 every primary `ALREADY_COVERED` conflict with no successor
 (`sweepCoverablePrimaryConflicts`). An update of that invoice stands on the
