@@ -11,6 +11,12 @@
  * into a fixed local ref and passes it as `--upstream-ref`, so a sync-down is
  * not refused for upstream's own reviewed code (see `scripts/lib/budget-upstream-ref.ts`).
  *
+ * On a push to `main`, and only there, it adds `--main-push` (#5686): that
+ * run's base is the last commit `main` was judged at, so the range can hold
+ * several merges, and the gate judges each on its own
+ * (`scripts/lib/main-push-budget.ts`). The event comes from the runner's own
+ * `GITHUB_EVENT_NAME` and `GITHUB_REF`, so the workflow step is unchanged.
+ *
  * The upstream comes only from a repository variable, never from anything a
  * pull request controls, and its branch is fixed at `main`. Arguments are
  * passed as arrays, never through a shell. A malformed value or a failed fetch
@@ -19,7 +25,9 @@
  */
 import { spawnSync } from "node:child_process";
 
+import { MAIN_PUSH_FLAG } from "../lib/budget-base-ref.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { isMainPush } from "./resolve-main-push-base.mjs";
 
 /** Where the fetched upstream `main` lands, and the ref the gate is handed. */
 export const UPSTREAM_LOCAL_REF = "refs/remotes/budget-upstream/main";
@@ -42,6 +50,7 @@ export function planBudgetGate(env) {
     command: "pnpm",
     args: ["run", "quality:budget", "--base", env.BUDGET_BASE ?? ""],
   };
+  if (isMainPush(env)) gate.args.push(MAIN_PUSH_FLAG);
   const repo = env.BUDGET_UPSTREAM_REPO ?? "";
   if (repo === "") return { ok: true, fetch: null, gate };
   if (!REPO_PATTERN.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) {
