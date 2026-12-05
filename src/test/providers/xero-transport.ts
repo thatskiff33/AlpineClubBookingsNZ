@@ -22,9 +22,10 @@ import { XeroFake, XeroValidationError } from "./xero-fake";
  * rate. This value can be overriden if the calculated TaxAmount is not correct."
  * A line sent with a `TaxAmount` keeps it; a line sent with a tax type and none
  * gets round-half-up(line × rate / (10000 + rate)) from `XERO_FAKE_TAX_RATES`,
- * worked out here in integers, not with the app's helper. `recalculateTaxNext`
- * makes the next create or update ignore sent amounts, as a Xero that did not
- * keep them would. An update may rewrite lines but never the document's total.
+ * worked out here in integers, not with the app's helper; a credit note's
+ * lines alike (#5473). `recalculateTaxNext` makes the next create or update
+ * ignore sent amounts, as a Xero that did not keep them would. An update may
+ * rewrite lines but never the document's total.
  *
  * Not modelled: currencies, auth, rate limits beyond what `failNext` injects,
  * payment dates, the organisation record and email. Anything absent from the
@@ -264,7 +265,9 @@ export function xeroTransport(fake: XeroFake) {
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       const note = fake.createCreditNote(key(idempotencyKey), input.contact?.contactID ?? "", linesTotalCents(input));
-      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, ObjectSerializer.serialize(input, "CreditNote"));
+      const recalculate = takeRecalculate();
+      // #5473: a note's lines hold tax as an invoice's do; a replay keeps the first request's.
+      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, withLineTax(ObjectSerializer.serialize(input, "CreditNote"), recalculate));
       return { CreditNotes: notes().filter(n => n.CreditNoteID === note.creditNoteID) };
     }),
     updateCreditNote: (...[, id, body]: Args<"updateCreditNote">) => call("CreditNotes", () => {
