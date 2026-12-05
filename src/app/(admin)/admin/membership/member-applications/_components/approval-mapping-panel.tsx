@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MoneyInput } from "@/components/ui/money-input";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { useClubFormat } from "@/components/club-format-provider";
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import {
   JoiningFeePreviewHint,
@@ -129,6 +131,7 @@ export default function ApprovalMappingPanel({
   onRequestReview: (payload: ReviewRequestPayload) => void;
   onError: (message: string) => void;
 }) {
+  const format = useClubFormat();
   const [applicantSel, setApplicantSel] = useState<PersonSelection>({
     mode: "CREATE",
     member: null,
@@ -671,7 +674,7 @@ export default function ApprovalMappingPanel({
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-1">
               <MoneyInput
-                label={<span className="text-xs font-medium text-muted-foreground">Amount override ($)</span>}
+                label={<span className="text-xs font-medium text-muted-foreground">{amountFieldLabel("Amount override", format)}</span>}
                 className="w-full rounded-md border border-warning-6 px-3 py-2 text-sm"
                 placeholder="Use configured amount"
                 value={effectiveFee.amount}
