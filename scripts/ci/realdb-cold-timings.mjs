@@ -131,7 +131,14 @@ export function summariseTimings(timings) {
 }
 
 const seconds = (ms) => (ms === null || ms === undefined ? "–" : (ms / 1000).toFixed(1));
-const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+// Backslashes first, then pipes: escaping only the pipe lets a name ending in
+// `\` turn the added `\|` back into a bare column separator.
+const cell = (text) =>
+  String(text ?? "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/\s+/g, " ")
+    .trim();
 const HOOK_NAME_CHARS = 90;
 const clip = (text) => (text.length > HOOK_NAME_CHARS ? `${text.slice(0, HOOK_NAME_CHARS - 1)}…` : text);
 

@@ -63,7 +63,11 @@ describe("realdb timeout policy", () => {
     expect(REALDB_HOOK_TIMEOUT_MS).toBe(60_000);
     // The hand-checked maxima the policy was sized from; the script's run and
     // the exclusions are in the same document.
-    const marker = /<!-- realdb-cold-max test-ms=(\d+) hook-ms=(\d+) -->/.exec(read("docs/REALDB_COLD_TIMINGS.md"));
+    // A RegExp built from a string: Semgrep's TypeScript parser rejects a
+    // regex literal that opens with `<!--`, leaving part of this file unscanned.
+    const marker = new RegExp("<!-- realdb-cold-max test-ms=(\\d+) hook-ms=(\\d+) -->").exec(
+      read("docs/REALDB_COLD_TIMINGS.md"),
+    );
     expect(marker).not.toBeNull();
     const [, testMs, hookMs] = marker!.map(Number);
     expect(REALDB_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(3 * testMs);

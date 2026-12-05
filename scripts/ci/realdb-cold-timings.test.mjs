@@ -88,4 +88,18 @@ describe("realdb cold timings: the whole run", () => {
     expect(table).toContain("| `src/own.realdb.test.ts` | pass | 9.0 | 9.0 (own 60.0) | 8.5 beforeAll (o) | hook near 10 s |");
     expect(table).toContain("| `src/skip.realdb.test.ts` | skip (quarantined) |");
   });
+
+  it.each([
+    ["a backslash and a pipe", "beforeAll (a\\b|c)", "0.5 beforeAll (a\\\\b\\|c)"],
+    ["a trailing backslash", "beforeAll x\\", "0.5 beforeAll x\\\\"],
+    ["a backslash before a pipe", "beforeAll a\\|b", "0.5 beforeAll a\\\\\\|b"],
+  ])("escapes a hook name with %s so the row keeps its six columns", (_label, name, rendered) => {
+    const table = renderTimingsTable(
+      summariseTimings([timing({ file: "src/esc.realdb.test.ts", tests: [test(100)], hooks: [{ name, ms: 500 }] })]),
+    );
+    const row = table.trim().split("\n")[2];
+    expect(row).toContain(`| ${rendered} |`);
+    // Unescaped pipes are the column separators: seven of them for six cells.
+    expect(row.match(/(?<!\\)(?:\\\\)*\|/g)).toHaveLength(7);
+  });
 });
