@@ -3311,7 +3311,10 @@ database overlap guards. Annual rows independently record billing basis and
 proration policy per type. `FamilyGroup.billingMembershipId` is an explicit
 finance-owned recipient validated against active group members; membered groups
 without one are visible billing exceptions. Provider item/account codes remain
-Xero mappings. During the one-release bridge, entrance amount reads are
+Xero mappings. A type's hut-fee `XeroItemCodeMapping` rows are keyed to it
+with a cascading foreign key, so deleting or merging a type deletes them and a
+merge's target never inherits the source's codes (#5628). During the
+one-release bridge, entrance amount reads are
 schedule-first and use mapping amounts only as fallback. The admin settings
 page presents types as an ordered policy list; create/edit opens a dedicated
 editor for identity, behavior, allowed tiers, and Xero rule configuration, while
