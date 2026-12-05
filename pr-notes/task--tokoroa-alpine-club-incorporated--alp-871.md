@@ -4,9 +4,7 @@
 
 ## Plan Deviation
 
-No owner decision changed. Built to the plan in #5723. One engineering choice inside it: the shared hook gained an optional `queryKey` (what a filtered list is asking for), because the Inbound Events and Operations lists must still reload when a filter or page changes, which the old open-keyed effects did by accident of their dependencies. Existing callers pass no key, so their behaviour and tests are unchanged.
-
-- None — built to the plan in #5723.
+- For #5723, the [shared hook](../src/app/(admin)/admin/finance/xero/_components/use-auto-load-once-per-opening.ts) gained an optional `queryKey` so Inbound Events and Operations still reload when a filter or page changes. Existing callers pass no key and behave as before.
 
 ## Concurrency And Lock Impact
 
