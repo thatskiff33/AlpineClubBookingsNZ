@@ -258,13 +258,45 @@ describe("recordFailedLaterRefundReversalManifest", () => {
     vi.mocked(resolveXeroTaxRendering).mockReset();
   });
 
-  it("swallows and logs a database failure, and a lost unique race", async () => {
+  const raceLost = () => new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" });
+
+  it("swallows and logs a database failure, with no retry", async () => {
     mocks.writeExportManifest.mockRejectedValueOnce(new Error("connection reset"));
     await expect(record()).resolves.toBeUndefined();
+    expect(mocks.writeExportManifest).toHaveBeenCalledTimes(1);
     expect(mocks.logger.error).toHaveBeenCalledTimes(1);
+  });
 
-    mocks.writeExportManifest.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" }));
+  it("a COVERED reversal that loses the coverage race retries once and records ALREADY_COVERED against the winner (#5553)", async () => {
+    // The first precheck saw no cover; the winner committed before this insert, so the retry's precheck sees it.
+    mocks.coverageFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ chargeIdentity: `reversal:${R12_JOURNAL}` });
+    mocks.writeExportManifest.mockRejectedValueOnce(raceLost());
     await expect(record()).resolves.toBeUndefined();
-    expect(mocks.logger.error).toHaveBeenCalledTimes(1);
+    const rows = mocks.writeExportManifest.mock.calls.map(([, row]) => [row.outcome, row.reason, row.coverage.length]);
+    expect(rows).toEqual([["COVERED", null, 1], ["CONFLICT", "ALREADY_COVERED", 0]]);
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+    expect(mocks.logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("lost its coverage race twice"));
+  });
+
+  it("a race lost twice warns that no manifest was recorded, makes no third attempt and never throws", async () => {
+    mocks.writeExportManifest.mockRejectedValueOnce(raceLost()).mockRejectedValueOnce(raceLost());
+    await expect(record()).resolves.toBeUndefined();
+    expect(mocks.writeExportManifest).toHaveBeenCalledTimes(2);
+    expect(mocks.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "FAILED_LATER_REFUND_REVERSAL", bookingId: BOOKING_ID, providerObjectId: "inv_1", legacyKey: LEGACY_KEY }),
+      expect.stringContaining("lost its coverage race twice; no manifest row was recorded"),
+    );
+    // No first row of this reversal stands, so the harmless-duplicate line must not contradict the warning.
+    expect(mocks.logger.info).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("first row stands"));
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("a harmless duplicate (a conflict plan meeting the unique key) is logged as the first row standing, with no retry", async () => {
+    mocks.writeExportManifest.mockRejectedValueOnce(raceLost());
+    await expect(record([line(3_000)])).resolves.toBeUndefined();
+    expect(mocks.writeExportManifest).toHaveBeenCalledTimes(1);
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "FAILED_LATER_REFUND_REVERSAL" }), expect.stringContaining("first row stands"));
+    expect(mocks.logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("lost its coverage race twice"));
   });
 });
