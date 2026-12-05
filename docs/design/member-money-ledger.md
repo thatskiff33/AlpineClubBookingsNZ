@@ -817,8 +817,8 @@ against the child's journal as it is when the cover is released. If the stay
 charge changed meanwhile (an edit took it from 4,500c to 7,500c while the
 invoice still bills 4,500c), no plan covers the charge whole, so no successor
 is written: the conflict stays visible, and in the sweep's work set, rather
-than the ledger claiming a cover the invoice does not bill. The edit's
-difference is billed by its own supplementary invoice. An update of the
+than the ledger claiming a cover the invoice does not bill. An
+increase from an edit is billed by its own supplementary invoice. An update of the
 child's invoice stands on the successor once it exists; an update recorded
 before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
 so (manifests are write-once). It loses nothing: an update copies the issued

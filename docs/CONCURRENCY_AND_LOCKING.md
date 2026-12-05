@@ -7880,11 +7880,32 @@ components (#5478) follows the same pattern without a lock: its recorder reads
 live invoice cover in the transaction that writes its manifest, records
 `ALREADY_COVERED` when another invoice holds a component, and retries once if
 a COVERED plan loses the coverage key (`retryLostCoverageRace`). Its successor
-is written in a transaction after that commit; every combined release retries
-the released children's primary conflicts after its own commit, so whichever
-commits second sees the other, and the same sweep re-plans any primary
-conflict with no successor. The manifest key and the partial unique index on
+is written in a transaction after that commit (the recorder's second step), and
+every combined release re-plans the released children's primary conflicts after
+its own commit: the group's replacement invoice first, then the children, the
+order `main` had. The successor's plan is read from the child's CREATE
+operation that linked the conflict's invoice. That operation records the
+invoice in its request in the transaction that links the payment
+(`persistPrimaryInvoiceLink`), before the recorder runs, so either side finds
+it while the operation is still RUNNING, and after it ended FAILED or was
+resolved by hand (neither rewrites the request); that is what makes "whichever
+commits second sees the other" true here. A replacement combined invoice and a
+child's own primary invoice never both hold a conflict for one child: a child
+gets its own invoice only from a card settlement, which abandons the bound
+combined invoice and is refused while one is bound, and a settled child is PAID
+and leaves the next combined invoice's children (ledger §7). Two successor
+writers meet the manifest key, and the loser writes nothing. A conflict no
+retry reached (a crash between a release and its retry, or an old-colour
+release) waits for the same payments-cycle sweep, which re-plans up to 1,000
+primary conflicts a run from a random start and warns once with the number it
+could not re-plan. The manifest key and the partial unique index on
 invoice-family coverage leave one cover per component.
+`primary-invoice-manifest-combined-cover.realdb.test.ts` races two sessions for
+the recorder against the combined write (the recorder's insert waits on the
+index) and against the release (held uncommitted while the recorder runs both
+steps); the release between the recorder's two steps, and the release before
+the recorder, are sequenced there, not raced. Two successor writers meeting the
+key is covered by a unit test only.
 
 Releases are insert-only, one per manifest (`skipDuplicates`). The deferred
 `member_money_require_export_generation` refuses a later generation whose
