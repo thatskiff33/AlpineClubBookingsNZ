@@ -5422,7 +5422,9 @@ in-app override (lane decision, 2 Dec 2026): for other money, finance applies
 the document by hand in Xero. Receipt grants count too, even for a different
 amount. The app's own receipt is never converted. In the opposite order, the
 approver must confirm that the grant is different money from the open or
-converted documents on the contact. A grant to another member,
+converted documents on the contact and every document behind a lot the member
+holds; an app receipt with no balance left is not listed, and one function
+builds the list and its snapshot. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
 conversion. Approval writes

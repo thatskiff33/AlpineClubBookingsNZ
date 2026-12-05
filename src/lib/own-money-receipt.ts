@@ -101,7 +101,11 @@ export async function ownMoneyReceiptAccountCodes(): Promise<OwnMoneyReceiptAcco
  * or converted overpayments and prepayments on the member's Xero contact, and
  * every document backing a lot the member holds, whatever its contact (credit a
  * member merge brought from another contact's document), with a snapshot the
- * approval compares under the member's key.
+ * approval compares under the member's key. A receipt the app itself recorded
+ * is listed only while it still has a balance: one whose credit is used up is
+ * neither open nor converted, and listing it for ever would make every later
+ * grant need a tick. The list and the snapshot are built here together, so the
+ * notice and the check cannot disagree.
  */
 export async function ownMoneyGrantDocumentNotice(
   memberId: string,
@@ -121,16 +125,16 @@ export async function ownMoneyGrantDocumentNotice(
     where: { OR: where },
     select: {
       id: true, xeroDocumentId: true, kind: true, documentDate: true, totalCents: true,
-      remainingCents: true, currencyCode: true,
+      remainingCents: true, currencyCode: true, appReceiptMemberCreditId: true,
       backedCredits: { where: { amountCents: { gt: 0 }, approvalRequest: { is: { xeroCashCreditId: { not: null } } } }, select: { amountCents: true } },
     },
     orderBy: { id: "asc" },
   }) : [];
-  const documents = rows.map(({ backedCredits, documentDate, ...row }) => ({
-    ...row,
-    documentDate: documentDate ? calendarDateOfDateOnlyInstant(documentDate) : null,
-    convertedCents: backedCredits.reduce((total, credit) => total + credit.amountCents, 0),
-  })).filter((row) => row.remainingCents > 0 || row.convertedCents > 0 || held.has(row.id));
+  const documents = rows.flatMap(({ backedCredits, documentDate, appReceiptMemberCreditId, ...row }) => {
+    const convertedCents = backedCredits.reduce((total, credit) => total + credit.amountCents, 0);
+    const listed = row.remainingCents > 0 || (appReceiptMemberCreditId === null && (convertedCents > 0 || held.has(row.id)));
+    return listed ? [{ ...row, documentDate: documentDate ? calendarDateOfDateOnlyInstant(documentDate) : null, convertedCents }] : [];
+  });
   const snapshot = createHash("sha256").update(JSON.stringify({ contactId: member?.xeroContactId ?? null, documents })).digest("hex");
   return { documents, snapshot };
 }

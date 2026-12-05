@@ -516,7 +516,9 @@ credit on a booking.
   duplicate there if it is one, and do not deduct the member's credit for it.
   The app keeps checking a receipt after the member has spent it, and stops
   once it is reconciled, once its bank transaction is deleted in Xero, or 90
-  days after the app first recorded it.
+  days after the app first recorded it. A receipt the app could not read from
+  Xero within those 90 days is no longer checked, and one reconciled in the
+  bank after that keeps its unmatched flag: check those in Xero.
 - **Only explicitly mapped accounts can receive money.** Set **Member Money
   Received at Bank** or **Stripe Bank Account** under Xero account mappings.
   Without a bank feed for the Stripe account, its receipt may always show as

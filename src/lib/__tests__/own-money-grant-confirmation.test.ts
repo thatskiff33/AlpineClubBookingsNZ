@@ -11,7 +11,8 @@ import { OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE, OWN_MONEY_GRANT_DOCUMENT
 const confirmedAt = new Date("2026-07-01T00:00:00.000Z");
 const document = {
   id: "local-document", xeroDocumentId: "xero-document", kind: "OVERPAYMENT", documentDate: new Date("2026-06-01T00:00:00.000Z"),
-  totalCents: 30_000, remainingCents: 30_000, currencyCode: "NZD", backedCredits: [] as { amountCents: number }[],
+  totalCents: 30_000, remainingCents: 30_000, currencyCode: "NZD", appReceiptMemberCreditId: null as string | null,
+  backedCredits: [] as { amountCents: number }[],
 };
 function store(rows = [document], contactId: string | null = "contact", heldLots: { xeroCashCreditId: string }[] = []) {
   return {
@@ -33,6 +34,20 @@ describe("own-money approval confirmation", () => {
     const notice = await ownMoneyGrantDocumentNotice("member", tx);
     expect(notice.documents.map((row) => row.id)).toEqual(["merged-document"]);
     expect(vi.mocked(tx.xeroCashCredit.findMany).mock.calls[0]![0]!.where).toEqual({ OR: [{ xeroContactId: "contact" }, { id: { in: ["merged-document"] } }] });
+    await expect(confirmOwnMoneyGrant(tx, "member", "approver", undefined, confirmedAt)).rejects.toThrow(OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE);
+  });
+
+  it("needs no tick when the member's only document is an app receipt whose credit is used up (#5527)", async () => {
+    const usedUp = { ...document, id: "app-receipt", appReceiptMemberCreditId: "lot", remainingCents: 0, backedCredits: [{ amountCents: 30_000 }] };
+    const tx = store([usedUp], "contact", [{ xeroCashCreditId: "app-receipt" }]);
+    expect((await ownMoneyGrantDocumentNotice("member", tx)).documents).toEqual([]);
+    await expect(confirmOwnMoneyGrant(tx, "member", "approver", undefined, confirmedAt)).resolves.toBeUndefined();
+  });
+
+  it("still needs the tick for an app receipt with a balance left (#5527)", async () => {
+    const partSpent = { ...document, id: "app-receipt", appReceiptMemberCreditId: "lot", remainingCents: 10_000 };
+    const tx = store([partSpent], "contact", [{ xeroCashCreditId: "app-receipt" }]);
+    expect((await ownMoneyGrantDocumentNotice("member", tx)).documents).toMatchObject([{ id: "app-receipt", remainingCents: 10_000 }]);
     await expect(confirmOwnMoneyGrant(tx, "member", "approver", undefined, confirmedAt)).rejects.toThrow(OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE);
   });
 
