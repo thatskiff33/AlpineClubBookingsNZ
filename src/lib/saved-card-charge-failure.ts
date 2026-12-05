@@ -318,6 +318,8 @@ export async function retireUnusableSavedCard<Owed = null>(
 /**
  * The cron's terminal branch, run AFTER the capacity claim has been released:
  * retire the card, tell the member once, tell admins once, log the decision.
+ * The member is not told when the release found the booking paid, cancelled
+ * or gone during the charge (#5727); admins still are.
  *
  * "Once" needs no counter. After this run the pm is gone from every row that
  * carried it, so the next run never reaches the charge arm for this card: a

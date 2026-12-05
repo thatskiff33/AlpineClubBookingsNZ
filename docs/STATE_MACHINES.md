@@ -2256,7 +2256,10 @@ charge throws -> release claim (unchanged)
                 when it handed the booking back; "already paid" or "left as it
                 is" when it found the booking paid or cancelled; stuck
                 confirmed-unpaid when the release failed),
-                each sent after the commit or by a later run's sweep
+                each sent after the commit or by a later run's sweep. When the
+                release found the booking paid, cancelled or gone (#5727) the
+                member email is not sent and its marker is cleared; the admin
+                alert still goes, without the line about the member email
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
 ```

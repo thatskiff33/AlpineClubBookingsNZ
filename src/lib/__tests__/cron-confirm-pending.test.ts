@@ -5389,11 +5389,12 @@ describe("Cron: Confirm Pending Bookings", () => {
 
     // #5704: a release that commits but finds the booking no longer the charge's
     // (the webhook settled it PAID, or an officer cancelled it mid-charge)
-    // hands nothing back, and the terminal alert says what it found.
+    // hands nothing back, and the terminal alert says what it found. #5727: the
+    // owner is then not asked to save a new card, and the alert does not say so.
     it.each([
       ["CANCELLED", 'The booking was left as it is: its status is "Cancelled".'],
       ["PAID", "The booking was already paid."],
-    ])("a committed release that finds the booking %s words the terminal alert from it, never 'stays pending'", async (statusFound, sentence) => {
+    ])("a committed release that finds the booking %s words the terminal alert from it, never 'stays pending', and emails the owner nothing", async (statusFound, sentence) => {
       mockPendingBookings([makePendingBooking("b1")]);
       capacityAvailable();
       mockChargePaymentMethod.mockRejectedValue(
@@ -5414,12 +5415,15 @@ describe("Cron: Confirm Pending Bookings", () => {
       const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
       expect(alert.errorMessage).toBe(
         "The saved card for this booking was found unusable: the card issuer declined it for a reason a retry cannot fix. " +
-          "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
-          'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+          "It has been removed from the booking. " +
           `${sentence} ` +
           'Stripe said: "Your card was declined." (code card_declined, decline lost_card).',
       );
       expect(alert.errorMessage).not.toContain("pending");
+      expect(mockSendSavedCardChargeFailedEmail).not.toHaveBeenCalled();
+      // Both markers were recorded with the clear, and both are cleared: no sweep sends the owner's email later.
+      expect(owedNoticeStore.delegate.createMany).toHaveBeenCalledTimes(1);
+      expect(owedNoticeStore.rows.size).toBe(0);
     });
   });
 
