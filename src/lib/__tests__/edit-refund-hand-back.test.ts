@@ -240,6 +240,10 @@ describe("the queue payload marks an edit refund hand-back for the card", () => 
       reviewContext: null,
       reason: "r",
       createdAt: new Date("2026-07-01T00:00:00.000Z"),
+      // #5355: an open task nobody has set aside ("not now").
+      setAsideAt: null,
+      setAsideNote: null,
+      setAsideBy: null,
       booking: {
         checkIn: new Date("2026-08-01T00:00:00.000Z"),
         checkOut: new Date("2026-08-03T00:00:00.000Z"),
