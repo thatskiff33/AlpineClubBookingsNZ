@@ -555,11 +555,14 @@ describe("Xero item-code mappings route", () => {
   it("PUT deletes a cleared cell and records it in the audit row, both on the save's transaction (#5707)", async () => {
     // The tiered cell had a stored row; the flat cell had none, so its null
     // removes nothing and it is not listed as cleared.
-    mockPrisma.xeroItemCodeMapping.deleteMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 })
-      .mockResolvedValueOnce({ count: 1 });
-    const transactionClient = { ...mockPrisma, xeroItemCodeMapping: { ...mockPrisma.xeroItemCodeMapping } };
+    // The transaction's own delete and update, so a write made outside the
+    // transaction would be seen on the global client's instead.
+    const txDeleteMany = vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    const txUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const transactionClient = {
+      ...mockPrisma,
+      xeroItemCodeMapping: { ...mockPrisma.xeroItemCodeMapping, deleteMany: txDeleteMany, updateMany: txUpdateMany },
+    };
     mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(transactionClient));
     const body = {
       hutFees: {
@@ -569,14 +572,15 @@ describe("Xero item-code mappings route", () => {
       },
       entranceFees: { YOUTH: null, ADULT: { itemCode: null } },
     };
-    mockPrisma.xeroItemCodeMapping.updateMany.mockResolvedValueOnce({ count: 1 });
 
     const res = await putItemCodeMappings(makePutRequest(body));
 
     expect(res.status).toBe(200);
-    expect(mockPrisma.xeroItemCodeMapping.deleteMany).toHaveBeenNthCalledWith(1, {
+    expect(txDeleteMany).toHaveBeenNthCalledWith(1, {
       where: { category: "HUT_FEE", membershipTypeId: FULL_TYPE.id, seasonType: "WINTER", ageTier: "ADULT" },
     });
+    expect(mockPrisma.xeroItemCodeMapping.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.xeroItemCodeMapping.updateMany).not.toHaveBeenCalled();
     expect(createAuditLog).toHaveBeenCalledTimes(1);
     const [audit, auditClient] = vi.mocked(createAuditLog).mock.calls[0];
     expect(auditClient).toBe(transactionClient);
@@ -600,7 +604,7 @@ describe("Xero item-code mappings route", () => {
       ]),
     );
     // The real writer, on a client that keeps what it would store.
-    const realAudit = await vi.importActual<typeof import("@/lib/audit")>("@/lib/audit");
+    const realAudit = (await vi.importActual("@/lib/audit")) as typeof import("@/lib/audit");
     let storedRow: { metadata?: unknown } = {};
     const auditClient = { auditLog: { create: async (args: { data: { metadata?: unknown } }) => void (storedRow = args.data) } };
     vi.mocked(createAuditLog).mockImplementationOnce((params) =>

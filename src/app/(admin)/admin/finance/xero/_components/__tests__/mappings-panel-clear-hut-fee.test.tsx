@@ -76,6 +76,7 @@ vi.mock("@/components/ui/select", () => {
 });
 
 import { MappingsPanel } from "../mappings-panel";
+import type { HutFeeSaveBody } from "../types";
 
 const ITEM_CODE_URL = "/api/admin/xero/item-code-mappings";
 const FULL = { id: "type-full", key: "FULL", name: "Full Member", bookingBehavior: "MEMBER_RATE", ageGroupsApply: true, isActive: true };
@@ -86,15 +87,14 @@ const ITEMS = [
 const WINTER_ADULT = "type-full_WINTER_ADULT";
 const SUMMER_ADULT = "type-full_SUMMER_ADULT";
 
-type HutFeeBody = Record<string, { itemCode: string } | null>;
 
 /** The stored hut-fee cells, changed by each save as the real route changes them. */
 let stored: Record<string, { itemCode: string }>;
 
-function itemCodePuts(): HutFeeBody[] {
+function itemCodePuts(): HutFeeSaveBody[] {
   return mockFetchJson.mock.calls
     .filter(([url, init]) => url === ITEM_CODE_URL && (init as RequestInit | undefined)?.method === "PUT")
-    .map(([, init]) => (JSON.parse((init as RequestInit).body as string) as { hutFees: HutFeeBody }).hutFees);
+    .map(([, init]) => (JSON.parse((init as RequestInit).body as string) as { hutFees: HutFeeSaveBody }).hutFees);
 }
 
 function mountPanel() {
@@ -104,7 +104,7 @@ function mountPanel() {
     if (url.startsWith("/api/admin/xero/items")) return { items: ITEMS, cache: null };
     if (url.startsWith(ITEM_CODE_URL)) {
       if (init?.method === "PUT") {
-        const { hutFees } = JSON.parse(init.body as string) as { hutFees: HutFeeBody };
+        const { hutFees } = JSON.parse(init.body as string) as { hutFees: HutFeeSaveBody };
         const next = { ...stored };
         for (const [key, value] of Object.entries(hutFees)) {
           if (value === null) delete next[key];
@@ -169,6 +169,20 @@ describe("MappingsPanel — clearing a hut-fee item code (#5707)", () => {
     expect(itemCodePuts()).toEqual([{ [WINTER_ADULT]: null, [SUMMER_ADULT]: null }]);
     expect(stored).toEqual({});
     await waitFor(() => expect(shownCells()).toEqual(["Not set", "Not set"]));
+  });
+
+  it("Clear all also clears a saved cell the grid has no column for", async () => {
+    // A Child cell saved before the club stopped using that age tier.
+    const hidden = "type-full_WINTER_CHILD";
+    stored = { ...stored, [hidden]: { itemCode: "HUT-B" } };
+    mountPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    await saveAndReload();
+
+    expect(itemCodePuts()).toEqual([{ [WINTER_ADULT]: null, [SUMMER_ADULT]: null, [hidden]: null }]);
+    expect(stored).toEqual({});
   });
 
   it("Copy first item to all keeps a saved cell the grid has no column for", async () => {

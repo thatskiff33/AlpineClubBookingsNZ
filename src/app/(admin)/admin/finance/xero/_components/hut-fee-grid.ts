@@ -17,7 +17,7 @@ import {
   hutFeeCellKey,
   parseHutFeeKey,
 } from "@/lib/xero-hut-fee-cell-key";
-import type { HutFeeMap } from "./types";
+import type { HutFeeMap, HutFeeSaveBody } from "./types";
 
 export interface HutFeeRateType {
   id: string;
@@ -89,11 +89,8 @@ export function hutFeeMappingsForTypes(
  * a cleared cell that was simply left out came back on reload. "Clear all"
  * therefore sends `null` for every saved cell.
  */
-export function hutFeeSaveBody(
-  saved: HutFeeMap,
-  current: HutFeeMap,
-): Record<string, { itemCode: string } | null> {
-  const body: Record<string, { itemCode: string } | null> = { ...current };
+export function hutFeeSaveBody(saved: HutFeeMap, current: HutFeeMap): HutFeeSaveBody {
+  const body: HutFeeSaveBody = { ...current };
   for (const key of Object.keys(saved)) {
     if (!Object.hasOwn(current, key)) body[key] = null;
   }

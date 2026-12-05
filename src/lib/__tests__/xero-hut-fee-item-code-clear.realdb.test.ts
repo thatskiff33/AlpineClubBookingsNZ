@@ -25,6 +25,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 import { hutFeeSaveBody } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
+import type { HutFeeMap, HutFeeSaveBody } from "@/app/(admin)/admin/finance/xero/_components/types";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
@@ -55,7 +56,6 @@ const TYPE_KEY = ["RACE", "5707", "TYPE"].join("_");
 const WINTER_ADULT = `${TYPE_ID}_WINTER_ADULT`;
 const SUMMER_FLAT = `${TYPE_ID}_SUMMER_FLAT`;
 
-type HutFeeMap = Record<string, { itemCode: string }>;
 
 let prisma: PrismaClient;
 let itemCodeRoute: typeof import("@/app/api/admin/xero/item-code-mappings/route");
@@ -85,7 +85,7 @@ async function loadForm(): Promise<HutFeeMap> {
   return Object.fromEntries(Object.entries(hutFees).filter(([key]) => key.startsWith(PREFIX)));
 }
 
-const save = (hutFees: Record<string, { itemCode: string } | null>) =>
+const save = (hutFees: HutFeeSaveBody) =>
   itemCodeRoute.PUT(
     new NextRequest("http://localhost/api/admin/xero/item-code-mappings", {
       method: "PUT",
