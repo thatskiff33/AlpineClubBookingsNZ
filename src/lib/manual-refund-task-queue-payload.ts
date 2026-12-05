@@ -54,6 +54,13 @@ export const OPEN_TASK_BOOKING_PAYMENT_SELECT = {
   status: true,
 } as const;
 
+/** #5355: the last "not now" an officer recorded on an OPEN task, read with it for the queue's set-aside line. */
+export const OPEN_TASK_SET_ASIDE_SELECT = {
+  setAsideAt: true,
+  setAsideNote: true,
+  setAsideBy: { select: { firstName: true, lastName: true } },
+} as const;
+
 /** An OPEN row the operator has to settle by hand. */
 export type OpenManualRefundTaskRow = {
   /** #4516: match disputes to this task’s payment. */
