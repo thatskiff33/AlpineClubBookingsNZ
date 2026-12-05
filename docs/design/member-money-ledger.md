@@ -798,9 +798,10 @@ completion sets. Whichever of the recorder and a release commits second
 therefore sees the other.
 
 The replacement and a child's own primary never claim one child: a child gets
-a primary invoice only from a card settlement, which first clears the invoice
-the settlement was bound to and leaves the child paid, and a combined invoice
-bills only children not yet settled.
+a primary invoice only from a card settlement, which is refused while a
+combined invoice is bound, first retires any invoice the settlement still
+points at, and leaves the child paid; a combined invoice bills only children
+not yet settled.
 
 The sweep (`sweepCoverablePrimaryConflicts`) re-plans every primary
 `ALREADY_COVERED` conflict that is not released and has no successor: the same

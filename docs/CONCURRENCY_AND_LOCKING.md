@@ -7891,9 +7891,10 @@ it while the operation is still RUNNING, and after it ended FAILED or was
 resolved by hand (neither rewrites the request); that is what makes "whichever
 commits second sees the other" true here. A replacement combined invoice and a
 child's own primary invoice never both hold a conflict for one child: a child
-gets its own invoice only from a card settlement, which abandons the bound
-combined invoice and is refused while one is bound, and a settled child is PAID
-and leaves the next combined invoice's children (ledger §7). Two successor
+gets its own invoice only from a card settlement, which is refused while a
+combined invoice is bound and retires any invoice the settlement still points
+at, and a settled child is PAID and leaves the next combined invoice's children
+(ledger §7). Two successor
 writers meet the manifest key, and the loser writes nothing. A conflict no
 retry reached (a crash between a release and its retry, or an old-colour
 release) waits for the same payments-cycle sweep, which re-plans up to 1,000
