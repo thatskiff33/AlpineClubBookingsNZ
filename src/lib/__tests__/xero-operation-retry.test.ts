@@ -225,6 +225,7 @@ import {
   REPAIR_RESET_NOT_CLOSED_MESSAGE,
   retryAbandonedItsClaim,
   retryXeroSyncOperation,
+  SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON,
   XeroOperationNotReplayableError,
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
@@ -543,23 +544,49 @@ describe("getXeroOperationRetryMeta", () => {
     });
   });
 
-  // #5718: the subscription invoice stores its email fault through the one builder, so the fence reads it as one.
-  it("says a subscription invoice whose email failed was not emailed, and offers no payment repair", () => {
+  // #5718 review: a subscription invoice's email is re-driven from its charge on the Subscriptions page, never sent from Xero by hand.
+  it.each([
+    ["Xero's email failed (charge EMAIL_FAILED)", storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable" })],
+    [
+      "the email was withheld because the installation role is unconfirmed (charge INVOICE_CREATED)",
+      storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "Held back: role not confirmed", withheldForEnvironment: false }),
+    ],
+    ["a row stored before #5718, its email keys blanked", { email: "[REDACTED]", emailError: "[REDACTED]" }],
+  ])("sends a PARTIAL subscription invoice where %s to its charge's Retry, not to Xero", (_case, sendOutcome) => {
+    const meta = getXeroOperationRetryMeta(
+      makeOperation({
+        status: "PARTIAL",
+        localModel: "MembershipSubscriptionCharge",
+        localId: "charge-1",
+        xeroObjectId: "inv_sub",
+        responsePayload: { invoice: { invoiceID: "inv_sub" }, adopted: false, ...sendOutcome },
+      })
+    );
+    expect(meta).toEqual({ supported: false, reason: SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON });
+    expect(meta.reason).toMatch(/Retry on its charge on the Subscriptions page/);
+    expect(meta.reason).toMatch(/Do not send it from Xero by hand/);
+    expect(meta.reason).not.toMatch(/send the invoice from Xero instead/);
+  });
+
+  it("keeps a PARTIAL booking invoice whose email failed on its own advice: send it from Xero", () => {
     expect(
       getXeroOperationRetryMeta(
         makeOperation({
           status: "PARTIAL",
-          localModel: "MembershipSubscriptionCharge",
-          localId: "charge-1",
-          xeroObjectId: "inv_sub",
+          localModel: "Booking",
+          localId: "booking-1",
+          xeroObjectId: "inv_booking",
           responsePayload: {
-            invoice: { invoiceID: "inv_sub" },
-            adopted: false,
-            ...storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable" }),
+            invoice: { invoiceID: "inv_booking" },
+            ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable", withheldByNoEmails: false, withheldForEnvironment: false }),
           },
         })
       )
-    ).toEqual({ supported: false, reason: expect.stringMatching(/^This invoice is partial because it was not emailed/) });
+    ).toEqual({
+      supported: false,
+      reason:
+        "This invoice is partial because it was not emailed, not because its payment failed. Recording a payment here would falsely settle an unpaid invoice — send the invoice from Xero instead.",
+    });
   });
 
   it("gives a stray subscription invoice (raised after its charge was closed as paid) its own reason, not a payload repair (#4098 review)", () => {

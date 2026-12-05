@@ -685,6 +685,21 @@ function parseSubscriptionRetryInput(
  * new is refused here. A key renamed at the writer is now a compile error in one
  * file instead of this fence silently starting to allow what it exists to refuse.
  */
+/**
+ * A PARTIAL membership subscription invoice: raised in Xero, not emailed,
+ * either because Xero's email failed (the charge is EMAIL_FAILED) or because
+ * the email was withheld on an installation whose role is not confirmed (the
+ * charge stays INVOICE_CREATED). Both are re-driven by the charge's Retry on
+ * the Subscriptions page, which records the send on the charge. Sending from
+ * Xero by hand leaves the charge unsent, and a later Retry emails the member
+ * a second time.
+ */
+export const SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON =
+  "This membership fee invoice is in Xero but was not emailed. Use Retry on its charge on the Subscriptions page, " +
+  "which asks Xero to email it and records that on the charge. Do not send it from Xero by hand: the charge would " +
+  "stay unsent, and a later Retry would email the member a second time. If the error says this installation's " +
+  "role is not confirmed, confirm the role first; until then Retry holds the email back again.";
+
 function partialInvoiceOperationHasPaymentFault(
   operation: Pick<RetryableOperation, "responsePayload">
 ): boolean {
@@ -1026,6 +1041,11 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
       return { supported: false, reason: STRAY_INVOICE_AFTER_CLOSE_OPERATION_REASON };
     }
     if (operation.entityType === "INVOICE" && operation.operationType === "CREATE") {
+      // #5718 review: a subscription invoice has no payment leg to repair, and
+      // its email is re-driven from its charge, never by hand in Xero.
+      if (operation.localModel === "MembershipSubscriptionCharge") {
+        return { supported: false, reason: SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON };
+      }
       if (!partialInvoiceOperationHasPaymentFault(operation)) {
         return {
           supported: false,
