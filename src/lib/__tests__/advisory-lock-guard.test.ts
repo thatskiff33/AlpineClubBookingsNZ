@@ -2262,7 +2262,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
     const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
     inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
-    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a
