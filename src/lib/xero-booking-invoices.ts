@@ -341,6 +341,7 @@ export async function createXeroInvoiceForBooking(
       await completeXeroSyncOperation(options.syncOperation, {
         status: "SUCCEEDED",
         responsePayload: waited ?? (storedPayment === undefined ? undefined : {
+          // Keep the original Xero response: later receipt retries read its amount. A receipt-derived link can carry fallback cents, not the cash sent.
           payment: storedPayment,
           skipped: true,
           reason: "Invoice already exists for this payment; link re-asserted.",

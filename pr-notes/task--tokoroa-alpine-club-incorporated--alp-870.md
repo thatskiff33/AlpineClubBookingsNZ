@@ -22,6 +22,7 @@ Readers of the `INVOICE_PAYMENT` link, and what each does when it is missing:
 | `ib-settled-cash-audit.ts` | Internet Banking settled-cash audit report | Internet Banking only. Not affected. |
 | `internet-banking-hold-payment-evidence.ts`, `isRecordedBookingInvoicePayment` | Re-check before an Internet Banking hold is released or expired | Internet Banking only. Not affected. |
 | PARTIAL repair (`xero-operation-retry.ts`, `xero-partial-invoice-repair-amount.ts`) | Skips re-sending the card payment while an active link records it | Reads absence as "not recorded" and would pay again (`deleted-payment-holdback.ts`). It runs only on PARTIAL rows; the replay closes its row SUCCEEDED, so it never runs there. A FAILED row's Retry takes the replay path, not this one. |
+| Cancellation repair (`xero-booking-repair-classify.ts`, `isRecordedBookingInvoicePayment`) | Checks for part-payment evidence before clearing an unpaid cancelled invoice | Captured card payments are excluded by `!hasCapturedRepairPayment(payment)`. The recognised-part-payment exception already has evidence without the link. |
 | Inbound deleted-payment retire (`xero-inbound/deleted-payment-links.ts`) | Retires the link when Xero reports the payment deleted | Nothing to retire. No money effect. |
 | Inbound invoice sync (`xero-inbound/object-links.ts`) | Defines the role; derives the link from the invoice's payments | This is the path that rebuilds a missing link. |
 | Admin screens | — | No direct reader. |

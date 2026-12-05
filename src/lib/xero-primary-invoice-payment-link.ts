@@ -26,6 +26,7 @@
  * `upsertXeroObjectLink`; the replay's is create-only (`createOnly`).
  */
 import { readRecordedPrimaryInvoicePayment } from "@/lib/capture-receipt-senders";
+import logger from "@/lib/logger";
 import { INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import type { XeroObjectLinkInput } from "@/lib/xero-sync";
@@ -69,16 +70,23 @@ export async function replayedPrimaryInvoicePaymentLinks(
   const kept = asRecord(stored);
   const keptPaymentId = readString(kept?.paymentID);
   const keptInvoiceId = readString(asRecord(kept?.invoice)?.invoiceID);
-  if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept)) : [];
+  if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept)) : invoiceMismatch(invoiceId, keptInvoiceId, keptPaymentId);
   const receipt = await readRecordedPrimaryInvoicePayment(payment.id);
   if (keptPaymentId) {
     // Kept without its invoice: the receipt, where it records this payment, says which invoice it was sent against.
-    if (receipt?.providerPaymentId === keptPaymentId && receipt.invoiceId !== invoiceId) return [];
+    if (receipt?.providerPaymentId === keptPaymentId && receipt.invoiceId !== invoiceId) return invoiceMismatch(invoiceId, receipt.invoiceId, keptPaymentId);
     return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept));
   }
-  if (!receipt || receipt.invoiceId !== invoiceId) return [];
+  if (!receipt) return [];
+  if (receipt.invoiceId !== invoiceId) return invoiceMismatch(invoiceId, receipt.invoiceId, receipt.providerPaymentId);
+  // A conflicting receipt has no cents: the Payment fallback may differ after a refund. No card reader uses this amount; inbound sync replaces it (#5749).
   const amount = receipt.amountCents === null ? undefined : receipt.amountCents / 100;
   return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, { paymentID: receipt.providerPaymentId, amount }));
+}
+
+function invoiceMismatch(invoiceId: string, recordedInvoiceId: string | null, paymentId: string): XeroObjectLinkInput[] {
+  logger.warn({ invoiceId, recordedInvoiceId, paymentId }, "Skipped replay payment link: recorded invoice does not match the current invoice");
+  return [];
 }
 
 function createOnly(links: XeroObjectLinkInput[]): XeroObjectLinkInput[] {

@@ -14,6 +14,7 @@ import {
 import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
 import { completeUnderPaymentRows, noteAllocationIntentOf } from "./xero-payment-first-completion";
 import { buildXeroObjectUrl, stripXeroOrgShortCode } from "./xero-links";
+import { createXeroObjectLinkIfAbsentWithClient, isSingleActiveCanonicalLinkScope } from "./xero-object-link-create-only";
 import { mergeXeroObjectLinkMetadata, planXeroObjectLinkMetadataMerge } from "./xero-object-link-metadata-merge";
 import {
   redactSensitiveRecord,
@@ -97,16 +98,7 @@ export interface XeroObjectLinkInput {
    * one link both keep their keys (`xero-object-link-metadata-merge.ts`).
    */
   mergeMetadata?: boolean;
-  /**
-   * #5721: write the row only where none exists for its key; an existing row
-   * keeps its state, metadata and activity exactly as they are (one
-   * `INSERT ... ON CONFLICT DO NOTHING`, so a row another writer commits first
-   * is never overwritten or reactivated, and the race raises no unique error
-   * inside the caller's transaction). For a writer that may meet a row a fuller
-   * writer (the inbound sync) recorded or retired. Not for a single-active
-   * scope, whose retire-the-others step would change rows a create-only write
-   * must not; the funnel refuses that combination.
-   */
+  /** Leave an existing link untouched, including its activity and metadata. */
   createOnly?: boolean;
 }
 
@@ -129,12 +121,6 @@ export interface CanonicalPaymentRefundCreditNoteLink {
   xeroObjectNumber: string | null;
   source: "payment" | "refund_payment" | "operation" | "link";
 }
-
-const SINGLE_ACTIVE_CANONICAL_LINK_SCOPES = [
-  { localModel: "Member", role: "CONTACT" },
-  { localModel: "Payment", role: "PRIMARY_INVOICE" },
-  { localModel: "MemberSubscription", role: "SUBSCRIPTION_INVOICE" },
-] as const;
 
 /**
  * The writer for `XeroSyncOperation.requestPayload` / `responsePayload` at
@@ -807,12 +793,6 @@ async function normalizePaymentRefundLinkWithClient(
   return link;
 }
 
-function isSingleActiveCanonicalLinkScope(link: XeroObjectLinkInput) {
-  return SINGLE_ACTIVE_CANONICAL_LINK_SCOPES.some(
-    (scope) => scope.localModel === link.localModel && scope.role === link.role
-  );
-}
-
 async function deactivateOtherCanonicalLinksWithClient(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput
@@ -871,7 +851,7 @@ async function upsertXeroObjectLinkWithClient(
     const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
     await lockPaymentForRefundedTotal(client, link.localId);
   }
-  if (link.createOnly) return createXeroObjectLinkIfAbsentWithClient(client, link);
+  if (link.createOnly) return createXeroObjectLinkIfAbsentWithClient(client, link, sanitizeForJson);
   const normalizedLink = await normalizePaymentRefundLinkWithClient(client, link);
   await deactivateOtherCanonicalLinksWithClient(client, normalizedLink);
   // #2314: what this column HOLDS is organisation-agnostic, always. A short
@@ -969,36 +949,6 @@ async function upsertXeroObjectLinkWithClient(
   }
 
   return written;
-}
-
-/**
- * #5721: `createOnly`'s write. The row as the link names it, or nothing when one
- * exists for its key; either way the stored row is returned. No refund-note,
- * pointer or single-active rule applies: a create-only link is none of those.
- */
-async function createXeroObjectLinkIfAbsentWithClient(client: Prisma.TransactionClient, link: XeroObjectLinkInput) {
-  if (isSingleActiveCanonicalLinkScope(link) || REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role)) || link.role === "REFUND_PAYMENT" || link.mergeMetadata) {
-    throw new Error(`A create-only Xero link cannot be a ${link.localModel} ${link.role} link or merge metadata`);
-  }
-  const key = {
-    localModel: link.localModel,
-    localId: link.localId,
-    xeroObjectType: link.xeroObjectType,
-    xeroObjectId: link.xeroObjectId,
-    role: link.role,
-  };
-  const xeroObjectUrl = stripXeroOrgShortCode(link.xeroObjectUrl ?? buildXeroObjectUrl(link.xeroObjectType, link.xeroObjectId));
-  await client.xeroObjectLink.createMany({
-    data: [{
-      ...key,
-      xeroObjectNumber: link.xeroObjectNumber ?? null,
-      xeroObjectUrl,
-      active: link.active ?? true,
-      metadata: sanitizeForJson(link.metadata),
-    }],
-    skipDuplicates: true,
-  });
-  return client.xeroObjectLink.findUniqueOrThrow({ where: { localModel_localId_xeroObjectType_xeroObjectId_role: key } });
 }
 
 export async function upsertXeroObjectLink(

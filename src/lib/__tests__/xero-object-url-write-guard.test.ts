@@ -76,6 +76,7 @@ const KNOWN_URL_WRITER_FILES = [
   "src/lib/membership-cancellation-xero.ts",
   "src/lib/xero-contact-create-recovery.ts",
   "src/lib/xero-hardening-backfill.ts",
+  "src/lib/xero-object-link-create-only.ts",
   "src/lib/xero-subscription-invoices.ts",
   "src/lib/xero-sync.ts",
 ];
@@ -207,12 +208,16 @@ function findWriteSites(relPath: string, source: string): WriteSite[] {
   return sites;
 }
 
-function loadWriteSites(): { sites: WriteSite[]; sources: Map<string, string> } {
+function loadWriteSites() {
   const root = process.cwd();
   const sites: WriteSite[] = [];
   const sources = new Map<string, string>();
+  const createOnlyImporters: string[] = [];
   for (const file of collectSourceFiles(join(root, "src"), [])) {
     const source = readFileSync(file, "utf8");
+    if (/["'][^"'\n]*\/xero-object-link-create-only(?:\.js)?["']/.test(source)) {
+      createOnlyImporters.push(relative(root, file).replace(/\\/g, "/"));
+    }
     if (!source.includes("xeroObjectLink") && !source.includes("xeroSyncOperation")) {
       continue;
     }
@@ -220,11 +225,15 @@ function loadWriteSites(): { sites: WriteSite[]; sources: Map<string, string> } 
     sources.set(relPath, source);
     sites.push(...findWriteSites(relPath, source));
   }
-  return { sites, sources };
+  return { sites, sources, createOnlyImporters };
 }
 
 describe("xeroObjectUrl write guard (#2314)", { timeout: CENSUS_TIMEOUT_MS }, () => {
-  const { sites, sources } = loadWriteSites();
+  const { sites, sources, createOnlyImporters } = loadWriteSites();
+
+  it("keeps the create-only insert behind the link funnel", () => {
+    expect(createOnlyImporters).toEqual(["src/lib/xero-sync.ts"]);
+  });
 
   it("strips the organisation at every direct write of the column", () => {
     const offenders: string[] = [];

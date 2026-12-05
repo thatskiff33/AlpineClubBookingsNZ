@@ -1089,12 +1089,17 @@ describe("createXeroInvoiceForBooking", () => {
         expect((await replay(null)).extraLinks).toEqual([link("xpay_1", 70)]);
 
         // A payment sent against another invoice (the pointer cleared and the invoice raised again) is never linked here.
+        mocks.logger.warn.mockClear();
         expect((await replay({ payment: { paymentID: "xpay_old", amount: 70, invoice: { invoiceID: "inv_old" } } })).extraLinks).toEqual([]);
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
         expect((await replay(null)).extraLinks).toEqual([]);
         // Kept without its invoice: the receipt, where it names the same payment, says which invoice it was sent against.
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
         expect((await replay({ payment: { paymentID: "xpay_old", amount: 70 } })).extraLinks).toEqual([]);
+        expect(mocks.logger.warn.mock.calls).toEqual(Array(3).fill([
+          { invoiceId: "inv_1", recordedInvoiceId: "inv_old", paymentId: "xpay_old" },
+          "Skipped replay payment link: recorded invoice does not match the current invoice",
+        ]));
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
         expect((await replay({ payment: { paymentID: "xpay_1", amount: 70 } })).extraLinks).toEqual([link("xpay_1", 70)]);
 
