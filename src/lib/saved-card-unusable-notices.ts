@@ -25,7 +25,11 @@
  *   sent"); one the retry cron still holds is kept for it;
  * - "moved on": the booking is gone, deleted, or neither PENDING nor
  *   CONFIRMED (paid, cancelled or ended since); for the owner's email also a
- *   card the job can charge saved on the booking or its parent since;
+ *   card the job can charge saved on the booking or its parent since. Right
+ *   after the clear the same rule reads the status the claim release found
+ *   (#5727): a booking paid, cancelled or gone during the charge gets no
+ *   owner's email, its marker cleared, and an officers' alert without the
+ *   sentence about that email;
  * - the cut-off (owner decision D10): the owner's email until the end of the
  *   check-in day in the club's time zone (a card is no use after it), or
  *   seven days after the clear, whichever comes first; past it the officers
@@ -128,6 +132,10 @@ export interface UnusableSavedCardFacts {
  * can go before it, or without it reaching the owner. It says what is true in
  * each case: the email is sent separately, the "No emails" switch holds it
  * back, and an email that does not reach the owner raises its own alert.
+ *
+ * #5727: when the release found the booking moved on (paid, cancelled, gone:
+ * `savedCardUnusableReleaseMovedOn`) the owner is not asked for a card, so the
+ * alert leaves that sentence out.
  */
 export function describeTerminalSavedCardChargeFailure(facts: UnusableSavedCardFacts, release: SavedCardReleaseOutcome): string {
   const why =
@@ -139,9 +147,14 @@ export function describeTerminalSavedCardChargeFailure(facts: UnusableSavedCardF
   const stripeDetail = [facts.stripeCode ? `code ${facts.stripeCode}` : null, facts.declineCode ? `decline ${facts.declineCode}` : null]
     .filter((part): part is string => part !== null)
     .join(", ");
+  const ownerEmail =
+    savedCardUnusableReleaseMovedOn(release) === null
+      ? "A separate email asks the owner to save a new card, unless this booking's emails are turned off; if that email does not reach them, officers are sent a \"Booking email not sent\" alert. "
+      : "";
   return (
     `The saved card for this booking was found unusable: ${why}. ` +
-    "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; if that email does not reach them, officers are sent a \"Booking email not sent\" alert. " +
+    "It has been removed from the booking. " +
+    ownerEmail +
     (release.kind === "released"
       ? "The booking stays pending; no further automatic charge will be attempted until a card is saved. "
       : release.kind === "deferred"
@@ -268,12 +281,31 @@ async function trySendSavedCardMemberEmail(booking: SavedCardUnusableBooking, id
   }
 }
 
-/** The owner's email, with the clear's event key, then what became of it. Never throws. */
+/**
+ * #5727: true when the release found the booking moved on, so the owner is not
+ * asked for a card (logged). Right after the clear this is the release's own
+ * finding; in the sweep `stillOwed` has already cleared a moved-on booking, so
+ * it is never true there.
+ */
+function ownerEmailNoLongerOwed({ booking, release }: SavedCardUnusableSubject, job: string): boolean {
+  const movedOn = savedCardUnusableReleaseMovedOn(release);
+  if (movedOn === null) return false;
+  logger.info({ bookingId: booking.id, why: movedOn, job }, "Not asking the owner to save a new card: the booking moved on during the charge (#5727)");
+  return true;
+}
+
+/**
+ * The owner's email, with the clear's event key, then what became of it; for
+ * a booking the release found moved on, nothing sent and the marker cleared
+ * (`settled`: nobody is meant to get it). Never throws.
+ */
 async function deliverSavedCardMemberEmail(
-  { booking }: SavedCardUnusableSubject,
+  subject: SavedCardUnusableSubject,
   marker: OwedNoticeMarker,
   { idempotencyKey, job }: OwedNoticeRun & { idempotencyKey: string },
 ): Promise<OwedNoticeOutcome> {
+  if (ownerEmailNoLongerOwed(subject, job)) return "settled";
+  const { booking } = subject;
   if (!(await trySendSavedCardMemberEmail(booking, idempotencyKey, job))) return "threw";
   return owedMemberEmailOutcome(savedCardMemberEmail(booking, marker, job));
 }
@@ -353,11 +385,33 @@ function releaseOutcomeFromStatus(status: BookingStatus): SavedCardReleaseOutcom
   return { kind: "not-ours", statusFound: status };
 }
 
+/**
+ * The one rule for whether a booking's status still wants the retired card's
+ * notices: null while PENDING or CONFIRMED; otherwise why it moved on (paid,
+ * cancelled or ended since). The sweep and the delivery right after the clear
+ * both read it (#5727, `INV-SSOT`).
+ */
+function savedCardUnusableStatusMovedOn(status: BookingStatus): string | null {
+  return status === BookingStatus.PENDING || status === BookingStatus.CONFIRMED ? null : `the booking is ${status}`;
+}
+
 /** Null when the booking still stands where the clear left it; otherwise why it moved on. */
 export function savedCardUnusableBookingMovedOn(booking: Pick<SavedCardSweepBooking, "status" | "deletedAt">): string | null {
   if (booking.deletedAt) return "the booking was deleted";
-  if (booking.status !== BookingStatus.PENDING && booking.status !== BookingStatus.CONFIRMED) return `the booking is ${booking.status}`;
-  return null;
+  return savedCardUnusableStatusMovedOn(booking.status);
+}
+
+/**
+ * Right after the clear (#5727): the same rule, fed by what the claim release
+ * found under its locks rather than a fresh read. `released` left the booking
+ * PENDING and `deferred` left it CONFIRMED, so both still want the notices;
+ * `not-ours` carries the status the release read, or null for a booking it
+ * could not find. It does not see `deletedAt` or a card saved since, which only
+ * the sweep reads.
+ */
+function savedCardUnusableReleaseMovedOn(release: SavedCardReleaseOutcome): string | null {
+  if (release.kind !== "not-ours") return null;
+  return release.statusFound === null ? "the booking could not be found" : savedCardUnusableStatusMovedOn(release.statusFound);
 }
 
 /** For the owner's email also: a card the job can charge has been saved since. */
@@ -416,7 +470,10 @@ export const SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS: readonly OwedNoticeDeliverer
  * taken on the stamp the transaction wrote, so a sweep that already holds a
  * marker wins and this sends nothing. Notices that were not recorded (an input
  * that could not be keyed) are sent as before #5433: once, unkeyed, with
- * nothing left for a later run. Never throws.
+ * nothing left for a later run. When the release found the booking moved on
+ * (#5727) the owner's email is not sent and its marker is cleared under the
+ * claim, so no sweep sends it later; the officers' alert still goes. Never
+ * throws.
  */
 export async function deliverSavedCardUnusableNotices(
   booking: SavedCardUnusableBooking,
@@ -426,7 +483,7 @@ export async function deliverSavedCardUnusableNotices(
   const subject: SavedCardUnusableSubject = { booking, format, stripeMessage: owed.facts.message, release: owed.release };
   const [memberInput, officersInput] = savedCardInputs(owed);
   if (!owed.recorded) {
-    await trySendSavedCardMemberEmail(booking, undefined, MEMBER_DELIVERY.job);
+    if (!ownerEmailNoLongerOwed(subject, MEMBER_DELIVERY.job)) await trySendSavedCardMemberEmail(booking, undefined, MEMBER_DELIVERY.job);
     await deliverSavedCardOfficersAlert(subject, owedNoticeMarker(officersInput), { job: OFFICERS_DELIVERY.job, now: new Date() });
     return;
   }
