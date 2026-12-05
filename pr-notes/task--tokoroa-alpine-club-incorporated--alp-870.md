@@ -1,0 +1,19 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-870`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+Built to the plan in #5721. Engineering choices made inside it: the link is built by one new helper, `primaryInvoicePaymentLinks` (`src/lib/xero-primary-invoice-payment-link.ts`), which the first run's completion and the replay's completion both use, so `xero-booking-invoices.ts` shrinks rather than growing past its size allowance; the real-database file is added to Sekreton's `kept-change-realdb.sh` list so the sandbox check runs it. No repair is built (plan step 4): the inbound invoice sync already rebuilds a missing link, so none is warranted.
+
+- None — built to the plan in #5721.
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: The booking-invoice outbox handler (`createXeroInvoiceForBooking`, replay branch) only. No lock, key, order or transaction boundary changes (`INV-LOCK-001`, `INV-LOCK-002`; no new site, `INV-LOCK-003`). The replay's existing `completeXeroSyncOperation` now carries one `extraLinks` entry, the `INVOICE_PAYMENT` link (only when a plain read on the module client, before the completion, finds no link for that payment), written by `upsertXeroObjectLinkWithClient` inside the completion transaction that already writes the row, exactly as the first run's completion writes it. A Payment-local PAYMENT link takes no Payment-row lock in that writer (only an explicit refund-note void does) and is not an allocation link, so `noteAllocationIntentOf` stays null and the completion does not switch to the Payment-first path.
+- Immutable pre-lock key source and mutable under-lock re-read: Unchanged. The payment id comes from the operation row's stored outcome (`readStoredPrimaryInvoicePayment`, already read by this branch before the change), written by the first run under its claim; a link already recorded for that payment is left as it is (so a retired one is never reactivated), and in the race where one lands between the read and the completion the link's unique key (Payment, PAYMENT, payment id, `INVOICE_PAYMENT`) makes the write the same row.
+- Status-guarded claim and proof that a lost claim runs no side effect: Unchanged. The completion's status-guarded `updateMany` on the claim decides the write; a refused success on a later claim still records its links (`refusedOutcomeWrite`, #4373), which for this link is the same idempotent upsert. No Xero call is added: the replay never asks Xero for the payment (unit test asserts no accounting API call on the replay). Real PostgreSQL: `xero-cooldown-giveback-queued-request.realdb.test.ts` shows one link after the replay and still one after a further replay.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: PR #5701 (#5368, pinned the missing link this fixes), PR #5713 (#5703, inlined the invoice fallback), PR #5641 (#5204, the waiting run's hand-back and kept outcome this reads), PR #5622 (#5420, invoice email outcome keys), PR #5515 (#5288) are the last merged on `src/lib/xero-booking-invoices.ts`; none of their locks or state transitions change. Counterpart writers of the same link: the PARTIAL repair in `xero-operation-retry.ts` and the inbound invoice sync, both through the same `upsertXeroObjectLink` funnel; untouched. Open PRs could not be listed from this sandbox (no GitHub access); the brief names `xero-credit-notes.ts` and the late-capture files as another lane's, and this PR does not touch them.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

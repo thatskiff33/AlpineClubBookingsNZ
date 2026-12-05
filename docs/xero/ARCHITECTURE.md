@@ -1223,8 +1223,9 @@ note.
    with the invoice already raised, and the replay reuses that invoice through
    `Payment.xeroInvoiceId` rather than raising another (#5368). It sends no
    second card payment either: it writes the `INVOICE_PAYMENT` link for the one
-   the first run stored on the row, through the completion's links, and asks
-   Xero for nothing. With no payment stored it writes none; should Xero hold
+   the first run stored on the row, through the completion's links, unless a
+   link for that payment is already recorded (which it leaves as it is), and
+   asks Xero for nothing. With no payment stored it writes none; should Xero hold
    one, the inbound invoice sync derives the link from the invoice's
    `PRIMARY_INVOICE` link when Xero next reports the invoice (#5721).
 
