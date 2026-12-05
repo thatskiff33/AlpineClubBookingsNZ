@@ -47,8 +47,9 @@ import { countOpenXeroTaxOverrideMismatches, xeroTaxOverridePauseProblem } from 
  *   Hut Fee Refunds one it falls back to, and Xero says the same of a code it
  *   can still carry (#5563).
  *
- * And one the app found itself (#5208): Xero changed the GST sent on an invoice,
- * so the journal's GST overrides are paused until finance resumes them.
+ * And one the app found itself (#5208, #5473): Xero changed the GST sent on an
+ * invoice or an edit credit note, so the journal's GST overrides are paused
+ * until finance resumes them.
  *
  * Read outside any transaction. `checked` is false when Xero could not be read
  * at all, so a screen says "not checked" rather than "fine".
@@ -59,7 +60,7 @@ export interface XeroTaxHealth {
 }
 
 export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
-  const [schedule, zone, rates, organisation, mappings, pausedInvoices] = await Promise.all([
+  const [schedule, zone, rates, organisation, mappings, pausedDocuments] = await Promise.all([
     loadClubTaxSchedule(prisma),
     readClubTimeZoneOutsideRequest(),
     readXeroTaxRatesOrNull(),
@@ -88,7 +89,7 @@ export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
   const sharedAccount = await openingCreditsSharedAccountHealthProblem(mappings);
   if (sharedAccount) problems.push(sharedAccount);
   problems.push(...(await expenseAccountProblems(rates)));
-  const pause = xeroTaxOverridePauseProblem(pausedInvoices);
+  const pause = xeroTaxOverridePauseProblem(pausedDocuments);
   if (pause) problems.push(pause);
   return { checked: rates !== null || paysTax !== null, problems };
 }

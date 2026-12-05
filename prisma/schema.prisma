@@ -10227,16 +10227,20 @@ enum XeroTaxOverrideDocumentKind {
   UPDATE
 }
 
-/// #5208 (owner decision 18 Nov 2026, Option A): a Xero invoice whose returned
-/// line tax differs from the journal's tax the app sent on it. Club-wide. While
-/// any row is uncleared, new primary invoices are sent without tax amounts and
-/// Xero works the tax out itself; a finance officer clears the rows to resume.
+/// #5208 (owner decision 18 Nov 2026, Option A), #5473: a Xero document whose
+/// returned line tax differs from the journal's tax the app sent on it: a primary
+/// invoice, a supplementary invoice or an edit credit note. Club-wide. While any
+/// row is uncleared, all three are sent without tax amounts and Xero works the
+/// tax out itself; a finance officer clears the rows to resume.
 /// Written once per sync operation; only the clear columns ever change.
 model XeroTaxOverrideMismatch {
-  id                  String                      @id @default(uuid())
-  createdAt           DateTime                    @default(now())
-  xeroSyncOperationId String                      @unique
+  id                  String                         @id @default(uuid())
+  createdAt           DateTime                       @default(now())
+  xeroSyncOperationId String                         @unique
   bookingId           String
+  /// #5473: which document; null on a row written before it, or by the release before it: a primary invoice.
+  documentRole        MemberMoneyExportDocumentRole?
+  /// The Xero invoice's id, or the credit note's for an edit credit note (#5473); not renamed.
   providerInvoiceId   String
   invoiceNumber       String?
   documentKind        XeroTaxOverrideDocumentKind

@@ -148,13 +148,13 @@ describe("readXeroTaxHealth", () => {
   it("reports the GST-override pause while any flagged invoice is uncleared, even when Xero cannot be read (#5208)", async () => {
     mocks.openMismatches.mockResolvedValue(2);
     expect((await readXeroTaxHealth()).problems).toEqual([
-      "Xero changed the GST on 2 invoices after the app sent it. Until someone in finance checks them and resumes, "
-        + "new invoices go to Xero without the club's own GST figures and Xero works the GST out itself.",
+      "Xero changed the GST on 2 invoices and credit notes after the app sent it. Until someone in finance checks them and resumes, "
+        + "new invoices and credit notes go to Xero without the club's own GST figures and Xero works the GST out itself.",
     ]);
     mocks.openMismatches.mockResolvedValue(1);
     mocks.rates.mockResolvedValue(null);
     mocks.organisation.mockResolvedValue({ paysTax: null });
-    await expect(readXeroTaxHealth()).resolves.toEqual({ checked: false, problems: [expect.stringMatching(/^Xero changed the GST on 1 invoice after/)] });
+    await expect(readXeroTaxHealth()).resolves.toEqual({ checked: false, problems: [expect.stringMatching(/^Xero changed the GST on 1 invoice or credit note after/)] });
   });
 
   it("says it did not check when Xero could not be read at all", async () => {

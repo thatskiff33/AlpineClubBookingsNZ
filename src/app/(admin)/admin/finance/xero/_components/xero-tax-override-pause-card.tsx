@@ -17,15 +17,18 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { formatBookingReference } from "@/lib/booking-reference"
 import { formatCents } from "@/lib/utils"
 import type { XeroLineTaxMismatch } from "@/lib/xero-line-tax-mismatches"
+import { xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document"
 
 /**
  * The "GST overrides" card on the Xero page (#5208), served by
  * `/api/admin/xero/tax-override-pause`.
  *
  * New primary invoices carry the club's own GST figure on each line (the
- * journal's, owner decision 18 Nov 2026). When Xero hands back other GST than
- * was sent, the app pauses that and lists the invoices here; until a finance
- * officer checks them in Xero and resumes, Xero works the GST out itself.
+ * journal's, owner decision 18 Nov 2026), and since #5473 so do supplementary
+ * invoices and edit credit notes. When Xero hands back other GST than was
+ * sent, the app pauses all three and lists each flagged document here by its
+ * kind; until a finance officer checks them in Xero and resumes, Xero works the
+ * GST out itself.
  *
  * EVERY FINANCE VIEWER SEES IT; A FINANCE EDITOR RESUMES. `canEdit` is
  * `useAdminAreaEditAccess("finance")`, one `AdminViewOnlySectionBanner` sits at
@@ -38,6 +41,8 @@ type FlaggedInvoice = {
   id: string
   createdAt: string
   bookingId: string
+  /** #5473: null on a row from before it, which was a primary invoice. */
+  documentRole: XeroTaxOverrideDocumentRole | null
   providerInvoiceId: string
   invoiceNumber: string | null
   documentKind: "CREATE" | "UPDATE"
@@ -66,7 +71,7 @@ export function XeroTaxOverridePauseCard() {
 
   const viewOnlyBanner = (
     <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
-      Every finance admin can see which invoices paused the club&apos;s GST figures, but resuming them
+      Every finance admin can see which invoices and credit notes paused the club&apos;s GST figures, but resuming them
       needs finance edit access.
     </AdminViewOnlySectionBanner>
   )
@@ -126,8 +131,8 @@ export function XeroTaxOverridePauseCard() {
         <CardHeader>
           <CardTitle headingLevel={2}>GST overrides</CardTitle>
           <CardDescription>
-            New invoices send the club&apos;s own GST figure on each line, so Xero&apos;s GST matches the
-            club&apos;s records to the cent. If Xero changes it, sending is paused here until finance checks.
+            New invoices and edit credit notes send the club&apos;s own GST figure on each line, so Xero&apos;s GST
+            matches the club&apos;s records to the cent. If Xero changes it, sending is paused here until finance checks.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -142,19 +147,19 @@ export function XeroTaxOverridePauseCard() {
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : !paused ? (
             <p className="text-sm" data-testid="xero-tax-overrides-on">
-              No invoice is flagged. While the club is GST-registered, new booking invoices carry its own GST
-              figure on each line.
+              Nothing is flagged. While the club is GST-registered, new booking invoices, supplementary invoices
+              and edit credit notes carry its own GST figure on each line.
             </p>
           ) : (
             <>
               <p className="rounded-md border border-danger-6 bg-danger-3 p-3 text-sm text-danger-11" role="alert">
                 {view.problem}
               </p>
-              <ul className="space-y-3" aria-label="Invoices where Xero changed the GST">
+              <ul className="space-y-3" aria-label="Invoices and credit notes where Xero changed the GST">
                 {view.invoices.map((invoice) => (
                   <li key={invoice.id} className="rounded-md border p-3 text-sm" data-testid="xero-tax-override-invoice">
                     <p className="font-medium">
-                      {`Invoice ${invoice.invoiceNumber ?? invoice.providerInvoiceId} (booking ${formatBookingReference(invoice.bookingId)}), `}
+                      {`${xeroTaxOverrideDocumentLabel(invoice.documentRole)} ${invoice.invoiceNumber ?? invoice.providerInvoiceId} (booking ${formatBookingReference(invoice.bookingId)}), `}
                       {invoice.documentKind === "CREATE" ? "when it was raised" : "when it was updated"}
                     </p>
                     <ul className="mt-1 list-disc pl-5">
@@ -169,8 +174,8 @@ export function XeroTaxOverridePauseCard() {
               </ul>
               <div className="space-y-3 rounded-md border border-warning-6 bg-warning-2 p-4">
                 <p className="text-sm">
-                  Check each invoice in Xero. Resuming does not change or re-send them; it only lets the next new
-                  invoices carry the club&apos;s own GST figures again.
+                  Check each one in Xero. Resuming does not change or re-send them; it only lets the next new
+                  invoices and credit notes carry the club&apos;s own GST figures again.
                 </p>
                 <div className="flex items-start gap-2">
                   <Checkbox
@@ -180,7 +185,7 @@ export function XeroTaxOverridePauseCard() {
                     onCheckedChange={(value) => setChecked(value === true)}
                   />
                   <Label htmlFor={checkedId} className="text-sm font-normal">
-                    I&apos;ve checked these invoices in Xero
+                    I&apos;ve checked these in Xero
                   </Label>
                 </div>
                 <div className="space-y-1">

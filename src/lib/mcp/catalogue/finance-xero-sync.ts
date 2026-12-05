@@ -365,7 +365,7 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_xero_tax_override_mismatches",
     title: "List invoices whose GST Xero changed",
     summary:
-      "The invoices whose GST Xero changed after the app sent it, oldest first: the booking, the invoice number, whether it was a new invoice or an update, and each line's GST the app sent and Xero kept, in integer cents. While any are listed, new invoices go to Xero without the club's own GST figures (`problem` says so). Reading it changes nothing.",
+      "The invoices and edit credit notes whose GST Xero changed after the app sent it, oldest first: the booking, which kind of document (`documentRole`: a primary, supplementary or edit credit note; null is a primary invoice), its number, whether it was a new document or an update, and each line's GST the app sent and Xero kept, in integer cents. While any are listed, new invoices and credit notes go to Xero without the club's own GST figures (`problem` says so). Reading it changes nothing.",
     method: "GET",
     path: "/api/admin/xero/tax-override-pause",
     kind: "read",

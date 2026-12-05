@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     tx,
     prisma: {
       xeroTaxOverrideMismatch: { findFirst: vi.fn(), findMany: vi.fn() },
+      xeroSyncOperation: { findMany: vi.fn() },
       $transaction: vi.fn(async (run: (client: typeof tx) => unknown) => run(tx)),
     },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -22,6 +23,7 @@ import { lineTaxMismatches } from "@/lib/xero-line-tax-mismatches";
 import {
   clearXeroTaxOverridePause,
   listOpenXeroTaxOverrideMismatches,
+  readEarlierSentLines,
   readXeroTaxOverridePause,
   recordXeroTaxOverrideMismatch,
 } from "@/lib/xero-tax-override-safeguard";
@@ -61,7 +63,7 @@ describe("the pause", () => {
   });
 
   it("lists each flagged invoice's stored lines, dropping any entry that is not a line mismatch", async () => {
-    const row = { id: "m1", createdAt: new Date("2026-07-01T00:00:00.000Z"), bookingId: "b1", providerInvoiceId: "inv-1", invoiceNumber: "INV-1", documentKind: "CREATE" };
+    const row = { id: "m1", createdAt: new Date("2026-07-01T00:00:00.000Z"), bookingId: "b1", documentRole: null, providerInvoiceId: "inv-1", invoiceNumber: "INV-1", documentKind: "CREATE" };
     mocks.prisma.xeroTaxOverrideMismatch.findMany.mockResolvedValueOnce([
       { ...row, lines: [{ index: 0, sentCents: 1044, xeroCents: 1043 }, { index: 1, sentCents: 10.5, xeroCents: 1 }, "junk", { index: 2, sentCents: 522, xeroCents: null }] },
       { ...row, id: "m2", lines: { index: 0 } },
@@ -71,6 +73,40 @@ describe("the pause", () => {
       { ...row, id: "m2", lines: [] },
     ]);
   });
+
+  it("names each flagged document's kind, reading an old row's missing role as the primary invoice (#5473)", async () => {
+    const row = { id: "m1", createdAt: new Date("2026-07-01T00:00:00.000Z"), bookingId: "b1", providerInvoiceId: "cn-1", invoiceNumber: "CN-1", documentKind: "CREATE", lines: [] };
+    mocks.prisma.xeroTaxOverrideMismatch.findMany.mockResolvedValueOnce([
+      { ...row, documentRole: "MODIFICATION_CREDIT_NOTE" }, { ...row, id: "m2", documentRole: null }, { ...row, id: "m3", documentRole: "REFUND_NOTE" },
+    ]);
+    const roles = (await listOpenXeroTaxOverrideMismatches()).map((view) => view.documentRole);
+    expect(roles).toEqual(["MODIFICATION_CREDIT_NOTE", null, null]);
+  });
+
+  it("says invoices and credit notes in the one sentence every surface shows", async () => {
+    const { xeroTaxOverridePauseProblem } = await import("@/lib/xero-tax-override-safeguard");
+    expect(xeroTaxOverridePauseProblem(0)).toBeNull();
+    expect(xeroTaxOverridePauseProblem(2)).toMatch(/^Xero changed the GST on 2 invoices and credit notes .* new invoices and credit notes go to Xero/);
+  });
+});
+
+describe("readEarlierSentLines (#5473)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("reads each earlier request's invoice or credit-note lines under the key, newest first", async () => {
+    mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([
+      { requestPayload: { creditNotes: [{ lineItems: [line(90, 11.73)] }] } },
+      { requestPayload: { invoices: [{ lineItems: [line(40)] }] } },
+      { requestPayload: { queueType: "MODIFICATION_CREDIT_NOTE" } },
+    ]);
+    await expect(readEarlierSentLines("key-1")).resolves.toEqual([[line(90, 11.73)], [line(40)]]);
+    expect(mocks.prisma.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "key-1" }, orderBy: { createdAt: "desc" } }));
+  });
+
+  it("answers a read failure with one request nothing matches, so no reply is compared", async () => {
+    mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
+    await expect(readEarlierSentLines("key-1")).resolves.toEqual([[]]);
+  });
 });
 
 describe("recordXeroTaxOverrideMismatch", () => {
@@ -79,14 +115,21 @@ describe("recordXeroTaxOverrideMismatch", () => {
     mocks.tx.xeroTaxOverrideMismatch.create.mockResolvedValue({ id: "m1" });
   });
   const record = (sent: ReturnType<typeof line>[], returned: ReturnType<typeof line>[]) => recordXeroTaxOverrideMismatch({
-    xeroSyncOperationId: "op_1", bookingId: "b1", providerInvoiceId: "inv_1", invoiceNumber: "INV-1", documentKind: "CREATE", sent, returned,
+    xeroSyncOperationId: "op_1", bookingId: "b1", documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: "inv_1", invoiceNumber: "INV-1", documentKind: "CREATE", sent, returned,
   });
 
   it("records the lines Xero changed and its audit row, in one transaction", async () => {
     await record([line(80, 10.44)], [line(80, 10.43)]);
     expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      xeroSyncOperationId: "op_1", documentKind: "CREATE", lines: [{ index: 0, sentCents: 1044, xeroCents: 1043 }] }) }));
+      xeroSyncOperationId: "op_1", documentRole: "PRIMARY_BOOKING_INVOICE", documentKind: "CREATE", lines: [{ index: 0, sentCents: 1044, xeroCents: 1043 }] }) }));
     expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "XERO_TAX_OVERRIDES_PAUSED", category: "xero" }) });
+  });
+
+  it("names an edit credit note's kind on its row and its audit summary (#5473)", async () => {
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: "op_2", bookingId: "b1", documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: "cn_1",
+      invoiceNumber: "CN-7", documentKind: "CREATE", sent: [line(90, 11.73)], returned: [line(90, 11.74)] });
+    expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: "cn_1" }) }));
+    expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ summary: "Xero changed the GST on edit credit note CN-7; GST overrides are paused" }) });
   });
 
   it("records nothing when Xero kept every amount, or when its reply bills other lines", async () => {
@@ -97,7 +140,7 @@ describe("recordXeroTaxOverrideMismatch", () => {
   });
 
   it("does not compare a reply that may be an earlier attempt's invoice, sent with other line tax", async () => {
-    const input = { xeroSyncOperationId: "op_1", bookingId: "b1", providerInvoiceId: "inv_1", invoiceNumber: null, documentKind: "CREATE" as const,
+    const input = { xeroSyncOperationId: "op_1", bookingId: "b1", documentRole: "SUPPLEMENTARY_BOOKING_INVOICE" as const, providerInvoiceId: "inv_1", invoiceNumber: null, documentKind: "CREATE" as const,
       sent: [line(80, 10.44)], returned: [line(80, 10.43)] };
     await recordXeroTaxOverrideMismatch({ ...input, earlierSent: [[line(80)]] });
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
