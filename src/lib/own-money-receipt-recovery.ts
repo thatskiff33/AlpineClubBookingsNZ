@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } from "@/lib/admin-credit-grant-account";
 import { writeNotelessCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { readOwnMoneyOverpaymentPayload, ownMoneyOverpaymentReference, OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE } from "@/lib/own-money-overpayment-payload";
@@ -7,6 +8,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fillLotsInOrder } from "@/lib/xero-applied-credit-plan";
+import { engineDrawCentsByMember } from "@/lib/xero-credit-note-spent-outside-flag";
 import { ownMoneyReceiptKey } from "@/lib/own-money-receipt";
 import { XERO_RETRYABLE_ENDED_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { runningClaimTransition } from "@/lib/xero-operation-claim";
@@ -41,6 +43,9 @@ export async function recoverOwnMoneyReceipt(input: {
     });
     if (claimed.count !== 1) throw new MemberCreditValidationError("This receipt changed or a retry is running. Reload the page.");
   });
+  // Until the repair's transaction commits nothing is written, so a refusal puts
+  // the row back as it was (its status and message are what finance needs).
+  let committed = false;
   try {
     await assertNoLiveOwnMoneyReceipts(payload);
     await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -50,13 +55,24 @@ export async function recoverOwnMoneyReceipt(input: {
         throw new MemberCreditValidationError("This credit changed while Xero was checked. Reload the page.");
       }
       if (input.action === "withdraw") {
+        // The engine's own view: free lots after every slice, and what it will still draw
+        // for bookings no slice covers yet (a cancel that settled a booking draws nothing).
         const free = (await loadFreeCreditLots(tx, [owner.memberId])).get(owner.memberId)?.lots ?? [];
-        const balance = await tx.memberCredit.aggregate({ where: { memberId: owner.memberId }, _sum: { amountCents: true } });
-        const unplannedSpend = Math.max(0, free.reduce((sum, item) => sum + item.remainingCents, 0) - (balance._sum.amountCents ?? 0));
-        const drawn = fillLotsInOrder(free, unplannedSpend).slices;
+        const toDraw = (await engineDrawCentsByMember(tx, [owner.memberId])).get(owner.memberId) ?? 0;
+        const drawn = fillLotsInOrder(free, toDraw).slices;
         if (free.find(item => item.memberCreditId === lot.id)?.remainingCents !== lot.amountCents || drawn.some(slice => slice.lot.memberCreditId === lot.id)) {
           throw new MemberCreditValidationError("This credit has been spent in part. Finance must cancel or correct the booking and restore its credit before withdrawing it.");
         }
+      }
+      const retiredAt = new Date();
+      if (input.action === "withdraw") {
+        // Claim the lot first: a merge takes no credit-ledger key, so a lot that moved
+        // since the read above is a lost claim, and a lost claim writes nothing.
+        const lotClaim = await tx.memberCredit.updateMany({
+          where: { id: lot.id, memberId: owner.memberId, xeroCashCreditId: null, outsideSpendConvergedAt: null },
+          data: { outsideSpendConvergedAt: retiredAt, approvalRequestId: null },
+        });
+        if (lotClaim.count !== 1) throw new MemberCreditValidationError("This credit changed while Xero was checked. Reload the page.");
       }
       const generation = (payload.receiptGeneration ?? 1) + 1;
       const nextPayload = { ...payload, receiptGeneration: generation };
@@ -64,7 +80,7 @@ export async function recoverOwnMoneyReceipt(input: {
       const updated = await tx.xeroSyncOperation.updateMany({
         where: { id: operation.id, ...ownRunningClaim(claim) },
         data: input.action === "withdraw"
-          ? { status: "CANCELLED", completedAt: new Date(), replayable: false, lastErrorMessage: "Credit withdrawn: the money did not arrive." }
+          ? { status: "CANCELLED", completedAt: retiredAt, replayable: false, lastErrorMessage: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION }
           : { requestPayload: nextPayload, idempotencyKey: key, correlationKey: key, replayable: true },
       });
       if (updated.count !== 1) throw new MemberCreditValidationError("The receipt claim changed. Reload the page.");
@@ -77,23 +93,32 @@ export async function recoverOwnMoneyReceipt(input: {
         data: { appReceiptMemberCreditId: null, xeroBankTransactionId: null },
       });
       if (input.action === "withdraw") {
-        const retiredAt = new Date();
         await writeNotelessCreditDeduction(tx, {
-          memberId: lot.memberId, amountCents: -lot.amountCents, approvedById: input.adminId,
-          description: `Own-money credit withdrawn: ${input.reason}`, retiredAt,
+          memberId: owner.memberId, amountCents: -lot.amountCents, approvedById: input.adminId,
+          description: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, retiredAt,
         });
-        await tx.memberCredit.update({ where: { id: lot.id }, data: { outsideSpendConvergedAt: retiredAt, approvalRequestId: null } });
       }
       await createAuditLog({
         action: input.action === "withdraw" ? "member.credit.receipt.withdraw" : "member.credit.receipt.record_again",
         category: "payment", entityType: "MemberCredit", entityId: lot.id,
-        memberId: input.adminId, targetId: lot.memberId, details: input.reason,
+        memberId: input.adminId, targetId: owner.memberId, details: input.reason,
         metadata: { operationId: operation.id, approvalRequestId: lot.approvalRequestId, memberCreditId: lot.id, previousReference: ownMoneyOverpaymentReference(lot.id, payload.receiptGeneration),
           ...(input.action === "record-again" ? { nextReference: ownMoneyOverpaymentReference(lot.id, generation) } : {}) },
       }, tx);
     });
+    committed = true;
     if (input.action === "record-again") await createOwnMoneyOverpayment({ syncOperation: claim, payload: { ...payload, receiptGeneration: (payload.receiptGeneration ?? 1) + 1 } });
   } catch (error) {
+    if (!committed) {
+      await prisma.xeroSyncOperation.updateMany({
+        where: { id: operation.id, ...ownRunningClaim(claim) },
+        data: {
+          status: operation.status, startedAt: operation.startedAt, completedAt: operation.completedAt,
+          lastErrorCode: operation.lastErrorCode, lastErrorMessage: operation.lastErrorMessage,
+        },
+      }).catch(() => failXeroSyncOperation(claim, error));
+      throw error;
+    }
     await failXeroSyncOperation(claim, error);
     throw error;
   }

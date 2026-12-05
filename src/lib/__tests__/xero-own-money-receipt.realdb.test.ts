@@ -49,6 +49,7 @@ const SECOND_APPROVER = `${P}-approver-2`;
 const PEOPLE = [MEMBER, REQUESTER, APPROVER, SECOND_APPROVER];
 const BANK_CODE = "091";
 const CENTS = 12_500;
+const LODGE = `${P}-lodge`;
 
 let db: (typeof import("@/lib/prisma"))["prisma"];
 let credit: typeof import("@/lib/member-credit");
@@ -74,6 +75,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: PEOPLE } } });
     await db.xeroCashCredit.deleteMany({ where: { OR: [{ appReceiptMemberCreditId: { in: lots } }, { xeroDocumentId: { startsWith: P } }] } });
     await db.memberCredit.deleteMany({ where: { memberId: { in: PEOPLE } } });
+    await db.booking.deleteMany({ where: { memberId: { in: PEOPLE } } });
+    await db.lodge.deleteMany({ where: { id: LODGE } });
     await db.auditLog.deleteMany({ where: { OR: [{ memberId: { in: PEOPLE } }, { targetId: MEMBER }, { actorMemberId: { in: PEOPLE } }] } });
     await db.member.deleteMany({ where: { id: { in: PEOPLE } } });
     await db.xeroAccountMapping.deleteMany({ where: { key: "memberOwnMoneyReceiptAccount" } });
@@ -90,8 +93,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.xeroAccountMapping.create({ data: { key: "memberOwnMoneyReceiptAccount", code: BANK_CODE } });
   }
 
-  const ask = (approverKey = `${P}-key-${++sequence}`) =>
-    credit.createAdminAdjustmentRequest(MEMBER, CENTS, "Paid the June invoice twice", REQUESTER, approverKey, { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" });
+  const ask = (approverKey = `${P}-key-${++sequence}`, cents = CENTS) =>
+    credit.createAdminAdjustmentRequest(MEMBER, cents, "Paid the June invoice twice", REQUESTER, approverKey, { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" });
   const approve = (requestId: string, approver = APPROVER) => credit.reviewAdminAdjustmentRequest(MEMBER, requestId, "APPROVE", approver);
   const receiptOperation = () => db.xeroSyncOperation.findFirstOrThrow({ where: { queueType: "OWN_MONEY_OVERPAYMENT", localModel: "MemberCredit" } });
 
@@ -314,17 +317,73 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await db.auditLog.count({ where: { entityId: lot!.id, action: action === "withdraw" ? "member.credit.receipt.withdraw" : "member.credit.receipt.record_again" } })).toBe(1);
   });
 
-  it("refuses withdrawal after a booking spent part of the unallocated receipt", async () => {
-    const { request } = await ask();
+  /** A $300 receipt grant whose receipt finance removed in Xero: the operation stops PARTIAL. */
+  async function removedReceiptGrant() {
+    const { request } = await ask(undefined, 30_000);
     const { credit: lot } = await approve(request.id);
-    const receipt = fake.createReceiveOverpayment(`${P}-removed`, contactId, BANK_CODE, CENTS, "2026-07-01", payloads.ownMoneyOverpaymentReference(lot!.id));
+    const receipt = fake.createReceiveOverpayment(`${P}-removed`, contactId, BANK_CODE, 30_000, "2026-07-01", payloads.ownMoneyOverpaymentReference(lot!.id));
     fake.deleteBankTransaction(receipt.bankTransactionID);
     await runWorker();
-    await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: -1, type: "BOOKING_APPLIED", description: "Booking spend pending Xero allocation" } });
+    return lot!;
+  }
+
+  /** A booking that spent `cents` of the member's credit, not yet allocated in Xero. */
+  async function spendOnBooking(cents: number, status: "PAYMENT_PENDING" | "CANCELLED" = "PAYMENT_PENDING") {
+    await db.lodge.upsert({ where: { id: LODGE }, create: { id: LODGE, name: "Race 5527 Lodge", slug: LODGE }, update: {} });
+    const booking = await db.booking.create({ data: {
+      memberId: MEMBER, lodgeId: LODGE, checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-02T00:00:00.000Z"),
+      status, totalPriceCents: cents, finalPriceCents: cents,
+    } });
+    await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: -cents, type: "BOOKING_APPLIED", appliedToBookingId: booking.id, description: "Booking spend pending Xero allocation" } });
+    return booking;
+  }
+
+  it("refuses withdrawal after a booking spent part of the unallocated receipt, leaving the row as finance last saw it", async () => {
+    await removedReceiptGrant();
+    await spendOnBooking(12_000);
+    const before = await receiptOperation();
     const { recoverOwnMoneyReceipt } = await import("@/lib/own-money-receipt-recovery");
-    await expect(recoverOwnMoneyReceipt({ operationId: (await receiptOperation()).id, adminId: APPROVER, action: "withdraw", reason: "No money received" })).rejects.toThrow(/cancel or correct the booking/);
-    expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(CENTS - 1);
-    expect((await receiptOperation()).status).toBe("FAILED");
+    await expect(recoverOwnMoneyReceipt({ operationId: before.id, adminId: APPROVER, action: "withdraw", reason: "No money received" })).rejects.toThrow(/cancel or correct the booking/);
+    expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(18_000);
+    // Nothing was written, so the row keeps the status and message finance needs; no failure is recorded.
+    const after = await receiptOperation();
+    expect(after).toMatchObject({ status: before.status, lastErrorMessage: before.lastErrorMessage, lastErrorCode: before.lastErrorCode, startedAt: before.startedAt });
+    expect(before.status).toBe("PARTIAL");
+  });
+
+  it("withdraws after a booking paid from the lot was cancelled and its credit restored, and never shows the officer's reason to the member", async () => {
+    const lot = await removedReceiptGrant();
+    // $120 spent from the $300 lot, then the booking cancelled with nothing captured: the credit came back.
+    const booking = await spendOnBooking(12_000, "CANCELLED");
+    await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 12_000, type: "CANCELLATION_REFUND", restoredFromBookingId: booking.id, description: "Booking cancelled" } });
+    const { recoverOwnMoneyReceipt } = await import("@/lib/own-money-receipt-recovery");
+    await recoverOwnMoneyReceipt({ operationId: (await receiptOperation()).id, adminId: APPROVER, action: "withdraw", reason: "Private note: bank says the payer reversed it" });
+    expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(0);
+    expect((await receiptOperation()).status).toBe("CANCELLED");
+    const history = JSON.stringify(await credit.getMemberCreditHistory(MEMBER));
+    expect(history).not.toContain("Private note");
+    expect(history).toContain("Own-money credit withdrawn: the money did not arrive.");
+    expect((await db.auditLog.findFirstOrThrow({ where: { entityId: lot.id, action: "member.credit.receipt.withdraw" } })).details).toContain("Private note");
+  });
+
+  it("writes nothing when a merge moves the lot between the withdrawal's read and its claim", async () => {
+    const lot = await removedReceiptGrant();
+    const recovery = await import("@/lib/own-money-receipt-recovery");
+    const xeroCheck = await import("@/lib/xero-own-money-overpayment");
+    // The merge lands while Xero is being checked, after the owner was read; it takes no credit-ledger key.
+    // The re-read under the key refuses here; the lot's guarded claim covers the narrower window
+    // between that re-read and the claim, which no hook in this suite can reach.
+    const spy = vi.spyOn(xeroCheck, "assertNoLiveOwnMoneyReceipts").mockImplementationOnce(async () => {
+      await db.memberCredit.update({ where: { id: lot.id }, data: { memberId: SECOND_APPROVER } });
+    });
+    try {
+      await expect(recovery.recoverOwnMoneyReceipt({ operationId: (await receiptOperation()).id, adminId: APPROVER, action: "withdraw", reason: "No money received" })).rejects.toThrow(/changed while Xero was checked/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.memberCredit.count({ where: { memberId: { in: PEOPLE }, amountCents: { lt: 0 } } })).toBe(0);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot.id } })).outsideSpendConvergedAt).toBeNull();
+    expect((await receiptOperation()).status).toBe("PARTIAL");
   });
 
   it("records the receipt on the new holder's contact when a merge moves the credit before anything is posted", async () => {

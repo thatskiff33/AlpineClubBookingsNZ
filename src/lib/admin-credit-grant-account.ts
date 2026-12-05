@@ -78,6 +78,9 @@ export function ownMoneyConfirmationForNotice(notice: OwnMoneyDocumentNotice, co
   return confirmation?.snapshot === notice.snapshot ? confirmation : { confirmed: false, snapshot: notice.snapshot };
 }
 
+/** #5527: what the member's credit history shows for a withdrawn own-money credit; the officer's reason stays in the audit row. */
+export const OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION = "Own-money credit withdrawn: the money did not arrive.";
+
 export const OWN_MONEY_GRANT_CONFIRMATION_LABEL =
   "I confirm this grant is for different money from the Xero overpayments and prepayments shown here.";
 

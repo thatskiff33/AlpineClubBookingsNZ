@@ -79,6 +79,9 @@ const LOT_USE_READERS: Record<string, string> = {
  */
 const LOT_ORDER_CONSUMERS = ["planAppliedCreditAllocation", "fillLotsInOrder", "freeCreditLots"] as const;
 const LOT_ORDER_CONSUMER_CALLS: Record<string, string> = {
+  "fillLotsInOrder @ src/lib/own-money-receipt-recovery.ts > recoverOwnMoneyReceipt":
+    "#5527: the receipt withdrawal replays the engine's fill, over lots from loadFreeCreditLots and the engine's own " +
+    "draw (engineDrawCentsByMember), to tell whether the engine will take any of the receipt lot.",
   "planAppliedCreditAllocation @ src/lib/xero-applied-credit-allocation.ts > allocateAppliedCreditForBooking":
     "the engine's one plan, fed by gatherAppliedCreditLots (checked below), which reads through loadFreeCreditLots.",
   "fillLotsInOrder @ src/lib/xero-applied-credit-plan.ts > planAppliedCreditAllocation":
