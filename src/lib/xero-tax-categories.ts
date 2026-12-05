@@ -126,7 +126,8 @@ export type XeroTaxCategoryUnavailableReason =
   | "unmapped"
   | XeroTaxCategoryRateFaultReason
   | "wrong-tenant"
-  | "rates-unreadable";
+  | "rates-unreadable"
+  | "rates-other-organisation";
 
 const UNAVAILABLE_REASON: Record<XeroTaxCategoryUnavailableReason, string> = {
   unmapped: "is not mapped to a Xero tax rate",
@@ -135,6 +136,7 @@ const UNAVAILABLE_REASON: Record<XeroTaxCategoryUnavailableReason, string> = {
   unfit: "is mapped to a Xero tax rate that cannot carry it (Exempt and Zero rated need a 0% rate; expenses need a rate usable on expenses)",
   "wrong-tenant": "was mapped in a different Xero organisation from the one connected now",
   "rates-unreadable": "cannot be checked because Xero's tax rates could not be read",
+  "rates-other-organisation": "cannot be used because Xero was reconnected to a different organisation while the line was being checked and sent",
 };
 
 /**

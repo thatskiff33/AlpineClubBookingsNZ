@@ -8,7 +8,7 @@ import {
   type XeroTaxCategoryKey,
 } from "@/lib/xero-tax-categories";
 import { resolveXeroTaxRendering, type XeroTaxAnchor } from "@/lib/xero-tax-anchors";
-import { readXeroTaxRates } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 import { xeroCategoryLineTax } from "@/lib/xero-tax-rendering";
 
 /**
@@ -70,6 +70,18 @@ export function mappedTaxTypeFor(mappings: XeroTaxCategoryMappings, category: Ma
   return row?.currentTenant ? row.taxType : null;
 }
 
+/** A category line's tax field, and the Xero organisation whose rates judged it. */
+export interface ResolvedXeroCategoryLineTax {
+  /** What the line spreads in: `{ taxType }`, or `{}` for no tax type. */
+  lineTax: { taxType?: string };
+  /**
+   * The mapping that was judged and the organisation it was judged in, or null
+   * when no mapping was needed (Sales tax on income, an unregistered club), so
+   * the line names no organisation's code.
+   */
+  judged: { category: MappedXeroTaxCategory; tenantId: string } | null;
+}
+
 /**
  * The tax field a line in `category` carries, under the treatment its anchor
  * fixes (`xero-tax-anchors.ts`). Sales tax on income, and every line of an
@@ -77,30 +89,59 @@ export function mappedTaxTypeFor(mappings: XeroTaxCategoryMappings, category: Ma
  * the connected organisation to a rate `xeroTaxCategoryRateFault` accepts (Xero
  * still has it, active, and of the right kind for the category); when it is not,
  * or Xero's rates cannot be read, this throws `XeroTaxCategoryUnavailableError`
- * and the caller sends nothing. The rates come from the reader's short cache.
+ * and the caller sends nothing. The rates come from the reader's short cache,
+ * and only from the organisation the mapping was read for (#5368): rates from
+ * another, after a reconnect between the two reads, are refused.
+ *
+ * The sender must then send to that same organisation: it passes the result and
+ * its authenticated client's tenant to `assertXeroLineTaxSentToJudgedOrganisation`
+ * before its first provider write.
  */
 export async function resolveXeroCategoryLineTax(
   anchor: XeroTaxAnchor,
   category: XeroTaxCategoryKey,
-): Promise<{ taxType?: string }> {
+): Promise<ResolvedXeroCategoryLineTax> {
   const rendering = await resolveXeroTaxRendering(anchor);
   if (category === "SALES_TAX_ON_INCOME" || rendering.taxType === undefined) {
-    return xeroCategoryLineTax(rendering, category, null);
+    return { lineTax: xeroCategoryLineTax(rendering, category, null), judged: null };
   }
   const mappings = await loadXeroTaxCategoryMappings();
   const taxType = mappedTaxTypeFor(mappings, category);
-  if (taxType === null) {
+  // A mapped tax type implies a connected tenant; the second test only narrows it.
+  if (taxType === null || mappings.tenantId === null) {
     const stored = mappings.rows.some((candidate) => candidate.category === category);
     throw new XeroTaxCategoryUnavailableError(category, stored ? "wrong-tenant" : "unmapped");
   }
+  const { tenantId } = mappings;
   let rates;
   try {
-    rates = await readXeroTaxRates();
-  } catch {
-    throw new XeroTaxCategoryUnavailableError(category, "rates-unreadable");
+    rates = await readXeroTaxRatesForMappings({ tenantId });
+  } catch (error) {
+    const reason = error instanceof XeroTaxRatesOrganisationMismatchError ? "rates-other-organisation" : "rates-unreadable";
+    throw new XeroTaxCategoryUnavailableError(category, reason);
   }
   // The same test the writer, picker and health check apply (`INV-SSOT`).
   const fault = xeroTaxCategoryRateFault(rates, category, taxType);
   if (fault) throw new XeroTaxCategoryUnavailableError(category, fault.reason);
-  return xeroCategoryLineTax(rendering, category, taxType);
+  return { lineTax: xeroCategoryLineTax(rendering, category, taxType), judged: { category, tenantId } };
+}
+
+/**
+ * THE SEND HALF OF THE SAME-ORGANISATION CHECK (#5368), for every sender of a
+ * line `resolveXeroCategoryLineTax` resolved. The sender authenticates after
+ * resolving, and that reads the connection again: after a reconnect in between,
+ * the line would carry one organisation's code on a document sent to another.
+ * Throws the same `XeroTaxCategoryUnavailableError` ("rates-other-organisation")
+ * when `sendingTenantId` is not the organisation the line was judged in, so
+ * the sender writes nothing. A line that judged no mapping names no code and
+ * passes.
+ */
+export function assertXeroLineTaxSentToJudgedOrganisation(
+  resolved: Pick<ResolvedXeroCategoryLineTax, "judged">,
+  sendingTenantId: string,
+): void {
+  const { judged } = resolved;
+  if (judged !== null && judged.tenantId !== sendingTenantId) {
+    throw new XeroTaxCategoryUnavailableError(judged.category, "rates-other-organisation");
+  }
 }
