@@ -890,7 +890,7 @@ export function PublicBookingRequestsPanel({
         if (pricingMode === "OVERALL_TOTAL") {
           const totalCents = dollarsToCents(optionTotalInputValue(request, optionId));
           if (totalCents == null) {
-            throw new Error(invalidAmountMessage(format, { what: `${optionLabel(optionId).toLowerCase()} total` }));
+            throw new Error(invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} total` }));
           }
           return {
             id: optionId,
@@ -908,7 +908,7 @@ export function PublicBookingRequestsPanel({
           );
           if (rateCents == null) {
             throw new Error(
-              invalidAmountMessage(format, { what: `${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate` })
+              invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate` })
             );
           }
           return { ...combo, rateCents };
