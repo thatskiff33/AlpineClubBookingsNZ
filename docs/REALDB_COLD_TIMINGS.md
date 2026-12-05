@@ -24,13 +24,17 @@ are in [`TESTING.md`](TESTING.md#realdb-timeout-policy). Issue: #5351.
   `load-volume-seed` and `demo-seed-rerun` were corrected by hand to show
   their own 600 s limit.)
 - **Original result:** 266 files. 264 passed, `booking-ledger-history-seed` skipped
-  (quarantined), and `concurrency-lock-races` could not finish (see below).
+  (quarantined), and `concurrency-lock-races` could not finish (see below;
+  a re-run with a 6 GiB heap is recorded there).
   4,521 tests in about 34 minutes; the median file took 5.3 s.
 - **Repeat-run evidence:** the first standalone `xero-sync-now` run on 5 Dec
   measured 6,028 ms for its first test (own limit then: 60 s). The full-run
   row below is a different observation, not the maximum across those runs.
 - **After merging `main` (`e704cb0370`):** 269 matching files. The three new
   files passed cold on disposable PostgreSQL 17; their rows are included below.
+- **After merging `main` (`05fcbe6395`):** 270 matching files. The new
+  `xero-own-money-receipt` passed cold (slowest test 1.8 s against its own
+  60 s, `beforeAll` 2.3 s); its row is the table's last.
 
 <!-- realdb-cold-max test-ms=6028 hook-ms=4823 -->
 
@@ -93,14 +97,29 @@ pass because they already set a larger limit:
 
 No test ran past 80% of its own limit, so no file's own limit needed raising.
 
-## Not measurable here
+## Not fully measured here
 
-- **`concurrency-lock-races`, the race harness that imports many suites.** Its
-  test worker ran out of memory at Node's default heap limit, which is about
-  2 GB in an 8 GB sandbox. That was after 936 of its 1,956 tests had passed in
-  145 s, on two runs. CI runners have more memory, so a larger default heap.
-  Its suites are measured on their own as separate files in the table below.
-  Its slowest test before the crash took 10.0 s, against that test's own 90 s.
+- **`concurrency-lock-races`, the race harness that imports many suites.**
+  It has not finished cold and alone in a sandbox, so its full row is still
+  missing; CI's protocol job runs it in about 9 minutes.
+  - *First run (8 GB sandbox, Node's default heap of about 2 GB):* the test
+    worker ran out of V8 heap after 936 of its 1,956 tests had passed, at
+    145 s, on two runs (`[vitest-pool]: Worker forks emitted error`).
+  - *Re-run, 5 Dec 2026, after merging `main` `05fcbe6395`:* a 4 GiB, 2 vCPU
+    sandbox, PostgreSQL 17, with `NODE_OPTIONS=--max-old-space-size=6144`.
+    No test failed and V8 did not run out of heap. The worker's memory grew
+    steadily to 2.7 GB resident, and the sandbox's anonymous memory to 3.6 GB,
+    after 915 tests in 191 s. A watchdog then stopped the run (`SIGKILL`) to keep
+    the sandbox under its 4 GiB limit, so the reporter wrote no report and
+    this run has no hook times. Finishing needs a machine with more free memory
+    than the roughly 5 GB this growth rate points to.
+  - *Partial figures:* slowest tests 10.0 s (own limit 90 s,
+    `adult-member-hosting-queue-merge`), 9.1 s (own 30 s,
+    `bed-allocation-removal-races`), 6.5 s and 6.1 s (own 120 s,
+    `migration-lock-timeout`) and 5.2 s (own 120 s, `booking-ledger-back-post`).
+    The slowest hook seen, in the first run, is the `beforeAll` of
+    `xero-inbound-run-claim` at 3.7 s. Its suites are also measured on their
+    own as separate files in the table below.
 - **`booking-ledger-history-seed`**: quarantined, and it skips without the
   database of its own that `scripts/booking-ledger-seed-gate.sh` gives it.
 - **A whole CI shard, and CI's CPU.** This run is not CI, and neither the
@@ -136,6 +155,14 @@ test costs 30 s instead of 5 s; a hung hook costs 60 s instead of 10 s.
 With roughly 14 minutes of slack per shard, about 28 consecutive hung tests
 or 14 hung hooks can exhaust the job before Vitest reports them.
 
+`concurrency-lock-races` sets no limit for its own file beyond one 15 s
+describe (the trusted induction table-lock protocol). The suites it imports
+keep their own describe limits, such as 90 s, 30 s and 120 s for the slowest
+tests above, and every other test and hook in it gets the policy's 30 s and
+60 s. In its partial run every test without a limit of its own stayed under
+5 s, and its slowest hook was 3.7 s, so 30 s and 60 s hold for the part
+measured. The other 1,041 tests are unmeasured cold.
+
 Explicit limits win even below the policy; a suite needing longer states its
 own limit. The script prints a marker with the measured default-test and raw
 hook maxima. For the sizing marker above, include the repeat Xero observation
@@ -159,7 +186,7 @@ startup included.
 | `src/lib/__tests__/refund-note-manifest-race.realdb.test.ts` | pass | 4.4 | 0.4 (own 120.0) | 0.2 beforeAll | |
 | `src/lib/__tests__/xero-hut-fee-item-code-clear.realdb.test.ts` | pass | 2.3 | 0.4 (own 60.0) | 0.3 beforeAll | |
 | `src/lib/__tests__/load-volume-seed.realdb.test.ts` | pass | 310.1 | 302.3 (own 600.0) | 301.3 beforeAll (load volume seed (#4940)) | hook over 10 s |
-| `src/lib/__tests__/concurrency-lock-races.realdb.test.ts` | fail | 145.5 | 10.0 (own 90.0) | 3.7 beforeAll (Xero inbound shared run claim, real PostgreSQL) | error: unhandled: [vitest-pool]: Worker forks emitted error. |
+| `src/lib/__tests__/concurrency-lock-races.realdb.test.ts` | fail (stopped, partial) | 191.1 | 10.0 (own 90.0) | 3.7 beforeAll (Xero inbound shared run claim, real PostgreSQL) (first run) | stopped by a memory watchdog at 3.6 GB after 915 of 1,956 tests passed, none failed; written by hand, see "Not fully measured here" |
 | `src/lib/__tests__/xero-refund-note-record-gaps.realdb.test.ts` | pass | 80.5 | 36.4 (own 120.0) | 2.2 beforeEach (the refund-note create's record checks its note fresh under the Payment row a… |  |
 | `src/lib/__tests__/data-migration-verification.realdb.test.ts` | pass | 56.9 | 0.0 | 55.6 beforeAll (data migrations against a real PostgreSQL (#2418)) | hook over 10 s |
 | `src/lib/__tests__/xero-unrecorded-refund-note-fence.realdb.test.ts` | pass | 38.4 | 37.1 (own 180.0) | 1.8 beforeEach (a refund note Xero made but the app could not record fences the payment's lat… |  |
@@ -424,3 +451,4 @@ startup included.
 | `src/lib/__tests__/admin-alert-once-sweep.realdb.test.ts` | pass | 1.1 | 0.1 | 0.1 beforeAll (#5255: the sweep's give-back against the alert's first email row) |  |
 | `src/lib/__tests__/ai-diagnostics-readonly-seam.realdb.test.ts` | pass | 1.1 | 0.0 | 0.0 beforeAll (the read-only seam, against a real PostgreSQL (#2786)) |  |
 | `src/lib/__tests__/other-lodge-name-index-window.realdb.test.ts` | pass | 0.9 | 0.0 (own 60.0) | – |  |
+| `src/lib/__tests__/xero-own-money-receipt.realdb.test.ts` | pass | 10.4 | 1.8 (own 60.0) | 2.3 beforeAll (#5527: a member's own money recorded as one Xero receipt - real PostgreSQL) | |

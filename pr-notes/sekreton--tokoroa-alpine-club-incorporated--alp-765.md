@@ -5,6 +5,7 @@
 ## Plan Deviation
 
 - The Vitest `projects` spike collected no files. For #5351 the policy lives in `realdb-timeouts.ts`, applied by `vitest.setup.ts` using the run's resolved limits from `vitest.global-setup.ts`. The sizing rule gives 20 s each; the chosen floors are 30 s per test for slower runners and 60 s per hook for whole-database setup.
+- Measured cold and alone: 268 of the 270 `*.realdb.test.ts` files; `booking-ledger-history-seed` is quarantined and skips without its own database, and `concurrency-lock-races` was stopped at 915 of 1,956 tests, all passing, as a 6 GiB-heap re-run neared the sandbox's 4 GiB memory limit; its row in `docs/REALDB_COLD_TIMINGS.md` is partial. The five plain `.test.ts` migration-drift database suites are outside the policy and were not measured.
 
 ## Concurrency And Lock Impact
 

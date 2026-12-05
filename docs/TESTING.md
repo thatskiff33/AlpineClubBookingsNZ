@@ -2364,6 +2364,21 @@ copies of `60_000` is open work in #5351 part E; #5349 is closed.
   header of `REALDB_COLD_TIMINGS.md` and update its marker and sizing. Run it
   on unchanged code: it measures under a 1-hour limit, so the policy cannot
   hide a slow file. The original 266-file run took about 34 minutes on 4 vCPU.
+  A file whose test worker runs out of V8 heap (`concurrency-lock-races` does
+  at Node's default) needs a larger heap: set
+  `NODE_OPTIONS=--max-old-space-size=<MiB>` on the command. The script passes
+  exactly that one option to the measured Vitest run and drops any other
+  `NODE_OPTIONS`; keep the size below the machine's free memory.
+- **Not covered: the migration-drift job's five plain `.test.ts` database
+  suites.** `xero-member-grouping-migration`, `email-message-annotation-strip`,
+  `public-book-now-default-off-migration`, `booking-guest-range-triggers` and
+  `manual-refund-task-constraints` use real PostgreSQL but are not named
+  `*.realdb.test.ts`. The policy keys on that name (`isRealdbTestFile`), and
+  the script measures only files that match it, so they keep Vitest's
+  defaults and their own limits and were not measured. Each runs in its own
+  `migration-drift` step against a database that job migrated, gated by an
+  environment key of its own, and never on a realdb shard; renaming one would
+  move it into the shards and the policy, which is a separate change.
 
 ## Mocking a money seam: never in a test that asserts its money
 
