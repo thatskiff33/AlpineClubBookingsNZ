@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- For #5723, the [shared hook](../src/app/(admin)/admin/finance/xero/_components/use-auto-load-once-per-opening.ts) gained an optional `queryKey` so Inbound Events and Operations still reload when a filter or page changes. Existing callers pass no key and behave as before.
+- For #5723, the [shared hook](../src/app/%28admin%29/admin/finance/xero/_components/use-auto-load-once-per-opening.ts) gained an optional `queryKey` so Inbound Events and Operations still reload when a filter or page changes. Existing callers pass no key and behave as before.
 
 ## Concurrency And Lock Impact
 
