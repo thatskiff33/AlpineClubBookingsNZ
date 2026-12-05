@@ -62,9 +62,7 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import { assertMintSlicesWaitForAdminGrantNotes } from "./admin-grant-credit-note";
 import { assertPlannedLotsHaveReceipts } from "./own-money-receipt";
-import {
-  assertNoAppliedCreditDeallocationFence,
-} from "./xero-applied-credit-operation-serialization";
+import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 
 // XeroObjectLink roles for this engine's artefacts.
 const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
