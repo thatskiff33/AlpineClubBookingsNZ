@@ -113,7 +113,8 @@ export async function recoverOwnMoneyReceipt(input: {
       await prisma.xeroSyncOperation.updateMany({
         where: { id: operation.id, ...ownRunningClaim(claim) },
         data: {
-          status: operation.status, startedAt: operation.startedAt, completedAt: operation.completedAt,
+          // Only the two statuses the claim took it from: never PENDING (#5228) or SUCCEEDED.
+          status: operation.status === "PARTIAL" ? "PARTIAL" : "FAILED", startedAt: operation.startedAt, completedAt: operation.completedAt,
           lastErrorCode: operation.lastErrorCode, lastErrorMessage: operation.lastErrorMessage,
         },
       }).catch(() => failXeroSyncOperation(claim, error));

@@ -91,3 +91,31 @@ describe("receipt retry and recovery read Xero again", () => {
     await expect(assertNoLiveOwnMoneyReceipts({ ...payload, receiptGeneration: 2 })).rejects.toThrow(/recorded receipt/);
   });
 });
+
+describe("the receipt request sent to Xero", () => {
+  it("is pinned byte for byte: a receive-overpayment with no tax, at the club's bank account (F2)", async () => {
+    const empty = new XeroFake("contact-");
+    empty.createContact("contact-key", "member");
+    const session = xeroTransport(empty);
+    const sent: unknown[] = [];
+    const create = session.xero.accountingApi.createBankTransactions.bind(session.xero.accountingApi);
+    session.xero.accountingApi.createBankTransactions = (async (...args: Parameters<typeof create>) => {
+      sent.push(args[1]);
+      return create(...args);
+    }) as typeof create;
+    mocks.session = session;
+    mocks.links.mockResolvedValue([]);
+    // Only the request matters here: the snapshot row after it needs a database this mock does not give.
+    await createOwnMoneyOverpayment({ syncOperation: claim, payload }).catch(() => undefined);
+    expect(sent.map(body => JSON.stringify(body))).toEqual([JSON.stringify({ bankTransactions: [{
+      type: "RECEIVE-OVERPAYMENT",
+      contact: { contactID: "contact-contact-1" },
+      bankAccount: { code: "091" },
+      date: "2026-07-01",
+      reference: ownMoneyOverpaymentReference("lot"),
+      lineAmountTypes: "NoTax",
+      lineItems: [{ description: "Member's own money held as account credit: duplicate payment", quantity: 1, unitAmount: 300 }],
+      status: "AUTHORISED",
+    }] })]);
+  });
+});

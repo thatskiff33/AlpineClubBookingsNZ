@@ -35,7 +35,7 @@
  * is spent, and the income reaches that invoice's sales account then (F2).
  */
 import { CreditType, type Prisma } from "@prisma/client";
-import { BankTransaction, LineAmountTypes } from "xero-node";
+import { BankTransaction } from "xero-node";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -56,6 +56,7 @@ import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
 import { asRecord } from "@/lib/xero-json";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
+import { xeroOwnMoneyReceiptTax } from "@/lib/xero-tax-rendering";
 
 const WORKFLOW = "createOwnMoneyOverpayment";
 
@@ -183,7 +184,7 @@ async function createReceiptInXero(
     bankAccount: { code: payload.bankAccountCode },
     date: payload.receivedOn,
     reference,
-    lineAmountTypes: LineAmountTypes.NoTax,
+    ...xeroOwnMoneyReceiptTax(),
     lineItems: [{ description, quantity: 1, unitAmount: payload.amountCents / 100 }],
     status: BankTransaction.StatusEnum.AUTHORISED,
   };
