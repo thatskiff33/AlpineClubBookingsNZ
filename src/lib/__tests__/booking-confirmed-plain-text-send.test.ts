@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { stripComments } from "./support/strip-comments";
 import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // #5717, through the real send path: `sendBookingConfirmedEmail` composes the
 // confirmation, the real `sendEmail` prepares it (override, the real
@@ -212,7 +213,9 @@ describe("booking-confirmed text/plain part through the real sendEmail (#5717)",
 // through `retryFailedEmails` here. This census pins the worker, and any other
 // code that hands a message to the transporter, to the shared derivation, so
 // a message that gains the row later is covered on every path.
-describe("every transporter hand-off derives text/plain through emailPlainTextFromHtml (#5717)", () => {
+// This block walks and reads every source file under src/, so it states the
+// shared whole-tree budget rather than the 5 s default (#5439).
+describe("every transporter hand-off derives text/plain through emailPlainTextFromHtml (#5717)", { timeout: CENSUS_TIMEOUT_MS }, () => {
   const SRC = join(process.cwd(), "src");
 
   function sourceFiles(dir: string): string[] {
