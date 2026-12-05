@@ -377,6 +377,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // The approvals list reads the request as withdrawn, and a decided request shows no live document notice.
     const listed = (await credit.getAdminAdjustmentRequests("ALL")).find((row) => row.memberId === MEMBER)!;
     expect(listed).toMatchObject({ status: "APPROVED", approvedCredit: null, receiptWithdrawn: true, ownMoneyDocumentNotice: null });
+    // A later merge moves the request to the surviving member but never rewrites the audit row: still withdrawn.
+    await db.adminCreditAdjustmentRequest.update({ where: { id: listed.id }, data: { memberId: SECOND_APPROVER } });
+    const merged = (await credit.getAdminAdjustmentRequests("ALL")).find((row) => row.id === listed.id)!;
+    expect(merged.receiptWithdrawn).toBe(true);
   });
 
   it("writes nothing when a merge moves the lot between the withdrawal's read and its claim", async () => {

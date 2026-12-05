@@ -807,10 +807,10 @@ export async function getAdminAdjustmentRequests(
   // #5527: an approved credit of the member's own money shows where its Xero receipt stands.
   const receipts = await ownMoneyReceiptStatuses(prisma, requests.flatMap((request) => request.approvedCredit?.id ?? []));
   // A withdrawal unlinks the lot from its request, so the request is read as withdrawn from the
-  // withdrawal's audit row, which names it: one read for every such request on the page.
+  // withdrawal's audit row, which names it by id (a later merge moves the request, never the audit row).
   const unlinked = requests.filter((request) => request.status === AdminCreditAdjustmentRequestStatus.APPROVED && request.ownMoneyReceiptAccount && !request.approvedCredit);
   const withdrawn = new Set(unlinked.length === 0 ? [] : (await prisma.auditLog.findMany({
-    where: { action: OWN_MONEY_RECEIPT_AUDIT_ACTION.withdraw, targetId: { in: [...new Set(unlinked.map((request) => request.memberId))] } },
+    where: { action: OWN_MONEY_RECEIPT_AUDIT_ACTION.withdraw, OR: unlinked.map((request) => ({ metadata: { path: ["approvalRequestId"], equals: request.id } })) },
     select: { metadata: true },
   })).flatMap(({ metadata }) => {
     const id = metadata && typeof metadata === "object" && "approvalRequestId" in metadata ? metadata.approvalRequestId : null;
