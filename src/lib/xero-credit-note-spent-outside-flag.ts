@@ -154,6 +154,21 @@ async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: 
   return byMember;
 }
 
+/**
+ * #5527: per member, the applied credit the engine will still draw from their
+ * lots: each booking's uncovered credit (`unslicedAppliedByMember`), less a
+ * booking whose cancel settled it, for which the engine plans nothing more. The
+ * own-money receipt withdrawal replays the engine's fill with it (`INV-SSOT`).
+ */
+export async function engineDrawCentsByMember(db: Prisma.TransactionClient, memberIds: string[]): Promise<Map<string, number>> {
+  const unsliced = await unslicedAppliedByMember(db, memberIds);
+  const settled = await bookingsAppliedCreditSettledByCancel([...unsliced.values()].flatMap((byBooking) => [...byBooking.keys()]), db);
+  return new Map([...unsliced].map(([memberId, byBooking]) => [
+    memberId,
+    [...byBooking].reduce((sum, [bookingId, cents]) => (settled.has(bookingId) ? sum : sum + cents), 0),
+  ] as const));
+}
+
 /** The allocation attempts' select: the repair's, plus who resolved it (an officer, or the converge). */
 const operationSelect = { ...xeroOperationSelect, manuallyResolvedById: true } as const;
 

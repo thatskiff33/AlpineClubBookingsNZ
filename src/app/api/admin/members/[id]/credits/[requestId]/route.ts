@@ -49,7 +49,8 @@ export async function PATCH(
       requestId,
       parsed.data.decision,
       session.user.id,
-      getClientIp(request)
+      getClientIp(request),
+      parsed.data.ownMoneyConfirmation,
     );
 
     const balanceCents = await getMemberCreditBalance(id);

@@ -1206,12 +1206,15 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // balance less the credit already converted from it: the member's credit
   // ledger key alone cannot, because a member merge can leave the document's
   // credit with two members, whose approvals would each fit under one balance.
-  // ONE writer takes it, the conversion's approval in `reviewAdminAdjustmentRequest`,
-  // LAST: after its `lockMemberCreditLedger(memberId)` and the request's status
-  // checks, before the PENDING -> APPROVED claim; no global or lodge key. No
-  // other writer takes it, so it adds no edge any writer could reverse. The Xero
-  // read runs before the transaction. Raced in
-  // `xero-cash-credit-conversion-race.realdb.test.ts`.
+  // TWO writers take it through this one helper, each LAST, after
+  // `lockMemberCreditLedger`: the conversion's approval in
+  // `reviewAdminAdjustmentRequest` (after the request's status checks, before
+  // the PENDING -> APPROVED claim), and #5527's stamp of the app's own receipt
+  // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
+  // pinned below). No global or lodge key, and no writer takes them the other
+  // way round, so no edge can reverse. Their Xero calls run before the
+  // transaction. Raced in `xero-cash-credit-conversion-race.realdb.test.ts`
+  // and `xero-own-money-receipt.realdb.test.ts`.
   "src/lib/xero-cash-credit-conversion.ts": 1,
   "src/lib/member-lifecycle-actions.ts": 2,
   // #2593: one canonical helper mints member-lifecycle:{memberId}; it
@@ -2224,6 +2227,42 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
     inOrder(repairs, ["await lockPaymentForRefundedTotal(tx, payment.id);", "readCountedNoteRows(input.creditNoteId, [payment.id], tx)"]);
     inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
+  });
+
+  // #5527 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): the receipt stamp takes no
+  // global or lodge key. Inside one transaction it checks its claim first, then
+  // the lot owner's credit-ledger key, then the document's key (the order a
+  // conversion's approval takes them), re-reads the lot, and only then stamps
+  // and completes; the Xero calls and the snapshot row's write come before the
+  // transaction, so no row write lock is carried into the keys.
+  it("keeps the own-money receipt stamp on claim -> member key -> document key -> re-read -> guarded stamp -> completion", () => {
+    const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-own-money-overpayment.ts")?.text ?? "");
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
+    const stamp = text.slice(text.indexOf("async function stampReceipt("), text.indexOf("async function leaveForFinance("));
+    inOrder(stamp, [
+      "prisma.$transaction(",
+      "ownRunningClaim(claim)",
+      "await lockMemberCreditLedger(ownerAtRead, tx);",
+      "await lockXeroCashCreditDocument(tx, documentRowId);",
+      "tx.memberCredit.findUnique(",
+      "tx.memberCredit.updateMany({ where: { id: payload.memberCreditId, xeroCashCreditId: null }",
+      "completeXeroSyncOperation(claim,",
+    ]);
+    const run = text.slice(text.indexOf("export async function createOwnMoneyOverpayment("));
+    inOrder(run, ["findReceiptsInXero(reference)", "createReceiptInXero(", "receiptDocumentRow(", "stampReceipt("]);
+    // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
+    const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
+    const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
+    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
+    const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
+    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a

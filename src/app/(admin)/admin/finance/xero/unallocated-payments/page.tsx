@@ -301,6 +301,10 @@ function convertBlockedReason(row: XeroCashCreditQueueRow, format: ClubFormat): 
   if (row.convertLimitedBy === "BACKING_CHANGING") return "Its credit was changing as the list loaded; reload to try again";
   if (row.convertLimitedBy === "RETURNING") return "Credit is being returned to it; convert once that finishes";
   if (row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT") return "May already be credit: see Out of step with the app";
+  // #5527: the app's own receipts for a member's own money.
+  if (row.convertLimitedBy === "APP_RECEIPT") return "The app's receipt for a member's credit: already credit in the app";
+  if (row.convertLimitedBy === "RECEIPT_PENDING") return "A receipt for this member's credit is still being recorded; convert once it is";
+  if (row.convertLimitedBy === "POSSIBLE_RECEIPT_DUPLICATE") return "May be the app's receipt recorded twice: see Out of step with the app";
   return "Already credit in the app";
 }
 

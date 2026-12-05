@@ -554,6 +554,21 @@ describe("Xero operation admin retry routes", () => {
     });
   });
 
+  it("refuses to archive an own-money receipt that finance still needs to repair", async () => {
+    mocks.xeroOperationFindUnique.mockResolvedValue({
+      id: "receipt", status: "PARTIAL", replayable: true, queueType: "OWN_MONEY_OVERPAYMENT",
+      requestPayload: { queueType: "OWN_MONEY_OVERPAYMENT", memberCreditId: "lot", amountCents: 30000,
+        receiptAccount: "MEMBER_RECEIPTS_BANK", bankAccountCode: "091", receivedOn: "2026-07-01", approvedContactId: null },
+    });
+    const response = await markNonReplayableOperation(new NextRequest("http://localhost", {
+      method: "POST", body: JSON.stringify({ reason: "Cannot finish" }),
+    }), { params: Promise.resolve({ id: "receipt" }) });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/cannot be marked non-replayable/);
+    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
   it("MUTATION: refuses to mark an overpayment return non-replayable, as the booking's clearing notes wait for its retry (#5204)", async () => {
     for (const operation of [
       { queueType: "APPLIED_CREDIT_CASH_RETURN", requestPayload: {} },
