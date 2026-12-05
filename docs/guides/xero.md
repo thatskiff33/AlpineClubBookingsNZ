@@ -369,8 +369,10 @@ goodwill while **Goodwill & Write-Offs** is unset, spent opening credit while
 **Opening Credits** is unset, and credit a member had already paid for. Set
 those two mappings to keep the figure clean. If the refund account shows a
 credit balance for a month, the reconciliation reports **Check refund account**
-rather than a tie. Changing the refund account makes earlier months show a gap
-equal to their refunds, because only the current account is read
+rather than a tie; a failed refund undone in a later month does this too.
+Changing the refund account makes earlier months show a gap equal to their
+refunds when the old account was separate from income, because only the
+current account is read
 ([reconciliation contract](../finance-dashboard/finance-revenue-reconciliation-contract.md#gross-income-versus-refunds)).
 
 **Save refuses the wrong kind of account.** When you set or change a mapping,

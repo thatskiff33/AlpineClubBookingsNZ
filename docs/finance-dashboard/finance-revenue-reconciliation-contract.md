@@ -78,11 +78,16 @@ working. A month with refunds and no new hut-fee income still has a Xero figure:
 the refunds alone, even when the month's profit and loss has no income section.
 
 A separate refund account normally shows money given back. When it shows a net
-credit for the month (`xeroHutFeeRefundsCents` negative), something other than
-refunds is on it, and adding that credit could cancel a genuine gap. Such a
-period reports `refundAccountHasCredit: true` and is always `DOES_NOT_TIE`,
-however close the sums; the dashboard's badge reads **Check refund account**
-and the detail line says the refund account has a credit balance.
+credit for the month (`xeroHutFeeRefundsCents` negative), either something
+other than refunds is on it, or a refund was undone in a later month than it
+was made: a card refund in March that fails has its reversal invoice in April,
+which leaves April in credit. The two cannot be told apart from the account's
+total, and adding that credit could cancel a genuine gap. Such a period reports
+`refundAccountHasCredit: true` and is always `DOES_NOT_TIE`, however close the
+sums; the dashboard's badge reads **Check refund account** and the detail line
+says the refund account has a credit balance. A month in credit because of a
+reversal stays flagged for as long as it is shown: check the account once and
+read the flag as explained.
 
 A refund is matched only in the month Xero records it. A booking invoiced in
 one month and refunded in the next shows as variance in both, in opposite
@@ -105,8 +110,10 @@ account is not read, so it shows no gap. Limits:
   account (`ITEM_ACCOUNT_UNKNOWN`). The same gap exists for **Hut Fees Income**:
   its mapped code is read even when invoice lines take an item's account;
 - today's mappings are applied to every past month. After the refund account
-  is changed, an earlier month's refunds sit on the old account, which is no
-  longer read, so that month shows a false gap equal to its refunds.
+  is changed, when the old account was separate from income, an earlier month's
+  refunds sit on that old account, which is no longer read, so that month shows
+  a false gap equal to its refunds. Refunds that Xero netted into the income
+  account itself are still counted.
 
 ## Membership income
 
