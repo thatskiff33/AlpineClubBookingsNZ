@@ -67,7 +67,7 @@ liabilities/revenue. A correction swaps the original entry's debits and credits.
 | `CASH` | Dr; officer-evidenced cash receipts | Proposed `memberCashAccount` (ASSET); explicit clearing/cash account |
 | `MEMBER_CREDIT` | Cr; spendable liability, per member, funding lot and origin | Proposed `memberCreditLiability` (LIABILITY); Xero adapter uses credit notes and allocations with a documented control-account bridge |
 | `REFUND_PAYABLE` | Cr; club owes an exact refund obligation, not yet paid | Proposed `memberRefundPayable` (LIABILITY); outstanding refund documents/bridge, never a bank payment without evidence |
-| `BOOKING_REVENUE` | Cr; sold guest-nights, with lodge and rate dimensions | Existing `hutFeesIncome`; negative booking adjustments use `hutFeeRefunds` and the same economic category |
+| `BOOKING_REVENUE` | Cr; sold guest-nights, with lodge and rate dimensions | Existing `hutFeesIncome`; negative booking adjustments are sent to `hutFeeRefunds`, which may be a revenue or an expense account (#5235), and stay `BOOKING_REVENUE` either way (#5566) |
 | `SUBSCRIPTION_REVENUE` | Cr; immutable subscription components | Existing `subscriptionIncome`, with the charge's frozen per-component overrides |
 | `JOINING_FEE_REVENUE` | Cr; type-driven joining fees | Proposed `joiningFeeIncome` (REVENUE); preserve existing joining-fee item account resolution |
 | `FEE_REVENUE` | Cr; change, cancellation and other configured member fees, separately categorised | Proposed `memberFeesIncome` (REVENUE), registered fallback to `hutFeesIncome` for existing booking fees |
@@ -86,6 +86,17 @@ credit note and another credit for the same liability. System-account mappings
 are validated against the provider's chart; user-selectable mappings enforce
 account class/type. An item must resolve to the frozen account and tax treatment
 or export conflicts visibly. No guessed account code is sent.
+
+The internal account is a leg's only economic classification; a mapping names
+where a document line is sent, never what the money is (#5566). The provider
+account's class can differ from the internal account's: a club may map
+`hutFeeRefunds` to an expense account, and a removed night or an edit's credit
+note is still a `BOOKING_REVENUE` reduction with its tax split, covered as
+`BOOKING_REVENUE` on its manifest. A manifest's coverage rows carry the
+economic account and its frozen mapping's `lineCodes` the provider accounts as
+sent, side by side and never translated. No reader derives an internal account,
+side or tax treatment from a provider code or class, and remapping re-codes only
+later renders: posted legs, manifests and coverage are not re-categorised.
 
 Extend the existing registry in `src/lib/xero-account-mapping-keys.ts`; its
 settings, resolver, API, defaults and warnings stay one source (`INV-SSOT-001`,
