@@ -20,11 +20,12 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { readBookingChargeLegs } from "./booking-journal-read";
 import type { PostedRevenueLeg } from "./components";
 import {
+  confirmBilledCombinedGroupInvoice,
   planCombinedGroupInvoice,
   planReplayedCombinedGroupInvoice,
   type CombinedGroupInvoicePlan,
 } from "./combined-group-invoice-plan";
-import { confirmBilledPrimaryInvoice } from "./primary-invoice-plan";
+import { coverPrimaryConflictAfterRelease } from "./primary-invoice-manifest";
 import { coveredAfterReleaseKey, isCoverableConflict, readLiveInvoiceCoverage, releaseExportCoverage, writeExportManifest } from "./store";
 
 type Db = Prisma.TransactionClient;
@@ -164,14 +165,16 @@ export async function recordCombinedGroupInvoiceManifest(
       const { children, liveCoverage } = await readChildren(tx, childIds);
       if (source.kind === "BUILT") {
         const legs = new Map(children.map((child) => [child.bookingId, child.postedLegs]));
-        return confirmBilledPrimaryInvoice(planCombinedGroupInvoice({
+        // The planned lines are `byChild`'s, each child's stay lines then its fee lines: the order the sender sent.
+        const stayLineFlags = source.lines.byChild.flatMap((child) => [...child.stayLines.map(() => true), ...child.feeLines.map(() => false)]);
+        return confirmBilledCombinedGroupInvoice(planCombinedGroupInvoice({
           legacyKey,
           liveCoverage,
           children: source.lines.byChild.map((child) => ({ ...child, postedLegs: legs.get(child.bookingId) ?? [] })),
           taxRendering: source.taxRendering,
           hutFeeMapping: source.lines.hutFeeMapping,
           hutFeeItemCodeMap: source.lines.hutFeeItemCodeMap,
-        }), source.billedLines);
+        }), source.billedLines, stayLineFlags);
       }
       return planReplayedCombinedGroupInvoice({
         legacyKey,
@@ -361,11 +364,35 @@ export async function releaseCombinedGroupInvoiceManifest(input: {
         providerInvoiceId: settlement.xeroInvoiceId,
       });
     }
+    // #5478: a child's own primary invoice raised while this invoice covered its
+    // components recorded an ALREADY_COVERED conflict; its successor covers them now.
+    for (const bookingId of await releasedChildBookingIds(settlementId, invoiceId)) {
+      await coverPrimaryConflictAfterRelease(bookingId);
+    }
   } catch (error) {
     logger.error({ err: error, settlementId, invoiceId }, "Could not release the combined group invoice's export coverage; the void is unchanged");
   }
   return released;
 }
+
+/**
+ * The children one combined invoice's released manifests froze
+ * (`frozenMapping.children`, built and replayed plans alike), each once.
+ */
+async function releasedChildBookingIds(settlementId: string, invoiceId: string): Promise<string[]> {
+  const manifests = await prisma.memberMoneyExportManifest.findMany({
+    where: { documentRole: ROLE, settlementId, providerInvoiceId: invoiceId, release: { isNot: null } },
+    select: { frozenMapping: true },
+  });
+  const ids = new Set<string>();
+  for (const manifest of manifests) {
+    const children = FROZEN_CHILDREN.safeParse(manifest.frozenMapping);
+    for (const child of children.success ? children.data.children : []) ids.add(child.bookingId);
+  }
+  return [...ids];
+}
+
+const FROZEN_CHILDREN = z.object({ children: z.array(z.object({ bookingId: z.string() })) });
 
 /** One page of the cover-release sweep, and how many pages one run reads at most (5,000 VOIDs). */
 export const COMBINED_COVER_SWEEP_PAGE_SIZE = 100;

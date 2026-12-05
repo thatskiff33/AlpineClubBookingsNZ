@@ -543,7 +543,8 @@ async function nextCoverageGeneration(db: Db, role: MemberMoneyExportDocumentRol
  * The whole components of `components` an invoice-family document still covers
  * (no release on its manifest), by `account` and `chargeIdentity`, with the
  * covering manifest's role, settlement and provider invoice. What a combined group invoice checks
- * before it claims a child's components (ALP-437).
+ * before it claims a child's components (ALP-437), and a primary invoice before
+ * it claims its booking's (#5478): either one's plan is then ALREADY_COVERED.
  */
 export async function readLiveInvoiceCoverage(
   db: Db,

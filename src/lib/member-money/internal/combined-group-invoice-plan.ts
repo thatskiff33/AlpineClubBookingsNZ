@@ -1,10 +1,13 @@
 import type { LineItem } from "xero-node";
-import type { MemberMoneyAccount, MemberMoneyExportConflictReason } from "@prisma/client";
+import type { MemberMoneyExportConflictReason } from "@prisma/client";
+import { providerAmountToCents } from "../../money-provider-amount";
 import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
 import type { PrimaryInvoiceLineInput } from "../../xero-primary-invoice-lines";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import type { PostedRevenueLeg } from "./components";
+import { alreadyCoveredPlan, type LiveInvoiceCoverage } from "./invoice-live-cover";
 import {
+  confirmBilledPrimaryInvoice,
   coverBookingInvoiceLines,
   frozenHutFeeMapping,
   frozenLineCodes,
@@ -39,12 +42,6 @@ import {
 
 /** The plan's shape is the primary invoice's: lines, key, hash, mapping, and coverage or a conflict. */
 export type CombinedGroupInvoicePlan = PrimaryInvoicePlan;
-
-/** A component an invoice-family document still covers (`readLiveInvoiceCoverage`). */
-export interface LiveInvoiceCoverage {
-  account: MemberMoneyAccount;
-  chargeIdentity: string;
-}
 
 /** One child as the sender built it, with its posted charge legs. */
 export interface CombinedGroupInvoiceChild {
@@ -167,10 +164,56 @@ function settle(
   const conflictPlan = (reason: MemberMoneyExportConflictReason, problem: string): CombinedGroupInvoicePlan =>
     ({ outcome: "CONFLICT", lines, reason, problem, ...rendering([]) });
   if (childConflict) return conflictPlan(childConflict.reason, childConflict.problem);
-  const taken = coverage.find((c) => key.liveCoverage.some((live) => live.account === c.account && live.chargeIdentity === c.chargeIdentity));
-  if (taken) return conflictPlan("ALREADY_COVERED", `${taken.chargeIdentity} is already covered by another invoice`);
+  const covered: CombinedGroupInvoicePlan = { outcome: "COVERED", lines, coverage, ...rendering(coverage) };
+  const live = alreadyCoveredPlan(covered, key.liveCoverage);
+  if (live.outcome === "CONFLICT") return live;
   if (coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== lineTotalCents) {
     return conflictPlan("STAY_CENTS", "the lines' total is not what the components carry");
   }
-  return { outcome: "COVERED", lines, coverage, ...rendering(coverage) };
+  return covered;
+}
+
+/**
+ * Hold a built combined plan to the invoice Xero returned (#5479). First the
+ * primary invoice's own check (`confirmBilledPrimaryInvoice`, `INV-SSOT`): the
+ * same stay and fee cents, the same tax on each line. Then line by line, in the
+ * order sent, because the cents alone cannot see two children's lines swapped:
+ * the count, each line's trimmed description, quantity and unit amount in cents.
+ * `stayLineFlags[i]` says whether planned line `i` is a stay line. The first
+ * difference is a conflict covering nothing, `STAY_CENTS` on a stay line else
+ * `FEE_CENTS`.
+ */
+export function confirmBilledCombinedGroupInvoice(
+  plan: CombinedGroupInvoicePlan,
+  billedLines: ReadonlyArray<LineItem>,
+  stayLineFlags: readonly boolean[],
+): CombinedGroupInvoicePlan {
+  const confirmed = confirmBilledPrimaryInvoice(plan, billedLines);
+  if (confirmed.outcome !== "COVERED") return confirmed;
+  const difference = firstLineDifference(confirmed.lines, billedLines);
+  if (!difference) return confirmed;
+  return {
+    legacyKey: confirmed.legacyKey,
+    payloadHash: confirmed.payloadHash,
+    lineTotalCents: confirmed.lineTotalCents,
+    lines: confirmed.lines,
+    outcome: "CONFLICT",
+    reason: stayLineFlags[difference.index] === false ? "FEE_CENTS" : "STAY_CENTS",
+    problem: `the invoice Xero returned bills other lines than were planned: ${difference.problem}`,
+    frozenMapping: { ...confirmed.frozenMapping, componentTaxCodes: [] },
+  };
+}
+
+/** The first line the billed invoice does not bill as planned, or null when every line matches. */
+function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): { index: number; problem: string } | null {
+  for (let index = 0; index < Math.max(planned.length, billed.length); index += 1) {
+    const want = planned[index];
+    const got = billed[index];
+    if (!want || !got) return { index: Math.min(index, planned.length - 1), problem: `${planned.length} lines planned, ${billed.length} billed` };
+    const line = `line ${index + 1}`;
+    if ((want.description ?? "").trim() !== (got.description ?? "").trim()) return { index, problem: `${line}'s description differs` };
+    if (Number(want.quantity ?? 1) !== Number(got.quantity ?? 1)) return { index, problem: `${line}'s quantity differs` };
+    if (providerAmountToCents(want.unitAmount) !== providerAmountToCents(got.unitAmount)) return { index, problem: `${line}'s unit amount differs` };
+  }
+  return null;
 }
