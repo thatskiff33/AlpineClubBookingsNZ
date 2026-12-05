@@ -7,7 +7,7 @@ import {
   lateCaptureNotableRefundCents,
   readLateCaptureXeroReceipt,
 } from "@/lib/late-capture-xero-receipt";
-import { cardRefundIdOfNoteRow, type CardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { cardRefundIdOfNoteRow, readCardRefundNoteShare, type CardRefundNoteShare } from "@/lib/card-refund-own-note-share";
 
 /**
  * WHAT ROOM A LATE CAPTURE'S RECEIPT LEAVES FOR ITS REFUND NOTES: the
@@ -21,6 +21,7 @@ type NoteRoomStore = Pick<
   Prisma.TransactionClient,
   "manualRefundTask" | "paymentRefund" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
 >;
+type ShareRoomStore = NoteRoomStore & Parameters<typeof readCardRefundNoteShare>[0];
 
 /** The capture's own succeeded refunds (`PaymentRefund.stripePaymentIntentId`), the one sizing of its notes. */
 export async function readLateCaptureCardRefunds(db: Pick<Prisma.TransactionClient, "paymentRefund">, paymentId: string, paymentIntentId: string) {
@@ -89,4 +90,25 @@ export async function capLateCaptureCardRefundNoteCents(
   if (notableCents >= refundedCents) return share.uncoveredCents;
   const otherNotesCents = await sumLateCaptureNotedCents(db, paymentId, paymentIntentId, { exceptCardRefundId: cardRefundId });
   return Math.max(0, Math.min(share.uncoveredCents, notableCents - otherNotesCents - share.coveredCents));
+}
+
+/**
+ * #5343: a card refund's own share (`readCardRefundNoteShare`) and the most
+ * its note may answer now (`roomCents`): the share's uncovered cents, held to
+ * a late capture's receipt where the note names one (above). The one read the
+ * enqueue and the note's execution both size a card refund's own note by.
+ * Null when the payment has no such refund row.
+ */
+export async function readCardRefundNoteRoom(
+  db: ShareRoomStore,
+  paymentId: string,
+  cardRefundId: string,
+  paymentIntentId: string | null | undefined,
+): Promise<(CardRefundNoteShare & { roomCents: number }) | null> {
+  const share = await readCardRefundNoteShare(db, paymentId, cardRefundId);
+  if (!share) return null;
+  const roomCents = paymentIntentId
+    ? await capLateCaptureCardRefundNoteCents(db, paymentId, paymentIntentId, cardRefundId, share)
+    : share.uncoveredCents;
+  return { ...share, roomCents };
 }

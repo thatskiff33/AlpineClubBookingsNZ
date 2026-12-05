@@ -17,8 +17,8 @@ import {
   readPaidAnotherWayCloseShare,
 } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
-import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
-import { capLateCaptureCardRefundNoteCents } from "@/lib/late-capture-note-room";
+import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -972,14 +972,10 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // card-note cover that would shrink it.
       noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
     } else if (options?.cardRefundId) {
-      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap.
-      const share = await readCardRefundNoteShare(db, paymentId, options.cardRefundId);
+      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap; #5343: within a late capture's receipt.
+      const share = await readCardRefundNoteRoom(db, paymentId, options.cardRefundId, options.paymentIntentId);
       if (!share) throw new Error(`Refusing to queue a Xero refund note for payment ${paymentId}: its card refund ${options.cardRefundId} is not on this payment`);
-      // #5343: one naming a late capture is held to what its receipt recorded, as when it is sent.
-      const roomCents = options.paymentIntentId
-        ? await capLateCaptureCardRefundNoteCents(db, paymentId, options.paymentIntentId, options.cardRefundId, share)
-        : share.uncoveredCents;
-      noteAmountCents = Math.min(refundAmountCents, roomCents);
+      noteAmountCents = Math.min(refundAmountCents, share.roomCents);
       cardRefundCoveredCents = share.coveredCents;
     } else {
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
