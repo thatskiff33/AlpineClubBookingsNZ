@@ -69,6 +69,7 @@ const mocks = vi.hoisted(() => ({
   lockBookingRow: vi.fn(),
   disputes: [] as { stripeDisputeId: string; status: string; amountCents: number; paymentId: string | null }[],
   restoreHandBackObligation: vi.fn(),
+  reverseHandBackCloseOut: vi.fn(),
   // A booking event after the dismissal: CANCELLED with no reason unless the test says otherwise.
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
   dismissalAudit: null as { metadata: Record<string, unknown> } | null,
@@ -104,6 +105,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   resolveBookingDoorClock: async () => ({ zone: "Pacific/Auckland", journal: { journalActive: true } }),
   restoreHandBackObligation: (...a: unknown[]) => mocks.restoreHandBackObligation(...a),
+  reverseHandBackCloseOut: (...a: unknown[]) => mocks.reverseHandBackCloseOut(...a),
 }));
 
 import {
@@ -235,6 +237,8 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
         status: ManualRefundTaskStatus.OPEN,
         completedAt: null,
         completedByMemberId: null,
+        // #5355: the four-way dismissal's outcome describes the closure undone here.
+        dismissalOutcome: null,
       },
     });
     // And NOTHING about the money is touched: no amount, no direction. A
@@ -832,6 +836,31 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
     expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
     expect(mocks.restoreHandBackObligation).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ origin: "OFFICER" }));
     expect(mocks.restoreHandBackObligation.mock.calls[0]![2]).not.toHaveProperty("concession");
+  });
+
+  // #5355: a hand-back the member declined (the club kept it) has its close-out reversed, after the claim and before the
+  // restore, under its Payment row (the keep's order). MUTATION: skipping the reversal fails the first case; reversing
+  // on any other outcome fails the second.
+  it("#5355: a kept hand-back (a card shortfall's bank part): Payment row before the claim, then its close-out reversed, then the restore", async () => {
+    mocks.findUnique.mockResolvedValue({ ...CHECK_PART, occurrenceKey: "cancel-card-shortfall:booking-1", dismissalOutcome: "CLUB_KEEPS" });
+
+    await reopen();
+
+    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
+    expect(mocks.reverseHandBackCloseOut).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), { bookingId: "booking-1", taskId: "task-1", actorMemberId: "admin-1" });
+    expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.reverseHandBackCloseOut.mock.invocationCallOrder[0]!);
+    expect(mocks.reverseHandBackCloseOut.mock.invocationCallOrder[0]).toBeLessThan(mocks.restoreHandBackObligation.mock.invocationCallOrder[0]!);
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dismissalOutcome: null }) }));
+  });
+
+  it("#5355: one raised in error is restored like any dismissal, with no close-out to reverse and no Payment row before the claim", async () => {
+    mocks.findUnique.mockResolvedValue({ ...CHECK_PART, occurrenceKey: "cancel-card-shortfall:booking-1", dismissalOutcome: "RAISED_IN_ERROR" });
+
+    await reopen();
+
+    expect(calls).not.toContain("paymentRow");
+    expect(mocks.reverseHandBackCloseOut).not.toHaveBeenCalled();
+    expect(mocks.restoreHandBackObligation).toHaveBeenCalledTimes(1);
   });
 
   it("CONTROL: a task the journal holds no hand-back debt for (a group organiser's) takes no booking row and restores nothing", async () => {
