@@ -13,6 +13,8 @@
  * bodies. Each check reads the body itself, never a list of its fields.
  */
 
+import { compareOrdinal } from "@/lib/ordinal-order";
+
 import { hutFeeGridChanged, hutFeeSaveBody } from "./hut-fee-grid";
 import type { AccountMappings, EntranceFeeMap, HutFeeMap, HutFeeSaveBody } from "./types";
 
@@ -29,7 +31,7 @@ function withoutUnset(value: unknown): unknown {
   const set = Object.entries(value)
     .map(([key, entry]) => [key, withoutUnset(entry)] as const)
     .filter(([, entry]) => entry !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(([a], [b]) => compareOrdinal(a, b));
   return set.length > 0 ? Object.fromEntries(set) : undefined;
 }
 
