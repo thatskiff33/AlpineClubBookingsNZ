@@ -337,8 +337,12 @@ describe("#5355: the four-way Dismiss of a bank or cash hand-back", () => {
     expect((await response.json()).message).toBe("Refund closed: the member declined it, so the club keeps it.");
   });
 
-  it("refuses an unknown reason (400), resolving nothing", async () => {
-    const response = await POST(request({ resolution: "dismissed", confirmed: true, note: "x", dismissReason: "never-owed" }), { params });
+  it.each([
+    ["an unknown reason", { dismissReason: "never-owed" }],
+    ["a way it went back on a dismissal with no reason", { handedBackInCash: true }],
+    ["a way it went back on a member-declined answer", { dismissReason: "member-declined", handedBackInCash: false }],
+  ])("refuses %s (400), resolving nothing", async (_label, extra) => {
+    const response = await POST(request({ resolution: "dismissed", confirmed: true, note: "x", ...extra }), { params });
     expect(response.status).toBe(400);
     expect(mocks.resolveManualRefundTask).not.toHaveBeenCalled();
   });
