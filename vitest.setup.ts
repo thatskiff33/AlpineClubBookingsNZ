@@ -17,8 +17,10 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { beforeEach, vi } from "vitest";
+import { beforeEach, expect, inject, vi } from "vitest";
 import { SAFE_DEFAULT_CONFIG } from "@/config/club";
+
+import { applyRealdbTimeouts, RESOLVED_TIMEOUTS_KEY } from "./src/lib/__tests__/support/realdb-timeouts";
 
 // `server-only` is a Next.js guard that throws when a module is imported outside
 // a Server Component. Server-side libraries (e.g. member-photo.ts) legitimately
@@ -127,6 +129,14 @@ if (typeof window !== "undefined") {
     window.sessionStorage.clear();
   });
 }
+
+// #5351: the one timeout policy for real-PostgreSQL files. A realdb file run
+// cold and alone loads its whole module graph inside its first hook or test,
+// which outruns Vitest's 5 s / 10 s defaults. Applied whatever the race env, so
+// a realdb file that self-skips still sits inside the same limits. The values,
+// how they were sized and how to re-measure: docs/TESTING.md, "Realdb timeout
+// policy".
+applyRealdbTimeouts(expect.getState().testPath, inject(RESOLVED_TIMEOUTS_KEY), (limits) => vi.setConfig(limits));
 
 // #4367: real-PostgreSQL files share one race database, so they take turns
 // rather than running in parallel. Imported only when the race env is on.
