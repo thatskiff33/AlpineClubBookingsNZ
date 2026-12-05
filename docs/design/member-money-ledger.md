@@ -1248,7 +1248,9 @@ OPERATOR command ([maintenance](../MAINTENANCE.md#reconcile-and-census-card-refu
 A hand-back the club pays by bank transfer or in cash posts its refund debt
 (R05, scope `hand-back`) with the task, then pays it (R14, `hand-back-paid:<task>`)
 when the treasurer marks it paid. The payment is funded only from the receipts
-that completion placed the money on. Cash is never refused for a cap: the
+that completion placed the money on; a joiner's hand-back paid to the group
+organiser onto the child's payment mirror (#3949) has none, so its R14, by bank,
+pays the debt funded from no receipt (#5480). Cash is never refused for a cap: the
 applied part trims to what the debt still has open, and the rest debits the
 owner's receivable. A task raised before this milestone has no debt in the
 journal, so its payment posts unapplied (Dr receivable, Cr bank or cash).
@@ -1261,7 +1263,8 @@ dispute is lost, or reduced by a dispute lost for part of it, lost cents counted
 once across the payment's hand-backs, oldest first (owner decisions, 15 and 18
 Nov 2026, `INV-PAY-157`); each withdraws its debt, or that
 part of it, exactly (a part is a Dr refund payable, Cr receivable batch paying
-the debt). An
+the debt). An officer who puts any such dismissed hand-back back on the queue
+posts its debt again, as the dismissal withdrew it (#5197, #5480). An
 approved appeal's bank part posts its concession against goodwill first, as
 its card part does, so once paid the member owes nothing. A late capture the treasurer keeps closes the capture-return debt,
 then records the keep: collected against the booking for the cents an invoice
