@@ -44,9 +44,14 @@ import { BASELINE_XERO_TAX_RENDERING as BASELINE, xeroLineTax, type XeroTaxRende
 import type { PostedRevenueLeg } from "@/lib/member-money/internal/components";
 import { planPrimaryInvoiceUpdate, primaryInvoicePayloadHash } from "@/lib/member-money/internal/primary-invoice-plan";
 import {
+  confirmBilledSliceDocument,
   planSupplementaryBookingInvoice,
   type SupplementaryInvoicePlanInput,
 } from "@/lib/member-money/internal/supplementary-invoice-plan";
+import { clubTaxCode } from "@/lib/club-tax-settings";
+import { splitTaxInclusiveGross } from "@/lib/member-money";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { sanitizeForJson } from "@/lib/xero-sync";
 
 /** ALP-436 (#4525, Ledger M13): the supplementary invoice's planner and the primary invoice update's. */
 
@@ -75,6 +80,8 @@ function input(overrides: Partial<SupplementaryInvoicePlanInput> = {}): Suppleme
     priceLines: [{ kind: "night" }],
     sliceEvent: { eventKey: EVENT, reversed: false, legs: [leg("BOOKING_REVENUE", STAY, 4500), leg("FEE_REVENUE", FEE, 2000)] },
     postedLegs: [leg("BOOKING_REVENUE", STAY, 14000), leg("BOOKING_REVENUE", STAY, 4500), leg("FEE_REVENUE", FEE, 2000)],
+    // The suites before #5473 hold the builders' own lines; the journal's tax has its own below.
+    taxOverrides: null,
     ...overrides,
   };
 }
@@ -290,6 +297,134 @@ describe("planSupplementaryBookingInvoice (ALP-436)", () => {
   });
 });
 
+/**
+ * #5473: the journal's GST on a supplementary invoice. The booking's primary
+ * invoice billed 80.00 + 80.00 + 40.00 (26.09 of journal tax); an edit raised
+ * the stay to 240.00. The edit's event corrects the whole 200.00 stay charge
+ * (−26.09) and charges 240.00 again (31.30): its slice is 40.00 carrying 5.21,
+ * where Xero's own figure for a 40.00 line is 5.22.
+ */
+describe("the journal's GST on a supplementary invoice (#5473)", () => {
+  const treatment = { registered: true as const, rateBasisPoints: 1500, taxCode: clubTaxCode(1500), xeroTaxType: "OUTPUT2" };
+  /** A leg as the journal posts it, split at 15%: a negative gross posts as a debit. */
+  const taxedLeg = (account: PostedRevenueLeg["account"], chargeIdentity: string, grossCents: number): PostedRevenueLeg => {
+    const split = splitTaxInclusiveGross(Math.abs(grossCents), treatment)!;
+    return leg(account, chargeIdentity, grossCents, { amountCents: split.netCents, netCents: split.netCents, taxCents: split.taxCents, taxCode: split.taxCode });
+  };
+  const taxedLine = (description: string, cents: number): LineItem => ({ description, quantity: 1, unitAmount: cents / 100, taxType: "OUTPUT2", accountCode: "201" });
+  const editUp = { eventKey: EVENT, reversed: false, legs: [taxedLeg("BOOKING_REVENUE", STAY, -20_000), taxedLeg("BOOKING_REVENUE", STAY, 24_000), taxedLeg("FEE_REVENUE", FEE, 2000)] };
+  const taxed = (over: Partial<SupplementaryInvoicePlanInput> = {}) => input({
+    lines: [taxedLine("Extra night", 4000), changeFeeLineItem(2000, mapping, BASELINE)],
+    sliceEvent: editUp,
+    postedLegs: [taxedLeg("BOOKING_REVENUE", STAY, 20_000), ...editUp.legs],
+    taxOverrides: "ON",
+    ...over,
+  });
+  const lineTax = (lines: LineItem[]) => lines.map((line) => providerAmountToCents(line.taxAmount));
+
+  it("carries the slice's journal tax on the stay line and the fee's on the fee line", () => {
+    const plan = planSupplementaryBookingInvoice(taxed());
+    expect(plan.outcome).toBe("COVERED");
+    expect(splitTaxInclusiveGross(4000, treatment)!.taxCents).toBe(522); // Xero's own figure
+    expect(lineTax(plan.lines)).toEqual([521, splitTaxInclusiveGross(2000, treatment)!.taxCents]);
+    expect(plan.lines.map((line) => ({ ...line, taxAmount: undefined }))).toEqual(taxed().lines.map((line) => ({ ...line, taxAmount: undefined })));
+    expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
+    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: [521, 261] });
+  });
+
+  it("shares the slice's tax across the stay lines only, signed on a removed night", () => {
+    const lines = [taxedLine("Night added", 9000), changeFeeLineItem(2000, mapping, BASELINE), taxedLine("Night removed", -5000)];
+    const plan = planSupplementaryBookingInvoice(taxed({ lines }));
+    const [added, fee, removed] = lineTax(plan.lines) as number[];
+    expect(added! + removed!).toBe(521);
+    expect(removed).toBeLessThan(0);
+    expect(fee).toBe(261);
+  });
+
+  it("bills a second ask's closure with its own tax and no fee", () => {
+    const closure = { eventKey: "review-close:task-9:line-1", reversed: false, legs: [taxedLeg("BOOKING_REVENUE", STAY, -20_000), taxedLeg("BOOKING_REVENUE", STAY, 23_000)] };
+    const plan = planSupplementaryBookingInvoice(taxed({ anchor: { kind: "SECOND_ASK", modificationId: MOD, taskId: "task-9" }, lines: [taxedLine("Further amount", 3000)], sliceEvent: closure }));
+    expect(lineTax(plan.lines)).toEqual([splitTaxInclusiveGross(23_000, treatment)!.taxCents - splitTaxInclusiveGross(20_000, treatment)!.taxCents]);
+  });
+
+  it("sends the builders' lines byte for byte when paused, unregistered or in conflict", () => {
+    const paused = planSupplementaryBookingInvoice(taxed({ taxOverrides: "PAUSED" }));
+    expect(paused.lines).toEqual(taxed().lines);
+    expect(paused).toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "PAUSED" } });
+    expect(paused.payloadHash).toBe(primaryInvoicePayloadHash(taxed().lines));
+
+    const noTax = { lineAmountTypes: LineAmountTypes.NoTax } as XeroTaxRendering;
+    const unregistered = planSupplementaryBookingInvoice(taxed({ taxRendering: noTax, lines: [stayLine(4000), changeFeeLineItem(2000, mapping, noTax)] }));
+    expect(unregistered).toMatchObject({ outcome: "COVERED" });
+    expect(unregistered.lines.every((line) => line.taxAmount === undefined)).toBe(true);
+    expect(unregistered.frozenMapping).not.toHaveProperty("taxAllocation");
+
+    const conflict = planSupplementaryBookingInvoice(taxed({ lines: [taxedLine("Extra night", 3900), changeFeeLineItem(2000, mapping, BASELINE)] }));
+    expect(conflict).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+    expect(conflict.lines.every((line) => line.taxAmount === undefined)).toBe(true);
+  });
+
+  it("is TAX_CENTS, sending the builders' lines, when the journal records no tax code or its tax cannot be shared", () => {
+    const untaxed = { ...editUp, legs: editUp.legs.map((l) => (l.account === "BOOKING_REVENUE" ? { ...l, taxCode: null } : l)) };
+    const noCode = planSupplementaryBookingInvoice(taxed({ sliceEvent: untaxed }));
+    expect(noCode).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS" });
+    expect(noCode.lines).toEqual(taxed().lines);
+
+    const tooMuch = { ...editUp, legs: [...editUp.legs.slice(0, 1), { ...editUp.legs[1]!, taxCents: 9_000 }, editUp.legs[2]!] };
+    expect(planSupplementaryBookingInvoice(taxed({ sliceEvent: tooMuch }))).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS" });
+  });
+
+  describe("confirmBilledSliceDocument", () => {
+    const plan = () => planSupplementaryBookingInvoice(taxed());
+    const replan = (lines: LineItem[]) => planSupplementaryBookingInvoice(taxed({ lines, taxOverrides: null }));
+    const stored = (lines: LineItem[]) => sanitizeForJson(lines) as LineItem[];
+    /** Xero's own figure on each line, as a create without `TaxAmount` would come back. */
+    const xeroOwn = (lines: LineItem[]) => lines.map((line) => ({ ...line, taxAmount: splitTaxInclusiveGross(Math.round((line.unitAmount ?? 0) * 100), treatment)!.taxCents / 100 }));
+
+    it("keeps the plan when Xero returns the tax it was sent", () => {
+      const sent = plan().lines;
+      expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierSent: [], replan })).toEqual(plan());
+    });
+
+    it("is TAX_CENTS, recording the lines sent, when Xero changed a line's tax and no earlier attempt explains it", () => {
+      const sent = plan().lines;
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierSent: [], replan });
+      expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", frozenMapping: { componentTaxCodes: [] } });
+      expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(sent));
+    });
+
+    it("is TAX_CENTS when the journal's tax moved between the send and the record", () => {
+      const sentEarlier = plan().lines.map((line, index) => (index === 0 ? { ...line, taxAmount: 5.22 } : line));
+      expect(confirmBilledSliceDocument(plan(), { sent: sentEarlier, billed: stored(sentEarlier), earlierSent: [], replan }))
+        .toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(sentEarlier) });
+    });
+
+    it("records a replay from the earlier attempt's stored lines, never re-allocated", () => {
+      // The first attempt went while paused, with no tax; Xero kept that document and answers this one with it.
+      const first = stored(taxed().lines);
+      const sent = plan().lines;
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierSent: [first], replan });
+      expect(confirmed).toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
+      expect(confirmed.lines).toEqual(first);
+      expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(first));
+    });
+
+    it("records a paused send's replay of an earlier taxed attempt from that attempt's lines", () => {
+      const first = stored(plan().lines);
+      const pausedPlan = planSupplementaryBookingInvoice(taxed({ taxOverrides: "PAUSED" }));
+      const confirmed = confirmBilledSliceDocument(pausedPlan, { sent: pausedPlan.lines, billed: first, earlierSent: [first], replan });
+      expect(confirmed).toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
+      expect(lineTax(confirmed.lines)).toEqual([521, 261]);
+    });
+
+    it("is STAY_CENTS when Xero's document bills other lines", () => {
+      const sent = plan().lines;
+      const billed = [{ ...sent[0]!, unitAmount: 39 }, sent[1]!];
+      expect(confirmBilledSliceDocument(plan(), { sent, billed, earlierSent: [], replan })).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+    });
+  });
+});
+
 describe("planPrimaryInvoiceUpdate (ALP-436)", () => {
   const lines = [stayLine(14000)];
   const primary = { id: "manifest-1", outcome: "COVERED" as const, lineTotalCents: 14000, providerInvoiceId: "inv-1" };
@@ -399,17 +534,25 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
   };
   const singleLine = (cents: number): LineItem => ({ description: "Booking modification - price adjustment (Booking booking-)", quantity: 1, unitAmount: cents / 100, taxType: "OUTPUT2", accountCode: "201" });
   const shareLine = (cents: number): LineItem => ({ description: "Agreed adjustment", quantity: 1, unitAmount: cents / 100, accountCode: "201" });
-  const record = (overrides: Partial<Parameters<typeof recordSupplementaryInvoiceManifest>[0]>) => recordSupplementaryInvoiceManifest({
-    bookingId: BOOKING,
-    anchor: { kind: "MODIFICATION", modificationId: MOD },
-    legacyKey: `xero-supplementary:${MOD}`,
-    lines: [stayLine(4500), changeFeeLineItem(2000, mapping, BASELINE)],
-    taxRendering: BASELINE,
-    priceLines: { source: "STORED", shareCount: 0 },
-    itemisedShareTaskIds: [],
-    providerInvoiceId: "inv-1",
-    ...overrides,
-  });
+  const record = (overrides: Partial<Parameters<typeof recordSupplementaryInvoiceManifest>[0]>) => {
+    // Sent as built and returned as sent, unless a case says otherwise.
+    const lines = overrides.lines ?? [stayLine(4500), changeFeeLineItem(2000, mapping, BASELINE)];
+    return recordSupplementaryInvoiceManifest({
+      bookingId: BOOKING,
+      anchor: { kind: "MODIFICATION", modificationId: MOD },
+      legacyKey: `xero-supplementary:${MOD}`,
+      lines,
+      taxRendering: BASELINE,
+      priceLines: { source: "STORED", shareCount: 0 },
+      itemisedShareTaskIds: [],
+      providerInvoiceId: "inv-1",
+      taxOverrides: null,
+      sentLines: lines,
+      billedLines: lines,
+      earlierSentLines: [],
+      ...overrides,
+    });
+  };
   const written = () => mocks.writeExportManifest.mock.calls.at(-1)?.[1];
 
   beforeEach(() => {
@@ -482,6 +625,23 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
         frozenMapping: { taxType: taxRendering.taxType ?? null, lineAmountTypes: taxRendering.lineAmountTypes },
       });
     }
+  });
+
+  it("re-plans under the mode the send used and records the journal's tax it sent (#5473)", async () => {
+    const built = [stayLine(4500), changeFeeLineItem(2000, mapping, BASELINE)];
+    const sent = built.map((line) => ({ ...line, taxAmount: 0 })); // the mocked journal posts no tax
+    await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: sent });
+    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [0, 0] } } });
+
+    // The journal's tax moved after the send: the lines sent no longer carry it.
+    const stale = sent.map((line, index) => (index === 0 ? { ...line, taxAmount: 0.01 } : line));
+    await record({ lines: built, taxOverrides: "ON", sentLines: stale, billedLines: stale });
+    expect(written()).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(stale), coverage: [] });
+
+    // Xero answered with an earlier attempt's document, sent with no tax: recorded from its stored lines.
+    const xeroOwn = sent.map((line) => ({ ...line, taxAmount: 1.23 }));
+    await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: xeroOwn, earlierSentLines: [built] });
+    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(built), frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
   });
 
   it("warns when a slice is already covered by another manifest, and notes a manifest-key race at info", async () => {

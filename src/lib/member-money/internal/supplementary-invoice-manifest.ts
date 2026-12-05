@@ -7,7 +7,14 @@ import { exactPrefix } from "../../prisma-exact-prefix";
 import { describeUniqueConstraintTarget } from "../../prisma-errors";
 import { CHARGE_LEG_SELECT, chargeLegsOf, readBookingChargeLegs } from "./booking-journal-read";
 import { memberMoneyEventKeys, reviewCloseKeyPrefix } from "./keys";
-import { planSupplementaryBookingInvoice, type SliceEvent, type SupplementaryAnchor } from "./supplementary-invoice-plan";
+import {
+  confirmBilledSliceDocument,
+  planSupplementaryBookingInvoice,
+  type SliceEvent,
+  type SupplementaryAnchor,
+  type SupplementaryInvoicePlan,
+  type SupplementaryInvoicePlanInput,
+} from "./supplementary-invoice-plan";
 import { writeExportManifest } from "./store";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 
@@ -21,6 +28,12 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
  * stays unwritten until the same operation runs again (a stated limit). No
  * advisory lock: the manifest changes no booking status or settlement money,
  * and its unique keys are the exclusion.
+ *
+ * #5473: the sender plans before it sends (`planSupplementaryInvoiceLines`) and
+ * sends the plan's lines, the journal's GST on each when COVERED and not
+ * paused. The recorder re-plans from the journal as it then stands, under the
+ * mode the send used, and holds the result to the lines sent and the lines
+ * Xero returned (`confirmBilledSliceDocument`).
  */
 
 /** The live journal a slice is cut from: the event's, with its revenue legs and whether a reversal stands against it. */
@@ -86,26 +99,58 @@ export async function readItemisedShareSliceEvents(
   return events;
 }
 
-/** Record the manifest for the supplementary invoice just sent. A key already recorded keeps its first row. Never throws. */
-export async function recordSupplementaryInvoiceManifest(input: {
-  bookingId: string;
-  anchor: SupplementaryAnchor;
-  legacyKey: string;
-  lines: LineItem[];
-  /** The booking's tax rendering the invoice was sent with (#4632), frozen beside its lines. */
+/** What the sender knows of the invoice it builds: the planner's input without the journal reads. */
+export interface SupplementaryInvoicePlanRequest extends Omit<SupplementaryInvoicePlanInput, "sliceEvent" | "shareEvents" | "postedLegs"> {
+  /** The booking's tax rendering the invoice is sent with (#4632), frozen beside its lines. */
   taxRendering: XeroTaxRendering;
-  priceLines: unknown;
-  /** The tasks whose settled shares the sent lines itemise; empty for the single line. */
+  /** The tasks whose settled shares the built lines itemise; empty for the single line. */
   itemisedShareTaskIds: readonly string[];
+}
+
+/** The journal a supplementary invoice is planned against: its slice event, its itemised shares and the booking's charge legs. */
+async function readSupplementaryJournal(input: SupplementaryInvoicePlanRequest) {
+  const { bookingId, anchor } = input;
+  return {
+    sliceEvent: await readSupplementarySliceEvent(prisma, bookingId, anchor),
+    shareEvents: await readItemisedShareSliceEvents(prisma, bookingId, anchor, input.itemisedShareTaskIds),
+    postedLegs: await readBookingChargeLegs(prisma, bookingId),
+  };
+}
+
+/**
+ * #5473: plan the supplementary invoice before it is sent, so the sender sends
+ * the plan's lines. Null (logged) when the journal cannot be read: the sender
+ * then sends the builders' lines under no overrides.
+ */
+export async function planSupplementaryInvoiceLines(input: SupplementaryInvoicePlanRequest): Promise<SupplementaryInvoicePlan | null> {
+  try {
+    return planSupplementaryBookingInvoice({ ...input, ...(await readSupplementaryJournal(input)) });
+  } catch (error) {
+    logger.error({ err: error, bookingId: input.bookingId }, "Could not plan the supplementary invoice's lines; it goes with Xero's own tax");
+    return null;
+  }
+}
+
+/** Record the manifest for the supplementary invoice just sent. A key already recorded keeps its first row. Never throws. */
+export async function recordSupplementaryInvoiceManifest(input: SupplementaryInvoicePlanRequest & {
+  /** The lines the invoice was sent with: the send-time plan's, or the builders' when there was none. */
+  sentLines: LineItem[];
+  /** The lines Xero says the returned invoice bills. */
+  billedLines: LineItem[];
+  /** The lines each earlier attempt under the key stored, read before this one stored its own (`readEarlierSentLines`). */
+  earlierSentLines: LineItem[][];
   providerInvoiceId: string;
 }): Promise<void> {
   const { bookingId, providerInvoiceId } = input;
   try {
-    const plan = planSupplementaryBookingInvoice({
-      ...input,
-      sliceEvent: await readSupplementarySliceEvent(prisma, bookingId, input.anchor),
-      shareEvents: await readItemisedShareSliceEvents(prisma, bookingId, input.anchor, input.itemisedShareTaskIds),
-      postedLegs: await readBookingChargeLegs(prisma, bookingId),
+    const journal = await readSupplementaryJournal(input);
+    const replan = (lines: LineItem[], taxOverrides: SupplementaryInvoicePlanInput["taxOverrides"]) =>
+      planSupplementaryBookingInvoice({ ...input, ...journal, lines, taxOverrides });
+    const plan = confirmBilledSliceDocument(replan(input.lines, input.taxOverrides), {
+      sent: input.sentLines,
+      billed: input.billedLines,
+      earlierSent: input.earlierSentLines,
+      replan: (lines) => replan(lines, null),
     });
     const result = await prisma.$transaction((tx) => writeExportManifest(tx, {
       documentRole: "SUPPLEMENTARY_BOOKING_INVOICE",

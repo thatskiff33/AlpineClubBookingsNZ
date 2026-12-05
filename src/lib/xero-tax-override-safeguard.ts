@@ -5,8 +5,13 @@ import logger from "@/lib/logger";
 import type { XeroTaxOverrides } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
-import { lineTaxAmountsMatch, lineTaxMismatches, parseStoredLineTaxMismatches, type XeroLineTaxMismatch } from "@/lib/xero-line-tax-mismatches";
-import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import {
+  billsTheSameLines,
+  earlierAttemptSentOtherLineTax,
+  lineTaxMismatches,
+  parseStoredLineTaxMismatches,
+  type XeroLineTaxMismatch,
+} from "@/lib/xero-line-tax-mismatches";
 
 /**
  * THE LIVE SAFEGUARD ON THE JOURNAL'S GST (#5208, owner decisions 18 and 20 Nov
@@ -98,7 +103,7 @@ export async function recordXeroTaxOverrideMismatch(input: {
   /** The lines each earlier attempt under the same idempotency key stored. */
   earlierSent?: ReadonlyArray<ReadonlyArray<LineItem>>;
 }): Promise<void> {
-  if ((input.earlierSent ?? []).some((earlier) => !lineTaxAmountsMatch(earlier, input.sent))) {
+  if (earlierAttemptSentOtherLineTax(input.earlierSent ?? [], input.sent)) {
     logger.info({ bookingId: input.bookingId, xeroSyncOperationId: input.xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its invoice; GST not compared");
     return;
   }
@@ -132,12 +137,6 @@ export async function recordXeroTaxOverrideMismatch(input: {
     }
     logger.error({ err: error, bookingId, providerInvoiceId, xeroSyncOperationId, lines }, "Could not record a GST mismatch Xero returned; the GST overrides were NOT paused");
   }
-}
-
-/** Whether Xero's reply carries the lines sent, each billing the same cents. */
-function billsTheSameLines(sent: ReadonlyArray<LineItem>, returned: ReadonlyArray<LineItem>): boolean {
-  return sent.length === returned.length
-    && sent.every((line, index) => invoiceLineItemsTotalCents([line]) === invoiceLineItemsTotalCents([returned[index]!]));
 }
 
 /**
