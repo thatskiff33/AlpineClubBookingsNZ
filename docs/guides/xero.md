@@ -341,6 +341,13 @@ check on [System Health](health.md) warns if that changes later in Xero. A
 failed card refund's reversal invoice is coded like the card refund note it
 undoes, even if the mapping has changed since.
 
+A **Hut Fee Refunds** item, if you set one, goes on the credit note for a bank
+refund to a group organiser, as it does on other refund notes (#5565). With an
+item and no account chosen, Xero uses the item's own account; with both, the
+line carries the item and your chosen account. Waiving an unpaid organiser
+extra is not a refund: its credit note uses the refunds account without the
+item.
+
 **Save refuses the wrong kind of account.** When you set or change a mapping,
 the app checks the code against your chart of accounts, reading it from Xero
 first if its copy is more than an hour old, and refuses, for example, an asset,

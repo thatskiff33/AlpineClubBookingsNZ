@@ -1,0 +1,1 @@
+- Bank refunds for organiser extras now use the configured Hut Fee Refunds item in Xero. Waivers of unpaid extras still use only the refunds account.

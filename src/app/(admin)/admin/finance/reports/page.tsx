@@ -23,7 +23,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import type { RevenueGranularity } from "@/lib/admin-reports";
-import { getRevenueGranularityLabel } from "@/lib/admin-reports";
+import { buildRevenueCsvRows, getRevenueGranularityLabel } from "@/lib/admin-reports";
 import { bookingStatusLabel } from "@/lib/status-colors";
 import { DateRangeControls } from "@/components/admin/date-range-controls";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
@@ -399,14 +399,7 @@ export default function ReportsPage() {
     }
     rows.push([]);
     rows.push([`Booked Revenue by ${revenueGranularityLabel}`]);
-    rows.push([revenueGranularityLabel, "Booked Revenue", "Distinct Bookings"]);
-    for (const entry of data.revenue) {
-      rows.push([
-        entry.tooltipLabel,
-        formatCentsPlain(entry.revenueCents),
-        String(entry.bookingCount),
-      ]);
-    }
+    rows.push(...buildRevenueCsvRows(data.revenueGranularity, data.revenue));
     rows.push([]);
     rows.push(["Booking Trends by Week"]);
     rows.push([

@@ -1,4 +1,4 @@
-import { releaseSavedCardChargeClaim, runSavedCardClaimRelease } from "@/lib/saved-card-charge-claim";
+import { releaseSavedCardChargeClaim, runSavedCardClaimRelease, savedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { NextRequest, NextResponse } from "next/server";
@@ -384,7 +384,7 @@ export async function POST(request: NextRequest) {
               "charge-saved-method: the booking lost its CONFIRMED claim to another actor before the release; leaving it as it is (#3267)"
             );
           }
-          return { released: false };
+          return { released: false, statusFound: current?.status ?? null };
         }
         return releaseSavedCardChargeClaim(tx, {
           bookingId,
@@ -392,7 +392,7 @@ export async function POST(request: NextRequest) {
           previousRange,
         });
       }, { bookingId, lodgeId });
-      return outcome.ok; // `false` (#4993): still CONFIRMED for the cron's recovery (#5279)
+      return savedCardReleaseOutcome(outcome);
     };
     claimReleaser = async () => {
       await releaseChargeClaim();
@@ -480,7 +480,7 @@ export async function POST(request: NextRequest) {
       // #4300 (`INV-PAY-138`): superseded, so going back; nothing paid, so the claim is released.
       if (reconciliation.outcome === "superseded_capture") {
         claimReleaser = null;
-        await releaseChargeClaim().catch((err) => logger.error({ err, bookingId }, "Could not release the claim of a refused superseded charge (#4300)"));
+        await releaseChargeClaim();
         return NextResponse.json({ success: false, ...SUPERSEDED_CHARGE_NOT_SETTLED_BODY, paymentIntentId: paymentIntent.id }, { status: 409 });
       }
 
@@ -506,18 +506,16 @@ export async function POST(request: NextRequest) {
       // The intent exists but did not capture (3DS challenge outstanding, still
       // processing, or — on a replay — an earlier attempt that has since died).
       // Record what Stripe answered on the attempt row inside the locked
-      // release, forward only, then hand the claim back if it is still ours:
-      // PENDING with its hold restored (or, if the release lost, CONFIRMED until
-      // the cron's recovery, #5279), and the webhook or next attempt resolves it.
-      const claimReleased = await releaseChargeClaim({
+      // release, forward only, then hand the claim back if it is still ours.
+      const release = await releaseChargeClaim({
         attemptRowId: claim.attempt.attemptRowId,
         paymentIntent,
       });
       claimReleaser = null;
-      const account = describeUnsettledPaymentIntent(paymentIntent.status, { claimReleased });
+      const account = describeUnsettledPaymentIntent(paymentIntent.status, release);
       logger.warn(
-        { bookingId, piStatus: paymentIntent.status, claimReleased, memberId: bookingOwner(booking).memberId },
-        "Off-session charge did not capture; `claimReleased` says whether the booking went back to PENDING (#3267, #5279)"
+        { bookingId, piStatus: paymentIntent.status, release, memberId: bookingOwner(booking).memberId },
+        "Off-session charge did not capture; `release` is what the claim release found, and only `released` put the booking back to PENDING (#3267, #5346)"
       );
       // Alert admins so they can contact the member to complete payment
       // manually — with the amount that was actually asked for (the post-lock
@@ -570,12 +568,7 @@ export async function POST(request: NextRequest) {
     // #3267): CONFIRMED -> PENDING with the hold restored, beds reconciled.
     // Never after a capture — CONFIRMED keeps the beds the member paid for.
     if (claimReleaser && !paymentSucceeded) {
-      await claimReleaser().catch((revertErr) =>
-        logger.error(
-          { err: revertErr },
-          "Failed to release charge-saved-method charge claim"
-        )
-      );
+      await claimReleaser();
     }
 
     // A charge that THREW with nothing captured: admins hear about it, in

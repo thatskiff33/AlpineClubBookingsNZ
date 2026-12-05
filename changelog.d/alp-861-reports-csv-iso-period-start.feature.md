@@ -1,0 +1,2 @@
+- **The Reports CSV now gives each revenue period's start as a plain `YYYY-MM-DD` date (#5348).**
+  The "Booked Revenue by Day/Week/Month" table in the downloaded CSV has a new first column, **Period start (ISO)**: the day, the Monday the week starts on, or the first of the month, for example `2026-11-03`. It reads the same whatever date style the club uses, so the table sorts in date order and imports into a spreadsheet or accounts package without the dates being misread. The period text column after it, the amounts and the PDF are unchanged. Nothing to do after upgrading.
