@@ -25,6 +25,7 @@ import {
   planReplayedCombinedGroupInvoice,
   type CombinedGroupInvoicePlan,
 } from "./combined-group-invoice-plan";
+import { alreadyCoveredPlan } from "./invoice-live-cover";
 import { coverPrimaryConflictAfterRelease, sweepCoverablePrimaryConflicts } from "./primary-invoice-manifest";
 import { coveredAfterReleaseKey, isCoverableConflict, readLiveInvoiceCoverage, releaseExportCoverage, writeExportManifest } from "./store";
 
@@ -160,27 +161,30 @@ export async function recordCombinedGroupInvoiceManifest(
           .map((child) => child.id);
     const attemptKey = groupSettlementInvoiceCreateKey(settlementId, source.kind === "BUILT" ? source.attempt : stored!.attempt);
 
-    /** The plan under `legacyKey`, against the children's posted legs and what every invoice covers now. */
+    /**
+     * The plan under `legacyKey`, against the children's posted legs, then
+     * (built) the lines Xero billed, and last what every invoice covers now.
+     * In that order: a plan another check refuses must never be recorded as
+     * ALREADY_COVERED, which a later release would turn into cover (#5479).
+     */
     const planUnder = async (tx: Db, legacyKey: string): Promise<CombinedGroupInvoicePlan> => {
       const { children, liveCoverage } = await readChildren(tx, childIds);
-      if (source.kind === "BUILT") {
-        const legs = new Map(children.map((child) => [child.bookingId, child.postedLegs]));
-        return confirmBilledCombinedGroupInvoice(planCombinedGroupInvoice({
+      const legs = new Map(children.map((child) => [child.bookingId, child.postedLegs]));
+      const planned = source.kind === "BUILT"
+        ? confirmBilledCombinedGroupInvoice(planCombinedGroupInvoice({
           legacyKey,
-          liveCoverage,
           children: source.lines.byChild.map((child) => ({ ...child, postedLegs: legs.get(child.bookingId) ?? [] })),
           taxRendering: source.taxRendering,
           hutFeeMapping: source.lines.hutFeeMapping,
           hutFeeItemCodeMap: source.lines.hutFeeItemCodeMap,
-        }), source.billedLines);
-      }
-      return planReplayedCombinedGroupInvoice({
-        legacyKey,
-        liveCoverage,
-        storedLines: stored!.storedLines,
-        storedLineAmountTypes: stored!.storedLineAmountTypes,
-        children,
-      });
+        }), source.billedLines)
+        : planReplayedCombinedGroupInvoice({
+          legacyKey,
+          storedLines: stored!.storedLines,
+          storedLineAmountTypes: stored!.storedLineAmountTypes,
+          children,
+        });
+      return alreadyCoveredPlan(planned, liveCoverage);
     };
     const write = (tx: Db, planned: CombinedGroupInvoicePlan) => writeExportManifest(tx, {
       documentRole: ROLE,

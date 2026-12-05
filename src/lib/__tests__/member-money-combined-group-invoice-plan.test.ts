@@ -78,7 +78,7 @@ function twoChildren(overrides: LegOverrides = {}) {
 
 const plan = (children: CombinedGroupInvoiceChild[], extra: Partial<Parameters<typeof planCombinedGroupInvoice>[0]> = {}) =>
   planCombinedGroupInvoice({
-    legacyKey: KEY, liveCoverage: [], children, taxRendering: BASELINE_XERO_TAX_RENDERING,
+    legacyKey: KEY, children, taxRendering: BASELINE_XERO_TAX_RENDERING,
     hutFeeMapping: mapping, hutFeeItemCodeMap: itemCodes, ...extra,
   });
 
@@ -136,13 +136,6 @@ describe("planCombinedGroupInvoice (#4525, ALP-437)", () => {
     expect(result).not.toHaveProperty("coverage");
     // The lines are still the sender's: a conflict never changes what was sent.
     expect(result.lines).toEqual([...directLines(4500, 0), ...directLines(4000, 2500)]);
-  });
-
-  it("is ALREADY_COVERED when another invoice still covers one of a child's components", () => {
-    const result = plan(twoChildren(), { liveCoverage: [{ account: "BOOKING_REVENUE", chargeIdentity: stay("child-b"),
-      documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: "inv-child-b" }] });
-    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
-    expect(result).not.toHaveProperty("coverage");
   });
 });
 
@@ -207,7 +200,7 @@ describe("planReplayedCombinedGroupInvoice (#4525, ALP-437)", () => {
   const stored = sanitizeForJson([...directLines(4500, 0), ...directLines(4000, 2500)]) as unknown as LineItem[];
 
   it("covers the children's components from the stored lines, rebuilding nothing", () => {
-    const result = planReplayedCombinedGroupInvoice({ legacyKey: KEY, liveCoverage: [], storedLines: stored, storedLineAmountTypes: "Inclusive", children });
+    const result = planReplayedCombinedGroupInvoice({ legacyKey: KEY, storedLines: stored, storedLineAmountTypes: "Inclusive", children });
     expect(result).toMatchObject({ outcome: "COVERED", lineTotalCents: 19500, frozenMapping: { source: "STORED_REQUEST", lineAmountTypes: "Inclusive" } });
     expect(result.outcome === "COVERED" && result.coverage.map((c) => c.chargeIdentity)).toEqual([stay("child-a"), stay("child-b"), "fee:child-b:1"]);
     // The same bytes a built plan hashes, so a replay of a built record is the same row.
@@ -216,7 +209,7 @@ describe("planReplayedCombinedGroupInvoice (#4525, ALP-437)", () => {
 
   it("is a conflict when the stored lines bill other cents than the children's components", () => {
     const short = [...stored.slice(0, -1)];
-    const result = planReplayedCombinedGroupInvoice({ legacyKey: KEY, liveCoverage: [], storedLines: short, storedLineAmountTypes: null, children });
+    const result = planReplayedCombinedGroupInvoice({ legacyKey: KEY, storedLines: short, storedLineAmountTypes: null, children });
     expect(result).toMatchObject({ outcome: "CONFLICT", reason: "FEE_CENTS" });
   });
 });

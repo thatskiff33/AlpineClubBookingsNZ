@@ -7,7 +7,6 @@ import type { PrimaryInvoiceLineInput } from "../../xero-primary-invoice-lines";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import type { PostedRevenueLeg } from "./components";
 import { coveredPlanAsConflict } from "./covered-plan-conflict";
-import { alreadyCoveredPlan, type LiveInvoiceCoverage } from "./invoice-live-cover";
 import {
   confirmBilledPrimaryInvoice,
   coverBookingInvoiceLines,
@@ -32,11 +31,12 @@ import {
  * Each child goes through the primary invoice's own match
  * (`coverBookingInvoiceLines`, `INV-SSOT`): its stay lines against its stay
  * charge, its change-fee line against its live fee components. Any child's
- * conflict is the invoice's conflict and nothing is covered. A component a
- * primary invoice or another combined invoice still covers, an earlier attempt
- * of the same settlement included, is `ALREADY_COVERED` (owner decision,
- * 25 Nov 2026). The recorder plans again under the conflict's successor key
- * once that cover is released, and this then answers COVERED.
+ * conflict is the invoice's conflict and nothing is covered. Live invoice
+ * cover is not read here: the recorder holds a plan this leaves COVERED, and
+ * (a built one) the billed lines confirm, to what every invoice still covers
+ * (`alreadyCoveredPlan`), so `ALREADY_COVERED` is only ever the answer for a
+ * plan nothing else refuses. It plans again under the conflict's successor key
+ * once that cover is released.
  * The Xero tax type and line-amount basis (the organiser's booking's treatment,
  * #4632) and the journal's tax codes are separate namespaces: both are frozen,
  * neither is translated.
@@ -59,7 +59,6 @@ export interface CombinedGroupInvoiceChild {
 interface CombinedGroupInvoiceKey {
   /** `groupSettlementInvoiceCreateKey(settlementId, attempt)`: the CREATE attempt the invoice was raised under. */
   legacyKey: string;
-  liveCoverage: readonly LiveInvoiceCoverage[];
 }
 
 /** Plan the combined invoice the sender built, child by child. */
@@ -145,7 +144,7 @@ export function planReplayedCombinedGroupInvoice(input: CombinedGroupInvoiceKey 
   });
 }
 
-/** The plan from a child conflict or the merged coverage: ALREADY_COVERED, then the total, then COVERED. */
+/** The plan from a child conflict or the merged coverage: the total, then COVERED. */
 function settle(
   key: CombinedGroupInvoiceKey,
   lines: LineItem[],
@@ -165,8 +164,6 @@ function settle(
   });
   const covered = { outcome: "COVERED" as const, lines, coverage, ...rendering(coverage) };
   if (childConflict) return coveredPlanAsConflict(covered, childConflict.reason, childConflict.problem);
-  const live = alreadyCoveredPlan(covered, key.liveCoverage);
-  if (live.outcome === "CONFLICT") return live;
   if (coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== lineTotalCents) {
     return coveredPlanAsConflict(covered, "STAY_CENTS", "the lines' total is not what the components carry");
   }
