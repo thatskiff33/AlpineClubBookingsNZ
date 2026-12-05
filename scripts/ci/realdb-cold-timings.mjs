@@ -1,0 +1,295 @@
+#!/usr/bin/env node
+// #5351: how long each real-PostgreSQL test file takes run COLD AND ALONE.
+//
+// CI runs a shard's realdb files in one `vitest run`, so modules are loaded and
+// transformed before most suites start. A file run on its own, on a fresh
+// database, with no transform cache, pays all of that inside its first hook or
+// test. That is how #5331's Xero suite passed CI and timed out at 5 s for a
+// reviewer. This script measures that case for every file, so the realdb
+// timeout policy (`src/lib/__tests__/support/realdb-timeouts.ts`) is sized
+// from figures rather than a guess. The figures it wrote last are in
+// `docs/REALDB_COLD_TIMINGS.md`.
+//
+// For each file, one at a time: recreate the race database from a template
+// migrated once, delete Vite's and Vitest's caches (the transform cache is what
+// makes a run cold), and run `vitest run <file>` with the `realdb-all` job's
+// env and limits far above any measurement, so a slow file is measured rather
+// than cut off. This module is also the run's reporter (the default export).
+//
+// It needs a THROWAWAY PostgreSQL the caller started, on a loopback high port
+// (the race-database guard refuses anything else), with the template database
+// already migrated:
+//
+//   createdb -h 127.0.0.1 -p 55442 -U postgres concurrency_race_tpl
+//   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55442/concurrency_race_tpl \
+//     pnpm exec prisma migrate deploy
+//   node scripts/ci/realdb-cold-timings.mjs --port 55442 --out /tmp/cold.jsonl \
+//     [--markdown docs/REALDB_COLD_TIMINGS.table.md] [file ...]
+//
+// With no files it measures every `*.realdb.test.ts` (`findRealdbFiles`),
+// quarantined ones included and marked. Results are appended to `--out` one
+// JSON line per file, and a file already there is not run again, so a killed
+// run resumes where it stopped.
+
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+
+import { isMainModule } from "../lib/is-main-module.mjs";
+import { findRealdbFiles, readQuarantine } from "./realdb-files.mjs";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** Vitest's defaults, which a realdb file relied on before the policy. */
+export const DEFAULT_TEST_TIMEOUT_MS = 5_000;
+export const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
+/** "Close to the limit": 80% of each default. */
+export const NEAR_FRACTION = 0.8;
+/** Far above any measurement, so a slow file is measured, not cut off. */
+const MEASURE_TIMEOUT_MS = 600_000;
+// The vitest run's limit: concurrency-lock-races takes about 9 minutes in CI.
+const RUN_TIMEOUT_MS = 30 * 60_000;
+const CACHE_DIRS = ["node_modules/.vitest-cache", "node_modules/.vite", "node_modules/.vite-temp"];
+const ERROR_EXCERPT_CHARS = 300;
+const RACE_DB = "concurrency_race_1881";
+const TEMPLATE_DB = "concurrency_race_tpl";
+
+/**
+ * One measured file as the reporter records it.
+ * @typedef {{ name: string, ms: number, timeoutMs: number | null, state: string }} TestTiming
+ * @typedef {{ name: string, ms: number }} HookTiming
+ * @typedef {{ file: string, quarantined?: boolean, wallMs: number, tests: TestTiming[],
+ *   hooks: HookTiming[], errors: string[] }} FileTiming
+ */
+
+const byMs = (a, b) => b.ms - a.ms;
+
+/**
+ * One file's verdict. A test's `timeoutMs` is null when it relied on the
+ * default; a test with its own limit is judged against that limit instead, so
+ * the default's threshold only applies to tests that used the default. Hook
+ * limits are not visible to a reporter, so every hook is judged against the
+ * default hook limit: a hook with its own larger limit shows as near or over,
+ * and the docs table says which ones have one.
+ * @param {FileTiming} timing
+ */
+export function summariseFile(timing) {
+  const ran = timing.tests.filter((test) => test.state === "passed" || test.state === "failed");
+  const failed = timing.tests.some((test) => test.state === "failed") || timing.errors.length > 0;
+  const status = failed ? "fail" : ran.length === 0 ? "skip" : "pass";
+  const onDefault = ran.filter((test) => test.timeoutMs === null).sort(byMs);
+  const overOwn = ran.filter((test) => test.timeoutMs !== null && test.ms > test.timeoutMs);
+  const slowestTest = [...ran].sort(byMs)[0] ?? null;
+  const slowestDefaultTest = onDefault[0] ?? null;
+  const slowestHook = [...timing.hooks].sort(byMs)[0] ?? null;
+  const flags = [];
+  if (slowestDefaultTest && slowestDefaultTest.ms >= DEFAULT_TEST_TIMEOUT_MS * NEAR_FRACTION) {
+    flags.push(slowestDefaultTest.ms >= DEFAULT_TEST_TIMEOUT_MS ? "test over 5 s" : "test near 5 s");
+  }
+  if (slowestHook && slowestHook.ms >= DEFAULT_HOOK_TIMEOUT_MS * NEAR_FRACTION) {
+    flags.push(slowestHook.ms >= DEFAULT_HOOK_TIMEOUT_MS ? "hook over 10 s" : "hook near 10 s");
+  }
+  if (overOwn.length > 0) flags.push("test over its own timeout");
+  return {
+    file: timing.file,
+    quarantined: Boolean(timing.quarantined),
+    status,
+    wallMs: timing.wallMs,
+    slowestTest,
+    slowestDefaultTest,
+    slowestHook,
+    flags,
+    error: timing.errors[0]?.slice(0, ERROR_EXCERPT_CHARS) ?? null,
+  };
+}
+
+/**
+ * Every file's verdict, slowest first, and the cold maxima the policy is sized
+ * from: the slowest test that relied on the default limit, and the slowest hook.
+ * @param {FileTiming[]} timings
+ */
+export function summariseTimings(timings) {
+  const files = timings.map(summariseFile).sort((a, b) => b.wallMs - a.wallMs);
+  const maxOf = (pick) =>
+    files.reduce((best, row) => {
+      const candidate = pick(row);
+      return candidate && (!best || candidate.ms > best.ms) ? { ...candidate, file: row.file } : best;
+    }, null);
+  return {
+    files,
+    flagged: files.filter((row) => row.flags.length > 0 || row.status === "fail"),
+    maxDefaultTest: maxOf((row) => row.slowestDefaultTest),
+    maxHook: maxOf((row) => row.slowestHook),
+  };
+}
+
+const seconds = (ms) => (ms === null || ms === undefined ? "–" : (ms / 1000).toFixed(1));
+const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+
+/** The summary as the markdown table `docs/REALDB_COLD_TIMINGS.md` carries. */
+export function renderTimingsTable(summary) {
+  const lines = [
+    "| File | Result | Wall s | Slowest test s | Slowest hook s | Flags |",
+    "| --- | --- | ---: | ---: | ---: | --- |",
+  ];
+  for (const row of summary.files) {
+    const result = row.quarantined ? `${row.status} (quarantined)` : row.status;
+    const test = row.slowestTest
+      ? `${seconds(row.slowestTest.ms)}${row.slowestTest.timeoutMs === null ? "" : ` (own ${seconds(row.slowestTest.timeoutMs)})`}`
+      : "–";
+    const hook = row.slowestHook ? `${seconds(row.slowestHook.ms)} ${row.slowestHook.name}` : "–";
+    const flags = [...row.flags, row.error ? `error: ${row.error}` : ""].filter(Boolean).join("; ");
+    lines.push(`| \`${row.file}\` | ${result} | ${seconds(row.wallMs)} | ${test} | ${cell(hook)} | ${cell(flags)} |`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The run's reporter: per test its time, state and own limit (null when it
+ * used the run's limit), and per suite or test hook group its time.
+ * Hook times come from the worker's throttled task updates, so each is good to
+ * about 100 ms, and a group of same-kind hooks on one suite is timed together.
+ * A test's time includes its `beforeEach`/`afterEach` hooks. Both are upper
+ * bounds on what one Vitest limit sees.
+ */
+export default class RealdbColdTimingsReporter {
+  constructor() {
+    this.tests = [];
+    this.hooks = [];
+    this.errors = [];
+    this.open = new Map();
+  }
+
+  onHookStart({ name, entity }) {
+    this.open.set(`${entity.id}:${name}`, performance.now());
+  }
+
+  onHookEnd({ name, entity }) {
+    const key = `${entity.id}:${name}`;
+    const started = this.open.get(key);
+    if (started === undefined) return;
+    this.open.delete(key);
+    const ms = Math.round(performance.now() - started);
+    // An empty hook group (most `beforeEach`es here) says nothing.
+    if (ms === 0) return;
+    const owner = entity.type === "module" ? "file" : entity.fullName;
+    this.hooks.push({ name: `${name} (${owner})`, ms });
+  }
+
+  onTestCaseResult(testCase) {
+    const result = testCase.result();
+    const timeout = testCase.task.timeout;
+    this.tests.push({
+      name: testCase.fullName,
+      ms: Math.round(testCase.diagnostic()?.duration ?? 0),
+      timeoutMs: timeout === MEASURE_TIMEOUT_MS || timeout === undefined ? null : timeout,
+      state: result.state,
+    });
+    for (const error of result.errors ?? []) this.errors.push(`${testCase.fullName}: ${error.message}`);
+  }
+
+  onTestModuleEnd(testModule) {
+    for (const error of testModule.errors()) this.errors.push(error.message);
+  }
+
+  onTestRunEnd(_modules, unhandledErrors) {
+    for (const error of unhandledErrors) this.errors.push(`unhandled: ${error.message}`);
+    const out = process.env.REALDB_COLD_TIMINGS_REPORT;
+    if (out) writeFileSync(out, JSON.stringify({ tests: this.tests, hooks: this.hooks, errors: this.errors }));
+  }
+}
+
+function parseArgs(argv) {
+  const options = { port: null, out: null, markdown: null, files: [] };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--port" || arg === "--out" || arg === "--markdown") {
+      const value = argv[(i += 1)];
+      if (!value) throw new Error(`${arg} needs a value`);
+      options[arg.slice(2)] = value;
+    } else if (arg.startsWith("--")) {
+      throw new Error(`Unknown option ${arg}`);
+    } else {
+      options.files.push(arg);
+    }
+  }
+  if (!options.port || !options.out) throw new Error("--port and --out are required");
+  return options;
+}
+
+function readDone(out) {
+  if (!existsSync(out)) return [];
+  return readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function psql(port, sql) {
+  const run = spawnSync("psql", ["-h", "127.0.0.1", "-p", port, "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-qc", sql], {
+    env: { ...process.env, PGPASSWORD: "postgres" },
+    encoding: "utf8",
+  });
+  if (run.status !== 0) throw new Error(`psql failed: ${run.stderr}`);
+}
+
+function measureFile(file, port, quarantined) {
+  psql(port, `DROP DATABASE IF EXISTS ${RACE_DB} WITH (FORCE)`);
+  psql(port, `CREATE DATABASE ${RACE_DB} TEMPLATE ${TEMPLATE_DB}`);
+  for (const dir of CACHE_DIRS) rmSync(resolve(REPO_ROOT, dir), { recursive: true, force: true });
+  const raceUrl = `postgresql://postgres:postgres@127.0.0.1:${port}/${RACE_DB}`;
+  const report = resolve(REPO_ROOT, "node_modules/.realdb-cold-timings-report.json");
+  rmSync(report, { force: true });
+  const started = performance.now();
+  const run = spawnSync(
+    "pnpm",
+    ["exec", "vitest", "run", file, `--testTimeout=${MEASURE_TIMEOUT_MS}`, `--hookTimeout=${MEASURE_TIMEOUT_MS}`,
+      "--reporter=./scripts/ci/realdb-cold-timings.mjs"],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      timeout: RUN_TIMEOUT_MS,
+      // The `realdb-all` job's env (.github/workflows/ci.yml).
+      env: {
+        ...process.env,
+        RUN_CONCURRENCY_RACE_TESTS: "1",
+        DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/tacbookings",
+        CONCURRENCY_RACE_DATABASE_URL: raceUrl,
+        DATA_MIGRATION_VERIFICATION_DATABASE_URL: raceUrl,
+        REALDB_COLD_TIMINGS_REPORT: report,
+      },
+    },
+  );
+  const wallMs = Math.round(performance.now() - started);
+  const recorded = existsSync(report)
+    ? JSON.parse(readFileSync(report, "utf8"))
+    : { tests: [], hooks: [], errors: [`no report (exit ${run.status ?? run.signal}): ${(run.stderr || run.stdout || "").slice(-ERROR_EXCERPT_CHARS)}`] };
+  return { file, quarantined, wallMs, ...recorded };
+}
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const quarantine = new Set(readQuarantine());
+  const files = options.files.length > 0 ? options.files : findRealdbFiles();
+  const done = new Set(readDone(options.out).map((row) => row.file));
+  for (const file of files) {
+    if (done.has(file)) continue;
+    const timing = measureFile(file, options.port, quarantine.has(file));
+    appendFileSync(options.out, `${JSON.stringify(timing)}\n`);
+    const row = summariseFile(timing);
+    console.log(`${row.status}\t${seconds(row.wallMs)}s\t${row.flags.join(", ")}\t${file}`);
+  }
+  const summary = summariseTimings(readDone(options.out));
+  if (options.markdown) writeFileSync(options.markdown, renderTimingsTable(summary));
+  console.log(`Slowest test on the default limit: ${JSON.stringify(summary.maxDefaultTest)}`);
+  console.log(`Slowest hook: ${JSON.stringify(summary.maxHook)}`);
+}
+
+if (isMainModule(import.meta.url)) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`realdb-cold-timings.mjs: ${error.message}`);
+    process.exitCode = 2;
+  }
+}

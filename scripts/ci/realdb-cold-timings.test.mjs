@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+
+import { renderTimingsTable, summariseFile, summariseTimings } from "./realdb-cold-timings.mjs";
+
+const test = (ms, overrides = {}) => ({ name: `test ${ms}`, ms, timeoutMs: null, state: "passed", ...overrides });
+const timing = (overrides = {}) => ({ file: "src/a.realdb.test.ts", wallMs: 1_000, tests: [test(100)], hooks: [], errors: [], ...overrides });
+
+describe("realdb cold timings: one file's verdict", () => {
+  it("passes a quick file with no flags", () => {
+    expect(summariseFile(timing())).toMatchObject({ status: "pass", flags: [], error: null });
+  });
+
+  it.each([
+    [3_999, []],
+    [4_000, ["test near 5 s"]],
+    [5_000, ["test over 5 s"]],
+  ])("judges a %i ms test on the default limit", (ms, flags) => {
+    expect(summariseFile(timing({ tests: [test(ms)] })).flags).toEqual(flags);
+  });
+
+  it.each([
+    [7_999, []],
+    [8_000, ["hook near 10 s"]],
+    [10_000, ["hook over 10 s"]],
+  ])("judges a %i ms hook against the default hook limit", (ms, flags) => {
+    expect(summariseFile(timing({ hooks: [{ name: "beforeAll (suite)", ms }] })).flags).toEqual(flags);
+  });
+
+  it("judges a test with its own limit against that limit, not the default", () => {
+    const within = summariseFile(timing({ tests: [test(8_000, { timeoutMs: 60_000 })] }));
+    expect(within.flags).toEqual([]);
+    expect(within.slowestTest.ms).toBe(8_000);
+    expect(within.slowestDefaultTest).toBeNull();
+
+    const over = summariseFile(timing({ tests: [test(8_000, { timeoutMs: 6_000 })] }));
+    expect(over.flags).toEqual(["test over its own timeout"]);
+  });
+
+  it("reports a file whose tests all skipped as a skip, with nothing timed", () => {
+    const row = summariseFile(timing({ tests: [test(0, { state: "skipped" })] }));
+    expect(row).toMatchObject({ status: "skip", slowestTest: null, flags: [] });
+  });
+
+  it("reports a failed test or a file-level error as a fail with an excerpt", () => {
+    expect(summariseFile(timing({ tests: [test(10, { state: "failed" })] })).status).toBe("fail");
+    const errored = summariseFile(timing({ tests: [], errors: ["x".repeat(1_000)] }));
+    expect(errored.status).toBe("fail");
+    expect(errored.error).toHaveLength(300);
+  });
+});
+
+describe("realdb cold timings: the whole run", () => {
+  const run = [
+    timing({ file: "src/quick.realdb.test.ts", wallMs: 2_000, tests: [test(4_500)], hooks: [{ name: "beforeAll (q)", ms: 500 }] }),
+    timing({ file: "src/own.realdb.test.ts", wallMs: 9_000, tests: [test(9_000, { timeoutMs: 60_000 })], hooks: [{ name: "beforeAll (o)", ms: 8_500 }] }),
+    timing({ file: "src/skip.realdb.test.ts", wallMs: 1_000, tests: [test(0, { state: "skipped" })], quarantined: true }),
+  ];
+
+  it("sizes from the slowest default-limit test, not one with its own limit, and the slowest hook", () => {
+    const summary = summariseTimings(run);
+    expect(summary.maxDefaultTest).toMatchObject({ file: "src/quick.realdb.test.ts", ms: 4_500 });
+    expect(summary.maxHook).toMatchObject({ file: "src/own.realdb.test.ts", ms: 8_500 });
+    expect(summary.files.map((row) => row.file)).toEqual([
+      "src/own.realdb.test.ts",
+      "src/quick.realdb.test.ts",
+      "src/skip.realdb.test.ts",
+    ]);
+    expect(summary.flagged.map((row) => row.file)).toEqual(["src/own.realdb.test.ts", "src/quick.realdb.test.ts"]);
+  });
+
+  it("renders one table row per file, marking quarantine and a test's own limit", () => {
+    const table = renderTimingsTable(summariseTimings(run));
+    expect(table.trim().split("\n")).toHaveLength(2 + run.length);
+    expect(table).toContain("| `src/own.realdb.test.ts` | pass | 9.0 | 9.0 (own 60.0) | 8.5 beforeAll (o) | hook near 10 s |");
+    expect(table).toContain("| `src/skip.realdb.test.ts` | skip (quarantined) |");
+  });
+});
