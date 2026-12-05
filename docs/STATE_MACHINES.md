@@ -2941,8 +2941,9 @@ hand-backs applied (`lateWinOwedAgain`). The officer's reopen rules apply,
 with no actor (origin `STRIPE`), and the claim also posts the task's R05 again:
 a whole R05 the dismissal reversed is posted at its chain's next key, a
 reduced task's rest withdrawal is reversed exactly (`restoreHandBackObligation`),
-so the journal owes what the task does. An officer's reopen of a dispute-loss
-hand-back restores it the same way, and dismissing it again withdraws it again.
+so the journal owes what the task does. An officer's reopen of any journal
+hand-back (a part to check too, #5480) restores it the same way, and dismissing
+it again withdraws it again.
 A refused or timed-out reopen leaves it DISMISSED and the alert names it. An
 edit's hand-back dismissed on a cancelled booking (only a lost dispute allows
 it; the dismissal's audit row records the booking's status) with no
