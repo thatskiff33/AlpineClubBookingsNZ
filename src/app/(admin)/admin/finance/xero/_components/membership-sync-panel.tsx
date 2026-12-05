@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { FocusedActionError } from "@/components/focused-action-error"
 import { useActionFailure } from "@/hooks/use-action-failure"
@@ -9,6 +9,7 @@ import { requireInstant } from "@/lib/club-time"
 import { fetchJson, postJson } from "./api"
 import { SectionCard, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import type { MembershipSyncMode, SyncResult, XeroHealthSnapshot } from "./types"
 
 export function MembershipSyncPanel({
@@ -35,26 +36,36 @@ export function MembershipSyncPanel({
   // viewer's or the build's (CT-4, #2870; INV-CONFIG-002).
   const clubTime = useClubTime()
   const [lastRefresh, setLastRefresh] = useState<XeroHealthSnapshot["lastMembershipRefresh"] | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState("")
   const { error: actionError, attentionKey, fail: failAction, clear: clearActionError } = useActionFailure()
 
   const fetchLastRefresh = useCallback(async () => {
+    setLoading(true)
     setLoadError("")
     try {
       const data = await fetchJson<XeroHealthSnapshot>("/api/admin/xero/health", undefined, "Failed to fetch Xero health")
       setLastRefresh(data.lastMembershipRefresh)
+      setLoaded(true)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Failed to load membership refresh state")
+      setLoaded(false)
+    } finally {
+      setLoading(false)
     }
   }, [])
 
-  useEffect(() => {
-    if (connected && open) void fetchLastRefresh()
-  }, [connected, fetchLastRefresh, open])
-
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchLastRefresh()
-  }, [connected, fetchLastRefresh, open, refreshToken])
+  // One automatic load per opening, and again when the page's refresh token
+  // has moved since the last one (#5723). A failed read loads again on the
+  // next opening; a successful one stands until something changes.
+  useAutoLoadOncePerOpening({
+    active: connected && open,
+    needed: !loaded,
+    busy: loading,
+    load: fetchLastRefresh,
+    refreshToken,
+  })
 
   const syncMemberships = async (mode: MembershipSyncMode = "incremental") => {
     setSyncing(mode === "backfill" ? "memberships-backfill" : "memberships")
