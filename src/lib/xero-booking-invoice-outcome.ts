@@ -101,12 +101,12 @@
  * payment leg, no creation-time choice and records no cause: those read here as
  * `false` and `null`, honest, because that workflow never made either decision.
  * The membership subscription invoice workflow stores its email leg through the
- * same builder, by {@link storedSubscriptionInvoiceSendOutcome} (#5718; until
- * then its own `email` and `emailError` keys were stored `[REDACTED]`). A group settlement invoice that never reached its email
- * step stores only {@link storedXeroInvoiceSendSkipped} (#5718; until then its
- * `invoiceEmailSuppressed` was stored `[REDACTED]`). Nothing reads a
- * subscription row's email leg back except the retry fence, which refuses to
- * repair any subscription invoice, and the late-PARTIAL trace.
+ * same builder, by {@link storedSubscriptionInvoiceSendOutcome}; until #5718
+ * its own `email` and `emailError` keys were stored `[REDACTED]`. Only the
+ * retry fence, which never repairs a subscription invoice, and the late-PARTIAL
+ * trace read it. A group settlement invoice that never reached its email step
+ * stores only {@link storedXeroInvoiceSendSkipped}; until #5718 its
+ * `invoiceEmailSuppressed` was stored `[REDACTED]`.
  * `xero-stored-completion-key-census.test.ts` reads every stored completion
  * payload in `src/lib` for a key the redactor blanks by name.
  *
