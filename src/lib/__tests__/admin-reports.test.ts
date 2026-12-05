@@ -5,6 +5,7 @@ import fc from "fast-check";
 import { withTimeZone } from "@/lib/__tests__/helpers/timezone";
 import {
   buildBookingTrendSeries,
+  buildRevenueCsvRows,
   buildRevenueSeries,
   getBookingRevenueByNight,
   getRevenueGranularity,
@@ -195,6 +196,52 @@ describe("admin reports helpers", () => {
         };
       };
       expect(withoutText(DE_CH)).toEqual(withoutText(EN_NZ));
+    });
+  });
+
+  describe("the CSV's revenue table leads with each period's start as an ISO date (#5348)", () => {
+    const csvRowsOf = (rangeStart: string, rangeEnd: string, format: typeof EN_NZ | typeof DE_CH) => {
+      const series = buildRevenueSeries([booking({ finalPriceCents: 300 })], date(rangeStart), date(rangeEnd), format);
+      return buildRevenueCsvRows(series.granularity, series.data).slice(0, 3);
+    };
+
+    it("daily: each day", () => {
+      expect(csvRowsOf("2026-04-01", "2026-04-14", EN_NZ)).toEqual([
+        ["Period start (ISO)", "Day", "Booked Revenue", "Distinct Bookings"],
+        ["2026-04-01", "Wednesday, 1 April 2026", "0.00", "0"],
+        ["2026-04-02", "Thursday, 2 April 2026", "0.00", "0"],
+      ]);
+      expect(csvRowsOf("2026-04-01", "2026-04-14", DE_CH)).toEqual([
+        ["Period start (ISO)", "Day", "Booked Revenue", "Distinct Bookings"],
+        ["2026-04-01", "Mittwoch, 1. April 2026", "0.00", "0"],
+        ["2026-04-02", "Donnerstag, 2. April 2026", "0.00", "0"],
+      ]);
+    });
+
+    it("weekly: the week's first day, even before the range starts", () => {
+      expect(csvRowsOf("2026-04-01", "2026-04-15", EN_NZ)).toEqual([
+        ["Period start (ISO)", "Week", "Booked Revenue", "Distinct Bookings"],
+        ["2026-03-30", "Week of 30 Mar 2026 to 5 Apr 2026", "0.00", "0"],
+        ["2026-04-06", "Week of 6 Apr 2026 to 12 Apr 2026", "3.00", "1"],
+      ]);
+      expect(csvRowsOf("2026-04-01", "2026-04-15", DE_CH)).toEqual([
+        ["Period start (ISO)", "Week", "Booked Revenue", "Distinct Bookings"],
+        ["2026-03-30", "Week of 30.03.2026 to 05.04.2026", "0.00", "0"],
+        ["2026-04-06", "Week of 06.04.2026 to 12.04.2026", "3.00", "1"],
+      ]);
+    });
+
+    it("monthly: the month's first day, even when the range starts mid-month", () => {
+      expect(csvRowsOf("2026-03-15", "2026-06-20", EN_NZ)).toEqual([
+        ["Period start (ISO)", "Month", "Booked Revenue", "Distinct Bookings"],
+        ["2026-03-01", "March 2026", "0.00", "0"],
+        ["2026-04-01", "April 2026", "3.00", "1"],
+      ]);
+      expect(csvRowsOf("2026-03-15", "2026-06-20", DE_CH)).toEqual([
+        ["Period start (ISO)", "Month", "Booked Revenue", "Distinct Bookings"],
+        ["2026-03-01", "März 2026", "0.00", "0"],
+        ["2026-04-01", "April 2026", "3.00", "1"],
+      ]);
     });
   });
 

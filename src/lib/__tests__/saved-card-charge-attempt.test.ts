@@ -302,7 +302,6 @@ const {
   ledgerStatusForPaymentIntent,
   settleSavedCardChargeAttempt,
 } = await import("../saved-card-charge-settle");
-const { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } = await import("../saved-card-charge-claim");
 
 const tx = ledger as unknown as Prisma.TransactionClient;
 const BOOKING = "bk_1";
@@ -1834,22 +1833,41 @@ describe("ledgerStatusForPaymentIntent / describeUnsettledPaymentIntent", () => 
   });
 
   it("describes each non-captured status in plain English, naming the status it does not know", () => {
-    expect(describeUnsettledPaymentIntent("requires_action")).toContain("3D Secure");
-    expect(describeUnsettledPaymentIntent("processing")).toContain("still being processed");
-    expect(describeUnsettledPaymentIntent("canceled")).toContain("cancelled");
-    expect(describeUnsettledPaymentIntent("requires_payment_method")).toContain("failed at the card issuer");
-    expect(describeUnsettledPaymentIntent("requires_capture")).toContain('"requires_capture"');
+    expect(describeUnsettledPaymentIntent("requires_action", { kind: "released" })).toContain("3D Secure");
+    expect(describeUnsettledPaymentIntent("processing", { kind: "released" })).toContain("still being processed");
+    expect(describeUnsettledPaymentIntent("canceled", { kind: "released" })).toContain("cancelled");
+    expect(describeUnsettledPaymentIntent("requires_payment_method", { kind: "released" })).toContain("failed at the card issuer");
+    expect(describeUnsettledPaymentIntent("requires_capture", { kind: "released" })).toContain('"requires_capture"');
   });
 
-  it("#5279: a processing payment whose release lost is not promised a return to pending — it may yet be paid", () => {
-    const text = describeUnsettledPaymentIntent("processing", { claimReleased: false });
-    expect(text).toBe(
-      "The charge is still being processed by the card network, and the booking could not be returned to pending just now. It stays confirmed until the payment finishes: if it succeeds the booking is paid; if it fails, the next scheduled pending-booking run returns it to pending automatically."
+  // #5346: only a booking the release handed back is called pending, and a
+  // lost release promises nothing about where the booking ends up.
+  it.each([
+    [
+      "a release that lost both attempts",
+      { kind: "deferred" },
+      "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.",
+    ],
+    ["a booking the webhook settled first", { kind: "not-ours", statusFound: "PAID" }, "The booking was already paid."],
+    ["a booking another actor cancelled", { kind: "not-ours", statusFound: "CANCELLED" }, 'The booking was left as it is: its status is "Cancelled".'],
+    ["a guarded update that matched no row", { kind: "not-ours", statusFound: "CONFIRMED" }, 'The booking was left as it is: its status is "Confirmed (Unpaid)".'],
+    ["a booking that is gone", { kind: "not-ours", statusFound: null }, "The booking could not be found."],
+  ] as const)("says what the release found for %s, never that the booking is pending or stays confirmed", (_label, release, found) => {
+    const text = describeUnsettledPaymentIntent("requires_action", release);
+    expect(text).toBe(`Stripe reported the payment as "requires_action". ${found}`);
+    expect(text).not.toMatch(/was returned to pending|stays pending|stays confirmed/i);
+  });
+
+  // #5346 review: recovery skips an aggregate an earlier release left
+  // PROCESSING, so a deferred "processing" answer says the booking stays unpaid
+  // until Stripe reports, and promises neither pending nor confirmed.
+  it("adds the processing sentence to a deferred release only", () => {
+    expect(describeUnsettledPaymentIntent("processing", { kind: "deferred" })).toBe(
+      'Stripe reported the payment as "processing". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then. If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.',
     );
-    expect(text).not.toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    // Other statuses after a lost release keep the general deferred notice.
-    expect(describeUnsettledPaymentIntent("requires_action", { claimReleased: false })).toContain(
-      SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE
+    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: "PAID" })).toBe(
+      'Stripe reported the payment as "processing". The booking was already paid.',
     );
+    expect(describeUnsettledPaymentIntent("requires_action", { kind: "deferred" })).not.toContain("If Stripe is still processing");
   });
 });

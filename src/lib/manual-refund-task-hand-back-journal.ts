@@ -1,5 +1,6 @@
 import { ManualRefundTaskKind, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
+import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
@@ -311,9 +312,14 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
 /**
  * #5197: a dispute-loss hand-back put back on the queue, by a late win (Stripe reports a lost dispute won) or by an
  * officer, owes the member again: its refund debt is posted again exactly as its dismissal withdrew it
- * (`restoreHandBackObligation`), so the journal owes what the reopened task does. With the reopen's status claim and
- * under its locks (`lock(1)`, the booking row, the Payment row), as the dismissal took them. Every other kind posts
- * nothing, as before.
+ * (`restoreHandBackObligation`), so the journal owes what the reopened task does. #5480: every journal hand-back
+ * an officer reopens, not only a dispute-loss one: a card shortfall's part to check, whose dismissal withdrew its
+ * debt (owner decision, 15 Nov 2026), owes it again too. The restore reads the debt's own trace, so a dismissal
+ * that withdrew nothing (one made before #4516, or on a booking whose R01 is not in the journal) posts nothing. An
+ * approved appeal's debt, which no dismissal withdraws today, would post again with the legs its reversed R05
+ * carried (its concession against goodwill), never decided again from the task. With the reopen's status claim
+ * and under its locks (`lock(1)`, the booking row, then any Payment row), as the dismissal took them. A task the
+ * journal holds no hand-back debt for posts nothing, as before.
  */
 export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: HandBackFacts & { id: string; bookingId: string; amountCents: number | null };
@@ -321,18 +327,25 @@ export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, 
   actorMemberId: string | null;
 }): Promise<void> {
   const { task } = input;
-  if (!isDisputeLossHandBack(task) || task.amountCents === null) return;
+  if (!isJournalHandBackTask(task) || task.amountCents === null) return;
   await restoreHandBackObligation(tx, journal, {
     bookingId: task.bookingId, taskId: task.id, amountCents: task.amountCents, origin: input.origin, actorMemberId: input.actorMemberId,
     reason: input.origin === "STRIPE"
       ? "Disputed card payment's hand-back reopened: Stripe reports the lost dispute won, so the club owes the member again"
-      : "Disputed card payment's hand-back put back on the queue by an officer: the refund is owed again",
+      : isDisputeLossHandBack(task)
+        ? "Disputed card payment's hand-back put back on the queue by an officer: the refund is owed again"
+        : "Hand-back put back on the queue by an officer: the refund is owed again",
   });
 }
 
 /**
  * A hand-back paid by bank or cash, and an edit review closed by hand (its R05, then the payment). Funded only
  * from the receipts the allocation just consumed. A journal refusal rolls the completion back.
+ *
+ * #5480: both bank-transfer routes (`isBankTransferHandBackRoute`). A joiner's hand-back paid to the group organiser
+ * onto the child's payment mirror (`group-settlement-mirror`, #3949) pays its debt too: by bank, always, and funded
+ * from no receipt, as the mirror has no transaction for an allocation to consume. Without it the debt the raise
+ * posted stayed open on a closed task (`HAND_BACK_OBLIGATION_DRIFT`). Idempotent through `postHandBackPayment`'s key.
  */
 export async function postHandBackCompletion(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: HandBackFacts & { id: string; bookingId: string; paymentId: string | null };
@@ -343,7 +356,7 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
   actingMemberId: string;
 }): Promise<void> {
   const { task, route } = input;
-  if (!input.settled || route?.kind !== "local-allocation" || route.refundCents <= 0 || task.paymentId === null) return;
+  if (!input.settled || !isBankTransferHandBackRoute(route) || route.refundCents <= 0 || task.paymentId === null) return;
   const review = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
   if (!review && !isJournalHandBackTask(task)) return;
   if (review) {
@@ -351,6 +364,6 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
   }
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
-    account: input.inCash ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
+    account: input.inCash && route.kind === "local-allocation" ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
     actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
 }

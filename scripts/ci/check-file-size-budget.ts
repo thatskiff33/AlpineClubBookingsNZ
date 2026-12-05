@@ -8,6 +8,9 @@
  * `pnpm run quality:budget --upstream-ref <ref>`
  *                                           a deployment fork's sync-down:
  *                                           trust that upstream commit (#5196)
+ * `pnpm run quality:budget --base <ref> --main-push`
+ *                                           CI's push to `main`: judge each
+ *                                           merge since <ref> on its own (#5686)
  *
  * `--upstream-ref` is for a deployment fork syncing down from upstream `main`.
  * Files and functions a sync brings in unchanged from that commit are judged
@@ -29,6 +32,17 @@
  * `--base` is not only a diagnostic. CI passes it on a `push` to `main`, where
  * the default of `origin/main` IS the commit being tested and would make this
  * gate vacuous — see the step comment in `.github/workflows/ci.yml`.
+ *
+ * `--main-push` goes with that base. The base there is the last commit `main`
+ * was judged at, and a cancelled `main` run leaves several merges between it
+ * and `HEAD`. Judged as one change they fail where each merge passed (two
+ * merges declaring an allowance for one file; an allowance a later merge made
+ * unneeded), so each merge is checked out and judged alone, against its own
+ * first parent, by the same two phases below. One merge is judged exactly as
+ * without the flag, with one exception: the flag first refuses a shallow
+ * checkout (exit 1), even for one merge, because it cannot prove the range is
+ * whole. CI's checkout is full. The rules live in
+ * `scripts/lib/main-push-budget.ts`.
  *
  * The rule, in one sentence and unchanged: current size debt may stay, but new
  * debt and debt growth may not appear silently. A file that was not over its
@@ -75,6 +89,7 @@ import {
 import {
   evaluateComputedRatchet,
   type ComputedFinding,
+  git,
 } from "../lib/file-size-base";
 import {
   ALLOWANCE_DIR,
@@ -86,7 +101,7 @@ import {
   evaluateFunctionLengthRatchet,
   findLongFunctions,
 } from "../lib/function-length-ratchet";
-import { DEFAULT_BASE_REF } from "../lib/budget-base-ref.mjs";
+import { DEFAULT_BASE_REF, MAIN_PUSH_FLAG } from "../lib/budget-base-ref.mjs";
 import {
   UPSTREAM_IGNORED_LINE,
   upstreamTrustFor,
@@ -94,6 +109,7 @@ import {
 } from "../lib/budget-upstream-ref";
 import type { TrustedUpstreamSummary } from "../lib/file-size-base";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { judgeMainPush } from "../lib/main-push-budget";
 
 /** The ref a change is judged against unless told otherwise. */
 export { DEFAULT_BASE_REF };
@@ -328,7 +344,33 @@ export function run(root: string, argv: readonly string[]): number {
     return 1;
   }
   const baseRef = baseRefFrom(argv);
-  const upstream = upstreamTrustFor(root, baseRef, upstreamRef.ref);
+  if (argv.includes(MAIN_PUSH_FLAG)) {
+    return judgeMainPush(
+      root,
+      baseRef,
+      (tree, parent) => judgeChange(tree, parent, upstreamRef.ref),
+      upstreamRef.ref === null ? [] : ["--upstream-ref", reproducibleUpstream(root, upstreamRef.ref)],
+    );
+  }
+  return judgeChange(root, baseRef, upstreamRef.ref);
+}
+
+/**
+ * The upstream ref as the commit it names, for a reproduce line: CI's ref
+ * (`refs/remotes/budget-upstream/main` on a fork) is one a developer will not
+ * have. Left as given when it does not resolve; the judgement reports that.
+ */
+function reproducibleUpstream(root: string, ref: string): string {
+  try {
+    return git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim().slice(0, 12);
+  } catch {
+    return ref;
+  }
+}
+
+/** Both ratchets over one change: the tree at `root` against `baseRef`. */
+function judgeChange(root: string, baseRef: string, upstreamRef: string | null): number {
+  const upstream = upstreamTrustFor(root, baseRef, upstreamRef);
   // Said once, before both phases, which then run exactly as without trust.
   if (upstream?.kind === "ignored-head") {
     process.stdout.write(`${UPSTREAM_IGNORED_LINE}\n`);

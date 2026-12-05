@@ -24,6 +24,7 @@ import { readEnvironmentRoleDeclaration } from "@/lib/environment-role-declarati
 import { getOperationalXeroRedirectUri } from "@/lib/xero-config";
 import { XERO_OAUTH_CALLBACK_NO_TENANT_MESSAGE } from "@/lib/xero-oauth-callback-messages";
 import { CLUB_CURRENCY_FALLBACK } from "@/lib/club-format";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 
 const MOCK_BASE_PATH = "/api/testing/xero-mock";
 
@@ -253,7 +254,7 @@ export async function handleMockXeroCallback(
 // Kept deliberately small — enough to cover the REVENUE/EXPENSE/BANK types the
 // account-mapping rows filter on, plus a couple of sold items.
 export const MOCK_XERO_ACCOUNTS = [
-  { code: "200", name: "Hut Fees Income", type: "REVENUE", class: "REVENUE" },
+  { code: DEFAULT_HUT_FEE_ACCOUNT_CODE, name: "Hut Fees Income", type: "REVENUE", class: "REVENUE" },
   { code: "260", name: "Subscription Income", type: "REVENUE", class: "REVENUE" },
   { code: "404", name: "Bank Fees", type: "EXPENSE", class: "EXPENSE" },
   { code: "090", name: "Business Bank Account", type: "BANK", class: "ASSET" },
