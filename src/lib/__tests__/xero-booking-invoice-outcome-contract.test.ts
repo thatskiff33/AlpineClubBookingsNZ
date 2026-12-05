@@ -94,8 +94,8 @@ describe("the invoice-create completion payload contract", () => {
   it.each([
     ["booking invoice", bookingWriter, /^\s*\.\.\.storedXeroInvoiceSendOutcome\(\{$/m],
     ["group settlement invoice", groupWriter, /^\s*\.\.\.storedXeroInvoiceSendOutcome\(\{$/m],
-    // It records the copy-environment withhold alone, beside keys of its own that nothing reads back.
-    ["subscription invoice", subscriptionWriter, /^\s*\.\.\.storedXeroInvoiceSendWithheldForEnvironment\(/m],
+    // #5718: through the builder's subscription form, which fills in the decisions that workflow never makes.
+    ["subscription invoice", subscriptionWriter, /\.\.\.storedSubscriptionInvoiceSendOutcome\(\{/],
   ])("the %s writer stores its email leg through the one builder, whose keys the cases below prove survive storage", (_name, source, builder) => {
     expect(source).toMatch(builder);
     // #5420: the keys every stored row came back "[REDACTED]" under, and which the reader took for a failure.
