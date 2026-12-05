@@ -44,6 +44,7 @@ import {
   type SavedCardUnusableBooking,
 } from "./saved-card-unusable-notices";
 import type { ClubFormat } from "@/lib/club-format";
+import type { SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 
 export type SavedCardChargeFailureReason =
   /** Stripe rejected the payment method itself; no retry can change that. */
@@ -345,8 +346,8 @@ export async function retireAndEscalateUnusableSavedCard(params: {
   paymentMethodId: string;
   paymentIntentId: string;
   failure: Extract<SavedCardChargeFailureClassification, { outcome: "terminal" }>;
-  /** Whether `releaseChargeClaim` succeeded; false changes the alert's wording. */
-  claimReleased: boolean;
+  /** What `releaseChargeClaim` did (#5704); the alert is worded from it. */
+  release: SavedCardReleaseOutcome;
   /** The club's format (#3565), resolved before any transaction by the caller. */
   format: ClubFormat;
 }): Promise<void> {
@@ -358,7 +359,7 @@ export async function retireAndEscalateUnusableSavedCard(params: {
       recordSavedCardUnusableNoticesOwed(tx, {
         bookingId: booking.id,
         facts: { reason: failure.reason, stripeCode: failure.stripeCode, declineCode: failure.declineCode, message: failure.message },
-        claimReleased: params.claimReleased,
+        release: params.release,
         amountCents: booking.finalPriceCents,
         paymentIntentId: params.paymentIntentId,
       }),
@@ -372,7 +373,7 @@ export async function retireAndEscalateUnusableSavedCard(params: {
       stripeCode: failure.stripeCode,
       declineCode: failure.declineCode,
       adviceCode: failure.adviceCode,
-      claimReleased: params.claimReleased,
+      releaseOutcome: params.release.kind,
       clearedPaymentRows,
       clearedLedgerRows,
       job: "confirmPendingBookings",

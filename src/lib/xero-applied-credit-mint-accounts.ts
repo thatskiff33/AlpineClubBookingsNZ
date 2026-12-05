@@ -15,6 +15,7 @@ import type { LineItem } from "xero-node";
 import { xeroLineTax, type XeroTaxRendering } from "./xero-tax-rendering";
 import type { XeroTaxCategoryKey } from "./xero-tax-categories";
 import { OPENING_CREDITS_MAPPING_KEY } from "./xero-account-mapping-keys";
+import { hutFeeMappingLineCodes } from "./xero-hut-fee-account-rule";
 import type { ResolvedAccountMappingWithFallback } from "./xero-mappings";
 
 /**
@@ -137,10 +138,11 @@ export interface MintLineCoding {
 }
 
 /**
- * Apply the pre-#2717 line-coding rule to one resolved mapping. Unchanged,
- * operand for operand: the default "200" is left OFF the line when an item code
- * carries the account and the club never chose a code of its own, so Xero takes
- * the account from the item exactly as it did before.
+ * Apply the pre-#2717 line-coding rule to one resolved mapping, through the
+ * shared `hutFeeMappingLineCodes` (#5703): the default hut-fee account is left
+ * OFF the line when an item code carries the account and the club never chose
+ * a code of its own, so Xero takes the account from the item exactly as it did
+ * before.
  *
  * THE EXEMPT LINE (#4988; owner decisions of 17 Nov 2026, `INV-PAY-162`). A
  * share is in the Exempt tax category when, and only when, the Opening Credits
@@ -155,18 +157,7 @@ export function codeMintLine(
   mapping: ResolvedAccountMappingWithFallback,
   amountCents: number,
 ): MintLineCoding {
-  const accountCode = mapping.code ?? "200";
-  const coding: MintLineCoding = { amountCents };
-  if (mapping.itemCode) {
-    coding.itemCode = mapping.itemCode;
-  }
-  if (
-    !mapping.itemCode ||
-    accountCode !== "200" ||
-    mapping.codeExplicitlyConfigured
-  ) {
-    coding.accountCode = accountCode;
-  }
+  const coding: MintLineCoding = { amountCents, ...hutFeeMappingLineCodes(mapping) };
   if (mapping.sourceKey === OPENING_CREDITS_MAPPING_KEY) {
     coding.taxCategory = "EXEMPT";
   }
