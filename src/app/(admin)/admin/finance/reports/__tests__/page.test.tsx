@@ -391,6 +391,9 @@ describe("ReportsPage quick ranges", () => {
     expect(csv).not.toContain("Outstanding Additional Payments");
     expect(csv).toContain("Booked Revenue by Month");
     expect(csv).toContain("Month,Booked Revenue,Distinct Bookings");
+    // #5348: the period start as an ISO date leads the revenue table.
+    expect(csv).toContain("\nPeriod start (ISO),Month,Booked Revenue,Distinct Bookings\n");
+    expect(csv).toContain("\n2026-04-01,April 2026,100.00,1\n");
     expect(csv).not.toContain("Booked Revenue Less Outstanding");
   });
 });
