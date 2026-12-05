@@ -101,7 +101,7 @@ vi.mock("@/lib/club-time/server", async (importOriginal) => ({
   clubTimeZone: async () => "Pacific/Auckland",
 }));
 vi.mock("@/lib/club-format-server", () => ({
-  clubFormatValues: async () => ({}),
+  clubFormatValues: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST,
   clubFormat: async () => ({ cents: (cents: number) => `$${(cents / 100).toFixed(2)}` }),
 }));
 vi.mock("@/lib/lodges", () => ({ resolveOptionalActiveLodgeId: async (_db: unknown, id: string) => id }));

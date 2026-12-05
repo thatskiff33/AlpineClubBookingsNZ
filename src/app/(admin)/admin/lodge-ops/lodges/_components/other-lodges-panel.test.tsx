@@ -559,7 +559,7 @@ describe("Other lodges edit popup (triyder/AlpineClubBookingsNZ#51, opened throu
     fireEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toBe("Summer rate, Adult can be at most $99999.99.");
+    expect(alert.textContent).toBe("Summer rate, Adult can be at most $99,999.99.");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 
