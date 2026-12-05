@@ -10,6 +10,7 @@ import {
 } from "@/lib/deleted-booking-modification-payment";
 import {
   OPEN_TASK_BOOKING_PAYMENT_SELECT,
+  OPEN_TASK_SET_ASIDE_SELECT,
   toAutoRefundedManualRefundTaskPayload,
   toDismissedManualRefundTaskPayload,
   toOpenManualRefundTaskPayloads,
@@ -173,6 +174,7 @@ export async function GET(request: NextRequest) {
         reason: true,
         createdAt: true,
         paymentId: true,
+        ...OPEN_TASK_SET_ASIDE_SELECT,
         booking: { select: handBackBookingSummary },
       },
     }),

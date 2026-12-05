@@ -324,3 +324,26 @@ describe("a group organiser's hand-back marked paid back without the total it wa
     expect(await response.json()).toMatchObject({ error: refusal });
   });
 });
+
+describe("#5355: the four-way Dismiss of a bank or cash hand-back", () => {
+  it("sends a reason to its door and answers with that reason's message", async () => {
+    const response = await POST(request({ resolution: "dismissed", confirmed: true, note: "Member said keep it", dismissReason: "club-keeps" }), { params });
+
+    expect(response.status).toBe(200);
+    expect(mocks.resolveManualRefundTask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ taskId: "task-1", resolution: "dismissed", note: "Member said keep it", dismissReason: "club-keeps" }),
+      CLUB_FORMAT_TEST,
+    );
+    expect((await response.json()).message).toBe("Refund closed: the member declined it, so the club keeps it.");
+  });
+
+  it.each([
+    ["an unknown reason", { dismissReason: "never-owed" }],
+    ["a way it went back on a dismissal with no reason", { handedBackInCash: true }],
+    ["a way it went back on a club-keeps answer", { dismissReason: "club-keeps", handedBackInCash: false }],
+  ])("refuses %s (400), resolving nothing", async (_label, extra) => {
+    const response = await POST(request({ resolution: "dismissed", confirmed: true, note: "x", ...extra }), { params });
+    expect(response.status).toBe(400);
+    expect(mocks.resolveManualRefundTask).not.toHaveBeenCalled();
+  });
+});

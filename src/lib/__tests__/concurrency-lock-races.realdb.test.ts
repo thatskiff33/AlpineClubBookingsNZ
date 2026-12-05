@@ -468,6 +468,12 @@ import "./booking-ledger-group-settlement.realdb.test";
 // one (live, and re-driven after its plan froze) neither skips nor double-counts
 // it. Its describe stays skipped unless the shared race flag is set.
 import "./ib-group-child-hand-back.realdb.test";
+// #5355 reuses it to prove the four-way Dismiss of a bank or cash hand-back: each
+// answer's journal entry after a won status claim, reopen, netting, and the races
+// between two answers and against Mark paid (one winner, the loser writes nothing).
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
+// `race-5355-` fixtures.
+import "./hand-back-dismiss-reasons.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while

@@ -345,13 +345,11 @@ export function editRefundHandBackReopenAfterCancelMessage(booking: PayeeBooking
 }
 
 /**
- * #4516 (owner decisions, 14 and 15 Nov 2026): a real bank or cash hand-back the member-money journal records as a
- * refund debt (`journalHandBackDismissal`; never a card shortfall's part to check) is not dismissed until
- * dismissal asks the officer why. The server refuses it and the queue shows this sentence where the Dismiss button
- * would be, in the same words (`INV-SSOT`).
+ * #5355 (owner decisions, 14 and 15 Nov 2026 on #4516): what the alert emails say about dismissing a real bank or
+ * cash hand-back, whose Dismiss asks why (`HAND_BACK_DISMISS_REASONS`) and records each answer as what it is.
  */
-export const JOURNAL_HAND_BACK_DISMISS_REFUSAL =
-  "This refund can't be dismissed yet. Mark it paid once the money has gone back, or leave it open. Dismissing with a reason is coming in a later update.";
+export const HAND_BACK_DISMISS_GUIDANCE =
+  "If it was already paid another way, was declined, or was raised in error, dismiss it and choose that reason, so the records show what happened.";
 
 /**
  * #4516 (owner decision, 15 Nov 2026): the hand-back a paid cancel of a disputed card payment raises (#5061) is

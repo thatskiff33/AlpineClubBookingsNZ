@@ -2637,10 +2637,19 @@ status. To verify: `stripe-dispute.test.ts`, `stripe-dispute-edit.realdb.test.ts
 OPEN -> COMPLETED   (finance:edit; writes the local refund allocation and a
                      REFUNDED BookingEvent — the ONLY moment the ledger says
                      the money went back)
-OPEN -> DISMISSED   (finance:edit; requires a note; moves no money. #4516:
-                     refused (409), task OPEN, for a real bank or cash
-                     hand-back the journal holds as a debt; a card
-                     shortfall's part to check still dismisses; see below)
+OPEN -> DISMISSED   (finance:edit; requires a note; moves no money. #5355:
+                     a real bank or cash hand-back the journal holds as a
+                     debt is dismissed only with a reason, "the member
+                     declined, so the club keeps it" (CLUB_KEEPS) or
+                     "raised in error" (RAISED_IN_ERROR), written as
+                     `dismissalOutcome` in the claim; a card shortfall's
+                     part to check dismisses as before; see below)
+OPEN -> COMPLETED   (#5355: the same hand-back's "already paid another way",
+                     which is Mark paid back's completion, unchanged)
+OPEN -> OPEN        (#5355: the same hand-back's "not now": a status-guarded
+                     write of `setAsideAt`, `setAsideNote` and
+                     `setAsideByMemberId` only; no money, no lock, audited
+                     as `booking-payment.manual-refund-task.set-aside`)
 OPEN -> DISMISSED   (#2700: the Stripe webhook, with NO acting member at all —
                      `completedByMemberId` stays null and no operator note is
                      required. Fires only on a task raised by the deleted-booking
@@ -2807,7 +2816,7 @@ queues that request's own Xero refund credit note for the amount paid back
 (owner decision D-3813-8; the approval queues none for this part), and its
 `REFUNDED` event is marked the same way. The cancel came first and never
 counted it, so the booking's status never stopped it being DISMISSED; since
-#4516 it is not dismissed at all for now (below). See
+#5355 its Dismiss asks why, without "the club keeps it" (below). See
 [`INV-PAY-118`](invariants/payment-and-settlement.md#inv-pay-118).
 
 **#3949 (owner decisions, 15 and 21 Oct 2026): on a joiner the organiser paid
@@ -2874,8 +2883,8 @@ post, and queues one Xero refund note of its own, keyed on the task. Where the
 payment's ledger has nothing left to allocate, COMPLETED is refused. For the
 part to check the message names DISMISSED, once the officer has confirmed the
 card refund reached the member; for the bank-transfer part it says to leave it
-open and take money still owed to the treasurer, because its DISMISSED is
-refused (#4516, below). See
+open and take money still owed to the treasurer, because its Dismiss asks
+why (#5355, below). See
 [`INV-PAY-129`](invariants/payment-and-settlement.md#inv-pay-129).
 A capacity race whose card refund plan is short of the charge raises the
 part to check alone, OPEN inside the void's claim and keyed on the race's
@@ -2887,18 +2896,24 @@ recalculation), else is refused naming the guard (DISMISSED once the card
 refund is confirmed, or the treasurer for money still owed). See
 [`INV-PAY-135`](invariants/payment-and-settlement.md#inv-pay-135).
 
-**#4516 (owner decisions, 14 and 15 Nov 2026): for now a real bank or cash
-hand-back is never dismissed.** A task the member-money journal records as a
-hand-back debt, other than a card shortfall's part to check
-(`refusesJournalHandBackDismissal`: a cash cancellation's, a card shortfall's
-bank part, an edit's, an approved appeal's, an organisation's late cash),
-refuses OPEN -> DISMISSED with a 409 (bar a disputed card payment's, below),
-under `lock(1)` and the booking row, before any claim: the task stays OPEN, its
-refund debt (R05) stays open, and nothing is written. It closes only by
-COMPLETED. Wherever this section says such a task is dismissed, that is a row
-dismissed before this change (or by the old colour during a deploy); reopen
-still puts those back OPEN. A four-way dismissal that records why replaces the
-refusal in a later change. Every other kind keeps its dismissal.
+**#5355 (owner decisions, 14 and 15 Nov 2026, on #4516): a real bank or cash
+hand-back's Dismiss asks why.** A task the member-money journal records as a
+hand-back debt, other than a card shortfall's part to check and a disputed card
+payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
+shortfall's bank part, an edit's, an approved appeal's, an organisation's late
+cash), is dismissed only with one of four reasons and a note. "Already paid
+another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
+declined, so the club keeps it" (not on an edit's or an appeal's) and "raised
+in error" (not on an edit's once its booking is cancelled) are OPEN ->
+DISMISSED: `lock(1)`, the booking row and the Payment row, then the
+status-guarded claim writing `dismissalOutcome`, then the journal posts (a
+close-out, or the debt withdrawn exactly); a lost claim posts nothing. "Not
+now" is OPEN -> OPEN, writing only the set-aside columns. A missing reason is
+refused (400), task OPEN; a keep whose open debt differs from the task is
+refused (409). DISMISSED -> OPEN clears `dismissalOutcome` and any set-aside,
+and undoes what it posted: a close-out is reversed, a withdrawn debt restored. See
+[`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
+kind keeps its dismissal.
 
 **A card shortfall's part to check keeps its dismissal** (a capacity race's
 too), for an officer who has confirmed the card refund reached the member. **So

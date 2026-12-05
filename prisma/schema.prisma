@@ -842,6 +842,7 @@ model Member {
   // completing/dismissing the manual-refund tasks a cash cancellation raises.
   paymentsManuallyMarkedPaid                 Payment[]                                  @relation("PaymentManualPaidBy")
   manualRefundTasksCompleted                 ManualRefundTask[]                         @relation("ManualRefundTaskCompletedBy")
+  manualRefundTasksSetAside                  ManualRefundTask[]                         @relation("ManualRefundTaskSetAsideBy")
   // #3366: organisations this person is a teacher or contact for. INERT in
   // this release — no writer creates one. Member merge classifies the owning
   // side (`OrganisationContact.member`) as `resolve`, because the association
@@ -3451,6 +3452,15 @@ enum ManualRefundTaskStatus {
   DISMISSED
 }
 
+/// #5355 (`INV-PAY-175`): what an officer's dismissal of a bank or cash hand-back
+/// recorded in the member-money journal. `CLUB_KEEPS`: the member declined the
+/// refund, so its debt is closed out to booking revenue. `RAISED_IN_ERROR`: a
+/// duplicate or a refund recorded elsewhere, so its debt is withdrawn exactly.
+enum ManualRefundTaskDismissalOutcome {
+  CLUB_KEEPS
+  RAISED_IN_ERROR
+}
+
 /// #2797: WHY a hand-back task exists, as a stable typed value rather than as a
 /// prefix of the free-form `reason` string. `reason` is operator prose and has
 /// been used as a de-facto discriminator (`note: { startsWith }` in the finance
@@ -3678,18 +3688,36 @@ model ManualRefundTask {
   completedByMemberId String?
   completedAt         DateTime?
   note                String?                @db.VarChar(500)
+  /// #5355 (`INV-PAY-175`, owner decision 14 Nov 2026 on #4516): why an officer
+  /// dismissed a bank or cash hand-back, where the answer records something in
+  /// the member-money journal: the member declined it so the club keeps it (a
+  /// close-out), or it was raised in error (its debt withdrawn exactly). NULL on
+  /// every other row, including every dismissal before #5355; "paid another way"
+  /// is a COMPLETED task and "not now" leaves the task OPEN, so neither sets it.
+  /// Written in the dismissal's status claim and cleared in the reopen's. No
+  /// CHECK during the colour overlap: the previous app version never names it.
+  dismissalOutcome    ManualRefundTaskDismissalOutcome?
+  /// #5355 (`INV-PAY-175`, owner decision 15 Nov 2026 on #4516): the last "not
+  /// now" an officer recorded on this OPEN hand-back: when, who and why. It
+  /// moves no money and changes no status; the queue shows it. Overwritten by a
+  /// later "not now", and left as history once the task closes.
+  setAsideAt          DateTime?
+  setAsideNote        String?                @db.VarChar(500)
+  setAsideByMemberId  String?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
 
   booking     Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   payment     Payment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   completedBy Member?  @relation("ManualRefundTaskCompletedBy", fields: [completedByMemberId], references: [id], onDelete: SetNull)
+  setAsideBy  Member?  @relation("ManualRefundTaskSetAsideBy", fields: [setAsideByMemberId], references: [id], onDelete: SetNull)
 
   @@unique([occurrenceKey])
   @@index([status])
   @@index([bookingId])
   @@index([paymentId])
   @@index([completedByMemberId])
+  @@index([setAsideByMemberId])
   @@index([kind, status])
 }
 

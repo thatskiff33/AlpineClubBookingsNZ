@@ -11,6 +11,7 @@
 import type { ManualRefundTaskDirection } from "@prisma/client";
 import type { RecordedStrandNightPrices } from "@/lib/stored-night-price-repair";
 import type { ResolvedBankRefundVoidAnswer } from "@/lib/bank-refund-void-answer";
+import type { HandBackDismissalReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 
 /**
  * What a completion claims about the amount, and it must be stated.
@@ -112,6 +113,12 @@ export type ManualRefundTaskResolution =
        * that decision chose. Ignored on every other kind.
        */
       refuseIfGuestRemovedSinceRaised?: boolean;
+      /**
+       * #5355 (`INV-PAY-175`): set when this completion is the four-way Dismiss's "already paid another way" on a
+       * bank or cash hand-back. It records exactly what Mark paid records; the reason is refused on any other task,
+       * under the completion's locks, and is written to the closure's audit entry.
+       */
+      dismissReason?: "paid-another-way" | null;
     }
   | {
       taskId: string;
@@ -139,4 +146,10 @@ export type ManualRefundTaskResolution =
       bankRefundVoidAnswer?: never;
       /** #4343: a dismissal moves no money, so it is never refused for a later removal. */
       refuseIfGuestRemovedSinceRaised?: never;
+      /**
+       * #5355 (`INV-PAY-175`): why a real bank or cash hand-back is dismissed, and what that records. REQUIRED on
+       * such a task, refused on any other (`decideJournalHandBackDismissal`). "Paid another way" is a completion and
+       * "not now" leaves the task open (`manual-refund-task-dismiss-reason.ts`), so neither arrives here.
+       */
+      dismissReason?: HandBackDismissalReason | null;
     };

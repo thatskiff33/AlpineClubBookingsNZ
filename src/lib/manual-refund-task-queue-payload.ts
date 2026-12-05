@@ -7,7 +7,8 @@ import {
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
-import { journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type HandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
+import { handBackDismissReasons, journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type HandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
+import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { readBankRefundVoidFollowUpContext } from "@/lib/bank-refund-void-follow-up-copy";
@@ -49,6 +50,15 @@ export const OPEN_TASK_BOOKING_PAYMENT_SELECT = {
   payment: { select: { id: true, source: true } },
   // #5005 child D: whether the booking came from a paid-booking import, for the account-credit offer.
   importRow: { select: { status: true } },
+  // #5355: a cancelled booking's edit refund is offered no "raised in error" (`handBackDismissReasons`).
+  status: true,
+} as const;
+
+/** #5355: the last "not now" an officer recorded on an OPEN task, read with it for the queue's set-aside line. */
+export const OPEN_TASK_SET_ASIDE_SELECT = {
+  setAsideAt: true,
+  setAsideNote: true,
+  setAsideBy: { select: { firstName: true, lastName: true } },
 } as const;
 
 /** An OPEN row the operator has to settle by hand. */
@@ -79,7 +89,13 @@ export type OpenManualRefundTaskRow = {
   reviewContext: unknown;
   reason: string;
   createdAt: Date;
+  /** #5355: the last "not now" an officer recorded on it, if any: when, why and who. */
+  setAsideAt: Date | null;
+  setAsideNote: string | null;
+  setAsideBy: { firstName: string; lastName: string } | null;
   booking: QueueBookingSummary & {
+    /** #5355: the booking's status, which the four-way Dismiss's offer reads. */
+    status: string;
     /** #3949: `OPEN_TASK_BOOKING_PAYMENT_SELECT` - whether the group organiser paid for it. */
     organiserSettled: boolean;
     parentBookingId: string | null;
@@ -115,6 +131,8 @@ export type DismissedManualRefundTaskRow = {
   reason: string;
   note: string | null;
   completedAt: Date | null;
+  /** #5355: what a four-way dismissal recorded (club keeps it, or raised in error); null on any other. */
+  dismissalOutcome: "CLUB_KEEPS" | "RAISED_IN_ERROR" | null;
   booking: QueueBookingSummary & { deletedAt: Date | null };
 };
 
@@ -188,6 +206,13 @@ export type OpenManualRefundTaskPayload = {
   disputeReduction: { reducedByCents: number; stillOwedCents: number } | null;
   /** #4516 (owner decision, 18 Nov 2026): the server's refusal of Mark paid (a lost dispute it may take), or null. Set, the row offers no Mark paid. */
   markPaidRefusal: string | null;
+  /**
+   * #5355 (`INV-PAY-175`): a real bank or cash hand-back's Dismiss asks why, offering these reasons (the server's own
+   * rule, `handBackDismissReasons`). Empty on every other task, which keeps its own Dismiss.
+   */
+  dismissReasons: HandBackDismissReason[];
+  /** #5355: the last "not now" recorded on it: when (ISO), by whom (null once that member is gone) and why. */
+  setAside: { at: string; byName: string | null; note: string } | null;
   /**
    * #5005 child D (owner decision O1): a cancelled imported booking's refund, which the officer may give as account
    * credit instead of paying it back by bank transfer. The server's own rule (`importedRefundCreditRefusal`).
@@ -283,6 +308,10 @@ export function toOpenManualRefundTaskPayload(
     // Waiting on an open dispute with a loss already taken: that sentence says both what to wait for and why not to pay.
     journalHandBackDismissRefusal: dismissal.refusal && dismissal.markPaidRefusal && dismissal.unappliedLostCents > 0 && !dismissal.reduction ? dismissal.markPaidRefusal : dismissal.refusal,
     markPaidRefusal: dismissal.markPaidRefusal,
+    dismissReasons: handBackDismissReasons({ ...task, status: "OPEN" }, disputes, task.booking.status === "CANCELLED"),
+    setAside: task.setAsideAt && task.setAsideNote !== null
+      ? { at: task.setAsideAt.toISOString(), byName: task.setAsideBy ? `${task.setAsideBy.firstName} ${task.setAsideBy.lastName}` : null, note: task.setAsideNote }
+      : null,
     importedRefundCredit: importedRefundCreditRefusal({ ...task, status: "OPEN" }) === null,
     disputedHandBackLost: dismissal.disputeLost,
     disputeReduction: dismissal.reduction && task.amountCents !== null
@@ -344,6 +373,8 @@ export type DismissedManualRefundTaskPayload = {
   reason: string;
   note: string | null;
   dismissedAt: string | null;
+  /** #5355: what a four-way dismissal recorded, or null. */
+  dismissalOutcome: "CLUB_KEEPS" | "RAISED_IN_ERROR" | null;
   bookingDeleted: boolean;
   memberName: string;
   checkIn: string;
@@ -361,6 +392,7 @@ export function toDismissedManualRefundTaskPayload(
     reason: task.reason,
     note: task.note,
     dismissedAt: task.completedAt ? task.completedAt.toISOString() : null,
+    dismissalOutcome: task.dismissalOutcome,
     bookingDeleted: task.booking.deletedAt !== null,
     memberName: memberName(task.booking),
     checkIn: task.booking.checkIn.toISOString(),
