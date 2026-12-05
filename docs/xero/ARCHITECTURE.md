@@ -1218,7 +1218,10 @@ note.
    batch armed the breaker and condemned operations 2..N of that same batch,
    un-attempted, to wait for an admin's Requeue. The give-back also restores
    the queued request the handler saved its execution request over (#5228);
-   with no queued request to leave, the row is failed instead.
+   with no queued request to leave, the row is failed instead. The exception is
+   a booking invoice refused at its applied-credit allocation: it is given back
+   with the invoice already raised, and the replay reuses that invoice through
+   `Payment.xeroInvoiceId` rather than raising another (#5368).
 
    **What a PENDING outbox row holds (#5228, `INV-INT-041`).** The outbox
    claims a PENDING row from its `queueType` column and sends what
@@ -1258,9 +1261,11 @@ note.
    scan leaves them out (`NAMES_NO_QUEUE_TYPE`), so they never fill a batch
    ahead of the work behind them, the run counts them (`unclaimableRequest`,
    an amber cron warning), and the owner's
-   `pnpm run xero:stuck-queued-report` lists them and, with `--release`, fails
-   exactly those for an officer's Retry, which bills only what is still
-   uncovered (`xero-stuck-queued-request.realdb.test.ts`,
+   `pnpm run xero:stuck-queued-report` lists them and prints the command that
+   fails them; `--release <ids>` fails exactly the reviewed ids, and refuses,
+   releasing nothing, unless they are exactly the releasable rows then
+   (#5368), for an officer's Retry, which bills only what is still uncovered
+   (`xero-stuck-queued-request.realdb.test.ts`,
    `xero-released-refund-current-cap.realdb.test.ts`; runbook in
    [`MAINTENANCE.md`](../MAINTENANCE.md#release-xero-outbox-rows-stuck-without-a-queued-request-5228)).
 
@@ -5363,12 +5368,20 @@ writes nothing. No advisory-lock key is involved.
 linking or unlinking a contact shows at once. A contact no member is linked to
 (an organisation, an unlinked person) shows as "No member linked".
 
-**When it runs.** Daily in the credit-sync check's 02:45 slot as the Xero cron
+**When it runs.** Daily at 02:50 club time, with its own Sentry monitor, as the Xero cron
 task `cash-credits` (job `xero-cash-credit-refresh`, recorded in cron health,
 skipped when Xero is not connected), and on demand from the queue page's
 **Refresh from Xero** (`POST /api/admin/xero/cash-credits`: finance edit, three
-a minute per officer, audited as `XERO_CASH_CREDITS_REFRESH` whether it succeeds
-or fails). Reading the queue (`GET`, finance view) makes no Xero call.
+a minute per officer). Each officer refresh writes an audit row
+`XERO_CASH_CREDITS_REFRESH`, success or failure, before it answers; the write is
+awaited but best effort (the route's own write, not the fire-and-forget
+`logAudit`), so if it fails the failure is logged and the answer is unchanged. A refresh that was saved always answers as saved: if the
+list cannot then be reloaded, the answer carries `queue: null` and the page asks
+the officer to reload. A database fault once the snapshot transaction has begun
+answers "We could not confirm whether the refresh from Xero was saved";
+"Nothing was changed" is said only when Xero, or the stored list a multi-page
+read checks, could not be read before anything was written (#5359). Reading the
+queue (`GET`, finance view) makes no Xero call.
 
 **The link into Xero** opens the document's contact. Xero documents no web
 address for an overpayment or prepayment by its own id; an overpayment is shown

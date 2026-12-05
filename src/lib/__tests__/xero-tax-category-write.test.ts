@@ -31,7 +31,11 @@ const h = vi.hoisted(() => {
 });
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.readXeroTaxRates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.readXeroTaxRates,
+  readXeroTaxRatesForMappings: h.readXeroTaxRates,
+}));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
 vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
@@ -41,6 +45,7 @@ vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
 
 import { clearXeroTaxCategory, mapXeroTaxCategory } from "@/lib/xero-tax-category-write";
 import { EXEMPT_CLEAR_REFUSED_WHILE_DISCONNECTED } from "@/lib/xero-opening-credits-exempt-guards";
+import { XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 const ACTOR = "member-full-admin";
 const TENANT = "tenant-connected";
@@ -82,7 +87,7 @@ describe("mapXeroTaxCategory", () => {
     await expect(
       mapXeroTaxCategory({ category: "EXEMPT", taxType: " EXEMPTOUTPUT ", actingMemberId: ACTOR, request }),
     ).resolves.toEqual({ changed: true });
-    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true });
+    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ tenantId: TENANT }, { fresh: true });
     expect(h.tx.xeroTaxCategoryMapping.upsert).toHaveBeenCalledWith({
       where: { category: "EXEMPT" },
       create: { category: "EXEMPT", taxType: "EXEMPTOUTPUT", xeroTenantId: TENANT, updatedByMemberId: ACTOR },
@@ -95,6 +100,13 @@ describe("mapXeroTaxCategory", () => {
   it("refuses a rate Xero does not carry for the category, before any transaction", async () => {
     const outcome = await mapXeroTaxCategory({ category: "EXEMPT", taxType: "OUTPUT2", actingMemberId: ACTOR, request });
     expect(outcome).toEqual({ refused: "xero-code", message: expect.stringMatching(/not 0%/) });
+    expect(h.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses, as a reconnect and not as Xero being unreadable, when the rates came from another organisation (#5368)", async () => {
+    h.readXeroTaxRates.mockRejectedValue(new XeroTaxRatesOrganisationMismatchError());
+    await expect(mapXeroTaxCategory({ category: "EXEMPT", taxType: "EXEMPTOUTPUT", actingMemberId: ACTOR, request }))
+      .resolves.toEqual({ refused: "xero-reconnected" });
     expect(h.prisma.$transaction).not.toHaveBeenCalled();
   });
 

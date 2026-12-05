@@ -18,8 +18,10 @@ import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
+  hiddenHutFeeClearCount,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
+  hutFeeSaveBody,
   type HutFeeRateType,
 } from "./hut-fee-grid"
 import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
@@ -209,7 +211,7 @@ export function MappingsPanel({
       )
       const savedItemCodes = await fetchJson<ItemCodeResponse>(
         "/api/admin/xero/item-code-mappings",
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeItemCodes, entranceFees: entranceFeeItemCodes }) },
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeSaveBody(savedHutFeeItemCodes, hutFeeItemCodes), entranceFees: entranceFeeItemCodes }) },
         "Failed to save item code mappings"
       )
       setAccountMappings(savedAccounts)
@@ -327,6 +329,7 @@ export function MappingsPanel({
             isEditingMappings={isEditingMappings}
             items={xeroItems}
             codes={hutFeeItemCodes}
+            savedCodes={savedHutFeeItemCodes}
             setCodes={setHutFeeItemCodes}
             rateTypes={rateTypes}
             ageTiers={ageTiers}
@@ -392,6 +395,7 @@ function HutFeeTable({
   isEditingMappings,
   items,
   codes,
+  savedCodes,
   setCodes,
   rateTypes,
   ageTiers,
@@ -399,11 +403,13 @@ function HutFeeTable({
   isEditingMappings: boolean
   items: XeroItem[]
   codes: HutFeeMap
+  savedCodes: HutFeeMap
   setCodes: (value: HutFeeMap | ((prev: HutFeeMap) => HutFeeMap)) => void
   rateTypes: HutFeeRateType[]
   ageTiers: Array<{ tier: string; label: string }>
 }) {
   const tierValues = ageTiers.map((t) => t.tier)
+  const hiddenClears = isEditingMappings ? hiddenHutFeeClearCount(savedCodes, codes, rateTypes, tierValues) : 0
   const renderCell = (mapKey: string, label: string) => {
     const currentCode = codes[mapKey]?.itemCode ?? null
     const matchedItem = items.find((item) => item.code === currentCode)
@@ -428,12 +434,19 @@ function HutFeeTable({
             // The first item IS the "there is anything to copy" check (#2801).
             const [firstItem] = items
             if (!firstItem) return
+            // Merged, not replaced: a saved cell the grid has no column for
+            // is not cleared by a copy (#5707).
             const filled: HutFeeMap = {}
             for (const key of allHutFeeCellKeys(rateTypes, tierValues)) filled[key] = { itemCode: firstItem.code }
-            setCodes(filled)
+            setCodes((prev) => ({ ...prev, ...filled }))
           }}>Copy first item to all</Button>
           <Button variant="outline" size="sm" onClick={() => setCodes({})}>Clear all</Button>
         </div>
+      ) : null}
+      {hiddenClears > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Saving will also remove {hiddenClears} stored item {hiddenClears === 1 ? "code" : "codes"} this grid has no column for.
+        </p>
       ) : null}
       {rateTypes.length === 0 ? (
         <p className="text-sm text-muted-foreground">No rate-bearing membership types found. Configure membership types first.</p>
@@ -533,6 +546,8 @@ function ItemSelect({ currentCode, items, onChange, label }: { currentCode: stri
   )
 }
 
+// "Not set" drops the cell from the grid; the save names it as cleared
+// (`hutFeeSaveBody`, #5707).
 function updateHutFeeMap(prev: HutFeeMap, mapKey: string, value: string): HutFeeMap {
   const next = { ...prev }
   if (value === "__none__") delete next[mapKey]

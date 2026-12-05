@@ -2256,7 +2256,10 @@ charge throws -> release claim (unchanged)
                 when it handed the booking back; "already paid" or "left as it
                 is" when it found the booking paid or cancelled; stuck
                 confirmed-unpaid when the release failed),
-                each sent after the commit or by a later run's sweep
+                each sent after the commit or by a later run's sweep. When the
+                release found the booking paid, cancelled or gone (#5727) the
+                member email is not sent and its marker is cleared; the admin
+                alert still goes, without the line about the member email
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
 ```
@@ -5559,9 +5562,11 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   points at an invoice closes SUCCEEDED on it (#4710), never left RUNNING
 PENDING, never claimed, unresolved, request naming no queue type (left by a
   give-back before #5228) -> FAILED, code QUEUED_REQUEST_RELEASED, by the
-  owner's `pnpm run xero:stuck-queued-report --release`, only while still as
-  listed; request, response, Xero ids and keys kept; then Retry, which sizes a
-  refund note on today's cover
+  owner's `pnpm run xero:stuck-queued-report --release <ids>`, for exactly the
+  reviewed ids, all or none, and refused with nothing written unless they are
+  exactly the releasable rows found in its transaction (#5368); request,
+  response, Xero ids and keys kept; then Retry, which sizes a refund note on
+  today's cover
 primary booking invoice create saves its link -> worth gap check (#3980,
   INV-PAY-136), and again on its "invoice already exists" replay
   a second save of the same invoice stores nothing -> re-check from the first's
