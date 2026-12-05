@@ -76,6 +76,16 @@ export class XeroCashCreditReadError extends Error {
   }
 }
 
+/** #5359: the snapshot transaction failed once begun; whether it committed is unknown. */
+export class XeroCashCreditSnapshotError extends Error {
+  override name = "XeroCashCreditSnapshotError";
+}
+
+/** #5359: the stored list a multi-page read checks could not be read; nothing was written. */
+export class XeroCashCreditStoredListError extends Error {
+  override name = "XeroCashCreditStoredListError";
+}
+
 /** One open document as the snapshot stores it. */
 export interface XeroCashCreditDocument {
   kind: XeroCashCreditKind;
@@ -309,6 +319,8 @@ export async function readXeroCashCreditDocuments(
       where: { kind, remainingCents: { gt: 0 }, xeroDocumentId: { notIn: [...documents.keys()] } },
       select: { xeroDocumentId: true },
       orderBy: { xeroDocumentId: "asc" },
+    }).catch((cause: unknown) => {
+      throw new XeroCashCreditStoredListError("The stored list could not be read. Nothing was changed; it is safe to try again.", { cause });
     });
     for (const { xeroDocumentId } of unlisted) {
       const raw = await reader.readOne(kind, xeroDocumentId);
@@ -395,8 +407,22 @@ export async function refreshXeroCashCredits(
   const now = deps.now ?? (() => new Date());
   const readStartedAt = now();
   const documents = await readXeroCashCreditDocuments(deps.reader, deps.db);
-  const result = await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
-  await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, readStartedAt);
+  let result: XeroCashCreditSnapshotResult;
+  try {
+    result = await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
+  } catch (cause) {
+    // Cron health records only `error.message`, so the cause's message travels in it.
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new XeroCashCreditSnapshotError(`Could not verify the Xero cash-credit snapshot write: ${detail}`, { cause });
+  }
+  // #5527, after the snapshot is saved. A fault reading the receipts to check must
+  // not report a saved refresh as "nothing was changed" (#5359): it is logged, and
+  // every receipt's reconciliation is read again on the next refresh.
+  try {
+    await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, readStartedAt);
+  } catch (error) {
+    logger.error({ err: error }, "Could not refresh receipt reconciliation after the Xero cash-credit snapshot was saved; it is read again on the next refresh");
+  }
   return result;
 }
 

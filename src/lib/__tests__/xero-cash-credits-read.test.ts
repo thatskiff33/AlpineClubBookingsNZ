@@ -31,6 +31,8 @@ import {
   XERO_CASH_CREDIT_MAX_PAGES,
   XERO_CASH_CREDIT_PAGE_SIZE,
   XeroCashCreditReadError,
+  XeroCashCreditSnapshotError,
+  XeroCashCreditStoredListError,
   xeroCashCreditDocumentFrom,
   type XeroCashCreditReader,
 } from "@/lib/xero-cash-credits";
@@ -272,6 +274,15 @@ describe("applyXeroCashCreditSnapshot with a stubbed database (#5204)", () => {
 });
 
 describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
+  it("distinguishes a transaction rejection from a failed provider read", async () => {
+    const { $transaction, db: stub } = snapshotDb(1);
+    $transaction.mockRejectedValueOnce(new Error("commit reply lost"));
+    const error = await refreshXeroCashCredits({ db: stub, reader: readerOf({}) }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(XeroCashCreditSnapshotError);
+    // Cron health records only the message, so the cause has to be in it (#5359).
+    expect((error as Error).message).toBe("Could not verify the Xero cash-credit snapshot write: commit reply lost");
+    expect((error as Error).name).toBe("XeroCashCreditSnapshotError");
+  });
   it("stamps every write with the time the read began", async () => {
     const { tx, db: stub } = snapshotDb(1);
     const reader = readerOf({ OVERPAYMENT: [[overpayment("op-1")]] });
@@ -286,6 +297,14 @@ describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
     reader.readPage.mockRejectedValueOnce(new Error("Xero page failed"));
     await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).rejects.toThrow("Xero page failed");
     expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not blame Xero for a local read failure before the transaction", async () => {
+    h.findMany.mockRejectedValueOnce(new Error("local read failed"));
+    const reader = readerOf({ OVERPAYMENT: [fullPage(overpayment, "op")] });
+    const error = await refreshXeroCashCredits({ db, reader }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(XeroCashCreditStoredListError);
+    expect((error as Error).name).toBe("XeroCashCreditStoredListError");
   });
 });
 

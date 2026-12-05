@@ -20,8 +20,8 @@ import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallo
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "6f1e2c4a-9b3d-4e8f-a1c2-7d5b9e0f3a61", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "c3a8d7e2-41f5-4b6c-9e0d-2f8a1b7c5d94", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 8_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
   ],
 };
 
@@ -53,10 +53,50 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(second!).getByText("Prepayment")).toBeInTheDocument();
     expect(within(second!).getByText("No member linked")).toBeInTheDocument();
     expect(within(second!).getByText("No date")).toBeInTheDocument();
-    expect(within(first!).queryByText(/^in /)).not.toBeInTheDocument();
-    expect(within(second!).getByText("in AUD")).toBeInTheDocument();
-    expect(within(second!).queryByText(/^of /)).not.toBeInTheDocument();
-    expect(within(second!).getByRole("link", { name: "Open contact in Xero" })).toHaveAttribute("href", expect.stringContaining("contact-2"));
+    // The club's own currency keeps the club's symbol; only another currency shows a code.
+    expect(within(first!).getByText(/123\.45/)).not.toHaveTextContent("NZD");
+    expect(screen.getByRole("table", { name: "Unallocated Xero overpayments and prepayments" })).toBeInTheDocument();
+    expect(within(second!).getByText("AUD 50.00")).toBeInTheDocument();
+    expect(within(second!).getByText("of AUD 80.00")).toBeInTheDocument();
+  });
+
+  // #5359: each link is named from what its row shows, visible text first, never the Xero document id.
+  it("names each Open contact in Xero link from its row, with or without a member", async () => {
+    render(<XeroUnallocatedPaymentsPage />);
+    const [, first, second] = await screen.findAllByRole("row");
+    // The date as the row's Date column shows it, in the club's date format.
+    const date = within(first!).getAllByRole("cell")[1]!.textContent;
+    expect(date).toMatch(/20.*2026/);
+    // The balance as the row's Balance column shows it.
+    const balance = within(first!).getByText(/123\.45/).textContent;
+    const linked = within(first!).getByRole("link", { name: `Open contact in Xero for overpayment of ${date}, balance ${balance}, Cash Credit (opens in a new tab)` });
+    expect(linked).toHaveAttribute("href", expect.stringContaining("contact-1"));
+    expect(linked).toHaveAttribute("target", "_blank");
+    // Intl may space the code with a no-break space, so the expected name takes the row's own text.
+    const foreign = within(second!).getByText("AUD 50.00").textContent;
+    expect(foreign?.replace(/\s/g, " ")).toBe("AUD 50.00");
+    const unlinked = within(second!).getByRole("link", { name: `Open contact in Xero for prepayment with no date, balance ${foreign}, no member linked (opens in a new tab)` });
+    expect(unlinked).toHaveAttribute("href", expect.stringContaining("contact-2"));
+    for (const link of [linked, unlinked]) expect(link.getAttribute("aria-label")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it("gives two documents of the same kind, date and member distinct link names", async () => {
+    const twin = { ...QUEUE, rows: [QUEUE.rows[0]!, { ...QUEUE.rows[0]!, id: "a2", xeroDocumentId: "9d0b3f7e-2c41-4a8e-b6d5-1e7f0a9c3b28", remainingCents: 4_500 }] };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, twin)));
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findAllByText("Cash Credit");
+    const names = screen.getAllByRole("link", { name: /^Open contact in Xero for/ }).map((link) => link.getAttribute("aria-label"));
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it("shows a currency code it cannot format as written, before the plain amount", async () => {
+    const odd = { ...QUEUE, rows: [{ ...QUEUE.rows[1]!, currencyCode: "AU$" }] };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, odd)));
+    render(<XeroUnallocatedPaymentsPage />);
+    const [, row] = await screen.findAllByRole("row");
+    expect(within(row!).getByText("AU$ 50.00")).toBeInTheDocument();
+    expect(within(row!).getByText("of AU$ 80.00")).toBeInTheDocument();
   });
 
   it("shows above the list what went wrong returning or applying a document's credit, in the stored words", async () => {
@@ -143,6 +183,31 @@ describe("XeroUnallocatedPaymentsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Refresh from Xero/ }));
     expect(await screen.findByText("No unallocated payments")).toBeInTheDocument();
     expect(screen.getByText("Refreshed from Xero.")).toBeInTheDocument();
+  });
+
+  it("keeps the previous list when the snapshot was saved but the list could not reload", async () => {
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findByText("Cash Credit");
+    fetchMock.mockResolvedValueOnce(json(200, { result: { current: true }, queue: null }));
+    fireEvent.click(screen.getByRole("button", { name: /Refresh from Xero/ }));
+    expect(await screen.findByText("Refresh saved. Reload the page to see the list.")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Cash Credit")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a failed reply with no message of its own", () => json(500, {})],
+    ["a successful reply that carries no result", () => json(200, {})],
+  ])("treats %s as an unconfirmed refresh, never as a Xero read failure", async (_what, reply) => {
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findByText("Cash Credit");
+    fetchMock.mockResolvedValueOnce(reply());
+    fireEvent.click(screen.getByRole("button", { name: /Refresh from Xero/ }));
+    expect(
+      await screen.findByText("The service response could not be read, so we could not verify whether the refresh from Xero was saved. Reload the page to see the list as it is now."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was changed/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Refreshed from Xero|Refresh saved/)).not.toBeInTheDocument();
+    expect(screen.getByText("Cash Credit")).toBeInTheDocument();
   });
 
   // #5204: Convert asks for the two-person credit adjustment naming the document.

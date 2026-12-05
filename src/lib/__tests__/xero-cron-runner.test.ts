@@ -452,7 +452,7 @@ describe("xero cron runner", () => {
     return { recordCronRun, run };
   };
 
-  it("#5204: the 02:45 slot refreshes overpayments and prepayments after the credit-sync check, under its own job", async () => {
+  it("#5204: a combined run records the refresh and the credit-sync check under separate jobs", async () => {
     const refresh = vi.fn(async () => ({ open: 2, written: 2, zeroed: 0, current: true }));
     const { recordCronRun, run } = creditSlot(refresh);
     const result = await run;
