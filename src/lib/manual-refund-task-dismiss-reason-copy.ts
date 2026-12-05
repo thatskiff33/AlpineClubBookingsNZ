@@ -57,6 +57,10 @@ export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
 export const HAND_BACK_CLUB_KEEPS_NOT_OFFERED =
   "The club can't keep this refund: it was promised back by an edit or an appeal. Mark it paid once the money has gone back, or choose Not now.";
 
+/** The refund owed in the club's books no longer matches the task's amount, so neither figure is kept (a census drift). */
+export const HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS =
+  "The refund owed in the club's books doesn't match this task's amount, so the club can't keep it from here. Ask the treasurer to check the booking's money records, or choose Not now.";
+
 /** A disputed card payment's hand-back with no amount recorded: the dispute rules have nothing to set the loss against. */
 export const HAND_BACK_DISMISS_NO_AMOUNT =
   "This refund has no amount recorded, so it can't be dismissed. Check the booking's payments before closing it.";

@@ -237,8 +237,11 @@ describe("reopening a dismissed money task (#3498 D2)", () => {
         status: ManualRefundTaskStatus.OPEN,
         completedAt: null,
         completedByMemberId: null,
-        // #5355: the four-way dismissal's outcome describes the closure undone here.
+        // #5355: the four-way dismissal's outcome describes the closure undone here, and a "not now" it overtook.
         dismissalOutcome: null,
+        setAsideAt: null,
+        setAsideNote: null,
+        setAsideByMemberId: null,
       },
     });
     // And NOTHING about the money is touched: no amount, no direction. A
@@ -850,7 +853,9 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
     expect(mocks.reverseHandBackCloseOut).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), { bookingId: "booking-1", taskId: "task-1", actorMemberId: "admin-1" });
     expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.reverseHandBackCloseOut.mock.invocationCallOrder[0]!);
     expect(mocks.reverseHandBackCloseOut.mock.invocationCallOrder[0]).toBeLessThan(mocks.restoreHandBackObligation.mock.invocationCallOrder[0]!);
-    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dismissalOutcome: null }) }));
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null }),
+    }));
   });
 
   it("#5355: one raised in error is restored like any dismissal, with no close-out to reverse and no Payment row before the claim", async () => {

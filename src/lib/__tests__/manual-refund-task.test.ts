@@ -134,7 +134,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   postBookingReceipts: vi.fn(async () => 0), // #5290: the completion's receipt catch-up, journal-only
   postKeptCapture: vi.fn(async () => false),
   reverseKeptCapture: vi.fn(async () => false),
-  postHandBackCloseOut: vi.fn(async () => true), // #5355: a declined hand-back's close-out
+  postHandBackCloseOut: vi.fn(async () => "posted"), // #5355: a declined hand-back's close-out
 }));
 
 vi.mock("@/lib/booking-ledger-modification-sync", () => ({
@@ -323,7 +323,7 @@ import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
-import { HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
 import { DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, DISPUTED_HAND_BACK_REDUCED_REFUSAL, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, editRefundHandBackDismissAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE, REVIEW_CREDIT_DISPUTED_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
@@ -1074,6 +1074,15 @@ describe("resolveManualRefundTask", () => {
       expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         action: "booking-payment.manual-refund-task.dismiss", metadata: expect.objectContaining({ dismissReason: "club-keeps" }),
       }), tx);
+    });
+
+    // Review: a debt whose open cents drifted from the task's amount is kept at neither figure. MUTATION: ignoring the
+    // close-out's answer lets the dismissal commit.
+    it("#5355: member declined is refused (409) when the books' open debt differs from the task's amount", async () => {
+      await withFacts({ occurrenceKey: null });
+      vi.mocked(postHandBackCloseOut).mockResolvedValueOnce("debt-differs");
+
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS });
     });
 
     it.each([

@@ -249,7 +249,8 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
  * chain tip of `refund-close-out:<task>`, so a hand-back kept, put back on the queue (`reverseHandBackCloseOut`) and
  * kept again posts again, while a replay posts nothing. No live R05 (a task raised before the journal, or on a
  * booking whose R01 is not in it): nothing posts. Called after the dismissal's status claim, under its `lock(1)`,
- * booking row and Payment row; a refusal rolls the dismissal back. Returns whether a close-out posted.
+ * booking row and Payment row; a refusal rolls the dismissal back. A debt whose open cents differ from the task's
+ * amount (census-flagged drift) is not closed out at either figure: `"debt-differs"`, which the door refuses.
  */
 export async function postHandBackCloseOut(tx: Db, context: BookingJournalContext, input: {
   bookingId: string;
@@ -257,14 +258,15 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
   paymentId: string | null;
   amountCents: number;
   actorMemberId: string;
-}): Promise<boolean> {
-  if (isBookingJournalInactive(context) || input.amountCents <= 0) return false;
-  if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return false;
+}): Promise<"posted" | "nothing" | "debt-differs"> {
+  if (isBookingJournalInactive(context) || input.amountCents <= 0) return "nothing";
+  if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return "nothing";
   await lockMemberMoneyPayment(tx, input.bookingId);
   const live = (await refundObligationChain(tx, "hand-back", input.taskId)).live;
-  if (!live) return false;
+  if (!live) return "nothing";
   const eventKey = await memberMoneyChainTip(tx, memberMoneyEventKeys.refundCloseOut(input.taskId));
-  if (await eventPosted(tx, eventKey)) return false;
+  if (await eventPosted(tx, eventKey)) return "nothing";
+  if (refundFamilyOpenCents(await readMemberMoneyApplicationState(tx, input.bookingId), live) !== input.amountCents) return "debt-differs";
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   const booking = { bookingId: input.bookingId, lodgeId };
   const tip = await refundFamilyTip(tx, context, booking, live, await refundDebtor(tx, input.bookingId, "booking-row"));
@@ -276,7 +278,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
   return (await postCloseOut(tx, context, { booking, rootKey: live, tip, receipts, recordId: input.taskId, restCents: input.amountCents, eventKey,
-    actorMemberId: input.actorMemberId, reason: "Hand-back declined by the member: the club keeps it" })) > 0;
+    actorMemberId: input.actorMemberId, reason: "Hand-back declined by the member: the club keeps it" })) > 0 ? "posted" : "nothing";
 }
 
 /**

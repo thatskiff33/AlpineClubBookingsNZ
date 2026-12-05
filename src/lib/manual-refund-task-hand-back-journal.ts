@@ -17,7 +17,7 @@ import {
   disputedHandBackDismissRefusal, disputedHandBackReductionRefusal, NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
 } from "@/lib/manual-refund-task-copy";
 import {
-  HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
+  HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
   type HandBackDismissalReason, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -332,7 +332,7 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  *   dismissed, the journal is left as it was before the raise.
  * - #5355 "raised in error" (`RAISED_IN_ERROR`): the same exact withdrawal, under the same key.
  * - #5355 "the member declined, so the club keeps it" (`CLUB_KEEPS`): the debt is closed out to booking revenue
- *   (`postHandBackCloseOut`), at the task's amount.
+ *   (`postHandBackCloseOut`), at the task's amount; refused (409, rolling the claim back) when the open debt differs.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
@@ -341,8 +341,9 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
 }): Promise<void> {
   const { task, dismissal } = input;
   if (dismissal.outcome === "CLUB_KEEPS") {
-    await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,
+    const kept = await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,
       actorMemberId: input.actingMemberId });
+    if (kept === "debt-differs") throw new ManualBookingPaymentError(HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, 409);
     return;
   }
   if (!dismissal.withdraws) return;

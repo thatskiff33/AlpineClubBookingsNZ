@@ -4972,8 +4972,9 @@ call in a transaction).
     bank stated, its R14 and any Xero note it queues.
   - **Member declined, the club keeps it**: claimed OPEN to DISMISSED with
     `dismissalOutcome` `CLUB_KEEPS`, then a close-out (Dr refund payable, Cr
-    booking revenue gross on the booking's tax anchor). Not offered on an
-    edit's or an appeal's hand-back (Q3). The member reads that they declined
+    booking revenue gross on the booking's tax anchor); refused if the open
+    debt differs from the task. Not offered on an edit's or an appeal's
+    hand-back (Q3). The member reads that they declined
     it (Q1).
   - **Raised in error** (duplicate or recorded elsewhere, never "never owed",
     Q2): claimed with `RAISED_IN_ERROR`, then the R05 withdrawn exactly. Not
@@ -4983,7 +4984,7 @@ call in a transaction).
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
   claim posts and audits nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out exactly, or restores a withdrawn debt, then
-  clears `dismissalOutcome`.
+  clears `dismissalOutcome` and any set-aside.
 - **Netting** reads OPEN tasks: "not now" still counts; a declined or erroneous
   one is not counted again.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,

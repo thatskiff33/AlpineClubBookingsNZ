@@ -393,8 +393,12 @@ async function reopenInTransaction(
       status: ManualRefundTaskStatus.OPEN,
       completedAt: null,
       completedByMemberId: null,
-      // #5355: the outcome described the dismissal undone here; the audit entry keeps it.
+      // #5355: the outcome described the dismissal undone here, and a "not now" before it was overtaken by that
+      // dismissal; the audit entries keep both.
       dismissalOutcome: null,
+      setAsideAt: null,
+      setAsideNote: null,
+      setAsideByMemberId: null,
     },
   });
   if (claimed.count === 0) {
