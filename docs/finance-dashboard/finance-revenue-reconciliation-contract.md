@@ -52,8 +52,8 @@ deletes or reprices them. So the Xero side is compared net as well, as
 `xeroNetHutFeesCents`: hut-fee income less hut-fee refunds (#5564). Where the
 refunds are depends on the **Hut Fee Refunds** mapping, which may be a revenue
 or an expense account (#5235). The account a refund line names is decided by
-the same rule posting uses (`hutFeeRefundLineCodes` in
-`src/lib/xero-hut-fee-line-codes.ts`), so the two cannot disagree. Each period
+the same rule posting uses (`hutFeeMappingLineCodes` in
+`src/lib/xero-hut-fee-account-rule.ts`), so the two cannot disagree. Each period
 reports which case applied as `refundAccount`; it is worked out on each read,
 not stored:
 

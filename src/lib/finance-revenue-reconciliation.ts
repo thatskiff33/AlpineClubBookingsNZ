@@ -35,7 +35,7 @@
  *   positive cost and is subtracted.
  *
  * Which account a refund line names is decided once, by the posting rule
- * `hutFeeRefundLineCodes` (`INV-SSOT-002`). When that rule sends no account
+ * `hutFeeMappingLineCodes` (`INV-SSOT-002`). When that rule sends no account
  * code (an item code is set and the account is left on its default), Xero
  * codes the line to the item's own account, which the app cannot see: nothing
  * is netted on a guess, and the period says so (`ITEM_ACCOUNT_UNKNOWN`).
@@ -69,7 +69,7 @@ import { prisma } from "@/lib/prisma";
 import { FINANCE_REALIZED_BOOKING_STATUSES } from "@/lib/finance-booking-metrics";
 import { buildBookingDeletedWhere } from "@/lib/booking-delete-visibility";
 import { getAccountMapping, getResolvedAccountMapping } from "@/lib/xero-mappings";
-import { hutFeeRefundLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import {
   DEFAULT_FINANCE_SNAPSHOT_SCOPE,
   listFinanceSnapshots,
@@ -231,7 +231,7 @@ async function loadChartOfAccountsContext(): Promise<ChartOfAccountsContext> {
   ]);
   // The account a refund line is posted to, by the same rule posting uses
   // (INV-SSOT-002); no account code means Xero takes the item's own account.
-  const refundLine = hutFeeRefundLineCodes(refundMapping);
+  const refundLine = hutFeeMappingLineCodes(refundMapping);
 
   return {
     accountCodeById,
