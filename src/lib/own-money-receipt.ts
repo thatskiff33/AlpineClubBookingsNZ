@@ -308,9 +308,11 @@ export function ownMoneyOverpaymentOperationWhere(creditIds: readonly string[]) 
 
 /**
  * Where each receipt lot's Xero receipt stands, for the officer screens: in
- * Xero and linked; waiting for the outbox; or failed, partial or withdrawn,
- * so finance must look (Xero allocation waits meanwhile). Lots that are
- * not receipt lots are left out.
+ * Xero and linked; waiting for the outbox; or failed or partial, so finance
+ * must look (Xero allocation waits meanwhile). Lots that are not receipt lots
+ * are left out, and so is the lot of a withdrawn receipt: withdrawal clears
+ * its `approvalRequestId`, and the approvals list shows it through
+ * `receiptWithdrawn` instead.
  */
 export async function ownMoneyReceiptStatuses(
   db: Pick<Prisma.TransactionClient, "memberCredit" | "xeroSyncOperation">,
