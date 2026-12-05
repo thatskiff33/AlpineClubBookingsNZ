@@ -190,10 +190,10 @@ export function readLiveRecord(path) {
           return [];
         }
       });
-  const of = (kind) => lines.filter((line) => line.kind === kind).map(({ kind: _kind, ...rest }) => rest);
+  const of = (kind) => lines.filter((line) => line.kind === kind);
   return {
-    tests: of("test"),
-    hooks: of("hook"),
+    tests: of("test").map(({ name, ms, timeoutMs, state }) => ({ name, ms, timeoutMs, state })),
+    hooks: of("hook").map(({ name, ms }) => ({ name, ms })),
     errors: of("error").map((line) => line.message),
     ended: lines.some((line) => line.kind === "end"),
   };
