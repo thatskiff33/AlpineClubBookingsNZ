@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { clubTaxCode, type ClubTaxTreatment } from "@/lib/club-tax-settings";
 import { allocateTaxAcrossLines, splitTaxInclusiveGross } from "@/lib/member-money";
+import { taxLinesFromJournal } from "@/lib/member-money/internal/tax";
 import { MAX_INTEGER_CENTS as MAX_MEMBER_MONEY_CENTS } from "@/lib/money-input";
 import { stripComments } from "./support/strip-comments";
 
@@ -70,6 +71,34 @@ describe("splitTaxInclusiveGross", () => {
     for (const division of source.matchAll(/\)\s*\/\s*([^/\n;]+)/g)) expect(division[1]).toMatch(/^\(2n \* divisor\)/);
     // #5208: the allocator divides a BigInt product by the BigInt gross, and nothing else.
     for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "gross"]);
+  });
+});
+
+describe("taxLinesFromJournal (#5473)", () => {
+  const lines = [{ description: "a" }, { description: "b" }, { description: "fee" }, { description: "c" }];
+
+  it("shares each group's tax across its own lines only, in dollars", () => {
+    const taxed = taxLinesFromJournal(lines, [8000, 8000, 2500, 4000], [
+      { indexes: [0, 1, 3], taxCents: 2609, label: "stay" },
+      { indexes: [2], taxCents: 326, label: "fee" },
+    ]);
+    expect(taxed).toEqual({
+      lineTaxCents: [1044, 1043, 326, 522],
+      lines: [{ description: "a", taxAmount: 10.44 }, { description: "b", taxAmount: 10.43 }, { description: "fee", taxAmount: 3.26 }, { description: "c", taxAmount: 5.22 }],
+    });
+  });
+
+  it("names the group whose tax cannot be shared", () => {
+    expect(taxLinesFromJournal(lines.slice(0, 1), [100], [{ indexes: [0], taxCents: 101, label: "the stay's tax cannot be shared" }]))
+      .toEqual({ problem: "the stay's tax cannot be shared: the component's tax is more than its lines' gross" });
+  });
+
+  it.each([
+    ["a line in no group", [{ indexes: [0], taxCents: 0, label: "x" }]],
+    ["a line in two groups", [{ indexes: [0, 1], taxCents: 0, label: "x" }, { indexes: [1], taxCents: 0, label: "y" }]],
+    ["a position past the lines", [{ indexes: [0, 1, 2], taxCents: 0, label: "x" }]],
+  ])("refuses %s", (_name, groups) => {
+    expect(taxLinesFromJournal(lines.slice(0, 2), [100, 100], groups)).toHaveProperty("problem");
   });
 });
 

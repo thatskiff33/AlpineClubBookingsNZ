@@ -10,7 +10,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, componentsPostedBy, liveComponentSplit, type PostedRevenueLeg } from "./components";
-import { allocateTaxAcrossLines } from "./tax";
+import { taxLinesFromJournal } from "./tax";
 
 /**
  * THE PRIMARY BOOKING INVOICE, PLANNED FROM THE JOURNAL (#4525, Ledger M13).
@@ -252,19 +252,17 @@ function coverPrimaryInvoiceLines(input: {
   if (coverage.some((c) => c.taxCode === null)) {
     return conflict("TAX_CENTS", "the journal records no tax on a component the invoice's lines are taxed under");
   }
-  const stayLines = lines.slice(0, overrides.stayLineCount);
-  const feeLines = lines.slice(overrides.stayLineCount);
-  const stayTax = allocateTaxAcrossLines(stay.taxCents, stayLines.map(lineCents));
-  const feeTax = allocateTaxAcrossLines(fees.reduce((sum, c) => sum + c.taxCents, 0), feeLines.map(lineCents));
-  if ("problem" in stayTax) return conflict("TAX_CENTS", `the stay's tax cannot be shared across its lines: ${stayTax.problem}`);
-  if ("problem" in feeTax) return conflict("TAX_CENTS", `the change fee's tax cannot be shared across its line: ${feeTax.problem}`);
-  const lineTaxCents = [...stayTax.lineTaxCents, ...feeTax.lineTaxCents];
-  const taxed = lines.map((line, index) => ({ ...line, taxAmount: lineTaxCents[index]! / 100 })); // Xero uses dollars
+  const positions = lines.map((_, index) => index);
+  const taxed = taxLinesFromJournal(lines, lines.map(lineCents), [
+    { indexes: positions.slice(0, overrides.stayLineCount), taxCents: stay.taxCents, label: "the stay's tax cannot be shared across its lines" },
+    { indexes: positions.slice(overrides.stayLineCount), taxCents: fees.reduce((sum, c) => sum + c.taxCents, 0), label: "the change fee's tax cannot be shared across its line" },
+  ]);
+  if ("problem" in taxed) return conflict("TAX_CENTS", taxed.problem);
   return {
     outcome: "COVERED",
-    lines: taxed,
+    lines: taxed.lines,
     coverage,
-    ...rendering(coverage, taxed, { method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents }),
+    ...rendering(coverage, taxed.lines, { method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: taxed.lineTaxCents }),
   };
 }
 
@@ -357,9 +355,10 @@ export function liveBookingInvoiceComponents(
 export type CoveredComponent = PrimaryInvoiceCoverage & { taxCents: number };
 
 /** What a plan froze about the tax on its lines (#5208): the cents each line carries, or that overrides were paused. */
-type TaxAllocation = { method: "JOURNAL_LARGEST_REMAINDER"; lineTaxCents: number[] } | "PAUSED";
+export type TaxAllocation = { method: "JOURNAL_LARGEST_REMAINDER"; lineTaxCents: number[] } | "PAUSED";
 
-const lineCents = (line: LineItem) => invoiceLineItemsTotalCents([line]);
+/** One line's gross cents, through the one line totaller. */
+export const lineCents = (line: LineItem) => invoiceLineItemsTotalCents([line]);
 
 /** The primary manifest an update stands on: the one recorded for the same booking's invoice. */
 export interface PrimaryManifestForUpdate {

@@ -69,3 +69,40 @@ export function allocateTaxAcrossLines(componentTaxCents: number, lineGrossCents
   }
   return { lineTaxCents: shares.map((share) => Number(share.floor)) };
 }
+
+/** The lines that bill one journal component (or one slice of it), and the journal tax they share. */
+export interface JournalTaxGroup {
+  /** Positions in the document's lines; every line belongs to exactly one group. */
+  indexes: readonly number[];
+  taxCents: number;
+  /** What the group is, for a problem's words: "the stay's tax cannot be shared across its lines". */
+  label: string;
+}
+
+/**
+ * A document's lines with the journal's tax on each (#5208, #5473): each group's
+ * tax shared across its lines by `allocateTaxAcrossLines`, the one allocator,
+ * and set as the line's `taxAmount` in dollars, as Xero takes it. The primary
+ * invoice, the supplementary invoice and an edit's credit note all render their
+ * tax through here. Pure. A problem, never a throw, when a group cannot be
+ * shared or the groups do not cover every line exactly once.
+ */
+export function taxLinesFromJournal<Line extends object>(
+  lines: readonly Line[],
+  lineGrossCents: readonly number[],
+  groups: readonly JournalTaxGroup[],
+): { lines: Array<Line & { taxAmount: number }>; lineTaxCents: number[] } | { problem: string } {
+  if (lineGrossCents.length !== lines.length) return { problem: "every line needs its gross" };
+  const lineTaxCents: Array<number | undefined> = lines.map(() => undefined);
+  for (const group of groups) {
+    const shared = allocateTaxAcrossLines(group.taxCents, group.indexes.map((index) => lineGrossCents[index] ?? Number.NaN));
+    if ("problem" in shared) return { problem: `${group.label}: ${shared.problem}` };
+    for (const [position, index] of group.indexes.entries()) {
+      if (lineTaxCents[index] !== undefined || index < 0 || index >= lines.length) return { problem: "a line is in no group or in more than one" };
+      lineTaxCents[index] = shared.lineTaxCents[position]!;
+    }
+  }
+  if (lineTaxCents.some((cents) => cents === undefined)) return { problem: "a line is in no group or in more than one" };
+  const cents = lineTaxCents as number[];
+  return { lines: lines.map((line, index) => ({ ...line, taxAmount: cents[index]! / 100 })), lineTaxCents: cents }; // Xero uses dollars
+}
