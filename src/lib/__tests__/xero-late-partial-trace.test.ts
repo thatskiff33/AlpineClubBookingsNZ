@@ -179,13 +179,13 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
             paymentError: "card declined",
             refundPaymentError: { message: "refund refused" },
             allocationError: { code: 400 },
-            emailError: "smtp down",
+            invoiceSendError: "smtp down",
             invoiceSendFailureCause: "CONFIGURATION",
           },
           lastErrorMessage: "The invoice email still failed.",
         }),
       ).toBe(
-        'payment: card declined; refund payment: refund refused; allocation: {"code":400}; email: smtp down; invoice email cause: CONFIGURATION; The invoice email still failed.',
+        'payment: card declined; refund payment: refund refused; allocation: {"code":400}; invoice email: smtp down; invoice email cause: CONFIGURATION; The invoice email still failed.',
       );
       expect(partialFaultSummary({ responsePayload: { paymentError: "Bearer abcdefghijklmnopqrstuvwxyz0123456789" } })).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
       expect(partialFaultSummary({ responsePayload: { paymentError: "x".repeat(2000) } })!.length).toBe(500);
@@ -195,8 +195,8 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
 
     it("the hand-off carries the completion's fault to the trace", async () => {
       mocks.findUnique.mockResolvedValue(row());
-      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { emailError: "smtp down" } }, false);
-      expect(mocks.audit.mock.calls[0]![0].metadata).toMatchObject({ fault: "email: smtp down" });
+      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { invoiceSendError: "smtp down" } }, false);
+      expect(mocks.audit.mock.calls[0]![0].metadata).toMatchObject({ fault: "invoice email: smtp down" });
     });
   });
 
@@ -284,7 +284,7 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
 
     it("the hand-off marks a later-claim refusal as linked", async () => {
       mocks.findUnique.mockResolvedValue(row({ status: "RUNNING" }));
-      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { emailError: "smtp down" } }, false, true);
+      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { invoiceSendError: "smtp down" } }, false, true);
       expect(mocks.audit.mock.calls[0]![0].details).toContain("Its links were recorded");
     });
   });

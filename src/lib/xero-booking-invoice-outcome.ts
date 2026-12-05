@@ -100,9 +100,15 @@
  * settlement invoice in `xero-group-settlement-invoice-email.ts`, which has no
  * payment leg, no creation-time choice and records no cause: those read here as
  * `false` and `null`, honest, because that workflow never made either decision.
- * The subscription invoice workflow writes its own keys, which nothing reads
- * back; it stores its copy-environment withhold through
- * {@link storedXeroInvoiceSendWithheldForEnvironment}.
+ * The membership subscription invoice workflow stores its email leg through the
+ * same builder, by {@link storedSubscriptionInvoiceSendOutcome} (#5718; until
+ * then its own `email` and `emailError` keys were stored `[REDACTED]`). A group settlement invoice that never reached its email
+ * step stores only {@link storedXeroInvoiceSendSkipped} (#5718; until then its
+ * `invoiceEmailSuppressed` was stored `[REDACTED]`). Nothing reads a
+ * subscription row's email leg back except the retry fence, which refuses to
+ * repair any subscription invoice, and the late-PARTIAL trace.
+ * `xero-stored-completion-key-census.test.ts` reads every stored completion
+ * payload in `src/lib` for a key the redactor blanks by name.
  *
  * ## ROWS STORED BEFORE #5420
  *
@@ -214,12 +220,23 @@ export function storedXeroInvoiceSendOutcome(outcome: XeroInvoiceSendOutcome) {
     invoiceSendResponse: outcome.response ?? null,
     invoiceSendError: outcome.error ?? null,
     invoiceSendFailureCause: outcome.failureCause ?? null,
-    ...(outcome.skipped === undefined ? {} : { invoiceSendSkipped: outcome.skipped }),
+    ...(outcome.skipped === undefined ? {} : storedXeroInvoiceSendSkipped(outcome.skipped)),
     invoiceSendWithheldByBookingSwitch: outcome.withheldByNoEmails,
     invoiceSendWithheldByCreationChoice: outcome.withheldByCreationChoice ?? false,
     ...storedXeroInvoiceSendWithheldForEnvironment(outcome.withheldForEnvironment),
     ...faultMarkerForReleasesBefore5420(outcome.error),
   };
+}
+
+/**
+ * The membership subscription invoice's email leg, as it is stored (#5718). That
+ * workflow has no "No emails" switch or creation-time choice, records no fault
+ * cause, and keeps its error as the message text it always stored.
+ */
+export function storedSubscriptionInvoiceSendOutcome(
+  send: Pick<XeroInvoiceSendOutcome, "accepted" | "response"> & { error: string | null; withheldForEnvironment?: boolean },
+) {
+  return storedXeroInvoiceSendOutcome({ withheldByNoEmails: false, withheldForEnvironment: false, ...send });
 }
 
 /**
@@ -239,13 +256,20 @@ function faultMarkerForReleasesBefore5420(error: unknown) {
   return error == null ? {} : { invoiceEmailError: true };
 }
 
-/**
- * #3035's "this installation is a copy, so nothing was transmitted", as it is
- * stored. On its own for the subscription invoice workflow, which records this
- * one reason beside keys of its own.
- */
-export function storedXeroInvoiceSendWithheldForEnvironment(withheld: boolean) {
+/** #3035's "this installation is a copy, so nothing was transmitted", as it is stored. */
+function storedXeroInvoiceSendWithheldForEnvironment(withheld: boolean) {
   return { invoiceSendWithheldForEnvironment: withheld };
+}
+
+/**
+ * "Nothing was sent", as it is stored: a note for whoever reads the row, which
+ * no rule reads back. On its own (#5718) for a group settlement invoice whose
+ * workflow ended before it reached the email step at all - abandoned, or voided
+ * because its group was cancelled - and so never made any of the decisions the
+ * full builder records.
+ */
+export function storedXeroInvoiceSendSkipped(skipped = true) {
+  return { invoiceSendSkipped: skipped };
 }
 
 /** A key the email leg is stored under, for a module that reads one off a payload not yet stored. */

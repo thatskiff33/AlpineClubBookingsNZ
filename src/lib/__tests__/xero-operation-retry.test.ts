@@ -230,7 +230,11 @@ import {
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
-import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import {
+  storedSubscriptionInvoiceSendOutcome,
+  storedXeroInvoiceSendOutcome,
+  type XeroInvoiceSendOutcome,
+} from "@/lib/xero-booking-invoice-outcome";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
@@ -539,6 +543,25 @@ describe("getXeroOperationRetryMeta", () => {
     });
   });
 
+  // #5718: the subscription invoice stores its email fault through the one builder, so the fence reads it as one.
+  it("says a subscription invoice whose email failed was not emailed, and offers no payment repair", () => {
+    expect(
+      getXeroOperationRetryMeta(
+        makeOperation({
+          status: "PARTIAL",
+          localModel: "MembershipSubscriptionCharge",
+          localId: "charge-1",
+          xeroObjectId: "inv_sub",
+          responsePayload: {
+            invoice: { invoiceID: "inv_sub" },
+            adopted: false,
+            ...storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable" }),
+          },
+        })
+      )
+    ).toEqual({ supported: false, reason: expect.stringMatching(/^This invoice is partial because it was not emailed/) });
+  });
+
   it("gives a stray subscription invoice (raised after its charge was closed as paid) its own reason, not a payload repair (#4098 review)", () => {
     expect(
       getXeroOperationRetryMeta(
@@ -547,7 +570,7 @@ describe("getXeroOperationRetryMeta", () => {
           localModel: "MembershipSubscriptionCharge",
           localId: "charge-1",
           xeroObjectId: "inv_stray",
-          responsePayload: { conflict: "STRAY_INVOICE_AFTER_CLOSE", invoice: { invoiceID: "inv_stray" }, adopted: false, email: null },
+          responsePayload: { conflict: "STRAY_INVOICE_AFTER_CLOSE", invoice: { invoiceID: "inv_stray" }, adopted: false },
         })
       )
     ).toEqual({

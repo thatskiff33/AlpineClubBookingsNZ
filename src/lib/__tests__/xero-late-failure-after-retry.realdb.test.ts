@@ -329,7 +329,7 @@ function fakeXero() {
         status === "CANCELLED"
           ? { status, responsePayload: { skipped: true, reason: "late skip" } }
           : {
-              status, responsePayload: { invoice: { invoiceID: LATE_INVOICE }, emailError: "Xero 500: the email failed" },
+              status, responsePayload: { invoice: { invoiceID: LATE_INVOICE }, invoiceSendError: "Xero 500: the email failed" },
               xeroObjectType: "INVOICE", xeroObjectId: LATE_INVOICE, xeroObjectNumber: "INV-LATE",
               extraLinks: [{ localModel: "Booking", localId: BOOKING_ID, xeroObjectType: "INVOICE", xeroObjectId: LATE_INVOICE, role: "SUPPLEMENTARY_INVOICE" }],
             },
@@ -374,11 +374,11 @@ function fakeXero() {
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({ category: "xero", severity: "important", outcome: "blocked" });
       expect(audits[0]!.metadata).toMatchObject({
-        xeroObjectId: LATE_INVOICE, rowStatus: "PENDING", claimStartedAt: stalledClaimAt.toISOString(), fault: "email: Xero 500: the email failed",
+        xeroObjectId: LATE_INVOICE, rowStatus: "PENDING", claimStartedAt: stalledClaimAt.toISOString(), fault: "invoice email: Xero 500: the email failed",
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ errorType: "XERO_SUCCESS_AFTER_RESOLUTION", errorMessage: expect.stringContaining("INV-LATE") }));
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("It did not finish this: email: Xero 500: the email failed.") }));
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("It did not finish this: invoice email: Xero 500: the email failed.") }));
       expect(await prisma.alertCooldown.count({ where: { key: `xero-success-after-resolution:${operationId}:${LATE_INVOICE}` } })).toBe(1);
 
       // The same late answer again (a second delivery) records nothing on the row and alerts no one

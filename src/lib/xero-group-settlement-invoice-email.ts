@@ -43,7 +43,7 @@ import {
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CAUSE,
 } from "@/lib/xero-group-settlement-invoice-outbox";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { storedXeroInvoiceSendOutcome, storedXeroInvoiceSendSkipped } from "@/lib/xero-booking-invoice-outcome";
 
 type XeroClient = Awaited<ReturnType<typeof getAuthenticatedXeroClient>>["xero"];
 
@@ -444,8 +444,9 @@ async function actOnGroupInvoiceEmailGate(params: {
       status: "SUCCEEDED",
       responsePayload: {
         invoice: response.body,
-        abandonedBeforeInvoiceEmail: true,
-        invoiceEmailSuppressed: true,
+        // #5718: no "email" in either key, or the row stores [REDACTED] (`INV-INT-026`).
+        abandonedBeforeInvoiceSend: true,
+        ...storedXeroInvoiceSendSkipped(),
       },
       xeroObjectType: "INVOICE",
       xeroObjectId: createdInvoice.invoiceID,
