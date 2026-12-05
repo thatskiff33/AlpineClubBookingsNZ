@@ -861,9 +861,8 @@ export async function enqueueXeroRefundCreditNoteOperation(
      */
     handBackTaskId?: string;
     /**
-     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a
-     * bank-transfer payment this note answers. Keyed and sized on that refund
-     * alone (`readCardRefundNoteShare`), as a close's note is on its record.
+     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a bank-transfer payment this note answers,
+     * keyed and sized on it alone, as a close's note is on its record (#5343: `readCardRefundNoteRoom`).
      */
     cardRefundId?: string;
   }
