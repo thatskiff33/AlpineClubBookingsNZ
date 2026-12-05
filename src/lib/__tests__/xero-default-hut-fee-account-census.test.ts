@@ -21,23 +21,9 @@ const DEFINITION = "src/lib/xero-account-mapping-keys.ts";
 /** `"200"`, `'200'` or `` `200` ``: the literal in any quote. */
 const BARE_LITERAL = /(["'`])200\1/g;
 
-/**
- * Files whose quoted `200` is not the fallback, each with its reason.
- * `required` entries must still hold the literal, so a stale one fails;
- * the pending entry is allowed to disappear once its own pull request lands.
- */
-const EXEMPT: ReadonlyArray<{ file: string; why: string; required: boolean }> = [
-  { file: DEFINITION, why: "the one definition, DEFAULT_HUT_FEE_ACCOUNT_CODE", required: true },
-  {
-    file: "src/lib/xero-mock-endpoint.ts",
-    why: "a row in the gated mock Xero tenant's fixture chart of accounts, not a fallback a line is coded with",
-    required: true,
-  },
-  {
-    file: "src/lib/organiser-extra-adjustment.ts",
-    why: "pending: #5696 replaces this fallback with the shared helper; remove this entry when it merges",
-    required: false,
-  },
+/** Files whose quoted `200` is allowed, each with its reason; each must still hold it, so a stale entry fails. */
+const EXEMPT: ReadonlyArray<{ file: string; why: string }> = [
+  { file: DEFINITION, why: "the one definition, DEFAULT_HUT_FEE_ACCOUNT_CODE" },
 ];
 
 function libSourceFiles(dir: string = LIB): string[] {
@@ -74,9 +60,9 @@ describe("the default hut-fee account code has one spelling (#5703)", () => {
   });
 
   it("names no stale exemption", () => {
-    const stale = EXEMPT.filter(({ required }) => required)
-      .filter(({ file }) => !scanned.some((entry) => entry.file === file && entry.hits.length > 0))
-      .map(({ file }) => file);
+    const stale = EXEMPT.filter(({ file }) => !scanned.some((entry) => entry.file === file && entry.hits.length > 0)).map(
+      ({ file }) => file,
+    );
     expect(stale).toEqual([]);
   });
 
