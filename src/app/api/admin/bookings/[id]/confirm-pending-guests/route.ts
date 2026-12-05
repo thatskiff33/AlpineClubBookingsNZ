@@ -1,4 +1,4 @@
-import { releaseSavedCardChargeClaim, runSavedCardClaimRelease } from "@/lib/saved-card-charge-claim";
+import { releaseSavedCardChargeClaim, runSavedCardClaimRelease, savedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
@@ -643,7 +643,7 @@ export async function POST(
               "Admin confirm-pending-guests: the booking lost its CONFIRMED claim to another actor before the release; leaving it as it is (#3267)"
             );
           }
-          return { released: false };
+          return { released: false, statusFound: current?.status ?? null };
         }
         return releaseSavedCardChargeClaim(tx, {
           bookingId,
@@ -651,8 +651,7 @@ export async function POST(
           previousRange,
         });
       }, { bookingId, lodgeId: booking.lodgeId });
-      // Never rejects. `false` (#4993): still CONFIRMED for the cron's recovery (#5279).
-      return outcome.ok;
+      return savedCardReleaseOutcome(outcome);
     };
 
     // Charge the saved payment method through the one attempt contract every
@@ -681,7 +680,7 @@ export async function POST(
       // alert admins, exactly like the cron path (#1418). A definite Stripe
       // refusal has already ended the attempt row, so the next click starts a
       // fresh one; an ambiguous failure leaves it to be asked about.
-      const claimReleased = await releaseChargeClaim();
+      const release = await releaseChargeClaim();
       const stripeFields = readStripeErrorFields(chargeErr);
       // The claim's POST-LOCK amount — the one the charge asked Stripe for. A
       // price that moved between the pre-lock read and the claim would
@@ -715,7 +714,7 @@ export async function POST(
           : "";
       return NextResponse.json(
         {
-          error: `${chargeFailedMessage(claimReleased)}${detail}`,
+          error: `${chargeFailedMessage(release)}${detail}`,
         },
         { status: 502 }
       );
@@ -730,13 +729,13 @@ export async function POST(
       // fresh), then release the claim if it is still ours and leave the
       // booking pending for the Stripe webhook to resolve rather than
       // confirming optimistically.
-      const claimReleased = await releaseChargeClaim({
+      const release = await releaseChargeClaim({
         attemptRowId: claim.attempt.attemptRowId,
         paymentIntent,
       });
       return NextResponse.json(
         {
-          error: describeUnsettledPaymentIntent(paymentIntent.status, { claimReleased }),
+          error: describeUnsettledPaymentIntent(paymentIntent.status, release),
           paymentStatus: paymentIntent.status,
         },
         { status: 409 }
@@ -844,7 +843,7 @@ export async function POST(
 
     // #4300 (`INV-PAY-138`): superseded, so going back; nothing paid, so the claim is released.
     if (reconciliation.outcome === "superseded_capture") {
-      await releaseChargeClaim().catch((err) => logger.error({ err, bookingId }, "Could not release the claim of a refused superseded charge (#4300)"));
+      await releaseChargeClaim();
       await audit("charged_superseded_capture", true);
       return NextResponse.json(SUPERSEDED_CHARGE_NOT_SETTLED_BODY, { status: 409 });
     }
