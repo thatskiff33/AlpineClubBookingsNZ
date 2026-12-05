@@ -6,7 +6,7 @@ import { normalizeXeroAccountClass } from "@/lib/xero-account-class";
 import { MAPPING_LABELS, normalizeMappingCode } from "@/lib/xero-account-mapping-keys";
 import { readLastStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-cache";
 import { codeMintLine } from "@/lib/xero-applied-credit-mint-accounts";
-import { hutFeeRefundLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { getResolvedAccountMapping, getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
 import { expenseRateReason, rateRefusedOnExpenses, readRefundableTaxTypes } from "@/lib/xero-refund-expense-tax";
 import {
@@ -100,7 +100,7 @@ export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
  * account that may be an expense account, each judged on the account its
  * sender's own coder names:
  *
- * - a refund line, on the Hut Fee Refunds account (`hutFeeRefundLineCodes`).
+ * - a refund line, on the Hut Fee Refunds account (`hutFeeMappingLineCodes`).
  *   The mapping save refuses to create this; it is reported when it arises
  *   another way, such as a rate changed in Xero;
  * - a goodwill line, on the Goodwill & Write-Offs account (`codeMintLine`,
@@ -136,7 +136,7 @@ async function expenseAccountProblems(rates: readonly XeroTaxRateOption[] | null
   ]);
   if (!chart) return [];
   const problems: string[] = [];
-  if (expenseAccountNamed(chart, hutFeeRefundLineCodes(refunds).accountCode)) {
+  if (expenseAccountNamed(chart, hutFeeMappingLineCodes(refunds).accountCode)) {
     problems.push(
       `${MAPPING_LABELS.hutFeeRefunds} is mapped to an expense account. ${expenseRateReason(rate, "refund credit notes")} Map ${MAPPING_LABELS.hutFeeRefunds} to a revenue account, or ask your accountant which account and tax rate refunds should use.`,
     );

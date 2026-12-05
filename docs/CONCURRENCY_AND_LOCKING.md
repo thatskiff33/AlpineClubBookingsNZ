@@ -4332,7 +4332,7 @@ The `lock(1)` writers take a booking's two rows in both orders:
 | Order | Writers |
 | --- | --- |
 | Payment → booking | a card settle (W1: its PAID claim and R01's owner read), the back-post. A manual settle takes the booking row first since #4840 |
-| booking → Payment | the edit doors (after their lodge key), an edit review, an approved appeal and its `release_claim` (#5191), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197) |
+| booking → Payment | the edit doors (after their lodge key), an edit review, an approved appeal and its `release_claim` (#5191), a dispute-loss hand-back's Dismiss, Reduce and reopen (#5197), any other journal hand-back's reopen (#5480) |
 
 Two `lock(1)` holders never interleave, so neither order is a defect between
 them. Merge is not a `lock(1)` holder, so neither fixed place for the Payment
@@ -5907,7 +5907,10 @@ win's reopen of a dispute-loss hand-back (`reopenHandBackAfterLateWin`, every
 wait bounded by `lock_timeout`). A dispute-loss hand-back, either caller's,
 takes its booking row (`lockBookingRowForOwnerRead`) right after the task
 read, re-reads the task, then takes its Payment row and re-reads the disputes:
-the order of its Dismiss and Reduce (`lock(1)`, booking row, Payment row). Its
+the order of its Dismiss and Reduce (`lock(1)`, booking row, Payment row).
+**#5480:** every journal hand-back takes that booking row the same way, since
+any one's restored R05 reads its debtor under it; an appeal's then takes its
+Payment row for the ceiling, the completion's order. Its
 restored R05 reads its debtor under that booking row, so the reopen never adds
 a Payment → booking edge, and it takes the booking row before its audit row's
 Member key share, as member merge (which never waits for a Payment row, #4823)
@@ -9722,7 +9725,17 @@ through the same write as a removal (its payment's `Payment` row, then the
 link, then the decision below); the payments it decided join the sync's
 recount (`held.recountedPaymentIds`, one floor alert per sync attempt). The
 links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`), so
-a sync stopped after the first of two finishes the second on its retry.
+a sync stopped after the first of two finishes the second on its retry. #5562:
+a card payment on an allocated invoice takes no lock there; after the removal,
+a plain read of every allocation link of the note, on or off
+(`readCardPaymentsCountingNoteAllocations`), names the card payments only, and
+they join the same recount, which decides each under its own claim
+(raise-only floor, #1353). A bank-transfer payment is not named there, so a
+retry that finds its link already off recounts and alerts it no more than
+before. #5714: a recount that decides one payment twice (its main pass, then
+the spill pass after an anchor whose figure moves that payment's share) sends
+that payment's floor alert once, with its last decision
+(`sendLastDecisionFloorAlerts`).
 
 **The allocation write decides a bank-transfer total (#4449).** For a
 modification note, an allocation write, turning a link on or (review item 4)

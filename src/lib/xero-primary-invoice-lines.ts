@@ -9,6 +9,7 @@
 
 import type { LineItem } from "xero-node";
 import { buildInvoiceLineItems } from "./xero-booking-invoice-lines";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "./xero-account-mapping-keys";
 import type { HutFeeItemCodeResolver, ResolvedAccountMapping } from "./xero-mappings";
 import { changeFeeLineItem } from "./xero-modification-line-items";
 import {
@@ -64,7 +65,7 @@ export function buildPrimaryInvoiceLines(input: PrimaryInvoiceLineInput): Primar
     input.checkIn,
     input.checkOut,
     input.nights,
-    input.hutFeeMapping.code ?? "200",
+    input.hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
     input.hutFeeMapping.itemCode,
     input.hutFeeMapping.codeExplicitlyConfigured,
     input.hutFeeItemCodeMap,

@@ -18,7 +18,9 @@
      deviation, each linking the owner's answer: the comment URL, or the
      `#<number>` of the issue whose body records the decision. `verify` fails
      on a missing, empty or unlinked section. Only dependency manifests and the
-     lockfile may change for an exemption (#4633); the author does not matter. -->
+     lockfile may change for an exemption (#4633); the author does not matter.
+     The section may instead live in pr-notes/<branch>.md on the PR branch;
+     the description wins when it has one (pr-notes/README.md). -->
 
 -
 
@@ -79,7 +81,9 @@
      file under `src/lib` or `src/app/api` named for a sensitive area that is
      asynchronous or holds a transaction, write, raw SQL, lock, database client
      or re-export, or imports a module that does (CONTRIBUTING.md → "Branch protection").
-     Check before pushing:  pnpm run pr:check <body-file>  -->
+     Check before pushing:  pnpm run pr:check <body-file>
+     The section may instead live in pr-notes/<branch>.md on the PR branch;
+     the description wins when it has one (pr-notes/README.md).  -->
 
 - [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
