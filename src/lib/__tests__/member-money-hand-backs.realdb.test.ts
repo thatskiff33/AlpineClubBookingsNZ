@@ -683,6 +683,41 @@ async function cleanup() {
       expect(await handBackFindings()).toEqual([]);
     });
 
+    it("#5480: a part to check reopened after its dismissal withdrew its debt: reported while its R05 is missing; the real reopen door posts it again", async () => {
+      const id = await chargedBooking([["STRIPE", 14_000], ["INTERNET_BANKING", 6_000]]);
+      const { raiseCancelCardShortfallHandBack } = await import("@/lib/cancel-card-refund-shortfall");
+      const shortfall = await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return raiseCancelCardShortfallHandBack(tx, { bookingId: id, paymentId: `${id}-payment`, refundAmountCents: 20_000, plannedCardRefundCents: 0, format: CLUB_FORMAT_TEST, journal: context, actorMemberId: names.officerId });
+      });
+      const check = shortfall!.check!;
+      const bankCents = shortfall!.bank!.cents;
+      await resolve(check.taskId, "dismissed");
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents, ledgerCents: bankCents });
+
+      // Seeded: a reopen that skipped its R05 (the gap before #5480) owes the member while the journal does not.
+      const closure = await db.manualRefundTask.findUniqueOrThrow({ where: { id: check.taskId }, select: { completedAt: true, completedByMemberId: true } });
+      await db.manualRefundTask.update({ where: { id: check.taskId }, data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
+      expect(await handBackFindings()).toEqual([`HAND_BACK_OBLIGATION_DRIFT ${check.taskId}`]);
+      expect(await refundPayable(id)).toMatchObject({ status: "DISAGREE", columnCents: bankCents, ledgerCents: bankCents + check.cents });
+      await db.manualRefundTask.update({ where: { id: check.taskId }, data: { status: "DISMISSED", ...closure } });
+
+      // MUTATION: narrowing `restoreReopenedHandBackDebt` back to dispute-loss hand-backs reports the drift again here.
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      await reopenManualRefundTask({ taskId: check.taskId, actingMemberId: names.officerId, note: "The member has not had it back" });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: check.taskId }, select: { status: true } })).toEqual({ status: "OPEN" });
+      expect((await handBackDebts(check.taskId)).map((debt) => debt.faceCents)).toEqual([check.cents, check.cents]);
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents + check.cents, ledgerCents: bankCents + check.cents });
+
+      // Dismissed again, the reposted debt is withdrawn again; nothing is left open on the closed task.
+      await resolve(check.taskId, "dismissed");
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents, ledgerCents: bankCents });
+      expect(memberMoneyConservationProblems(await state(id))).toEqual([]);
+    });
+
     it("(review fix 1) a late capture whose automatic refund Stripe refused agrees while held, with a failed row on its debt, and once kept", async () => {
       const id = await chargedBooking([["STRIPE", 10_000]]);
       const intent = `pi_${id}_refused`;
