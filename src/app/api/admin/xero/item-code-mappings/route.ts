@@ -175,9 +175,7 @@ export async function PUT(request: NextRequest) {
     // are the whole fence (docs/CONCURRENCY_AND_LOCKING.md).
     await prisma.$transaction(
       async (tx) => {
-        // The cells whose stored code this save removed, for the audit row
-        // (#5707). A null for a cell with no stored row removes nothing and is
-        // not listed.
+        // The cells whose stored code this save removed, for the audit row (#5707).
         const clearedHutFeeCells: string[] = [];
         const clearedJoiningFeeCategories: string[] = [];
 
@@ -288,12 +286,7 @@ export async function PUT(request: NextRequest) {
             action: "xero_item_code_mappings_updated",
             category: "xero",
             memberId: session.user.id,
-            details: JSON.stringify({
-              hutFees,
-              entranceFees,
-              clearedHutFeeCells,
-              clearedJoiningFeeCategories,
-            }),
+            details: JSON.stringify({ hutFees, entranceFees, clearedHutFeeCells, clearedJoiningFeeCategories }),
           },
           tx,
         );
