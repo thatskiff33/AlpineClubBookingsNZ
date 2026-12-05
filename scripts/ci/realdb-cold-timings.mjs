@@ -16,9 +16,9 @@
 // env and limits far above any measurement, so a slow file is measured rather
 // than cut off. This module is also the run's reporter (the default export).
 //
-// It needs a THROWAWAY PostgreSQL the caller started, on a loopback high port
-// (the race-database guard refuses anything else), with the template database
-// already migrated:
+// Start a THROWAWAY PostgreSQL and migrate the template first. Before running
+// psql, the CLI checks the fixed loopback host, port and race database name;
+// those checks cannot tell whether the caller dedicated the cluster to tests.
 //
 //   createdb -h 127.0.0.1 -p 55442 -U postgres concurrency_race_tpl
 //   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55442/concurrency_race_tpl \
@@ -37,6 +37,7 @@ import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
+import { assertSafeRaceDbUrl } from "../../src/lib/__tests__/support/race-db-url.ts";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { findRealdbFiles, readQuarantine } from "./realdb-files.mjs";
 
@@ -207,7 +208,7 @@ export default class RealdbColdTimingsReporter {
   }
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = { port: null, out: null, markdown: null, files: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -222,6 +223,9 @@ function parseArgs(argv) {
     }
   }
   if (!options.port || !options.out) throw new Error("--port and --out are required");
+  if (!/^\d+$/.test(options.port)) throw new Error("--port must be a decimal port number");
+  options.raceUrl = `postgresql://postgres:postgres@127.0.0.1:${options.port}/${RACE_DB}`;
+  assertSafeRaceDbUrl(options.raceUrl, "cold timings");
   return options;
 }
 
@@ -230,25 +234,24 @@ function readDone(out) {
   return readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }
 
-function psql(port, sql) {
-  const run = spawnSync("psql", ["-h", "127.0.0.1", "-p", port, "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-qc", sql], {
-    env: { ...process.env, PGPASSWORD: "postgres" },
+function psql(port, sql, runner) {
+  const run = runner("psql", ["-X", "-h", "127.0.0.1", "-p", port, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qc", sql], {
+    env: { PATH: process.env.PATH, PGPASSWORD: "postgres" },
     encoding: "utf8",
   });
   if (run.status !== 0) throw new Error(`psql failed: ${run.stderr}`);
 }
 
-function measureFile(file, port, quarantined) {
-  psql(port, `DROP DATABASE IF EXISTS ${RACE_DB} WITH (FORCE)`);
-  psql(port, `CREATE DATABASE ${RACE_DB} TEMPLATE ${TEMPLATE_DB}`);
+function measureFile(file, { port, raceUrl }, quarantined, runner) {
+  psql(port, `DROP DATABASE IF EXISTS ${RACE_DB} WITH (FORCE)`, runner);
+  psql(port, `CREATE DATABASE ${RACE_DB} TEMPLATE ${TEMPLATE_DB}`, runner);
   for (const dir of CACHE_DIRS) rmSync(resolve(REPO_ROOT, dir), { recursive: true, force: true });
-  const raceUrl = `postgresql://postgres:postgres@127.0.0.1:${port}/${RACE_DB}`;
   const report = resolve(REPO_ROOT, "node_modules/.realdb-cold-timings-report.json");
   rmSync(report, { force: true });
   const started = performance.now();
-  const run = spawnSync(
-    "pnpm",
-    ["exec", "vitest", "run", file, `--testTimeout=${MEASURE_TIMEOUT_MS}`, `--hookTimeout=${MEASURE_TIMEOUT_MS}`,
+  const run = runner(
+    process.execPath,
+    ["node_modules/vitest/vitest.mjs", "run", file, `--testTimeout=${MEASURE_TIMEOUT_MS}`, `--hookTimeout=${MEASURE_TIMEOUT_MS}`,
       `--reporter=${fileURLToPath(import.meta.url)}`],
     {
       cwd: REPO_ROOT,
@@ -258,10 +261,11 @@ function measureFile(file, port, quarantined) {
       // The `realdb-all` job's env (.github/workflows/ci.yml), and GitHub's
       // `CI=true`, which minimum-stay-policy-trigger needs to run.
       env: {
-        ...process.env,
+        PATH: process.env.PATH,
+        ...(/^--max-old-space-size=\d+$/.test(process.env.NODE_OPTIONS ?? "") && { NODE_OPTIONS: process.env.NODE_OPTIONS }),
         CI: "true",
         RUN_CONCURRENCY_RACE_TESTS: "1",
-        DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/tacbookings",
+        DATABASE_URL: raceUrl,
         CONCURRENCY_RACE_DATABASE_URL: raceUrl,
         DATA_MIGRATION_VERIFICATION_DATABASE_URL: raceUrl,
         REALDB_COLD_TIMINGS_REPORT: report,
@@ -275,14 +279,14 @@ function measureFile(file, port, quarantined) {
   return { file, quarantined, wallMs, ...recorded };
 }
 
-function main() {
-  const options = parseArgs(process.argv.slice(2));
+export function main(argv, runner = spawnSync) {
+  const options = parseArgs(argv);
   const quarantine = new Set(readQuarantine());
   const files = options.files.length > 0 ? options.files : findRealdbFiles();
   const done = new Set(readDone(options.out).map((row) => row.file));
   for (const file of files) {
     if (done.has(file)) continue;
-    const timing = measureFile(file, options.port, quarantine.has(file));
+    const timing = measureFile(file, options, quarantine.has(file), runner);
     appendFileSync(options.out, `${JSON.stringify(timing)}\n`);
     const row = summariseFile(timing);
     console.log(`${row.status}\t${seconds(row.wallMs)}s\t${row.flags.join(", ")}\t${file}`);
@@ -291,11 +295,12 @@ function main() {
   if (options.markdown) writeFileSync(options.markdown, renderTimingsTable(summary));
   console.log(`Slowest test on the default limit: ${JSON.stringify(summary.maxDefaultTest)}`);
   console.log(`Slowest hook: ${JSON.stringify(summary.maxHook)}`);
+  console.log(`<!-- realdb-cold-max test-ms=${summary.maxDefaultTest?.ms ?? 0} hook-ms=${summary.maxHook?.ms ?? 0} -->`);
 }
 
 if (isMainModule(import.meta.url)) {
   try {
-    main();
+    main(process.argv.slice(2));
   } catch (error) {
     console.error(`realdb-cold-timings.mjs: ${error.message}`);
     process.exitCode = 2;

@@ -1,6 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { renderTimingsTable, summariseFile, summariseTimings } from "./realdb-cold-timings.mjs";
+import { main, parseArgs, renderTimingsTable, summariseFile, summariseTimings } from "./realdb-cold-timings.mjs";
+
+describe("cold timings CLI safety", () => {
+  it.each(["5432", "55441", "0", "65536", "55442/foo", "55442@remote"])('refuses port %s before running psql', (port) => {
+    const runner = vi.fn();
+    expect(() => main(["--port", port, "--out", "unused"], runner)).toThrow();
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it("only accepts the fixed loopback host", () => {
+    const args = ["--port", "55442", "--out", "timings.jsonl"];
+    expect(new URL(parseArgs(args).raceUrl).hostname).toBe("127.0.0.1");
+    expect(() => parseArgs([...args, "--host", "elsewhere"])).toThrow("Unknown option --host");
+  });
+});
 
 const test = (ms, overrides = {}) => ({ name: `test ${ms}`, ms, timeoutMs: null, state: "passed", ...overrides });
 const timing = (overrides = {}) => ({ file: "src/a.realdb.test.ts", wallMs: 1_000, tests: [test(100)], hooks: [], errors: [], ...overrides });
