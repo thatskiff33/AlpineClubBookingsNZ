@@ -114,6 +114,14 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // 900 buffer hits and 0.6-0.9 ms a page, so it scales with unreleased
   // invoices, not sync history (#4525 review, 25 Nov 2026).
   "src/lib/member-money/internal/combined-group-invoice-manifest.ts": 1,
+  // #5478: the payments cycle's sweep of primary invoices' ALREADY_COVERED
+  // conflicts with no successor manifest. "No successor" joins each conflict to
+  // the row under its key plus `|after-release`, which Prisma's relation filters
+  // cannot say. The rows (id, bookingId) are schema-decoded through
+  // `decodeRawRows`; the successor probe uses the manifest's unique
+  // (documentRole, legacyKey) index, and the scan is one role's manifests, one
+  // per primary invoice, paged 100 at a time.
+  "src/lib/member-money/internal/primary-invoice-manifest.ts": 1,
   // #4042: a group organiser hand-back's alert lease reads the database's own
   // `now()` - no Prisma model exposes the server clock, and stamping the lease
   // with each replica's clock would let a skewed one take over a live lease.
