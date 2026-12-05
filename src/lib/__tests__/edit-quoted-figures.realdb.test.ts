@@ -596,7 +596,12 @@ async function theEdit() {
         input: { ...SHORTENED, settlementMethod: "credit", quotedFigures: PREVIEWED_REDUCTION },
         ipAddress: "127.0.0.1",
       })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_REDUCTION });
-      expect(await everythingASaveTouches()).toEqual(before);
+      const afterX = await everythingASaveTouches();
+      for (const k of Object.keys(afterX) as (keyof typeof afterX)[]) {
+        const a = JSON.stringify(afterX[k]); const b = JSON.stringify(before[k]);
+        if (a !== b) console.error("DIFFKEY", k, "\nBEFORE", b.slice(0, 3000), "\nAFTER", a.slice(0, 3000));
+      }
+      expect(afterX).toEqual(before);
       expect(stripeClient).not.toHaveBeenCalled();
     });
 
