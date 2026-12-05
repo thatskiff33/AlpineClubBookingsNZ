@@ -15,21 +15,28 @@
  * 560a74f389); the other three were added with the fix and run red against
  * `main`'s code in a throwaway checkout during review.
  *
- * #5368 adds two cases of another kind, which are not among those five: the
- * breaker refuses the settling payment AFTER the document's create landed.
- * Such a row is not given back. Its handler completes it PARTIAL, naming the
- * document, so no second pass can raise the document again; an officer's
- * Retry then sends the payment.
+ * #5368 adds three cases of another kind, which are not among those five: the
+ * breaker refuses a later call AFTER the document's create landed.
+ * - The settling payment (two cases). Such a row is not given back. Its
+ *   handler completes it PARTIAL, naming the document, so no second pass can
+ *   raise the document again; an officer's Retry then sends the payment.
+ * - A booking invoice's applied-credit allocation (one case). This row IS given
+ *   back, with the invoice already in Xero: the one cooldown give-back after a
+ *   create that landed. The second pass meets that invoice, raises no other,
+ *   allocates the credit and closes the row.
  *
  * What is driven through the app's own writers, and what is seeded:
  * - SEEDED: the booking and group histories (`booking-ledger-history`,
- *   `booking-ledger-group-history`), a card refund as the webhook records it.
- * - REAL: the card settle (which enqueues the booking invoice), the refund-note
- *   and group-invoice enqueues, the outbox worker and the real handlers
- *   (`createXeroInvoiceForBooking`, `createXeroCreditNote`,
+ *   `booking-ledger-group-history`), a card refund as the webhook records it,
+ *   an account-credit lot with its Xero credit note, and the payment's
+ *   `creditAppliedCents`, written by hand to match the credit applied.
+ * - REAL: the card settle (which enqueues the booking invoice), the credit's
+ *   application to a booking, the refund-note and group-invoice enqueues, the
+ *   outbox worker and the real handlers (`createXeroInvoiceForBooking` and its
+ *   allocation engine, `createXeroCreditNote`,
  *   `createXeroInvoiceForGroupSettlement`), each saving its execution request
  *   before the refused call. Xero is a fake (no provider call); `callXeroApi`
- *   refuses the named create once with the breaker's own pre-HTTP
+ *   refuses the named call once with the breaker's own pre-HTTP
  *   `XeroTransientOutageError`, as the breaker raises it.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
@@ -51,11 +58,13 @@ import {
   fakeXero,
   officerRetry,
   paidCardBooking,
+  paidCardBookingWithAppliedCredit,
   queuedGroupSettlementInvoice,
   queueRefundNote,
   recordCardRefund,
   runOutboxRow,
   type SentDocument,
+  type SentPayment,
 } from "./support/xero-queued-request-fixtures";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -81,21 +90,33 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   "a queued Xero operation a pre-HTTP cooldown refuses goes back to PENDING claimable - real PostgreSQL (#5228)",
   { timeout: 180_000 },
   () => {
+    /** The applied-credit case's slices, with the allocation rows and links each owns: those carry the slice's id, not the prefix. */
+    async function deleteCreditSlices() {
+      const slices = await prisma.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: { startsWith: PREFIX } }, select: { id: true } });
+      const sliceIds = slices.map((slice) => slice.id);
+      await prisma.xeroObjectLink.deleteMany({ where: { localModel: "MemberCreditNoteAllocation", localId: { in: sliceIds } } });
+      await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCreditNoteAllocation", localId: { in: sliceIds } } });
+      await prisma.memberCreditNoteAllocation.deleteMany({ where: { id: { in: sliceIds } } });
+    }
+
     beforeAll(async () => {
       assertSafeRaceDbUrl(RACE_DB_URL, "Cooldown give-back keeps the queued request (#5228)");
       process.env.DATABASE_URL = RACE_DB_URL;
       ({ prisma } = await import("@/lib/prisma"));
+      await deleteCreditSlices();
       await cleanHistories(prisma, PREFIX);
       await seedHistoryFixtures(prisma, PREFIX);
     }, 120_000);
 
     const sent: SentDocument[] = [];
     const refuse = new Map<string, () => Error>();
+    const paid: SentPayment[] = [];
     beforeEach(async () => {
       vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
       sent.length = 0;
+      paid.length = 0;
       refuse.clear();
-      await fakeXero(PREFIX, sent, refuse);
+      await fakeXero(PREFIX, sent, refuse, paid);
     });
 
     afterEach(async () => {
@@ -104,6 +125,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       vi.restoreAllMocks();
       vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
       // Each case's rows, so a row one case left stuck is never the next case's oldest.
+      await deleteCreditSlices();
       await prisma.xeroObjectLink.deleteMany({ where: { localId: { startsWith: PREFIX } } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { startsWith: PREFIX } } });
     });
@@ -167,9 +189,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
     // ------------------------------------- the breaker refuses a call AFTER a create that landed (#5368)
     //
-    // Not a give-back. The handler keeps what Xero already holds: it catches the refused payment and completes the row
-    // PARTIAL, naming the document and the refusal, so the row never returns to PENDING and a second pass has nothing
-    // to send. The payment leg is then an officer's Retry, queued and drained as the button and the cron run it.
+    // A refused payment is not a give-back. The handler keeps what Xero already holds: it catches the refused payment
+    // and completes the row PARTIAL, naming the document and the refusal, so the row never returns to PENDING and a
+    // second pass has nothing to send. The payment leg is then an officer's Retry, queued and drained as the button
+    // and the cron run it. A refused applied-credit allocation is the other kind: the last case of this section.
 
     const fullRow = (operationId: string) =>
       prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId }, select: { status: true, xeroObjectId: true, responsePayload: true } });
@@ -254,6 +277,60 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       // card payment, because the row stored that leg under keys the stored-payload redactor blanks.
       expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: invoiceRow }, select: { status: true, lastErrorMessage: true } }))
         .toEqual({ status: "SUCCEEDED", lastErrorMessage: null });
+    });
+
+    // The one cooldown give-back after a create that landed (#5368): the invoice and its card payment are in Xero when the
+    // breaker refuses the applied-credit allocation, and that refusal is thrown, not caught. The row returns to PENDING
+    // with its queued request, so the next pass claims it; that pass must find the invoice the first one raised.
+    it("a booking invoice whose applied-credit allocation the breaker refuses after the invoice's create landed is given back with its queued request, and the second pass allocates the credit and closes the row - one invoice, one allocation", async () => {
+      const CREDIT = 2_000;
+      const { bookingId, paymentId, invoiceRow, creditNoteId } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT);
+      refuse.set("createCreditNoteAllocation", await breakerRefusal());
+      const oneInvoice: SentDocument[] = [{ operation: "createInvoices", cents: PRICE }];
+      const allocations = (status: "SUCCEEDED" | "FAILED") =>
+        prisma.xeroSyncOperation.count({ where: { entityType: "ALLOCATION", status, requestPayload: { path: ["appliedCreditContext", "bookingId"], equals: bookingId } } });
+
+      const first = await runOutboxRow(prisma, invoiceRow, PREFIX);
+      expect(first).toEqual({ found: 1, processed: 1, succeeded: 0, failed: 0, skipped: 1, cooldownDeferred: 1 });
+      expect(refuse.size, "the allocation call was never reached").toBe(0);
+      expect(sent).toEqual(oneInvoice);
+      const cardPayment: SentPayment[] = [{ operation: "createPayment", cents: PRICE - CREDIT, paymentID: expect.any(String) }];
+      expect(paid, "the first pass sent the card payment once").toEqual(cardPayment);
+      const given = await row(invoiceRow);
+      expect(given).toMatchObject({ status: "PENDING", startedAt: null, completedAt: null, lastErrorCode: null });
+      expect(given.requestPayload).toMatchObject({ queueType: "BOOKING_INVOICE", bookingId });
+      const { xeroInvoiceId: invoiceId } = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { xeroInvoiceId: true } });
+      expect(invoiceId, "the first pass raised the invoice").toEqual(expect.any(String));
+      expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([0, 1]);
+
+      // The second pass: no second invoice and no second card payment (it would be refused here), the credit allocated once.
+      refuse.set("createPayment", await breakerRefusal());
+      const second = await runOutboxRow(prisma, invoiceRow, PREFIX);
+      expect(second).toEqual({ found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 });
+      expect(refuse.size, "the second pass reached for a second card payment").toBe(1);
+      expect(sent).toEqual(oneInvoice);
+      expect(paid, "no second card payment").toEqual(cardPayment);
+      // The row closes on the card payment the first pass sent, kept on the row through the give-back.
+      expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: paid[0]!.paymentID } } });
+      expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
+      // Known gap, #5721, pinned as it stands (runtime unchanged here): the row closes with no INVOICE_PAYMENT link for
+      // that card payment. Only the first run's final completion writes the link (`createXeroInvoiceForBooking`'s
+      // `extraLinks`), that run threw at the allocation before it, and the replay that closes the row writes none.
+      // When #5721 is fixed this assertion changes to expect the one link.
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([]);
+      expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
+      // The first pass's refused allocation row stays FAILED, but the failures panel reads it as repaired, not active.
+      const leftover = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { entityType: "ALLOCATION", status: "FAILED", requestPayload: { path: ["appliedCreditContext", "bookingId"], equals: bookingId } } });
+      const { resolveFailedXeroOperationStates } = await import("@/lib/xero-admin-failures");
+      expect((await resolveFailedXeroOperationStates([leftover])).get(leftover.id)?.state).toBe("REPAIRED");
+      expect(await prisma.xeroObjectLink.findMany({ where: { localModel: "MemberCreditNoteAllocation", role: "APPLIED_CREDIT_ALLOCATION", xeroObjectId: { contains: creditNoteId } }, select: { metadata: true } }))
+        .toEqual([{ metadata: { creditNoteId, invoiceId, amountCents: CREDIT } }]);
+      expect(await prisma.memberCredit.findMany({ where: { appliedToBookingId: bookingId, type: "BOOKING_APPLIED" }, select: { amountCents: true, xeroCreditNoteId: true } }))
+        .toEqual([{ amountCents: -CREDIT, xeroCreditNoteId: creditNoteId }]);
+
+      refuse.clear();
+      await nothingMoreIsSent(invoiceRow, oneInvoice);
+      expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
     });
 
     it("a group settlement invoice refused by the breaker after its handler saved the invoice goes back PENDING with its queued request, and the next pass sends it once", async () => {
