@@ -100,7 +100,7 @@ function indexSources(files: readonly SourceFile[]): SourceIndex {
       ) {
         add(functions, node.name.text, node.initializer);
       } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        add(calls, node.expression.text, node);
+        add(calls, importedName(node.expression) ?? node.expression.text, node);
       }
       ts.forEachChild(node, visit);
     };
@@ -117,14 +117,15 @@ function indexSources(files: readonly SourceFile[]): SourceIndex {
 
 /**
  * Every value `identifier` can hold, as far as this source shows: what its
- * variable is given in this file; failing that, if the file imports the name,
- * what a top-level `const` of that name is given in any file; and, if it is a
+ * variable is given in this file; if imported, what a top-level `const` of
+ * the exported name is given in any file; and, if it is a
  * parameter, the argument in that place of each call to its function by name.
  */
 function valuesOf(identifier: ts.Identifier, index: SourceIndex): ts.Expression[] {
   const values = variablesNamed(identifier, identifier.text);
-  if (values.length === 0 && importsName(identifier.getSourceFile(), identifier.text)) {
-    for (const declaration of index.variables.get(identifier.text) ?? []) values.push(declaration.initializer!);
+  const imported = importedName(identifier);
+  if (imported) {
+    for (const declaration of index.variables.get(imported) ?? []) values.push(declaration.initializer!);
   }
   const parameter = enclosingParameter(identifier);
   if (parameter) {
@@ -175,12 +176,13 @@ const ASSIGNMENTS = new Set([
   ts.SyntaxKind.BarBarEqualsToken,
 ]);
 
-/** True when `file` imports a binding named `name`. */
-function importsName(file: ts.SourceFile, name: string): boolean {
-  return file.statements.some((statement) => {
+function importedName(identifier: ts.Identifier): string | undefined {
+  for (const statement of identifier.getSourceFile().statements) {
     const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
-    return Boolean(bindings && ts.isNamedImports(bindings) && bindings.elements.some((element) => element.name.text === name));
-  });
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    const binding = bindings.elements.find((element) => element.name.text === identifier.text);
+    if (binding) return (binding.propertyName ?? binding.name).text;
+  }
 }
 
 /** The parameter `identifier` names, and its index, in the nearest enclosing function that declares one so named. */
@@ -252,7 +254,7 @@ function storedKeys(expression: ts.Expression, index: SourceIndex): Array<{ file
     } else if (ts.isIdentifier(node)) {
       for (const value of valuesOf(node, index)) visit(value);
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const callee = node.expression.text;
+      const callee = importedName(node.expression) ?? node.expression.text;
       if (PASS_THROUGH.has(callee)) {
         for (const argument of node.arguments) visit(argument);
       } else {
@@ -353,7 +355,7 @@ describe("the census scanner", () => {
 
   it("MUTATION: follows a payload passed to a helper, a computed key built from a constant, and an imported constant", () => {
     expect(scan(`
-      import { IMPORTED_PAYLOAD } from "./elsewhere";
+      import { IMPORTED_PAYLOAD as payload, forward as relay } from "./elsewhere";
       const OUTCOME_KEY = "memberEmail";
       async function keep(claim: Claim, outcome: Record<string, unknown>) {
         await prisma.xeroSyncOperation.updateMany({ data: { responsePayload: sanitizeForJson({ ...outcome, [OUTCOME_KEY]: true }) } });
@@ -361,9 +363,9 @@ describe("the census scanner", () => {
       async function handBack(claim: Claim, outcome: Record<string, unknown>) { await keep(claim, outcome); }
       async function run() {
         await handBack(claim, { invoiceEmailSuppressed: true });
-        await completeXeroSyncOperation(claim, { responsePayload: IMPORTED_PAYLOAD });
+        await completeXeroSyncOperation(claim, { responsePayload: relay(payload) });
       }
-    `, `export const IMPORTED_PAYLOAD = { contactPhone: null };`)).toEqual([
+    `, `export const IMPORTED_PAYLOAD = { contactPhone: null }; export function forward(value) { return value; }`)).toEqual([
       "elsewhere.ts: contactPhone",
       "fixture.ts: invoiceEmailSuppressed",
       "fixture.ts: memberEmail",
