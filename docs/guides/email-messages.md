@@ -719,7 +719,10 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > - the **Saved Card Charge Failed** email and the officers' **Admin Payment
 >   Failure** alert when a saved card is found unusable. That alert now says the
 >   owner is emailed separately rather than that they have been emailed, and a
->   delayed copy says Stripe's own message was not kept.
+>   delayed copy says Stripe's own message was not kept. Since #5727 the
+>   email is not sent at all when the booking was cancelled or paid while the
+>   card was being charged; officers still get the alert, without the line
+>   about the owner's email.
 >
 > A late email is not sent once the booking has moved on: a cancellation
 > notice once the booking is no longer cancelled, a payment link once the
