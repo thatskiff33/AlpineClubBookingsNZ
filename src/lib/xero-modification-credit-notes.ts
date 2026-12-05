@@ -73,7 +73,8 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { planModificationCreditNoteLines, recordModificationCreditNoteManifest } from "@/lib/member-money/doors";
-import { readEarlierSentLines, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { planXeroLineTaxSend, type XeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
 /**
  * `refundMethod` is how the reduction went back to the member (`INV-PAY-101`,
@@ -289,11 +290,8 @@ export async function createXeroCreditNoteForModification(params: {
     refundAmountCents,
     "v1"
   );
-  // #5473: an edit's note is planned against the journal before it is sent; a booking-anchored clearing note is not.
-  const noteSend = await planEditNoteSend(bookingModificationId ? {
-    bookingId, modificationId: bookingModificationId, reviewTaskId, legacyKey: creditNoteIdempotencyKey, lines: itemised?.lineItems ?? [modRefundLineItem],
-    taxRendering, priceLines: itemised?.record ?? null, itemisedShareTaskIds: itemised?.itemisedShareTaskIds ?? [],
-  } : null, itemised?.lineItems ?? [modRefundLineItem]);
+  const noteSend = await planEditNoteSend(bookingModificationId, itemised?.lineItems ?? [modRefundLineItem], { bookingId, reviewTaskId, legacyKey: creditNoteIdempotencyKey,
+    taxRendering, priceLines: itemised?.record ?? null, itemisedShareTaskIds: itemised?.itemisedShareTaskIds ?? [] }); // #5473: planned against the journal
 
   const buildCreditNote = (resolvedContactId: string): CreditNote => ({
     type: CreditNote.TypeEnum.ACCRECCREDIT,
@@ -419,11 +417,7 @@ export async function createXeroCreditNoteForModification(params: {
     const created = response.body.creditNotes?.[0];
     if (!created?.creditNoteID) throw new Error("Failed to create modification credit note");
     const createdCreditNoteId = created.creditNoteID;
-    // #5473: Xero must keep the GST sent on each line of an edit's note; a difference pauses the overrides. Never throws.
-    if (noteSend.request) {
-      await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: createdCreditNoteId,
-        invoiceNumber: created.creditNoteNumber ?? null, documentKind: "CREATE", sent: noteSend.lines, returned: created.lineItems ?? [], earlierSent: noteSend.earlierSentLines });
-    }
+    await checkSentNoteTax(noteSend, operationId!, createdCreditNoteId, created);
 
     // One allocation call per target, each with its own Xero idempotency key.
     // A single target (every edit's note, and a clearing note with no
@@ -555,27 +549,29 @@ async function holdNoteForUnfinishedCashReturn(paymentId: string, syncOperation:
 
 type EditNotePlanRequest = Omit<Parameters<typeof planModificationCreditNoteLines>[0], "taxOverrides">;
 
-/** What an edit's note was sent with (#5473): the lines, the overrides mode its plan used, and the lines earlier attempts under its key stored. */
-interface EditNoteSend {
-  /** Null for a booking-anchored clearing note: no edit behind it, so no plan, no GST check and no manifest. */
-  request: EditNotePlanRequest | null;
-  lines: LineItem[];
-  /** Null when no plan was made: the builders' lines went. */
-  taxOverrides: "ON" | "PAUSED" | null;
-  earlierSentLines: LineItem[][];
-}
+/** What an edit's note was sent with (#5473); `request` is null for a booking-anchored clearing note: no plan, no GST check and no manifest. */
+type EditNoteSend = XeroLineTaxSend & { request: EditNotePlanRequest | null };
 
 /**
- * #5473: plan an edit's note before it is sent, as the primary invoice is
- * (#5208). The pause is read outside any transaction (`INV-LOCK-004`), and a
- * read that fails throws, so the note is not sent this run. The earlier
- * attempts' lines are read before this one stores its own request.
+ * #5473: plan an edit's note against the journal before it is sent, as the
+ * primary invoice is (#5208). A booking-anchored clearing note (no edit) keeps
+ * the builders' lines and is neither checked nor recorded.
  */
-async function planEditNoteSend(request: EditNotePlanRequest | null, builtLines: LineItem[]): Promise<EditNoteSend> {
-  if (!request) return { request, lines: builtLines, taxOverrides: null, earlierSentLines: [] };
-  const taxOverrides = await readXeroTaxOverridePause();
-  const plan = await planModificationCreditNoteLines({ ...request, taxOverrides });
-  return { request, lines: plan?.lines ?? builtLines, taxOverrides: plan ? taxOverrides : null, earlierSentLines: await readEarlierSentLines(request.legacyKey) };
+async function planEditNoteSend(
+  modificationId: string | undefined,
+  builtLines: LineItem[],
+  note: Omit<EditNotePlanRequest, "modificationId" | "lines">,
+): Promise<EditNoteSend> {
+  if (!modificationId) return { request: null, lines: builtLines, taxOverrides: null, earlierSentLines: [] };
+  const request: EditNotePlanRequest = { ...note, modificationId, lines: builtLines };
+  return { request, ...(await planXeroLineTaxSend(request.legacyKey, builtLines, (taxOverrides) => planModificationCreditNoteLines({ ...request, taxOverrides }))) };
+}
+
+/** #5473: Xero must keep the GST sent on each line of an edit's note; a difference pauses the overrides. Never throws. */
+async function checkSentNoteTax(send: EditNoteSend, xeroSyncOperationId: string, providerInvoiceId: string, created: CreditNote): Promise<void> {
+  if (!send.request) return;
+  await recordXeroTaxOverrideMismatch({ xeroSyncOperationId, bookingId: send.request.bookingId, documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId,
+    invoiceNumber: created.creditNoteNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: created.lineItems ?? [], earlierSent: send.earlierSentLines });
 }
 
 /**

@@ -61,7 +61,8 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
-import { readEarlierSentLines, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
 export async function createXeroSupplementaryInvoice(params: {
   bookingId: string;
@@ -323,29 +324,14 @@ export async function createXeroSupplementaryInvoice(params: {
     priceDiffCents,
     changeFeeCents,
   });
-  // #5473: planned against the journal before it is sent, as the primary invoice is (#5208). A COVERED plan's
-  // lines carry the journal's GST unless paused (read outside any transaction, `INV-LOCK-004`); otherwise the
-  // builders' lines go and Xero works the tax out. The earlier attempts' lines are read before this one stores its own.
-  const taxOverrides = await readXeroTaxOverridePause();
-  const manifestRequest = {
-    bookingId,
-    anchor: shortfallReviewTaskId
-      ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId }
-      : { kind: "MODIFICATION" as const, modificationId: bookingModificationId },
-    legacyKey: invoiceIdempotencyKey,
-    lines: lineItems,
-    taxRendering,
-    priceLines: itemised.record,
-    itemisedShareTaskIds: itemised.itemisedShareTaskIds,
-  };
-  const sendPlan = await planSupplementaryInvoiceLines({ ...manifestRequest, taxOverrides });
-  const sentLines = sendPlan?.lines ?? lineItems;
-  const earlierSentLines = await readEarlierSentLines(invoiceIdempotencyKey);
-
+  // #5473: planned against the journal before it is sent, as the primary invoice is (#5208): a COVERED plan's lines carry the journal's GST unless paused.
+  const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines: lineItems, taxRendering, priceLines: itemised.record, itemisedShareTaskIds: itemised.itemisedShareTaskIds,
+    anchor: shortfallReviewTaskId ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId } : { kind: "MODIFICATION" as const, modificationId: bookingModificationId } };
+  const send = await planXeroLineTaxSend(invoiceIdempotencyKey, lineItems, (taxOverrides) => planSupplementaryInvoiceLines({ ...manifestRequest, taxOverrides }));
   const buildInvoice = (resolvedContactId: string): Invoice => ({
     type: Invoice.TypeEnum.ACCREC,
     contact: { contactID: resolvedContactId },
-    lineItems: sentLines,
+    lineItems: send.lines,
     date: supplementaryInvoiceIssueDate,
     dueDate: supplementaryInvoiceDueDate,
     reference: organiserBilling
@@ -494,7 +480,7 @@ export async function createXeroSupplementaryInvoice(params: {
     billedLines = created.lineItems ?? [];
     // #5473: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
     await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: created.invoiceID,
-      invoiceNumber: created.invoiceNumber ?? null, documentKind: "CREATE", sent: sentLines, returned: billedLines, earlierSent: earlierSentLines });
+      invoiceNumber: created.invoiceNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: billedLines, earlierSent: send.earlierSentLines });
 
     let paymentResponseBody: XeroPayment | null = null;
     let paymentError: unknown = null;
@@ -626,8 +612,8 @@ export async function createXeroSupplementaryInvoice(params: {
   // #4525 (ALP-436): what this invoice bills of the journal, recorded once the
   // operation has completed. Never throws; nothing about the send changes.
   // #5473: re-planned under the mode the send used (none when no plan was made), held to what was sent and returned.
-  await recordSupplementaryInvoiceManifest({ ...manifestRequest, taxOverrides: sendPlan ? taxOverrides : null,
-    sentLines, billedLines, earlierSentLines, providerInvoiceId: createdInvoiceId });
+  await recordSupplementaryInvoiceManifest({ ...manifestRequest, taxOverrides: send.taxOverrides, sentLines: send.lines, billedLines,
+    earlierSentLines: send.earlierSentLines, providerInvoiceId: createdInvoiceId });
 
   // #3924 round 8 (owner, 8 Oct 2026: "Raise a refund note for all";
   // `INV-PAY-122`): this invoice may be the receipt of a late card charge
