@@ -30,11 +30,8 @@ import { Client } from "pg";
 import { aroundAll, expect } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./race-db-url";
+// #5351: the one realdb-file test lives with the timeout policy.
 import { isRealdbTestFile } from "./realdb-timeouts";
-
-// #5351: the one realdb-file test lives with the timeout policy; re-exported
-// for the callers that already import it from here.
-export { isRealdbTestFile };
 
 export const REALDB_FILE_LOCK_KEY = [4367, 1] as const;
 
