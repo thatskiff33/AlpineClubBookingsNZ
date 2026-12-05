@@ -36,6 +36,8 @@ import {
 } from "./shared"
 import { FAILURE_FILTER_LABELS, FailedViewNotice } from "./failed-view-notice"
 import { xeroSectionId } from "./types"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
+import { xeroListQuery } from "./xero-list-query"
 import type { XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
@@ -101,6 +103,7 @@ export function OperationsPanel({
       "opPage",
     ].some((key) => searchParams.has(key))
   const [operations, setOperations] = useState<XeroOperation[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState("")
   const { error: actionError, attentionKey, fail: failAction, clear: clearActionError } = useActionFailure()
@@ -213,6 +216,18 @@ export function OperationsPanel({
     setPage(1)
   }
 
+  // The list request's query string: what the filters and page ask for.
+  const operationsQuery = xeroListQuery({
+    status: statusFilter,
+    entityType: entityFilter,
+    direction: "all",
+    localModel: localModelFilter,
+    localId: localIdFilter,
+    operationType: operationTypeFilter,
+    failureState: failureStateFilter,
+    resourceId: resourceIdFilter,
+  }, page, createdFrom, createdTo)
+
   // A press of the header's Refresh is an action, so its failure takes focus
   // in the alert above the card (which stays mounted while it is collapsed)
   // and the press clears the previous action's failure. A load the panel runs
@@ -223,47 +238,22 @@ export function OperationsPanel({
     if (options?.pressed) clearActionError()
     else setLoadError("")
     try {
-      const params = new URLSearchParams({
-        status: statusFilter,
-        entityType: entityFilter,
-        direction: "all",
-        localModel: localModelFilter,
-        localId: localIdFilter,
-        operationType: operationTypeFilter,
-        failureState: failureStateFilter,
-        resourceId: resourceIdFilter,
-        page: String(page),
-        pageSize: String(ADMIN_LIST_DEFAULT_PAGE_SIZE),
-      })
-      if (createdFrom) params.set("createdFrom", createdFrom)
-      if (createdTo) params.set("createdTo", createdTo)
-      const data = await fetchJson<{ data?: XeroOperation[]; total?: number; hiddenFailedCount?: number }>(`/api/admin/xero/operations?${params.toString()}`, undefined, "Failed to fetch Xero operations")
+      const data = await fetchJson<{ data?: XeroOperation[]; total?: number; hiddenFailedCount?: number }>(`/api/admin/xero/operations?${operationsQuery}`, undefined, "Failed to fetch Xero operations")
       setOperations(data.data ?? [])
       setTotal(data.total ?? 0)
       setHiddenFailedCount(data.hiddenFailedCount ?? 0)
       setLoadError("")
+      setLoaded(true)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to load Xero operation history"
       if (options?.pressed) failAction(message)
       else setLoadError(message)
       setHiddenFailedCount(0)
+      setLoaded(false)
     } finally {
       setLoading(false)
     }
-  }, [
-    clearActionError,
-    createdFrom,
-    createdTo,
-    entityFilter,
-    failAction,
-    failureStateFilter,
-    localIdFilter,
-    localModelFilter,
-    operationTypeFilter,
-    page,
-    resourceIdFilter,
-    statusFilter,
-  ])
+  }, [clearActionError, failAction, operationsQuery])
 
   const { resolveOperation, resolveWithNoteDialog } = useResolveOperation({
     prompt,
@@ -275,13 +265,18 @@ export function OperationsPanel({
     onRefreshDiagnostics,
   })
 
-  useEffect(() => {
-    if (connected && open) void fetchOperations()
-  }, [connected, fetchOperations, open])
-
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchOperations()
-  }, [connected, fetchOperations, open, refreshToken])
+  // One automatic load per opening, and again when the page's refresh token
+  // or the filters have changed since the last one (#5723). A failed read
+  // loads again on the next opening; a successful one stands until something
+  // changes or the admin presses Refresh.
+  useAutoLoadOncePerOpening({
+    active: connected && open,
+    needed: !loaded,
+    busy: loading,
+    load: fetchOperations,
+    refreshToken,
+    queryKey: operationsQuery,
+  })
 
   const retryOperation = async (operationId: string) => {
     setRetryingOperationId(operationId)

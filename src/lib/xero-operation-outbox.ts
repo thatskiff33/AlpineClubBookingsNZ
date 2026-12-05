@@ -17,7 +17,8 @@ import {
   readPaidAnotherWayCloseShare,
 } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
-import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -860,9 +861,8 @@ export async function enqueueXeroRefundCreditNoteOperation(
      */
     handBackTaskId?: string;
     /**
-     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a
-     * bank-transfer payment this note answers. Keyed and sized on that refund
-     * alone (`readCardRefundNoteShare`), as a close's note is on its record.
+     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a bank-transfer payment this note answers,
+     * keyed and sized on it alone, as a close's note is on its record (#5343: `readCardRefundNoteRoom`).
      */
     cardRefundId?: string;
   }
@@ -971,10 +971,10 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // card-note cover that would shrink it.
       noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
     } else if (options?.cardRefundId) {
-      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap.
-      const share = await readCardRefundNoteShare(db, paymentId, options.cardRefundId);
+      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap; #5343: within a late capture's receipt.
+      const share = await readCardRefundNoteRoom(db, paymentId, options.cardRefundId, options.paymentIntentId);
       if (!share) throw new Error(`Refusing to queue a Xero refund note for payment ${paymentId}: its card refund ${options.cardRefundId} is not on this payment`);
-      noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
+      noteAmountCents = Math.min(refundAmountCents, share.roomCents);
       cardRefundCoveredCents = share.coveredCents;
     } else {
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
@@ -998,7 +998,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
         message: options?.paidAnotherWayTaskId
           ? "This paid-another-way close's own refund credit notes already cover what it paid back."
           : options?.cardRefundId
-          ? "This card refund's own refund credit notes already cover it, or it gets no note of its own."
+          ? "This card refund's own refund credit notes already cover it, its late capture's receipt leaves no room, or it gets no note of its own."
           : "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
       };
     }

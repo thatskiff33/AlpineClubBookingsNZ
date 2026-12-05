@@ -12,7 +12,6 @@ import logger from "@/lib/logger";
 import { ADDITIONAL_ASK_INTENT_TYPE } from "@/lib/ordinary-ask-request";
 import { lateCaptureRefundPaymentIntentId } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
-import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import {
   classifyLateCaptureCardNote,
@@ -26,6 +25,7 @@ import type { ClubTimeZone } from "@/lib/club-time";
 import { findLateCaptureRefundPaidAnotherWayCloses, type LateCaptureRefundPaidAnotherWay } from "@/lib/late-capture-paid-another-way";
 import { paidAnotherWayCloseXeroNote } from "@/lib/manual-refund-task-settlement-rules";
 import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
+import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
 
 /**
@@ -72,12 +72,10 @@ export async function noteLateCaptureRefunds(params: {
 }): Promise<LateCaptureNoteResult> {
   const { paymentId, paymentIntentId } = params;
   try {
-    const receipt = await readLateCaptureXeroReceipt(paymentIntentId);
-    if (receipt.kind !== "recorded") return "nothing-owed";
-    const counted = await readLateCaptureCardRefunds(paymentId, paymentIntentId);
-    const refundedCents = counted.reduce((sum, refund) => sum + Math.max(0, refund.amountCents), 0);
-    const notableCents = lateCaptureNotableRefundCents(receipt, refundedCents);
-    const askCents = notableCents - (await sumLateCaptureNotedCents(paymentId, paymentIntentId));
+    const notable = await readLateCaptureNotableRefunds(prisma, paymentId, paymentIntentId);
+    if (!notable) return "nothing-owed";
+    const counted = notable.refunds;
+    const askCents = notable.notableCents - (await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId));
     if (askCents <= 0) return "nothing-owed";
     const clubZone = await readClubTimeZoneOutsideRequest();
     const dayOf = (refunds: typeof counted) =>
@@ -113,16 +111,6 @@ export async function noteLateCaptureRefunds(params: {
     );
     return "failed";
   }
-}
-
-/** The capture's own succeeded refunds (`PaymentRefund.stripePaymentIntentId`), the one sizing above. */
-async function readLateCaptureCardRefunds(paymentId: string, paymentIntentId: string) {
-  const refunds = await prisma.paymentRefund.findMany({
-    where: { paymentId, stripePaymentIntentId: paymentIntentId },
-    select: { stripeRefundId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true },
-    orderBy: [{ createdAt: "asc" }, { stripeRefundId: "asc" }],
-  });
-  return refunds.filter((refund) => isRecordedRefundStatus(refund.status));
 }
 
 /**
@@ -218,7 +206,7 @@ export async function readUnnotedLateCaptureCardRefunds(
   paymentId: string,
   paymentIntentId: string,
 ): Promise<UnnotedLateCaptureCardRefunds> {
-  const refunds = await readLateCaptureCardRefunds(paymentId, paymentIntentId);
+  const refunds = await readLateCaptureCardRefunds(prisma, paymentId, paymentIntentId);
   const allRefundedCents = refunds.reduce((sum, refund) => sum + Math.max(0, refund.amountCents), 0);
   const receipt = await readLateCaptureXeroReceipt(paymentIntentId);
   // Without a recorded receipt nothing is capped: every refund is the officer's.
@@ -236,31 +224,13 @@ export async function readUnnotedLateCaptureCardRefunds(
   const none = { byHandCents: 0, mayBeInXeroCents: 0, notesCanStillLand, notedLaterCents: 0, aboveRecordedCents };
   if (refundedCents === 0) return none;
   if (notesCanStillLand) {
-    const askedCents = await sumLateCaptureNotedCents(paymentId, paymentIntentId);
+    const askedCents = await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId);
     return { ...none, notedLaterCents: Math.max(0, refundedCents - askedCents) };
   }
   const { inXeroCents, sentCents } = inXero ?? (await readLateCaptureCardNotesInXero(paymentId, paymentIntentId));
   const unnotedCents = Math.max(0, refundedCents - inXeroCents);
   const mayBeInXeroCents = Math.min(unnotedCents, sentCents);
   return { ...none, byHandCents: unnotedCents - mayBeInXeroCents, mayBeInXeroCents };
-}
-
-/**
- * The refund cents already noted for ONE late capture (round-3 R4), as the
- * note writer sizes its own ask: every refund-note create on the payment that
- * records this `paymentIntentId`, at the amount it recorded
- * (`parsePaymentCreditNoteRetryInput`, both payload shapes), in any state but
- * withdrawn: a queued or failed one is not asked for again, and one resolved
- * by hand in Xero covers its amount. A row that completed without raising a
- * note (nothing uncovered, or skipped) covers nothing.
- */
-export async function sumLateCaptureNotedCents(paymentId: string, paymentIntentId: string): Promise<number> {
-  let notedCents = 0;
-  for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
-    if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
-    notedCents += parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
-  }
-  return notedCents;
 }
 
 /** The approval's and the webhook's name for the one sizing above. */
