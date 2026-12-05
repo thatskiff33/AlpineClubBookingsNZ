@@ -457,12 +457,21 @@ async function generations(c: Case) {
     const conflictId = (await manifestsOf(releasedConflict))[0]!.id;
     await db.$transaction((tx) => releaseExportCoverage(tx, conflictId, "VOIDED"));
     await recordPrimary(covered);
+    // A conflict for another reason: the stored lines bill half the child's stay charge.
+    const otherReason = await groupWithPostedChild("rule-other-reason");
+    await recordPrimaryInvoiceManifest(
+      { kind: "REPLAY", bookingId: otherReason.child, storedLines: [{ ...STAY_LINES[0]!, quantity: 1 }], storedLineAmountTypes: "Inclusive" }, otherReason.childInvoice);
+    expect((await manifestsOf(otherReason))[0]).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+    // A combined invoice's own ALREADY_COVERED conflict is its recorder's to re-plan, never this sweep's.
+    const combinedConflict = await groupWithPostedChild("rule-combined-conflict");
+    await db.$transaction((tx) => writeExportManifest(tx, { ...combinedRow(combinedConflict), outcome: "CONFLICT", reason: "ALREADY_COVERED", coverage: [] }));
     const workSet = new Set((await readAllCoverablePrimaryConflicts()).map((row) => row.bookingId));
-    for (const c of [blocked, succeeded, releasedConflict, covered]) {
+    for (const c of [blocked, succeeded, releasedConflict, covered, otherReason]) {
       const coverable = await db.$transaction((tx) => isCoverableConflict(tx, "PRIMARY_BOOKING_INVOICE", c.primaryKey));
       expect({ child: c.child, inWorkSet: workSet.has(c.child) }).toEqual({ child: c.child, inWorkSet: coverable });
     }
     expect(workSet.has(blocked.child)).toBe(true);
     expect(workSet.has(succeeded.child)).toBe(false);
+    expect(workSet.has(combinedConflict.g.organiser)).toBe(false);
   });
 });

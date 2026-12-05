@@ -9,8 +9,9 @@ import type { PrimaryInvoicePlan } from "./primary-invoice-plan";
  * plan whose component another invoice still covers is turned into a visible
  * CONFLICT `ALREADY_COVERED` before it is written, so its document gets a row
  * instead of meeting the index and recording nothing. The one rule both invoice
- * planners use (`INV-SSOT`): the combined group invoice's `settle` and the
- * primary invoice's recorder.
+ * recorders apply (`INV-SSOT`), each after every other check on its plan: a
+ * plan refused for another reason must not be recorded as the one conflict a
+ * release turns into cover.
  */
 
 /** A component an invoice-family document still covers, and the document covering it (`readLiveInvoiceCoverage`). */

@@ -411,6 +411,31 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
       expect(written.has(`${primaryKey("child-a")}|after-release`)).toBe(false);
       expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
     });
+
+    // The recorder's own two releases retry the children too, not only the void handler's.
+    it("covers the child's primary conflict when a record finds its own invoice's VOID finished", async () => {
+      const childCreate = mocks.xeroSyncOperation.findMany.getMockImplementation()!;
+      mocks.xeroSyncOperation.findMany.mockImplementation(async (args: { where: { operationType?: string } }) =>
+        args.where.operationType === "UPDATE"
+          ? [{ correlationKey: groupSettlementInvoiceVoidKey("settle-1", "inv-1", "abandon"), responsePayload: { invoiceAlreadyVoid: true } }]
+          : childCreate(args));
+      await recordCombinedGroupInvoiceManifest(built(), target);
+      expect(written.get(ATTEMPT_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-1" });
+      expect(mocks.tx.memberMoneyExportCoverageRelease.createMany).toHaveBeenCalled();
+      expect(written.get(`${primaryKey("child-a")}|after-release`)).toMatchObject({ outcome: "COVERED", bookingId: "child-a" });
+    });
+
+    it("covers the child's primary conflict when a record's successor is released like the invoice's other manifests", async () => {
+      // Step 1 meets an earlier invoice's cover; step 2 finds it released and writes the successor.
+      mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([
+        { account: "BOOKING_REVENUE", chargeIdentity: "booking:child-b:charge", documentRole: "COMBINED_GROUP_INVOICE",
+          manifest: { settlementId: "settle-1", providerInvoiceId: "inv-0" } },
+      ]);
+      mocks.manifests.findFirst.mockResolvedValue({ release: { reason: "VOIDED" } });
+      await recordCombinedGroupInvoiceManifest(built(), target);
+      expect(written.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED" });
+      expect(written.get(`${primaryKey("child-a")}|after-release`)).toMatchObject({ outcome: "COVERED", bookingId: "child-a" });
+    });
   });
 
   describe("a record that commits after its own invoice's void released nothing", () => {
