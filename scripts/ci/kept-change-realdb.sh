@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5628, #5553, #5707 and #5473 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5707 and #5473 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -61,6 +61,8 @@ files=(
   # #5204: two approvals converting one overpayment, capped under its document key.
   src/lib/__tests__/xero-cash-credit-conversion-race.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-own-money-grant.realdb.test.ts
+  # #5527: a member's own money recorded as one Xero receipt, replayed and raced against conversion.
+  src/lib/__tests__/xero-own-money-receipt.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
   # #5290: an edit's hand-back on a card payment Stripe has no record of, marked paid back.

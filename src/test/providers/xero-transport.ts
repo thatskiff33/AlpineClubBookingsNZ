@@ -192,6 +192,13 @@ export function xeroTransport(fake: XeroFake) {
     if (status === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
     return (c: { Status: string }) => c.Status === status;
   };
+  // #5527: receive-overpayment bank transactions, as Xero lists them.
+  const bankTransactionWire = (t: Snapshot["bankTransactions"][number]) => ({
+    BankTransactionID: t.bankTransactionID, OverpaymentID: t.overpaymentID, Type: "RECEIVE-OVERPAYMENT",
+    Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
+    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode, LineAmountTypes: "NoTax",
+  });
+  const bankTransactions = () => fake.snapshot().bankTransactions.map(bankTransactionWire);
   // The stored input goes first so the fake's identity always wins.
   const contacts = () => fake.snapshot().contacts.map(c => ({ ...contactInputs.get(c.contactID), ContactID: c.contactID, Name: c.memberId, ContactStatus: "ACTIVE" }));
   const contactsWhere = (where?: string) => {
@@ -288,6 +295,21 @@ export function xeroTransport(fake: XeroFake) {
     createPrepaymentAllocations: (...[, id, body, , idempotencyKey]: Args<"createPrepaymentAllocations">) => allocateCash(id, body, idempotencyKey),
     deleteOverpaymentAllocations: (...[, id, allocationID]: Args<"deleteOverpaymentAllocations">) => deleteCash(id, allocationID),
     deletePrepaymentAllocations: (...[, id, allocationID]: Args<"deletePrepaymentAllocations">) => deleteCash(id, allocationID),
+    createBankTransactions: (...[, body, , , idempotencyKey]: Args<"createBankTransactions">) => call("BankTransactions", () => {
+      const input = one(body.bankTransactions);
+      if (String(input.type) !== "RECEIVE-OVERPAYMENT") throw new Error("Only receive-overpayment bank transactions are modelled");
+      const transaction = fake.createReceiveOverpayment(
+        key(idempotencyKey), input.contact?.contactID ?? "", input.bankAccount?.code ?? "", linesTotalCents(input), String(input.date ?? ""), input.reference ?? "",
+      );
+      return { BankTransactions: [bankTransactionWire(transaction)] };
+    }, "createBankTransactions"),
+    getBankTransactions: (...[, , where]: Args<"getBankTransactions">) => call("BankTransactions", () => {
+      const reference = where === undefined ? undefined : /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
+      if (where !== undefined && reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+      return { BankTransactions: bankTransactions().filter(t => reference === undefined || t.Reference === reference) };
+    }),
+    getBankTransaction: (...[, id]: Args<"getBankTransaction">) =>
+      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(t => t.BankTransactionID === id) })),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {
@@ -303,7 +325,7 @@ export function xeroTransport(fake: XeroFake) {
     /** Queue an HTTP failure for the next call, e.g. a 429 with `x-rate-limit-problem: day`. */
     failNext(failure: XeroHttpFailure) { failures.push(failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
-    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
     /** Make the next invoice or credit note create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },
   };

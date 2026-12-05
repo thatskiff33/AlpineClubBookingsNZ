@@ -397,6 +397,14 @@ enum AdminCreditGrantAccount {
   GOODWILL
 }
 
+/// #5527: where the club received a member's own money that a manual credit
+/// records: its bank account for member receipts, or its Stripe account. The
+/// app records the receipt in Xero as an overpayment against that account.
+enum OwnMoneyReceiptAccount {
+  MEMBER_RECEIPTS_BANK
+  STRIPE_BANK
+}
+
 enum BookingChangeRequestStatus {
   REQUESTED
   APPROVED
@@ -8328,6 +8336,8 @@ model MemberCredit {
   // a slice back.
   cashAllocations           MemberCreditCashAllocation[]  @relation("CreditLotCashAllocations")
   cashReturns               MemberCreditCashReturn[]      @relation("CreditCashReturnRestoration")
+  // #5527: the overpayment the app created in Xero for this lot, if any.
+  appReceipt                XeroCashCredit?               @relation("AppReceiptLot")
   openingCreditBatch        OpeningCreditBatch?           @relation(fields: [openingCreditBatchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   // #5190 PR 3: the age-up credit this lot was posted for, if any.
   ageUpAdjustment           MemberSubscriptionAgeUpAdjustment?
@@ -8420,6 +8430,14 @@ model AdminCreditAdjustmentRequest {
   /// or whose credit a deduction takes. Never set with `grantAccount`
   /// (CHECK `admin_credit_request_backing_or_grant_account`).
   xeroCashCreditId String?
+  /// #5527: a grant of the member's own money that the app records in Xero as
+  /// a receive overpayment into this account, instead of raising a credit
+  /// note. Set only on a positive request with no `grantAccount` and no
+  /// `xeroCashCreditId` (CHECK `admin_credit_request_own_money_receipt`), so
+  /// the release before this one, which refuses to approve a positive request
+  /// naming neither, never raises a note for it.
+  ownMoneyReceiptAccount OwnMoneyReceiptAccount?
+  ownMoneyGrantConfirmation Json?
   idempotencyKey String
   status         AdminCreditAdjustmentRequestStatus @default(PENDING)
   requestedById  String
@@ -8472,12 +8490,28 @@ model XeroCashCredit {
   totalCents     Int
   remainingCents Int
   syncedAt       DateTime
+  /// #5527: the credit lot whose approval made the app create this overpayment
+  /// in Xero, with the bank transaction that received the money. Both null on
+  /// a document somebody recorded in Xero, and set together, on an overpayment
+  /// only (CHECK `xero_cash_credit_app_receipt_identity`). The refresh never
+  /// writes them. `xeroDocumentId` stays the OverpaymentID, which allocations
+  /// name; the bank transaction has an id of its own.
+  appReceiptMemberCreditId String?  @unique
+  xeroBankTransactionId    String?  @unique
+  /// #5527: whether Xero says the app's bank transaction is reconciled, and
+  /// when that was last read. Null is not yet known, never "not reconciled".
+  /// `bankTransactionDeletedAt`: when the refresh read the bank transaction as
+  /// DELETED in Xero, after which it is never read again.
+  bankReconciled               Boolean?
+  bankReconciliationCheckedAt  DateTime?
+  bankTransactionDeletedAt     DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
 
   backedCredits      MemberCredit[]
   conversionRequests AdminCreditAdjustmentRequest[]
   cashAllocations    MemberCreditCashAllocation[]
+  appReceiptLot      MemberCredit?  @relation("AppReceiptLot", fields: [appReceiptMemberCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([xeroContactId])
   @@index([remainingCents])

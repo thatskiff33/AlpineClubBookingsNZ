@@ -1,6 +1,7 @@
 /** Reserve a manual deduction on the caller's member-credit ledger lock (#5241). */
 import { CreditType, type MemberCredit, type Prisma } from "@prisma/client";
 import { adminGrantCreditNoteOperationWhere } from "@/lib/admin-grant-credit-note";
+import { assertNoPendingReceiptLots } from "@/lib/own-money-receipt";
 import { buildAdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
 import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
@@ -28,6 +29,22 @@ export interface DeductionRequest {
   approvedById: string;
 }
 
+export async function writeNotelessCreditDeduction(
+  tx: Prisma.TransactionClient,
+  input: { memberId: string; amountCents: number; description: string; approvedById: string; approvalRequestId?: string; requestedById?: string; retiredAt?: Date },
+): Promise<MemberCredit> {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be written.");
+  // Settled before the write so the payload carries no conditional: INV-MONEY-035's
+  // scan exempts only an ADMIN_ADJUSTMENT create whose payload cannot branch.
+  const outsideSpendConvergedAt = input.retiredAt ?? null;
+  return tx.memberCredit.create({ data: {
+    memberId: input.memberId, amountCents: input.amountCents, description: input.description,
+    type: CreditType.ADMIN_ADJUSTMENT, approvedById: input.approvedById,
+    requestedById: input.requestedById, approvalRequestId: input.approvalRequestId,
+    outsideSpendConvergedAt,
+  } });
+}
+
 /**
  * Called only after the request's PENDING -> APPROVED guarded claim, in that
  * transaction and under lockMemberCreditLedger. Writes insert-only reserve rows;
@@ -46,6 +63,8 @@ export async function reserveNotedCreditDeduction(
       where: adminGrantCreditNoteOperationWhere(notelessIds), select: { id: true },
     });
     if (queued) throw new MemberCreditValidationError("This credit's Xero note is still being raised; approve once its Xero note is raised.");
+    // #5527: a credit of the member's own money waits for its Xero receipt the same way.
+    await assertNoPendingReceiptLots(tx, notelessIds);
   }
   const noteIds = [...new Set(free.flatMap((lot) => lot.xeroCreditNoteId ?? []))];
   const [balance, cashReturning, sources, slices, funded] = await Promise.all([
@@ -94,7 +113,10 @@ export async function reserveNotedCreditDeduction(
     firstCredit ??= row;
     return row;
   };
-  if (plan.notelessCents > 0) await writeCredit(plan.notelessCents);
+  if (plan.notelessCents > 0) firstCredit = await writeNotelessCreditDeduction(tx, {
+    memberId: request.memberId, amountCents: -plan.notelessCents, description: request.description,
+    approvedById: request.approvedById, requestedById: request.requestedById, approvalRequestId: request.id,
+  });
   // Nothing goes to Xero: the money stays on the document and the finance queue flags it.
   for (const line of plan.cashLines) await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId });
   let correctionId: string | null = null;

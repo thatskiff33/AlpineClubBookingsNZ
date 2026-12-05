@@ -705,7 +705,8 @@ describe.each(CLUB_DAY_CASES)(
             },
             findUnique: async () => null,
             aggregate: mocks.memberCreditAggregate,
-            findMany: mocks.memberCreditFindMany,
+            findMany: ({ where }: { where: { approvalRequest?: unknown } }) =>
+              where.approvalRequest ? [] : mocks.memberCreditFindMany({ where }),
             updateMany: mocks.memberCreditUpdateMany,
           },
           memberCreditNoteAllocation: {

@@ -1,0 +1,82 @@
+/**
+ * #5527: what finance is shown about the receive overpayments the app creates
+ * for credits of a member's own money (owner decision F1: "a repair-check
+ * finding for an unmatched or duplicated receipt if that can be detected").
+ * One derivation, read by the conversion's room (`xero-cash-credit-backing.ts`)
+ * and the finance queue's flags (`xero-cash-credit-mismatches.ts`), so what
+ * the queue warns about and what the cap holds back cannot drift (`INV-SSOT`).
+ *
+ * - **Not matched to the bank.** Xero still says the app's bank transaction is
+ *   not reconciled {@link RECEIPT_UNMATCHED_AFTER_DAYS} days after its date.
+ *   Read from the last refresh (`bankReconciled`); not yet known is never
+ *   "not reconciled".
+ * - **Possibly recorded twice.** Another receive overpayment, not the app's,
+ *   on the same contact for the same total, dated within
+ *   {@link RECEIPT_DUPLICATE_WINDOW_DAYS} days of an app receipt: perhaps the
+ *   treasurer created one for the bank line instead of matching it. The app
+ *   holds that document back from conversion and flags it. It is a likeness,
+ *   not proof: finance checks it in Xero, and is never told to deduct credit
+ *   for it. A duplicate on another family member's contact cannot be seen.
+ */
+import type { Prisma } from "@prisma/client";
+import { addCalendarDays, calendarDateOfDateOnlyInstant, compareCalendarDates, type CalendarDate } from "@/lib/club-time";
+
+/** Days after its date before a receipt Xero has not reconciled is flagged. */
+export const RECEIPT_UNMATCHED_AFTER_DAYS = 30;
+/** Days either side of an app receipt's date in which a like overpayment may be the same money. */
+export const RECEIPT_DUPLICATE_WINDOW_DAYS = 14;
+
+/** A snapshot row as the receipt checks read it. */
+export interface ReceiptFindingDocument {
+  id: string;
+  kind: "OVERPAYMENT" | "PREPAYMENT";
+  xeroContactId: string;
+  documentDate: Date | null;
+  totalCents: number;
+  appReceiptMemberCreditId: string | null;
+  bankReconciled: boolean | null;
+}
+
+/** Whether `other` looks like a second record of the app's `receipt`. */
+export function looksLikeReceiptDuplicate(receipt: ReceiptFindingDocument, other: ReceiptFindingDocument): boolean {
+  if (other.id === receipt.id || other.appReceiptMemberCreditId !== null || receipt.appReceiptMemberCreditId === null) return false;
+  if (other.kind !== "OVERPAYMENT" || other.xeroContactId !== receipt.xeroContactId || other.totalCents !== receipt.totalCents) return false;
+  if (!receipt.documentDate || !other.documentDate) return true;
+  const receiptOn = calendarDateOfDateOnlyInstant(receipt.documentDate);
+  const otherOn = calendarDateOfDateOnlyInstant(other.documentDate);
+  return compareCalendarDates(otherOn, addCalendarDays(receiptOn, -RECEIPT_DUPLICATE_WINDOW_DAYS)) >= 0 &&
+    compareCalendarDates(otherOn, addCalendarDays(receiptOn, RECEIPT_DUPLICATE_WINDOW_DAYS)) <= 0;
+}
+
+/** Whether the app's receipt is still not matched to its bank line, long enough after its date to flag. */
+export function receiptUnmatched(document: ReceiptFindingDocument, today: CalendarDate): boolean {
+  if (document.appReceiptMemberCreditId === null || document.bankReconciled !== false || !document.documentDate) return false;
+  const due = addCalendarDays(calendarDateOfDateOnlyInstant(document.documentDate), RECEIPT_UNMATCHED_AFTER_DAYS);
+  return compareCalendarDates(today, due) >= 0;
+}
+
+const FINDING_SELECT = {
+  id: true, kind: true, xeroContactId: true, documentDate: true, totalCents: true, appReceiptMemberCreditId: true, bankReconciled: true,
+} as const satisfies Prisma.XeroCashCreditSelect;
+
+/**
+ * Of these documents, the ids of those that look like a second record of an
+ * app receipt on their contact. Reads the app's receipts on the same contacts.
+ */
+export async function possibleReceiptDuplicateIds(
+  db: Pick<Prisma.TransactionClient, "xeroCashCredit">,
+  documentIds: readonly string[],
+): Promise<Set<string>> {
+  const flagged = new Set<string>();
+  if (documentIds.length === 0) return flagged;
+  const documents = await db.xeroCashCredit.findMany({ where: { id: { in: [...documentIds] }, appReceiptMemberCreditId: null, kind: "OVERPAYMENT" }, select: FINDING_SELECT });
+  if (documents.length === 0) return flagged;
+  const receipts = await db.xeroCashCredit.findMany({
+    where: { appReceiptMemberCreditId: { not: null }, xeroContactId: { in: [...new Set(documents.map((document) => document.xeroContactId))] } },
+    select: FINDING_SELECT,
+  });
+  for (const document of documents) {
+    if (receipts.some((receipt) => looksLikeReceiptDuplicate(receipt, document))) flagged.add(document.id);
+  }
+  return flagged;
+}

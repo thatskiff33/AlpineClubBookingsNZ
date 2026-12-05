@@ -86,6 +86,10 @@ const UNREAD_STATUS_WRITERS: Readonly<Record<string, { writes: number; why: stri
     writes: 1,
     why: "recordCreatedOrganiserNote runs createdOrganiserNoteWrites: the note's Xero identifiers onto the run's own, a retaken or a queued row. Only the retake writes a status, RUNNING; a queued row stays PENDING as it was, its request untouched",
   },
+  "src/lib/own-money-receipt-recovery.ts": {
+    writes: 1,
+    why: "recoverOwnMoneyReceipt claims a FAILED or PARTIAL receipt row with runningClaimTransition, which writes RUNNING only. Its refusal restore spells PARTIAL or FAILED (the two it claimed from) and its close spells CANCELLED or writes no status, so neither is listed",
+  },
   "src/lib/xero-refund-note-record.ts": {
     writes: 1,
     why: "recordCreatedRefundNote runs createdRefundNoteClaim: the note's Xero identifiers only, and no status",
