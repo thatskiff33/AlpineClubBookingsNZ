@@ -388,4 +388,22 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await db.xeroCashCredit.count({ where: { xeroContactId: otherContact } })).toBe(0);
     expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
   });
+  it("links recorded for a receipt Xero cannot find by its reference stop for finance and never create a second one", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    // As a run that recorded the links and then failed before the row, with Xero not finding the receipt now.
+    for (const [role, xeroObjectType, xeroObjectId] of [
+      [payloads.OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, "BANK_TRANSACTION", `${P}-lost-bank-transaction`],
+      [payloads.OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE, "OVERPAYMENT", `${P}-lost-overpayment`],
+    ] as const) {
+      await db.xeroObjectLink.create({ data: { localModel: "MemberCredit", localId: lot!.id, xeroObjectType, xeroObjectId, role, active: true } });
+    }
+
+    await runWorker();
+    const operation = await receiptOperation();
+    expect(operation.status).toBe("PARTIAL");
+    expect(operation.lastErrorMessage).toContain("Xero finds none with it");
+    expect(fake.snapshot().bankTransactions).toHaveLength(0);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
+  });
 });

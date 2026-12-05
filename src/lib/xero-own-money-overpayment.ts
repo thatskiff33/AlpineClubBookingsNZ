@@ -9,7 +9,7 @@
  *    completes, and nothing is sent.
  * 2. A receipt this operation already recorded (its two links on the lot,
  *    and the overpayment's snapshot row) is used as it is; links without the
- *    row are checked in Xero again, as in 3.
+ *    row are checked in Xero again, as in 3, and never lead to a create.
  * 3. Otherwise Xero is searched by the receipt's reference before anything is
  *    written. One exact match is adopted. More than one, a removed one, or one
  *    that differs in contact, type, cents, account or reference is left for
@@ -315,9 +315,9 @@ export async function createOwnMoneyOverpayment(input: {
     let receipt = await recordedReceipt(payload.memberCreditId);
     // Links recorded without the snapshot row say nothing of the receipt's contact: a merge since then must not
     // put it on the new holder's, so Xero is read again before the row is written.
-    if (receipt && !(await prisma.xeroCashCredit.findUnique({ where: { xeroDocumentId: receipt.overpaymentId }, select: { id: true } }))) {
-      receipt = null;
-    }
+    const linkedWithoutRow = receipt !== null
+      && !(await prisma.xeroCashCredit.findUnique({ where: { xeroDocumentId: receipt.overpaymentId }, select: { id: true } }));
+    if (linkedWithoutRow) receipt = null;
     let currencyCode: string | null = null;
     if (!receipt) {
       const found = await findReceiptsInXero(reference);
@@ -332,6 +332,11 @@ export async function createOwnMoneyOverpayment(input: {
           claim,
           `The receipt with the reference "${reference}" was removed in Xero, so the app will not record it again by itself and the credit stays unspendable. If the money did arrive, finance needs to restore the receipt in Xero (same reference, contact, amount and account), then retry.`,
         );
+        return;
+      }
+      // The links prove a receipt was made: one Xero cannot find by its reference is never made again.
+      if (found.length === 0 && linkedWithoutRow) {
+        await leaveForFinance(claim, `The app recorded a receipt with the reference "${reference}", but Xero finds none with it, so the app did not create another. Finance needs to check the receipt in Xero, then retry.`);
         return;
       }
       // 4. Nothing found: create it, under the operation's key.
