@@ -19,12 +19,22 @@
  *
  * Ordinary credit an officer granted earlier that may be the same money
  * (`xero-cash-credit-earlier-grants.ts`) is held back from conversion too.
+ *
+ * #5527: an overpayment the app created for a credit of a member's own money
+ * is that credit already, so none of it is ever converted, even after the
+ * credit is spent or deducted. While such a receipt is still being recorded,
+ * nothing on its member's Xero contact is converted either: until it is
+ * stamped, the app cannot tell its overpayment from one recorded by hand. An
+ * overpayment that looks like a second record of an app receipt
+ * (`own-money-receipt-findings.ts`) is held back whole, for finance to check.
  */
 import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { earlierOwnMoneyGrantCentsByDocument } from "@/lib/xero-cash-credit-earlier-grants";
+import { PENDING_RECEIPT_LOT_WHERE } from "@/lib/own-money-receipt";
+import { possibleReceiptDuplicateIds } from "@/lib/own-money-receipt-findings";
 
 export interface XeroCashCreditBacking {
   /** Free backed credit per member holding a lot on the document. */
@@ -41,6 +51,14 @@ export interface XeroCashCreditBacking {
   earlierOwnMoneyGrantCents: number;
   /** Of those, the cents of requests still pending: held back, but not yet the member's credit. */
   earlierPendingOwnMoneyGrantCents: number;
+  /** #5527: of those, grants whose approver confirmed on the record they were different money from this document. */
+  earlierConfirmedDifferentGrantCents?: number;
+  /** #5527: the app created this overpayment for a credit of a member's own money. */
+  appReceipt: boolean;
+  /** #5527: a member on this document's contact has a credit whose Xero receipt is not recorded yet. */
+  receiptPendingOnContact: boolean;
+  /** #5527: not the app's, but on the same contact for the same total, near the date of one of its receipts. */
+  possibleReceiptDuplicate: boolean;
 }
 
 /** The cents of a document's credit that Xero should still hold on it. */
@@ -50,8 +68,18 @@ export function backedCentsXeroHolds(backing: XeroCashCreditBacking): number {
   return free + backing.unallocatedHeldCents;
 }
 
-/** Why a document cannot all be converted: credit returning to it, credit already converted, or an earlier grant. */
-export type ConversionLimit = "RETURNING" | "ALREADY_CREDIT" | "EARLIER_OWN_MONEY_GRANT";
+/**
+ * Why a document cannot all be converted: credit returning to it, credit already converted, an earlier grant,
+ * the app's own receipt for a credit (#5527), such a receipt on the contact not yet recorded, or a document that
+ * looks like a second record of one.
+ */
+export type ConversionLimit =
+  | "RETURNING"
+  | "ALREADY_CREDIT"
+  | "EARLIER_OWN_MONEY_GRANT"
+  | "APP_RECEIPT"
+  | "RECEIPT_PENDING"
+  | "POSSIBLE_RECEIPT_DUPLICATE";
 
 /** The finance queue's word for a row whose backing could not be read steadily ({@link XeroCashCreditBackingChangedError}). */
 export const BACKING_UNREAD = "BACKING_CHANGING" as const;
@@ -78,7 +106,10 @@ export function conversionRoom(remainingCents: number, backing: XeroCashCreditBa
   const balance = Math.max(0, remainingCents);
   if (!backing) return { cents: balance, limitedBy: null, unconvertedCents: balance };
   const unconvertedCents = Math.max(0, balance - backedCentsXeroHolds(backing));
+  if (backing.appReceipt) return { cents: 0, limitedBy: "APP_RECEIPT", unconvertedCents };
   if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING", unconvertedCents };
+  if (backing.receiptPendingOnContact) return { cents: 0, limitedBy: "RECEIPT_PENDING", unconvertedCents };
+  if (backing.possibleReceiptDuplicate) return { cents: 0, limitedBy: "POSSIBLE_RECEIPT_DUPLICATE", unconvertedCents };
   const cents = Math.max(0, unconvertedCents - backing.earlierOwnMoneyGrantCents);
   if (cents < unconvertedCents) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents };
   return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, unconvertedCents };
@@ -100,6 +131,9 @@ const emptyBacking = (): XeroCashCreditBacking => ({
   returningCents: 0,
   earlierOwnMoneyGrantCents: 0,
   earlierPendingOwnMoneyGrantCents: 0,
+  appReceipt: false,
+  receiptPendingOnContact: false,
+  possibleReceiptDuplicate: false,
 });
 
 type BackingSlice = {
@@ -165,14 +199,24 @@ export async function loadXeroCashCreditBacking(
       where: { ...CASH_CREDIT_DEDUCTION_WHERE, xeroCashCreditId: { in: ids } },
       _sum: { amountCents: true },
     }),
-    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true } }),
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true, appReceiptMemberCreditId: true } }),
   ]);
+  const pendingContacts = await contactsWithPendingReceipts(db, documents.map((document) => document.xeroContactId));
+  const duplicates = await possibleReceiptDuplicateIds(db, ids);
+  for (const document of documents) {
+    const backing = byDocument.get(document.id);
+    if (!backing) continue;
+    backing.appReceipt = Boolean(document.appReceiptMemberCreditId);
+    backing.receiptPendingOnContact = pendingContacts.has(document.xeroContactId);
+    backing.possibleReceiptDuplicate = duplicates.has(document.id);
+  }
   const earlierGrants = await earlierOwnMoneyGrantCentsByDocument(db, documents);
-  for (const [id, { cents, pendingCents }] of earlierGrants) {
+  for (const [id, { cents, pendingCents, confirmedDifferentCents }] of earlierGrants) {
     const backing = byDocument.get(id);
     if (!backing) continue;
     backing.earlierOwnMoneyGrantCents = cents;
     backing.earlierPendingOwnMoneyGrantCents = pendingCents;
+    backing.earlierConfirmedDifferentGrantCents = confirmedDifferentCents;
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
@@ -194,4 +238,31 @@ export async function loadXeroCashCreditBacking(
     if (backing) backing.deductedCents = Math.max(0, -(row._sum.amountCents ?? 0));
   }
   return byDocument;
+}
+
+/**
+ * #5527: of these Xero contacts, those whose linked member holds a credit of
+ * their own money whose receipt is not recorded yet. Read under the member's
+ * credit-ledger key by a conversion's approval: the key the receipt's approval
+ * holds while it writes the lot.
+ */
+async function contactsWithPendingReceipts(
+  db: Pick<Prisma.TransactionClient, "member" | "memberCredit">,
+  contactIds: readonly string[],
+): Promise<Set<string>> {
+  const pending = new Set<string>();
+  if (contactIds.length === 0) return pending;
+  const members = await db.member.findMany({ where: { xeroContactId: { in: [...new Set(contactIds)] } }, select: { id: true, xeroContactId: true } });
+  if (members.length === 0) return pending;
+  const lots = await db.memberCredit.findMany({
+    where: { ...PENDING_RECEIPT_LOT_WHERE, memberId: { in: members.map((member) => member.id) } },
+    select: { memberId: true },
+    distinct: ["memberId"],
+  });
+  const contactByMember = new Map(members.map((member) => [member.id, member.xeroContactId] as const));
+  for (const lot of lots) {
+    const contactId = contactByMember.get(lot.memberId);
+    if (contactId) pending.add(contactId);
+  }
+  return pending;
 }

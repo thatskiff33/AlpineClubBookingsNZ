@@ -16,7 +16,7 @@ type Row = Record<string, unknown> & { id: string; amountCents: number };
 const request = { id: "request", memberId: "member", amountCents: -600, description: "Correct mistaken grant", requestedById: "requester", approvedById: "approver" };
 function credit(id: string, amountCents: number, fields: Record<string, unknown> = {}): Row {
   return { id, amountCents, memberId: "member", type: CreditType.ADMIN_ADJUSTMENT, xeroCreditNoteId: null,
-    xeroCashCreditId: null, openingCreditBatchId: null, openingCreditBatch: null, outsideSpendConvergedAt: null, ...fields };
+    xeroCashCreditId: null, openingCreditBatchId: null, openingCreditBatch: null, outsideSpendConvergedAt: null, approvalRequest: null, ...fields };
 }
 /** #5204: what a booking holds of an overpayment-backed lot, and the cents a restore handed back to it. */
 type CashRows = { slices?: Array<{ memberCreditId: string; heldCents: number; returningCents: number }>; returns?: Array<{ restorationCreditId: string; amountCents: number }> };
@@ -128,6 +128,12 @@ describe("reserveNotedCreditDeduction", () => {
   it("refuses while a grant note is queued", async () => {
     const state = store([credit("grant", 1000)], [], [{ id: "operation", amountCents: 0, localModel: "MemberCredit", localId: "grant", queueType: "ADMIN_GRANT_CREDIT_NOTE", status: "PENDING" }]);
     await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/approve once/);
+    expect(state.credits).toHaveLength(1);
+  });
+  it("#5527: refuses while a credit of the member's own money waits for its Xero receipt, even once that has failed", async () => {
+    const waiting = credit("receipt-lot", 1000, { approvalRequest: { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" } });
+    const state = store([waiting]);
+    await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/Xero receipt is still being recorded/);
     expect(state.credits).toHaveLength(1);
   });
   it("does not deduct more than the free part of a partly-spent note", async () => {

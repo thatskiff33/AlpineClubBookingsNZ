@@ -453,6 +453,8 @@ export default function MemberDetailPage({
     creditHistory,
     pendingAdjustmentRequests,
     pendingCorrections,
+    ownMoneyReceiptAccounts,
+    ownMoneyDocumentNotice,
     cancellingCorrectionId,
     handleCancelCorrection,
     creditLoading,
@@ -1049,6 +1051,8 @@ export default function MemberDetailPage({
               creditError={creditError}
               pendingAdjustmentRequests={pendingAdjustmentRequests}
               pendingCorrections={pendingCorrections}
+              ownMoneyReceiptAccounts={ownMoneyReceiptAccounts}
+              ownMoneyDocumentNotice={ownMoneyDocumentNotice}
               cancellingCorrectionId={cancellingCorrectionId}
               onCancelCorrection={handleCancelCorrection}
               reviewingAdjustmentId={reviewingAdjustmentId}

@@ -310,6 +310,7 @@ describe("xero operation outbox payload parsing", () => {
       "ORGANISATION_CONTACT_DETAILS",
       "APPLIED_CREDIT_CASH_RETURN",
       "AGE_UP_CREDIT",
+      "OWN_MONEY_OVERPAYMENT",
     ]);
     expect(new Set(XERO_OUTBOX_QUEUE_TYPES).size).toBe(
       XERO_OUTBOX_QUEUE_TYPES.length
@@ -457,6 +458,7 @@ describe("xero operation outbox payload parsing", () => {
       ["ORGANISATION_CONTACT_DETAILS", "CONTACT"],
       ["APPLIED_CREDIT_CASH_RETURN", "ALLOCATION"],
       ["AGE_UP_CREDIT", "CREDIT_NOTE"],
+      ["OWN_MONEY_OVERPAYMENT", "BANK_TRANSACTION"],
     ]);
     for (const queueType of XERO_OUTBOX_QUEUE_TYPES) {
       expect(getQueuedOutboxExpectedOperation(queueType).entityType).toBe(

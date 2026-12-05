@@ -1,6 +1,7 @@
 // test seam
+import type { OwnMoneyReceiptAccount } from "@prisma/client";
 import type { AdminCreditGrantAccount } from "@/lib/admin-credit-grant-account";
-import { isAdminCreditGrantAccount } from "@/lib/admin-credit-grant-account";
+import { isAdminCreditGrantAccount, OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 
 import type { ClubFormat } from "@/lib/club-format";
@@ -22,6 +23,8 @@ export interface AdminAdjustmentRequestComparison {
   grantAccount: AdminCreditGrantAccount | null;
   /** #5204: the Xero overpayment or prepayment a conversion request turns into credit. */
   xeroCashCreditId: string | null;
+  /** #5527: where a member's own money arrived, for a credit the app records as a receipt. */
+  ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null;
 }
 
 /**
@@ -41,11 +44,24 @@ export function assertGrantAccountMatchesAmount(
 }
 
 /**
- * Where a positive adjustment's money comes from: a grant account (a Xero
- * credit note is raised at approval), or, for a conversion (#5204), the Xero
- * overpayment or prepayment that already holds it (no note is ever raised).
+ * Where a positive adjustment's money comes from: a goodwill grant (a Xero
+ * credit note is raised at approval); for a conversion (#5204), the Xero
+ * overpayment or prepayment that already holds it (no note is ever raised);
+ * or, for a member's own money (#5527), the account it arrived in (the app
+ * records a receive overpayment there at approval, and no note is raised).
  */
-export type AdminAdjustmentSource = AdminCreditGrantAccount | { xeroCashCreditId: string } | null;
+export type AdminAdjustmentSource =
+  | AdminCreditGrantAccount
+  | { xeroCashCreditId: string }
+  | { ownMoneyReceiptAccount: OwnMoneyReceiptAccount }
+  | null;
+
+/** What a request stores of where its money comes from: at most one is set. */
+export interface StoredAdjustmentSource {
+  grantAccount: AdminCreditGrantAccount | null;
+  xeroCashCreditId: string | null;
+  ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null;
+}
 
 export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credit: enter a positive amount.";
 
@@ -53,13 +69,20 @@ export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credi
 export function resolveAdjustmentSource(
   amountCents: number,
   source: AdminAdjustmentSource,
-): { grantAccount: AdminCreditGrantAccount | null; xeroCashCreditId: string | null } {
+): StoredAdjustmentSource {
+  if (source !== null && typeof source === "object" && "ownMoneyReceiptAccount" in source) {
+    // #5527: a member's own money is recorded as a receipt into the account it arrived in.
+    if (amountCents <= 0) throw new MemberCreditValidationError("A deduction does not choose where money arrived.");
+    return { grantAccount: null, xeroCashCreditId: null, ownMoneyReceiptAccount: source.ownMoneyReceiptAccount };
+  }
   if (source !== null && typeof source === "object") {
     if (amountCents <= 0) throw new MemberCreditValidationError(CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE);
-    return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId };
+    return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId, ownMoneyReceiptAccount: null };
   }
   assertGrantAccountMatchesAmount(amountCents, source);
-  return { grantAccount: amountCents > 0 ? source : null, xeroCashCreditId: null };
+  // #5527: a new "Member's own money" grant names where the money arrived; only goodwill raises a note.
+  if (amountCents > 0 && source === "MEMBER_OWN_MONEY") throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE);
+  return { grantAccount: amountCents > 0 ? source : null, xeroCashCreditId: null, ownMoneyReceiptAccount: null };
 }
 
 export interface CreditAmountEntry {
@@ -145,7 +168,8 @@ export function assertMatchingIdempotentAdjustmentRequest(
     request.description !== expected.description ||
     request.requestedById !== expected.requestedById ||
     request.grantAccount !== expected.grantAccount ||
-    request.xeroCashCreditId !== expected.xeroCashCreditId
+    request.xeroCashCreditId !== expected.xeroCashCreditId ||
+    request.ownMoneyReceiptAccount !== expected.ownMoneyReceiptAccount
   ) {
     throw new MemberCreditValidationError(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
   }

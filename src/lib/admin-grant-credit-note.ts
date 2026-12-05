@@ -16,6 +16,7 @@ import {
   type AdminGrantNoteMappingKey,
 } from "@/lib/admin-grant-credit-note-payload";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
+import { assertNoPendingReceiptLots } from "@/lib/own-money-receipt";
 import { prisma } from "@/lib/prisma";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
@@ -80,6 +81,8 @@ export async function assertDeductionLeavesNotedCreditUntouched(
   if (queued.length > 0) {
     throw new MemberCreditValidationError(NOTED_CREDIT_DEDUCTION_MESSAGE);
   }
+  // #5527: nor while a credit of the member's own money waits for its Xero receipt.
+  await assertNoPendingReceiptLots(db, free.map((lot) => lot.memberCreditId));
 }
 
 /**
