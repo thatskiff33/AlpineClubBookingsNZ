@@ -150,7 +150,7 @@ export const XERO_CASH_CREDITS_CONNECTION_SHAPE = connectionShapeFor<XeroCashCre
 /** `POST /api/admin/xero/cash-credits`: what the refresh wrote, and the queue after it. */
 export const XERO_CASH_CREDITS_REFRESHED_CONNECTION_SHAPE = connectionShapeFor<{
   result: XeroCashCreditSnapshotResult;
-  queue: XeroCashCreditQueue;
+  queue: XeroCashCreditQueue | null;
 }>({
   result: { open: true, written: true, zeroed: true, current: true },
   queue: CASH_CREDIT_QUEUE_FIELDS,

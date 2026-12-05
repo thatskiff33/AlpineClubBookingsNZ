@@ -77,7 +77,7 @@ function requests(mock: "fetchJson" | "postJson", url: string): number {
   return mocks[mock].mock.calls.filter(([called]) => String(called).startsWith(url)).length;
 }
 
-function panels(list: ListCase, open: boolean, connected = true) {
+function panels(list: ListCase, open: boolean, connected = true, refreshToken = 0) {
   return (
     <HealthAndDiagnosticsPanels
       connected={connected}
@@ -90,7 +90,7 @@ function panels(list: ListCase, open: boolean, connected = true) {
       onToggle={() => {}}
       onMessage={() => {}}
       onRefreshOperations={() => {}}
-      refreshToken={0}
+      refreshToken={refreshToken}
       scrollToSection={() => {}}
     />
   );
@@ -222,5 +222,51 @@ describe.each(RESYNC_CASES)("$list.name — a running re-sync counts as busy (#5
     expect(requests("fetchJson", list.url)).toBe(0);
     expect(requests("postJson", list.url)).toBe(1);
     expect(screen.getByText(shown)).toBeTruthy();
+  });
+});
+
+// #5359: with a non-zero refresh token each opening used to request twice (the
+// review's measurement on #5370 for the usage panel, the same effect shape
+// here: 2 on the first opening, 4 after a close and reopen of a failing read).
+describe.each(LISTS)("$name — a refresh token above 0 adds no load on opening (#5359)", (list) => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.fetchJson.mockRejectedValue(new Error(ERROR));
+    mocks.postJson.mockRejectedValue(new Error(ERROR));
+  });
+
+  it("a failing read makes one request per opening", async () => {
+    const { rerender } = render(panels(list, true, true, 1));
+    await screen.findByText(ERROR);
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(1);
+
+    rerender(panels(list, false, true, 1));
+    await settle();
+    rerender(panels(list, true, true, 1));
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(2);
+  });
+
+  it("a token change while open reloads once; a change while closed loads nothing", async () => {
+    const { rerender } = render(panels(list, true, true, 1));
+    await screen.findByText(ERROR);
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(1);
+
+    rerender(panels(list, true, true, 2));
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(2);
+
+    rerender(panels(list, false, true, 2));
+    await settle();
+    rerender(panels(list, false, true, 3));
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(2);
+
+    // The change made while closed is picked up on the next opening, once.
+    rerender(panels(list, true, true, 3));
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(3);
   });
 });
