@@ -113,6 +113,10 @@ describe("provider transport mapping", () => {
     expect(await tax(note(11.73, "n3"))).toEqual([11.74]);
     // A replay returns the first request's note, with its tax.
     expect(await tax(note(11.70, "n1"))).toEqual([11.73]);
+    // A note whose reply is lost is still made; its replay is the note the lost request made.
+    session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
+    await expect(note(undefined, "n4")).rejects.toBeDefined();
+    expect(await tax(note(11.73, "n4"))).toEqual([11.74]);
   });
 
   it("maps credit notes and allocations and preserves Xero validation failures", async () => {

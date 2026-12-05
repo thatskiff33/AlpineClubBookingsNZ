@@ -269,7 +269,7 @@ export function xeroTransport(fake: XeroFake) {
       // #5473: a note's lines hold tax as an invoice's do; a replay keeps the first request's.
       if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, withLineTax(ObjectSerializer.serialize(input, "CreditNote"), recalculate));
       return { CreditNotes: notes().filter(n => n.CreditNoteID === note.creditNoteID) };
-    }),
+    }, "createCreditNotes"),
     updateCreditNote: (...[, id, body]: Args<"updateCreditNote">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       if (String(input.status) !== "VOIDED") throw new Error("Only credit-note void updates are modelled");
@@ -303,8 +303,8 @@ export function xeroTransport(fake: XeroFake) {
     /** Queue an HTTP failure for the next call, e.g. a 429 with `x-rate-limit-problem: day`. */
     failNext(failure: XeroHttpFailure) { failures.push(failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
-    failAfterApply(operation: "createInvoices" | "createCreditNoteAllocation" | "updateCreditNote", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
-    /** Make the next invoice create or update work every line's tax out itself, ignoring any sent (#5208). */
+    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    /** Make the next invoice or credit note create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },
   };
 }
