@@ -153,8 +153,14 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({
 vi.mock("@/lib/xero-connection", () => ({
   readXeroConnection: async () => ({ tenantId: "tenant-1", expiresAt: new Date() }),
 }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.readXeroTaxRates }));
+// #5368: the resolver reads through the mapping-judging reader; one double serves both names.
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.readXeroTaxRates,
+  readXeroTaxRatesForMappings: h.readXeroTaxRates,
+}));
 
+import { getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
 import { codeMintLine, mintLineItems } from "@/lib/xero-applied-credit-mint-accounts";
 import { findOrCreateXeroContact, retryXeroWriteWithContactRepair } from "@/lib/xero-contacts";
@@ -581,6 +587,23 @@ describe("the spent opening credit's tax (#4988, INV-PAY-162)", () => {
     h.state.failingMappingReads.add("goodwillWriteOffs");
     const lines = await mintedLines([{ id: "c9", amountCents: 1000, type: CreditType.ADMIN_ADJUSTMENT }]);
     expect(lines.map((line) => [line.accountCode, line.taxType])).toEqual([["202", "OUTPUT2"]]);
+  });
+
+  it("MUTATION: sends nothing when Xero is reconnected to another organisation between the Exempt check and the send (#5368)", async () => {
+    // The Exempt code was judged in tenant-1; authenticating then reads the
+    // connection again and finds tenant-2. Sent, tenant-1's code would land on
+    // tenant-2's note.
+    h.mappingRows.set("openingCredits", { code: "2100", itemCode: null });
+    mapExempt("EXEMPTCODE");
+    vi.mocked(getAuthenticatedXeroClient).mockResolvedValueOnce({
+      xero: { accountingApi: { createCreditNotes: vi.fn() } },
+      tenantId: "tenant-2",
+    } as unknown as Awaited<ReturnType<typeof getAuthenticatedXeroClient>>);
+    const error = await mintedNote([openingLot]).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(XeroTaxCategoryUnavailableError);
+    expect((error as XeroTaxCategoryUnavailableError).reason).toBe("rates-other-organisation");
+    expect(getAuthenticatedXeroClient).toHaveBeenCalledTimes(1);
+    expect(providerWrites()).toBe(0);
   });
 
   it("names why the line is refused, in words an officer can act on", async () => {

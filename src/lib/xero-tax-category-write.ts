@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { readXeroConnection } from "@/lib/xero-connection";
 import { exemptClearRefusalWhileOpeningCreditsMapped } from "@/lib/xero-opening-credits-exempt-guards";
 import { xeroTaxCategoryRateProblem, type MappedXeroTaxCategory } from "@/lib/xero-tax-categories";
-import { readXeroTaxRates } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 /**
  * THE ONE WRITER of the club's tax category mappings (#5209), behind `PUT` and
@@ -42,6 +42,7 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
 export type XeroTaxCategoryWriteRefusal =
   | { refused: "not-connected" }
   | { refused: "xero-unreadable" }
+  | { refused: "xero-reconnected" }
   | { refused: "xero-code"; message: string }
   | { refused: "unchanged" }
   | { refused: "not-found" }
@@ -70,9 +71,10 @@ export async function mapXeroTaxCategory({
 
   let rates;
   try {
-    rates = await readXeroTaxRates({ fresh: true });
-  } catch {
-    return { refused: "xero-unreadable" };
+    // #5368: only rates from the organisation the mapping is saved for.
+    rates = await readXeroTaxRatesForMappings({ tenantId }, { fresh: true });
+  } catch (error) {
+    return { refused: error instanceof XeroTaxRatesOrganisationMismatchError ? "xero-reconnected" : "xero-unreadable" };
   }
   const problem = xeroTaxCategoryRateProblem(rates, category, taxType);
   if (problem) return { refused: "xero-code", message: problem };
