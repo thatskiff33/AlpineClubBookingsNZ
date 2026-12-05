@@ -45,9 +45,7 @@
  * the ratchets run exactly as they would without it. An upstream ref that
  * cannot be resolved fails, as an unresolvable base does.
  */
-import { execFileSync } from "node:child_process";
-
-import { baseContentOf, resolveBaseRef } from "./file-size-base";
+import { baseContentOf, firstLine, git, resolveBaseRef } from "./file-size-base";
 
 export type UpstreamTrust =
   | {
@@ -68,19 +66,6 @@ export type UpstreamTrust =
 
 /** The one line a run prints when trust resolves to `HEAD` (#5196). */
 export const UPSTREAM_IGNORED_LINE = "Trusted upstream ignored: resolves to HEAD";
-
-function git(root: string, args: string[]): string {
-  return execFileSync("git", args, {
-    encoding: "utf8",
-    cwd: root,
-    maxBuffer: 128 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-}
-
-function firstLine(error: unknown): string {
-  return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
-}
 
 function isAncestorOfHead(root: string, sha: string): boolean {
   try {

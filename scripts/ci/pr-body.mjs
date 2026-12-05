@@ -15,6 +15,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { escapeRegex } from "./escape-regex.mjs";
+import { gitTreeEntryAt, isRegularFileEntry } from "../lib/git-tree-entry.mjs";
+import { prNotesPath } from "../lib/pr-notes.mjs";
 
 /**
  * A PR body without the text no gate should read as an answer: HTML comments
@@ -86,6 +88,119 @@ export function selectPrBody({ fetchedBody, eventBody }) {
     return fetchedBody;
   }
   return typeof eventBody === "string" ? eventBody : "";
+}
+
+/** `sectionSource`'s answer when the PR description holds the section. */
+export const SECTION_FROM_DESCRIPTION = "description";
+
+/** `sectionSource`'s answer when neither the description nor the notes file holds it. */
+export const SECTION_MISSING = "none";
+
+/**
+ * Which text a gate reads its section from (#5308, owner decision D2,
+ * 29 Nov 2026): the PR description when it holds the section, else the pull
+ * request's notes file (`readPrNotes`) when that does, else the description
+ * again, so a section found nowhere fails exactly as it did before notes
+ * existed.
+ *
+ * `find(text)` is the gate's own section finder and returns `null` for "no
+ * such section". The description wins on PRESENCE, not validity: a description
+ * whose section is wrong fails even beside a correct notes file, so the last
+ * word stays with whoever edits the description on GitHub.
+ *
+ * `notes` is the notes file (`{ path, text }` or `null`), or a function
+ * returning one. A function is called only when the description lacks the
+ * section, so a description that answers never depends on the file being
+ * readable: an unreadable file fails the gate only when the gate needed it.
+ *
+ * Returns `{ text, source }`. `source` is `SECTION_FROM_DESCRIPTION`, the
+ * notes file's path, or `SECTION_MISSING`. The caller validates `text` with
+ * the rule it applies to a description; this only chooses.
+ */
+export function sectionSource({ description, notes = null, find }) {
+  const body = description ?? "";
+  if (find(body) !== null) return { text: body, source: SECTION_FROM_DESCRIPTION };
+  const file = typeof notes === "function" ? notes() : notes;
+  if (file && find(file.text) !== null) return { text: file.text, source: file.path };
+  return { text: body, source: SECTION_MISSING };
+}
+
+const isNotesSource = (source) =>
+  typeof source === "string" && source !== SECTION_FROM_DESCRIPTION && source !== SECTION_MISSING;
+
+/**
+ * `message` as a gate prints it: unchanged for a section read from the
+ * description or found nowhere, and naming the notes file when the section
+ * came from there, so a log never credits the description with an answer it
+ * does not hold.
+ */
+export function withSectionSource(message, source) {
+  return isNotesSource(source) ? `${message} (section read from ${source})` : message;
+}
+
+/**
+ * A `source` in words, for `pnpm run pr:check`'s result lines. A gate that
+ * needed no section (a waived or exempt diff) reports no source at all.
+ */
+export function describeSectionSource(source) {
+  if (source === SECTION_FROM_DESCRIPTION) return "from description";
+  if (source === SECTION_MISSING) return "missing";
+  return isNotesSource(source) ? `from ${source}` : "not required";
+}
+
+/**
+ * The pull request's notes file, as `{ path, text }`, or `null` when there is
+ * none to read (#5308).
+ *
+ * Three rules keep this from reading anything but the pull request's own
+ * reviewed declaration:
+ *
+ *  - ONE PATH. Only `prNotesPath(branch)` is ever asked for, so a notes file
+ *    written for another branch is not looked at.
+ *  - THE HEAD COMMIT. The text comes from the git object at `head`, never the
+ *    working tree: on a `pull_request` event the checkout is GitHub's merge
+ *    commit, and a local tree can hold edits the pull request does not.
+ *  - CHANGED BY THIS PULL REQUEST. Merged notes files stay on the base branch
+ *    until the next release deletes them, so a later branch that reuses a name
+ *    (or `a--b` after `a/b`) starts with an earlier pull request's file. A file
+ *    identical to the one at the merge base is that earlier declaration, not
+ *    this pull request's; it is not read, and `warn` is told why.
+ *
+ * `null` means "no notes", and the gate then judges the description alone:
+ * no usable branch name, no `base` or `head` to read between, no file at the
+ * path, or a file this pull request did not change. Everything else THROWS so
+ * the gate fails closed: a symlink or other non-regular entry at the path, and
+ * any git failure.
+ */
+export function readPrNotes({ branch, base, head, cwd, warn = console.warn } = {}) {
+  const path = prNotesPath(branch);
+  if (!path || !base || !head) return null;
+  const git = (args) =>
+    execFileSync("git", args, {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(cwd ? { cwd } : {}),
+    });
+  const entryAt = (commit) => gitTreeEntryAt({ commit, path, cwd });
+  try {
+    const atHead = entryAt(head);
+    if (atHead === null) return null;
+    if (!isRegularFileEntry(atHead)) {
+      throw new Error("it must be a regular file, not a symlink, directory or submodule");
+    }
+    const atBase = entryAt(git(["merge-base", base, head]).trim());
+    if (atBase?.oid === atHead.oid) {
+      warn(
+        `${path} is unchanged from the base branch, so it is an earlier pull request's notes and was not read. ` +
+          "Rewrite it in this pull request to have it count.",
+      );
+      return null;
+    }
+    return { path, text: git(["cat-file", "blob", atHead.oid]) };
+  } catch (error) {
+    throw new Error(`PR notes file ${path} could not be read at ${head}: ${error.message}`);
+  }
 }
 
 /**

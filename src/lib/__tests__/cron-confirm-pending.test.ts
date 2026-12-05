@@ -5386,6 +5386,41 @@ describe("Cron: Confirm Pending Bookings", () => {
       expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
       expect(mockSendSavedCardChargeFailedEmail).not.toHaveBeenCalled();
     });
+
+    // #5704: a release that commits but finds the booking no longer the charge's
+    // (the webhook settled it PAID, or an officer cancelled it mid-charge)
+    // hands nothing back, and the terminal alert says what it found.
+    it.each([
+      ["CANCELLED", 'The booking was left as it is: its status is "Cancelled".'],
+      ["PAID", "The booking was already paid."],
+    ])("a committed release that finds the booking %s words the terminal alert from it, never 'stays pending'", async (statusFound, sentence) => {
+      mockPendingBookings([makePendingBooking("b1")]);
+      capacityAvailable();
+      mockChargePaymentMethod.mockRejectedValue(
+        stripeError({ type: "card_error", code: "card_declined", decline_code: "lost_card", message: "Your card was declined." }),
+      );
+      const readBooking = mockBookingFindUnique.getMockImplementation()!;
+      mockBookingFindUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
+        mockChargePaymentMethod.mock.calls.length > 0 && args.select?.status && Object.keys(args.select).length === 1
+          ? { status: statusFound }
+          : readBooking(args),
+      );
+
+      const result = await confirmPendingBookings();
+
+      expect(result.failedBookingIds).toEqual(["b1"]);
+      expect(releasedClaimCall()).toBeUndefined();
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+      const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
+      expect(alert.errorMessage).toBe(
+        "The saved card for this booking was found unusable: the card issuer declined it for a reason a retry cannot fix. " +
+          "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+          'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+          `${sentence} ` +
+          'Stripe said: "Your card was declined." (code card_declined, decline lost_card).',
+      );
+      expect(alert.errorMessage).not.toContain("pending");
+    });
   });
 
   describe("#4993 a saved-card claim stranded CONFIRMED is recovered and replayed, never re-minted", () => {

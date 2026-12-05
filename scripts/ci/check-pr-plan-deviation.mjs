@@ -31,6 +31,12 @@
  * section; #4720, #4716, #4677 and #4635 had it. Recheck open PRs before
  * merging on or after 8 Nov so authors can update their descriptions.
  *
+ * The section may instead sit in the pull request's notes file,
+ * `pr-notes/<branch>.md`, committed on its branch (#5308): a tool that rewrites
+ * the description cannot delete it there. The description wins when it has the
+ * section (`sectionSource`), and the file's section is judged by the same
+ * `validatePlanDeviation`.
+ *
  * Runs before `pnpm install --frozen-lockfile` in the `verify` job, so it uses
  * Node built-ins only.
  */
@@ -44,11 +50,23 @@ import {
   gitDiffChangedFiles,
   parseNameStatus,
   readEventPrBody,
+  readPrNotes,
   sectionAfterHeading,
+  SECTION_MISSING,
+  sectionSource,
   selectPrBody,
   stripNonAnswerText,
+  withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { gitTreeEntryAt } from "../lib/git-tree-entry.mjs";
+import {
+  misnamedPrNotesHint,
+  nonRegularPrNotesPaths,
+  PR_NOTES_DIR,
+  quotedPrNotesPaths,
+  unretirablePrNotesPaths,
+} from "../lib/pr-notes.mjs";
 
 /** The warning rollout is complete; invalid answers now fail both runners. */
 export const PLAN_DEVIATION_ENFORCED = true;
@@ -238,18 +256,76 @@ const OUTCOME_MESSAGES = {
  * `fail` once it is true. `enforced` is a parameter only so tests can drive
  * both states; every caller leaves it to the constant. `changedFiles` comes
  * from the shared diff parser; null means unknown and never grants a waiver.
+ *
+ * `notes` is the pull request's notes file (`readPrNotes`), or a function
+ * returning it, read only when `body` has no section (#5308). `source` on the
+ * verdict says which text was judged, and a verdict reached from the notes
+ * file names it in `message`; a dependency-only pass judged neither and
+ * carries no `source`. `notesHint` (`misnamedPrNotesHint`) is appended to
+ * the failure for a section found nowhere; it never changes the verdict.
+ *
+ * `changes` is the diff as `parseNameStatus` records. A pull request that
+ * writes a `pr-notes/` path the release compiler cannot retire (nested, not
+ * `.md`) fails here, whatever its description says: merged, that path would
+ * stop the next release preparation (`unretirablePrNotesPaths`). With
+ * `notesEntryAt(path)` (the head commit's tree entry, `gitTreeEntryAt`), one
+ * that writes a `pr-notes/` path that is not a regular file fails the same way
+ * (`nonRegularPrNotesPaths`). So does one that writes a path git prints
+ * quoted under `pr-notes/` (`quotedPrNotesPaths`).
  */
-export function planDeviationVerdict(body, { enforced = PLAN_DEVIATION_ENFORCED, repository, changedFiles = null } = {}) {
+export function planDeviationVerdict(
+  body,
+  {
+    enforced = PLAN_DEVIATION_ENFORCED,
+    repository,
+    changedFiles = null,
+    changes = null,
+    notes = null,
+    notesHint = "",
+    notesEntryAt = null,
+  } = {},
+) {
   // Unknown and empty diffs cannot establish a dependency-only update.
   if (changedFiles?.length > 0 && changedFiles.every((file) => DEPENDENCY_FILES.has(file))) {
     return { status: "pass", outcome: "dependency-only", message: OUTCOME_MESSAGES["dependency-only"] };
   }
+  const quoted = quotedPrNotesPaths(changes);
+  if (quoted.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${quoted.join(", ")} (as git prints it) has a quote, backslash, tab or other control character in its ` +
+        `name, which ${PR_NOTES_DIR}/ does not allow and the release step refuses. Rename it to this branch's ` +
+        "notes file or delete it.",
+    };
+  }
+  const unretirable = unretirablePrNotesPaths(changes);
+  if (unretirable.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${unretirable.join(", ")} cannot be a notes file: ${PR_NOTES_DIR}/ holds only <branch>.md files ` +
+        `directly inside it (${PR_NOTES_DIR}/README.md, "Naming"), and the release step refuses anything else. ` +
+        "Move the sections to this branch's notes file and delete the path.",
+    };
+  }
+  const nonRegular = typeof notesEntryAt === "function" ? nonRegularPrNotesPaths({ changes, entryAt: notesEntryAt }) : [];
+  if (nonRegular.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${nonRegular.join(", ")} must be a regular file: ${PR_NOTES_DIR}/ cannot hold a symlink, directory or ` +
+        "submodule, and the release step refuses one. Replace it with an ordinary file or delete it.",
+    };
+  }
+  const { text, source } = sectionSource({ description: body, notes, find: planDeviationSection });
   try {
-    const { outcome } = validatePlanDeviation(body, repository === undefined ? {} : { repository });
-    return { status: "pass", outcome, message: OUTCOME_MESSAGES[outcome] };
+    const { outcome } = validatePlanDeviation(text, repository === undefined ? {} : { repository });
+    return { status: "pass", outcome, source, message: withSectionSource(OUTCOME_MESSAGES[outcome], source) };
   } catch (error) {
     if (!(error instanceof PlanDeviationError)) throw error;
-    return { status: enforced ? "fail" : "warn", message: error.message };
+    const hint = source === SECTION_MISSING ? notesHint : "";
+    return { status: enforced ? "fail" : "warn", source, message: withSectionSource(error.message, source) + hint };
   }
 }
 
@@ -259,12 +335,21 @@ if (isMainModule(import.meta.url)) {
     const head = process.env.PR_HEAD_SHA;
     // Reuse the shared parser so a rename out of any other path cannot hide
     // behind a manifest destination. A failed git diff reaches the catch below.
-    const changedFiles = base && head
-      ? parseNameStatus(gitDiffChangedFiles(base, head)).map((change) => change.path)
-      : null;
+    const changes = base && head ? parseNameStatus(gitDiffChangedFiles(base, head)) : null;
+    const changedFiles = changes ? changes.map((change) => change.path) : null;
     const fetchedBody = await fetchLivePrBody(GATE_LABEL);
     const body = selectPrBody({ fetchedBody, eventBody: readEventPrBody() });
-    const verdict = planDeviationVerdict(body, { changedFiles });
+    // Read only if the description lacks the section (`sectionSource`).
+    const notes = () =>
+      readPrNotes({
+        branch: process.env.PR_HEAD_REF,
+        base,
+        head,
+        warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
+      });
+    const notesHint = misnamedPrNotesHint({ changes, branch: process.env.PR_HEAD_REF });
+    const notesEntryAt = head ? (path) => gitTreeEntryAt({ commit: head, path }) : null;
+    const verdict = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint, notesEntryAt });
     if (verdict.status === "pass") {
       console.log(`PR plan deviation check passed: ${verdict.message}`);
     } else {

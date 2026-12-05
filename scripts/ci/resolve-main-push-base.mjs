@@ -183,10 +183,20 @@ export function parseArgs(argv) {
   return parsed;
 }
 
+/**
+ * Whether a step's environment is a push to `main`: the one event whose base
+ * is the last judged commit rather than a branch's own.
+ *
+ * @param {Record<string, string | undefined>} env
+ */
+export function isMainPush(env) {
+  return env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === MAIN_REF;
+}
+
 /** The CLI: resolve and write `sha=` for a push to `main`; write nothing for any other event. */
 export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, isAncestor = gitIsAncestor, log = console } = {}) {
   const { job, jobWas, steps } = parseArgs(argv);
-  if (env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== MAIN_REF) {
+  if (!isMainPush(env)) {
     log.log(`Not a push to main (${env.GITHUB_EVENT_NAME ?? "no event"} on ${env.GITHUB_REF ?? "no ref"}); the step keeps its own base.`);
     return 0;
   }

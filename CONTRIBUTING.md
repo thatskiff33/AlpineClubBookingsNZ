@@ -387,7 +387,7 @@ the owner's checklist for rebuilding it.
 
 | Required check | Status | Job | What it gates |
 | --- | --- | --- | --- |
-| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425), the four `Real-PostgreSQL suites (n/4)` shards (`realdb-all`, every `*.realdb.test.ts` file, each shard its share against its own Postgres service; #4907, owner decision 11 Nov 2026; split in #5670) and the `Advisory-lock race protocol` job (`advisory-lock-races`, the race-protocol file against its own Postgres service; #5672, moved out of `Migration drift check`). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
+| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates (the `## Plan Deviation` and `## Concurrency And Lock Impact` sections fall back to [`pr-notes/<branch>.md`](pr-notes/README.md) at the PR's head commit when the description lacks them; #5308) and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425), the four `Real-PostgreSQL suites (n/4)` shards (`realdb-all`, every `*.realdb.test.ts` file, each shard its share against its own Postgres service; #4907, owner decision 11 Nov 2026; split in #5670) and the `Advisory-lock race protocol` job (`advisory-lock-races`, the race-protocol file against its own Postgres service; #5672, moved out of `Migration drift check`). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
 | `Migration drift check` | applied | `ci.yml` → `migration-drift` | migrations reproduce `schema.prisma`; the real-Postgres lock harnesses except the advisory-lock race protocol, which runs in its own job that `verify` requires (#5672). On a pull request that changes nothing in `CHANGE_SCOPES.migrations` (`scripts/ci/change-scope.mjs`), its migration-only steps skip (drift, partial indexes, two migration tests; a step-level skip, #4425). Every real-Postgres proof that imports app code still runs |
 | `Data migration verification` | applied | `ci.yml` → `data-migration-verification` | data-rewriting migrations against realistic pre-state; its two migration-only proofs skip like `Migration drift check`, and the school naming races always run (#4425) |
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
@@ -626,12 +626,15 @@ red run may cover several merges. To find the one that broke it:
 The push-only gates in `verify` and `Migration drift check` already judge
 those merges together: a push to `main` is judged from the last commit whose
 finished run reached those gate steps, and the step `Find the last judged main
-commit` says which commit that was. Judged together, they can fail where each
-merge alone passed: two merges that each declared a `size-allowances.d/` entry
-for the same file, an allowance a later merge made unnecessary, or an expand
-and its contract migration landing in the same window. To judge them one at a time,
-re-run the cancelled run of the earlier merge, and once it has finished, re-run
-the failed job: it then judges from that commit.
+commit` says which commit that was. The file-size and function-length
+ratchets split such a range themselves: each merge is judged on its own,
+against its own first parent, with only the `size-allowances.d/` entries in its
+own diff counted as live, and the run fails if any one merge would fail alone,
+naming that merge (#5686). The other gates still judge the range together, and
+can fail where each merge alone passed, for example an expand and its contract
+migration landing in the same window. To judge them one at a time, re-run the
+cancelled run of the earlier merge, and once it has finished, re-run the failed
+job: it then judges from that commit.
 
 To rename a gate step or its job (`verify`'s `Check doc index integrity
 (reachability + invariant ids)` or `File-size budget ratchet`, or `Migration

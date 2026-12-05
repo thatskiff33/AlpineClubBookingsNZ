@@ -15,10 +15,12 @@ import {
   releaseHeadingDate,
   releaseSection,
   retiredAllowancePaths,
+  retiredPrNotesPaths,
   releaseDateToday,
   toLines,
 } from "./compile-changelog.mjs";
 import { rebaseFragmentLink, rebaseFragmentLinks } from "./fragment-links.mjs";
+import { isRetirablePrNotesPath } from "../lib/pr-notes.mjs";
 
 const NOTE_BODY = "Entries for the next release live in `changelog.d/` — one file per PR.";
 /** The note exactly as CHANGELOG.md carries it: prose inside its sentinels. */
@@ -66,13 +68,22 @@ function git(root, ...args) {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 }
 
-function makeTrackedAllowanceRepo({ fragments = {}, allowances = {} } = {}) {
+function makeTrackedAllowanceRepo({ fragments = {}, allowances = {}, prNotes = null } = {}) {
   const root = makeRepo({ fragments });
   const dir = path.join(root, "size-allowances.d");
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, "README.md"), "# Allowance convention\n");
   for (const [name, body] of Object.entries(allowances)) {
     fs.writeFileSync(path.join(dir, name), body);
+  }
+  // #5308: `pr-notes/` is retired on the same terms, so the fixture can hold it too.
+  if (prNotes) {
+    const notesDir = path.join(root, "pr-notes");
+    fs.mkdirSync(notesDir);
+    fs.writeFileSync(path.join(notesDir, "README.md"), "# Pull request notes\n");
+    for (const [name, body] of Object.entries(prNotes)) {
+      fs.writeFileSync(path.join(notesDir, name), body);
+    }
   }
   git(root, "init", "-q");
   git(root, "config", "core.autocrlf", "false");
@@ -381,6 +392,44 @@ describe("compile-changelog", () => {
     expect(log.text()).toContain("Retired 2 committed size-allowance fragment(s)");
   });
 
+  it("deletes merged PR notes files with a real release, keeping README, branch-only and untracked ones", () => {
+    const root = makeTrackedAllowanceRepo({
+      fragments: { "2452-release.md": "- **Release entry (#2452).**\n" },
+      prNotes: { "lane--5308.md": "## Plan Deviation\n\n- None\n", "alp-842.md": "## Plan Deviation\n\n- None\n" },
+    });
+    const notesDir = path.join(root, "pr-notes");
+    fs.writeFileSync(path.join(notesDir, "branch-only.md"), "release-prep branch note\n");
+    git(root, "add", "pr-notes/branch-only.md");
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "branch-only note");
+    fs.writeFileSync(path.join(notesDir, "untracked.md"), "draft\n");
+    const log = silentLog();
+
+    const result = compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log });
+
+    expect(result.retiredPrNotes).toEqual(["pr-notes/alp-842.md", "pr-notes/lane--5308.md"]);
+    expect(fs.readdirSync(notesDir).sort()).toEqual(["README.md", "branch-only.md", "untracked.md"]);
+    expect(log.text()).toContain("Deleted 2 merged PR notes file(s)");
+  });
+
+  it("refuses a merged PR notes file with local edits, and lists notes in a dry run", () => {
+    const root = makeTrackedAllowanceRepo({
+      fragments: { "2452-release.md": "- **Release entry (#2452).**\n" },
+      prNotes: { "lane--5308.md": "original\n" },
+    });
+    const log = silentLog();
+    const planned = compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", dryRun: true, log });
+    expect(planned.retiredPrNotes).toEqual(["pr-notes/lane--5308.md"]);
+    expect(log.text()).toContain("pr-notes/lane--5308.md (spent PR notes; would be deleted)");
+
+    fs.writeFileSync(path.join(root, "pr-notes", "lane--5308.md"), "edited\n");
+    const before = read(root);
+    expect(() =>
+      compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog() }),
+    ).toThrow(/Committed PR note has local edits/);
+    expect(read(root)).toBe(before);
+    expect(fs.readFileSync(path.join(root, "pr-notes", "lane--5308.md"), "utf8")).toBe("edited\n");
+  });
+
   it("shows allowance retirement in dry-run without changing any files", () => {
     const root = makeTrackedAllowanceRepo({
       fragments: { "2452-release.md": "- **Release entry (#2452).**\n" },
@@ -526,7 +575,7 @@ describe("compile-changelog", () => {
     expect(() => compileChangelog({
       repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog(),
       beforeApplySnapshot() { fs.writeFileSync(allowance, "concurrent allowance edit\n"); },
-    })).toThrow(/Merged allowance changed during release preflight/);
+    })).toThrow(/Merged allowance or PR note changed during release preflight/);
     expect(read(root)).toBe(before);
     expect(fs.readFileSync(allowance, "utf8")).toBe("concurrent allowance edit\n");
     expect(fragmentFiles(root)).toEqual(["2452-release.md"]);
@@ -655,6 +704,23 @@ describe("compile-changelog", () => {
     expect(() => compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog() }))
       .toThrow(/Unsafe allowance filename/);
     expect(read(root)).toBe(before);
+  });
+
+  // #5710 review: the plan-deviation gate refuses a pull request that writes one
+  // of these (`unretirablePrNotesPaths`); the release step still fails closed
+  // if one reaches main, and the two agree on which paths those are.
+  it.each([
+    ["pr-notes/sub/x.md", /Unsafe PR note path/],
+    ["pr-notes/x.txt", /Unsafe PR note filename/],
+  ])("refuses merged notes path %s, as the PR gate does", (relative, refusal) => {
+    const root = makeTrackedAllowanceRepo({ fragments: { "2452-release.md": "- **Release entry (#2452).**\n" } });
+    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), "## Plan Deviation\n\n- None\n");
+    git(root, "add", relative);
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "bad note");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    expect(isRetirablePrNotesPath(relative)).toBe(false);
+    expect(() => retiredPrNotesPaths(root)).toThrow(refusal);
   });
 
   it("fails closed on a nested Git path before writing the changelog", () => {

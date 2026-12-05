@@ -246,7 +246,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/admin/xero/force-sync/route.ts::POST#2": {"category":"xero","sink":"logAudit","action":"XERO_FORCE_SYNC_INVOICE"},
   "src/app/api/admin/xero/import-member-contact/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_IMPORT_MEMBER_CONTACT"},
   "src/app/api/admin/xero/inbound-events/[id]/replay/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_INBOUND_EVENT_REPLAY","reviewed":["2581-applied"]},
-  "src/app/api/admin/xero/item-code-mappings/route.ts::PUT#0": {"category":"xero","sink":"logAudit","action":"xero_item_code_mappings_updated","reviewed":["2581-applied","2581-no-entity-id"]},
+  "src/app/api/admin/xero/item-code-mappings/route.ts::PUT#0": {"category":"xero","sink":"createAuditLog","action":"xero_item_code_mappings_updated","reviewed":["2581-applied","2581-no-entity-id"]},
   "src/app/api/admin/xero/link-maintenance/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_LINK_LEDGER_MAINTENANCE","reviewed":["2581-applied","2581-no-entity-id"]},
   "src/app/api/admin/xero/member-grouping/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_GROUPING_MODE_UPDATED","reviewed":["2581-applied","2581-no-entity-id"]},
   "src/app/api/admin/xero/member-grouping/route.ts::POST#1": {"category":"xero","sink":"logAudit","action":"XERO_GROUPING_RULE_CREATED","reviewed":["2581-applied"]},

@@ -1,20 +1,18 @@
 import { APPLIED_CREDIT_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
 import { storedShortBookingId } from "@/lib/booking-reference";
-import { type CreditNote as XeroCreditNote } from "xero-node";
 import { CreditType, PaymentStatus } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { prisma } from "@/lib/prisma";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import logger from "@/lib/logger";
-import { type AccountCreditAllocationRepairResult, type AccountCreditAllocationTarget, type RefundedPaymentBusinessStateRepairResult } from "./types";
+import { type AccountCreditAllocationRepairResult, type AccountCreditAllocationTarget, type RecountedPaymentsListener, type RefundedPaymentBusinessStateRepairResult, type RefundedPaymentRepairInput } from "./types";
 import { getCreditNoteAmountCents, getJsonRecord } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
 import { accountCreditNoteReadingIsCurrent, type CountedNoteRow, countedNoteRowsCount, readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
 import { findActiveXeroObjectLinks } from "./object-links";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
-import { sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
-import { decideXeroRefundedColumns, sendCardLedgerFloorAlert } from "./xero-refunded-columns";
+import { type DecidedFloorAlerts, decideXeroRefundedColumns, sendLastDecisionFloorAlerts } from "./xero-refunded-columns";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
@@ -127,37 +125,21 @@ async function includeDeletedAppliedCreditAllocationTargets(
   return [...targetsByInvoiceId.values()];
 }
 
-/** #4288: named so this recount is not read as a transaction wrapper - it opens one, but this callback never runs in it. */
-type RecomputeModificationRefundAmounts = () => Promise<Map<string, number>>;
-/** #4449, #5466: named for the same reason; the recount calls it before it decides, outside any transaction. */
-type RecountedPaymentsListener = (paymentIds: readonly string[]) => void;
+/**
+ * #5714 (`INV-ADDPAY-021`): one floor alert per payment per recount. Its main, retry and spill passes record each decision,
+ * and each payment's LAST decision's alerts are sent once at the end (`sendLastDecisionFloorAlerts`), returned or thrown.
+ */
+export async function repairRefundedPaymentBusinessState(input: RefundedPaymentRepairInput): Promise<RefundedPaymentBusinessStateRepairResult> {
+  const decidedFloorAlerts: DecidedFloorAlerts[] = [];
+  try {
+    return await repairRefundedPaymentsDeciding(input, decidedFloorAlerts);
+  } finally {
+    await sendLastDecisionFloorAlerts(decidedFloorAlerts);
+  }
+}
 
-export async function repairRefundedPaymentBusinessState(input: {
-  creditNoteId: string | null; // #4095: null for a recount with no note being synced; every note then counts from its links as read here
-  creditNote: Pick<XeroCreditNote, "status" | "total" | "appliedAmount" | "remainingCredit" | "creditNoteNumber">;
-  directPaymentIds: string[];
-  modificationRefundAmountsByPaymentId: Map<string, number>;
-  /**
-   * #3979: how the caller derived `modificationRefundAmountsByPaymentId`, so a
-   * repair that lost its claim to a concurrent writer recomputes it too - an
-   * invoice correction's count depends on the payment's receipt, which that
-   * writer (the inbound settle) may just have recorded.
-   */
-  recomputeModificationRefundAmounts?: RecomputeModificationRefundAmounts;
-  /** Internal: the one re-run, for the payments whose claims were lost. */
-  retryPaymentIds?: string[];
-  /**
-   * #5466 D2: false for the recount of the payments another payment's edit
-   * notes spill into (`recountSpillRecipients`), so that recount follows no
-   * further. Default true.
-   */
-  followSpills?: boolean;
-  /**
-   * #4449 (`INV-ADDPAY-021`): told the payments this recount decides, before it decides them, so the sync drops the
-   * floor alerts its writes held for them (`withHeldFloorAlerts`): one alert per payment per sync. Not on the re-run.
-   */
-  onRecount?: RecountedPaymentsListener;
-}): Promise<RefundedPaymentBusinessStateRepairResult> {
+/** The recount; its retry and spill passes call it again with the same `decidedFloorAlerts`. */
+async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput, decidedFloorAlerts: DecidedFloorAlerts[]): Promise<RefundedPaymentBusinessStateRepairResult> {
   const directPaymentIds = Array.from(
     new Set(
       input.directPaymentIds.filter(
@@ -263,10 +245,6 @@ export async function repairRefundedPaymentBusinessState(input: {
   }
 
   let updatedPayments = 0;
-  // Resolve once for the whole inbound repair run, never inside the payment
-  // loop or a write transaction (the operator message may name several rows).
-  const format = await getClubFormat();
-
   type RepairedPayment = (typeof payments)[number];
   const repairOne = async (payment: RepairedPayment): Promise<"updated" | "unchanged" | "lost" | "recount"> => {
     const currentDirectRefundContributionCents = (countsCurrentNoteDirectly(payment.id) ? currentCreditNoteAmountCents(payment.id) : null) ?? 0;
@@ -307,8 +285,8 @@ export async function repairRefundedPaymentBusinessState(input: {
       creditNoteId: input.creditNoteId,
       creditNoteNumber: input.creditNote.creditNoteNumber ?? null,
     });
-    if (decided.floorAlert) await sendBankTransferFloorAlert(decided.floorAlert, format);
-    if (decided.cardFloorAlert) await sendCardLedgerFloorAlert(decided.cardFloorAlert, format);
+    // #5714: sent once, after the whole recount, with this payment's last decision.
+    decidedFloorAlerts.push({ paymentId: payment.id, floorAlert: decided.floorAlert, cardFloorAlert: decided.cardFloorAlert });
     const effectiveRefundedTotalCents = decided.refundedAmountCents;
     const nextStatus = decided.status;
     const updates: {
@@ -370,13 +348,13 @@ export async function repairRefundedPaymentBusinessState(input: {
       const amounts = input.recomputeModificationRefundAmounts
         ? await input.recomputeModificationRefundAmounts()
         : input.modificationRefundAmountsByPaymentId;
-      const retry = await repairRefundedPaymentBusinessState({
+      const retry = await repairRefundedPaymentsDeciding({
         ...input,
         modificationRefundAmountsByPaymentId: new Map(
           [...amounts].filter(([paymentId]) => lostPaymentIds.includes(paymentId)),
         ),
         retryPaymentIds: lostPaymentIds,
-      });
+      }, decidedFloorAlerts);
       updatedPayments += retry.updatedPayments;
       unsettledPaymentIds = retry.unsettledPaymentIds ?? [];
     }
@@ -386,11 +364,11 @@ export async function repairRefundedPaymentBusinessState(input: {
   // them, so those are recounted after it, once (they follow no further). A lost claim there is returned like this one's.
   if (input.followSpills !== false && !input.retryPaymentIds) {
     const spillNoteIds = [...new Set([...linkedRefundedCentsByPaymentId.values()].flatMap((linked) => linked.spillNoteIds ?? []))];
-    const spill = await recountSpillRecipients(spillNoteIds, paymentIds, input.onRecount);
+    const spill = await recountSpillRecipients(spillNoteIds, paymentIds, input.onRecount, decidedFloorAlerts);
     unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
   }
   if (followsAnchorSpills) {
-    const spill = await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!, input.onRecount);
+    const spill = await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!, input.onRecount, decidedFloorAlerts);
     unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
   }
 
@@ -398,9 +376,9 @@ export async function repairRefundedPaymentBusinessState(input: {
 }
 
 /** #5466 (sixth review): the payments an anchor's edit notes spill into, recounted without deciding the anchor itself. */
-async function recountAnchorSpillRecipients(anchorPaymentId: string, onRecount?: RecountedPaymentsListener): Promise<{ unsettledPaymentIds: string[] }> {
+async function recountAnchorSpillRecipients(anchorPaymentId: string, onRecount: RecountedPaymentsListener | undefined, decided: DecidedFloorAlerts[]): Promise<{ unsettledPaymentIds: string[] }> {
   const anchor = await prisma.payment.findUnique({ where: { id: anchorPaymentId }, select: { bookingId: true } });
-  return anchor ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId], onRecount) : { unsettledPaymentIds: [] };
+  return anchor ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId], onRecount, decided) : { unsettledPaymentIds: [] };
 }
 
 /**
@@ -408,26 +386,28 @@ async function recountAnchorSpillRecipients(anchorPaymentId: string, onRecount?:
  * `decidedPaymentIds` that are the notes' own anchors (just decided). Each
  * follows no further (`followSpills: false`), so a chain of notes never loops.
  * `onRecount` is passed on, so the sync drops the floor alert its writes held
- * for a recipient this recount decides (#4449): one alert per payment.
+ * for a recipient this recount decides (#4449), and the recount's decisions:
+ * a recipient decided again here alerts with this last decision (#5714).
  */
 async function recountSpillRecipients(
   spillNoteIds: readonly string[],
   decidedPaymentIds: readonly string[],
-  onRecount?: RecountedPaymentsListener,
+  onRecount: RecountedPaymentsListener | undefined,
+  decided: DecidedFloorAlerts[],
 ): Promise<{ unsettledPaymentIds: string[] }> {
   if (spillNoteIds.length === 0) return { unsettledPaymentIds: [] };
   const reached = await readPaymentsReachedByNotes(spillNoteIds);
   const anchors = new Set(reached.anchorPaymentIds.filter((paymentId) => decidedPaymentIds.includes(paymentId)));
   const recipients = reached.recipientPaymentIds.filter((paymentId) => !anchors.has(paymentId));
   if (recipients.length === 0) return { unsettledPaymentIds: [] };
-  const repair = await repairRefundedPaymentBusinessState({
+  const repair = await repairRefundedPaymentsDeciding({
     creditNoteId: null,
     creditNote: {},
     directPaymentIds: recipients,
     modificationRefundAmountsByPaymentId: new Map(),
     followSpills: false,
     onRecount,
-  });
+  }, decided);
   return { unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }
 
