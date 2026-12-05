@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5628 and #5343 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5628, #5553 and #5343 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -87,6 +87,8 @@ files=(
   src/lib/__tests__/saved-card-claim-recovery.realdb.test.ts
   # #5628: a deleted or merged membership type's Xero item codes go with it.
   src/lib/__tests__/membership-type-xero-item-codes.realdb.test.ts
+  # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.
+  src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
   # #5343: a late capture's per-refund notes on a bank transfer, held to its capped receipt.
   src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
 )

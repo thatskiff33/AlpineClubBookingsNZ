@@ -538,6 +538,9 @@ const TRANSACTION_OPENERS = [
   // global then lodge locks. Its inline return-type braces hid it from the
   // wrapper scan until #5346 named the type.
   "runSavedCardClaimRelease(",
+  // #5553: a refund document's manifest is planned by its caller's callback in
+  // the short transaction that writes it, and once more if it lost a race.
+  "recordInOwnTransaction(",
 ] as const;
 
 /**
