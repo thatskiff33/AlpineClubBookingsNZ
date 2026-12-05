@@ -892,6 +892,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # #5308: the branch name picks the PR's own `pr-notes/<branch>.md`,
+          # read at PR_HEAD_SHA when the description lacks this section. A branch
+          # name is the author's text, so it is passed here and never written
+          # into a `run:` line.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: node scripts/ci/check-pr-concurrency-declaration.mjs
 
       # #2452: a code-bearing PR must carry its changelog entry as a
@@ -935,6 +940,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # #5308: as on the concurrency step, `env:` only.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: node scripts/ci/check-pr-plan-deviation.mjs
 
       # #4463: a PR over 800 changed lines (`linguist-generated` files in

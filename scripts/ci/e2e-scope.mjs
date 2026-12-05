@@ -21,6 +21,8 @@ const NOT_EXERCISED_BY_E2E = [
   /^changelog\.d\//,
   /^size-allowances\.d\//,
   /^dependency-mitigations\.d\//,
+  // #5308: a pull request's notes file, read only by the `verify` PR-body gates.
+  /^pr-notes\//,
   /^\.claude\//,
   /^\.codex\//,
   /^\.sekreton\//,

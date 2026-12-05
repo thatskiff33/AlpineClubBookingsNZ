@@ -47,6 +47,7 @@ import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { queueWaitingPaidAnotherWayNote } from "@/lib/paid-another-way-receipt-note";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { isCalendarDate } from "@/lib/club-time";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import {
@@ -235,7 +236,6 @@ export async function createXeroSupplementaryInvoice(params: {
   // exactly to the net charge by construction (the #1163 exact-total rule).
   if (!itemised.lineItems && priceDiffCents !== 0) {
     const lineMapping = refundMapping ?? incomeMapping;
-    const lineCode = lineMapping.code ?? "200";
     const li: LineItem = {
       /**
        * #3193: WHY THE MEMBER IS BEING ASKED TWICE, on the document itself.
@@ -254,11 +254,8 @@ export async function createXeroSupplementaryInvoice(params: {
       quantity: 1,
       unitAmount: priceDiffCents / 100,
       ...xeroLineTax(taxRendering),
+      ...hutFeeMappingLineCodes(lineMapping),
     };
-    if (lineMapping.itemCode) li.itemCode = lineMapping.itemCode;
-    if (!lineMapping.itemCode || lineCode !== "200" || lineMapping.codeExplicitlyConfigured) {
-      li.accountCode = lineCode;
-    }
     lineItems.push(li);
   }
 

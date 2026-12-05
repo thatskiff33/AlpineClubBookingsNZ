@@ -92,6 +92,17 @@ describe("PR after-deploy step gate (#5379)", () => {
     expect(validateDeployFragment(named, releasePrep, { contentsOf: headOf({}) }).outcome).toBe("release-prep");
   });
 
+  it("keeps a release-prep PR exempt when it also deletes merged PR notes files (#5308)", () => {
+    const named = body({ impact: "- Files the after-deploy steps for v0.15.0." });
+    const releasePrep = changes(
+      "D changelog.d/5309-stuck-report.deploy.md",
+      "M CHANGELOG.md",
+      "M package.json",
+      "D pr-notes/x.md",
+    );
+    expect(validateDeployFragment(named, releasePrep, { contentsOf: headOf({}) }).outcome).toBe("release-prep");
+  });
+
   it("does not exempt a PR that looks like release prep but changes anything prepare does not write", () => {
     const step = body({ manual: "- After deploy, the owner runs the stuck-row report." });
     for (const extra of ["M src/lib/xero/outbox.ts", "M docs/MAINTENANCE.md", "A changelog.d-other/x.md", "M package.json.bak"]) {
