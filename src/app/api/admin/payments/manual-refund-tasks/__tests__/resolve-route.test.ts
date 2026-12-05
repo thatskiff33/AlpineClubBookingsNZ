@@ -340,7 +340,7 @@ describe("#5355: the four-way Dismiss of a bank or cash hand-back", () => {
   it.each([
     ["an unknown reason", { dismissReason: "never-owed" }],
     ["a way it went back on a dismissal with no reason", { handedBackInCash: true }],
-    ["a way it went back on a member-declined answer", { dismissReason: "member-declined", handedBackInCash: false }],
+    ["a way it went back on a club-keeps answer", { dismissReason: "club-keeps", handedBackInCash: false }],
   ])("refuses %s (400), resolving nothing", async (_label, extra) => {
     const response = await POST(request({ resolution: "dismissed", confirmed: true, note: "x", ...extra }), { params });
     expect(response.status).toBe(400);
