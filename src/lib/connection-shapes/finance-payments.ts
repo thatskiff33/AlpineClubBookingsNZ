@@ -18,9 +18,10 @@ import type {
 import type { AdminAdjustmentRequestListItem } from "@/lib/member-credit";
 import type { OwnMoneyDocumentNotice, OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 
+// The approval sends back only the snapshot, so a connection never needs a row's or Xero's ids.
 const OWN_MONEY_DOCUMENT_NOTICE_SHAPE = connectionShapeFor<OwnMoneyDocumentNotice>({
   snapshot: true,
-  documents: { id: true, xeroDocumentId: true, kind: true, documentDate: true, totalCents: true, remainingCents: true, convertedCents: true, currencyCode: true },
+  documents: { kind: true, documentDate: true, totalCents: true, remainingCents: true, convertedCents: true, currencyCode: true },
 });
 
 /**
