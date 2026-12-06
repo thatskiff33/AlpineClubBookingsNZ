@@ -790,14 +790,22 @@ describe("#3318: the rule reaches every surface Semgrep scans", () => {
       const config = await eslint.calculateConfigForFile(
         path.join(REPO_ROOT, entry.file),
       );
-      const severity = config.rules?.[RULE_ID];
+      if (config === undefined) {
+        // ESLint resolves no config at all for a path it ignores.
+        problems.push(
+          `${entry.file} (${entry.why}): ESLint ignores this path, so no rule reaches it`,
+        );
+        continue;
+      }
+      const setting = config.rules?.[RULE_ID];
 
-      if (severity === undefined) {
+      if (setting === undefined) {
         problems.push(`${entry.file} (${entry.why}): the rule is not enabled`);
         continue;
       }
-      const level = Array.isArray(severity) ? severity[0] : severity;
-      if (level !== 2 && level !== "error") {
+      // A resolved setting is always `[numeric severity, ...options]`.
+      const [level] = setting;
+      if (level !== 2) {
         problems.push(
           `${entry.file} (${entry.why}): severity is ${JSON.stringify(level)}, not error. \`pnpm run lint\` runs bare \`eslint\` with no --max-warnings, so a warning blocks nothing.`,
         );

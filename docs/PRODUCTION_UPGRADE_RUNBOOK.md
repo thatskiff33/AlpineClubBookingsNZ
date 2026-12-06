@@ -763,6 +763,31 @@ lists every one; these are in that class:
   wrong order or while a category charge, fee or assignment exists. After
   traffic has run against this shape it is not a release rollback: the backup
   taken before the window is the recovery.
+- `20270110010000_member_money_lines_differ` (#5479) — one new value,
+  `LINES_DIFFER`, on the money ledger's export-manifest conflict reason;
+  catalogue-only, no table lock, no rows changed. It is windowed because the
+  previous release's Prisma client refuses a value it does not know. Once the
+  new release has recorded a combined group invoice as `LINES_DIFFER`, the
+  previous release fails on re-recording that invoice: it logs "Could not
+  record the combined group invoice's export manifest" and writes nothing. No
+  money, booking or invoice changes, and nothing is sent to Xero differently;
+  the cost is that error on the old colour. The owner chose this window over
+  staging the value across two releases (6 Dec 2026, recorded on
+  [PR #5744](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5744#issuecomment-7452444942)),
+  and the release's deploy step (`changelog.d/5744-lines-differ-maintenance-window.deploy.md`
+  until the release is cut) repeats this sequence. Take and verify a fresh
+  backup, then stop the old web colour **and every old worker, scheduler and
+  cron runner** before migrating. In the shell that runs the deploy, set
+  `ALLOW_BREAKING_BLUE_GREEN_MIGRATIONS=1`, a non-empty
+  `BLUE_GREEN_MIGRATION_OVERRIDE_REASON` naming the migration, and
+  `BLUE_GREEN_OLD_APP_AND_WORKERS_STOPPED=1` only once everything old has
+  stopped; the deploy then runs the migration and starts the new colour.
+  **Rollback:** PostgreSQL cannot drop an enum value, so its `rollback.sql`
+  changes nothing. With no manifest row holding `LINES_DIFFER` it passes, and
+  the previous release can start with the unused value in place. From the
+  first such row on it raises: roll forward on the new release, or restore the
+  backup taken before the window (manifest rows are write-once and are never
+  rewritten).
 
 **If several are pending, they share ONE window.** `prisma migrate deploy` applies
 them in the same command — you do not stop and start the application repeatedly. Work
