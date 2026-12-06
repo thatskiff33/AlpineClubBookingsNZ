@@ -1908,7 +1908,11 @@ reply with no readable sentence shows the fallback the card passed (#5347). A
 card whose reply needs status-specific copy of its own (the allocation
 preferences card's module-off, signed-out and not-found sentences) parses the
 body once, handles those, and hands the rest to `saveRefusalFromBody` or
-`loadRefusalFromBody`. The error a bare 403 becomes is not exported, so a card
+`loadRefusalFromBody`. A card whose requests go through a request helper of
+its own hands that helper's status and parsed body to `saveRefusalFromBody`:
+the Xero Account Mappings panel reads them from `fetchJson`'s
+`XeroRequestError`, with `fetchJson`'s wording of the reply as the fallback, so
+the account route's worded 503 (#5235) stays on screen (#5752). The error a bare 403 becomes is not exported, so a card
 cannot throw it itself, and `section-edit-refusal-census.test.ts` refuses, in
 any file using the hook, a 403 status test that skips these helpers,
 `apiRefusalFromResponse` and the shared reason named directly. Any other

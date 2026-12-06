@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { saveRefusalFromBody, useSectionEditState } from "@/hooks/use-section-edit-state"
-import { ApiRefusalError } from "@/lib/api-error-message"
+import { ApiRefusalError, wordedForbiddenRefusal } from "@/lib/api-error-message"
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -95,6 +95,20 @@ function xeroRefusal(err: unknown, fallback: string): ApiRefusalError {
 }
 
 /**
+ * A failed save as the error the section's `save` throws. A reply the route
+ * sent is read by the shared rule (`saveRefusalFromBody`), so a 403 keeps a
+ * worded refusal and a bare one becomes the shared permission refusal. Its
+ * fallback is `fetchJson`'s own wording of that reply, which keeps the account
+ * route's worded 503 (Xero could not be asked, #5235) on screen. A request
+ * that got no reply keeps `fetchJson`'s network sentence.
+ */
+function saveRefusal(err: unknown, fallback: string): Error {
+  return err instanceof XeroRequestError
+    ? saveRefusalFromBody(err.status, err.body, err.message)
+    : xeroRefusal(err, fallback)
+}
+
+/**
  * What a save says when the account route saved and the item-code route then
  * failed: which half is stored, which is not, and the route's own reason.
  */
@@ -104,11 +118,19 @@ function itemCodesNotSavedMessage(reason: string): string {
 
 /**
  * The reason given when the account route saved and the item-code route then
- * answered 403. The shared refusal opens "This change was not saved", which
- * would contradict the half that did save.
+ * answered a bare 403. The shared refusal opens "This change was not saved",
+ * which would contradict the half that did save.
  */
 const ITEM_CODES_FORBIDDEN_REASON =
   "Your admin role does not have permission to save those items. Refresh the page to see the latest permissions."
+
+/** Why the item-code route refused, for the sentence that says the accounts did save. */
+function itemCodesRefusalReason(err: unknown): string {
+  if (err instanceof XeroRequestError && err.status === 403) {
+    return wordedForbiddenRefusal(err.body)?.message ?? ITEM_CODES_FORBIDDEN_REASON
+  }
+  return saveRefusal(err, SAVE_FALLBACK).message
+}
 
 export function MappingsPanel({
   connected,
@@ -224,23 +246,16 @@ export function MappingsPanel({
         }
         return { accounts, hutFees, joiningFees }
       } catch (err) {
-        // The account route goes first, so a failure after it answered is the
-        // item-code route's: the officer is told which half is already saved.
-        // A permission refusal is recognised by its message, as before #5752,
-        // and always shows the shared refusal: no body is handed over to be
-        // read as a worded 403.
-        if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
-          throw accountsSaved
-            ? new ApiRefusalError(itemCodesNotSavedMessage(ITEM_CODES_FORBIDDEN_REASON))
-            : saveRefusalFromBody(403, null, SAVE_FALLBACK)
-        }
         const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
         if (typeof refusedKey === "string") {
           const refusedCode = draft.accounts[refusedKey as keyof AccountMappings]?.code ?? null
           setRowRefusal({ key: refusedKey, code: refusedCode, message: err instanceof Error ? err.message : "" })
         }
-        const refusal = xeroRefusal(err, SAVE_FALLBACK)
-        throw accountsSaved ? new ApiRefusalError(itemCodesNotSavedMessage(refusal.message)) : refusal
+        // The account route goes first, so a failure after it answered is the
+        // item-code route's: the officer is told which half is already saved.
+        throw accountsSaved
+          ? new ApiRefusalError(itemCodesNotSavedMessage(itemCodesRefusalReason(err)))
+          : saveRefusal(err, SAVE_FALLBACK)
       }
     },
     successMessage: "Account mappings saved.",
