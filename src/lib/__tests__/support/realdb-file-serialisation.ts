@@ -29,8 +29,9 @@
 import { Client } from "pg";
 import { aroundAll, expect } from "vitest";
 
-import { REALDB_FILE } from "../../../../scripts/ci/realdb-files.mjs";
 import { assertSafeRaceDbUrl } from "./race-db-url";
+// #5351: the one realdb-file test lives with the timeout policy.
+import { isRealdbTestFile } from "./realdb-timeouts";
 
 export const REALDB_FILE_LOCK_KEY = [4367, 1] as const;
 
@@ -42,10 +43,6 @@ const LOCK_QUERY_TIMEOUT_MS = 30_000;
 // A queued file may wait for every file ahead of it, and polling does not
 // serve files in arrival order, so the wait has no hook timeout: 0 is none.
 export const REALDB_FILE_WAIT_TIMEOUT = 0;
-
-export function isRealdbTestFile(testPath: string | undefined): boolean {
-  return testPath !== undefined && REALDB_FILE.test(testPath);
-}
 
 /** The slice of `pg.Client` the lock uses; a fake stands in for it in tests. */
 export interface RealdbLockClient {

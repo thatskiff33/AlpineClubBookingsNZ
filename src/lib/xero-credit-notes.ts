@@ -39,7 +39,8 @@ import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
   buildXeroIdempotencyKey,
@@ -50,10 +51,7 @@ import {
   startXeroSyncOperation,
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
-import {
-  callXeroApi,
-  getAuthenticatedXeroClient,
-} from "./xero-api-client";
+import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { getResolvedAccountMapping } from "./xero-mappings";
 import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
@@ -408,12 +406,12 @@ export async function createXeroCreditNote(
       closeCoveredCents = share.coveredCents;
       evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
     } else if (cardRefundId !== null) {
-      // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record.
-      const share = await readCardRefundNoteShare(prisma, paymentId, cardRefundId);
+      // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record; #5343: within a late capture's receipt.
+      const share = await readCardRefundNoteRoom(prisma, paymentId, cardRefundId, lateCaptureIntent);
       if (!share) throw new Error(`Refusing to create a Xero refund credit note for payment ${paymentId}: its card refund ${cardRefundId} is not on this payment`);
-      uncoveredCents = share.uncoveredCents;
+      uncoveredCents = share.roomCents;
       cardRefundCoveredCents = share.coveredCents;
-      evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents };
+      evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents, noteRoomCents: share.roomCents };
     } else {
       // #3635 round-3 R1: the cash a note may answer, the figure the enqueue
       // capped against, never refunds of late captures Xero never received.
