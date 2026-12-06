@@ -25,7 +25,7 @@ import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback";
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import { XeroAccountSelect, XeroItemSelect } from "@/components/admin/xero-code-select";
 import { adminHref } from "@/lib/admin-hubs";
-import { amountFieldLabel } from "@/lib/amount-field-copy";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import type { XeroAccount, XeroItem } from "@/lib/xero-admin-cache";
 import { ApiRefusalError, apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 
@@ -109,10 +109,10 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
     New Zealand dollars was shown NZD here whatever it had configured.
   */
   const format = useClubFormat();
-  const { currencyCode } = format;
-  // "an NZD amount", "a CHF amount": the article follows how the code's first
-  // letter is SAID, so a club on NZD reads exactly what it always has (#3567).
-  const amountNoun = `${/^[AEFHILMNORSX]/.test(currencyCode) ? "an" : "a"} ${currencyCode} amount`;
+  // What each amount box here says when it cannot read what was typed: the
+  // shared sentence, never one written here (#5748; `INV-SSOT`).
+  const amountError = invalidAmountMessage(format);
+  const componentAmountError = invalidAmountMessage(format, { what: "an amount for each fee component" });
   // The default "effective from" for a new fee is the CLUB's today, and it has
   // to be: the server reads these windows in club time, so seeding them from
   // the build's `NEXT_PUBLIC_TZ` — fixed at build time, not read from the club's
@@ -355,7 +355,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
   };
   function saveMembershipFee() {
     const amountCents = parseDecimalDollarsToCents(membershipAmount);
-    if (amountCents == null) { setError(`Enter ${amountNoun} with no more than two decimal places.`); return; }
+    if (amountCents == null) { setError(amountError); return; }
     // Build the reconciled components array (#1932, E6). NO_INVOICE fees carry no
     // components. A single component mirrors the fee total; multiple components
     // are parsed individually (the server is the final Σ==total validator).
@@ -367,7 +367,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
       // looking it up (#2801).
       for (const [index, row] of componentRows.entries()) {
         const rowCents = componentRows.length === 1 ? amountCents : parseDecimalDollarsToCents(row.amount);
-        if (rowCents == null) { setError(`Enter a valid ${currencyCode} amount for each fee component.`); return; }
+        if (rowCents == null) { setError(componentAmountError); return; }
         built.push({
           label: row.label.trim() || "Annual membership fee",
           amountCents: rowCents,
@@ -389,7 +389,7 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
   }
   function saveEntranceFee() {
     const amountCents = parseDecimalDollarsToCents(entranceAmount);
-    if (amountCents == null) { setError(`Enter ${amountNoun} with no more than two decimal places.`); return; }
+    if (amountCents == null) { setError(amountError); return; }
     void mutate({
       action: editingEntranceFeeId ? "UPDATE_JOINING_FEE" : "CREATE_JOINING_FEE",
       ...(editingEntranceFeeId
@@ -400,13 +400,13 @@ export function FinanceFeesSections({ financeCanEdit }: { financeCanEdit?: boole
   }
   function saveSubscriptionCategoryFee() {
     const amountCents = parseDecimalDollarsToCents(categoryAmount);
-    if (amountCents == null) { setError(`Enter ${amountNoun} with no more than two decimal places.`); return; }
+    if (amountCents == null) { setError(amountError); return; }
     // A category fee is always invoiced (no NO_INVOICE concept), so components
     // are always built — unlike the annual-fee form's billingBasis-gated skip.
     const built: Array<{ label: string; amountCents: number; prorate: boolean; xeroAccountCode: string | null; xeroItemCode: string | null; sortOrder: number }> = [];
     for (const [index, row] of categoryComponentRows.entries()) {
       const rowCents = categoryComponentRows.length === 1 ? amountCents : parseDecimalDollarsToCents(row.amount);
-      if (rowCents == null) { setError(`Enter a valid ${currencyCode} amount for each fee component.`); return; }
+      if (rowCents == null) { setError(componentAmountError); return; }
       built.push({
         label: row.label.trim() || "Subscription fee",
         amountCents: rowCents,

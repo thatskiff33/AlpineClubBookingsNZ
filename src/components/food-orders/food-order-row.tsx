@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { formatStayDate, requireInstant } from "@/lib/club-time";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import {
@@ -160,7 +161,7 @@ export function FoodOrderRow({
   async function savePrice() {
     const priceCents = parseDecimalDollarsToCents(priceDraft);
     if (!isValidFoodOrderPriceCents(priceCents)) {
-      fail("Enter the price as an amount of zero or more, such as 42.50.");
+      fail(invalidAmountMessage(format, { what: "the price, zero or more", exampleCents: 4_250 }));
       return;
     }
     setBusy(true);
