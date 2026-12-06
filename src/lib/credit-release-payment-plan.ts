@@ -50,11 +50,11 @@ export type CreditReleasePaymentPlan = {
   items: CreditReleasePaymentItem[];
   /**
    * Credit-release rows a capture followed whose carrying cannot be traced, and
-   * rows a PARTIALLY refunded capture holds (what the club kept is not guessed).
+   * rows a PARTIALLY refunded capture holds (what the club kept is not guessed),
+   * each with the capture it belongs to: no other Xero writer records that
+   * capture either.
    */
   unexplainedRows: Array<{ askRowId: string; capturedByIntentId: string }>;
-  /** The captures those rows belong to: no other Xero writer records them either. */
-  unexplainedCaptureIntentIds: string[];
 };
 
 /** Captured and not given back in full: money the club holds. */
@@ -65,7 +65,6 @@ export function isHeldCapture(status: PaymentStatus): boolean {
 export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): CreditReleasePaymentPlan {
   const items: CreditReleasePaymentItem[] = [];
   const unexplainedRows: CreditReleasePaymentPlan["unexplainedRows"] = [];
-  const unexplainedCaptureIntentIds = new Set<string>();
   let chain: AskLedgerRow[] = [];
 
   for (const row of rows) {
@@ -93,7 +92,6 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       // fail closed, as for a chain that cannot be traced.
       if (!carriedThrough || row.status !== PaymentStatus.SUCCEEDED) {
         unexplainedRows.push({ askRowId: ask.id, capturedByIntentId: row.stripePaymentIntentId as string });
-        unexplainedCaptureIntentIds.add(row.stripePaymentIntentId as string);
       } else {
         items.push({
           askRowId: ask.id,
@@ -104,7 +102,7 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       }
     });
   }
-  return { items, unexplainedRows, unexplainedCaptureIntentIds: [...unexplainedCaptureIntentIds] };
+  return { items, unexplainedRows };
 }
 
 /**
@@ -121,6 +119,6 @@ export function creditReleaseShareFromPlan(
     ownCents: plan.items
       .filter((item) => item.capturedByIntentId === paymentIntentId)
       .reduce((sum, item) => sum + item.ownCents, 0),
-    held: plan.unexplainedCaptureIntentIds.includes(paymentIntentId),
+    held: plan.unexplainedRows.some((row) => row.capturedByIntentId === paymentIntentId),
   };
 }

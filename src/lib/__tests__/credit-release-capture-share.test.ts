@@ -145,7 +145,6 @@ describe("creditReleaseShareFromPlan (#4494 fix round, the one fold)", () => {
         { askRowId: "a3", ownCents: 9_999, capturedByRowId: "c2", capturedByIntentId: "pi_2" },
       ],
       unexplainedRows: [{ askRowId: "a0", capturedByIntentId: "pi_1" }],
-      unexplainedCaptureIntentIds: ["pi_1"],
     };
     expect(creditReleaseShareFromPlan(plan, "pi_1")).toEqual({ ownCents: 3_500, held: true });
     expect(creditReleaseShareFromPlan(plan, "pi_2")).toEqual({ ownCents: 9_999, held: false });

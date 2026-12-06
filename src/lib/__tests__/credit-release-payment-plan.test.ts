@@ -35,7 +35,7 @@ describe("planCreditReleasePayments", () => {
   });
 
   it("records nothing for a request that has not been paid", () => {
-    expect(planCreditReleasePayments([row({ amountCents: 4000 })])).toEqual({ items: [], unexplainedRows: [], unexplainedCaptureIntentIds: [] });
+    expect(planCreditReleasePayments([row({ amountCents: 4000 })])).toEqual({ items: [], unexplainedRows: [] });
   });
 
   it("records nothing for a withdrawn or fully refunded request", () => {
@@ -49,13 +49,12 @@ describe("planCreditReleasePayments", () => {
     expect(planCreditReleasePayments([captured])).toEqual({
       items: [],
       unexplainedRows: [{ askRowId: captured.id, capturedByIntentId: captured.stripePaymentIntentId }],
-      unexplainedCaptureIntentIds: [captured.stripePaymentIntentId],
     });
   });
 
   it("leaves a plain edit request to its own supplementary invoice", () => {
     const edit = row({ amountCents: 4000, status: PaymentStatus.SUCCEEDED, reason: null });
-    expect(planCreditReleasePayments([edit])).toEqual({ items: [], unexplainedRows: [], unexplainedCaptureIntentIds: [] });
+    expect(planCreditReleasePayments([edit])).toEqual({ items: [], unexplainedRows: [] });
   });
 
   it("an edit after the release absorbs it: only the released part is recorded against the booking invoice", () => {
@@ -83,7 +82,6 @@ describe("planCreditReleasePayments", () => {
     expect(planCreditReleasePayments([edit, release])).toEqual({
       items: [],
       unexplainedRows: [{ askRowId: release.id, capturedByIntentId: release.stripePaymentIntentId }],
-      unexplainedCaptureIntentIds: [release.stripePaymentIntentId],
     });
   });
 
@@ -103,7 +101,6 @@ describe("planCreditReleasePayments", () => {
     const plan = planCreditReleasePayments([release, edit]);
     expect(plan.items).toEqual([]);
     expect(plan.unexplainedRows).toEqual([{ askRowId: release.id, capturedByIntentId: edit.stripePaymentIntentId }]);
-    expect(plan.unexplainedCaptureIntentIds).toEqual([edit.stripePaymentIntentId]);
   });
 
   it("never reads bank cash as a card payment", () => {
