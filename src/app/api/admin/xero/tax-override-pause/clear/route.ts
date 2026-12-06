@@ -1,6 +1,6 @@
 /**
  * Resume the journal's GST overrides (#5208): a finance officer has checked the
- * flagged invoices in Xero. `finance:edit`, the route map's default for a write
+ * flagged invoices and credit notes in Xero. `finance:edit`, the route map's default for a write
  * under `/api/admin/xero`, stated here so a reader sees it.
  *
  * THE CONFIRMATION AND THE NOTE ARE ENFORCED HERE, not only in the card. Only
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   const parsed = xeroTaxOverridePauseClearBodySchema.safeParse(json.body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Tick that you have checked these invoices in Xero, and say what you found, before resuming." },
+      { error: "Tick that you have checked these in Xero, and say what you found, before resuming." },
       { status: 400 },
     );
   }

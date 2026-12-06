@@ -139,7 +139,7 @@ export interface XeroAdminHealthSnapshot {
   creditNotesSpentOutsideApp: { count: number };
   /** #4632: whether Xero still carries the club's tax treatment in force today; not checked when Xero cannot be read. */
   taxTreatment: XeroTaxHealth;
-  /** #5208: flagged invoices holding the GST-override pause; zero when the journal's GST is sent. */
+  /** #5208, #5473: flagged invoices and credit notes holding the GST-override pause; zero when the journal's GST is sent. */
   taxOverridePause: { count: number };
   apiBudget: {
     status: "healthy" | "warning" | "critical" | "exhausted" | "unknown";

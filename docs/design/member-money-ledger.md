@@ -610,7 +610,12 @@ mapping records it as `taxAllocation` (the cents per line, or `PAUSED`). A line
 Xero returns holding other tax makes the manifest a `TAX_CENTS` conflict and
 pauses the overrides for later invoices until finance clears it
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). Money already
-posted and invoices already sent are untouched.
+posted and invoices already sent are untouched. #5473 extends it to the
+supplementary invoice and the edit's credit note below: each carries the tax
+its slices moved, behind the same safeguard. Their lines can net added and
+removed nights, so each line takes its own GST at the rate the journal's tax
+code records and only the residual moves, a cent at most a line
+(`allocateTaxByLineSplit`); more is a `TAX_CENTS` conflict.
 
 The next cohort (ALP-436) adds two roles to the same manifest, still as
 observers: `XeroSyncOperation` keeps sending. `SUPPLEMENTARY_BOOKING_INVOICE`
@@ -933,13 +938,22 @@ loses; the losing note retries once, sees the winner and records
 nothing. The role's coverage is a group of its own: an invoice's cover of an
 event's slice and a note's cover of another event's never meet, and summing
 coverage across roles against the component's live gross is still the later
-step named above. Two limits stand, both shared with the supplementary
+step named above. One limit stands, shared with the supplementary
 invoice. The sender has no replay, so a manifest that failed to write stays
-unwritten until the same operation runs again. And the manifest is planned from
-the lines this attempt built: when Xero answers a repeated key with the note it
-already holds, the total is the same (the key carries the cents) but the frozen
-line codes and hash are this attempt's, not held to the lines Xero returned as
-the primary invoice's are (`confirmBilledPrimaryInvoice`). The shared match also
+unwritten until the same operation runs again. Since #5473 the manifest is held
+to the lines sent and the lines Xero returned (`confirmBilledSliceDocument`):
+when Xero answers a repeated key with a document an earlier attempt is known
+to have raised under other line tax (its operation names the document, or
+Xero holds exactly the tax it sent, and its lines bill the same total), it is
+planned from that attempt's stored lines and frozen
+`taxAllocation: "EARLIER_ATTEMPT"`; when the earlier attempt sent no line tax
+and its outcome is unknown, the manifest is a `TAX_CENTS` conflict
+([Replays](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208)). The
+frozen `taxAllocation.method` says how a document's line tax was shared: a
+primary booking invoice carries `JOURNAL_LARGEST_REMAINDER` (the journal's
+figure shared in proportion to the lines), a supplementary invoice and an
+edit credit note carry `JOURNAL_LINE_SPLIT` (each line's own GST at the rate,
+with only the residual cents moved). The shared match also
 refuses a reversed share closure for both documents, which the reader already
 drops (`readReviewClosure`).
 
@@ -1191,8 +1205,10 @@ have that recorded from the admin card on `/admin/finance/xero`.
 **Which GST is of record when the two round differently** (#5208, owner
 decision 18 Nov 2026, Option A): the journal's. It splits a component once;
 Xero would round each invoice line, up to half a cent apart per line. New
-primary invoices therefore carry the journal's tax shared across their lines,
-behind a live safeguard that pauses on any line Xero changes
+primary invoices, and since #5473 supplementary invoices and edit credit notes,
+therefore carry the journal's tax across their lines (the slice documents
+each line's own split plus a residual of at most a cent), behind a live
+safeguard that pauses on any line Xero changes
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). The issue does
 not assert how GST must be rounded; that treatment is the club's to confirm
 with its accountant.
