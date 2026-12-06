@@ -1,3 +1,4 @@
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
@@ -28,7 +29,8 @@ export type ParseBudgetResult =
   | { ok: false; error: string };
 
 /**
- * Parse a dollars-and-cents string into integer cents, enforcing the 0..$1,000
+ * Parse a typed amount in the club's currency (a plain number such as `10.00`)
+ * into integer cents, enforcing the 0..`AI_ASSISTANT_MAX_MONTHLY_BUDGET_CENTS`
  * bound and at most two decimal places. Rejects blanks, non-numbers, negatives,
  * and over-precise input so a fat-finger cannot silently truncate.
  */
@@ -51,7 +53,7 @@ export function parseDollarsToCents(input: string, format: ClubFormat): ParseBud
       // about decimal places has no way to see what is wrong with "007.50"
       // (#2685 review).
       error:
-        "Enter an amount in dollars and cents, for example 10.00 — no currency symbol, thousands separator, or leading zero.",
+        invalidAmountMessage(format, { exampleCents: 1_000, refuses: "no currency symbol, thousands separator, or leading zero" }),
     };
   }
   if (cents > AI_ASSISTANT_MAX_MONTHLY_BUDGET_CENTS) {

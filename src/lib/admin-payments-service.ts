@@ -1,3 +1,5 @@
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import type { ClubFormat } from "@/lib/club-format";
 import { exactContains } from "@/lib/prisma-exact-prefix";
 import { readRefundsAndCreditsOwed } from "@/lib/refunds-and-credits-owed";
 import type { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
@@ -48,66 +50,61 @@ import { adminPaymentsFilterFields } from "@/lib/admin-payments-query";
  * downstream: `amountExact`/`amountMin`/`amountMax` are already cents by the
  * time any query is built.
  */
-/**
- * What an amount filter must look like, said in the operator's words.
- *
- * Exported because the payments screen renders it beside the amount boxes when
- * the API refuses the query — the operator should not have to open a network
- * panel to find out why the table stopped changing (#2685 review).
- */
-export const AMOUNT_FILTER_GRAMMAR_MESSAGE =
-  "Enter an amount in dollars and cents, for example 125.00 — no currency symbol, thousands separator, or leading zero.";
-
 /** The only refusal a well-formed amount can still earn. */
 export const AMOUNT_FILTER_RANGE_MESSAGE =
   "That amount is larger than any payment this system can hold.";
 
-const amountSchema = z
-  .string()
-  .trim()
-  // THE SAME GRAMMAR THE CANONICAL PARSER ENFORCES, not a looser one.
-  //
-  // `\d+` admitted `"007.50"`, which `parseDecimalDollarsToCents` then refused —
-  // so a leading zero fell through to the range message below and told the
-  // operator their amount was "outside the supported range", which was not what
-  // was wrong with it (#2685 review). Leading zeros stay rejected (owner
-  // decision, 14 Aug 2026); what changes is that the refusal now says so.
-  .regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/, AMOUNT_FILTER_GRAMMAR_MESSAGE)
-  .transform((value, ctx) => {
-    const cents = parseDecimalDollarsToCents(value);
-    if (cents === null) {
-      // Reachable only for a well-formed amount above the int32 cent range the
-      // `amountCents` column holds — which used to reach Prisma and fail the
-      // whole request with a 500. Every other refusal is the grammar's, above.
+export function adminPaymentsQuerySchema(format: ClubFormat) {
+  const amountSchema = z
+    .string()
+    .trim()
+    // THE SAME GRAMMAR THE CANONICAL PARSER ENFORCES, not a looser one.
+    //
+    // `\d+` admitted `"007.50"`, which `parseDecimalDollarsToCents` then refused —
+    // so a leading zero fell through to the range message below and told the
+    // operator their amount was "outside the supported range", which was not what
+    // was wrong with it (#2685 review). Leading zeros stay rejected (owner
+    // decision, 14 Aug 2026); what changes is that the refusal now says so.
+    .regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/, invalidAmountMessage(format, {
+      exampleCents: 12_500,
+      refuses: "no currency symbol, thousands separator, or leading zero",
+    }))
+    .transform((value, ctx) => {
+      const cents = parseDecimalDollarsToCents(value);
+      if (cents === null) {
+        // Reachable only for a well-formed amount above the int32 cent range the
+        // `amountCents` column holds — which used to reach Prisma and fail the
+        // whole request with a 500. Every other refusal is the grammar's, above.
+        ctx.addIssue({
+          code: "custom",
+          message: AMOUNT_FILTER_RANGE_MESSAGE,
+        });
+        return z.NEVER;
+      }
+      return cents;
+    });
+  return z.object({
+    ...adminPaymentsFilterFields,
+    amountExact: amountSchema.optional(),
+    amountMin: amountSchema.optional(),
+    amountMax: amountSchema.optional(),
+  }).superRefine((value, ctx) => {
+    if (
+      value.amountExact === undefined &&
+      value.amountMin !== undefined &&
+      value.amountMax !== undefined &&
+      value.amountMin > value.amountMax
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: AMOUNT_FILTER_RANGE_MESSAGE,
+        path: ["amountMax"],
+        message: "Amount max must be greater than or equal to amount min",
       });
-      return z.NEVER;
     }
-    return cents;
   });
-export const adminPaymentsQuerySchema = z.object({
-  ...adminPaymentsFilterFields,
-  amountExact: amountSchema.optional(),
-  amountMin: amountSchema.optional(),
-  amountMax: amountSchema.optional(),
-}).superRefine((value, ctx) => {
-  if (
-    value.amountExact === undefined &&
-    value.amountMin !== undefined &&
-    value.amountMax !== undefined &&
-    value.amountMin > value.amountMax
-  ) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["amountMax"],
-      message: "Amount max must be greater than or equal to amount min",
-    });
-  }
-});
+}
 
-export type AdminPaymentsQuery = z.infer<typeof adminPaymentsQuerySchema>;
+export type AdminPaymentsQuery = z.infer<ReturnType<typeof adminPaymentsQuerySchema>>;
 
 type JsonRouteResult = {
   body: unknown;

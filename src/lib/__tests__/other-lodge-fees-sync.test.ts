@@ -197,6 +197,22 @@ describe("syncOwnOtherLodgesFromFees (#77)", () => {
     );
   });
 
+  it("keeps the stored audit text's old shape exactly, whatever the club's currency (#5748)", async () => {
+    // Stored text must not change: no thousands separator, a leading "$", two
+    // places. The club's format is not read here at all, so a euro club's
+    // record has the same shape as an NZD club's.
+    mocks.otherLodgeFindUnique.mockResolvedValue({ ...stored, winterRateAdultCents: 120_000 });
+    await syncOwnOtherLodgesFromFees("lodge saved", "admin-1");
+    const { details } = mocks.createAuditLog.mock.calls[0][0];
+    expect(details).toMatch(/^Winter rate, Adult: \$1200\.00 to \$45\.00/);
+  });
+
+  it("states the central server's limit in its NZ dollars (#5748)", () => {
+    expect(FEES_FILL_PROBLEM_TEXT["rate-too-high"]).toBe(
+      "Not filled: a Non-Member rate on the Fees page is over 99999.99 NZD, more than the central server takes.",
+    );
+  });
+
   it("leaves a row saved in the meantime (the switch turned off, say), and records nothing", async () => {
     mocks.otherLodgeFindUnique.mockResolvedValue({ ...stored, winterRateAdultCents: 4000 });
     mocks.otherLodgeUpdateMany.mockResolvedValue({ count: 0 });

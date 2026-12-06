@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useClubFormat } from "@/components/club-format-provider";
 import {
   ApiRefusalError,
   apiErrorMessageFromBody,
@@ -10,6 +11,7 @@ import {
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
 import { OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE, type AdminCreditGrantAccount, type OwnMoneyReceiptAccount, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input";
 import type {
   CreditHistoryItem,
@@ -19,6 +21,7 @@ import type {
 } from "../_types";
 
 export function useMemberCredits(id: string) {
+  const format = useClubFormat();
   const [creditBalance, setCreditBalance] = useState<number>(0);
   const [creditHistory, setCreditHistory] = useState<CreditHistoryItem[]>([]);
   const [pendingAdjustmentRequests, setPendingAdjustmentRequests] = useState<
@@ -79,9 +82,7 @@ export function useMemberCredits(id: string) {
     */
     const cents = parseSignedDecimalDollarsToCents(adjustmentAmount);
     if (cents === null) {
-      setAdjustmentError(
-        "Enter an amount in dollars and cents, for example 25.00 (or -25.00 to take credit away)",
-      );
+      setAdjustmentError(invalidAmountMessage(format, { negative: "to take credit away" }));
       return;
     }
     if (cents === 0) {

@@ -23,6 +23,7 @@ import {
   type OwnedOtherLodges,
 } from "@/lib/other-lodges";
 import { prisma } from "@/lib/prisma";
+import { SERVER_RATE_CURRENCY } from "@/lib/servernz-rate";
 import { loadServerNzSettings } from "@/lib/servernz-settings";
 import { formatCentsPlain } from "@/lib/utils";
 
@@ -71,7 +72,9 @@ export const FEES_FILL_PROBLEM_TEXT: Record<FeesFillProblem, string> = {
   "no-non-member-type": "Not filled: this site has no Non-Member membership type, so the Fees page has no non-member rates.",
   "no-rates":
     "Not filled: the Fees page has no Non-Member rates for this lodge's seasons yet, so the rates and dates below are the last ones saved.",
-  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over $${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}, more than the central server takes.`,
+  // The central server's limit, in its own NZ dollars (`SERVER_RATE_CURRENCY`;
+  // #5748), not the club's currency.
+  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over ${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)} ${SERVER_RATE_CURRENCY}, more than the central server takes.`,
   failed: "Not filled: the last attempt failed. It is tried again on the next save and before the next upload.",
 };
 
@@ -154,6 +157,12 @@ function same(a: FieldValue, b: FieldValue): boolean {
   return a === b;
 }
 
+/**
+ * A field's value in the STORED audit record. Its shape ("$1200.00") is kept
+ * exactly as it was before #5748, which changed wording only: stored audit
+ * text must not change shape, so this is the one place a "$" is glued to a
+ * plain number on purpose (line-pinned in `amount-field-wording-census`).
+ */
 function shown(value: FieldValue): string {
   if (value === null) return "blank";
   return value instanceof Date ? formatDateOnly(value) : `$${formatCentsPlain(value)}`;

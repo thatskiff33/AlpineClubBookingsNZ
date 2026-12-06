@@ -168,5 +168,5 @@ export function taxLinesFromJournal<Line extends object>(
   }
   if (lineTaxCents.some((cents) => cents === undefined)) return { problem: "a line is in no group or in more than one" };
   const cents = lineTaxCents as number[];
-  return { lines: lines.map((line, index) => ({ ...line, taxAmount: cents[index]! / 100 })), lineTaxCents: cents }; // Xero uses dollars
+  return { lines: lines.map((line, index) => ({ ...line, taxAmount: cents[index]! / 100 })), lineTaxCents: cents }; // Xero takes whole units, not cents
 }

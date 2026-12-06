@@ -77,7 +77,7 @@ const partChoice = () => screen.getByRole("radio", { name: "Paid back part of it
 // #4516 (owner, 2 Nov 2026): a part close's rest, asked exactly.
 const keepsChoice = () => screen.getByRole("button", { name: "The club keeps the rest" });
 const owedChoice = () => screen.getByRole("button", { name: "The rest is still owed to the member" });
-const amountBox = () => screen.getByLabelText("Amount paid back") as HTMLInputElement;
+const amountBox = () => screen.getByLabelText(/^Amount paid back \(/) as HTMLInputElement;
 const noteBox = () => screen.getByLabelText("How was it paid back? (required)") as HTMLTextAreaElement;
 const closeButton = () => screen.getByRole("button", { name: "Close as paid another way" });
 
@@ -169,7 +169,7 @@ describe("the Paid another way dialog", () => {
 
     expect(fullChoice()).not.toBeChecked();
     expect(partChoice()).not.toBeChecked();
-    expect(screen.queryByLabelText("Amount paid back")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Amount paid back \(/)).not.toBeInTheDocument();
     expect(closeButton()).toBeDisabled();
     const hint = screen.getByText("Choose whether it was paid back in full or in part.");
     expect(closeButton()).toHaveAttribute("aria-describedby", hint.id);
@@ -263,7 +263,7 @@ describe("the Paid another way dialog", () => {
     expect(amountAlerts()).toHaveLength(0);
     expect(amountBox()).not.toHaveAttribute("aria-invalid");
     // The disabled button still says why, beside it - as a hint, not an alert.
-    const hint = screen.getByText("Enter the amount paid back, in dollars and cents.");
+    const hint = screen.getByText("Enter the amount paid back. For $25.00, enter 25.00.");
     expect(closeButton()).toHaveAttribute("aria-describedby", hint.id);
 
     fireEvent.blur(amountBox());
