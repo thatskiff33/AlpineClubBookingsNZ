@@ -7838,12 +7838,8 @@ recorder on one component, meet a unique violation (P2002), and the loser
 writes nothing and logs. A combined loser re-plans in its second step below, as
 `ALREADY_COVERED` if the winner still covers the component (a winner from the
 same settlement's earlier attempt too: owner decision, 25 Nov 2026, #4525). A
-primary loser does not: the primary plan reads no live cover, so it never plans
-`ALREADY_COVERED`, and a primary replay runs only when the CREATE runs again
-against an already-bound invoice, which nothing schedules. That primary invoice
-keeps no manifest row, under the recorder's "Another run recorded the primary
-invoice's manifest first" log line (main's wording, unchanged here); the
-combined cover stands (ledger §7). A combined `ALREADY_COVERED` conflict
+primary loser retries once and records `ALREADY_COVERED` behind the winner
+(#5478, below); the combined cover stands (ledger §7). A combined `ALREADY_COVERED` conflict
 becomes cover once the earlier invoice's cover is released: a successor
 manifest under `coveredAfterReleaseKey`, written by the recorder in a second
 transaction after its own row commits, and reached again by the release's retry
@@ -7879,6 +7875,39 @@ writer), so the bound is one
 takes no lock either: its release rows are keyed by manifest, so a sweep beside
 a handler's or recorder's release writes one row, and the release's own second
 pass and retry run as above.
+
+A group child's primary invoice raised while a combined invoice covers its
+components (#5478) follows the same pattern without a lock: its recorder reads
+live invoice cover in the transaction that writes its manifest, records
+`ALREADY_COVERED` when another invoice holds a component, and retries once if
+a COVERED plan loses the coverage key (`retryLostCoverageRace`). Its successor
+is written in a transaction after that commit (the recorder's second step), and
+every combined release re-plans the released children's primary conflicts after
+its own commit: the group's replacement invoice first, then the children. The
+successor's plan is read from the child's CREATE
+operation that linked the conflict's invoice. That operation records the
+invoice in its request in the transaction that links the payment
+(`persistPrimaryInvoiceLink`), before the recorder runs, so either side finds
+it while the operation is still RUNNING, and after it ended FAILED or was
+resolved by hand (neither rewrites the request); that is what makes "whichever
+commits second sees the other" true here. A replacement combined invoice and a
+child's own primary invoice never both hold a conflict for one child: a child
+gets its own invoice only from a card settlement, which is refused while a
+combined invoice is bound and retires any invoice the settlement still points
+at, and a settled child is PAID and leaves the next combined invoice's children
+(ledger §7). Two successor
+writers meet the manifest key, and the loser writes nothing. A conflict no
+retry reached (a crash between a release and its retry, or an old-colour
+release) waits for the same payments-cycle sweep, which re-plans up to 1,000
+primary conflicts a run from a random start and warns once with the number it
+could not re-plan. The manifest key and the partial unique index on
+invoice-family coverage leave one cover per component.
+`primary-invoice-manifest-combined-cover.realdb.test.ts` races two sessions for
+the recorder against the combined write (the recorder's insert waits on the
+index) and against the release (held uncommitted while the recorder runs both
+steps); the release between the recorder's two steps, and the release before
+the recorder, are sequenced there, not raced. Two successor writers meeting the
+key is covered by a unit test only.
 
 Releases are insert-only, one per manifest (`skipDuplicates`). The deferred
 `member_money_require_export_generation` refuses a later generation whose

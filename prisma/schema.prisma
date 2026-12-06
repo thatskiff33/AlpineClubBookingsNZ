@@ -10281,6 +10281,8 @@ enum MemberMoneyExportConflictReason {
   CAPTURE_NOT_JOURNALLED
   /// #5208: the journal's tax cannot be shared across the lines, or Xero holds other tax than was sent.
   TAX_CENTS
+  /// #5479: a combined group invoice Xero returned bills other lines than were sent (order, description, quantity or unit amount), its cents the same.
+  LINES_DIFFER
 }
 
 /// #5208: which Xero document a tax-override mismatch was found on.

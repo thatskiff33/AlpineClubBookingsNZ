@@ -1,10 +1,14 @@
 import type { LineItem } from "xero-node";
-import type { MemberMoneyAccount, MemberMoneyExportConflictReason } from "@prisma/client";
+import type { MemberMoneyExportConflictReason } from "@prisma/client";
+import { providerAmountToCents } from "../../money-provider-amount";
 import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
+import { combinedGroupInvoiceLines } from "../../xero-group-settlement-invoice-line-order";
 import type { PrimaryInvoiceLineInput } from "../../xero-primary-invoice-lines";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import type { PostedRevenueLeg } from "./components";
+import { coveredPlanAsConflict } from "./covered-plan-conflict";
 import {
+  confirmBilledPrimaryInvoice,
   coverBookingInvoiceLines,
   frozenHutFeeMapping,
   frozenLineCodes,
@@ -27,11 +31,12 @@ import {
  * Each child goes through the primary invoice's own match
  * (`coverBookingInvoiceLines`, `INV-SSOT`): its stay lines against its stay
  * charge, its change-fee line against its live fee components. Any child's
- * conflict is the invoice's conflict and nothing is covered. A component a
- * primary invoice or another combined invoice still covers, an earlier attempt
- * of the same settlement included, is `ALREADY_COVERED` (owner decision,
- * 25 Nov 2026). The recorder plans again under the conflict's successor key
- * once that cover is released, and this then answers COVERED.
+ * conflict is the invoice's conflict and nothing is covered. Live invoice
+ * cover is not read here: the recorder holds a plan this leaves COVERED, and
+ * (a built one) the billed lines confirm, to what every invoice still covers
+ * (`alreadyCoveredPlan`), so `ALREADY_COVERED` is only ever the answer for a
+ * plan nothing else refuses. It plans again under the conflict's successor key
+ * once that cover is released.
  * The Xero tax type and line-amount basis (the organiser's booking's treatment,
  * #4632) and the journal's tax codes are separate namespaces: both are frozen,
  * neither is translated.
@@ -39,12 +44,6 @@ import {
 
 /** The plan's shape is the primary invoice's: lines, key, hash, mapping, and coverage or a conflict. */
 export type CombinedGroupInvoicePlan = PrimaryInvoicePlan;
-
-/** A component an invoice-family document still covers (`readLiveInvoiceCoverage`). */
-export interface LiveInvoiceCoverage {
-  account: MemberMoneyAccount;
-  chargeIdentity: string;
-}
 
 /** One child as the sender built it, with its posted charge legs. */
 export interface CombinedGroupInvoiceChild {
@@ -60,7 +59,6 @@ export interface CombinedGroupInvoiceChild {
 interface CombinedGroupInvoiceKey {
   /** `groupSettlementInvoiceCreateKey(settlementId, attempt)`: the CREATE attempt the invoice was raised under. */
   legacyKey: string;
-  liveCoverage: readonly LiveInvoiceCoverage[];
 }
 
 /** Plan the combined invoice the sender built, child by child. */
@@ -70,7 +68,7 @@ export function planCombinedGroupInvoice(input: CombinedGroupInvoiceKey & {
   hutFeeMapping: PrimaryInvoiceLineInput["hutFeeMapping"];
   hutFeeItemCodeMap: PrimaryInvoiceLineInput["hutFeeItemCodeMap"];
 }): CombinedGroupInvoicePlan {
-  const lines = input.children.flatMap((child) => [...child.stayLines, ...child.feeLines]);
+  const lines = combinedGroupInvoiceLines(input.children);
   const coverage: PrimaryInvoiceCoverage[] = [];
   let conflict: { reason: MemberMoneyExportConflictReason; problem: string } | null = null;
   for (const child of input.children) {
@@ -146,7 +144,7 @@ export function planReplayedCombinedGroupInvoice(input: CombinedGroupInvoiceKey 
   });
 }
 
-/** The plan from a child conflict or the merged coverage: ALREADY_COVERED, then the total, then COVERED. */
+/** The plan from a child conflict or the merged coverage: the total, then COVERED. */
 function settle(
   key: CombinedGroupInvoiceKey,
   lines: LineItem[],
@@ -164,13 +162,45 @@ function settle(
     },
     lineTotalCents,
   });
-  const conflictPlan = (reason: MemberMoneyExportConflictReason, problem: string): CombinedGroupInvoicePlan =>
-    ({ outcome: "CONFLICT", lines, reason, problem, ...rendering([]) });
-  if (childConflict) return conflictPlan(childConflict.reason, childConflict.problem);
-  const taken = coverage.find((c) => key.liveCoverage.some((live) => live.account === c.account && live.chargeIdentity === c.chargeIdentity));
-  if (taken) return conflictPlan("ALREADY_COVERED", `${taken.chargeIdentity} is already covered by another invoice`);
+  const covered = { outcome: "COVERED" as const, lines, coverage, ...rendering(coverage) };
+  if (childConflict) return coveredPlanAsConflict(covered, childConflict.reason, childConflict.problem);
   if (coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== lineTotalCents) {
-    return conflictPlan("STAY_CENTS", "the lines' total is not what the components carry");
+    return coveredPlanAsConflict(covered, "STAY_CENTS", "the lines' total is not what the components carry");
   }
-  return { outcome: "COVERED", lines, coverage, ...rendering(coverage) };
+  return covered;
+}
+
+/**
+ * Hold a built combined plan to the invoice Xero returned (#5479). First the
+ * primary invoice's own check (`confirmBilledPrimaryInvoice`, `INV-SSOT`): the
+ * same stay and fee cents, the same tax on each line. Then line by line, in the
+ * order sent, because the cents alone cannot see two children's lines swapped:
+ * the count, each line's trimmed description, quantity and unit amount in
+ * cents. The first difference is a `LINES_DIFFER` conflict covering nothing: the
+ * cents agree, so it is no stay or fee cents conflict, but the manifest cannot
+ * say which child each line bills.
+ */
+export function confirmBilledCombinedGroupInvoice(
+  plan: CombinedGroupInvoicePlan,
+  billedLines: ReadonlyArray<LineItem>,
+): CombinedGroupInvoicePlan {
+  const confirmed = confirmBilledPrimaryInvoice(plan, billedLines);
+  if (confirmed.outcome !== "COVERED") return confirmed;
+  const difference = firstLineDifference(confirmed.lines, billedLines);
+  if (!difference) return confirmed;
+  return coveredPlanAsConflict(confirmed, "LINES_DIFFER", `the invoice Xero returned bills other lines than were planned: ${difference}`);
+}
+
+/** How the billed lines first differ from the planned ones, in words, or null when every line matches. */
+function firstLineDifference(planned: ReadonlyArray<LineItem>, billed: ReadonlyArray<LineItem>): string | null {
+  if (planned.length !== billed.length) return `${planned.length} lines planned, ${billed.length} billed`;
+  for (let index = 0; index < planned.length; index += 1) {
+    const want = planned[index]!;
+    const got = billed[index]!;
+    const line = `line ${index + 1}`;
+    if ((want.description ?? "").trim() !== (got.description ?? "").trim()) return `${line}'s description differs`;
+    if (Number(want.quantity ?? 1) !== Number(got.quantity ?? 1)) return `${line}'s quantity differs`;
+    if (providerAmountToCents(want.unitAmount) !== providerAmountToCents(got.unitAmount)) return `${line}'s unit amount differs`;
+  }
+  return null;
 }
