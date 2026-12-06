@@ -667,8 +667,9 @@ remainders, earliest line first on a tie. Example at 15%: lines of 80.00,
 Xero's own lines would sum to 26.08. The planner
 (`planPrimaryBookingInvoice`) adds the amounts only to a COVERED plan; an
 unregistered club, a conflict, a replay and a paused send carry none, and are
-byte-for-byte what they were before. Supplementary invoices, edit credit notes
-and group settlement invoices still carry Xero's own per-line tax.
+byte-for-byte what they were before. Since #5473 a supplementary invoice and
+an edit's credit note carry the journal's GST the same way (below); combined
+group settlement invoices still carry Xero's own per-line tax.
 
 Xero documents the override. Its Accounting API Invoices page
 (<https://developer.xero.com/documentation/api/accounting/invoices>,
@@ -680,13 +681,16 @@ correct." Xero's OpenAPI spec as shipped in `xero-node`
 overriden if the calculated <TaxAmount> is not correct".
 
 **The live safeguard.** The app does not take that on trust. After every
-create and every update of a primary invoice,
+create of a primary invoice, supplementary invoice or edit credit note, and
+every update of a primary invoice,
 [`xero-tax-override-safeguard.ts`](../../src/lib/xero-tax-override-safeguard.ts)
 compares the tax Xero returns with the tax sent, line by line, on lines whose
 request carried a `TaxAmount`. A difference records one
-`XeroTaxOverrideMismatch` row per sync operation, with an audit row
+`XeroTaxOverrideMismatch` row per sync operation, naming the document's kind
+(`documentRole`; `providerInvoiceId` holds a note's id for a note, and a row
+with no role is a primary invoice), with an audit row
 (`XERO_TAX_OVERRIDES_PAUSED`), and **pauses** the overrides: while any row is
-uncleared, new primary invoices go without line tax and Xero works the GST out
+uncleared, all three kinds go without line tax and Xero works the GST out
 itself. The sync operation's own outcome never changes, and the export
 manifest records the invoice as a `TAX_CENTS` conflict. The pause shows on the
 Finance dashboard (`xero-tax-overrides-paused`), in the Xero health check and
@@ -711,13 +715,115 @@ How the pause meets queued and in-flight work:
   invoice, so a reply is not compared at all when any earlier attempt under
   the key sent other line tax (sent while paused, or by the release before)
   or when it bills other line amounts; the manifest still records the
-  difference as a `TAX_CENTS` or `STAY_CENTS` conflict.
+  difference as a `TAX_CENTS` or `STAY_CENTS` conflict. That is the primary
+  invoice's rule; a supplementary invoice and an edit credit note read an
+  earlier attempt's outcome as well (Replays, below).
 - The check runs as soon as Xero answers. A run that dies before it is not
   checked again: the replay path records the manifest from the stored request
   and does not ask Xero for the invoice.
 - Clearing claims only the rows listed and still open, so an invoice flagged
   after the card loaded keeps the pause on. Nothing is re-sent; overrides
   resume on the next run.
+
+**Supplementary invoices and edit credit notes (#5473).** Each is planned
+against the journal before it is sent (`planSupplementaryBookingInvoice`,
+`planModificationCreditNote`), with the pause read outside any transaction
+and the earlier attempts under its key (the lines each stored and how it
+ended) read before this attempt stores its request. A COVERED plan with overrides on carries the tax its slices moved
+in the journal: the stay slices' summed tax across the stay lines and the fee
+component's across the fee line (`taxLinesFromJournal`). An edit's lines can
+net added and removed nights (+51.00 and −50.00 for a 1.00 slice), so the
+figure is not shared in proportion, which would multiply its rounding by line
+over net: each line takes its own GST at the rate the journal's tax code
+records (`clubTaxRateOfCode`), and only the residual moves, a cent at most a
+line, to the lines that rounded furthest the other way
+(`allocateTaxByLineSplit`). A residual larger than one cent a line is a
+`TAX_CENTS` conflict and the builders' lines go. A note's slices are
+reductions, so their tax is negated. The primary invoice keeps its #5208
+allocation, in proportion. Paused, unregistered or in conflict, the lines are the builders' own.
+After the create, the safeguard compares Xero's reply as for a primary
+invoice, and the recorder re-plans under the mode the send used and holds the
+result to the lines sent and returned (`confirmBilledSliceDocument`): a
+re-plan that now gives other tax (the journal moved in between) or a reply
+holding other tax is a `TAX_CENTS` conflict. Example at 15%: a 200.00 booking
+invoiced at 26.09, edited up 40.00 (5.21; each line's own GST at the rate
+adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
+11.75) leaves 19.57 in Xero, the journal's tax on 150.00
+(`xero-slice-document-journal-tax.realdb.test.ts`).
+
+- **Replays.** Xero answers a repeated key with the document
+  the first request raised, so a reply holding other line tax than this
+  attempt sent may be an earlier attempt's document. Each earlier attempt
+  under the key is read with how it ended (`readEarlierXeroAttempts`):
+  `RAISED` (its operation holds the document's id, or its stored response
+  names one), `REFUSED` (its stored response proves Xero refused it and
+  created nothing: xero-node's rejection with a 4xx status other than 408,
+  which covers a validation refusal and a minute 429, or the stored day-limit
+  error; read the same where the outbox stored the rejection's text inside
+  an Error, as it does for a queued operation;
+  `responseProvesXeroRefusedCreate`), or `UNKNOWN` (anything else: no
+  response yet, a timeout or reset, a 408, a 5xx; read as "may be in Xero",
+  as the outbox reads its own rows, `INV-INT-041`). An earlier attempt counts
+  when it billed the same total, sent other line tax, was not `REFUSED`, and
+  the reply holds its lines: the same cents on each, and the tax it sent
+  wherever it sent any (`earlierAttemptsExplainingReply`, the one test the
+  safeguard and the manifest share). Then no mismatch is recorded and the
+  overrides are not paused. So a lost reply's replay, or a second attempt
+  overlapping one still in flight, does not pause the club; a refused first
+  attempt followed by a resend whose GST Xero changes is compared and does,
+  and so is a reply holding neither attempt's tax (5.20 lost, 5.21 resent,
+  5.22 returned: Xero changed one or the other).
+  The manifest (`confirmBilledSliceDocument`) is planned from an earlier
+  attempt's stored lines, never re-allocated, and frozen
+  `taxAllocation: "EARLIER_ATTEMPT"` when that attempt is known to be the
+  document: it is `RAISED`, it sent line tax and Xero holds exactly that tax,
+  or the reply bills its lines and not the lines sent. When the only
+  explanation is an `UNKNOWN` attempt that sent no line tax (a paused send
+  whose reply was lost, then a resend at 5.21 that Xero answers with 5.22),
+  the document may equally be this attempt's with its GST changed, so the
+  manifest is a `TAX_CENTS` conflict holding the lines sent and no coverage,
+  as `confirmBilledPrimaryInvoice` records a primary invoice's, with a
+  warning in the log; the club is not paused. The document is never recorded
+  as plainly covered. No admin screen lists manifest conflicts yet, for any
+  document. A mismatch row was not used for it, because an open row is what
+  pauses, on this release and on the one before it. With no earlier attempt that counts the
+  difference is a mismatch row, the pause, and a `TAX_CENTS` conflict.
+  Restating a queued invoice's amount keeps the old request's stored lines
+  (they mark a document that may be in Xero); they bill another total, so
+  they never count.
+- **Voids.** Neither role has a coverage release, and both keys are fixed by
+  the edit and its amount, so no app path re-raises a voided supplementary
+  invoice or edit note: a resend under the key gets the voided document back,
+  its tax and manifest untouched.
+- **Not taxed:** a note scoped to a give-back or billed offset
+  (`OTHER_SCOPE`), a note that nets a settled share against what the edit
+  returns (`REDUCTION_NETTED`), a booking-anchored clearing note, refund and
+  account-credit notes, and combined group settlement invoices all keep
+  Xero's own tax.
+- **Limits.** A slice's tax is the journal's tax after the edit less its tax
+  before, so a line can carry a cent more or a cent less than its own GST at
+  the rate, never further, and a 1-cent slice can carry a cent of tax; Xero may
+  refuse it (the operation fails visibly) or change it (the pause). Proved
+  only on the stand-in, not on live Xero: that Xero keeps a `TaxAmount` sent
+  on a credit note line and on a supplementary invoice line, what it does with
+  a line whose `TaxAmount` is a cent from its rate, how Xero itself rounds a
+  line's GST (the stand-in rounds half up, as the app's own figure does),
+  whether it keeps an idempotency key for a request that created nothing, and
+  whether a validation refusal echoes the document under an all-zero id.
+  An operation stores only its last try's reply, so a refusal that follows a
+  try Xero left unanswered in the same call (a 5xx or a timeout, then a 429)
+  carries a mark from `withXeroRetry` and reads as unknown, not refused. One
+  limit of the stored history remains: an outbox row is reused across
+  attempts, so only its last attempt is read, and only the newest 20
+  operations under a key are read. Either can pause the overrides on a
+  document Xero did not change; finance checks it and resumes. So can two
+  attempts in flight at once when the later one, sent while paused, reaches
+  Xero first: the earlier one read the history before the later stored its
+  request. If the read
+  itself fails, a slice document's reply is compared as a first send, and a
+  primary invoice's is not compared (#5208's rule).
+  Documents sent before the release, or while paused, keep Xero's own GST;
+  nothing already sent is touched or re-sent.
 
 ## Bird's-eye dataflow
 

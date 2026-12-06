@@ -422,6 +422,8 @@ import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import { NAMES_NO_QUEUE_TYPE } from "@/lib/xero-stuck-queued-request";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { storedInvoiceRequestLines } from "@/lib/xero-json";
+import { earlierAttemptSentOtherLineTax } from "@/lib/xero-line-tax-mismatches";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 describe("enqueueXeroEntranceFeeInvoiceOperation", () => {
@@ -6041,6 +6043,23 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
         correlationKey: "booking-mod:mod_1:supplementary-invoice:23000:0:v1",
       },
     });
+  });
+
+  it("keeps the request an earlier attempt stored: the marker that it may be in Xero (`INV-INT-041`), whose lines bill the old amount and so never count as an earlier attempt under the new key (#5473)", async () => {
+    const earlier = waitingOperation();
+    const oldLines = [{ description: "old amount", quantity: 1, unitAmount: 200 }];
+    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: oldLines }] } }]);
+
+    await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 });
+
+    const written = mocks.updateManyOperation.mock.calls.at(-1)?.[0]?.data?.requestPayload as Record<string, unknown>;
+    expect(written).toMatchObject({ priceDiffCents: 23000, paymentIntentId: "pi_additional_1", invoices: [{ lineItems: oldLines }] });
+    const { storedLines } = storedInvoiceRequestLines(written);
+    expect(storedLines).toEqual(oldLines);
+    // The restated send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
+    const restated = [{ description: "new amount", quantity: 1, unitAmount: 230, taxAmount: 30 }];
+    expect(earlierAttemptSentOtherLineTax([{ lines: storedLines!, outcome: "UNKNOWN" }], restated)).toBe(false);
+    expect(earlierAttemptSentOtherLineTax([{ lines: [{ ...oldLines[0]!, unitAmount: 230 }], outcome: "UNKNOWN" }], restated)).toBe(true);
   });
 
   it("only looks at operations that have not run yet", async () => {

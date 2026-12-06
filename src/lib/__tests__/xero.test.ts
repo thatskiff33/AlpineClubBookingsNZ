@@ -18,6 +18,9 @@ import {
   XeroTransientOutageError,
   resetXeroRateLimitStateForTests,
 } from "@/lib/xero-api-client";
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { redactSensitiveRecord } from "@/lib/redact-sensitive-json";
 import {
   findSubscriptionInvoice,
   shouldBackfillMembershipStatus,
@@ -1014,6 +1017,59 @@ describe("withXeroRetry", () => {
       })
     ).rejects.toBe(error)
     expect(calls).toBe(3) // initial + 2 transient retries
+  })
+
+  // #5473 review: only the last try's error is thrown and stored. A try
+  // repeated after a 5xx or a timeout may have reached Xero, so a refusal that
+  // follows one must not read as proof that Xero raised nothing.
+  describe("the error thrown after a try that went unanswered (#5473)", () => {
+    const rejection = (statusCode: number, headers: Record<string, string> = {}) =>
+      JSON.stringify({ response: { statusCode, headers, body: {} }, body: {} })
+    // `sanitizeForJson` (xero-sync, which opens a database client) is this.
+    const storedAsFailXeroSyncOperationStoresIt = (error: unknown) => JSON.parse(JSON.stringify(redactSensitiveRecord(error)))
+    const minuteLimit = { "retry-after": "0", "x-rate-limit-problem": "minute" }
+    const thrownBy = async (...replies: unknown[]) => {
+      const fn = vi.fn(() => Promise.reject(replies[Math.min(fn.mock.calls.length, replies.length) - 1]))
+      const error = await withXeroRetry(fn, { maxRetries: 2, maxWaitSec: 0, armTransientBreaker: false }).catch((thrown: unknown) => thrown)
+      return { error, calls: fn.mock.calls.length, provesRefusal: responseProvesXeroRefusedCreate(storedAsFailXeroSyncOperationStoresIt(error)) }
+    }
+
+    it("a 5xx then a minute rate limit until the tries run out is not proof of a refusal", async () => {
+      const result = await thrownBy(rejection(503), rejection(429, minuteLimit))
+      expect(result.calls).toBe(3)
+      expect(getXeroErrorStatusCode(result.error)).toBe(429)
+      expect(result.provesRefusal).toBe(false)
+    })
+
+    it("a timeout then the daily limit is not proof of a refusal", async () => {
+      const result = await thrownBy(rejection(408), rejection(429, { "retry-after": "60", "x-rate-limit-problem": "day" }))
+      expect(result.error).toBeInstanceOf(XeroDailyLimitError)
+      expect(result.provesRefusal).toBe(false)
+    })
+
+    it("a 5xx then a validation refusal is not proof either, whether xero-node rejects with text or an object", async () => {
+      expect((await thrownBy(rejection(500), rejection(400))).provesRefusal).toBe(false)
+      const asObject = await thrownBy({ response: { statusCode: 500 } }, { response: { statusCode: 400 } })
+      expect(getXeroErrorStatusCode(asObject.error)).toBe(400)
+      expect(asObject.provesRefusal).toBe(false)
+    })
+
+    it("a single 400, a rate limit alone and the daily limit alone still prove a refusal, and leave as they arrived", async () => {
+      const refused = rejection(400)
+      const single = await thrownBy(refused)
+      expect(single.error).toBe(refused)
+      expect(single.calls).toBe(1)
+      expect(single.provesRefusal).toBe(true)
+      expect((await thrownBy(rejection(429, minuteLimit))).provesRefusal).toBe(true)
+      expect((await thrownBy(rejection(429, { "retry-after": "60", "x-rate-limit-problem": "day" }))).provesRefusal).toBe(true)
+    })
+
+    it("a 5xx on every try leaves as it arrived: it is itself unanswered", async () => {
+      const unanswered = rejection(503)
+      const result = await thrownBy(unanswered)
+      expect(result.error).toBe(unanswered)
+      expect(result.provesRefusal).toBe(false)
+    })
   })
 
   // #2394 review, F2. Exhausting the transient budget arms a PROCESS-GLOBAL

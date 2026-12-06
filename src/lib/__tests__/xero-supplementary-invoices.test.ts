@@ -38,6 +38,20 @@ const mocks = vi.hoisted(() => ({
   unpaidGapPayloadIfOverlapping: vi.fn(),
   // ALP-436: the export manifest recorded once the operation completes.
   recordSupplementaryInvoiceManifest: vi.fn(),
+  // #5473: the send-time plan; none unless a case gives one, so the builders' lines go.
+  planSupplementaryInvoiceLines: vi.fn(async (): Promise<unknown> => null),
+}));
+
+// #5473: the GST safeguard; overrides ON, no earlier attempt, unless a case says otherwise.
+const safeguard = vi.hoisted(() => ({
+  pause: vi.fn(async (): Promise<"ON" | "PAUSED"> => "ON"),
+  earlier: vi.fn(async (): Promise<Array<{ lines: unknown[]; outcome: string }>> => []),
+  record: vi.fn(),
+}));
+vi.mock("@/lib/xero-tax-override-safeguard", () => ({
+  readXeroTaxOverridePause: safeguard.pause,
+  readEarlierXeroAttempts: safeguard.earlier,
+  recordXeroTaxOverrideMismatch: safeguard.record,
 }));
 
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
@@ -45,6 +59,7 @@ vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-basel
 const captureReceipts = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock("@/lib/member-money/doors", () => ({
   recordSupplementaryInvoiceManifest: mocks.recordSupplementaryInvoiceManifest,
+  planSupplementaryInvoiceLines: mocks.planSupplementaryInvoiceLines,
   recordCaptureReceiptManifest: captureReceipts.record,
 }));
 
@@ -288,6 +303,59 @@ describe("createXeroSupplementaryInvoice mixed-sign components (#1356)", () => {
       body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] },
     });
     mocks.callXeroApi.mockImplementation((fn: () => unknown) => fn());
+  });
+
+  describe("#5473: the journal's GST on each line", () => {
+    const taxedLines = [
+      { description: "Booking modification - price adjustment (Booking bk1)", quantity: 1, unitAmount: 40, taxType: "OUTPUT2", taxAmount: 5.21 },
+    ];
+    const send = () => createXeroSupplementaryInvoice({ format: CLUB_FORMAT_TEST, bookingId: "bk1", priceDiffCents: 4000, changeFeeCents: 0, bookingModificationId: "mod_up" });
+
+    it("sends the plan's lines, checks Xero kept their GST, and records the manifest under the mode the send used", async () => {
+      mocks.planSupplementaryInvoiceLines.mockResolvedValueOnce({ outcome: "COVERED", lines: taxedLines });
+      const earlier = [{ lines: [{ description: "first attempt", quantity: 1, unitAmount: 40 }], outcome: "UNKNOWN" }];
+      safeguard.earlier.mockResolvedValueOnce(earlier);
+      const returned = [{ ...taxedLines[0], taxAmount: 5.22 }];
+      mocks.retryXeroWriteWithContactRepair.mockResolvedValueOnce({ body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042", lineItems: returned }] } });
+
+      await send();
+
+      expect(mocks.planSupplementaryInvoiceLines).toHaveBeenCalledWith(expect.objectContaining({
+        anchor: { kind: "MODIFICATION", modificationId: "mod_up" }, legacyKey: "booking-mod:mod_up:supplementary-invoice:4000:0:v1", taxOverrides: "ON",
+      }));
+      expect(mocks.startXeroSyncOperation.mock.calls[0][0].requestPayload.invoices[0].lineItems).toEqual(taxedLines);
+      // The earlier attempts' lines are read before this attempt stores its own request.
+      expect(safeguard.earlier).toHaveBeenCalledWith("booking-mod:mod_up:supplementary-invoice:4000:0:v1");
+      expect(safeguard.earlier.mock.invocationCallOrder[0]).toBeLessThan(mocks.startXeroSyncOperation.mock.invocationCallOrder[0]);
+      expect(safeguard.record).toHaveBeenCalledWith(expect.objectContaining({
+        xeroSyncOperationId: "op_x", bookingId: "bk1", documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: "inv_supp",
+        invoiceNumber: "INV-0042", documentKind: "CREATE", sent: taxedLines, returned, earlierAttempts: earlier,
+      }));
+      expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({
+        taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierAttempts: earlier, providerInvoiceId: "inv_supp",
+      }));
+    });
+
+    it("asks the planner under PAUSED while the safeguard holds the pause", async () => {
+      safeguard.pause.mockResolvedValueOnce("PAUSED");
+      mocks.planSupplementaryInvoiceLines.mockResolvedValueOnce({ outcome: "COVERED", lines: [{ ...taxedLines[0], taxAmount: undefined }] });
+      await send();
+      expect(mocks.planSupplementaryInvoiceLines).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: "PAUSED" }));
+      expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: "PAUSED" }));
+    });
+
+    it("sends the builders' lines, and re-plans under no overrides, when no plan could be made", async () => {
+      await send();
+      const sent = mocks.startXeroSyncOperation.mock.calls[0][0].requestPayload.invoices[0].lineItems;
+      expect(sent.every((line: { taxAmount?: number }) => line.taxAmount === undefined)).toBe(true);
+      expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: null, sentLines: sent, lines: sent }));
+    });
+
+    it("is not sent when the pause cannot be read", async () => {
+      safeguard.pause.mockRejectedValueOnce(new Error("database unavailable"));
+      await expect(send()).rejects.toThrow("database unavailable");
+      expect(mocks.retryXeroWriteWithContactRepair).not.toHaveBeenCalled();
+    });
   });
 
   it("bills the signed net: negative price line + fee line, payment equals the Stripe capture", async () => {

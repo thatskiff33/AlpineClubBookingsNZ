@@ -58,6 +58,8 @@ const INSUFFICIENT_PRIVILEGE = "42501";
 const RESTRICT_VIOLATION = "23001";
 const FOREIGN_KEY_VIOLATION = "23503";
 const CHECK_VIOLATION = "23514";
+// #5473: adds a column of the journal's document-role enum, so it is taken away and reapplied with the journal.
+const TAX_OVERRIDE_ROLE_MIGRATION = "20270111010000_xero_tax_override_mismatch_document_role";
 // Set-up migrates and dumps whole databases; teardown force-drops them and their
 // roles one statement at a time, which a loaded runner can stretch past
 // vitest's 10-second hook default (#5283).
@@ -514,6 +516,8 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
           DROP TABLE ${MEMBER_MONEY_RELATIONS.map((name) => `"${name}"`).join(", ")} CASCADE;
           DROP TABLE IF EXISTS "StripeBalanceTransactionEvidence", "StripePayout" CASCADE;
           DROP TYPE IF EXISTS "StripePayoutStatus";
+          -- #5473: the GST safeguard's document role uses the journal's role enum.
+          ALTER TABLE "XeroTaxOverrideMismatch" DROP COLUMN "documentRole";
           DROP FUNCTION IF EXISTS member_money_require_complete(), member_money_batch_errors(text),
             member_money_check_seal(), member_money_refuse_mutation(), member_money_system_identifier(),
             member_money_application_state(text), member_money_reservation_errors(text),
@@ -527,7 +531,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
             '20261127010000_member_money_journal', '20261210080000_member_money_applications',
             '20261211010000_stripe_balance_evidence', '20261221030000_member_money_export_manifest',
             '20261222050000_member_money_export_supplementary', '20270105100000_member_money_export_combined_group_role',
-            '${APPEND_ONLY_SCHEMA_MIGRATION}')`));
+            '${APPEND_ONLY_SCHEMA_MIGRATION}', '${TAX_OVERRIDE_ROLE_MIGRATION}')`));
         expect(deployGrantsCheck(database)).toBe("");
         // Applied as prisma migrate deploy applies them: each file, as the migration role.
         await withClient(urlFor(database, "migrator"), async (client) => {
@@ -538,6 +542,7 @@ async function privilegeSnapshot(database: string, { includeDatabaseAcl = true }
           await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20261222050000_member_money_export_supplementary/migration.sql"), "utf8"));
           await client.query(readFileSync(path.join(REPO_ROOT, "prisma/migrations/20270105100000_member_money_export_combined_group_role/migration.sql"), "utf8"));
           await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${APPEND_ONLY_SCHEMA_MIGRATION}/migration.sql`), "utf8"));
+          await client.query(readFileSync(path.join(REPO_ROOT, `prisma/migrations/${TAX_OVERRIDE_ROLE_MIGRATION}/migration.sql`), "utf8"));
         });
         expect(deployGrantsCheck(database)).toBe("");
         const insertOnly = [...MEMBER_MONEY_RELATIONS, "StripeBalanceTransactionEvidence"];
