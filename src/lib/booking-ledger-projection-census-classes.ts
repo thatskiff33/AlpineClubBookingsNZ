@@ -574,21 +574,18 @@ export function liveOwedComponents(
  */
 export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualComponent[][] {
   const nonCardPayment = row.payment !== null && row.payment.source !== "STRIPE";
-  const handBacks = (status: ManualRefundTaskStatus) =>
+  const handBacks = (status: ManualRefundTaskStatus, counted: (task: BookingLedgerCensusRow["tasks"][number]) => boolean = () => true) =>
     nonCardPayment
       ? row.tasks
           // #4042: a group organiser's hand-back repays the joiners' refunds, not this booking's.
           // #4120: nor is a refund appeal's the cancel's: raised after it, never netted by it, so
           // open or dismissed it moves nothing; paid back, it is `REFUND_APPEAL_PAID`.
-          .filter(
-            (task) =>
-              task.kind === "CANCELLED_BOOKING_HAND_BACK" &&
-              task.status === status &&
-              !isGroupOrganiserHandBackTask(task) &&
-              !isRefundRequestHandBackTask(task),
-          )
+          .filter((task) => task.kind === "CANCELLED_BOOKING_HAND_BACK" && task.status === status && !isGroupOrganiserHandBackTask(task) && !isRefundRequestHandBackTask(task) && counted(task))
           .reduce((sum, task) => sum + (task.amountCents ?? 0), 0)
       : 0;
+  // #5355: a hand-back dismissed as raised in error (a duplicate, or a refund recorded elsewhere) may be money another
+  // task or line already accounts for, so the residual is tried with it counted and then, where that differs, without.
+  const dismissedCents = [...new Set([handBacks("DISMISSED"), handBacks("DISMISSED", (task) => task.dismissalOutcome !== "RAISED_IN_ERROR")])];
   const inFlightRefund = row.recoveryOperations
     .filter(
       (operation) =>
@@ -615,17 +612,15 @@ export function cancelledOwedComponents(row: BookingLedgerCensusRow): ResidualCo
   // #4120: an approved refund appeal gives back more than the cancel kept, and no charge line says so: what each
   // has refunded, by card or its own completed hand-back (`approvedAppealRefundedCents`) - never the approved amount, nor the lines.
   const appealPaidCents = row.appeals.reduce((sum, appeal) => sum + appeal.refundedCents, 0);
-  return [
-    [
-      { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") },
-      { name: "D2_DISMISSED_HAND_BACK", cents: handBacks("DISMISSED") },
-      { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
-      { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },
-      { name: "REFUND_APPEAL_PAID", cents: -appealPaidCents },
-      { name: "UNPOSTED_CREDIT", cents: unpostedCredits(row).reduce((sum, credit) => sum + credit.amountCents, 0) },
-      ...knownDefectHistory(row),
-    ],
-  ];
+  return dismissedCents.map((dismissed) => [
+    { name: "IN_FLIGHT_HAND_BACK", cents: handBacks("OPEN") },
+    { name: "D2_DISMISSED_HAND_BACK", cents: dismissed },
+    { name: "IN_FLIGHT_REFUND", cents: inFlightRefund + inFlightGroupPlanRefundCents(row) },
+    { name: "V5_PLANNED_REFUND_SHORT", cents: v5, ...(race ? { detail: "capacity race" } : {}) },
+    { name: "REFUND_APPEAL_PAID", cents: -appealPaidCents },
+    { name: "UNPOSTED_CREDIT", cents: unpostedCredits(row).reduce((sum, credit) => sum + credit.amountCents, 0) },
+    ...knownDefectHistory(row),
+  ]);
 }
 
 /**
