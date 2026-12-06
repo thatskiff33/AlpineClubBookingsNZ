@@ -19,6 +19,7 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-area-edit-access";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
 import { normaliseClubCurrencyCode, type ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
@@ -353,8 +354,7 @@ function ConvertToCredit({
   const submit = async () => {
     const cents = parseDecimalDollarsToCents(amount);
     if (cents === null || cents <= 0) {
-      const exampleCents = 2_500;
-      setError(`Enter a positive amount. For ${formatCents(exampleCents, format)}, enter ${formatCentsPlain(exampleCents)}.`);
+      setError(invalidAmountMessage(format, { what: "a positive amount" }));
       return;
     }
     if (cents > row.convertibleCents) {
@@ -401,7 +401,7 @@ function ConvertToCredit({
   return (
     <div className="min-w-[16rem] space-y-2" role="group" aria-label={`Convert this ${word} to credit`}>
       <div className="space-y-1">
-        <Label htmlFor={`${formId}-amount`}>Amount ({format.currencyCode})</Label>
+        <Label htmlFor={`${formId}-amount`}>{amountFieldLabel("Amount", format)}</Label>
         <MoneyInput id={`${formId}-amount`} value={amount} onValueChange={setAmount} />
       </div>
       <div className="space-y-1">

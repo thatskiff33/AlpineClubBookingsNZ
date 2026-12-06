@@ -29,6 +29,7 @@
  * `booking.findUnique` and `payment.findUnique` — so one fixture describes one
  * real row and both sides see it.
  */
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -177,7 +178,7 @@ function install(fixture: Fixture): void {
 
 /** What Admin > Payments itself says about the fixture row. */
 async function screenRow(): Promise<Record<string, unknown>> {
-  const result = await listAdminPayments(adminPaymentsQuerySchema.parse({}));
+  const result = await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({}));
   const body = result.body as { data?: Record<string, unknown>[] };
   expect(body.data, "the admin payments service returned no row").toHaveLength(
     1,

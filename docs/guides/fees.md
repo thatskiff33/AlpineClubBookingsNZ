@@ -13,7 +13,7 @@ Fees** (`/admin/fees`). The old `/admin/fee-configuration` route redirects here.
 
 Fees is unusual: you can open it with **either** bookings **or** finance view
 access, and each section self-gates its own editing. All amounts are stored as
-**integer cents** (entered in dollars); effective dates and season windows are NZ
+**integer cents** (entered as a plain number such as `45.00`); effective dates and season windows are NZ
 date-only.
 
 ## When you'd use it
@@ -185,7 +185,7 @@ date-only.
 
 | Section | Key fields | Notes / constraints |
 | --- | --- | --- |
-| Hut fees | Season Name, Type, Start/End Date, per-type/per-tier nightly rate, flat whole-lodge night rate (optional), Active | Bookings edit; rates entered in dollars, stored as cents; NZ date-only; a blank flat whole-lodge rate keeps whole-lodge bookings priced per guest; a season missing a required rate is flagged before a booking reaches it; seasons are listed in date order and nights no active season covers are flagged; **New season from this** starts a new season from an existing one's rates and never changes the one it copied |
+| Hut fees | Season Name, Type, Start/End Date, per-type/per-tier nightly rate, flat whole-lodge night rate (optional), Active | Bookings edit; rates entered as a plain number such as `45.00`, stored as cents; NZ date-only; a blank flat whole-lodge rate keeps whole-lodge bookings priced per guest; a season missing a required rate is flagged before a booking reaches it; seasons are listed in date order and nights no active season covers are flagged; **New season from this** starts a new season from an existing one's rates and never changes the one it copied |
 | Joining fees | Membership type, Age tier (or Flat), Amount, Effective from/to | Finance edit; per membership type + age tier |
 | Annual membership fees | Annual amount, Billing basis, Proration, Effective from/to, invoice-line components | Finance edit; GST-inclusive integer cents; components must sum to the total; effective ranges may not overlap for one type |
 | Subscription category fees | Subscription category, Amount, Proration, Effective from/to, invoice-line components | Finance edit; no age tier or billing-basis field — always one flat amount per category; components must sum to the total; the built-in Individual category's fee, if set, is never read |

@@ -1,3 +1,5 @@
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import type { ClubFormat } from "@/lib/club-format";
 import { isSafeHttpUrl, SAFE_HTTP_URL_MESSAGE } from "@/lib/http-url";
 import {
   OTHER_LODGE_RATE_TIERS,
@@ -8,7 +10,8 @@ import {
 } from "@/lib/other-lodge-rate-tiers";
 import { seasonDatesProblem } from "@/lib/other-lodge-seasons";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
-import { formatCentsPlain } from "@/lib/utils";
+import { serverRateFormat } from "@/lib/servernz-rate";
+import { formatCents, formatCentsPlain } from "@/lib/utils";
 import {
   OTHER_LODGE_BOUNDS,
   OTHER_LODGE_ROOM_TYPES,
@@ -132,6 +135,12 @@ export const RATE_FIELD_NAMES = Object.keys(RATE_FIELDS) as OtherLodgeRateField[
 /** "Winter rate, Adult": the accessible name of one grid cell. */
 export const rateFieldLabel = otherLodgeRateLabel;
 
+/** "the adult winter rate": a rate as it reads inside a sentence. */
+function rateInSentence(field: OtherLodgeRateField): string {
+  const { season, ageGroup } = RATE_FIELDS[field];
+  return `the ${ageGroup.toLowerCase()} ${season.toLowerCase()} rate`;
+}
+
 export const TEXT_FIELD_NAMES = Object.keys(TEXT_FIELDS) as OtherLodgeTextField[];
 export const WHOLE_NUMBER_FIELD_NAMES = Object.keys(
   WHOLE_NUMBER_FIELDS,
@@ -250,7 +259,7 @@ export function siteUrlBroken(value: string): boolean {
   return address !== "" && !isSafeHttpUrl(address);
 }
 
-export function formProblem(form: OtherLodgeFormState): string | null {
+export function formProblem(form: OtherLodgeFormState, format: ClubFormat): string | null {
   // The name is editable for a lodge that can be renamed (triyder/AlpineClubBookingsNZ#64) and read-only,
   // so always the stored one, otherwise; either way it must be there and fit.
   const name = form.name.trim();
@@ -274,11 +283,13 @@ export function formProblem(form: OtherLodgeFormState): string | null {
     const value = form.rates[field].trim();
     if (value === "") continue;
     const cents = parseDecimalDollarsToCents(value);
+    // The central server's NZ dollars, not the club's currency (#5748).
+    const rateFormat = serverRateFormat(format);
     if (cents === null) {
-      return `${rateFieldLabel(field)} must be dollars and cents, for example 45 or 45.50.`;
+      return invalidAmountMessage(rateFormat, { what: rateInSentence(field), exampleCents: 4_550 });
     }
     if (cents > OTHER_LODGE_BOUNDS.rateCentsMax) {
-      return `${rateFieldLabel(field)} can be at most $${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}.`;
+      return `${rateFieldLabel(field)} can be at most ${formatCents(OTHER_LODGE_BOUNDS.rateCentsMax, rateFormat)}.`;
     }
   }
   // The season rules the save and the central server apply (triyder/AlpineClubBookingsNZ#75).
