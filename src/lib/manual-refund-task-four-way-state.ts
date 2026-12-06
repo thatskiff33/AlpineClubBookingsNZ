@@ -22,7 +22,7 @@ export const CLEARED_SET_ASIDE = { setAsideAt: null, setAsideNote: null, setAsid
 
 export const CLEARED_FOUR_WAY_STATE = { dismissalOutcome: null, ...CLEARED_SET_ASIDE } as const;
 
-/** What a dismissal recorded (#5355): the one exported name the label map, the queue, the UI and the server share. */
+/** What a dismissal recorded (#5355): Prisma's enum under the name the client-safe label map, the queue and the UI import. */
 export type HandBackDismissalOutcome = ManualRefundTaskDismissalOutcome;
 
 /** #5355: what four-way dismissals closed on a booking, as its member's page reads them (`CardShortfallTaskStatuses`). */

@@ -58,7 +58,8 @@ export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
  * - `appeal`: an approved appeal's bank part. A lane decision, not the owner's (#5355; the owner's question is #5740):
  *   the appeal's approval already queued its own Xero refund note, which a keep would contradict.
  * - `other-refund`: any other refund that is not a cancellation's own (a card refund paid another way, a bank refund's
- *   follow-up): its money was promised by the refund it follows.
+ *   follow-up): its money was promised by the refund it follows. Defensive only: neither is offered the four-way
+ *   Dismiss today, so no officer sees this sentence unless the rule's population is widened.
  * - `no-amount`: nothing recorded to keep.
  */
 export type ClubKeepsExclusion = "edit" | "appeal" | "other-refund" | "no-amount";

@@ -3700,7 +3700,8 @@ model ManualRefundTask {
   /// #5355 (`INV-PAY-175`, owner decision 15 Nov 2026 on #4516): the last "not
   /// now" an officer recorded on this OPEN hand-back: when, who and why. It
   /// moves no money and changes no status; the queue shows it. Overwritten by a
-  /// later "not now", and left as history once the task closes.
+  /// later "not now", and cleared by every claim that closes or reopens the
+  /// task; the set-aside audit entry keeps what it said.
   setAsideAt          DateTime?
   setAsideNote        String?                @db.VarChar(500)
   setAsideByMemberId  String?
