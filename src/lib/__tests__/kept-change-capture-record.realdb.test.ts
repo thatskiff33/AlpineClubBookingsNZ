@@ -129,6 +129,8 @@ async function clean(): Promise<void> {
   await prisma.xeroObjectLink.deleteMany({ where: { localModel: "BookingModification", localId: MODIFICATION_ID } });
   // #4383: the receipt's payment links, on the capture and the payment.
   await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [CHANGE_TX_ID, PAYMENT_ID] } } });
+  // #4380: the credit-release sweep's link, on its ask row.
+  await prisma.xeroObjectLink.deleteMany({ where: { role: "CREDIT_RELEASE_PAYMENT", metadata: { path: ["paymentIntentId"], equals: CHANGE_INTENT } } });
   await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -1174,6 +1176,39 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
       expect(await receiptRows()).toEqual([]);
       expect(await refundNotes()).toEqual([]);
       expect(await liveKeptInvoices()).toBe(0);
+    });
+
+    it("MUTATION #4380: a close of a capture the sweep already recorded whole queues its bank note now, against the sweep's invoice, once", { timeout: 30_000 }, async () => {
+      await seed("COMPLETED");
+      await seedDeadApprovalRefund();
+      await carryReleaseAsk(8_000);
+      // The sweep recorded the capture while the treasurer had kept it (since reopened and approved).
+      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
+      const [ask] = await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID, reason: CREDIT_RELEASE_ASK_REASON }, select: { id: true } });
+      await prisma.xeroObjectLink.create({ data: {
+        localModel: "PaymentTransaction", localId: ask!.id, xeroObjectType: "PAYMENT", xeroObjectId: "race-4380-sweep-payment",
+        role: CREDIT_RELEASE_PAYMENT_ROLE, metadata: { invoiceId: INVOICE_ID, amountCents: 8_000, paymentIntentId: CHANGE_INTENT },
+      } });
+
+      const closed = await closePaidAnotherWay();
+      expect(closed).not.toMatchObject({ xeroQueued: "refund-note-after-credit-release" });
+      const record = await closeRecord();
+      expect(record.occurrenceKey).not.toContain("note-after-receipt");
+      expect(await refundNotes()).toEqual([
+        {
+          requestPayload: expect.objectContaining({
+            refundAmountCents: 8_000,
+            refundMethod: "internet-banking",
+            paidAnotherWayTaskId: record.id,
+            creditsInvoiceId: INVOICE_ID,
+          }),
+        },
+      ]);
+      expect(await receiptRows()).toEqual([]);
+      expect(await liveKeptInvoices()).toBe(0);
+      // The note step run again (the nightly check's) queues no second note.
+      await receiptNote.queueWaitingPaidAnotherWayNote(CHANGE_INTENT);
+      expect(await refundNotes()).toHaveLength(1);
     });
 
     it("M7: a kept invoice excludes the $30 of the $80 capture recorded by the sweep", async () => {
