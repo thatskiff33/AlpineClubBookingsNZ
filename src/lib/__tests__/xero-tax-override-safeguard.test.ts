@@ -97,6 +97,11 @@ describe("the pause", () => {
  * non-2xx reply is JSON text, and a thrown Error keeps its name, message and own fields.
  */
 const storedFailure = (error: unknown) => sanitizeForJson(error);
+/**
+ * What a queued operation holds instead: the outbox fails the row again with what the sender rethrew, and wraps a
+ * thrown string in an Error first (`processQueuedXeroOutboxOperations`), so xero-node's text ends up in `message`.
+ */
+const queuedFailure = (error: unknown) => storedFailure(error instanceof Error ? error : new Error(String(error)));
 const xeroRejection = (statusCode: number, body: unknown = {}) => JSON.stringify({ response: { statusCode, headers: {}, body }, body });
 const ZERO_ID = "00000000-0000-0000-0000-000000000000";
 
@@ -167,6 +172,19 @@ describe("readEarlierXeroAttempts (#5473)", () => {
     )).resolves.toEqual(["RAISED", "RAISED", "UNKNOWN"]);
   });
 
+  it("reads a queued operation's failure the same way: the outbox stores xero-node's text inside an Error (#5473 review)", async () => {
+    await expect(outcomes(
+      attempt(queuedFailure(xeroRejection(400, { Type: "ValidationException", Elements: [{ InvoiceID: ZERO_ID }] }))),
+      attempt(queuedFailure(xeroRejection(429))),
+      attempt(queuedFailure(xeroRejection(503))),
+      attempt(queuedFailure(markXeroErrorAfterUnansweredTry(xeroRejection(429)))),
+      attempt(queuedFailure(markXeroErrorAfterUnansweredTry({ response: { statusCode: 429 } }))),
+      attempt(queuedFailure(markXeroErrorAfterUnansweredTry(new Error(xeroRejection(429))))),
+      attempt(queuedFailure(xeroRejection(400, { Elements: [{ InvoiceID: "9f0c1d7e-0000-4000-8000-000000000001" }] }))),
+      attempt(queuedFailure("{ not json")),
+    )).resolves.toEqual(["REFUSED", "REFUSED", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "RAISED", "UNKNOWN"]);
+  });
+
   it("answers a read failure with one attempt of unknown outcome and no lines", async () => {
     mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
     await expect(readEarlierXeroAttempts("key-1")).resolves.toEqual([{ lines: [], outcome: "UNKNOWN" }]);
@@ -224,6 +242,8 @@ describe("recordXeroTaxOverrideMismatch", () => {
     it("pauses when the paused attempt was refused, by a validation error or a 429, and Xero changes the tax on the resend", async () => {
       await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(xeroRejection(429)) }])).resolves.toBe(1);
       await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(xeroRejection(400, { Type: "ValidationException", Elements: [{ InvoiceID: ZERO_ID }] })) }])).resolves.toBe(1);
+      // The same refusal as a queued operation stores it.
+      await expect(recordAfter([{ ...untaxed, responsePayload: queuedFailure(xeroRejection(429)) }])).resolves.toBe(1);
     });
 
     it("does not pause when two attempts under one key overlap: the other is still in flight, its request stored and no response yet", async () => {

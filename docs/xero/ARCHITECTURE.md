@@ -759,7 +759,9 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   names one), `REFUSED` (its stored response proves Xero refused it and
   created nothing: xero-node's rejection with a 4xx status other than 408,
   which covers a validation refusal and a minute 429, or the stored day-limit
-  error; `responseProvesXeroRefusedCreate`), or `UNKNOWN` (anything else: no
+  error; read the same where the outbox stored the rejection's text inside
+  an Error, as it does for a queued operation;
+  `responseProvesXeroRefusedCreate`), or `UNKNOWN` (anything else: no
   response yet, a timeout or reset, a 408, a 5xx; read as "may be in Xero",
   as the outbox reads its own rows, `INV-INT-041`). An earlier attempt counts
   when it billed the same total, sent other line tax and was not `REFUSED`

@@ -91,7 +91,8 @@ export function responseNamesXeroInvoice(value: unknown): boolean {
  * such an id costs nothing if they never do).
  */
 export function responseNamesXeroDocument(value: unknown): boolean {
-  return responseNamesKey(parsedStoredResponse(value), /^(xero)?(invoice|credit_?note)_?id$/i, 0, (id) => /[^0-]/.test(id));
+  const namesOne = (stored: unknown) => responseNamesKey(stored, /^(xero)?(invoice|credit_?note)_?id$/i, 0, (id) => /[^0-]/.test(id));
+  return namesOne(value) || namesOne(parsedStoredResponse(value));
 }
 
 /**
@@ -141,11 +142,22 @@ export function responseProvesXeroRefusedCreate(value: unknown): boolean {
   return typeof status === "number" && status >= 400 && status <= 499 && status !== 408;
 }
 
-/** A stored response as an object: `failXeroSyncOperation` stores xero-node's rejection as the JSON text it arrived as. */
+/**
+ * A stored response as an object. `failXeroSyncOperation` stores xero-node's
+ * rejection as the JSON text it arrived as. The outbox then fails the same row
+ * again with whatever the sender rethrew, and wraps a thrown string in an Error
+ * first (`processQueuedXeroOutboxOperations`), so on a queued operation that
+ * text sits in the stored Error's `message`: read there too, or no queued
+ * refusal would ever read as one. A mark on the stored Error itself is kept.
+ */
 function parsedStoredResponse(value: unknown): unknown {
-  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return value;
+  const stored = asRecord(value);
+  const text = typeof value === "string" ? value : typeof stored?.name === "string" ? stored.message : undefined;
+  if (typeof text !== "string" || !text.trimStart().startsWith("{")) return value;
   try {
-    return JSON.parse(value);
+    const parsed: unknown = JSON.parse(text);
+    const reply = asRecord(parsed);
+    return reply && stored?.[EARLIER_TRY_UNANSWERED_MARK] === true ? { ...reply, [EARLIER_TRY_UNANSWERED_MARK]: true } : parsed;
   } catch {
     return value;
   }
