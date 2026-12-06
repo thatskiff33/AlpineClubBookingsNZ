@@ -11,12 +11,18 @@
  *
  * Every writer of a link whose amount is read (`INVOICE_PAYMENT`,
  * `SUPPLEMENTARY_INVOICE_PAYMENT`) now builds the metadata here, in integer
- * cents under `amountCents` and never `amount`; so does the inbound payment
- * sync for a link of any other role it rewrites. The other roles' own writers
- * still build theirs by hand (the census test lists them). There is no
- * backfill: a link keeps the shape it was written in until an inbound sync
- * next rewrites it, and the reader takes both. Nothing sent to Xero is built
- * from this: it is local metadata only.
+ * cents under `amountCents` and never `amount`; so do the three inbound syncs
+ * for every link they write, of any role (`REFUND_PAYMENT` included). The
+ * other roles' own outbound writers still build theirs by hand, in cents (the
+ * census test lists them). There is no backfill: a link keeps the shape it was
+ * written in until an inbound sync next rewrites it, and the reader takes
+ * both. Nothing sent to Xero is built from this: it is local metadata only.
+ *
+ * Two builders, one per unit the caller holds, so the unit cannot be mixed up:
+ * `invoicePaymentLinkMetadata` takes the app's own integer cents;
+ * `invoicePaymentLinkMetadataFromXero` takes the payment as Xero reported it
+ * and converts its dollars itself. A caller holding Xero's payment never
+ * passes an amount at all.
  */
 import type { Payment as XeroPayment } from "xero-node";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -46,6 +52,26 @@ export function invoicePaymentLinkMetadata(
   const named: InboundPaymentFields = { creditNoteId, date, paymentType, status };
   const extra = Object.fromEntries(Object.entries(named).filter(([, value]) => value !== undefined)) as InboundPaymentFields;
   return { invoiceId, amountCents, ...extra };
+}
+
+/**
+ * The metadata of a link to a payment as Xero reported it (the inbound syncs).
+ * Xero's dollars are converted to integer cents here, at the one provider
+ * rounding boundary, so no caller holds the dollar figure where cents are
+ * wanted. An amount Xero left out is stored as null, never as zero.
+ */
+export function invoicePaymentLinkMetadataFromXero(
+  payment: Pick<XeroPayment, "amount" | "date" | "paymentType" | "status">,
+  ids: { invoiceId: string | null; creditNoteId?: string | null },
+) {
+  return invoicePaymentLinkMetadata({
+    invoiceId: ids.invoiceId,
+    ...(ids.creditNoteId === undefined ? {} : { creditNoteId: ids.creditNoteId }),
+    amountCents: providerAmountToCents(payment.amount),
+    date: payment.date ?? null,
+    paymentType: payment.paymentType ?? null,
+    status: payment.status ?? null,
+  });
 }
 
 /**

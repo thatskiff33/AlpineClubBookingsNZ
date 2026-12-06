@@ -19,8 +19,7 @@ import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync"
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
 import { syncAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { type IncrementalInvoiceReconciliationResult, type IncrementalMembershipReconciliationResult } from "./types";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
+import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";
 import { buildXeroPaymentDisplayNumber } from "./amounts";
 import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, getDerivedInboundPaymentRole, isDeletedXeroPaymentStatus, PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
 import { invoicePaymentsForAbsence, retireDeletedPaymentLinksAbsentFromPayload } from "./deleted-payment-links";
@@ -165,13 +164,7 @@ export async function reconcileXeroInvoice(
             role,
             // #4531: a payment Xero reports deleted is never re-adopted.
             active: !isDeletedXeroPaymentStatus(payment.status),
-            metadata: invoicePaymentLinkMetadata({
-              invoiceId: invoice.invoiceID ?? null,
-              amountCents: providerAmountToCents(payment.amount),
-              date: payment.date ?? null,
-              paymentType: payment.paymentType ?? null,
-              status: payment.status ?? null,
-            }),
+            metadata: invoicePaymentLinkMetadataFromXero(payment, { invoiceId: invoice.invoiceID ?? null }),
           },
         ] satisfies XeroObjectLinkInput[];
       });

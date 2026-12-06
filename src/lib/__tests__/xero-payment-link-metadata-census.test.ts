@@ -13,24 +13,30 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 // this, the first run, its replay and both inbound syncs stored Xero's dollars
 // as `amount` while the PARTIAL repair stored `amountCents`, and the
 // settled-cash audit, which knew only `amount`, could not read a repaired
-// invoice's link. The other roles' own writers build their metadata by hand, in
-// cents, and one still stores dollars (`DOLLAR_AMOUNT_EXCEPTIONS`).
+// invoice's link. The three inbound syncs, which hold Xero's dollars, call the
+// builder that converts them itself (`invoicePaymentLinkMetadataFromXero`), so
+// none of them passes an amount at all. The other roles' own outbound writers
+// build their metadata by hand, in cents. No writer stores dollars.
 //
 // Scope and method:
-// - `src/` only, tests excluded: a literal in a test writes no row.
+// - `src/`, `scripts/` and `prisma/` (the roots the money lint rule covers),
+//   tests excluded: a literal in a test writes no row. No script or seed writes
+//   a payment link today; one that starts to fails here until it is classified.
 // - A WRITE SITE is the `metadata` of an object literal that also says
 //   `xeroObjectType: "PAYMENT"` (a link handed to the link funnel), or of an
 //   argument shaped like `createXeroPaymentForInvoice`'s parameters, under that
 //   name or a dependency's (it passes `metadata` through to the link it writes). A `metadata` that is a JSON filter
 //   (`{ path, equals }`) or a `select` flag is a read and is ignored.
-// - The writers #5749 moved onto the builder must call it at every site; no
-//   write site anywhere may store a dollar `amount` key, bar the one pinned
-//   below; and the full set of write sites is pinned per file, so a new writer
-//   is classified in review rather than arriving silently.
+// - The writers #5749 moved onto a builder must call it at every site, and an
+//   inbound sync must call the one that takes Xero's payment; no write site
+//   anywhere may store a dollar `amount` key; and the full set of write sites
+//   is pinned per file, so a new writer is classified in review rather than
+//   arriving silently.
 //
 // What it CANNOT see: metadata assembled elsewhere and handed over as an
 // identifier (each such site is pinned by its expression below), a link
-// written by raw SQL (there is none), a PAYMENT link whose `xeroObjectType` is
+// written by raw SQL (there is none; `.sql` migrations are not scanned and none
+// writes one), a PAYMENT link whose `xeroObjectType` is
 // a variable rather than the literal, or an `update` whose `data` carries the
 // metadata while only its `where` names PAYMENT (the one such write,
 // `writeActivePaymentLink` in `xero-inbound/deleted-payment-links.ts`, stores
@@ -39,23 +45,44 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
 const TEST_FILE = /\.(?:test|spec)\.[^./]+$/;
+/** The roots scanned, relative to the repository: the same three the money lint rule covers. */
+const SCANNED_ROOTS = ["src", "scripts", "prisma"];
+/** The builder for a caller holding the app's own integer cents. */
 const BUILDER = "invoicePaymentLinkMetadata(";
+/** The builder for a caller holding a payment as Xero reported it: it converts Xero's dollars itself. */
+const FROM_XERO_BUILDER = "invoicePaymentLinkMetadataFromXero(";
 /** `createXeroPaymentForInvoice`'s parameters that mark a call to it, whatever it is called locally. */
 const PAYMENT_PARAMS_KEYS = ["invoiceId", "amountCents", "idempotencyKey", "role", "metadata"];
 
-/** The writers of a link whose amount is read: every site in them must call the builder. */
-const BUILDER_WRITER_FILES = [
+/** The outbound writers of a link whose amount is read, which hold cents: every site in them must call the builder. */
+const CENTS_BUILDER_WRITER_FILES = [
   // First run and replay of a booking invoice's card payment.
   "src/lib/xero-primary-invoice-payment-link.ts",
   // The PARTIAL repair (through `createXeroPaymentForInvoice`).
   "src/lib/xero-operation-retry.ts",
   // A supplementary invoice's card payment, which the PARTIAL repair's check reads.
   "src/lib/xero-supplementary-invoices.ts",
-  // The inbound syncs: the invoice sync writes the payments of an invoice it
-  // reads; the payment sync also rewrites a payment link of any role.
-  "src/lib/xero-inbound/invoice.ts",
-  "src/lib/xero-inbound/payment.ts",
 ];
+
+/**
+ * The inbound syncs, which hold Xero's dollars: every site in them must call
+ * the builder that takes Xero's payment and converts inside, so a dollar
+ * figure is never handed over where cents are wanted (it would store a
+ * hundredth of the amount).
+ */
+const FROM_XERO_BUILDER_WRITER_FILES = [
+  // Writes the payments of an invoice it reads.
+  "src/lib/xero-inbound/invoice.ts",
+  // Also rewrites a payment link of any role.
+  "src/lib/xero-inbound/payment.ts",
+  // The `REFUND_PAYMENT` links of a credit note it reads.
+  "src/lib/xero-inbound/credit-note.ts",
+];
+
+const REQUIRED_BUILDER = new Map<string, string>([
+  ...CENTS_BUILDER_WRITER_FILES.map((file) => [file, BUILDER] as const),
+  ...FROM_XERO_BUILDER_WRITER_FILES.map((file) => [file, FROM_XERO_BUILDER] as const),
+]);
 
 /**
  * Every write site, per file, by the expression it stores: a builder call, a
@@ -63,7 +90,7 @@ const BUILDER_WRITER_FILES = [
  * or a changed shape, fails until it is classified here.
  */
 const KNOWN_WRITE_SITES: Record<string, string[]> = {
-  ...Object.fromEntries(BUILDER_WRITER_FILES.map((file) => [file, [BUILDER]])),
+  ...Object.fromEntries([...REQUIRED_BUILDER].map(([file, builder]) => [file, [builder]])),
   // Roles neither reader of a link's amount reads, written by hand in cents.
   "src/lib/additional-capture-receipt-send.ts": [
     "receiptLegMetadata(leg, index, input.paymentIntentId)",
@@ -73,20 +100,11 @@ const KNOWN_WRITE_SITES: Record<string, string[]> = {
   "src/lib/xero-card-refund-reversal-invoice.ts": ["{ amountCents, bookingId, closeTaskId, invoiceId }"],
   "src/lib/xero-kept-late-capture-invoice.ts": ["{ amountCents, invoiceId }"],
   "src/lib/xero-refund-note-settlement.ts": ["{ amountCents, creditNoteId, invoiceId }"],
-  // The inbound credit-note sync's REFUND_PAYMENT link: see DOLLAR_AMOUNT_EXCEPTIONS.
-  "src/lib/xero-inbound/credit-note.ts": ["{ amount, creditNoteId, date, paymentType, status }"],
   // The `where` of a guarded update: a JSON filter matching the stored metadata exactly (see "CANNOT see").
   "src/lib/xero-inbound/deleted-payment-links.ts": ["sameMetadata(metadata)"],
   // `createXeroPaymentForInvoice` passes its caller's metadata through; its callers are the sites above.
   "src/lib/xero-invoice-payments.ts": ["params.metadata"],
 };
-
-/**
- * Write sites allowed to store Xero's dollars as `amount`. Only a
- * `REFUND_PAYMENT` link, which neither reader of a link's amount reads; moving
- * it to cents is its own change, a follow-up of #5749. Keep this shrinking.
- */
-const DOLLAR_AMOUNT_EXCEPTIONS = ["src/lib/xero-inbound/credit-note.ts"];
 
 function collectSourceFiles(dir: string, out: string[]): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -156,7 +174,9 @@ interface WriteSite {
 }
 
 function shapeOf(source: string, masked: string, value: string, valueAt: number): Omit<WriteSite, "file" | "line"> {
-  if (value.startsWith(BUILDER)) return { shape: BUILDER, storesDollarAmount: false };
+  for (const builder of [BUILDER, FROM_XERO_BUILDER]) {
+    if (value.startsWith(builder)) return { shape: builder, storesDollarAmount: false };
+  }
   if (value.startsWith("{")) {
     const keys = [...topLevelProperties(source, masked, valueAt).keys()].sort();
     return { shape: `{ ${keys.join(", ")} }`, storesDollarAmount: keys.includes("amount") };
@@ -202,27 +222,37 @@ function writeSitesIn(file: string, source: string): WriteSite[] {
 
 describe("#5749 Xero payment link metadata census", () => {
   const root = process.cwd();
-  const sites = collectSourceFiles(join(root, "src"), []).flatMap((full) => {
+  const filesByRoot = new Map(SCANNED_ROOTS.map((scanned) => [scanned, collectSourceFiles(join(root, scanned), [])]));
+  const sites = [...filesByRoot.values()].flat().flatMap((full) => {
     const source = readFileSync(full, "utf8");
     if (!source.includes("metadata")) return [];
     return writeSitesIn(relative(root, full).split("\\").join("/"), source);
   });
 
-  it("finds the write sites it is meant to see", { timeout: CENSUS_TIMEOUT_MS }, () => {
+  it("finds the write sites it is meant to see, and reads every root it scans", { timeout: CENSUS_TIMEOUT_MS }, () => {
     // A scanner that went blind would pass every check below.
-    for (const file of BUILDER_WRITER_FILES) expect(sites.some((site) => site.file === file)).toBe(true);
+    for (const file of REQUIRED_BUILDER.keys()) expect(sites.some((site) => site.file === file)).toBe(true);
+    for (const [scanned, files] of filesByRoot) expect(files.length, `source files under ${scanned}/`).toBeGreaterThan(0);
   });
 
-  it("builds the metadata through the one builder at every site of a writer whose link's amount is read", () => {
+  it("sees a payment link written from a script or a seed, not only from src/", () => {
+    // No script or seed writes one today, so the scanner is shown a made-up one under each root.
+    const literal = 'await upsert({ xeroObjectType: "PAYMENT", role: "REFUND_PAYMENT", metadata: { creditNoteId, amount: payment.amount } });';
+    for (const file of ["scripts/backfill-example.ts", "prisma/seed-example.ts"]) {
+      expect(writeSitesIn(file, literal)).toEqual([{ file, line: 1, shape: "{ amount, creditNoteId }", storesDollarAmount: true }]);
+    }
+  });
+
+  it("builds the metadata through its builder at every site of a writer #5749 moved: Xero's payment for an inbound sync, cents for the rest", () => {
     const offenders = sites
-      .filter((site) => BUILDER_WRITER_FILES.includes(site.file) && site.shape !== BUILDER)
-      .map((site) => `${site.file}:${site.line} stores ${site.shape}`);
+      .filter((site) => REQUIRED_BUILDER.has(site.file) && site.shape !== REQUIRED_BUILDER.get(site.file))
+      .map((site) => `${site.file}:${site.line} stores ${site.shape}, not ${REQUIRED_BUILDER.get(site.file)}...)`);
     expect(offenders).toEqual([]);
   });
 
-  it("stores no dollar `amount` the reader would have to convert, bar the pinned exception", () => {
+  it("stores no dollar `amount` the reader would have to convert, anywhere", () => {
     const offenders = sites
-      .filter((site) => site.storesDollarAmount && !DOLLAR_AMOUNT_EXCEPTIONS.includes(site.file))
+      .filter((site) => site.storesDollarAmount)
       .map((site) => `${site.file}:${site.line} stores ${site.shape}`);
     expect(offenders).toEqual([]);
   });

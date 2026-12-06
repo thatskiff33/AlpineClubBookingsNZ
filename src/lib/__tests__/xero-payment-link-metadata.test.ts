@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { Payment } from "xero-node";
 
-import { invoicePaymentLinkMetadata, readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
+import {
+  invoicePaymentLinkMetadata,
+  invoicePaymentLinkMetadataFromXero,
+  readPaymentLinkAmountCents,
+} from "@/lib/xero-payment-link-metadata";
 
 /**
  * #5749 (`INV-MONEY`, `INV-SSOT`): a payment link's amount is written in one
@@ -34,6 +39,42 @@ describe("invoicePaymentLinkMetadata", () => {
   it("refuses an amount that is not whole cents", () => {
     expect(() => invoicePaymentLinkMetadata({ invoiceId: "inv_1", amountCents: 120.5 })).toThrow(/whole cents/);
     expect(() => invoicePaymentLinkMetadata({ invoiceId: "inv_1", amountCents: Number.NaN })).toThrow(/whole cents/);
+  });
+});
+
+describe("invoicePaymentLinkMetadataFromXero", () => {
+  // The inbound syncs hold Xero's dollars. They hand over the payment, never an amount, so a dollar
+  // figure cannot be stored where cents are wanted (120.50 stored as 120 cents would read as $1.20).
+  it("converts Xero's dollars to integer cents itself and reads back the same cents", () => {
+    const metadata = invoicePaymentLinkMetadataFromXero(
+      { amount: 120.5, date: "2026-07-01", status: Payment.StatusEnum.AUTHORISED },
+      { invoiceId: "inv_1" },
+    );
+    expect(metadata).toEqual({ invoiceId: "inv_1", amountCents: 12_050, date: "2026-07-01", paymentType: null, status: "AUTHORISED" });
+    expect(readPaymentLinkAmountCents(metadata)).toBe(12_050);
+  });
+
+  it("stores no amount, never zero, where Xero reported none, and keeps the credit note it names", () => {
+    expect(invoicePaymentLinkMetadataFromXero({}, { invoiceId: null, creditNoteId: "cn_1" })).toEqual({
+      invoiceId: null,
+      creditNoteId: "cn_1",
+      amountCents: null,
+      date: null,
+      paymentType: null,
+      status: null,
+    });
+  });
+
+  it("takes only what it names from Xero's payment, so nothing else Xero sent is stored", () => {
+    const payment = { amount: 0.1 + 0.2, paymentID: "xpay_1", bankAmount: 0.3, reference: "private" };
+    expect(invoicePaymentLinkMetadataFromXero(payment, { invoiceId: "inv_1", creditNoteId: null })).toEqual({
+      invoiceId: "inv_1",
+      creditNoteId: null,
+      amountCents: 30,
+      date: null,
+      paymentType: null,
+      status: null,
+    });
   });
 });
 
