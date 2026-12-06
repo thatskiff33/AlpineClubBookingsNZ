@@ -8,6 +8,9 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { handBackDismissReasons, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import { HAND_BACK_DISMISS_REASON_NOT_THIS_TASK } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { prisma } from "@/lib/prisma";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { assertNoUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
+import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /**
  * #5355 (`INV-PAY-175`, owner decision, 15 Nov 2026, comment 6888293958 on #4516): THE FOUR-WAY DISMISS'S "NOT NOW".
@@ -21,21 +24,31 @@ import { prisma } from "@/lib/prisma";
  * no state another writer reads, so the status guard is its whole single-flight rule (`INV-LOCK-001`: no tier). The
  * scope read (`handBackDismissReasons`) is made in the same transaction, unlocked, and only decides whether to
  * offer it; a task that changed kind cannot, as kind and occurrence key are written once.
+ *
+ * It runs on the usual budget (`LOCK1_HOLDER_TRANSACTION_BUDGET`), though it takes no advisory key: its claim may wait
+ * on the task row behind a Mark paid or Dismiss that holds it while posting its journal, and Prisma's 5 s default
+ * would answer that wait as a failure. A reopen an older server left unfinished (`assertNoUnfinishedReopen`) is
+ * finished first and the set-aside run once more (`finishingUnfinishedReopen`, review MEDIUM 2).
  */
 export const SET_ASIDE_RACED_MESSAGE = "This refund was closed while you were looking at it — refresh and try again.";
 
 export async function setAsideManualRefundTask(input: { taskId: string; note: string; actingMemberId: string }): Promise<{ taskId: string; setAsideAt: Date }> {
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => setAsideOnce(input));
+}
+
+async function setAsideOnce(input: { taskId: string; note: string; actingMemberId: string }): Promise<{ taskId: string; setAsideAt: Date }> {
   return prisma.$transaction(async (tx) => {
     const task = await tx.manualRefundTask.findUnique({
       where: { id: input.taskId },
       select: {
         id: true, bookingId: true, paymentId: true, status: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-        amountCents: true, raisedAmountCents: true, createdAt: true,
+        amountCents: true, raisedAmountCents: true, createdAt: true, dismissalOutcome: true,
         booking: { select: { status: true, memberId: true, organisation: { select: { name: true, email: true } } } },
       },
     });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError(SET_ASIDE_RACED_MESSAGE, 409);
+    assertNoUnfinishedReopen(task);
     if (!handBackDismissReasons(task, await readHandBackDisputeContext(tx, task), task.booking.status === "CANCELLED").includes("not-now")) {
       throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, 400);
     }
@@ -62,5 +75,5 @@ export async function setAsideManualRefundTask(input: { taskId: string; note: st
       metadata: { taskId: task.id, bookingId: task.bookingId, paymentId: task.paymentId, amountCents: task.amountCents, kind: task.kind, dismissReason: "not-now" },
     }, tx);
     return { taskId: task.id, setAsideAt };
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

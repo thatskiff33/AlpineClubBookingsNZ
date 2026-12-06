@@ -1010,6 +1010,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
       "DISMISSED -> OPEN puts a settled money question back in the global settlement cohort, so it serialises with cancel, capture and refund. (It once also re-armed the pending-review fence; #4343 stopped edit reviews being reopened and #4344 wave C2 retired the fence.) It makes no provider call, so the bounded exception that keeps resolveManualRefundTask lock-free does not apply. #4124: an approved appeal's task is measured by the appeal's ceiling, which nets the payment's open card refund debts, so for that task it takes the Payment row (lockPaymentForRefundedTotal) after this key and before the ceiling's reads, as the approval does. #4343: an EDIT_FINANCIAL_REVIEW is refused before the claim. #5197: the core both reopenManualRefundTask (an officer) and reopenHandBackAfterLateWin (a lost Stripe dispute later won; every lock wait bounded by lock_timeout) run. A dispute-loss hand-back takes its booking row (lockBookingRowForOwnerRead) right after the task read, re-reads the task, then its Payment row: exactly its Dismiss and Reduce order (this key, booking row, Payment row), so the restored R05, which reads its debtor under the booking row, adds no Payment -> booking edge. #5480: every journal hand-back takes the booking row there, as any one's R05 may be restored; an appeal's Payment row follows it. #5355: so does a hand-back the member declined (CLUB_KEEPS), whose close-out the claim's caller reverses before the restore, in its keep's order. The late win's (dispute, task) marker is written with the claim. No provider call; no new key.",
     invariant: "INV-LOCK-001",
   },
+  {
+    site: "finishUnfinishedReopen#1",
+    tier: "GLOBAL",
+    reason:
+      "#5355 (review MEDIUM 2): finishes a reopen an older server made during a blue-green deploy, which set a four-way dismissal's task OPEN but left its dismissalOutcome (and a kept hand-back's close-out) in place. Run by finishingUnfinishedReopen only after a closure door (resolveManualRefundTask, setAsideManualRefundTask, reduceDisputedHandBack, giveImportedRefundAsCredit) found that state under its own locks and rolled back before its claim, in a transaction of its own. Exactly reopenInTransaction's order and key: this key first, the task read, its booking row (lockBookingRowForOwnerRead), the task re-read, then a kept hand-back's Payment row (lockPaymentForRefundedTotal); then a claim guarded on status OPEN and the outcome it read, the close-out reversed (restoreReopenedHandBackDebt) and an audit row. No provider call; no new key.",
+    invariant: "INV-LOCK-001",
+  },
   // ── A Stripe dispute event reporting a dispute WON (#5197) ──
   {
     site: "applyEvent#1",

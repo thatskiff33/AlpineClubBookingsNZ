@@ -31,6 +31,7 @@ import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refu
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
+import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
  * #3498 (owner decision D2, epic #2797): put a DISMISSED money task back in the
@@ -285,6 +286,59 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
 }
 
 /**
+ * #5355 (review MEDIUM 2): run a closure door, and if it finds a reopen the old colour left unfinished (an OPEN task
+ * still carrying its `dismissalOutcome`, `assertNoUnfinishedReopen`, thrown before the door's claim, so the door wrote
+ * nothing), finish that reopen in its own transaction and run the door once more. A second finding is not caught: it
+ * cannot recur, as the finish clears the outcome or found another door had.
+ */
+export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberId: string, door: () => Promise<T>): Promise<T> {
+  try {
+    return await door();
+  } catch (error) {
+    if (!(error instanceof UnfinishedReopenError)) throw error;
+  }
+  await finishUnfinishedReopen(taskId, actingMemberId);
+  return door();
+}
+
+/**
+ * #5355: what the old colour's reopen skipped, done under the reopen's own locks and order (`lock(1)`, the task read,
+ * the booking row, the task re-read under it, then a kept hand-back's Payment row; `INV-LOCK-002`) and no new key. A
+ * guarded claim (`where: { id, status: OPEN, dismissalOutcome }`) clears the outcome and any set-aside, so of two
+ * doors finishing at once one claims and the other finds it done; then the dismissal's journal record is undone
+ * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
+ * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
+ */
+async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
+  const { journal } = await resolveBookingDoorClock();
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { bookingId: true } });
+    if (!head) return;
+    // A task with an outcome is always a journal hand-back, whose debt is read under its booking row.
+    await lockBookingRowForOwnerRead(tx, head.bookingId);
+    const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
+    if (!hasUnfinishedReopen(task)) return;
+    if (task.dismissalOutcome === "CLUB_KEEPS" && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+    const claimed = await tx.manualRefundTask.updateMany({
+      where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome },
+      data: CLEARED_FOUR_WAY_STATE,
+    });
+    if (claimed.count === 0) return;
+    await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
+    await recordManualRefundTaskReopenAudit({
+      task,
+      subjectMemberId: bookingOwner(task.booking).memberId,
+      actingMemberId,
+      summary: "Put back on the queue by an older server: the app finished undoing the dismissal",
+      details: "An older server put this refund back on the queue during an upgrade and did not undo what its dismissal recorded. The app undid it before the officer's next action on the task.",
+      extraMetadata: { dismissalOutcome: task.dismissalOutcome, finishesOlderReopen: "true" },
+      store: tx,
+    });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
+/**
  * The reopen both doors share, in one transaction. Order (`INV-LOCK-002`): `lock(1)` first (the module docblock),
  * the task read, then for a journal hand-back (#5197, #5480) its booking row, and the task re-read under it; then a
  * dispute-loss hand-back's Payment row and the booking's disputes, or an appeal's hand-back's Payment row: exactly
@@ -395,10 +449,7 @@ async function reopenInTransaction(
       completedByMemberId: null,
       // #5355: the outcome described the dismissal undone here, and a "not now" before it was overtaken by that
       // dismissal; the audit entries keep both.
-      dismissalOutcome: null,
-      setAsideAt: null,
-      setAsideNote: null,
-      setAsideByMemberId: null,
+      ...CLEARED_FOUR_WAY_STATE,
     },
   });
   if (claimed.count === 0) {

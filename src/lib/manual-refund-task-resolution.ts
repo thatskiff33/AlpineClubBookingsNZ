@@ -78,6 +78,8 @@ import {
   type KeptLateCaptureXeroPlan,
 } from "@/lib/late-capture-kept-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
+import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /**
  * B5 (#2262): close a hand-back task raised when a cash-settled booking was
@@ -116,10 +118,11 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * guarantee. Since #3582 an `EDIT_FINANCIAL_REVIEW` closure takes `lock(1)`
  * first, inside the transaction only — `docs/CONCURRENCY_AND_LOCKING.md`.
  */
-export async function resolveManualRefundTask(
-  input: ManualRefundTaskResolution,
-  format: ClubFormat
-) {
+export async function resolveManualRefundTask(input: ManualRefundTaskResolution, format: ClubFormat) {
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => resolveOnce(input, format)); // #5355 review MEDIUM 2
+}
+
+async function resolveOnce(input: ManualRefundTaskResolution, format: ClubFormat) {
   const { taskId, resolution, note, actingMemberId } = input;
   const trimmedNote = normaliseManualPaymentNote(note);
   if (resolution === "dismissed" && !trimmedNote) throw new ManualBookingPaymentError("Say why this refund is being dismissed — a note is required.", 400);
@@ -168,15 +171,9 @@ export async function resolveManualRefundTask(
       where: { id: taskId },
       select: MANUAL_REFUND_TASK_RESOLUTION_SELECT,
     });
-    if (!task) {
-      throw new ManualBookingPaymentError("Refund task not found.", 404);
-    }
-    if (task.status !== ManualRefundTaskStatus.OPEN) {
-      throw new ManualBookingPaymentError(
-        "This refund task has already been closed.",
-        409
-      );
-    }
+    if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
+    if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
+    assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and
     // before any write, so no input reaches a money path - and asked of
     // `manual-refund-task-settlement-rules.ts`, the one client-safe home the
@@ -347,7 +344,7 @@ export async function resolveManualRefundTask(
             : ManualRefundTaskStatus.DISMISSED,
         completedByMemberId: actingMemberId,
         completedAt: now,
-        note: trimmedNote, ...(journalDismissal.outcome ? { dismissalOutcome: journalDismissal.outcome } : {}), // #5355: what the reason recorded, in the same claim
+        note: trimmedNote, ...CLEARED_SET_ASIDE, dismissalOutcome: journalDismissal.outcome, // #5355: what a dismissal's reason recorded (null on a completion), and no "not now" left
         // #3030: only a completion writes an amount. A dismissal deliberately
         // leaves it exactly as it was — including null — because DISMISSED means
         // "reviewed, and this system moved no money for this occurrence", and

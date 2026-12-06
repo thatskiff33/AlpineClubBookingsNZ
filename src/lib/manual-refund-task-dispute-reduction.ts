@@ -12,6 +12,8 @@ import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingDoorClock } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
+import { assertNoUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
+import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /**
  * #4516 (owner decision, 15 Nov 2026, comment 6893252570): REDUCE A DISPUTED CARD PAYMENT'S HAND-BACK BY A DISPUTE
@@ -31,7 +33,7 @@ import { prisma } from "@/lib/prisma";
 
 const SELECT = {
   id: true, bookingId: true, paymentId: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-  status: true, createdAt: true, amountCents: true, raisedAmountCents: true, booking: { select: { memberId: true } },
+  status: true, createdAt: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true, booking: { select: { memberId: true } },
 } satisfies Prisma.ManualRefundTaskSelect;
 
 /** What a reduction did: what the refund was, what it was reduced by and what is still owed. */
@@ -40,11 +42,18 @@ export type DisputedHandBackReduction = { taskId: string; wasCents: number; redu
 export const DISPUTED_HAND_BACK_REDUCTION_STALE_MESSAGE =
   "This refund changed while you were reducing it - refresh and try again.";
 
-export async function reduceDisputedHandBack(input: {
+type ReductionInput = {
   taskId: string; actingMemberId: string;
   /** What the officer's confirmation showed: still owed, and the reduction. Either changed since is a stale screen. */
   expectedAmountCents: number; expectedReducedByCents: number;
-}): Promise<DisputedHandBackReduction> {
+};
+
+/** #5355 (review MEDIUM 2): a reopen an older server left unfinished is finished first, then the reduction runs once more. */
+export async function reduceDisputedHandBack(input: ReductionInput): Promise<DisputedHandBackReduction> {
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => reduceOnce(input));
+}
+
+async function reduceOnce(input: ReductionInput): Promise<DisputedHandBackReduction> {
   // `INV-LOCK-004`: the journal is read outside the transaction.
   const { journal } = await resolveBookingDoorClock();
   // `INV-LOCK-006`: it waits for lock(1) behind the same holders the dismissal does.
@@ -55,6 +64,7 @@ export async function reduceDisputedHandBack(input: {
     await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: input.taskId }, select: SELECT });
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
+    assertNoUnfinishedReopen(task);
     if (task.amountCents === null || task.amountCents !== input.expectedAmountCents) throw new ManualBookingPaymentError(DISPUTED_HAND_BACK_REDUCTION_STALE_MESSAGE, 409);
     // The dismissal's own decision: its Payment row, then the booking's disputes re-read under every lock above.
     const decision: JournalHandBackDismissal = await decideJournalHandBackDismissal(tx, task, "dismissed");
