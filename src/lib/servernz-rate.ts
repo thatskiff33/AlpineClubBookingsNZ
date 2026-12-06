@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ClubFormat } from "@/lib/club-format";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
   OTHER_LODGE_BOUNDS,
@@ -29,6 +30,25 @@ import {
  * - Integer cents in range → `cents / 100`, whose shortest decimal form is the
  *   exact dollars-and-cents value, so JSON prints `45.5` for 4550.
  */
+
+/**
+ * The currency every non-member rate is in: the Alpine Central Server's NEW
+ * ZEALAND DOLLARS. The server is a New Zealand service listing New Zealand
+ * lodges, and its rates are dollars on the wire (this module's contract,
+ * `servernz-api-schemas.ts`, the 0..99999.99 dollar bound). It is a fact about
+ * the central server, not about the club, so it is deliberately NOT the club's
+ * currency setting: a euro club still sees these rates labelled NZD (#5748).
+ * The one source of that code; the forms take it through `serverRateFormat`.
+ */
+export const SERVER_RATE_CURRENCY = "NZD";
+
+/**
+ * The club's format with the currency set to the central server's, so a rate
+ * is labelled and written as NZD in the club's own locale.
+ */
+export function serverRateFormat(format: ClubFormat): ClubFormat {
+  return { ...format, currencyCode: SERVER_RATE_CURRENCY };
+}
 
 /** The server's name for each rate: the column name without `Cents`. */
 export const SERVER_RATE_WIRE_NAMES = {
@@ -77,7 +97,7 @@ export const serverRateWireShape = Object.fromEntries(
     SERVER_RATE_WIRE_NAMES[field],
     z
       .number()
-      .refine((v) => serverRateToCents(v) !== null, "Rates are 0 to 99999.99 dollars, at most two decimal places")
+      .refine((v) => serverRateToCents(v) !== null, `Rates are 0 to 99999.99 ${SERVER_RATE_CURRENCY}, at most two decimal places`)
       .nullable()
       .optional(),
   ]),

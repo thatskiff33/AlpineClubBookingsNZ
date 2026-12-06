@@ -119,6 +119,7 @@ import { buildXeroRecordActivityUrl } from "@/lib/xero-record-links";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { adminHref } from "@/lib/admin-hubs";
 import { useClubFormat } from "@/components/club-format-provider";
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { formatFinanceNumber } from "@/lib/finance-format";
 
 // #2264 — the id of the single hint shared by the three amount filter boxes.
@@ -962,7 +963,7 @@ export default function PaymentsPage() {
             <div className="space-y-1">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs" htmlFor="payment-amount-exact">Gross amount exact</Label>
+                  <Label className="text-xs" htmlFor="payment-amount-exact">{amountFieldLabel("Gross amount exact", format)}</Label>
                   <MoneyInput
                     id="payment-amount-exact"
                     value={amountExact}
@@ -975,7 +976,7 @@ export default function PaymentsPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs" htmlFor="payment-amount-min">Gross amount min</Label>
+                  <Label className="text-xs" htmlFor="payment-amount-min">{amountFieldLabel("Gross amount min", format)}</Label>
                   <MoneyInput
                     id="payment-amount-min"
                     value={amountMin}
@@ -988,7 +989,7 @@ export default function PaymentsPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs" htmlFor="payment-amount-max">Gross amount max</Label>
+                  <Label className="text-xs" htmlFor="payment-amount-max">{amountFieldLabel("Gross amount max", format)}</Label>
                   <MoneyInput
                     id="payment-amount-max"
                     value={amountMax}
@@ -1002,7 +1003,7 @@ export default function PaymentsPage() {
                 </div>
               </div>
               <FieldHint id={PAYMENT_AMOUNT_HINT_ID}>
-                Amounts in dollars, matched against the gross amount captured —
+                Amounts in {format.currencyCode}, matched against the gross amount captured —
                 before any refund. Example: 125.00
               </FieldHint>
               {/* The refusal sits with the boxes that cause it, not in a banner

@@ -14,8 +14,8 @@ Members is a **membership** permission area: membership view to read and export,
 membership **edit** to create, edit, import, or bulk-update. Some actions cross
 into other areas — the member's **credit** and **Xero link** controls need
 **finance** edit, and merging a duplicate or changing a privileged member's login
-email is **Full Admin only**. Money is entered in dollars and stored as integer
-cents; dates are NZ date-only.
+email is **Full Admin only**. Money is entered as a plain number such as `25.00` and
+stored as integer cents; dates are NZ date-only.
 
 ## When you'd use it
 

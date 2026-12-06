@@ -11,6 +11,7 @@
  * nothing.
  */
 
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { AgeTier, PaymentStatus } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
@@ -69,11 +70,11 @@ describe("the payments list's applied-query vocabulary", () => {
     // The schema's parse is TOTAL: one refused value 400s the whole query and
     // `fetchData` keeps the previous rows on screen.
     for (const status of APPLIED_PAYMENT_STATUS_VALUES) {
-      expect(adminPaymentsQuerySchema.safeParse({ status }).success).toBe(true);
+      expect(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ status }).success).toBe(true);
       expect(isAppliedPaymentStatus(status)).toBe(true);
     }
     for (const rejected of ["succeeded", "SUCCESS", "", "all-of-them"]) {
-      expect(adminPaymentsQuerySchema.safeParse({ status: rejected }).success).toBe(
+      expect(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ status: rejected }).success).toBe(
         false,
       );
       expect(isAppliedPaymentStatus(rejected)).toBe(false);
@@ -86,13 +87,13 @@ describe("the payments list's applied-query vocabulary", () => {
     // rows on screen belong to the last request that succeeded. Publishing that
     // value as applied reported a narrowing the API refused (review, 14 Aug 2026).
     const exact = "n".repeat(APPLIED_PAYMENTS_SEARCH_MAX_CHARS);
-    expect(adminPaymentsQuerySchema.safeParse({ search: exact }).success).toBe(
+    expect(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ search: exact }).success).toBe(
       true,
     );
     expect(isAppliedPaymentsSearch(exact)).toBe(true);
 
     const tooLong = `${exact}n`;
-    expect(adminPaymentsQuerySchema.safeParse({ search: tooLong }).success).toBe(
+    expect(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ search: tooLong }).success).toBe(
       false,
     );
     expect(isAppliedPaymentsSearch(tooLong)).toBe(false);
@@ -100,7 +101,7 @@ describe("the payments list's applied-query vocabulary", () => {
     // The schema TRIMS before it measures, so the mirror has to as well: this is
     // 100 characters of search inside 120 characters of string.
     const padded = `          ${exact}          `;
-    expect(adminPaymentsQuerySchema.safeParse({ search: padded }).success).toBe(
+    expect(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ search: padded }).success).toBe(
       true,
     );
     expect(isAppliedPaymentsSearch(padded)).toBe(true);
@@ -123,7 +124,7 @@ describe("the payments list's applied-query vocabulary", () => {
 
   it("agrees with the schema about which date strings are applied", () => {
     expect(
-      adminPaymentsQuerySchema.safeParse({ lastUpdatedFrom: "2026-08-01" }).success,
+      adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ lastUpdatedFrom: "2026-08-01" }).success,
     ).toBe(true);
     expect(isAppliedPaymentsDate("2026-08-01")).toBe(true);
     // Both refuse a well-shaped string that names no real day (ALP-574).
@@ -136,7 +137,7 @@ describe("the payments list's applied-query vocabulary", () => {
       "2026-08-01T00:00:00Z",
     ]) {
       expect(
-        adminPaymentsQuerySchema.safeParse({ lastUpdatedFrom: date }).success,
+        adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse({ lastUpdatedFrom: date }).success,
       ).toBe(false);
       expect(isAppliedPaymentsDate(date)).toBe(false);
     }

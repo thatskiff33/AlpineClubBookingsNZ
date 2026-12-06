@@ -29,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   ADMIN_FORBIDDEN_SAVE_REASON,
@@ -80,6 +81,7 @@ export function OtherLodgesPanel({
 }: {
   ancestorRendersViewOnlyBanner?: boolean;
 }) {
+  const format = useClubFormat();
   // Same edit gate as the club's own lodges: the write route enforces lodge:edit,
   // so a lodge:view admin sees this panel read-only.
   const canEdit = useAdminAreaEditAccess("lodge");
@@ -181,7 +183,7 @@ export function OtherLodgesPanel({
   }
 
   async function submitForm() {
-    const problem = formProblem(form);
+    const problem = formProblem(form, format);
     if (problem) {
       setError(problem);
       return;

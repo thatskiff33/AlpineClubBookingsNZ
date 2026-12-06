@@ -2,6 +2,7 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -205,7 +206,7 @@ export function DeadCardRefundsPanel({
     target === null || paidBack !== "partial"
       ? null
       : partialCents === null || partialCents === 0
-        ? "Enter the amount paid back, in dollars and cents."
+        ? invalidAmountMessage(format, { what: "the amount paid back" })
         : partialCents >= target.owedCents
           ? `Part of it must be less than the ${formatCents(target.owedCents, format)} still owed. If all of it was paid back, choose Paid back in full.`
           : null;
@@ -489,7 +490,7 @@ export function DeadCardRefundsPanel({
               </fieldset>
               {paidBack !== null && target ? (
                 <div className="space-y-1">
-                  <Label htmlFor={amountId}>Amount paid back</Label>
+                  <Label htmlFor={amountId}>{amountFieldLabel("Amount paid back", format)}</Label>
                   <MoneyInput
                     id={amountId}
                     value={paidBack === "full" ? formatCentsPlain(target.owedCents) : amountInput}

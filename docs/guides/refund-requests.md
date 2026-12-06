@@ -44,7 +44,7 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
 
 ### Approve or reject a refund appeal
 
-1. On a pending appeal, click **Review**. Set the **Refund Amount ($)** (pre-filled
+1. On a pending appeal, click **Review**. Set the **Refund Amount** (pre-filled
    to the smaller of the requested and maximum refundable amount; the max is shown)
    and optional **Admin Notes** (visible to the member).
 2. Click **Approve & Refund** — a dialog repeats the refund amount and asks
@@ -222,7 +222,7 @@ in one batch ([Moving in from your old system](moving-in.md#6-credit-post-the-op
 
 1. On the **Opening credits** card, click **Import opening credits** and choose
    a CSV. It needs a **Member ID** or **Email** column and one amount column:
-   **Amount** in dollars or **Amount Cents**. **First Name**, **Last Name** and
+   **Amount** (a plain number such as `25.50`) or **Amount Cents**. **First Name**, **Last Name** and
    **Description** are optional. A file holds up to 500 rows; a zero amount is
    skipped and a negative one refused.
 2. The preview shows the matched members, the rows to fix, the total to post,
@@ -274,7 +274,7 @@ This is a review queue — its per-review inputs:
 | --- | --- | --- |
 | Status filter | Pending / Approved / Rejected / All | Default is Pending; synced to the URL |
 | Reset | Restore Pending | Always visible; disabled at defaults; preserves unrelated URL context |
-| Refund Amount ($) | The amount to refund | Entered in dollars; capped at the remaining refundable amount |
+| Refund Amount | The amount to refund | The label names the club’s currency, such as **Refund Amount (NZD)**; enter a plain number such as `25.00`; capped at the remaining refundable amount |
 | Admin Notes | Note visible to the member | Optional |
 | Notify choice (approve/reject) | Whether the member is emailed | Recorded in the audit log either way |
 | Approve / Reject (credit) | Action a manual credit adjustment | Two-person rule: the requester cannot approve |
