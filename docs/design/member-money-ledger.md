@@ -822,10 +822,16 @@ What the ledger holds when the child's invoice or charges change before the
 release (#5478 review): the successor covers the invoice as created, planned
 against the child's journal as it is when the cover is released. If the stay
 charge changed meanwhile (an edit took it from 4,500c to 7,500c while the
-invoice still bills 4,500c), no plan covers the charge whole, so no successor
-is written: the conflict stays visible, and in the sweep's work set, rather
-than the ledger claiming a cover the invoice does not bill. An
-increase from an edit is billed by its own supplementary invoice. An update of the
+invoice still bills 4,500c), the invoice's lines no longer equal the stay
+charge's live gross, so the re-plan is a `STAY_CENTS` conflict and no successor
+is written. A stated limit: the invoice does bill 4,500c of that stay, and the
+edit's extra 3,000c is covered as a slice by its own supplementary invoice, yet
+no manifest ever covers the first 4,500c. The conflict stays visible for good,
+and stays in the sweep's work set, where every payments run (every 15 minutes)
+re-plans it to the same answer. The successor is not planned from the journal
+as it stood when the conflict was raised: the conflict row freezes no
+component, and the re-plan against the journal as it is now is also what keeps
+a successor from covering a stay cancelled since. An update of the
 child's invoice stands on the successor once it exists; an update recorded
 before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
 so (manifests are write-once). It loses nothing: an update copies the issued
