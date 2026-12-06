@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   queries: [] as Array<Record<string, unknown>>,
 }));
 
+// The NZD-only fill guard (ALP-877) reads the club's format: pin it to NZD.
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => ({ currencyCode: "NZD", locale: "en-NZ" }) }));
 vi.mock("@/lib/prisma", () => {
   const db = {
     serverNzSettings: {

@@ -55,7 +55,7 @@ export function feesFillAvailable(format: Pick<ClubFormat, "currencyCode">): boo
 }
 
 /** What an officer reads when the Fees-page fill is not available to their club (`feesFillAvailable`). */
-export const FEES_FILL_NOT_NZD_TEXT = `Not filled: the Fees page is not in ${SERVER_RATE_CURRENCY} and the central server takes New Zealand dollars, so enter this lodge's rates in ${SERVER_RATE_CURRENCY} by hand.`;
+export const FEES_FILL_NOT_NZD_TEXT = `The Fees-page fill is only for clubs whose currency is ${SERVER_RATE_CURRENCY}: the central server takes New Zealand dollars, so enter this lodge's rates in ${SERVER_RATE_CURRENCY} by hand.`;
 
 /**
  * The club's format with the currency set to the central server's, so a rate

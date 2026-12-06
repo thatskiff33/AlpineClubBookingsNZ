@@ -186,9 +186,11 @@ The fill is available only for a club whose currency is NZD, because the
 central server takes New Zealand dollars and the Fees page's rates are copied
 as they are, with no conversion. For a club in any other currency the switch is
 unavailable, saving it on is refused, and a lodge whose switch was already on
-is never filled: enter that lodge's rates in NZD by hand.
+is never filled: enter that lodge's rates in NZD by hand. Figures the fill
+copied before this change stay on the lodge, and on the central server
+labelled NZD, until you replace them.
 
-**When upgrading:** for a club in NZD, the switch starts on for your lodge, so the rates and dates
+**When upgrading:** the switch starts on for your lodge. For a club in NZD, the rates and dates
 you typed are replaced from the Fees page at the next upload after the
 upgrade (the audit log keeps the values replaced). Check the Non-Member rates
 on **Admin → Fees** first, or turn the switch off if you want to keep typing

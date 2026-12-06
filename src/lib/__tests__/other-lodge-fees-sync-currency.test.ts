@@ -92,7 +92,7 @@ describe("the Fees-page fill by the club's currency (ALP-877)", () => {
   it("gives the reason in words an officer can read", () => {
     expect(FEES_FILL_PROBLEM_TEXT["currency-not-nzd"]).toBe(FEES_FILL_NOT_NZD_TEXT);
     expect(FEES_FILL_NOT_NZD_TEXT).toBe(
-      "Not filled: the Fees page is not in NZD and the central server takes New Zealand dollars, so enter this lodge's rates in NZD by hand.",
+      "The Fees-page fill is only for clubs whose currency is NZD: the central server takes New Zealand dollars, so enter this lodge's rates in NZD by hand.",
     );
   });
 
