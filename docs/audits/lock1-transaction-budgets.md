@@ -265,7 +265,7 @@ the opener's callback.
 | `lib/late-capture-refund-hold.ts` | \$transaction | `holdLateCaptureForTreasurerIfRequired#1` | direct | defaults | budget |
 | `lib/manual-refund-task-dispute-reduction.ts` | \$transaction | `reduceDisputedHandBackOnce#1` | direct | defaults (#4998) | budget |
 | `lib/manual-refund-task-reopen.ts` | \$transaction | `reopenManualRefundTask#1` | direct | defaults | budget |
-| `lib/manual-refund-task-resolution.ts` | \$transaction | `resolveManualRefundTaskOnce#1` | direct | defaults | budget |
+| `lib/manual-refund-task-resolution.ts` | \$transaction | `resolveManualRefundTask#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `respondToMemberGuestConsent#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `expireMemberGuestConsent#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |

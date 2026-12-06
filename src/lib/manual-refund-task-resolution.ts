@@ -119,10 +119,6 @@ import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
  * first, inside the transaction only — `docs/CONCURRENCY_AND_LOCKING.md`.
  */
 export async function resolveManualRefundTask(input: ManualRefundTaskResolution, format: ClubFormat) {
-  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => resolveManualRefundTaskOnce(input, format)); // #5355 review MEDIUM 2
-}
-
-async function resolveManualRefundTaskOnce(input: ManualRefundTaskResolution, format: ClubFormat) {
   const { taskId, resolution, note, actingMemberId } = input;
   const trimmedNote = normaliseManualPaymentNote(note);
   if (resolution === "dismissed" && !trimmedNote) throw new ManualBookingPaymentError("Say why this refund is being dismissed — a note is required.", 400);
@@ -144,7 +140,7 @@ async function resolveManualRefundTaskOnce(input: ManualRefundTaskResolution, fo
   const { zone: clubZone, journal } = await resolveBookingDoorClock();
   const todayAtClub = clubToday(clubZone);
   const capacityRaceStripe = resolution === "completed" ? await readCapacityRaceStripeRefundedForTask(taskId) : null; // #4154 review (M1): a provider call, so here, bounded
-  const { chargeInvoice, ...result } = await prisma.$transaction(async (tx) => { // #3947: chargeInvoice is internal, never returned
+  const { chargeInvoice, ...result } = await finishingUnfinishedReopen(taskId, actingMemberId, () => prisma.$transaction(async (tx) => { // #3947: chargeInvoice is internal, never returned. #5355 review MEDIUM 2: run once more after finishing an older server's reopen
     // #3740 (concurrency F1): only the immutable `kind` is read unlocked. An
     // edit review takes lock(1) as this transaction's FIRST lock (INV-LOCK-002)
     // and only then reads what picks its money route, so nothing that route
@@ -646,7 +642,7 @@ async function resolveManualRefundTaskOnce(input: ManualRefundTaskResolution, fo
           : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
     };
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
   if (result.recordedRefund) {
     await recordBookingEvent({

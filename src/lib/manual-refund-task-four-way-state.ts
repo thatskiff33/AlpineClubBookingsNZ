@@ -25,6 +25,9 @@ export const CLEARED_FOUR_WAY_STATE = { dismissalOutcome: null, ...CLEARED_SET_A
 /** What a dismissal recorded (#5355): the one exported name the label map, the queue, the UI and the server share. */
 export type HandBackDismissalOutcome = ManualRefundTaskDismissalOutcome;
 
+/** #5355: what four-way dismissals closed on a booking, as its member's page reads them (`CardShortfallTaskStatuses`). */
+export type FourWayDismissedParts = { bankPart: boolean; handBackCents: number };
+
 /** An OPEN task still carrying a dismissal's outcome: a reopen the old colour made and did not finish. */
 export function hasUnfinishedReopen(task: { status: string; dismissalOutcome: HandBackDismissalOutcome | null }): boolean {
   return task.status === "OPEN" && Boolean(task.dismissalOutcome);

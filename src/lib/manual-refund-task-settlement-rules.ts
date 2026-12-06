@@ -1,5 +1,5 @@
 import type { ManualRefundTaskKind, ManualRefundTaskStatus } from "@prisma/client";
-
+import type { FourWayDismissedParts } from "@/lib/manual-refund-task-four-way-state";
 import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
 import { sumInternetBankingLateCashCreditCents } from "@/lib/internet-banking-late-cash-credit";
 import { openCardRefundOwedCents, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
@@ -113,15 +113,10 @@ export type CardRefundState = "settled" | "on-its-way" | "paid-another-way" | "s
 /**
  * #4097: where a card refund shortfall's cancel stands, read by the booking and payment-link pages and handed to
  * the pure narrative: each part's task status, and the card part's own refund (#4125: a dead one too, `stalled`).
- * #5355 (Q1): `declined`, what the member declined and the club kept: the bank part, and a cash cancel's own hand-back.
+ * #5355: what four-way dismissals closed (a bank part; cash cancels' own hand-back cents): `declined`, kept (Q1), and `raisedInError`, never "being refunded" (review LOW 5).
  */
-/** #5355: what a four-way dismissal closed on a booking: a card shortfall's bank part, and cancellation hand-backs' cents. */
-type FourWayDismissedParts = { bankPart: boolean; handBackCents: number };
-
 export type CardShortfallTaskStatuses = Partial<Record<CancelCardShortfallPart, "OPEN" | "COMPLETED" | "DISMISSED">> & {
-  card?: CardRefundState; declined?: FourWayDismissedParts;
-  /** #5355 (review LOW 5): parts dismissed as raised in error, which the page never says are being refunded. */
-  raisedInError?: FourWayDismissedParts;
+  card?: CardRefundState; declined?: FourWayDismissedParts; raisedInError?: FourWayDismissedParts;
 };
 
 /** Which part of a card refund shortfall this task is, or null for any other task. */
