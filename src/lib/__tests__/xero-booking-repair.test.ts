@@ -6953,7 +6953,7 @@ describe("runBookingXeroRepair", () => {
             actions: [],
             details: expect.objectContaining({ noRefundNote: "credit-release-sweep", closeAmountCents: 6000 }),
           });
-          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that credit is released \(#4380\)\. Do not record it by hand in Xero/);
+          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that credit is released\. Do not record it by hand in Xero/);
           expect(sweepWaitFinding(bookingReport)?.summary).not.toMatch(/Record .* as a refund by hand/);
 
           // Once its note was asked for, nothing is named.

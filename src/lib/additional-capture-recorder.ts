@@ -114,6 +114,12 @@ export type CaptureRecorder =
        */
       alreadyRecordedCents: number;
       /**
+       * #4380: of `alreadyRecordedCents`, the credit-release sweep's share
+       * (absent where it has none). The receipt stores it on its plan, so the
+       * refund-note cap knows what the plan left to the sweep.
+       */
+      creditReleaseCents?: number;
+      /**
        * A paying invoice names this capture and what it bills cannot be read.
        * The receipt refuses; nothing is guessed.
        */
@@ -189,7 +195,7 @@ export async function readCaptureRecorder(
   });
   const alreadyRecordedCents = base.alreadyRecordedCents + share.ownCents;
   if (alreadyRecordedCents >= (capture?.amountCents ?? 0)) return { kind: "credit-release-sweep" };
-  return { ...base, alreadyRecordedCents };
+  return { ...base, alreadyRecordedCents, creditReleaseCents: share.ownCents };
 }
 
 type NamingInvoice = SupplementaryOperation & { localModel: string | null; localId: string | null };

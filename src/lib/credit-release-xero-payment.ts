@@ -15,12 +15,21 @@ import { createAuditLog } from "@/lib/audit";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { readCreditReleaseCaptureShare, type CreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
 import {
+  CREDIT_RELEASE_PAYMENT_LOCAL_MODEL,
+  CREDIT_RELEASE_PAYMENT_ROLE,
+  creditReleaseLinkedCents,
+  creditReleaseReceiptInvoiceId,
+  readCreditReleasePaymentLinks,
+} from "@/lib/credit-release-payment-link";
+import {
   creditReleaseShareFromPlan,
   planCreditReleasePayments,
   type AskLedgerRow,
   type CreditReleasePaymentItem,
 } from "@/lib/credit-release-payment-plan";
 import { sendAdminXeroSyncErrorAlert } from "@/lib/email";
+import { answerKeptLateCaptureRefunds } from "@/lib/kept-late-capture-change-receipt";
+import { findLateCapturePaymentIntents } from "@/lib/late-capture-xero-receipt";
 import logger from "@/lib/logger";
 import { ownRunningClaim } from "@/lib/xero-operation-outcome-guard";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -69,9 +78,16 @@ import { buildXeroIdempotencyKey, sanitizeForJson } from "@/lib/xero-sync";
  * PARTIAL repair record no payment where a capture it pays from overlaps this
  * sweep's share ({@link unpaidGapPayloadIfOverlapping}). All read outside any
  * transaction and fail closed.
+ *
+ * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): A LATE CAPTURE ON A CANCELLED BOOKING
+ * is recorded only once the one late-capture decision says Xero owes its
+ * receipt (`readLateCaptureDecision`): kept, or its approved refund closed as
+ * paid another way. While a treasurer decides it waits; refunded, it is never
+ * recorded and is counted as `refunded`. Neither writes anything or alerts
+ * anyone, and neither uses up the run's `limit`. Once one is recorded, any
+ * refund of it already taken gets its note (`answerKeptLateCaptureRefunds`),
+ * since the late-capture verdict reads this sweep's link as the receipt.
  */
-export const CREDIT_RELEASE_PAYMENT_ROLE = "CREDIT_RELEASE_PAYMENT";
-export const CREDIT_RELEASE_PAYMENT_LOCAL_MODEL = "PaymentTransaction";
 
 /** A failed recording is retried no sooner than this, and no more than the cap. */
 export const CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS = 60 * 60 * 1000;
@@ -96,6 +112,8 @@ export type CreditReleasePaymentRunResult = {
   held: number;
   failed: number;
   waiting: number;
+  /** #4380: late captures on a cancelled booking refunded rather than kept, so nothing is recorded for them. */
+  refunded: number;
 };
 
 export type CreditReleasePaymentDeps = {
@@ -143,7 +161,7 @@ export async function recordCreditReleasePayments(
 ): Promise<CreditReleasePaymentRunResult> {
   const deps = { ...PRODUCTION_DEPS, ...options.deps };
   const now = options.now ?? new Date();
-  const result: CreditReleasePaymentRunResult = { recorded: 0, held: 0, failed: 0, waiting: 0 };
+  const result: CreditReleasePaymentRunResult = { recorded: 0, held: 0, failed: 0, waiting: 0, refunded: 0 };
 
   // Payments with a credit-release request AND a captured card payment, recent enough to be live
   // work: a booking whose request nobody paid, or one recorded long ago, never fills the slice.
@@ -188,58 +206,135 @@ export async function recordCreditReleasePayments(
     select: { localId: true },
   });
   const done = new Set(recordedLinks.map((link) => link.localId));
-  const paymentIds = candidates
+  const pending = candidates
     .filter((candidate) => candidate.transactions.some((row) => !done.has(row.id)))
-    .map((candidate) => candidate.id)
-    .slice(0, options.limit ?? 25);
+    .map((candidate) => candidate.id);
 
-  for (const paymentId of paymentIds) {
-    const payment = await prisma.payment.findUnique({
-      where: { id: paymentId },
-      select: {
-        bookingId: true,
-        xeroInvoiceId: true,
-        transactions: {
-          where: { kind: PaymentTransactionKind.ADDITIONAL },
-          orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-          select: {
-            id: true,
-            source: true,
-            status: true,
-            reason: true,
-            amountCents: true,
-            carriedAskCents: true,
-            withdrawnAt: true,
-            stripePaymentIntentId: true,
-          },
-        },
-      },
-    });
-    if (!payment) continue;
-    const plan = planCreditReleasePayments(payment.transactions as AskLedgerRow[]);
-    for (const askRowId of plan.unexplainedRowIds) {
-      if (done.has(askRowId)) continue;
-      result.held += 1;
-      await alertOnce(
-        `credit-release-payment-unexplained:${askRowId}`,
-        payment.bookingId,
-        "A card payment for credit used in Xero could not be matched",
-        "The member paid by card for credit that was used in Xero, but the booking's payment requests since then could not be matched to it with certainty, so nothing was recorded in Xero. Please record the card payment against the booking's invoice by hand.",
-      );
-    }
-    for (const item of plan.items) {
-      if (done.has(item.askRowId)) continue;
-      // #4494: this capture's whole credit-release share, read off THIS run's plan
-      // by the one fold `readCreditReleaseCaptureShare` uses (`creditReleaseShareFromPlan`).
-      const capture = {
-        share: creditReleaseShareFromPlan(plan, item.capturedByIntentId),
-        amountCents: payment.transactions.find((row) => row.id === item.capturedByRowId)?.amountCents ?? 0,
-      };
-      const outcome = await recordOne({ item, capture, payment, deps, now });
-      result[outcome] += 1;
-    }
+  // #4380: a payment whose every undone item stood down for a late capture's
+  // treasurer used no Xero call, so it does not use up the run's limit.
+  const limit = options.limit ?? 25;
+  let used = 0;
+  for (const paymentId of pending) {
+    if (used >= limit) break;
+    if (await sweepPayment({ paymentId, done, result, deps, now })) used += 1;
   }
   return result;
+}
+
+/** One payment's undone items. True where it did more than stand down (`limit`). */
+async function sweepPayment({
+  paymentId,
+  done,
+  result,
+  deps,
+  now,
+}: {
+  paymentId: string;
+  done: ReadonlySet<string>;
+  result: CreditReleasePaymentRunResult;
+  deps: CreditReleasePaymentDeps;
+  now: Date;
+}): Promise<boolean> {
+  const payment = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    select: {
+      bookingId: true,
+      xeroInvoiceId: true,
+      booking: { select: { status: true } },
+      transactions: {
+        where: { kind: PaymentTransactionKind.ADDITIONAL },
+        orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+        select: {
+          id: true,
+          source: true,
+          status: true,
+          reason: true,
+          amountCents: true,
+          carriedAskCents: true,
+          withdrawnAt: true,
+          stripePaymentIntentId: true,
+        },
+      },
+    },
+  });
+  if (!payment) return false;
+  let usedSlot = false;
+  const plan = planCreditReleasePayments(payment.transactions as AskLedgerRow[]);
+  const unexplained = plan.unexplainedRows.filter((row) => !done.has(row.askRowId));
+  const undone = plan.items.filter((item) => !done.has(item.askRowId));
+  // #4380: a late capture stands down while a treasurer decides, or once refunded -
+  // held or not, so a partly refunded one alerts nobody until it is kept.
+  const lateCaptures = await findLateCapturePaymentIntents(
+    [...unexplained, ...undone].map((row) => row.capturedByIntentId),
+  );
+  const standDowns = new Map<string, Promise<"waiting" | "refunded" | null>>();
+  const standDownOf = (intent: string): Promise<"waiting" | "refunded" | null> => {
+    if (!lateCaptures.has(intent)) return Promise.resolve(null);
+    let standDown = standDowns.get(intent);
+    if (!standDown) {
+      standDown = lateCaptureStandDown(intent, payment.booking?.status ?? null);
+      standDowns.set(intent, standDown);
+    }
+    return standDown;
+  };
+  for (const { askRowId, capturedByIntentId } of unexplained) {
+    const stoodDown = await standDownOf(capturedByIntentId);
+    if (stoodDown) {
+      result[stoodDown] += 1;
+      continue;
+    }
+    usedSlot = true;
+    result.held += 1;
+    await alertOnce(
+      `credit-release-payment-unexplained:${askRowId}`,
+      payment.bookingId,
+      "A card payment for credit used in Xero could not be matched",
+      "The member paid by card for credit that was used in Xero, but the booking's payment requests since then could not be matched to it with certainty, so nothing was recorded in Xero. Please record the card payment against the booking's invoice by hand.",
+    );
+  }
+  for (const item of undone) {
+    const intent = item.capturedByIntentId;
+    const late = lateCaptures.has(intent);
+    const stoodDown = await standDownOf(intent);
+    if (stoodDown) {
+      result[stoodDown] += 1;
+      continue;
+    }
+    usedSlot = true;
+    // #4494: this capture's whole credit-release share, read off THIS run's plan
+    // by the one fold `readCreditReleaseCaptureShare` uses (`creditReleaseShareFromPlan`).
+    const capture = {
+      share: creditReleaseShareFromPlan(plan, intent),
+      amountCents: payment.transactions.find((row) => row.id === item.capturedByRowId)?.amountCents ?? 0,
+    };
+    const outcome = await recordOne({ item, capture, payment, deps, now });
+    result[outcome] += 1;
+    // #4380: a refund of it already taken gets its note now (never throws).
+    if (outcome === "recorded" && late) await answerKeptLateCaptureRefunds(intent);
+  }
+  return usedSlot;
+}
+
+/**
+ * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): WHETHER THE SWEEP STANDS DOWN FOR A
+ * LATE CAPTURE ON A CANCELLED BOOKING, by the one decision every other
+ * recorder asks (`readLateCaptureDecision`). A treasurer still deciding
+ * (`awaiting-decision`): `waiting`, recorded once they keep it. Refunded with
+ * no receipt owed: `refunded`, never recorded - the money went back. Null
+ * otherwise (kept, or its approved refund closed as paid another way): the
+ * sweep records it as for any capture. A stand-down writes nothing and alerts
+ * nobody, so a later keep or reopen is seen by the next run.
+ */
+async function lateCaptureStandDown(
+  paymentIntentId: string,
+  bookingStatus: string | null,
+): Promise<"waiting" | "refunded" | null> {
+  // Imported here, as the capture's own receipt worker does: that module reaches the outbox.
+  const { readLateCaptureDecision } = await import("@/lib/xero-supplementary-invoice-late-capture");
+  const decision = await readLateCaptureDecision({ paymentIntentId, bookingStatus });
+  if (decision.state === "awaiting-decision") return "waiting";
+  if (decision.state === "refunded" && decision.recordCents === 0) return "refunded";
+  return null;
 }
 
 async function recordOne({
@@ -394,17 +489,7 @@ async function recordOne({
  * reads. Null when the sweep has not recorded the capture. Reads only.
  */
 export async function readCreditReleaseReceiptInvoiceId(paymentIntentId: string): Promise<string | null> {
-  const link = await prisma.xeroObjectLink.findFirst({
-    where: {
-      role: CREDIT_RELEASE_PAYMENT_ROLE,
-      active: true,
-      metadata: { path: ["paymentIntentId"], equals: paymentIntentId },
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { metadata: true },
-  });
-  const invoiceId = asRecord(link?.metadata)?.invoiceId;
-  return typeof invoiceId === "string" && invoiceId.length > 0 ? invoiceId : null;
+  return creditReleaseReceiptInvoiceId(await readCreditReleasePaymentLinks(paymentIntentId));
 }
 
 /**
@@ -430,19 +515,13 @@ export async function gapPaymentOverlapsCreditRelease(input: {
     if (typeof intent !== "string") continue;
     const [share, links, capture, recorded] = await Promise.all([
       readCreditReleaseCaptureShare(intent),
-      prisma.xeroObjectLink.findMany({
-        where: { role: CREDIT_RELEASE_PAYMENT_ROLE, active: true, metadata: { path: ["paymentIntentId"], equals: intent } },
-        select: { metadata: true },
-      }),
+      readCreditReleasePaymentLinks(intent),
       prisma.paymentTransaction.findUnique({ where: { stripePaymentIntentId: intent }, select: { amountCents: true } }),
       readRecordedByPrimaryOrGap(intent, figures?.atLink),
     ]);
     const amountCents = capture?.amountCents ?? 0;
     // A link with no recorded figure is read as all of the capture: fail closed.
-    const linkedCents = links.reduce((sum, link) => {
-      const cents = asRecord(link.metadata)?.amountCents;
-      return sum + (typeof cents === "number" ? cents : amountCents);
-    }, 0);
+    const linkedCents = creditReleaseLinkedCents(links, amountCents);
     const swept = { held: share.held, ownCents: Math.max(share.ownCents, linkedCents) };
     if (!creditReleaseShareOverlaps(recorded, swept, amountCents)) continue;
     await alertOnce(

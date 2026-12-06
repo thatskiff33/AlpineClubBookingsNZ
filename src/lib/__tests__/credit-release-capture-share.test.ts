@@ -5,7 +5,11 @@ import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 const mocks = vi.hoisted(() => ({ prisma: {} }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
-import { creditReleaseSweptCents, readCreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
+import {
+  creditReleaseSweptCents,
+  readCreditReleaseCaptureShare,
+  readCreditReleaseCaptureShareAsCaptured,
+} from "@/lib/credit-release-capture-share";
 
 /*
   #4253 (`INV-ADDPAY-046`): how much of one capture the credit-release sweep records, so the
@@ -69,6 +73,55 @@ describe("readCreditReleaseCaptureShare", () => {
   });
 });
 
+/*
+  #4380 (`INV-PAY-110`): the refund-note cap sizes the capture's own receipt, which was planned
+  net of the share BEFORE any refund. The live share reads nothing once the refund lands.
+*/
+describe("readCreditReleaseCaptureShareAsCaptured (#4380)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1" });
+  });
+
+  const chain = (status: string) => [
+    ask({ id: "r1" }),
+    ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status, stripePaymentIntentId: "pi_edit" }),
+  ];
+
+  it.each([["REFUNDED"], ["PARTIALLY_REFUNDED"]])(
+    "MUTATION: a capture since %s still reads the share it landed with, where the live share reads none",
+    async (status) => {
+      store.paymentTransaction.findMany.mockResolvedValue(chain(status));
+      await expect(readCreditReleaseCaptureShare("pi_edit", store as never)).resolves.toMatchObject({ ownCents: 0 });
+      await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    },
+  );
+
+  it("reads as the live share for a capture nothing was refunded from, and nothing for a request never paid", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue(chain("SUCCEEDED"));
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    store.paymentTransaction.findMany.mockResolvedValue(chain("FAILED"));
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 0, held: false });
+  });
+
+  it("restores only the capture asked about: another capture's refund still ends its own chain", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue([
+      ask({ id: "r0", status: "REFUNDED", stripePaymentIntentId: "pi_other" }),
+      ...chain("REFUNDED"),
+    ]);
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_other", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+  });
+
+  it("stays held where the chain's carrying cannot be traced", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue([
+      ask({ id: "r1" }),
+      ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 1_000, status: "REFUNDED", stripePaymentIntentId: "pi_edit" }),
+    ]);
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 0, held: true });
+  });
+});
+
 describe("creditReleaseSweptCents (#4494)", () => {
   it("MUTATION: is all of the net cash for a capture the sweep holds - it has no plan item, so its own share is 0", () => {
     expect(creditReleaseSweptCents({ ownCents: 0, held: true }, 5_000)).toBe(5_000);
@@ -91,8 +144,7 @@ describe("creditReleaseShareFromPlan (#4494 fix round, the one fold)", () => {
         { askRowId: "a2", ownCents: 2_500, capturedByRowId: "c1", capturedByIntentId: "pi_1" },
         { askRowId: "a3", ownCents: 9_999, capturedByRowId: "c2", capturedByIntentId: "pi_2" },
       ],
-      unexplainedRowIds: ["a0"],
-      unexplainedCaptureIntentIds: ["pi_1"],
+      unexplainedRows: [{ askRowId: "a0", capturedByIntentId: "pi_1" }],
     };
     expect(creditReleaseShareFromPlan(plan, "pi_1")).toEqual({ ownCents: 3_500, held: true });
     expect(creditReleaseShareFromPlan(plan, "pi_2")).toEqual({ ownCents: 9_999, held: false });

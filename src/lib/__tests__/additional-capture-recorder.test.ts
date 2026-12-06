@@ -255,7 +255,8 @@ describe("readCaptureRecorder (B, C)", () => {
         ledgerRow({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_edit" }),
       ]);
       const recorder = await readCaptureRecorder({ ...input, paymentIntentId: "pi_edit", bookingModificationId: null }, store as never);
-      expect(recorder).toMatchObject({ kind: "receipt", alreadyRecordedCents: 4_000 });
+      // #4380: the sweep's part named apart, for the receipt's stored plan.
+      expect(recorder).toMatchObject({ kind: "receipt", alreadyRecordedCents: 4_000, creditReleaseCents: 4_000 });
     });
 
     it("stands down for a capture the sweep holds for an officer", async () => {

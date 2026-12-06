@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { PaymentTransactionKind } from "@prisma/client";
+import { PaymentStatus, PaymentTransactionKind } from "@prisma/client";
 
 import {
   creditReleaseShareFromPlan,
@@ -9,6 +9,7 @@ import {
   type AskLedgerRow,
 } from "@/lib/credit-release-payment-plan";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -31,11 +32,39 @@ export async function readCreditReleaseCaptureShare(
   paymentIntentId: string,
   store: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
 ): Promise<CreditReleaseCaptureShare> {
+  return creditReleaseShareFromPlan(planCreditReleasePayments(await readAskLedger(paymentIntentId, store)), paymentIntentId);
+}
+
+/**
+ * #4380 (`INV-PAY-110`): the share AS THE CAPTURE LANDED, whatever was refunded
+ * since. A refund turns the capture's row REFUNDED or PARTIALLY_REFUNDED, and
+ * the plan above then drops or holds it; the capture's own receipt was planned
+ * net of the share before that. So the reader sizing that receipt for a refund
+ * note asks this, never the live share, which reads nothing once the refund it
+ * is sizing has landed.
+ */
+export async function readCreditReleaseCaptureShareAsCaptured(
+  paymentIntentId: string,
+  store: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
+): Promise<CreditReleaseCaptureShare> {
+  const rows = (await readAskLedger(paymentIntentId, store)).map((row) =>
+    row.stripePaymentIntentId === paymentIntentId && isCapturedTransactionStatus(row.status)
+      ? { ...row, status: PaymentStatus.SUCCEEDED }
+      : row,
+  );
+  return creditReleaseShareFromPlan(planCreditReleasePayments(rows), paymentIntentId);
+}
+
+/** The payment's ADDITIONAL rows, oldest first: the chain both shares fold. None for an unknown intent. */
+async function readAskLedger(
+  paymentIntentId: string,
+  store: Pick<Prisma.TransactionClient, "paymentTransaction">,
+): Promise<AskLedgerRow[]> {
   const capture = await store.paymentTransaction.findUnique({
     where: { stripePaymentIntentId: paymentIntentId },
     select: { paymentId: true },
   });
-  if (!capture) return { ownCents: 0, held: false };
+  if (!capture) return [];
   const rows = await store.paymentTransaction.findMany({
     where: { paymentId: capture.paymentId, kind: PaymentTransactionKind.ADDITIONAL },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
@@ -50,7 +79,7 @@ export async function readCreditReleaseCaptureShare(
       stripePaymentIntentId: true,
     },
   });
-  return creditReleaseShareFromPlan(planCreditReleasePayments(rows as AskLedgerRow[]), paymentIntentId);
+  return rows as AskLedgerRow[];
 }
 
 /**

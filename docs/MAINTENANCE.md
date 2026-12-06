@@ -1938,7 +1938,8 @@ planned none - the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND`
 with what was paid back: record that refund by hand in Xero against the
 invoice that records the payment. It is report-only and keeps appearing after
 you do. Where the credit-release sweep holds the payment, the close keeps
-waiting for its note, which is queued once that credit is released (#4380):
+waiting for its note, which is queued once the sweep records the payment (#4380;
+where the close came first the sweep never records it, and no note follows):
 the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`, also
 report-only, and the dialog says the same. Do not record that refund by hand,
 or the note that follows credits it a second time. A close made

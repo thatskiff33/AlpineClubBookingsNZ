@@ -30,7 +30,7 @@ export type PaidAnotherWayReceiptDocument = "kept-invoice" | "capture-receipt";
  *   (`paidAnotherWayCaptureReceiptRefusal`);
  * - where another writer records all of it (#4381, owner decision 28 Nov
  *   2026): the credit-release sweep, nothing to queue and the plan stays
- *   `after-receipt` (`recorded-elsewhere`, accepted until #4380); any other
+ *   `after-receipt` (`recorded-elsewhere`, until the sweep records it); any other
  *   writer, nothing (`none`), so the dialog says to record the refund by
  *   hand. One invoice in Xero that records the whole capture never reaches
  *   here: the paid-another-way verdict reads it as the receipt, and the note
@@ -80,9 +80,9 @@ export async function paidAnotherWayReceiptDocument(
 /**
  * #4381 (owner decision 28 Nov 2026 on #4381): another writer records the
  * whole capture and the verdict found no one invoice in Xero to credit. The
- * credit-release sweep's hold keeps its `after-receipt` plan (accepted until
- * #4380); anything else cannot be credited for certain, so nothing is
- * promised and the treasurer records the refund by hand.
+ * credit-release sweep's hold keeps its `after-receipt` plan (waiting until
+ * the sweep records it); anything else cannot be credited for certain, so
+ * nothing is promised and the treasurer records the refund by hand.
  */
 async function recordedByAnotherWriter(
   db: Prisma.TransactionClient,

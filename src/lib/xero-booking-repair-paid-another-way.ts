@@ -248,8 +248,8 @@ export function addPaidAnotherWayReceiptFinding({
   if (!failed && changeCapture && (receiptRowLive || receiptStoodDown || changeCapture.found?.route !== "change-invoice")) {
     // #4381 (owner decision 28 Nov 2026): another writer records the capture
     // (or the capture's receipt stood down for one) and the verdict names no
-    // one invoice in Xero to credit. The credit-release sweep's hold (accepted
-    // until #4380) keeps the close's waiting key, so its note follows later:
+    // one invoice in Xero to credit. The credit-release sweep's hold (waiting
+    // until the sweep records it) keeps the close's waiting key, so its note follows later:
     // named as waiting, never to record by hand. Anything else - parts on two
     // documents, or an invoice not yet in Xero - is named for an officer to
     // record by hand. One the verdict does name was answered above.
@@ -365,7 +365,7 @@ function addRecordByHandFinding(
  * #4381 (owner decision 28 Nov 2026 on #4381;
  * `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`): a close whose capture
  * the credit-release sweep holds. It keeps its waiting key, so the nightly note
- * step queues its note once an invoice in Xero names the capture (#4380). A
+ * step queues its note once the sweep records the capture (#4380). A
  * refund recorded by hand meanwhile would be credited a second time, so this
  * says not to. Report-only. Not once any note of the close was asked for.
  */
@@ -380,7 +380,7 @@ function addCreditReleaseWaitFinding(
   addFinding(findings, {
     code: "PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE",
     severity: "info",
-    summary: `A late card payment whose refund was paid another way is held as released credit, so it has no Xero refund credit note yet. One for ${amount} is queued automatically once that credit is released (#4380). Do not record it by hand in Xero, or it would be credited twice.`,
+    summary: `A late card payment whose refund was paid another way is held as released credit, so it has no Xero refund credit note yet. One for ${amount} is queued automatically once that credit is released. Do not record it by hand in Xero, or it would be credited twice.`,
     safeToAutoApply: false,
     details: {
       ...details,
