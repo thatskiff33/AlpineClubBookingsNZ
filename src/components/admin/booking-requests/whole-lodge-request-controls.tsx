@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { type ClubDateFormat, formatStayDate } from "@/lib/club-time";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -353,7 +354,7 @@ export function MemberWholeLodgeApprovalFields({
 
       <div className="space-y-1">
         <Label htmlFor={`whole-lodge-price-${requestId}`}>
-          Total price override (optional)
+          {amountFieldLabel("Total price override", format, "optional")}
         </Label>
         <MoneyInput
           id={`whole-lodge-price-${requestId}`}

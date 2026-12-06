@@ -2,6 +2,7 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 import Link from "next/link";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -395,7 +396,6 @@ export function PublicBookingRequestsPanel({
     New Zealand dollars was shown NZD here whatever it had configured.
   */
   const format = useClubFormat();
-  const { currencyCode } = format;
   const formatDateTime = useInstantFormatter();
   const { hutLeaderLabel } = useClubIdentity();
   const searchParams = useSearchParams();
@@ -890,7 +890,7 @@ export function PublicBookingRequestsPanel({
         if (pricingMode === "OVERALL_TOTAL") {
           const totalCents = dollarsToCents(optionTotalInputValue(request, optionId));
           if (totalCents == null) {
-            throw new Error(`Enter ${optionLabel(optionId).toLowerCase()} total in dollars and cents, up to 2 decimal places`);
+            throw new Error(invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} total` }));
           }
           return {
             id: optionId,
@@ -908,7 +908,7 @@ export function PublicBookingRequestsPanel({
           );
           if (rateCents == null) {
             throw new Error(
-              `Enter ${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate in dollars and cents, up to 2 decimal places`
+              invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate` })
             );
           }
           return { ...combo, rateCents };
@@ -1258,7 +1258,7 @@ export function PublicBookingRequestsPanel({
         if (priceRaw != null && priceRaw.trim() !== "") {
           const cents = dollarsToCents(priceRaw);
           if (cents == null) {
-            throw new Error("Enter the price override as a dollar amount");
+            throw new Error(invalidAmountMessage(format, { what: "the price override" }));
           }
           payload.priceOverrideCents = cents;
         }
@@ -2064,7 +2064,7 @@ export function PublicBookingRequestsPanel({
                                 <div className="mt-2 flex flex-wrap items-end gap-3">
                                   <div className="space-y-1">
                                     <Label htmlFor={`price-${request.id}-${optionId}`}>
-                                      Total ({currencyCode})
+                                      {amountFieldLabel("Total", format)}
                                     </Label>
                                     <MoneyInput
                                       id={`price-${request.id}-${optionId}`}

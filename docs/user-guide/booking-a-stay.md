@@ -132,7 +132,7 @@ It is not a confirmed booking.
 ### 3. Review, confirm, and the hold policies
 
 Step 3, **Review & Confirm**, shows your nights, your party, and the quote in
-dollars before you commit. Just above the Confirm / **Continue to Payment**
+the club's currency before you commit. Just above the Confirm / **Continue to Payment**
 button, a **Cancellation and refunds** box shows the club's current
 cancellation schedule for your lodge and check-in: how much of what you pay
 comes back if you later cancel, depending on how close to check-in you cancel.
@@ -323,7 +323,7 @@ These flows are the "Public quote requester" and "School contact" journeys in
 | Dietary/allergy notes | If your club collects them, each member you add to a booking — you included — brings the note from their own profile, copied once for this stay. The booking form does not ask for them. To change a note for this trip only, or to add one for a guest without a login, contact the club: booking officers can edit the stay's copy without touching anyone's profile. Only booking officers and the hut leader running the stay see them |
 | Naming your party | Where a booking was set up from a headcount rather than a list of names — a whole-lodge or a school/organisation booking — the club emails you as check-in approaches asking you to fill the real names in, more often in the last couple of days. The names are what the lodge chore list and arrival roster print. Renaming somebody does not change their age group or the price. **It never holds up your stay:** come whether or not you got to it, and tell the lodge on arrival |
 
-Prices are shown in dollars (formatted from the cents the club stores). The
+Prices are shown in the club's currency (formatted from the cents the club stores). The
 policies behind minimum stay, group discount, and cancellation are set by the
 club — see the operator [Booking Policies](../guides/booking-policies.md) guide
 and [`booking-dates-and-capacity.md`](../invariants/booking-dates-and-capacity.md).

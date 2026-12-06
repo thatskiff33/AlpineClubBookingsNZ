@@ -251,7 +251,7 @@ function coverPrimaryInvoiceLines(input: {
   if ("problem" in stayTax) return conflict("TAX_CENTS", `the stay's tax cannot be shared across its lines: ${stayTax.problem}`);
   if ("problem" in feeTax) return conflict("TAX_CENTS", `the change fee's tax cannot be shared across its line: ${feeTax.problem}`);
   const lineTaxCents = [...stayTax.lineTaxCents, ...feeTax.lineTaxCents];
-  const taxed = lines.map((line, index) => ({ ...line, taxAmount: lineTaxCents[index]! / 100 })); // Xero uses dollars
+  const taxed = lines.map((line, index) => ({ ...line, taxAmount: lineTaxCents[index]! / 100 })); // Xero takes whole units, not cents
   return {
     outcome: "COVERED",
     lines: taxed,

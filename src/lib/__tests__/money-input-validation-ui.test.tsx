@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CancellationRulesEditor } from "@/components/admin/booking-policies/cancellation-rules-editor";
@@ -107,7 +107,7 @@ describe("the defect the owner decision was actually about", () => {
 
       // The admin is told, rather than left with a silently zeroed fee.
       expect(screen.getByRole("alert").textContent).toContain(
-        "Enter a fee in dollars and cents",
+        "Enter a fee. For $25.00, enter 25.00.",
       );
       // What they typed is still on screen to correct.
       expect(feeBox().value).toBe(entry);
@@ -154,7 +154,7 @@ describe("a refused money amount is visible in the UI", () => {
     typeInto("25.00x");
 
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("Enter a fee in dollars and cents");
+    expect(alert.textContent).toContain("Enter a fee. For $25.00, enter 25.00.");
 
     // The box still shows exactly what was typed — it does not snap back and
     // pretend the entry never happened.

@@ -10,7 +10,7 @@ import {
  *
  * The admin list routes validate their query string with zod and answer a bad
  * one with `{ error, details: <zod flatten()> }` and a 400. The useful sentence
- * is the FIELD message — "Enter an amount in dollars and cents…", "Amount max
+ * is the FIELD message — "Enter an amount. For $125.00, enter 125.00…", "Amount max
  * must be greater than or equal to amount min" — not the generic `error`.
  *
  * This exists because the payments screen used to run `if (res.ok) { … }` with

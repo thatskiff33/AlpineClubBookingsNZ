@@ -52,7 +52,7 @@ every page in this folder reads the same way. Each guide uses this order:
    in prose — the screenshot harness only reaches whole pages by URL, so those
    in-page steps carry no screenshot by design.
 4. **What it costs / what to expect** — the member-facing equivalent of a
-   settings table: what you pay (always shown in **dollars**, formatted from the
+   settings table: what you pay (always shown in **the club's currency**, formatted from the
    integer cents the club stores), what the policy actually does, and the timing
    you should expect. A table where there are figures or options to compare. The
    heading is **"What it costs / what to expect"** on guides whose section covers
@@ -71,8 +71,9 @@ Conventions carried through every guide, matching the domain rules in
   Member, Guest` is the default order; `Guest, Member` is used when the journey
   starts as a guest (as [Joining the club](joining-the-club.md) does, before a
   login exists).
-- **Money** is always shown in dollars (e.g. `$90.00`). The club stores every
-  amount in integer cents; the app formats it to dollars everywhere you see it.
+- **Money** is always shown in the club's currency (e.g. `$90.00` for a New
+  Zealand club). The club stores every amount in integer cents; the app formats
+  it in the club's currency everywhere you see it.
 - **Dates** are NZ date-only **lodge nights**. A stay from check-in to check-out
   is counted in nights, never in hours or time zones — "7 Sept — 9 Sept" is two
   nights (7th and 8th).
