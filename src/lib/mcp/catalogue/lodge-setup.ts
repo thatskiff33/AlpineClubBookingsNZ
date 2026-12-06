@@ -164,7 +164,7 @@ export const LODGE_SETUP_MCP_ACTIONS: readonly McpAction[] = [
     id: "update_other_lodge",
     title: "Change this club's Other lodges entry",
     summary:
-      "Officer: changes this club's own entry in the Other lodges registry (`id` of an owned row from `list_other_lodges`); another club's entry is refused. Send only what changes: rates in integer cents, season dates `YYYY-MM-DD`, `amenities` replaces the whole list, `ratesFromFees` fills rates and dates from the Fees page. The booking officer's email address and phone number are changed on the website. The change is uploaded to the Alpine Central Server, which every club reads. Answers the row and the upload's outcome.",
+      "Officer: changes this club's own entry in the Other lodges registry (`id` of an owned row from `list_other_lodges`); another club's entry is refused. Send only what changes: rates in integer cents, season dates `YYYY-MM-DD`, `amenities` replaces the whole list, `ratesFromFees` fills rates and dates from the Fees page, and can be turned on only when the club's currency is NZD (the central server takes New Zealand dollars). The booking officer's email address and phone number are changed on the website. The change is uploaded to the Alpine Central Server, which every club reads. Answers the row and the upload's outcome.",
     method: "PATCH",
     path: "/api/admin/other-lodges/[id]",
     params: routeIdParamsSchema,
