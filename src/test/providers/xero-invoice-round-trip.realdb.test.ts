@@ -132,12 +132,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       orderBy: { postingKey: "asc" },
     }),
     credits: await prisma.memberCredit.count({ where: { memberId: MEMBER_ID } }),
-    // Each Xero payment the sync saw, at the amount Xero holds (in dollars, as stored).
+    // Each Xero payment the sync saw, at the amount Xero holds, as stored: integer cents under `amountCents` (#5749).
     paymentLinks: (await prisma.xeroObjectLink.findMany({
       where: { localId: PAYMENT_ID, role: "INVOICE_PAYMENT" },
       select: { xeroObjectId: true, metadata: true },
       orderBy: { xeroObjectId: "asc" },
-    })).map((link) => ({ id: link.xeroObjectId, amount: (link.metadata as { amount?: unknown } | null)?.amount })),
+    })).map((link) => ({ id: link.xeroObjectId, amountCents: (link.metadata as { amountCents?: unknown } | null)?.amountCents })),
     events: await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID }, select: { id: true, type: true }, orderBy: { id: "asc" } }),
   });
   const sync = (invoiceId: string) => inbound.reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST, { skipSubscriptionRefresh: true });
@@ -166,7 +166,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       payment: { status: "PENDING", xeroInvoiceId: invoiceId, transactions: [] },
       ledger: [],
       credits: 0,
-      paymentLinks: [{ amount: 50 }],
+      paymentLinks: [{ amountCents: 5_000 }],
     });
 
     // The rest arrives: Xero reports PAID and the app settles the full price once.
@@ -183,7 +183,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         { kind: "GUEST_NIGHT", amountCents: NIGHT_CENTS, postingKey: `confirmation:${BOOKING_ID}:night:${GUEST_ID}:2026-09-11` },
       ],
       credits: 0,
-      paymentLinks: [{ amount: 50 }, { amount: 30 }],
+      paymentLinks: [{ amountCents: 5_000 }, { amountCents: 3_000 }],
     });
 
     // A repeat sync of the same Xero state posts nothing and moves nothing.

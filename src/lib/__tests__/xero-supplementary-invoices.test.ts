@@ -659,6 +659,26 @@ describe("createXeroSupplementaryInvoice mixed-sign components (#1356)", () => {
     expect(createPayments).not.toHaveBeenCalled();
     expect(mocks.recordSupplementaryInvoiceManifest).not.toHaveBeenCalled();
   });
+
+  // #5749: the payment link's builder refuses a fraction of a cent, and it runs after Xero holds the
+  // payment. A net that is not whole cents is refused before anything is sent, so that can never happen.
+  it("MUTATION: refuses a net that is not whole cents before anything is sent to Xero", async () => {
+    await expect(
+      createXeroSupplementaryInvoice({
+        format: CLUB_FORMAT_TEST,
+        bookingId: "bk1",
+        priceDiffCents: 1234.5,
+        changeFeeCents: 1000,
+        bookingModificationId: "mod_fraction",
+        syncOperation: xeroClaim("op_fraction"),
+      }),
+    ).rejects.toThrow("Supplementary invoice net amount must be whole cents, got 2234.5");
+
+    expect(mocks.bookingFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+    expect(mocks.retryXeroWriteWithContactRepair).not.toHaveBeenCalled();
+    expect(createPayments).not.toHaveBeenCalled();
+  });
 });
 
 /**
