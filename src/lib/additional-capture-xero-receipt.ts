@@ -474,8 +474,7 @@ export async function recordAdditionalCaptureReceipt(
             legs: [{ target: candidate.target, invoiceId: candidate.invoiceId, amountCents: capturedCents }],
             capturedCents,
             date: String(owned.date ?? ""),
-            targetInvoiceIds: [candidate.invoiceId],
-            creditReleaseCents,
+            targetInvoiceIds: [candidate.invoiceId], creditReleaseCents,
           }),
           paymentTransactionId,
           paymentIntentId,
@@ -551,8 +550,7 @@ export async function recordAdditionalCaptureReceipt(
       legs,
       capturedCents,
       date,
-      targetInvoiceIds: invoiceIdsForReceiptTargets(targets, primaryInvoiceId),
-      creditReleaseCents,
+      targetInvoiceIds: invoiceIdsForReceiptTargets(targets, primaryInvoiceId), creditReleaseCents,
     });
     // Stored BEFORE the Xero call, under the same anchor lock, after the
     // ordered target list is read again. No new key. A lost claim sends nothing.
