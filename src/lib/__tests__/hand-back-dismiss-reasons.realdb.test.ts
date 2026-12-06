@@ -24,7 +24,11 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  *   kept twice, it posts the second close-out under the chain's next key.
  * - Netting (`INV-PAY-117`): a paid cancel nets a set-aside edit refund, and nets a duplicate dismissed as raised in
  *   error only once.
- * - Races (`INV-LOCK-001`..`003`): every pair has one winner; the loser writes no batch and no audit row.
+ * - A hand-back the journal holds no debt for (review MEDIUM 1): kept with R01 and no R05, an unapplied close-out;
+ *   without R01, nothing. A reopen an older server left unfinished is finished by the next door (review MEDIUM 2).
+ * - A second keep repeats the first close-out's tax split, whatever the club's rate is by then (review LOW 6).
+ * - Races (`INV-LOCK-001`..`003`): every pair has one winner; the loser writes no batch and no audit row, and the
+ *   batches and balances are the winner's alone.
  *
  * DATABASE_URL must point at the race database before any import builds the Prisma client.
  */
@@ -217,9 +221,10 @@ async function cleanup() {
       expect(await batches(id)).toBe(batchesBefore);
       expect(openTaskOwedCents([await taskRow(taskId)]).handBackCents).toBe(10_000);
       expect(await db.auditLog.count({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.set-aside" } })).toBe(1);
-      // Still payable as before.
+      // Still payable as before; the completion's claim clears the set-aside (review LOW 7).
+      // MUTATION: dropping CLEARED_SET_ASIDE from the resolution claim leaves a COMPLETED row reading as set aside.
       await markPaid(taskId);
-      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED" });
+      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", setAsideAt: null, setAsideNote: null, setAsideByMemberId: null });
       await expectConsistent(id);
     });
   });
@@ -258,6 +263,149 @@ async function cleanup() {
       // MUTATION: keying the close-out on its base (not the chain tip) posts nothing the second time: the debt stays open.
       expect(await eventOf(`${memberMoneyEventKeys.refundCloseOut(taskId)}|after|${reversal}`)).not.toBeNull();
       expect(await balances(id)).toEqual(expected);
+      await expectConsistent(id);
+    });
+  });
+
+  describe("a hand-back the journal holds no debt for (review MEDIUM 1)", () => {
+    /** A cash hand-back raised before M4d: the task row alone, no R05, on a booking whose R01 may or may not be posted. */
+    const bareTask = async (id: string) => (await db.manualRefundTask.create({ data: {
+      bookingId: id, paymentId: `${id}-payment`, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+      reason: `Booking ${id} cancelled, refund by hand.` } })).id;
+    const journalsBalance = async (bookingId: string) => {
+      const journals = await db.memberMoneyJournal.findMany({ where: { lines: { some: { bookingId } } }, select: { lines: { select: { side: true, amountCents: true } } } });
+      for (const journal of journals) expect(journal.lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0)).toBe(0);
+    };
+
+    it("member declined, R01 posted and no R05: an unapplied close-out, Dr the owner's receivable / Cr booking revenue", async () => {
+      const id = await settledBankBooking();
+      const taskId = await bareTask(id);
+      const before = await balances(id);
+
+      await answer(taskId, "club-keeps");
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+      const lines = (await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.lines ?? [];
+      // MUTATION: returning "nothing" when no R05 is live leaves the kept money out of revenue: no close-out at all.
+      expect(lines.filter((l) => l.account === "MEMBER_RECEIVABLE").map((l) => `${l.side} ${l.amountCents}`)).toEqual(["DEBIT 10000"]);
+      expect(lines.filter((l) => l.account === "BOOKING_REVENUE").map((l) => `${l.side} ${l.grossCents ?? l.amountCents}`)).toEqual(["CREDIT 10000"]);
+      expect(lines.some((l) => l.account === "REFUND_PAYABLE" || l.account === "BANK" || l.account === "CASH")).toBe(false);
+      const after = await balances(id);
+      expect([after.BANK, after.CASH]).toEqual([before.BANK, before.CASH]);
+      await journalsBalance(id);
+    });
+
+    it("kept, reopened, then marked paid ends where a straight Mark paid of the same task does (its R14 unapplied)", async () => {
+      const straightId = await settledBankBooking();
+      await markPaid(await bareTask(straightId));
+      const expected = await balances(straightId);
+
+      const id = await settledBankBooking();
+      const taskId = await bareTask(id);
+      await answer(taskId, "club-keeps");
+      await reopen(taskId);
+      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).not.toBeNull();
+      await markPaid(taskId);
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
+      expect(await balances(id)).toEqual(expected);
+      await journalsBalance(id);
+    });
+
+    it("raised in error with no R05 posts nothing: there is no debt to withdraw", async () => {
+      const id = await settledBankBooking();
+      const taskId = await bareTask(id);
+      const batchesBefore = await batches(id);
+
+      await answer(taskId, "raised-in-error");
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" });
+      expect(await batches(id)).toBe(batchesBefore);
+    });
+
+    it("no R01 (the journal is not active for the booking): member declined posts nothing", async () => {
+      const id = `${PREFIX}${++sequence}`;
+      await createHistoryBooking(db, names, id, { payment: { amountCents: 20_000, source: "INTERNET_BANKING" } });
+      expect(await eventOf(memberMoneyEventKeys.bookingCharge(id))).toBeNull();
+      const taskId = await bareTask(id);
+
+      await answer(taskId, "club-keeps");
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+      expect(await eventOf(memberMoneyEventKeys.refundCloseOut(taskId))).toBeNull();
+      expect(await batches(id)).toBe(0);
+    });
+  });
+
+  describe("a reopen an older server left unfinished (review MEDIUM 2)", () => {
+    /** What the old colour's reopen writes: OPEN, the closure cleared, the outcome (and any close-out) left as they were. */
+    const oldColourReopen = (taskId: string) => db.manualRefundTask.update({ where: { id: taskId },
+      data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
+    const finishAudits = async (taskId: string) => (await db.auditLog.findMany({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.reopen" }, select: { metadata: true } }))
+      .filter((row) => (row.metadata as { finishesOlderReopen?: string } | null)?.finishesOlderReopen === "true").length;
+
+    it("kept, reopened by the old colour, then marked paid: the door finishes the reopen first and ends equal to a straight Mark paid", async () => {
+      const straight = await cashCancel();
+      await markPaid(straight.taskId);
+      const expected = await balances(straight.id);
+
+      const { id, taskId } = await cashCancel();
+      await answer(taskId, "club-keeps");
+      await oldColourReopen(taskId);
+      expect(await taskRow(taskId)).toMatchObject({ status: "OPEN", dismissalOutcome: "CLUB_KEEPS" });
+      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).toBeNull();
+
+      await markPaid(taskId);
+
+      // MUTATION: dropping assertNoUnfinishedReopen from the resolution door leaves the close-out live and posts R14 unapplied.
+      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
+      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).not.toBeNull();
+      expect((await eventOf(memberMoneyEventKeys.handBackPaid(taskId)))?.journal?.applications.reduce((sum, a) => sum + a.amountCents, 0)).toBe(10_000);
+      expect(await balances(id)).toEqual(expected);
+      expect(await finishAudits(taskId)).toBe(1);
+      await expectConsistent(id);
+    });
+
+    it("raised in error, reopened by the old colour (which restored the debt), then set aside: the outcome is cleared and nothing posts twice", async () => {
+      const { id, taskId } = await cashCancel();
+      await answer(taskId, "raised-in-error");
+      await reopen(taskId);
+      // The old colour restored the debt as the new one does, and left the outcome: put it back as the old colour leaves it.
+      await db.manualRefundTask.update({ where: { id: taskId }, data: { dismissalOutcome: "RAISED_IN_ERROR" } });
+      const batchesBefore = await batches(id);
+
+      await answer(taskId, "not-now");
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "OPEN", dismissalOutcome: null, setAsideNote: "Officer's note: not-now" });
+      expect(await batches(id)).toBe(batchesBefore);
+      expect(await finishAudits(taskId)).toBe(1);
+      expect(openTaskOwedCents([await taskRow(taskId)]).handBackCents).toBe(10_000);
+      await expectConsistent(id);
+    });
+  });
+
+  describe("a second keep's tax (review LOW 6)", () => {
+    it("kept, reopened, the club's tax rate edited, kept again: the second close-out repeats the first's split", async () => {
+      const { id, taskId } = await cashCancel();
+      await answer(taskId, "club-keeps");
+      const first = (await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))!.journal!.lines.find((l) => l.account === "BOOKING_REVENUE")!;
+      expect(first.taxCents).toBeGreaterThan(0);
+      await reopen(taskId);
+      const reversal = (await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))!.journal!.reversedBy!.id;
+      const periods = await db.clubTaxSettings.findMany();
+      try {
+        if (periods.length === 0) await db.clubTaxSettings.create({ data: { id: `${PREFIX}tax`, taxRateBasisPoints: 900, effectiveFrom: new Date("2000-01-01") } });
+        else await db.clubTaxSettings.updateMany({ data: { taxRateBasisPoints: 900 } });
+
+        await answer(taskId, "club-keeps");
+      } finally {
+        if (periods.length === 0) await db.clubTaxSettings.deleteMany({ where: { id: `${PREFIX}tax` } });
+        else for (const period of periods) await db.clubTaxSettings.update({ where: { id: period.id }, data: { taxRateBasisPoints: period.taxRateBasisPoints } });
+      }
+
+      const second = (await eventOf(`${memberMoneyEventKeys.refundCloseOut(taskId)}|after|${reversal}`))!.journal!.lines.find((l) => l.account === "BOOKING_REVENUE")!;
+      // MUTATION: always splitting afresh on the tax anchor date gives the second keep the edited rate's tax.
+      expect([second.taxCode, second.grossCents, second.netCents, second.taxCents]).toEqual([first.taxCode, first.grossCents, first.netCents, first.taxCents]);
       await expectConsistent(id);
     });
   });
@@ -307,15 +455,28 @@ async function cleanup() {
       ["member declined", "club-keeps"],
       ["raised in error", "raised-in-error"],
     ] as const)("%s against Mark paid", async (_label, reason) => {
+      // What each winner alone leaves: its batch count and the booking's final balances.
+      const solo = async (door: (taskId: string) => Promise<unknown>) => {
+        const alone = await cashCancel();
+        const before = await batches(alone.id);
+        await door(alone.taskId);
+        return { newBatches: (await batches(alone.id)) - before, balances: await balances(alone.id) };
+      };
+      const paidAlone = await solo(markPaid);
+      const answeredAlone = await solo((taskId) => answer(taskId, reason));
       const { id, taskId } = await cashCancel();
       const auditsBefore = await audits(taskId);
 
-      const { settled, audits: after } = await race(taskId, id, () => answer(taskId, reason), () => markPaid(taskId));
+      const { settled, newBatches, audits: after } = await race(taskId, id, () => answer(taskId, reason), () => markPaid(taskId));
 
       expect(rejected(settled)).toHaveLength(1);
       expect(rejected(settled)[0]!.reason).toMatchObject({ status: 409 });
       expect(after - auditsBefore).toBe(1);
       const row = await taskRow(taskId);
+      // The loser wrote nothing: the batches and balances are exactly the winner's alone.
+      const winner = row.status === "COMPLETED" ? paidAlone : answeredAlone;
+      expect(newBatches).toBe(winner.newBatches);
+      expect(await balances(id)).toEqual(winner.balances);
       const r14 = await eventOf(memberMoneyEventKeys.handBackPaid(taskId));
       const closeOut = await eventOf(memberMoneyEventKeys.refundCloseOut(taskId));
       const withdrawn = (await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId)))?.journal?.reversedBy;
@@ -328,10 +489,12 @@ async function cleanup() {
       const { id, taskId } = await cashCancel();
       const auditsBefore = await audits(taskId);
 
-      const { settled, audits: after } = await race(taskId, id, () => answer(taskId, "club-keeps"), () => answer(taskId, "raised-in-error"));
+      const { settled, newBatches, audits: after } = await race(taskId, id, () => answer(taskId, "club-keeps"), () => answer(taskId, "raised-in-error"));
 
       expect(rejected(settled)).toHaveLength(1);
       expect(after - auditsBefore).toBe(1);
+      // One entry posted: the close-out or the withdrawal, one batch, never both.
+      expect(newBatches).toBe(1);
       const row = await taskRow(taskId);
       const closeOut = await eventOf(memberMoneyEventKeys.refundCloseOut(taskId));
       const withdrawn = Boolean((await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId)))?.journal?.reversedBy);
@@ -346,7 +509,8 @@ async function cleanup() {
       const { settled } = await race(taskId, id, () => answer(taskId, "not-now"), () => markPaid(taskId));
 
       expect(settled[1]!.status).toBe("fulfilled");
-      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED" });
+      // LOW 7: the completion's claim clears a "not now" that landed first, so a closed row never reads as set aside.
+      expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", setAsideAt: null, setAsideNote: null, setAsideByMemberId: null });
       const setAsideAudits = await db.auditLog.count({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.set-aside" } });
       expect(setAsideAudits).toBe(settled[0]!.status === "fulfilled" ? 1 : 0);
       if (settled[0]!.status === "rejected") expect(settled[0]!.reason).toMatchObject({ status: 409 });
