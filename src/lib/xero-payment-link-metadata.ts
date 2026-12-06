@@ -18,17 +18,17 @@
  * next rewrites it, and the reader takes both. Nothing sent to Xero is built
  * from this: it is local metadata only.
  */
+import type { Payment as XeroPayment } from "xero-node";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { asRecord, readNumber } from "@/lib/xero-json";
 
-/** What the inbound sync also records about a payment Xero reported. */
+/** What the inbound sync also records about a payment Xero reported, as Xero reported it. */
 type InboundPaymentFields = {
   creditNoteId?: string | null;
   date?: string | null;
-  paymentType?: string | null;
-  status?: string | null;
+  paymentType?: XeroPayment["paymentType"] | string | null;
+  status?: XeroPayment["status"] | string | null;
 };
-const INBOUND_PAYMENT_KEYS = ["creditNoteId", "date", "paymentType", "status"] as const satisfies readonly (keyof InboundPaymentFields)[];
 
 /**
  * A payment link's metadata: the invoice it pays, its amount in integer cents
@@ -38,13 +38,13 @@ const INBOUND_PAYMENT_KEYS = ["creditNoteId", "date", "paymentType", "status"] a
 export function invoicePaymentLinkMetadata(
   input: { invoiceId: string | null; amountCents: number | null } & InboundPaymentFields,
 ) {
-  const { invoiceId, amountCents, ...inbound } = input;
+  const { invoiceId, amountCents, creditNoteId, date, paymentType, status } = input;
   if (amountCents !== null && !Number.isSafeInteger(amountCents)) {
     throw new Error(`A payment link's amount must be whole cents, got ${amountCents}`);
   }
   // Named keys only, so no `amount` (or anything else) rides in on the input.
-  const extra: InboundPaymentFields = {};
-  for (const key of INBOUND_PAYMENT_KEYS) if (inbound[key] !== undefined) extra[key] = inbound[key];
+  const named: InboundPaymentFields = { creditNoteId, date, paymentType, status };
+  const extra = Object.fromEntries(Object.entries(named).filter(([, value]) => value !== undefined)) as InboundPaymentFields;
   return { invoiceId, amountCents, ...extra };
 }
 
