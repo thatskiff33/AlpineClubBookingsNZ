@@ -43,6 +43,21 @@ import {
 export const SERVER_RATE_CURRENCY = "NZD";
 
 /**
+ * Whether the Fees-page fill of the club's own Other lodge can be used: only
+ * when the club's currency IS the central server's. The fill copies the Fees
+ * page's rates as they are, with no conversion, so a club charging in another
+ * currency would have its figures shown and sent as NZ dollars. The ONE
+ * predicate: the fill itself, the save that turns it on and the screen all ask
+ * it (ALP-877; INV-SSOT).
+ */
+export function feesFillAvailable(format: Pick<ClubFormat, "currencyCode">): boolean {
+  return format.currencyCode === SERVER_RATE_CURRENCY;
+}
+
+/** What an officer reads when the Fees-page fill is not available to their club (`feesFillAvailable`). */
+export const FEES_FILL_NOT_NZD_TEXT = `The Fees-page fill is only for clubs whose currency is ${SERVER_RATE_CURRENCY}: the central server takes New Zealand dollars, so enter this lodge's rates in ${SERVER_RATE_CURRENCY} by hand.`;
+
+/**
  * The club's format with the currency set to the central server's, so a rate
  * is labelled and written as NZD in the club's own locale.
  */

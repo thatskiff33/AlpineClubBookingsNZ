@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   today: vi.fn(),
 }));
 
+// The NZD-only fill guard (ALP-877) reads the club's format: pin it to NZD.
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => ({ currencyCode: "NZD", locale: "en-NZ" }) }));
 vi.mock("@/lib/servernz-settings", () => ({ loadServerNzSettings: mocks.loadServerNzSettings }));
 vi.mock("@/lib/central-lodge-link", () => ({ resolveLocalLodgeForCentralId: mocks.resolveLocalLodgeForCentralId }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
@@ -199,8 +201,8 @@ describe("syncOwnOtherLodgesFromFees (#77)", () => {
 
   it("keeps the stored audit text's old shape exactly, whatever the club's currency (#5748)", async () => {
     // Stored text must not change: no thousands separator, a leading "$", two
-    // places. The club's format is not read here at all, so a euro club's
-    // record has the same shape as an NZD club's.
+    // places. The audit text never reads the club's format (the sync reads it
+    // only for the NZD-only fill guard, ALP-877), so its shape is fixed.
     mocks.otherLodgeFindUnique.mockResolvedValue({ ...stored, winterRateAdultCents: 120_000 });
     await syncOwnOtherLodgesFromFees("lodge saved", "admin-1");
     const { details } = mocks.createAuditLog.mock.calls[0][0];
