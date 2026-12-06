@@ -237,7 +237,7 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
  * Why "the club keeps it" is not offered on a task, or null where it is: the one rule the dialog's list and the door's
  * refusal both read (`INV-SSOT`, review LOW 4), each exclusion with its own message (`HAND_BACK_CLUB_KEEPS_NOT_OFFERED`).
  */
-export function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
+function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
   if (isEditRefundHandBackTask(task)) return "edit";
   if (isRefundRequestHandBackTask(task)) return "appeal";
   if (isNonCancellationHandBackTask(task)) return "other-refund";
