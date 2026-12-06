@@ -316,7 +316,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
       // #5721: the first run threw at the allocation before its completion wrote the card payment's link; the replay
       // that closes the row writes it, from the payment that run kept on the row, with no call to Xero to find it.
-      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amount: (PRICE - CREDIT) / 100 } }];
+      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amountCents: PRICE - CREDIT } }];
       expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
       // The first pass's refused allocation row stays FAILED, but the failures panel reads it as repaired, not active.
@@ -370,7 +370,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(sent).toEqual(oneInvoice);
       expect(paid, "no second card payment").toEqual(cardPayment);
       expect((await fullRow(invoiceRow)).status).toBe("SUCCEEDED");
-      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amount: (PRICE - CREDIT) / 100 } }];
+      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amountCents: PRICE - CREDIT } }];
       expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
 
       // A further Retry of the row (marked FAILED again by hand) adds none.

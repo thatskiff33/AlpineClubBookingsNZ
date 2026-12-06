@@ -22,6 +22,7 @@ import logger from "@/lib/logger";
 import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { asRecord } from "@/lib/xero-json";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import {
   buildXeroIdempotencyKey,
@@ -150,6 +151,8 @@ export async function createXeroSupplementaryInvoice(params: {
   // non-positive net belongs to the credit-note paths, so complete the
   // operation as skipped rather than billing a gross fee the member never paid.
   const netAmountCents = priceDiffCents + changeFeeCents;
+  // #5749 (`INV-MONEY-001`): refused before anything is sent. The payment link's builder refuses a fraction of a cent, and by then Xero holds the payment.
+  if (!Number.isSafeInteger(netAmountCents)) throw new Error(`Supplementary invoice net amount must be whole cents, got ${netAmountCents}`);
   if (netAmountCents <= 0) {
     if (syncOperation) {
       await completeXeroSyncOperation(syncOperation, {
@@ -585,10 +588,7 @@ export async function createXeroSupplementaryInvoice(params: {
                 xeroObjectId: paymentResponseBody.paymentID,
                 xeroObjectNumber: paymentResponseBody.invoiceNumber ?? null,
                 role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-                metadata: {
-                  invoiceId: created.invoiceID,
-                  amountCents: netAmountCents,
-                },
+                metadata: invoicePaymentLinkMetadata({ invoiceId: created.invoiceID, amountCents: netAmountCents }),
               },
             ]
           : []),

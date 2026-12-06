@@ -8,6 +8,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { readXeroInvoiceOperationOutcome } from "@/lib/xero-booking-invoice-outcome";
 import { isRecordedBookingInvoicePayment } from "@/lib/xero-inbound/object-links";
 import { asArray, asRecord, readNumber } from "@/lib/xero-json";
+import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 import {
   parsePrimaryInvoiceFeeAtLink,
   PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON,
@@ -134,9 +135,9 @@ export function repairedPartialInvoiceCompletion(
  * Xero reports on the invoice (a hand or bank-feed one, a part payment, one
  * since DELETED), so a link counts only when it is live money
  * (`isRecordedBookingInvoicePayment`) for this invoice at exactly the repair's
- * amount. The repair's own link stores `amountCents`; the create's and the
- * inbound sync's store Xero's dollar `amount`. Anything else is not this
- * payment, and the repair pays under its idempotency key as before.
+ * amount, read in either stored shape (`readPaymentLinkAmountCents`, #5749).
+ * Anything else is not this payment, and the repair pays under its idempotency
+ * key as before.
  */
 export function recordedRepairPayment(
   links: Array<{ xeroObjectId: string; xeroObjectType: string; role: string | null; metadata: unknown }>,
@@ -146,7 +147,7 @@ export function recordedRepairPayment(
     if (!isRecordedBookingInvoicePayment(link)) continue;
     const metadata = asRecord(link.metadata);
     if (metadata?.invoiceId !== repair.invoiceId) continue;
-    const amountCents = readNumber(metadata.amountCents) ?? providerAmountToCents(readNumber(metadata.amount));
+    const amountCents = readPaymentLinkAmountCents(metadata);
     if (amountCents === repair.amountCents) return { paymentId: link.xeroObjectId, amountCents };
   }
   return null;

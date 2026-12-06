@@ -1479,6 +1479,38 @@ note.
    repair to FAILED, and that row then needs Resolve in Xero or a by-hand
    check of the payment.
 
+   **How an invoice payment link stores its amount (#5749).** A booking
+   invoice's first run and its replay, a supplementary invoice, this repair,
+   and the inbound invoice, payment and credit-note syncs all build a payment
+   link's metadata in `xero-payment-link-metadata.ts`: `invoiceId` and
+   `amountCents` in integer cents, plus what the inbound syncs keep
+   (`creditNoteId`, `date`, `paymentType`, `status`). None writes `amount`.
+   There is one builder per unit the caller holds. The outbound writers hold
+   cents and call `invoicePaymentLinkMetadata`. The inbound syncs hold Xero's
+   dollars and call `invoicePaymentLinkMetadataFromXero`, which takes Xero's
+   payment and converts inside (`providerAmountToCents`), so an inbound sync
+   never passes an amount and cannot store dollars where cents are wanted.
+   That covers every writer of an `INVOICE_PAYMENT` or
+   `SUPPLEMENTARY_INVOICE_PAYMENT` link, the two roles whose amount is read,
+   and every link the inbound syncs write: the payment sync replaces the
+   metadata of a payment link of any role it finds, keeping the role, and the
+   credit-note sync writes `REFUND_PAYMENT` links. The cents builder
+   refuses an amount that is not whole cents; the supplementary invoice, whose
+   link is built after its payment is sent, refuses such a net before it
+   sends anything. A link
+   stored before #5749 carries Xero's dollars as `amount`. There is no
+   backfill: it keeps that shape until an inbound sync next rewrites it, so
+   both readers of the amount (`recordedRepairPayment` and the settled-cash
+   audit, `ib-settled-cash-audit.ts`) go through `readPaymentLinkAmountCents`,
+   which reads `amountCents` first and the older `amount` otherwise. This is
+   the stored shape only: what is sent to Xero, and the amount of every
+   payment sent, are unchanged. After a
+   rollback to a release before #5749, that release's audit lists a receipt
+   whose link was stored in cents as not judged until its inbound sync
+   rewrites the link; its repair check reads `amountCents` and is unaffected.
+   Nothing reads a `REFUND_PAYMENT` link's amount, so that role is unaffected
+   by a rollback.
+
    **Stuck RUNNING rows.** A row RUNNING longer than
    `STALE_RUNNING_XERO_OPERATION_MINUTES` (15) is stale (`xero-stale-operations.ts`).
    `isStaleRunningXeroOperation` takes the row and checks RUNNING itself,
