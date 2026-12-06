@@ -72,6 +72,11 @@ async function setAsideOnce(input: { taskId: string; note: string; actingMemberI
       outcome: "success",
       summary: "Bank or cash refund set aside: not dealt with now, still owed",
       details: input.note,
+      // `INV-PRIV-018`: the officer's note is staff working text about the member's money, never shown to the member
+      // (their timeline and data export read no `details`); declared rather than left to the default, so a later
+      // member-facing sentence is a visible readership change (`INV-PRIV-012`). The same note on the row
+      // (`setAsideNote`) is read only by the finance queue and its finance-scoped AI app shape, as the closure `note` is.
+      memberDisclosure: { visibility: "internal" },
       metadata: { taskId: task.id, bookingId: task.bookingId, paymentId: task.paymentId, amountCents: task.amountCents, kind: task.kind, dismissReason: "not-now" },
     }, tx);
     return { taskId: task.id, setAsideAt };
