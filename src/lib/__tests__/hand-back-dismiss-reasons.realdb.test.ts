@@ -44,6 +44,20 @@ vi.mock("@/lib/stripe", async (importOriginal) =>
 );
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
+/**
+ * A CANCEL MADE BEFORE M4d (#4516), for the proofs of review MEDIUM 1: the cancel posted its R04 (charges reversed, the
+ * retained part charged, the refund left as a credit on the member's receivable) and raised its hand-back task, and no
+ * R05 moved that credit to refund payable. The journal is append-only, so a posted R05 cannot be taken away again;
+ * while `preM4d.cancelling` is set the real cancel runs with only that one posting left out. Everything else in this
+ * file posts through the real `postHandBackObligation`.
+ */
+const preM4d = vi.hoisted(() => ({ cancelling: false }));
+vi.mock("@/lib/member-money/internal/hand-backs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/member-money/internal/hand-backs")>();
+  const postHandBackObligation: typeof real.postHandBackObligation = async (...args) => (preM4d.cancelling ? null : real.postHandBackObligation(...args));
+  return { ...real, postHandBackObligation };
+});
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-5355-";
 const names = historyNames(PREFIX);
@@ -77,6 +91,27 @@ async function cashCancel(): Promise<{ id: string; taskId: string }> {
   return { id, taskId: task.id };
 }
 
+/**
+ * That booking cancelled through the real door as a cancel made before M4d left it: R04 posted, the $100.00 hand-back
+ * task raised, no R05. The member's receivable carries the refund as a credit, and revenue holds the retained $100.00.
+ */
+async function preM4dCashCancel(): Promise<{ id: string; taskId: string }> {
+  const id = await settledBankBooking();
+  const { cancelBooking } = await import("@/lib/booking-cancel");
+  preM4d.cancelling = true;
+  try {
+    expect((await cancelBooking(id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+  } finally {
+    preM4d.cancelling = false;
+  }
+  const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id }, select: { id: true, amountCents: true } });
+  expect(task.amountCents).toBe(10_000);
+  expect(await eventOf(memberMoneyEventKeys.cancellation(id, 0))).not.toBeNull();
+  expect(await eventOf(memberMoneyEventKeys.refundObligation("hand-back", task.id))).toBeNull();
+  expect(await owedAndKept(id)).toEqual({ receivable: -RETAINED_CENTS, revenue: RETAINED_CENTS });
+  return { id, taskId: task.id };
+}
+
 /** An edit's refund hand-back on a live booking, raised with its R05 under `lock(1)` as the edit raises it. */
 async function editHandBack(bookingId: string, cents: number, mod: string): Promise<string> {
   return db.$transaction(async (tx) => {
@@ -107,6 +142,15 @@ async function balances(bookingId: string): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const line of lines) out[line.account] = (out[line.account] ?? 0) + (line.side === "DEBIT" ? 1 : -1) * line.amountCents;
   return Object.fromEntries(Object.entries(out).filter(([, cents]) => cents !== 0).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** What a $200.00 booking's cancel retains under the fixture's policy: the other $100.00 is the hand-back. */
+const RETAINED_CENTS = 10_000;
+
+/** The member's receivable on the booking (a credit, negative, is money the club owes them) and the revenue it has earned. */
+async function owedAndKept(bookingId: string): Promise<{ receivable: number; revenue: number }> {
+  const signed = await balances(bookingId);
+  return { receivable: signed.MEMBER_RECEIVABLE ?? 0, revenue: -(signed.BOOKING_REVENUE ?? 0) };
 }
 
 /**
