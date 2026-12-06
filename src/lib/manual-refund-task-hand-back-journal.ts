@@ -48,9 +48,6 @@ export function isDismissibleCheckPart(task: HandBackFacts): boolean {
 /** The card disputes recorded on the task's booking (#5061, `readDisputesByBookingId`): id, status, cents and payment. */
 export type HandBackDisputes = readonly { stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number; paymentId: string | null }[];
 
-// #5355: moved to the plain population module, which the booking page's narrative reader also asks.
-export { isCancellationOwnHandBack };
-
 /**
  * The disputes on this task's own payment. A group organiser's settlement dispute (no payment, filed against the
  * organiser's booking) is the joiners' money, already held from their refunds (`INV-PAY-154`), so it never counts
@@ -88,7 +85,12 @@ export const NO_HAND_BACK_DISPUTES: HandBackDisputeContext = { disputes: [], pay
  */
 export function lossAppliedByTask(task: Pick<PaymentHandBackTask, "status" | "amountCents" | "raisedAmountCents" | "dismissalOutcome">): number {
   const raised = handBackRaisedCents(task);
-  return task.status === "DISMISSED" && !task.dismissalOutcome ? raised : Math.max(0, raised - (task.amountCents ?? 0));
+  return isLostDisputeDismissal(task) ? raised : Math.max(0, raised - (task.amountCents ?? 0));
+}
+
+/** A dismissal that applied lost cents, as the allocation and #5197's late win both read it (`INV-SSOT`): never a four-way one. */
+export function isLostDisputeDismissal(task: Pick<PaymentHandBackTask, "status" | "dismissalOutcome">): boolean {
+  return task.status === "DISMISSED" && !task.dismissalOutcome;
 }
 
 /** What a task was raised for: a legacy row with no `raisedAmountCents` was never reduced, so its amount. */
@@ -213,9 +215,9 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  * THE FOUR-WAY DISMISS RULE (#5355, `INV-PAY-175`, `INV-SSOT`): the reasons a real bank or cash hand-back's Dismiss
  * offers (`asksReason`), in the dialog's order; none for any other task. The queue payload and the doors both ask it.
  * - "Paid another way" and "not now", always.
- * - "The member declined, so the club keeps it": only on a cancellation's own hand-back with an amount to keep
- *   (`clubKeepsExclusion`): never an edit's refund (owner decision, 14 Nov 2026, Q3) nor an approved appeal's bank
- *   part (a lane decision, #5355; the owner's question is #5740).
+ * - "The member declined, so the club keeps it": on any such hand-back with an amount to keep (a cancellation's own,
+ *   a card shortfall's bank part) except an edit's refund (owner decision, 14 Nov 2026, Q3) and an approved appeal's
+ *   bank part (a lane decision, #5355; the owner's question is #5740): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
  */
@@ -240,6 +242,7 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
 function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
   if (isEditRefundHandBackTask(task)) return "edit";
   if (isRefundRequestHandBackTask(task)) return "appeal";
+  // Defensive: no such task asks a reason today (neither is a journal hand-back), so nothing reaches this line.
   if (isNonCancellationHandBackTask(task)) return "other-refund";
   return (task.amountCents ?? 0) > 0 ? null : "no-amount";
 }

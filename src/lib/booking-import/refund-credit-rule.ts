@@ -1,8 +1,7 @@
 import type { BookingImportRowStatus, ManualRefundTaskStatus } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
-import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-journal";
-import type { HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { isCancellationOwnHandBack, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 
 /**
  * #5005 child D (owner decision O1, 11 Nov 2026): WHICH REFUND TASKS MAY BE GIVEN AS ACCOUNT CREDIT. The one rule
