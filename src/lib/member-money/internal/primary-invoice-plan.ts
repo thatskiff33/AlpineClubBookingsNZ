@@ -10,6 +10,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, componentsPostedBy, liveComponentSplit, type PostedRevenueLeg } from "./components";
+import { coveredPlanAsConflict } from "./covered-plan-conflict";
 import { allocateTaxAcrossLines } from "./tax";
 
 /**
@@ -197,16 +198,7 @@ export function confirmBilledPrimaryInvoice(plan: PrimaryInvoicePlan, billedLine
     reason = "TAX_CENTS";
     problem = "the invoice Xero returned holds other tax than the journal's on a line";
   } else return plan;
-  return {
-    legacyKey: plan.legacyKey,
-    payloadHash: plan.payloadHash,
-    lineTotalCents: plan.lineTotalCents,
-    lines: plan.lines,
-    outcome: "CONFLICT",
-    reason,
-    problem,
-    frozenMapping: { ...plan.frozenMapping, componentTaxCodes: [] },
-  };
+  return coveredPlanAsConflict(plan, reason, problem);
 }
 
 function coverPrimaryInvoiceLines(input: {

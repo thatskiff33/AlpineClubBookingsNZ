@@ -134,8 +134,11 @@ function combinedCoverSweepSummary(sweep: CombinedCoverSweepResult) {
   if (sweep.releaseFailures > 0) {
     return { ...sweep, warning: `The combined group invoice cover sweep could not release ${sweep.releaseFailures} voided invoice(s) and will try again next run; see the application logs.` };
   }
+  if (sweep.primaryConflictFailures > 0) {
+    return { ...sweep, warning: `The combined group invoice cover sweep could not re-plan ${sweep.primaryConflictFailures} primary invoice conflict(s) and will try again next run; see the application logs.` };
+  }
   if (sweep.truncated) {
-    return { ...sweep, warning: "The combined group invoice cover sweep stopped at its per-run cap; later voided invoices still owed a release were not read and wait for the next run." };
+    return { ...sweep, warning: "The combined group invoice cover sweep stopped at its per-run cap; later voided invoices still owed a release, or later primary invoice conflicts, were not read and wait for the next run." };
   }
   return sweep;
 }
