@@ -3,9 +3,7 @@
      for a section the description lacks. pr-notes/README.md is the format. -->
 
 ## Plan Deviation
-
-- "Refresh Xero reference data" pressed while the form is open still discards unsaved edits, as before, and now also closes the editor: the shared hook's reload always returns a section to read-only with the fresh saved values. Keeping edits across a refresh stays with [#5753](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5753).
-- A refused save is still recognised as a permission refusal by its message, as before, but is now read through the shared `saveRefusalFromBody` ([#5347](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5347)), which the section-edit refusal census requires of every adopter. A bare "Forbidden" shows the same shared sentence as before; a 403 whose body carries its own worded sentence now shows that sentence instead of the shared one.
+None
 
 ## Concurrency And Lock Impact
 

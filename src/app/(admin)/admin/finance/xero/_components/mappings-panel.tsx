@@ -226,10 +226,13 @@ export function MappingsPanel({
       } catch (err) {
         // The account route goes first, so a failure after it answered is the
         // item-code route's: the officer is told which half is already saved.
+        // A permission refusal is recognised by its message, as before #5752,
+        // and always shows the shared refusal: no body is handed over to be
+        // read as a worded 403.
         if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
           throw accountsSaved
             ? new ApiRefusalError(itemCodesNotSavedMessage(ITEM_CODES_FORBIDDEN_REASON))
-            : saveRefusalFromBody(403, err instanceof XeroRequestError ? err.body : null, SAVE_FALLBACK)
+            : saveRefusalFromBody(403, null, SAVE_FALLBACK)
         }
         const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
         if (typeof refusedKey === "string") {
