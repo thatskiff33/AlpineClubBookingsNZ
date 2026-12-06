@@ -14,6 +14,7 @@ import {
 import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
 import { completeUnderPaymentRows, noteAllocationIntentOf } from "./xero-payment-first-completion";
 import { buildXeroObjectUrl, stripXeroOrgShortCode } from "./xero-links";
+import { createXeroObjectLinkIfAbsentWithClient, isSingleActiveCanonicalLinkScope } from "./xero-object-link-create-only";
 import { mergeXeroObjectLinkMetadata, planXeroObjectLinkMetadataMerge } from "./xero-object-link-metadata-merge";
 import {
   redactSensitiveRecord,
@@ -97,6 +98,8 @@ export interface XeroObjectLinkInput {
    * one link both keep their keys (`xero-object-link-metadata-merge.ts`).
    */
   mergeMetadata?: boolean;
+  /** #5721: write only where no row exists for the key; an existing link keeps its activity and metadata (`xero-object-link-create-only.ts`). */
+  createOnly?: boolean;
 }
 
 export interface XeroSyncOperationCompletion {
@@ -118,12 +121,6 @@ export interface CanonicalPaymentRefundCreditNoteLink {
   xeroObjectNumber: string | null;
   source: "payment" | "refund_payment" | "operation" | "link";
 }
-
-const SINGLE_ACTIVE_CANONICAL_LINK_SCOPES = [
-  { localModel: "Member", role: "CONTACT" },
-  { localModel: "Payment", role: "PRIMARY_INVOICE" },
-  { localModel: "MemberSubscription", role: "SUBSCRIPTION_INVOICE" },
-] as const;
 
 /**
  * The writer for `XeroSyncOperation.requestPayload` / `responsePayload` at
@@ -796,12 +793,6 @@ async function normalizePaymentRefundLinkWithClient(
   return link;
 }
 
-function isSingleActiveCanonicalLinkScope(link: XeroObjectLinkInput) {
-  return SINGLE_ACTIVE_CANONICAL_LINK_SCOPES.some(
-    (scope) => scope.localModel === link.localModel && scope.role === link.role
-  );
-}
-
 async function deactivateOtherCanonicalLinksWithClient(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput
@@ -860,6 +851,7 @@ async function upsertXeroObjectLinkWithClient(
     const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
     await lockPaymentForRefundedTotal(client, link.localId);
   }
+  if (link.createOnly) return createXeroObjectLinkIfAbsentWithClient(client, link, sanitizeForJson);
   const normalizedLink = await normalizePaymentRefundLinkWithClient(client, link);
   await deactivateOtherCanonicalLinksWithClient(client, normalizedLink);
   // #2314: what this column HOLDS is organisation-agnostic, always. A short
