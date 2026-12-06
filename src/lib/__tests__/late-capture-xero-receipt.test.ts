@@ -522,6 +522,10 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     // Planned before: the stored 30.00 counts only once the sweep's links record it.
     ownReceipt(5000, 2000, 3000);
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
+    // Planned after the refund, with 30.00 another writer's: the 30.00 the plan left out is that
+    // writer's, not the sweep's, so all 80.00 is in Xero.
+    ownReceipt(5000, 5000, 0);
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 8000 });
   });
 
   it("MUTATION: beside a kept-capture invoice billed net of the sweep's share, counts that share only once the sweep has recorded it", async () => {
