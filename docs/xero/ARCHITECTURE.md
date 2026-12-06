@@ -816,7 +816,10 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   limit of the stored history remains: an outbox row is reused across
   attempts, so only its last attempt is read, and only the newest 20
   operations under a key are read. Either can pause the overrides on a
-  document Xero did not change; finance checks it and resumes. If the read
+  document Xero did not change; finance checks it and resumes. So can two
+  attempts in flight at once when the later one, sent while paused, reaches
+  Xero first: the earlier one read the history before the later stored its
+  request. If the read
   itself fails, a slice document's reply is compared as a first send, and a
   primary invoice's is not compared (#5208's rule).
   Documents sent before the release, or while paused, keep Xero's own GST;
