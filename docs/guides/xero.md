@@ -862,10 +862,14 @@ own figure, so Xero's GST and the club's records agree to the cent. On a
 change, each line's GST is within a cent of that line's own GST at the club's
 rate; a change whose GST cannot be shared that way goes with Xero's
 own GST, and the app records why. After each one is raised (and each
-booking invoice updated), the app checks Xero kept it. A document whose first
-try got no answer from Xero (a timeout, or Xero was down) does not pause the
-overrides when it is sent again: Xero may hold the first try's document. One
-whose first try Xero refused is checked like any other.
+booking invoice updated), the app checks Xero kept it.
+
+A document can be sent twice: a first try that got no answer from Xero (a
+timeout, or Xero was down), then a second. If the two tries carried different
+GST figures (the first went while paused, say), Xero may be holding the first
+try's document, so its GST differing from the second try's does not by itself
+pause the overrides. For a booking change's invoice or credit note, a first
+try Xero refused does not count: the second is checked like any other.
 
 If Xero changed the GST on any line, the app pauses: new invoices and credit
 notes go to Xero without the club's GST figures and Xero works the GST out

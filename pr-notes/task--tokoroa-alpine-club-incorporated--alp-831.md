@@ -26,13 +26,17 @@ fixture unchanged.
 Earlier attempts. Each earlier attempt under a document's key is read with
 how it ended. On a supplementary invoice or an edit credit note, one that
 billed the same total and sent other line tax counts, and the reply is not
-compared, unless its stored response proves Xero refused it and created
-nothing (xero-node's rejection with a 4xx other than 408, or the stored
-day-limit error; `responseProvesXeroRefusedCreate` in `xero-json.ts`). So a
-lost reply, a 5xx, or an attempt still in flight does not pause the club,
-and a refused first attempt whose resend Xero changes still does. The plan
-had every earlier attempt count; the proved-refusal exception is the
-addition. The primary invoice's rule and `xero-booking-invoice.test.ts` are
+compared, when the reply holds its lines and the tax it sent
+(`earlierAttemptsExplainingReply`, the one test the safeguard and the
+manifest share), unless its stored response proves Xero refused it and
+created nothing (xero-node's rejection with a 4xx other than 408, or the
+stored day-limit error; `responseProvesXeroRefusedCreate` in `xero-json.ts`,
+which also reads the rejection where the outbox stored its text inside an
+Error, as it does for a queued operation). So a lost reply, a 5xx, or an
+attempt still in flight does not pause the club; a refused first attempt
+whose resend Xero changes still does, and so does a reply holding neither
+attempt's tax. The plan had every earlier attempt count; the proved-refusal
+exception and the reply test are the additions. The primary invoice's rule and `xero-booking-invoice.test.ts` are
 main's, unchanged: no change to it was needed. The restate of a queued
 supplementary invoice is main's too and keeps the stored request.
 
@@ -64,8 +68,9 @@ key for a request that created nothing; and whether a validation refusal
 echoes the document under an all-zero id (the refusal test ignores one).
 
 A limit of the stored history, stated and not fixed here: an outbox row is
-reused across attempts, so only its last attempt is read. It can pause the
-overrides on a document Xero did not change; finance checks it and resumes.
+reused across attempts, so only its last attempt is read, and only the newest
+20 operations under a key are read. Either can pause the overrides on a
+document Xero did not change; finance checks it and resumes.
 (A refusal that follows a try Xero left unanswered in the same call, such as
 a 5xx then a 429, is marked by `withXeroRetry` and read as unknown, not
 refused.)

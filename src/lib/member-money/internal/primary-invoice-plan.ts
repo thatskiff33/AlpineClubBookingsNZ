@@ -49,7 +49,7 @@ export interface PrimaryInvoicePlanInput extends PrimaryInvoiceLineInput {
   taxOverrides: XeroTaxOverrides;
 }
 
-/** #5208: whether a new primary invoice carries the journal's tax on each line. */
+/** #5208, #5473: whether a new primary invoice, supplementary invoice or edit credit note carries the journal's tax on each line. */
 export type XeroTaxOverrides = "ON" | "PAUSED";
 
 export interface PrimaryInvoiceCoverage {

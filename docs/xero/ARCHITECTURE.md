@@ -801,8 +801,8 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   account-credit notes, and combined group settlement invoices all keep
   Xero's own tax.
 - **Limits.** A slice's tax is the journal's tax after the edit less its tax
-  before, so a line can carry a cent more or less than the line's own GST at
-  the rate (never more), and a 1-cent slice can carry a cent of tax; Xero may
+  before, so a line can carry a cent more or a cent less than its own GST at
+  the rate, never further, and a 1-cent slice can carry a cent of tax; Xero may
   refuse it (the operation fails visibly) or change it (the pause). Proved
   only on the stand-in, not on live Xero: that Xero keeps a `TaxAmount` sent
   on a credit note line and on a supplementary invoice line, what it does with
@@ -814,8 +814,11 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   try Xero left unanswered in the same call (a 5xx or a timeout, then a 429)
   carries a mark from `withXeroRetry` and reads as unknown, not refused. One
   limit of the stored history remains: an outbox row is reused across
-  attempts, so only its last attempt is read. It can pause the overrides on a
-  document Xero did not change; finance checks it and resumes.
+  attempts, so only its last attempt is read, and only the newest 20
+  operations under a key are read. Either can pause the overrides on a
+  document Xero did not change; finance checks it and resumes. If the read
+  itself fails, a slice document's reply is compared as a first send, and a
+  primary invoice's is not compared (#5208's rule).
   Documents sent before the release, or while paused, keep Xero's own GST;
   nothing already sent is touched or re-sent.
 
