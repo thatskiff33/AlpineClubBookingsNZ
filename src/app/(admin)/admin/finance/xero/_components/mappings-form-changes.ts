@@ -15,7 +15,7 @@
 
 import { compareOrdinal } from "@/lib/ordinal-order";
 
-import { hutFeeGridChanged, hutFeeSaveBody } from "./hut-fee-grid";
+import { hutFeeSaveBody } from "./hut-fee-grid";
 import type { AccountMappings, EntranceFeeMap, HutFeeMap, HutFeeSaveBody } from "./types";
 
 /**
@@ -37,8 +37,7 @@ function withoutUnset(value: unknown): unknown {
 
 /**
  * Whether sending `current` would change what `saved` holds, for a body that
- * is sent whole: the account mappings (account codes and credit-note item
- * codes), and the joining-fee item codes.
+ * is sent whole. In the hut-fee body, a null entry clears the saved cell.
  */
 export function saveBodyChanged(saved: object, current: object): boolean {
   return JSON.stringify(withoutUnset(saved)) !== JSON.stringify(withoutUnset(current));
@@ -61,12 +60,12 @@ interface MappingsSaveRequests {
 
 /** What a save sends now. Both `null` is an unchanged form: there is nothing to save. */
 export function mappingsSaveRequests({ accounts, hutFees, joiningFees }: MappingsFormSnapshot): MappingsSaveRequests {
-  const itemCodesChanged =
-    hutFeeGridChanged(hutFees.saved, hutFees.current) || saveBodyChanged(joiningFees.saved, joiningFees.current);
+  const hutFeeBody = hutFeeSaveBody(hutFees.saved, hutFees.current);
+  const itemCodesChanged = saveBodyChanged(hutFees.saved, hutFeeBody) || saveBodyChanged(joiningFees.saved, joiningFees.current);
   return {
     accounts: saveBodyChanged(accounts.saved, accounts.current) ? accounts.current : null,
     itemCodes: itemCodesChanged
-      ? { hutFees: hutFeeSaveBody(hutFees.saved, hutFees.current), entranceFees: joiningFees.current }
+      ? { hutFees: hutFeeBody, entranceFees: joiningFees.current }
       : null,
   };
 }

@@ -324,6 +324,20 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     expect(storedJoiningFees).toEqual({ ADULT: { itemCode: "HUT-A" } });
   });
 
+  it("a 403 after the accounts save identifies only the item codes as refused", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    rejectNextPut = ITEM_CODE_URL;
+    rejection = forbidden();
+
+    fireEvent.click(saveButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(itemCodesNotSaved("Your role does not have permission to save those items."));
+    expect(storedAccounts.goodwillWriteOffs.code).toBe("429");
+    expect(storedJoiningFees).toEqual({});
+  });
+
   it("a 403 from the account route shows the shared refusal, keeps the editor open and leaves Save enabled", async () => {
     await startEditing();
     fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });

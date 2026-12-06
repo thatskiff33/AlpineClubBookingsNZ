@@ -114,14 +114,3 @@ export function hiddenHutFeeClearCount(
   return Object.entries(hutFeeSaveBody(saved, current)).filter(([key, value]) => value === null && !shown.has(key)).length;
 }
 
-/**
- * Whether a save would change any stored hut-fee cell (#5735): some entry of
- * the save body differs from what was saved. Read off the save body itself, as
- * the hidden-clear count is, so "is there anything to save" and "what a save
- * sends" cannot disagree (INV-SSOT).
- */
-export function hutFeeGridChanged(saved: HutFeeMap, current: HutFeeMap): boolean {
-  return Object.entries(hutFeeSaveBody(saved, current)).some(
-    ([key, value]) => (value?.itemCode ?? null) !== (saved[key]?.itemCode ?? null),
-  );
-}

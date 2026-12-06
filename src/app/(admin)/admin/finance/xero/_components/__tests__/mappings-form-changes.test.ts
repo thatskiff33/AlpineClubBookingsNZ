@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hutFeeGridChanged } from "../hut-fee-grid";
 import { mappingsSaveRequests, saveBodyChanged } from "../mappings-form-changes";
-import type { AccountMappings } from "../types";
+import type { AccountMappings, HutFeeMap } from "../types";
 
 // What the Account Mappings form counts as a change (#5735): the gate on its
 // Save, and the body each route is sent.
@@ -9,8 +8,22 @@ import type { AccountMappings } from "../types";
 const WINTER = "type-full_WINTER_ADULT";
 const SUMMER = "type-full_SUMMER_ADULT";
 
-describe("hutFeeGridChanged", () => {
+describe("hut-fee save gate", () => {
   const saved = { [WINTER]: { itemCode: "HUT-A" }, [SUMMER]: { itemCode: "HUT-B" } };
+  function hutFeeGridChanged(snapshot: HutFeeMap, current: HutFeeMap) {
+    const accounts = {} as AccountMappings;
+    return mappingsSaveRequests({
+      accounts: { saved: accounts, current: accounts },
+      hutFees: { saved: snapshot, current },
+      joiningFees: { saved: {}, current: {} },
+    }).itemCodes !== null;
+  }
+
+  it("detects a change to a cell field the check does not name", () => {
+    const current = { ...saved, [WINTER]: { ...saved[WINTER], trackingOption: "North" } };
+    expect(hutFeeGridChanged(saved, current)).toBe(true);
+    expect(hutFeeGridChanged(current, structuredClone(current))).toBe(false);
+  });
 
   it("is false for the saved grid, even as a new object", () => {
     expect(hutFeeGridChanged(saved, { ...saved })).toBe(false);

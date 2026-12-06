@@ -259,7 +259,9 @@ export function MappingsPanel({
       // item-code route's: the officer is told which half is already saved.
       const worded = (reason: string) => (accountsSaved ? itemCodesNotSavedMessage(reason) : reason)
       if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
-        setError(worded(ADMIN_FORBIDDEN_SAVE_REASON))
+        setError(accountsSaved
+          ? itemCodesNotSavedMessage("Your role does not have permission to save those items.")
+          : ADMIN_FORBIDDEN_SAVE_REASON)
         return
       }
       const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
