@@ -273,7 +273,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
     await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, reason,
       source: { kind: "OFFICER_FACT", id: input.taskId, version: eventKey }, legs: [
         { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: input.amountCents, debtor, booking, evidence: { unapplied: true, recordId: input.taskId } },
-        await closeOutRevenue(tx, context, booking, input.taskId, input.amountCents, eventKey),
+        await closeOutRevenue(tx, context, booking, input.taskId, input.amountCents),
       ] }, { liveChargeCents: await readBookingLiveChargeCents(tx, input.bookingId) + input.amountCents });
     return "posted";
   }
