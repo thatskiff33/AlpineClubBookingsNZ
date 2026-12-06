@@ -114,6 +114,7 @@ import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note
 import { findResolvedSiblingSince } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { holdsUnrecordedRefundNote, UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import {
   isStrayInvoiceAfterCloseOutcome,
   membershipChargeNeedsNoInvoice,
@@ -1458,7 +1459,7 @@ export async function retryXeroSyncOperation(
             reference: repair.reference,
             role: repair.linkRole,
             createdByMemberId,
-            metadata: { invoiceId: repair.invoiceId, amountCents: repair.amountCents },
+            metadata: invoicePaymentLinkMetadata({ invoiceId: repair.invoiceId, amountCents: repair.amountCents }),
           });
           const result = await close(
             { payment: { paymentID: paymentId, amount: repair.amountCents / 100 } },

@@ -14,10 +14,10 @@
  * invoice, not settled by an officer by hand (`INV-PAY-001`):
  *
  *   recorded = the PRIMARY row's amount
- *   cash     = the payments Xero recorded against that invoice, as the inbound
- *              invoice sync stored them (`INVOICE_PAYMENT` links on the payment,
- *              less any Xero reports DELETED or VOIDED -
- *              `isRecordedBookingInvoicePayment`)
+ *   cash     = the payments recorded against that invoice (`INVOICE_PAYMENT`
+ *              links on the payment, less any Xero reports DELETED or VOIDED -
+ *              `isRecordedBookingInvoicePayment`), each at the amount its link
+ *              records in either stored shape (`readPaymentLinkAmountCents`, #5749)
  *   folded   = the payment's refunded total less what its rows record: money
  *              counted as refunded that no refund row explains (an older credit
  *              note folded into it). Flagged on its own, because a receipt and
@@ -54,6 +54,7 @@ import {
   PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY,
 } from "@/lib/xero-inbound/object-links";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
+import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 
 export type IbSettledCashEvidence =
@@ -132,7 +133,7 @@ export function recordedInvoiceCash(
   if (recorded.length === 0) return { evidence: "none", cashCents: null, allocationsRecorded };
   let cashCents = 0;
   for (const link of recorded) {
-    const cents = providerAmountToCents(asRecord(link.metadata)?.amount);
+    const cents = readPaymentLinkAmountCents(link.metadata);
     if (cents === null) return { evidence: "unreadable", cashCents: null, allocationsRecorded };
     cashCents += cents;
   }

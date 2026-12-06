@@ -1068,25 +1068,26 @@ describe("createXeroInvoiceForBooking", () => {
         await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_replay") })).resolves.toBe("inv_1");
         return mocks.completeXeroSyncOperation.mock.calls.at(-1)![1] as { status: string; extraLinks?: unknown[] };
       };
-      const link = (xeroObjectId: string, amount: number, xeroObjectNumber: string | null = null) => ({
+      // #5749: in integer cents, never Xero's dollars, whichever record the payment came from.
+      const link = (xeroObjectId: string, amountCents: number, xeroObjectNumber: string | null = null) => ({
         localModel: "Payment", localId: "pay_1", xeroObjectType: "PAYMENT", xeroObjectId, xeroObjectNumber,
-        role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amount }, createOnly: true,
+        role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amountCents }, createOnly: true,
       });
       try {
         // A cooldown give-back keeps the payment beside the waiting outcome, as Xero returned it (its invoice named).
         const waitedRun = await replay({ allocationWaiting: true, invoice: {}, payment: { paymentID: "xpay_1", amount: 70, invoiceNumber: "INV-1", invoice: { invoiceID: "inv_1" } } });
         expect(waitedRun.status).toBe("SUCCEEDED");
-        expect(waitedRun.extraLinks).toEqual([link("xpay_1", 70, "INV-1")]);
+        expect(waitedRun.extraLinks).toEqual([link("xpay_1", 7_000, "INV-1")]);
         expect(captureReceipts.read).not.toHaveBeenCalled();
 
         // A FAILED row holds the outbox's failure alone (`failXeroSyncOperation` replaced the handler's
         // `{ error, payment }`): the officer's retry links the payment the capture receipt recorded.
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_1", invoiceId: "inv_1", amountCents: 6_500 });
-        expect((await replay({ error: { name: "Error", message: "allocation refused" } })).extraLinks).toEqual([link("xpay_1", 65)]);
+        expect((await replay({ error: { name: "Error", message: "allocation refused" } })).extraLinks).toEqual([link("xpay_1", 6_500)]);
         expect(captureReceipts.read).toHaveBeenLastCalledWith(primaryInvoicePaymentKey("pay_1"));
         // A conflicting receipt records no cents: the link takes the Payment's (70.00 here).
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_1", invoiceId: "inv_1", amountCents: null });
-        expect((await replay(null)).extraLinks).toEqual([link("xpay_1", 70)]);
+        expect((await replay(null)).extraLinks).toEqual([link("xpay_1", 7_000)]);
 
         // A payment sent against another invoice (the pointer cleared and the invoice raised again) is never linked here.
         mocks.logger.warn.mockClear();
@@ -1101,7 +1102,7 @@ describe("createXeroInvoiceForBooking", () => {
           "Skipped replay payment link: recorded invoice does not match the current invoice",
         ]));
         captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
-        expect((await replay({ payment: { paymentID: "xpay_1", amount: 70 } })).extraLinks).toEqual([link("xpay_1", 70)]);
+        expect((await replay({ payment: { paymentID: "xpay_1", amount: 70 } })).extraLinks).toEqual([link("xpay_1", 7_000)]);
 
         // Nothing recorded anywhere (none was sent, or its write failed): no id is guessed and none is looked up.
         for (const stored of [null, { payment: null, paymentSkipped: true }]) expect((await replay(stored)).extraLinks).toEqual([]);
@@ -1228,7 +1229,8 @@ describe("createXeroInvoiceForBooking", () => {
         expect.objectContaining({ id: "op_1" }),
         expect.objectContaining({
           extraLinks: expect.arrayContaining([
-            expect.objectContaining({ role: "INVOICE_PAYMENT", xeroObjectId: "xpay_1" }),
+            // #5749: Xero's 80.00 stored as integer cents, never as dollars.
+            expect.objectContaining({ role: "INVOICE_PAYMENT", xeroObjectId: "xpay_1", metadata: { invoiceId: "inv_1", amountCents: 8_000 } }),
           ]),
         }),
       );

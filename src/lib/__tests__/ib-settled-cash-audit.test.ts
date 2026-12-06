@@ -8,6 +8,7 @@ import {
   formatIbSettledCashReport,
   recordedInvoiceCash,
 } from "@/lib/ib-settled-cash-audit";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 
 /**
  * #3979 (`INV-PAY-125`): the read-only report of settled bank-transfer receipts
@@ -15,6 +16,11 @@ import {
  */
 function link(localId: string, invoiceId: string, amount: unknown, status = "AUTHORISED") {
   return { localId, xeroObjectType: "PAYMENT", xeroObjectId: `xpay-${localId}-${amount}`, role: "INVOICE_PAYMENT", metadata: { invoiceId, amount, status } };
+}
+
+/** #5749: a link as every writer now stores it (the PARTIAL repair's shape), through the one builder. */
+function centsLink(localId: string, invoiceId: string, amountCents: number) {
+  return { ...link(localId, invoiceId, undefined), xeroObjectId: `xpay-${localId}-${amountCents}c`, metadata: invoicePaymentLinkMetadata({ invoiceId, amountCents }) };
 }
 
 /** The primary-invoice link the inbound sync marks when overpayments or prepayments paid it. */
@@ -37,6 +43,19 @@ describe("recordedInvoiceCash", () => {
     expect(recordedInvoiceCash([link("p", "inv", "120.00")], "inv")).toEqual({
       evidence: "unreadable",
       cashCents: null,
+      allocationsRecorded: false,
+    });
+  });
+
+  it("reads a link stored in integer cents, alone or beside one stored in dollars (#5749)", () => {
+    expect(recordedInvoiceCash([centsLink("p", "inv", 12_050)], "inv")).toEqual({
+      evidence: "payments",
+      cashCents: 12_050,
+      allocationsRecorded: false,
+    });
+    expect(recordedInvoiceCash([link("p", "inv", 80), centsLink("p", "inv", 12_050)], "inv")).toEqual({
+      evidence: "payments",
+      cashCents: 20_050,
       allocationsRecorded: false,
     });
   });
@@ -109,6 +128,21 @@ describe("auditIbSettledCash", () => {
     expect(report).toContain("recorded figure differs from the cash: 1");
     expect(report).toContain("booking b-stale (PAID) payment stale invoice INV-stale: recorded $300.00, cash $200.00");
     expect(report).toContain("no payment recorded locally");
+  });
+
+  // #5749: before the reader took cents, a repaired invoice's receipt was listed as "cannot be read".
+  it("judges a receipt whose invoice the PARTIAL repair paid, at the cents its link records (#5749)", async () => {
+    const { store } = db(
+      [receipt("repaired-short", 15_000), receipt("repaired-fine", 12_050)],
+      [centsLink("repaired-short", "inv-repaired-short", 12_050), centsLink("repaired-fine", "inv-repaired-fine", 12_050)],
+    );
+
+    const result = await auditIbSettledCash(store);
+
+    expect(result.differences).toEqual([
+      expect.objectContaining({ paymentId: "repaired-short", recordedCents: 15_000, cashCents: 12_050, evidence: "payments" }),
+    ]);
+    expect(result.unjudged).toEqual([]);
   });
 
   it("flags a refunded total beyond the rows, and lists an allocation-paid invoice as not judged (#3979 review G)", async () => {

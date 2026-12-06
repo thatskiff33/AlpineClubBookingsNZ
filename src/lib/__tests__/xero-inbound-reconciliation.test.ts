@@ -5914,6 +5914,8 @@ describe("processStoredXeroInboundEvents", () => {
                   invoiceNumber: "INV-SUP-001",
                   status: "PAID",
                 },
+                // #5749: Xero gave no amount; the link records none, never zero.
+                { paymentID: "xpay_sup_2", invoiceNumber: "INV-SUP-001", status: "AUTHORISED" },
               ],
               lineItems: [{ accountCode: "200" }],
             },
@@ -5950,11 +5952,15 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_sup_1",
         role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-        metadata: expect.objectContaining({
-          invoiceId: "inv_sup_1",
-          amount: 30,
-          status: "PAID",
-        }),
+        // #5749: Xero's 30.00 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_sup_1", amountCents: 3_000, date: null, paymentType: null, status: "PAID" },
+      })
+    );
+    expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        xeroObjectId: "xpay_sup_2",
+        role: "SUPPLEMENTARY_INVOICE_PAYMENT",
+        metadata: { invoiceId: "inv_sup_1", amountCents: null, date: null, paymentType: null, status: "AUTHORISED" },
       })
     );
   });
@@ -6053,6 +6059,8 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_1",
         role: "INVOICE_PAYMENT",
+        // #5749: Xero's 123.45 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_1", creditNoteId: null, amountCents: 12_345, date: null, paymentType: null, status: null },
       })
     );
   });
