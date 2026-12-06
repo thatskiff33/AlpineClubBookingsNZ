@@ -85,6 +85,33 @@ export async function recordCaptureReceiptManifest(input: CaptureReceiptManifest
   }
 }
 
+/**
+ * #5721: the Xero payment a capture receipt's manifest recorded under one
+ * payment key (first key wins), with the invoice it was sent against and its
+ * cents, for a sender's replay whose own row lost the payment it sent. A plain
+ * read; null when none is recorded, or the read fails (logged).
+ */
+export async function readCaptureReceiptManifestPayment(
+  paymentKey: string,
+): Promise<{ providerPaymentId: string; invoiceId: string | null; amountCents: number | null } | null> {
+  try {
+    const manifest = await prisma.memberMoneyExportManifest.findUnique({
+      where: { documentRole_legacyKey: { documentRole: "CAPTURE_RECEIPT", legacyKey: paymentKey } },
+      select: { providerInvoiceId: true, frozenMapping: true, lineTotalCents: true, outcome: true },
+    });
+    if (!manifest) return null;
+    return {
+      providerPaymentId: manifest.providerInvoiceId,
+      invoiceId: readString(asRecord(manifest.frozenMapping)?.invoiceId),
+      // A conflict records no cents (`lineTotalCents` 0), so it names none.
+      amountCents: manifest.outcome === "COVERED" ? manifest.lineTotalCents : null,
+    };
+  } catch (error) {
+    logger.error({ err: error, paymentKey }, "Could not read the capture receipt's recorded Xero payment");
+    return null;
+  }
+}
+
 function manifestRow(plan: CaptureReceiptPlan, bookingId: string, providerPaymentId: string) {
   return {
     documentRole: "CAPTURE_RECEIPT" as const,

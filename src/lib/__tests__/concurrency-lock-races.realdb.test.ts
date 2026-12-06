@@ -901,6 +901,9 @@ import "./officer-two-factor.realdb.test";
 // unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-4445-`
 // links.
 import "./xero-object-link-metadata-merge.realdb.test";
+// #5721 reuses it to prove a create-only link write keeps a row already recorded (its metadata, a retirement),
+// and that racing writers leave one row; it owns and cleans its own `race-5721-` links.
+import "./xero-object-link-create-only.realdb.test";
 // #4657 reuses it to prove the erased-member contact status check keeps a
 // concurrent writer's link metadata; it owns and cleans its own `race-4657-` links.
 import "./xero-erased-contact-status-metadata.realdb.test";
