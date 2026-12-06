@@ -12,8 +12,12 @@ const mocks = vi.hoisted(() => ({
   sweepShare: { ownCents: 0, held: false },
 }));
 
-// #4380: the sweep's ledger share of the capture, which its own receipt's plan is net of.
-vi.mock("@/lib/credit-release-capture-share", () => ({ readCreditReleaseCaptureShare: async () => mocks.sweepShare }));
+// #4380: the sweep's ledger share of the capture, which its own receipt's plan is net of -
+// as the capture landed. The live share reads nothing once the capture is refunded.
+vi.mock("@/lib/credit-release-capture-share", () => ({
+  readCreditReleaseCaptureShare: async () => ({ ownCents: 0, held: false }),
+  readCreditReleaseCaptureShareAsCaptured: async () => mocks.sweepShare,
+}));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -466,6 +470,7 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
 
   it("MUTATION: beside the capture's capped own receipt, counts the sweep's share only once the sweep has recorded it", async () => {
     // 80.00 captured, 30.00 the sweep's: the receipt planned the other 50.00 and placed 20.00.
+    // The share is asked as the capture landed: the refund being sized has zeroed the live one.
     mocks.sweepShare = { ownCents: 3000, held: false };
     mocks.operationFindMany.mockImplementation(async (args: { where: { queueType?: string } }) =>
       args.where.queueType === "ADDITIONAL_CAPTURE_RECEIPT"

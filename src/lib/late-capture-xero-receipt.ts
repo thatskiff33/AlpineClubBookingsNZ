@@ -9,7 +9,7 @@ import {
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
 import logger from "@/lib/logger";
-import { readCreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
+import { readCreditReleaseCaptureShareAsCaptured } from "@/lib/credit-release-capture-share";
 import { creditReleaseLinkedCents, readCreditReleasePaymentLinks } from "@/lib/credit-release-payment-link";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/deleted-booking-modification-payment";
 import { readLateCaptureRecordedElsewhere, type RecordedElsewhereStore } from "@/lib/late-capture-recorded-elsewhere";
@@ -109,11 +109,14 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  * release completed with only its first leg, which the repair tool's dry run
  * names). Its plan is net of the credit-release sweep's ledger share, so that
  * share counts only once the sweep's links record it (#4380): the figure less
- * the share plus the linked cents, within 0..gross. The sweep's own payment
- * records its linked cents; every other recorder holds the gross capture.
- * Null only where the capture's `PaymentTransaction` is missing: nothing caps
- * it, as before #4383. Every refund-note sizing caps at it through
- * `lateCaptureNotableRefundCents`, never by reading the field itself.
+ * the share plus the linked cents, within 0..gross. The share is read as the
+ * capture landed (`readCreditReleaseCaptureShareAsCaptured`): the refund being
+ * sized turns the capture's row refunded, and the live share then reads none.
+ * The sweep's own payment records its linked cents; every other recorder
+ * holds the gross capture. Null only where the capture's `PaymentTransaction`
+ * is missing: nothing caps it, as before #4383. Every refund-note sizing caps
+ * at it through `lateCaptureNotableRefundCents`, never by reading the field
+ * itself.
  */
 export type LateCaptureXeroReceipt =
   | { kind: "none" }
@@ -283,8 +286,9 @@ async function readKeptCaptureReceipt(
     if (gross === null) return { kind: "recorded", ...at, recordedCents: null };
     // #4380: the receipt's own figure already counts the sweep's ledger share
     // as recorded (its plan is net of it); only what the sweep's links record is.
+    // The share as the capture landed: a refund since must not zero it.
     const [share, links] = await Promise.all([
-      readCreditReleaseCaptureShare(paymentIntentId, store),
+      readCreditReleaseCaptureShareAsCaptured(paymentIntentId, store),
       readCreditReleasePaymentLinks(paymentIntentId, store),
     ]);
     const ownFigure = gross - unrecordedOfReceiptRows(rows) - Math.max(0, share.ownCents);
