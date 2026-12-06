@@ -541,6 +541,23 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
   });
 
+  it("MUTATION: a kept invoice resolved by hand after the app sent it is sized the same way, from its queued payload's own parser", async () => {
+    // Paid another way only. 80.00 captured, 30.00 the sweep's: the keep billed the other 50.00.
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    const queued = {
+      queueType: "KEPT_LATE_CAPTURE_INVOICE", bookingId: "b1", manualRefundTaskId: "task_kept", paymentIntentId: "pi_late",
+      capturedCents: 5000, capturedOn: "2026-06-20",
+    };
+    mocks.keptResolvedFindMany.mockResolvedValue([{ xeroObjectId: "inv_kept", requestPayload: queued }]);
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 5000 });
+    mocks.sweepLinks = [sweep(3000)];
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+    // A payload that does not read as the kept invoice's sizes nothing: the gross, as before #4380.
+    mocks.sweepLinks = [];
+    mocks.keptResolvedFindMany.mockResolvedValue([{ xeroObjectId: "inv_kept", requestPayload: { capturedCents: 5000 } }]);
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+  });
+
   it("a plan from before the share was stored takes out no more than the plan left out of the gross", async () => {
     mocks.sweepShare = { ownCents: 3000, held: false };
     ownReceipt(8000, 5000);

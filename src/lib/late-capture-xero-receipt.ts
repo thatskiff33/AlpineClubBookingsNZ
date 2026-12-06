@@ -17,6 +17,7 @@ import {
   readCreditReleasePaymentLinks,
 } from "@/lib/credit-release-payment-link";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/deleted-booking-modification-payment";
+import { readKeptLateCaptureInvoicePayload } from "@/lib/kept-late-capture-invoice-payload";
 import { readLateCaptureRecordedElsewhere, type RecordedElsewhereStore } from "@/lib/late-capture-recorded-elsewhere";
 import {
   XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE,
@@ -186,11 +187,10 @@ async function readReceipt(
     if (gross === null || typeof keptCents !== "number" || !Number.isInteger(keptCents) || keptCents < 0) {
       return { kind: "recorded", invoiceId, recordedCents: gross };
     }
-    const [leftToSweep, links] = await Promise.all([
-      sweepShareLeftOutOf(null, gross - keptCents, paymentIntentId, store),
-      readCreditReleasePaymentLinks(paymentIntentId, store),
-    ]);
-    const recordedCents = Math.min(gross, Math.max(0, gross - leftToSweep + creditReleaseLinkedCents(links, gross)));
+    const recordedCents = await recordedBesideSweepShare(paymentIntentId, store, gross, {
+      figureCents: gross,
+      leftOutCents: gross - keptCents,
+    });
     return { kind: "recorded", invoiceId, recordedCents };
   };
   const task = await store.manualRefundTask.findUnique({
@@ -225,7 +225,9 @@ async function readReceipt(
     });
     // Paid another way only: resolved after the app had sent it.
     const keptSent = widenToKnownInvoice ? resolvedKept.find((row) => row.xeroObjectId) : undefined;
-    if (keptSent?.xeroObjectId) return keptRecorded(keptSent.xeroObjectId, asRecord(keptSent.requestPayload)?.capturedCents);
+    if (keptSent?.xeroObjectId) {
+      return keptRecorded(keptSent.xeroObjectId, readKeptLateCaptureInvoicePayload(keptSent.requestPayload)?.capturedCents);
+    }
     resolvedByHand = resolvedKept.length > 0;
   }
   const receipt = await readKeptCaptureReceipt(paymentIntentId, store, grossCents);
@@ -306,12 +308,11 @@ async function readKeptCaptureReceipt(
     // #4380: the receipt's own figure counts the sweep's share its plan left
     // out as recorded; only what the sweep's links record is.
     const plan = planOfReceiptRows(rows);
-    const [leftToSweep, links] = await Promise.all([
-      sweepShareLeftOutOf(plan?.creditReleaseCents, plan ? gross - plan.capturedCents : null, paymentIntentId, store),
-      readCreditReleasePaymentLinks(paymentIntentId, store),
-    ]);
-    const ownFigure = gross - (plan ? receiptUnrecordedCents(plan) : 0) - leftToSweep;
-    const recordedCents = Math.min(gross, Math.max(0, ownFigure + creditReleaseLinkedCents(links, gross)));
+    const recordedCents = await recordedBesideSweepShare(paymentIntentId, store, gross, {
+      figureCents: gross - (plan ? receiptUnrecordedCents(plan) : 0),
+      storedShareCents: plan?.creditReleaseCents,
+      leftOutCents: plan ? gross - plan.capturedCents : null,
+    });
     return { kind: "recorded", ...at, recordedCents };
   };
   const linkedInvoiceId = await readAdditionalCaptureReceiptLinkedInvoiceId(transactionId, store);
@@ -367,6 +368,27 @@ function planOfReceiptRows(
     if (plan) return plan;
   }
   return null;
+}
+
+/**
+ * #4380: the cents of the capture Xero holds beside a document whose figure is
+ * net of the credit-release sweep's share - the capture's own receipt, or its
+ * kept-capture invoice. The one sum both read (`INV-SSOT`): the document's
+ * figure (`figureCents`, which counts that share as recorded) less the share it
+ * left to the sweep (`sweepShareLeftOutOf`) plus what the sweep's links record,
+ * within 0..gross.
+ */
+async function recordedBesideSweepShare(
+  paymentIntentId: string,
+  store: ReceiptStore,
+  gross: number,
+  document: { figureCents: number; storedShareCents?: number | null; leftOutCents: number | null },
+): Promise<number> {
+  const [leftToSweep, links] = await Promise.all([
+    sweepShareLeftOutOf(document.storedShareCents, document.leftOutCents, paymentIntentId, store),
+    readCreditReleasePaymentLinks(paymentIntentId, store),
+  ]);
+  return Math.min(gross, Math.max(0, document.figureCents - leftToSweep + creditReleaseLinkedCents(links, gross)));
 }
 
 /**
