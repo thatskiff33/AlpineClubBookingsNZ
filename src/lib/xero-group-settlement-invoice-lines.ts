@@ -24,6 +24,7 @@ import { prisma } from "./prisma";
 import { committedGroupChildrenWhere } from "./xero-group-settlement-invoice-children";
 import { getStayNights } from "./pricing";
 import { buildPrimaryInvoiceLines } from "./xero-primary-invoice-lines";
+import { combinedGroupInvoiceLines } from "./xero-group-settlement-invoice-line-order";
 import {
   getHutFeeItemCodeMap,
   getHutFeeSeasonType,
@@ -153,7 +154,7 @@ export async function buildGroupSettlementInvoiceLines(
     const promoLineRecord = promoAdjustmentLineRecord(built.promoLinePlan);
     if (promoLineRecord) promoLines.push({ bookingId: child.id, ...promoLineRecord });
   }
-  const lineItems = byChild.flatMap((child) => [...child.stayLines, ...child.feeLines]);
+  const lineItems = combinedGroupInvoiceLines(byChild);
 
   return {
     lineItems,
