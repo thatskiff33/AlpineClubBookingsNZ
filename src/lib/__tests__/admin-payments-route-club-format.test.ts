@@ -19,7 +19,7 @@ vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: mocks.clubFormatValues }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/admin-payments-service", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/admin-payments-service")>()),
+  ...((await importOriginal()) as typeof import("@/lib/admin-payments-service")),
   listAdminPayments: mocks.listAdminPayments,
 }));
 
