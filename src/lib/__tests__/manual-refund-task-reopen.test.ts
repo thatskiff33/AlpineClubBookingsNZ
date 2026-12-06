@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ManualRefundTaskStatus } from "@prisma/client";
 import { EDIT_REFUND_HAND_BACK_REOPEN_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
 import { editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
@@ -119,9 +119,12 @@ import {
   LATE_WIN_REOPEN_NOT_WON_MESSAGE,
   REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE,
   ReopenCountedByCancellationError,
+  UNFINISHED_REOPEN_RACED_MESSAGE,
+  finishingUnfinishedReopen,
   reopenHandBackAfterLateWin,
   reopenManualRefundTask,
 } from "@/lib/manual-refund-task-reopen";
+import { UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 
 /** Every call the transaction makes, in order, so the LOCK's position is testable. */
@@ -875,5 +878,176 @@ describe("reopening any journal hand-back restores its debt (#5480)", () => {
 
     expect(calls).not.toContain("bookingRow");
     expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * #5355 (review MEDIUM 2, `INV-LOCK-002`): a reopen an older server left unfinished (an OPEN task still carrying its
+ * `dismissalOutcome`) is finished before a closure door's claim, and the door runs once more, exactly once. The order
+ * is the reopen's own: `lock(1)`, the task read, the booking row, the task re-read under it, a kept hand-back's
+ * Payment row, the guarded claim, the journal undo, the audit entry. MUTATION: moving the claim after the restore,
+ * taking the Payment row for every outcome, dropping the claim's `dismissalOutcome` guard, restoring after a lost
+ * claim, or retrying a second finding each fails a case here.
+ */
+describe("finishing a reopen an older server left unfinished (#5355)", () => {
+  const UNFINISHED = {
+    ...DISMISSED_BY_OFFICER,
+    status: ManualRefundTaskStatus.OPEN,
+    paymentId: "pay-1",
+    occurrenceKey: "cancel-card-shortfall:booking-1",
+    amountCents: 6000,
+    raisedAmountCents: 6000,
+    dismissalOutcome: "RAISED_IN_ERROR",
+    booking: { memberId: "member-1", status: "CANCELLED", organisation: null },
+  };
+
+  /** A closure door that finds the unfinished reopen `findings` times, then closes the task. */
+  function closureDoor(findings = 1) {
+    const door = vi.fn(async () => {
+      calls.push("door");
+      return "closed";
+    });
+    for (let found = 0; found < findings; found += 1) {
+      door.mockImplementationOnce(async () => {
+        calls.push("door");
+        throw new UnfinishedReopenError("task-1");
+      });
+    }
+    return door;
+  }
+
+  const finishing = (door: () => Promise<unknown>) => finishingUnfinishedReopen("task-1", "admin-1", door);
+
+  beforeEach(() => {
+    mocks.restoreHandBackObligation.mockImplementation(async () => { calls.push("restore"); });
+    mocks.reverseHandBackCloseOut.mockImplementation(async () => { calls.push("reverse close-out"); });
+    mocks.createAuditLog.mockImplementation(async () => { calls.push("audit"); });
+    mocks.findUnique.mockResolvedValue(UNFINISHED);
+  });
+
+  afterEach(() => {
+    for (const logged of [mocks.restoreHandBackObligation, mocks.reverseHandBackCloseOut, mocks.createAuditLog]) logged.mockReset();
+  });
+
+  it("a door that finds nothing unfinished runs once, and no finishing transaction opens", async () => {
+    const door = closureDoor(0);
+
+    await expect(finishing(door)).resolves.toBe("closed");
+
+    expect(door).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("any other refusal of the door is the door's answer: nothing is finished and nothing retried", async () => {
+    const refusal = new Error("This refund has already been dealt with.");
+    const door = vi.fn(async () => { throw refusal; });
+
+    await expect(finishing(door)).rejects.toBe(refusal);
+
+    expect(door).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("raised in error: lock(1), the booking row, the guarded claim, the restore, the audit, and no Payment row; then the door once more", async () => {
+    const door = closureDoor();
+
+    await expect(finishing(door)).resolves.toBe("closed");
+
+    expect(calls).toEqual([
+      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "updateMany", "restore", "audit", "door",
+    ]);
+    expect(door).toHaveBeenCalledTimes(2);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.lockBookingRow).toHaveBeenCalledExactlyOnceWith(tx, "booking-1");
+    // The claim is guarded on what it read: OPEN and still carrying that outcome, so of two doors one finishes it.
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR" },
+      data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+    });
+    expect(mocks.restoreHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({
+      bookingId: "booking-1", taskId: "task-1", amountCents: 6000, origin: "OFFICER", actorMemberId: "admin-1",
+    }));
+    expect(mocks.reverseHandBackCloseOut).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: "booking-payment.manual-refund-task.reopen",
+      actorMemberId: "admin-1",
+      subjectMemberId: "member-1",
+      entityId: "task-1",
+      metadata: expect.objectContaining({ dismissalOutcome: "RAISED_IN_ERROR", finishesOlderReopen: "true" }),
+    }), tx);
+  });
+
+  it("the club kept it: its Payment row is taken before the claim, and its close-out reversed before the restore", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: "CLUB_KEEPS" });
+    const door = closureDoor();
+
+    await finishing(door);
+
+    expect(calls).toEqual([
+      "door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany",
+      "reverse close-out", "restore", "audit", "door",
+    ]);
+    expect(mocks.lockPaymentForRefundedTotal).toHaveBeenCalledExactlyOnceWith(tx, "pay-1");
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "CLUB_KEEPS" },
+    }));
+  });
+
+  it("a kept hand-back with no payment takes no Payment row", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: "CLUB_KEEPS", paymentId: null });
+
+    await finishing(closureDoor());
+
+    expect(calls).not.toContain("paymentRow");
+    expect(calls).toContain("reverse close-out");
+  });
+
+  it("a lost claim (another door finished it first) undoes nothing and writes no audit entry; the door still runs once more", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    const door = closureDoor();
+
+    await expect(finishing(door)).resolves.toBe("closed");
+
+    expect(calls).toEqual(["door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "updateMany", "door"]);
+    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("found already finished under the booking row: no claim, no undo, no audit entry", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null });
+    const door = closureDoor();
+
+    await expect(finishing(door)).resolves.toBe("closed");
+
+    expect(calls).toEqual(["door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "bookingRow", "findUniqueOrThrow", "door"]);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a task deleted meanwhile: nothing is locked beyond lock(1), and the door answers for itself", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    const door = closureDoor();
+
+    await expect(finishing(door)).resolves.toBe("closed");
+
+    expect(calls).toEqual(["door", "lock:SELECT pg_advisory_xact_lock(1)", "findUnique", "door"]);
+  });
+
+  it("a second finding on the retry is a 409 asking the officer to refresh: one finish, two door runs, never a third", async () => {
+    const door = closureDoor(2);
+
+    await expect(finishing(door)).rejects.toMatchObject({ message: UNFINISHED_REOPEN_RACED_MESSAGE, status: 409 });
+
+    expect(door).toHaveBeenCalledTimes(2);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("the retry's own refusal is passed through unchanged", async () => {
+    const refusal = new Error("This refund has already been dealt with.");
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw refusal; });
+
+    await expect(finishing(door)).rejects.toBe(refusal);
+
+    expect(door).toHaveBeenCalledTimes(2);
   });
 });

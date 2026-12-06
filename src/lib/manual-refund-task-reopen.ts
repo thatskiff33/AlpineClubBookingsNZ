@@ -84,8 +84,10 @@ import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } fr
  *
  * ## What it deliberately does NOT do
  *
- * It moves no money, writes no allocation, sends no email, touches no provider,
- * and does not re-price the booking. The closure's own `note` is left exactly as
+ * It takes and pays no money, writes no allocation, sends no email, touches no
+ * provider, and does not re-price the booking. What it does undo is the
+ * dismissal's own journal record (#5355, `restoreReopenedHandBackDebt`): a
+ * withdrawn debt is restored and a "club keeps" close-out is reversed. The closure's own `note` is left exactly as
  * the dismissing officer wrote it - it is their record of why, and overwriting
  * it with the reopen's reason would destroy the thing being questioned. The
  * reopen's reason goes in the audit entry, which is where "who undid what, and
@@ -285,11 +287,15 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
+/** #5355: the answer when a closure door finds an unfinished reopen twice running. */
+export const UNFINISHED_REOPEN_RACED_MESSAGE = "This refund changed while you were working on it. Refresh and try again.";
+
 /**
  * #5355 (review MEDIUM 2): run a closure door, and if it finds a reopen the old colour left unfinished (an OPEN task
  * still carrying its `dismissalOutcome`, `assertNoUnfinishedReopen`, thrown before the door's claim, so the door wrote
- * nothing), finish that reopen in its own transaction and run the door once more. A second finding is not caught: it
- * cannot recur, as the finish clears the outcome or found another door had.
+ * nothing), finish that reopen in its own transaction and run the door once more, and only once. A second finding
+ * means the task was dismissed and put back by an older server again between the finish and the retry: the door has
+ * still written nothing, so the officer is told to refresh (409), never shown a server error.
  */
 export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberId: string, door: () => Promise<T>): Promise<T> {
   try {
@@ -298,7 +304,12 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
     if (!(error instanceof UnfinishedReopenError)) throw error;
   }
   await finishUnfinishedReopen(taskId, actingMemberId);
-  return door();
+  try {
+    return await door();
+  } catch (error) {
+    if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(UNFINISHED_REOPEN_RACED_MESSAGE, 409);
+    throw error;
+  }
 }
 
 /**
