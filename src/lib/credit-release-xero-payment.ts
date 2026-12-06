@@ -77,6 +77,15 @@ import { buildXeroIdempotencyKey, sanitizeForJson } from "@/lib/xero-sync";
  * PARTIAL repair record no payment where a capture it pays from overlaps this
  * sweep's share ({@link unpaidGapPayloadIfOverlapping}). All read outside any
  * transaction and fail closed.
+ *
+ * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): A LATE CAPTURE ON A CANCELLED BOOKING
+ * is recorded only once the one late-capture decision says Xero owes its
+ * receipt (`readLateCaptureDecision`): kept, or its approved refund closed as
+ * paid another way. While a treasurer decides it waits; refunded, it is never
+ * recorded and is counted as `refunded`. Neither writes anything or alerts
+ * anyone, and neither uses up the run's `limit`. Once one is recorded, any
+ * refund of it already taken gets its note (`answerKeptLateCaptureRefunds`),
+ * since the late-capture verdict reads this sweep's link as the receipt.
  */
 
 /** A failed recording is retried no sooner than this, and no more than the cap. */

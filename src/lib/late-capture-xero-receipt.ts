@@ -90,6 +90,16 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  * The card verdict never reads it: the capture's card refunds keep their own
  * path.
  *
+ * #4380 (`INV-ADDPAY-046`): where none of the capture's own records answers
+ * (kept invoice, own receipt, released change, resolved by hand), the
+ * credit-release sweep's payment on the booking invoice is the receipt: its
+ * active `CREDIT_RELEASE_PAYMENT` links (`readCreditReleasePaymentLinks`),
+ * `recorded` naming the newest link's invoice, for the cents they record
+ * capped at the gross capture (a link with no figure counts as all of it). In
+ * both verdicts, with or without an approval task; the paid-another-way verdict
+ * only where the links record the whole capture, so a capture split with
+ * another writer still gets its own receipt for the rest.
+ *
  * HOW MUCH IS RECORDED (#4383, `INV-PAY-110`). A `recorded` answer carries
  * `recordedCents`, the cents of the capture Xero holds. The capture's own
  * receipt is capped at its invoices' room (`INV-PAY-139`), so it can record
@@ -97,7 +107,10 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  * plan put on no invoice (`receiptUnrecordedCents`, every planned leg counted
  * whether linked yet or not; the stated limit is a split receipt an older
  * release completed with only its first leg, which the repair tool's dry run
- * names). Every other recorder holds the gross capture.
+ * names). Its plan is net of the credit-release sweep's ledger share, so that
+ * share counts only once the sweep's links record it (#4380): the figure less
+ * the share plus the linked cents, within 0..gross. The sweep's own payment
+ * records its linked cents; every other recorder holds the gross capture.
  * Null only where the capture's `PaymentTransaction` is missing: nothing caps
  * it, as before #4383. Every refund-note sizing caps at it through
  * `lateCaptureNotableRefundCents`, never by reading the field itself.
@@ -248,7 +261,8 @@ async function readReceipt(
  * verdict above reads it: its payment link on the capture's
  * `PaymentTransaction` (`readAdditionalCaptureReceiptLinkedInvoiceId`, the one
  * read of it; every receipt row is keyed on that row), else how its rows stand.
- * #4383: recorded for the gross capture less what its plan left for an officer.
+ * #4383: recorded for the gross capture less what its plan left for an officer;
+ * #4380: with the sweep's ledger share counted only as far as its links record it.
  */
 async function readKeptCaptureReceipt(
   paymentIntentId: string,
