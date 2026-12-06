@@ -14,7 +14,6 @@ import {
   type LateCaptureDecision,
   type LateCaptureRefundState,
 } from "@/lib/late-capture-kept-xero-rules";
-import { findLateCaptureRefundPaidAnotherWay } from "@/lib/late-capture-paid-another-way";
 import { sendAdminXeroSyncErrorAlert } from "@/lib/email";
 import { adminAlertSendOutcome, type AdminAlertSendOutcome } from "@/lib/email/admin-alert-send-result";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
@@ -40,6 +39,7 @@ import {
 } from "@/lib/xero-operation-outbox";
 import { lockSupplementaryInvoiceAnchor } from "@/lib/xero-supplementary-invoice-enqueue";
 import { enqueueAdditionalCaptureReceiptOperation } from "@/lib/additional-capture-receipt-enqueue";
+import { lateCaptureReceiptOwed } from "@/lib/kept-late-capture-change-receipt";
 import {
   reviveRetiredSupplementaryInvoice,
   type RetiredInvoiceRevival,
@@ -110,7 +110,7 @@ export async function lateCaptureRefundState(params: {
  * its receipt (`recordCents`) - the one loader of `decideLateCapture`'s facts
  * for a caller that records the capture itself, the credit-release sweep. It
  * adds the capture row and, for an approved refund, whether its card refund was
- * closed as paid another way (`findLateCaptureRefundPaidAnotherWay`).
+ * closed as paid another way (`lateCaptureReceiptOwed`).
  * `withReceipt: false` (`lateCaptureRefundState`) skips those two reads, which
  * change only `recordCents`.
  */
@@ -138,10 +138,9 @@ export async function readLateCaptureDecision(
         select: { status: true, amountCents: true },
       })
     : null;
+  // For a COMPLETED task, the one spelling of "its refund was closed paid another way".
   const refundClosedPaidAnotherWay =
-    withReceipt && task?.status === "COMPLETED"
-      ? (await findLateCaptureRefundPaidAnotherWay(params.paymentIntentId)) !== null
-      : false;
+    withReceipt && task?.status === "COMPLETED" ? await lateCaptureReceiptOwed(prisma, params.paymentIntentId) : false;
   return decideLateCapture({
     taskStatus: task?.status ?? null,
     bookingStatus: params.bookingStatus,

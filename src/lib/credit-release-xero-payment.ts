@@ -18,6 +18,7 @@ import {
   CREDIT_RELEASE_PAYMENT_LOCAL_MODEL,
   CREDIT_RELEASE_PAYMENT_ROLE,
   creditReleaseLinkedCents,
+  creditReleaseReceiptInvoiceId,
   readCreditReleasePaymentLinks,
 } from "@/lib/credit-release-payment-link";
 import {
@@ -259,8 +260,29 @@ async function sweepPayment({
   if (!payment) return false;
   let usedSlot = false;
   const plan = planCreditReleasePayments(payment.transactions as AskLedgerRow[]);
-  for (const askRowId of plan.unexplainedRowIds) {
-    if (done.has(askRowId)) continue;
+  const unexplained = plan.unexplainedRows.filter((row) => !done.has(row.askRowId));
+  const undone = plan.items.filter((item) => !done.has(item.askRowId));
+  // #4380: a late capture stands down while a treasurer decides, or once refunded -
+  // held or not, so a partly refunded one alerts nobody until it is kept.
+  const lateCaptures = await findLateCapturePaymentIntents(
+    [...unexplained, ...undone].map((row) => row.capturedByIntentId),
+  );
+  const standDowns = new Map<string, Promise<"waiting" | "refunded" | null>>();
+  const standDownOf = (intent: string): Promise<"waiting" | "refunded" | null> => {
+    if (!lateCaptures.has(intent)) return Promise.resolve(null);
+    let standDown = standDowns.get(intent);
+    if (!standDown) {
+      standDown = lateCaptureStandDown(intent, payment.booking?.status ?? null);
+      standDowns.set(intent, standDown);
+    }
+    return standDown;
+  };
+  for (const { askRowId, capturedByIntentId } of unexplained) {
+    const stoodDown = await standDownOf(capturedByIntentId);
+    if (stoodDown) {
+      result[stoodDown] += 1;
+      continue;
+    }
     usedSlot = true;
     result.held += 1;
     await alertOnce(
@@ -270,23 +292,13 @@ async function sweepPayment({
       "The member paid by card for credit that was used in Xero, but the booking's payment requests since then could not be matched to it with certainty, so nothing was recorded in Xero. Please record the card payment against the booking's invoice by hand.",
     );
   }
-  const undone = plan.items.filter((item) => !done.has(item.askRowId));
-  const lateCaptures = await findLateCapturePaymentIntents(undone.map((item) => item.capturedByIntentId));
-  const standDowns = new Map<string, Promise<"waiting" | "refunded" | null>>();
   for (const item of undone) {
     const intent = item.capturedByIntentId;
     const late = lateCaptures.has(intent);
-    if (late) {
-      let standDown = standDowns.get(intent);
-      if (!standDown) {
-        standDown = lateCaptureStandDown(intent, payment.booking?.status ?? null);
-        standDowns.set(intent, standDown);
-      }
-      const outcome = await standDown;
-      if (outcome) {
-        result[outcome] += 1;
-        continue;
-      }
+    const stoodDown = await standDownOf(intent);
+    if (stoodDown) {
+      result[stoodDown] += 1;
+      continue;
     }
     usedSlot = true;
     // #4494: this capture's whole credit-release share, read off THIS run's plan
@@ -477,7 +489,7 @@ async function recordOne({
  * reads. Null when the sweep has not recorded the capture. Reads only.
  */
 export async function readCreditReleaseReceiptInvoiceId(paymentIntentId: string): Promise<string | null> {
-  return (await readCreditReleasePaymentLinks(paymentIntentId))[0]?.invoiceId ?? null;
+  return creditReleaseReceiptInvoiceId(await readCreditReleasePaymentLinks(paymentIntentId));
 }
 
 /**

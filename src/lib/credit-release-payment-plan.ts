@@ -52,7 +52,7 @@ export type CreditReleasePaymentPlan = {
    * Credit-release rows a capture followed whose carrying cannot be traced, and
    * rows a PARTIALLY refunded capture holds (what the club kept is not guessed).
    */
-  unexplainedRowIds: string[];
+  unexplainedRows: Array<{ askRowId: string; capturedByIntentId: string }>;
   /** The captures those rows belong to: no other Xero writer records them either. */
   unexplainedCaptureIntentIds: string[];
 };
@@ -64,7 +64,7 @@ export function isHeldCapture(status: PaymentStatus): boolean {
 
 export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): CreditReleasePaymentPlan {
   const items: CreditReleasePaymentItem[] = [];
-  const unexplainedRowIds: string[] = [];
+  const unexplainedRows: CreditReleasePaymentPlan["unexplainedRows"] = [];
   const unexplainedCaptureIntentIds = new Set<string>();
   let chain: AskLedgerRow[] = [];
 
@@ -92,7 +92,7 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       // A capture partly given back holds an amount nobody has worked out for this money:
       // fail closed, as for a chain that cannot be traced.
       if (!carriedThrough || row.status !== PaymentStatus.SUCCEEDED) {
-        unexplainedRowIds.push(ask.id);
+        unexplainedRows.push({ askRowId: ask.id, capturedByIntentId: row.stripePaymentIntentId as string });
         unexplainedCaptureIntentIds.add(row.stripePaymentIntentId as string);
       } else {
         items.push({
@@ -104,7 +104,7 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       }
     });
   }
-  return { items, unexplainedRowIds, unexplainedCaptureIntentIds: [...unexplainedCaptureIntentIds] };
+  return { items, unexplainedRows, unexplainedCaptureIntentIds: [...unexplainedCaptureIntentIds] };
 }
 
 /**

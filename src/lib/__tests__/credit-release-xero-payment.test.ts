@@ -26,7 +26,10 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 vi.mock("@/lib/stripe-capture-date", () => ({ readStripeCaptureDocumentDate: vi.fn() }));
 vi.mock("@/lib/xero-invoice-payments", () => ({ createXeroPaymentForInvoice: vi.fn() }));
 vi.mock("@/lib/late-capture-paid-another-way", () => ({ findLateCaptureRefundPaidAnotherWay: mocks.paidAnotherWay }));
-vi.mock("@/lib/kept-late-capture-change-receipt", () => ({ answerKeptLateCaptureRefunds: mocks.answerKept }));
+vi.mock("@/lib/kept-late-capture-change-receipt", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/kept-late-capture-change-receipt")>()),
+  answerKeptLateCaptureRefunds: mocks.answerKept,
+}));
 vi.mock("@/lib/xero-invoice-balance", async () => {
   const actual = (await vi.importActual("@/lib/xero-invoice-balance")) as typeof import("@/lib/xero-invoice-balance");
   return { ...actual, readXeroInvoiceBalance: vi.fn() };
@@ -357,6 +360,25 @@ describe("#4380: a late capture on a cancelled booking", () => {
     expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 1, held: 0, failed: 0, waiting: 0, refunded: 0 });
     expect(d.createPayment).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: "inv-1", amountCents: 4000 }));
     expect(mocks.answerKept).toHaveBeenCalledWith("pi_1");
+  });
+
+  it("MUTATION: a partly refunded late capture tells nobody to record it by hand while the treasurer decides", async () => {
+    lateCapture({ status: "OPEN" });
+    const partly = { ...releaseRow, status: PaymentStatus.PARTIALLY_REFUNDED };
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      bookingId: "bk-12345678", xeroInvoiceId: "inv-1", booking: { status: "CANCELLED" }, transactions: [partly],
+    });
+    const d = deps();
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 1, refunded: 0 });
+    expect(mocks.sendAlert).not.toHaveBeenCalled();
+    // Kept: held for an officer, as any partly refunded capture.
+    lateCapture({ status: "DISMISSED" });
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      bookingId: "bk-12345678", xeroInvoiceId: "inv-1", booking: { status: "CANCELLED" }, transactions: [partly],
+    });
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 1, failed: 0, waiting: 0, refunded: 0 });
+    expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
+    expect(d.createPayment).not.toHaveBeenCalled();
   });
 
   it("asks nothing of a capture that is not late, and follows up nothing", async () => {

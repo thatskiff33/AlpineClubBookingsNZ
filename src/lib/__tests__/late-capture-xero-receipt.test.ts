@@ -113,7 +113,8 @@ describe("readLateCaptureXeroReceipt", () => {
         status: { not: "CANCELLED" },
         manuallyResolvedAt: { not: null },
       }),
-      select: { xeroObjectId: true },
+      // #4380: with the figure it billed, to size a refund of it.
+      select: { xeroObjectId: true, requestPayload: true },
     });
   });
 
@@ -488,6 +489,57 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     );
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
     mocks.sweepLinks = [sweep(3000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
+  });
+
+  /** The capture's own receipt, planned for `capturedCents` of the 80.00 and placing `placed`. */
+  function ownReceipt(capturedCents: number, placed: number, creditReleaseCents?: number) {
+    mocks.operationFindMany.mockImplementation(async (args: { where: { queueType?: string } }) =>
+      args.where.queueType === "ADDITIONAL_CAPTURE_RECEIPT"
+        ? [{
+            localId: "ptx_change", status: "SUCCEEDED", manuallyResolvedAt: null, responsePayload: null,
+            requestPayload: {
+              queueType: "ADDITIONAL_CAPTURE_RECEIPT", bookingId: "b1", paymentId: "p1", paymentTransactionId: "ptx_change", paymentIntentId: "pi_late",
+              plan: {
+                target: "PRIMARY_INVOICE", invoiceId: "inv_0", amountCents: placed, capturedCents, date: "2026-06-20",
+                ...(creditReleaseCents === undefined ? {} : { creditReleaseCents }),
+              },
+            },
+          }]
+        : [],
+    );
+    mocks.linkFindFirst.mockImplementation(async (args: { where: { role?: string } }) =>
+      args.where.role === "ADDITIONAL_CAPTURE_PAYMENT" ? { metadata: { invoiceId: "inv_0" } } : null,
+    );
+  }
+
+  it("MUTATION: takes out only the share the receipt's plan stored - none where it was planned after a refund dropped it", async () => {
+    // A paid-another-way close turned the capture REFUNDED before the receipt planned: it
+    // recorded the sweep's 30.00 itself (50.00 placed of 80.00), and the sweep never will.
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    ownReceipt(8000, 5000, 0);
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
+    // Planned before: the stored 30.00 counts only once the sweep's links record it.
+    ownReceipt(5000, 2000, 3000);
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
+  });
+
+  it("MUTATION: beside a kept-capture invoice billed net of the sweep's share, counts that share only once the sweep has recorded it", async () => {
+    // 80.00 captured, 30.00 the sweep's: the keep billed the other 50.00.
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    mocks.linkFindFirst.mockResolvedValue({ xeroObjectId: "inv_kept", metadata: { amountCents: 5000, paymentIntentId: "pi_late" } });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 5000 });
+    mocks.sweepLinks = [sweep(3000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+    // Billed whole (no share was left out): all of it, whatever the share was.
+    mocks.sweepLinks = [];
+    mocks.linkFindFirst.mockResolvedValue({ xeroObjectId: "inv_kept", metadata: { amountCents: 8000, paymentIntentId: "pi_late" } });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+  });
+
+  it("a plan from before the share was stored takes out no more than the plan left out of the gross", async () => {
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    ownReceipt(8000, 5000);
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
   });
 

@@ -35,7 +35,7 @@ describe("planCreditReleasePayments", () => {
   });
 
   it("records nothing for a request that has not been paid", () => {
-    expect(planCreditReleasePayments([row({ amountCents: 4000 })])).toEqual({ items: [], unexplainedRowIds: [], unexplainedCaptureIntentIds: [] });
+    expect(planCreditReleasePayments([row({ amountCents: 4000 })])).toEqual({ items: [], unexplainedRows: [], unexplainedCaptureIntentIds: [] });
   });
 
   it("records nothing for a withdrawn or fully refunded request", () => {
@@ -48,14 +48,14 @@ describe("planCreditReleasePayments", () => {
     const captured = row({ amountCents: 4000, status: PaymentStatus.PARTIALLY_REFUNDED });
     expect(planCreditReleasePayments([captured])).toEqual({
       items: [],
-      unexplainedRowIds: [captured.id],
+      unexplainedRows: [{ askRowId: captured.id, capturedByIntentId: captured.stripePaymentIntentId }],
       unexplainedCaptureIntentIds: [captured.stripePaymentIntentId],
     });
   });
 
   it("leaves a plain edit request to its own supplementary invoice", () => {
     const edit = row({ amountCents: 4000, status: PaymentStatus.SUCCEEDED, reason: null });
-    expect(planCreditReleasePayments([edit])).toEqual({ items: [], unexplainedRowIds: [], unexplainedCaptureIntentIds: [] });
+    expect(planCreditReleasePayments([edit])).toEqual({ items: [], unexplainedRows: [], unexplainedCaptureIntentIds: [] });
   });
 
   it("an edit after the release absorbs it: only the released part is recorded against the booking invoice", () => {
@@ -82,7 +82,7 @@ describe("planCreditReleasePayments", () => {
     const release = row({ amountCents: 7000, carriedAskCents: 3000, status: PaymentStatus.PARTIALLY_REFUNDED });
     expect(planCreditReleasePayments([edit, release])).toEqual({
       items: [],
-      unexplainedRowIds: [release.id],
+      unexplainedRows: [{ askRowId: release.id, capturedByIntentId: release.stripePaymentIntentId }],
       unexplainedCaptureIntentIds: [release.stripePaymentIntentId],
     });
   });
@@ -102,7 +102,7 @@ describe("planCreditReleasePayments", () => {
     const edit = row({ amountCents: 5000, carriedAskCents: 1000, reason: null, status: PaymentStatus.SUCCEEDED });
     const plan = planCreditReleasePayments([release, edit]);
     expect(plan.items).toEqual([]);
-    expect(plan.unexplainedRowIds).toEqual([release.id]);
+    expect(plan.unexplainedRows).toEqual([{ askRowId: release.id, capturedByIntentId: edit.stripePaymentIntentId }]);
     expect(plan.unexplainedCaptureIntentIds).toEqual([edit.stripePaymentIntentId]);
   });
 

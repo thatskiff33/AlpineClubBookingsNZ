@@ -352,6 +352,19 @@ describe("fillAdditionalCaptureReceiptLegs", () => {
   });
 });
 
+describe("the stored plan's credit-release share (#4380)", () => {
+  const payload = (plan: Record<string, unknown>) => ({
+    queueType: "ADDITIONAL_CAPTURE_RECEIPT", bookingId: "b1", paymentId: "p1", paymentTransactionId: "ptx_1", paymentIntentId: "pi_1",
+    plan: { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 5000, capturedCents: 5000, date: "2026-06-30", ...plan },
+  });
+
+  it("reads it where stored, is absent on a plan from before it was stored, and makes a plan with a bad one unreadable", () => {
+    expect(readAdditionalCaptureReceiptPayload(payload({ creditReleaseCents: 3000 }))?.plan?.creditReleaseCents).toBe(3000);
+    expect(readAdditionalCaptureReceiptPayload(payload({}))?.plan).not.toHaveProperty("creditReleaseCents");
+    expect(readAdditionalCaptureReceiptPayload(payload({ creditReleaseCents: -1 }))).toBeNull();
+  });
+});
+
 describe("recordAdditionalCaptureReceipt", () => {
   it("records the capture against the primary invoice that bills it, its decision stored before Xero is asked", async () => {
     const seam = providers();
@@ -367,6 +380,7 @@ describe("recordAdditionalCaptureReceipt", () => {
       date: "2026-06-30",
       legs: [{ target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 8000 }],
       targetInvoiceIds: [PRIMARY],
+      creditReleaseCents: 0,
     });
     expect(planStoreCall()).toEqual(
       expect.objectContaining({
@@ -442,6 +456,13 @@ describe("recordAdditionalCaptureReceipt", () => {
 
     expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5000 }));
     expect(storedPlan()).toEqual(expect.objectContaining({ capturedCents: 5000 }));
+  });
+
+  it("MUTATION #4380: stores the credit-release sweep's share it left out, so a refund note is sized by it after the share is gone", async () => {
+    // 30.00 of the 80.00 is the sweep's: the receipt records 50.00 and says why.
+    mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ alreadyRecordedCents: 3000, creditReleaseCents: 3000 }));
+    await run(providers());
+    expect(storedPlan()).toEqual(expect.objectContaining({ capturedCents: 5000, creditReleaseCents: 3000 }));
   });
 
   describe("one recorder per capture (review round 1)", () => {

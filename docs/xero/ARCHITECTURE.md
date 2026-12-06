@@ -5237,19 +5237,22 @@ once, by card, and Xero is told about the payment without a second invoice.
   additional-capture receipt keeps that receipt's invoice on the whole refund.
   A late capture on a cancelled booking keeps its own route, where the
   sweep's payment is its receipt (#4380, `readCreditReleasePaymentLinks`): the
-  same one note, sized by the late-capture writer. Refunds the app already
-  missed are not repaired.
+  same one note, sized by the late-capture writer. A refund taken before
+  #4380 is noted by the nightly credit check: one card note on the payment,
+  dated the day it runs.
 - **A late capture waits for the treasurer** (#4380). On a cancelled booking
   the sweep asks the one late-capture decision (`readLateCaptureDecision`)
   first: while the approval task is open it waits; a refunded capture is never
   recorded (counted as `refunded`); a kept one, or one whose approved refund
   was closed paid another way, is recorded, and any refund of it already
   taken is then noted (`answerKeptLateCaptureRefunds`). A stand-down writes
-  nothing, alerts no one and does not use up the run's limit. Stated limit:
-  once a refund is closed paid another way the ledger marks the capture
-  refunded, and the sweep never records a capture it no longer holds, so that
-  close's waiting note follows only where the sweep recorded the capture
-  before the close.
+  nothing, alerts no one - a partly refunded capture included, which is held
+  for an officer only once kept - and does not use up the run's limit.
+  Stated limits: a paid-another-way close marks the capture refunded, and
+  the sweep's plan drops a refunded capture, so that close's waiting note
+  follows only where the sweep recorded the capture before the close; and a
+  request is swept for 90 days after it was made, so a capture kept later
+  than that is never recorded, and no one is told.
 
 Rules: `INV-ADDPAY-045`, `INV-ADDPAY-046`, `INV-ADDPAY-048`, `INV-ADDPAY-049`, `INV-ADDPAY-050`, `INV-ADDPAY-051`.
 

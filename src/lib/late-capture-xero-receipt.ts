@@ -6,11 +6,16 @@ import { readAdditionalCaptureReceiptLinkedInvoiceId } from "@/lib/additional-ca
 import {
   readAdditionalCaptureReceiptPayload,
   receiptUnrecordedCents,
+  type AdditionalCaptureReceiptPlan,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
 import logger from "@/lib/logger";
 import { readCreditReleaseCaptureShareAsCaptured } from "@/lib/credit-release-capture-share";
-import { creditReleaseLinkedCents, readCreditReleasePaymentLinks } from "@/lib/credit-release-payment-link";
+import {
+  creditReleaseLinkedCents,
+  creditReleaseReceiptInvoiceId,
+  readCreditReleasePaymentLinks,
+} from "@/lib/credit-release-payment-link";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/deleted-booking-modification-payment";
 import { readLateCaptureRecordedElsewhere, type RecordedElsewhereStore } from "@/lib/late-capture-recorded-elsewhere";
 import {
@@ -107,13 +112,13 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  * plan put on no invoice (`receiptUnrecordedCents`, every planned leg counted
  * whether linked yet or not; the stated limit is a split receipt an older
  * release completed with only its first leg, which the repair tool's dry run
- * names). Its plan is net of the credit-release sweep's ledger share, so that
- * share counts only once the sweep's links record it (#4380): the figure less
- * the share plus the linked cents, within 0..gross. The share is read as the
- * capture landed (`readCreditReleaseCaptureShareAsCaptured`): the refund being
- * sized turns the capture's row refunded, and the live share then reads none.
- * The sweep's own payment records its linked cents; every other recorder
- * holds the gross capture. Null only where the capture's `PaymentTransaction`
+ * names). That plan, and a kept-capture invoice's figure, are net of the
+ * credit-release sweep's ledger share, so that share counts only once the
+ * sweep's links record it (#4380): the figure less the share plus the linked
+ * cents, within 0..gross (`sweepShareLeftOutOf`: never the live share, which
+ * a refund - the very one being sized - turns to none). The sweep's own
+ * payment records its linked cents; every other recorder holds the gross
+ * capture. Null only where the capture's `PaymentTransaction`
  * is missing: nothing caps it, as before #4383. Every refund-note sizing caps
  * at it through `lateCaptureNotableRefundCents`, never by reading the field
  * itself.
@@ -174,6 +179,20 @@ async function readReceipt(
     ...at,
     recordedCents: await grossCents(),
   });
+  // #4380: the kept-capture invoice bills the capture net of what other writers
+  // record, the sweep's share among them; that share counts once its links record it.
+  const keptRecorded = async (invoiceId: string, keptCents: unknown): Promise<LateCaptureXeroReceipt> => {
+    const gross = await grossCents();
+    if (gross === null || typeof keptCents !== "number" || !Number.isInteger(keptCents) || keptCents < 0) {
+      return { kind: "recorded", invoiceId, recordedCents: gross };
+    }
+    const [leftToSweep, links] = await Promise.all([
+      sweepShareLeftOutOf(null, gross - keptCents, paymentIntentId, store),
+      readCreditReleasePaymentLinks(paymentIntentId, store),
+    ]);
+    const recordedCents = Math.min(gross, Math.max(0, gross - leftToSweep + creditReleaseLinkedCents(links, gross)));
+    return { kind: "recorded", invoiceId, recordedCents };
+  };
   const task = await store.manualRefundTask.findUnique({
     where: { lateCaptureApprovalIntentId: paymentIntentId },
     select: { id: true },
@@ -188,9 +207,9 @@ async function readReceipt(
         role: KEPT_LATE_CAPTURE_INVOICE_ROLE,
         active: true,
       },
-      select: { xeroObjectId: true },
+      select: { xeroObjectId: true, metadata: true },
     });
-    if (kept) return recorded({ invoiceId: kept.xeroObjectId });
+    if (kept) return keptRecorded(kept.xeroObjectId, asRecord(kept.metadata)?.amountCents);
     const resolvedKept = await store.xeroSyncOperation.findMany({
       where: {
         direction: "OUTBOUND",
@@ -202,11 +221,11 @@ async function readReceipt(
         status: { not: "CANCELLED" },
         manuallyResolvedAt: { not: null },
       },
-      select: { xeroObjectId: true },
+      select: { xeroObjectId: true, requestPayload: true },
     });
     // Paid another way only: resolved after the app had sent it.
     const keptSent = widenToKnownInvoice ? resolvedKept.find((row) => row.xeroObjectId) : undefined;
-    if (keptSent?.xeroObjectId) return recorded({ invoiceId: keptSent.xeroObjectId });
+    if (keptSent?.xeroObjectId) return keptRecorded(keptSent.xeroObjectId, asRecord(keptSent.requestPayload)?.capturedCents);
     resolvedByHand = resolvedKept.length > 0;
   }
   const receipt = await readKeptCaptureReceipt(paymentIntentId, store, grossCents);
@@ -284,14 +303,14 @@ async function readKeptCaptureReceipt(
   const recorded = async (at: RecordedAt): Promise<LateCaptureXeroReceipt> => {
     const gross = await grossCents();
     if (gross === null) return { kind: "recorded", ...at, recordedCents: null };
-    // #4380: the receipt's own figure already counts the sweep's ledger share
-    // as recorded (its plan is net of it); only what the sweep's links record is.
-    // The share as the capture landed: a refund since must not zero it.
-    const [share, links] = await Promise.all([
-      readCreditReleaseCaptureShareAsCaptured(paymentIntentId, store),
+    // #4380: the receipt's own figure counts the sweep's share its plan left
+    // out as recorded; only what the sweep's links record is.
+    const plan = planOfReceiptRows(rows);
+    const [leftToSweep, links] = await Promise.all([
+      sweepShareLeftOutOf(plan?.creditReleaseCents, plan ? gross - plan.capturedCents : null, paymentIntentId, store),
       readCreditReleasePaymentLinks(paymentIntentId, store),
     ]);
-    const ownFigure = gross - unrecordedOfReceiptRows(rows) - Math.max(0, share.ownCents);
+    const ownFigure = gross - (plan ? receiptUnrecordedCents(plan) : 0) - leftToSweep;
     const recordedCents = Math.min(gross, Math.max(0, ownFigure + creditReleaseLinkedCents(links, gross)));
     return { kind: "recorded", ...at, recordedCents };
   };
@@ -322,7 +341,7 @@ async function readSweptReceipt(
   { wholeOnly }: { wholeOnly: boolean },
 ): Promise<LateCaptureXeroReceipt | null> {
   const links = await readCreditReleasePaymentLinks(paymentIntentId, store);
-  const invoiceId = links.find((link) => link.invoiceId !== null)?.invoiceId;
+  const invoiceId = creditReleaseReceiptInvoiceId(links);
   if (!invoiceId) return null;
   const gross = await grossCents();
   if (gross === null) return wholeOnly ? null : { kind: "recorded", invoiceId, recordedCents: null };
@@ -332,23 +351,48 @@ async function readSweptReceipt(
 }
 
 /**
- * #4383: what the capture's own receipt left on no invoice
- * (`receiptUnrecordedCents`), from the first live row whose stored plan
- * reads - the plan the worker stores on the row before its Xero call, else
- * the copy its completion writes to the response. None without a readable
- * plan: a receipt that never planned capped nothing.
+ * #4383: the capture's own receipt's stored plan, from the first live row
+ * whose plan reads - the plan the worker stores on the row before its Xero
+ * call, else the copy its completion writes to the response. Null without a
+ * readable plan: a receipt that never planned capped nothing.
  */
-function unrecordedOfReceiptRows(
+function planOfReceiptRows(
   rows: ReadonlyArray<{ status: string; requestPayload: unknown; responsePayload: unknown }>,
-): number {
+): AdditionalCaptureReceiptPlan | null {
   for (const row of rows) {
     if (row.status === "CANCELLED") continue;
     const plan =
       readAdditionalCaptureReceiptPayload(row.requestPayload)?.plan ??
       readAdditionalCaptureReceiptPayload({ ...asRecord(row.requestPayload), plan: asRecord(row.responsePayload)?.plan })?.plan;
-    if (plan) return receiptUnrecordedCents(plan);
+    if (plan) return plan;
   }
-  return 0;
+  return null;
+}
+
+/**
+ * #4380: the credit-release sweep's share a document recording the capture
+ * left out of it - the capture's own receipt, or its kept-capture invoice -
+ * which counts as Xero's only once the sweep's links record it. As the plan
+ * stored it (`creditReleaseCents`). Otherwise - a plan from before #4380, or a
+ * kept-capture invoice, which stores none - the share as the capture landed
+ * (`readCreditReleaseCaptureShareAsCaptured`; a refund since turns the live
+ * share to none), never more than the document left out of the gross
+ * (`leftOutCents`): that bound is 0 where a refund had dropped the share before
+ * the document was made, so the document recorded it itself. The stated limit:
+ * there, where another writer also records part of it, the bound may take out
+ * up to that part, so a note is sized short, never long. Null `leftOutCents`:
+ * nothing bounds it.
+ */
+async function sweepShareLeftOutOf(
+  stored: number | undefined | null,
+  leftOutCents: number | null,
+  paymentIntentId: string,
+  store: ReceiptStore,
+): Promise<number> {
+  if (typeof stored === "number") return stored;
+  const share = await readCreditReleaseCaptureShareAsCaptured(paymentIntentId, store);
+  const ownCents = Math.max(0, share.ownCents);
+  return leftOutCents === null ? ownCents : Math.min(ownCents, Math.max(0, leftOutCents));
 }
 
 /**

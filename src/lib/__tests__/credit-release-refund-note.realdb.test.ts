@@ -314,6 +314,39 @@ let eventSequence = 0;
       expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 4_000, allocationInvoiceId: BOOKING_INVOICE })]);
     });
 
+    it("#4380: a refund of a sweep-recorded late capture taken before this change is noted by the nightly credit check, once", async () => {
+      const intent = "pi_race_4493_before";
+      const chargeId = "ch_race_4493_before";
+      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
+      await capture("STRIPE", intent);
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      await prisma.manualRefundTask.create({
+        data: {
+          id: `${P}-before-task`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, amountCents: 4_000, raisedAmountCents: 4_000,
+          kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, reason: `${P} held late capture`, status: "DISMISSED",
+        },
+      });
+      // Before #4380 the verdict did not read the sweep's link: the refund was taken and noted nowhere.
+      const sweepLink = { localId: CARD_TXN_ID, role: CREDIT_RELEASE_PAYMENT_ROLE };
+      await prisma.xeroObjectLink.updateMany({ where: sweepLink, data: { active: false } });
+      await deliver(intent, chargeId, [refund("re_race_4493_before", intent, chargeId)]);
+      expect(await noteRows()).toEqual([]);
+      await prisma.xeroObjectLink.updateMany({ where: sweepLink, data: { active: true } });
+      // Past the check's grace window.
+      await prisma.$executeRaw`UPDATE "Payment" SET "updatedAt" = ${new Date("2026-06-28T00:00:00.000Z")} WHERE id = ${PAYMENT_ID}`;
+
+      const { reconcileCreditBalances } = await import("@/lib/cron-credit-reconciliation");
+      await reconcileCreditBalances();
+      await reconcileCreditBalances();
+      // One payment-wide card note, dated the day the check runs: the nightly check's own route.
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "PENDING", cents: 4_000 })]);
+      // Neither the capture's own follow-up nor a replayed refund adds a second.
+      const { answerKeptLateCaptureRefunds } = await import("@/lib/kept-late-capture-change-receipt");
+      await answerKeptLateCaptureRefunds(intent);
+      await deliver(intent, chargeId, [refund("re_race_4493_before", intent, chargeId)]);
+      expect(await noteRows()).toHaveLength(1);
+    });
+
     it("#4380: a late capture the webhook refunded automatically, which the sweep had recorded: one note for the 5000 refunded, and nothing more", async () => {
       const intent = "pi_race_4493_auto";
       const chargeId = "ch_race_4493_auto";

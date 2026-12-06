@@ -422,7 +422,7 @@ export async function recordAdditionalCaptureReceipt(
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
     if (recorder.namingUnreadable) return refuse("naming-unreadable");
-    const { gap, targets, alreadyRecordedCents } = recorder;
+    const { gap, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -475,6 +475,7 @@ export async function recordAdditionalCaptureReceipt(
             capturedCents,
             date: String(owned.date ?? ""),
             targetInvoiceIds: [candidate.invoiceId],
+            creditReleaseCents,
           }),
           paymentTransactionId,
           paymentIntentId,
@@ -551,6 +552,7 @@ export async function recordAdditionalCaptureReceipt(
       capturedCents,
       date,
       targetInvoiceIds: invoiceIdsForReceiptTargets(targets, primaryInvoiceId),
+      creditReleaseCents,
     });
     // Stored BEFORE the Xero call, under the same anchor lock, after the
     // ordered target list is read again. No new key. A lost claim sends nothing.

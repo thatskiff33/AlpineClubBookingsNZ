@@ -7,9 +7,12 @@ import { asRecord } from "@/lib/xero-json";
  * `INV-SSOT`). Once Xero holds the card payment for released credit, the sweep
  * (`credit-release-xero-payment.ts`) writes an active `XeroObjectLink` of this
  * role on the ask row, its metadata naming the booking invoice, the cents
- * recorded and the capture's intent. A leaf, so every reader of that link - the
- * sweep, the gap invoice's send check, the capture's own receipt and the
- * late-capture verdict (#4380) - reads it one way without importing the sweep.
+ * recorded and the capture's intent. A leaf, so every reader of a capture's
+ * links - the sweep's gap check and receipt invoice, the capture's own
+ * receipt and the late-capture verdict (#4380) - reads them one way without
+ * importing the sweep. Two reads ask other questions and keep their own
+ * query: the sweep's done-check, by ask row, and the receipt send's "is this
+ * Xero payment the sweep's", by Xero payment id.
  */
 export const CREDIT_RELEASE_PAYMENT_ROLE = "CREDIT_RELEASE_PAYMENT";
 export const CREDIT_RELEASE_PAYMENT_LOCAL_MODEL = "PaymentTransaction";
@@ -44,6 +47,11 @@ export async function readCreditReleasePaymentLinks(
       amountCents: typeof amountCents === "number" && Number.isInteger(amountCents) ? amountCents : null,
     };
   });
+}
+
+/** The invoice the sweep recorded the capture on: the newest link naming one. Null without one. */
+export function creditReleaseReceiptInvoiceId(links: readonly CreditReleasePaymentLink[]): string | null {
+  return links.find((link) => link.invoiceId !== null)?.invoiceId ?? null;
 }
 
 /**
