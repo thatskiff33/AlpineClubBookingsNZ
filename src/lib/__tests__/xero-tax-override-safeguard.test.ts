@@ -20,6 +20,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
 import { lineTaxMismatches } from "@/lib/xero-line-tax-mismatches";
+import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import {
   clearXeroTaxOverridePause,
@@ -139,6 +140,23 @@ describe("readEarlierXeroAttempts (#5473)", () => {
       // A status with no xero-node rejection around it is not Xero's reply to the create.
       attempt({ statusCode: 400 }),
     )).resolves.toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"]);
+  });
+
+  it("reads a refusal that followed an unanswered try in the same call as UNKNOWN: that try may have raised the document (#5473 review)", async () => {
+    const dailyLimit = () => Object.assign(new Error("Xero daily API limit reached."), { name: "XeroDailyLimitError", retryAfterSec: 60, preHttp: false });
+    await expect(outcomes(
+      attempt(storedFailure(markXeroErrorAfterUnansweredTry(xeroRejection(429)))),
+      attempt(storedFailure(markXeroErrorAfterUnansweredTry(xeroRejection(400)))),
+      attempt(storedFailure(markXeroErrorAfterUnansweredTry({ response: { statusCode: 429 } }))),
+      attempt(storedFailure(markXeroErrorAfterUnansweredTry(Object.freeze({ response: { statusCode: 429 } })))),
+      attempt(storedFailure(markXeroErrorAfterUnansweredTry(dailyLimit()))),
+      // The same replies without the mark still prove the refusal.
+      attempt(storedFailure(xeroRejection(429))),
+      attempt(storedFailure({ response: { statusCode: 429 } })),
+      attempt(storedFailure(dailyLimit())),
+    )).resolves.toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "REFUSED", "REFUSED", "REFUSED"]);
+    // Text that is not a JSON object holds no status and is left alone.
+    expect(markXeroErrorAfterUnansweredTry("socket hang up")).toBe("socket hang up");
   });
 
   it("reads a response naming a real document as RAISED whatever its status, and an all-zero id as naming nothing", async () => {

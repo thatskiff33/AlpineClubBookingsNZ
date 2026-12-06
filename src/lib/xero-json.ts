@@ -95,21 +95,47 @@ export function responseNamesXeroDocument(value: unknown): boolean {
 }
 
 /**
- * #5473 review (`INV-INT-041`): whether a create's stored response PROVES Xero
- * refused it and raised nothing. Only two stored shapes do: xero-node's own
- * rejection (`response.statusCode`) with a 4xx other than 408, so a validation
- * refusal or a 429; and the daily-limit error, which is minted from a 429 or
- * before any request leaves. Neither counts when the response also names a
- * document (`responseNamesXeroDocument`). Everything else is unknown: a
+ * #5473 review: the mark `withXeroRetry` puts on the error it throws when an
+ * earlier try in the same call ended with no answer from Xero (a 5xx or a
+ * timeout, the tries it repeats). Only the last try's error is thrown and
+ * stored, so without the mark a create Xero applied and then rate-limited on
+ * the repeat would read as a plain refusal.
+ */
+const EARLIER_TRY_UNANSWERED_MARK = "earlierTryUnanswered";
+
+/**
+ * Marks a thrown Xero error (see `EARLIER_TRY_UNANSWERED_MARK`) so the mark
+ * reaches the stored response: an own property on an Error or an object, a
+ * top-level key in the JSON text xero-node rejects with. Text that is not a
+ * JSON object is returned as it is: it holds no status, so it never reads as
+ * a refusal.
+ */
+export function markXeroErrorAfterUnansweredTry(error: unknown): unknown {
+  if (typeof error === "string") {
+    const parsed = asRecord(parsedStoredResponse(error));
+    return parsed ? JSON.stringify({ ...parsed, [EARLIER_TRY_UNANSWERED_MARK]: true }) : error;
+  }
+  if (error === null || typeof error !== "object") return error;
+  if (!Object.isExtensible(error)) return error instanceof Error ? error : { ...error, [EARLIER_TRY_UNANSWERED_MARK]: true };
+  (error as Record<string, unknown>)[EARLIER_TRY_UNANSWERED_MARK] = true;
+  return error;
+}
+
+/**
+ * #5473 review: whether a create's stored response PROVES Xero refused it and
+ * raised nothing. Only two stored shapes do: xero-node's own rejection
+ * (`response.statusCode`) with a 4xx other than 408, so a validation refusal
+ * or a 429; and the daily-limit error, which is minted from a 429 or before
+ * any request leaves. Neither counts when the response also names a document
+ * (`responseNamesXeroDocument`), or when it carries the mark that an earlier
+ * try in the same call went unanswered (`markXeroErrorAfterUnansweredTry`):
+ * that try may have raised the document. Everything else is unknown: a
  * timeout, a 5xx, a lost connection, no response at all, or any other error.
- *
- * The response is the LAST call's, so one sequence is misread: a create whose
- * reply was lost, retried inside the same run and then rate-limited, stores
- * the 429 though the first request may have raised the document.
  */
 export function responseProvesXeroRefusedCreate(value: unknown): boolean {
   if (responseNamesXeroDocument(value)) return false;
   const reply = asRecord(parsedStoredResponse(value));
+  if (reply?.[EARLIER_TRY_UNANSWERED_MARK] === true) return false;
   if (reply?.name === "XeroDailyLimitError") return true;
   const status = asRecord(reply?.response)?.statusCode;
   return typeof status === "number" && status >= 400 && status <= 499 && status !== 408;
