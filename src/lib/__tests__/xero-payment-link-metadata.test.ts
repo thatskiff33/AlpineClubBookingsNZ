@@ -47,13 +47,22 @@ describe("readPaymentLinkAmountCents", () => {
     expect(readPaymentLinkAmountCents({ amountCents: 12_050, amount: 999 })).toBe(12_050);
   });
 
-  it("reads nothing it cannot trust as money: no amount, null, text, a fraction of a cent, or no record", () => {
+  // The PARTIAL repair's "already paid?" check read numeric text before #5749; reading it still means that
+  // check never stops recognising a payment it used to, which would send the payment again.
+  it("reads numeric text as the number it spells, as the repair's check always has", () => {
+    expect(readPaymentLinkAmountCents({ amountCents: "12050" })).toBe(12_050);
+    expect(readPaymentLinkAmountCents({ amount: "120.50" })).toBe(12_050);
+  });
+
+  it("reads nothing it cannot trust as money: no amount, null, words, a fraction of a cent, or no record", () => {
     for (const metadata of [
       {},
       { amount: null, amountCents: null },
-      { amount: "120.50" },
-      { amountCents: "12050" },
+      { amount: "a hundred" },
+      { amountCents: "" },
       { amountCents: 120.5 },
+      // A fraction of a cent is never rescued by the dollars beside it.
+      { amountCents: 120.5, amount: 1.2 },
       { amount: Number.POSITIVE_INFINITY },
       null,
       "12050",

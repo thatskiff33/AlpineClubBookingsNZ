@@ -40,11 +40,14 @@ describe("recordedInvoiceCash", () => {
 
   it("says when nothing is recorded, or a figure cannot be read", () => {
     expect(recordedInvoiceCash([], "inv")).toEqual({ evidence: "none", cashCents: null, allocationsRecorded: false });
-    expect(recordedInvoiceCash([link("p", "inv", "120.00")], "inv")).toEqual({
-      evidence: "unreadable",
-      cashCents: null,
-      allocationsRecorded: false,
-    });
+    // Xero reported the payment with no amount (stored as null), or the stored figure is not a number at all.
+    for (const amount of [null, "not a figure"]) {
+      expect(recordedInvoiceCash([link("p", "inv", amount)], "inv")).toEqual({
+        evidence: "unreadable",
+        cashCents: null,
+        allocationsRecorded: false,
+      });
+    }
   });
 
   it("reads a link stored in integer cents, alone or beside one stored in dollars (#5749)", () => {

@@ -16,7 +16,7 @@
  * only.
  */
 import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { asRecord } from "@/lib/xero-json";
+import { asRecord, readNumber } from "@/lib/xero-json";
 
 /** What the inbound sync also records about a payment Xero reported. */
 type InboundPaymentFields = {
@@ -48,13 +48,15 @@ export function invoicePaymentLinkMetadata(
 /**
  * The amount a stored payment link records, in integer cents, or null when it
  * records none that can be read. Reads `amountCents` first, then a link stored
- * before #5749 with Xero's dollars as `amount`. Fail-closed like the provider
- * boundary: only a number counts, never text or a fraction of a cent.
+ * before #5749 with Xero's dollars as `amount`: the expression the PARTIAL
+ * repair's "already paid?" check has always used, so that check recognises
+ * exactly the links it did. An `amountCents` that is not whole cents is not
+ * money and reads as none, never as its `amount` instead.
  */
 export function readPaymentLinkAmountCents(metadata: unknown): number | null {
   const record = asRecord(metadata);
   if (!record) return null;
-  const { amountCents } = record;
-  if (typeof amountCents === "number" && Number.isSafeInteger(amountCents)) return amountCents;
-  return providerAmountToCents(record.amount);
+  const amountCents = readNumber(record.amountCents);
+  if (amountCents !== null) return Number.isSafeInteger(amountCents) ? amountCents : null;
+  return providerAmountToCents(readNumber(record.amount));
 }
