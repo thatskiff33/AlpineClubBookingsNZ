@@ -1,3 +1,4 @@
+import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
   cancelCardShortfallPart,
@@ -132,7 +133,7 @@ export type DismissedManualRefundTaskRow = {
   note: string | null;
   completedAt: Date | null;
   /** #5355: what a four-way dismissal recorded (club keeps it, or raised in error); null on any other. */
-  dismissalOutcome: "CLUB_KEEPS" | "RAISED_IN_ERROR" | null;
+  dismissalOutcome: HandBackDismissalOutcome | null;
   booking: QueueBookingSummary & { deletedAt: Date | null };
 };
 
@@ -374,7 +375,7 @@ export type DismissedManualRefundTaskPayload = {
   note: string | null;
   dismissedAt: string | null;
   /** #5355: what a four-way dismissal recorded, or null. */
-  dismissalOutcome: "CLUB_KEEPS" | "RAISED_IN_ERROR" | null;
+  dismissalOutcome: HandBackDismissalOutcome | null;
   bookingDeleted: boolean;
   memberName: string;
   checkIn: string;

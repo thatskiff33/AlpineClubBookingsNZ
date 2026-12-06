@@ -13,11 +13,16 @@ import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 /**
  * #5355 (`INV-PAY-175`, owner decisions of 14 Nov 2026, comment 6863722255, and 15 Nov 2026, comment 6888293958, on
  * #4516): THE FOUR-WAY DISMISS of a real bank or cash hand-back, one door per answer, each recording what it is and
- * none moving money through Stripe or Xero:
+ * none calling Stripe:
  *
  * - "already paid another way": the existing Mark paid completion, unchanged ("recorded as a payment, like Mark
- *   paid"): bank or cash stated, the refund allocation, the hand-back's R14, the booking ledger's line, the REFUNDED
- *   event and the Xero note Mark paid already queues for that task. The officer records a transfer already made.
+ *   paid"): bank or cash stated, the refund allocation, the hand-back's R14, the booking ledger's line and the
+ *   REFUNDED event. Stripe is never called. Xero gets exactly what Mark paid queues for that task, through the outbox
+ *   after the commit, and no more (review LOW 8): a cancellation's own hand-back on a booking with a Xero invoice,
+ *   the payment's refund credit note (`queueCancelledBookingHandBackNoteInTransaction`); an approved appeal's bank
+ *   part, its request's own note (`queueRefundRequestCreditNoteInTransaction`); an edit's refund, nothing (its edit
+ *   already queued the credit note); a booking with no Xero invoice, nothing. A follow-up about this answer's Xero
+ *   record is tracked as #5739 and is not built here. The officer records a transfer already made.
  * - "the member declined, so the club keeps it" and "raised in error": a dismissal (`resolveManualRefundTask`),
  *   claimed on status OPEN, whose journal entry (a close-out, or the debt withdrawn exactly) posts after a won claim.
  * - "not now": nothing in the money records; the task stays OPEN (`setAsideManualRefundTask`).
