@@ -9,6 +9,8 @@ import {
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
 import logger from "@/lib/logger";
+import { readCreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
+import { creditReleaseLinkedCents, readCreditReleasePaymentLinks } from "@/lib/credit-release-payment-link";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/deleted-booking-modification-payment";
 import { readLateCaptureRecordedElsewhere, type RecordedElsewhereStore } from "@/lib/late-capture-recorded-elsewhere";
 import {
@@ -228,6 +230,9 @@ async function readReceipt(
       : recorded({ invoiceId: null, invoiceFailed: true });
   }
   if (resolvedByHand || released.length > 0) return { kind: "resolved-by-hand" };
+  // #4380: the credit-release sweep's payment on the booking invoice, with or without a task.
+  const swept = await readSweptReceipt(paymentIntentId, store, grossCents, { wholeOnly: widenToKnownInvoice });
+  if (swept) return swept;
   // #4381: paid another way only, and only for a capture with its approval task.
   if (widened && task) {
     const elsewhere = await readLateCaptureRecordedElsewhere(widened, paymentIntentId);
@@ -261,7 +266,15 @@ async function readKeptCaptureReceipt(
   if (!transactionId) return { kind: "none" };
   const recorded = async (at: RecordedAt): Promise<LateCaptureXeroReceipt> => {
     const gross = await grossCents();
-    const recordedCents = gross === null ? null : Math.max(0, gross - unrecordedOfReceiptRows(rows));
+    if (gross === null) return { kind: "recorded", ...at, recordedCents: null };
+    // #4380: the receipt's own figure already counts the sweep's ledger share
+    // as recorded (its plan is net of it); only what the sweep's links record is.
+    const [share, links] = await Promise.all([
+      readCreditReleaseCaptureShare(paymentIntentId, store),
+      readCreditReleasePaymentLinks(paymentIntentId, store),
+    ]);
+    const ownFigure = gross - unrecordedOfReceiptRows(rows) - Math.max(0, share.ownCents);
+    const recordedCents = Math.min(gross, Math.max(0, ownFigure + creditReleaseLinkedCents(links, gross)));
     return { kind: "recorded", ...at, recordedCents };
   };
   const linkedInvoiceId = await readAdditionalCaptureReceiptLinkedInvoiceId(transactionId, store);
@@ -273,6 +286,31 @@ async function readKeptCaptureReceipt(
   return decided.every((row) => row.status === "FAILED")
     ? recorded({ invoiceId: null, invoiceFailed: true, invoiceMayBeInXero: true })
     : recorded({ invoiceId: null });
+}
+
+/**
+ * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): the credit-release sweep's payment
+ * for this capture on the booking invoice (`readCreditReleasePaymentLinks`), as
+ * a receipt: named by the newest link's invoice, for the cents the links
+ * record, capped at the gross capture (a link with no figure is all of it).
+ * `wholeOnly` (the paid-another-way verdict): only where the links record the
+ * whole capture, so a capture split with another writer keeps its own receipt
+ * for the rest. Null without an active link naming an invoice.
+ */
+async function readSweptReceipt(
+  paymentIntentId: string,
+  store: ReceiptStore,
+  grossCents: () => Promise<number | null>,
+  { wholeOnly }: { wholeOnly: boolean },
+): Promise<LateCaptureXeroReceipt | null> {
+  const links = await readCreditReleasePaymentLinks(paymentIntentId, store);
+  const invoiceId = links.find((link) => link.invoiceId !== null)?.invoiceId;
+  if (!invoiceId) return null;
+  const gross = await grossCents();
+  if (gross === null) return wholeOnly ? null : { kind: "recorded", invoiceId, recordedCents: null };
+  const recordedCents = Math.min(gross, creditReleaseLinkedCents(links, gross));
+  if (wholeOnly && recordedCents < gross) return null;
+  return { kind: "recorded", invoiceId, recordedCents };
 }
 
 /**

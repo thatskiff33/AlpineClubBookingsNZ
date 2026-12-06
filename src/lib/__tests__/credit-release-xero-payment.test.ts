@@ -7,7 +7,11 @@ const mocks = vi.hoisted(() => ({
     payment: { findUnique: vi.fn(), findMany: vi.fn() },
     xeroSyncOperation: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     paymentTransaction: { findUnique: vi.fn(), findMany: vi.fn() },
+    manualRefundTask: { findMany: vi.fn(), findUnique: vi.fn() },
+    paymentRecoveryOperation: { findFirst: vi.fn() },
   },
+  paidAnotherWay: vi.fn(),
+  answerKept: vi.fn(),
   claimAlertCooldown: vi.fn(),
   sendAlert: vi.fn(),
   audit: vi.fn(),
@@ -21,6 +25,8 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest:
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/stripe-capture-date", () => ({ readStripeCaptureDocumentDate: vi.fn() }));
 vi.mock("@/lib/xero-invoice-payments", () => ({ createXeroPaymentForInvoice: vi.fn() }));
+vi.mock("@/lib/late-capture-paid-another-way", () => ({ findLateCaptureRefundPaidAnotherWay: mocks.paidAnotherWay }));
+vi.mock("@/lib/kept-late-capture-change-receipt", () => ({ answerKeptLateCaptureRefunds: mocks.answerKept }));
 vi.mock("@/lib/xero-invoice-balance", async () => {
   const actual = (await vi.importActual("@/lib/xero-invoice-balance")) as typeof import("@/lib/xero-invoice-balance");
   return { ...actual, readXeroInvoiceBalance: vi.fn() };
@@ -31,7 +37,6 @@ import {
   CREDIT_RELEASE_PAYMENT_LOOKBACK_MS,
   CREDIT_RELEASE_PAYMENT_MAX_ATTEMPTS,
   CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS,
-  CREDIT_RELEASE_PAYMENT_ROLE,
   creditReleasePaymentIdempotencyKey,
   gapPaymentOverlapsCreditRelease,
   gapUnsentAlertDetail,
@@ -42,6 +47,8 @@ import {
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
+import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
+import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
 
 /*
   #4253 (`INV-ADDPAY-045`): the card payment for released credit is recorded against the
@@ -139,13 +146,18 @@ beforeEach(() => {
   mocks.prisma.payment.findUnique.mockResolvedValue({ bookingId: "bk-12345678", xeroInvoiceId: "inv-1", transactions: [releaseRow] });
   mocks.prisma.xeroSyncOperation.findMany.mockResolvedValue([]);
   mocks.claimAlertCooldown.mockResolvedValue(true);
+  // Not a late capture unless a case says so (#4380).
+  mocks.prisma.manualRefundTask.findMany.mockResolvedValue([]);
+  mocks.prisma.manualRefundTask.findUnique.mockResolvedValue(null);
+  mocks.prisma.paymentRecoveryOperation.findFirst.mockResolvedValue(null);
+  mocks.paidAnotherWay.mockResolvedValue(null);
 });
 
 describe("recordCreditReleasePayments", () => {
   it("records the card payment on the booking's invoice, dated the day Stripe took it, under a stable key", async () => {
     const d = deps();
     const result = await recordCreditReleasePayments({ deps: d, now: NOW });
-    expect(result).toEqual({ recorded: 1, held: 0, failed: 0, waiting: 0 });
+    expect(result).toEqual({ recorded: 1, held: 0, failed: 0, waiting: 0, refunded: 0 });
     expect(d.createPayment).toHaveBeenCalledWith(
       expect.objectContaining({
         localModel: "PaymentTransaction",
@@ -163,7 +175,7 @@ describe("recordCreditReleasePayments", () => {
   it("does nothing for a request whose payment is already linked", async () => {
     mocks.prisma.xeroObjectLink.findMany.mockResolvedValue([{ localId: "ask-1" }]);
     const d = deps();
-    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 0 });
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 0, refunded: 0 });
     expect(d.createPayment).not.toHaveBeenCalled();
   });
 
@@ -291,6 +303,99 @@ describe("recordCreditReleasePayments", () => {
   });
 });
 
+/*
+  #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): a late capture on a cancelled booking
+  is recorded only once the one decision every recorder asks says the club keeps
+  it (or its approved refund was closed as paid another way). The real decision
+  runs here; only its reads are stubbed.
+*/
+describe("#4380: a late capture on a cancelled booking", () => {
+  const capturedRow = { paymentId: "pay-1", status: PaymentStatus.SUCCEEDED, amountCents: 4000 };
+  function lateCapture(task: { status: "OPEN" | "COMPLETED" | "DISMISSED" } | { automatic: true }) {
+    mocks.prisma.payment.findUnique.mockResolvedValue({
+      bookingId: "bk-12345678", xeroInvoiceId: "inv-1", booking: { status: "CANCELLED" }, transactions: [releaseRow],
+    });
+    mocks.prisma.paymentTransaction.findUnique.mockResolvedValue(capturedRow);
+    if ("automatic" in task) {
+      mocks.prisma.manualRefundTask.findMany.mockResolvedValue([
+        { lateCaptureApprovalIntentId: null, reason: automaticCancelledBookingRefundTaskReasons("pi_1")[1], status: "COMPLETED" },
+      ]);
+      return;
+    }
+    mocks.prisma.manualRefundTask.findMany.mockResolvedValue([{ lateCaptureApprovalIntentId: "pi_1", reason: null, status: task.status }]);
+    mocks.prisma.manualRefundTask.findUnique.mockResolvedValue({ status: task.status });
+  }
+
+  it("MUTATION: waits, writing nothing and telling nobody, while the treasurer decides", async () => {
+    lateCapture({ status: "OPEN" });
+    const d = deps();
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 1, refunded: 0 });
+    expect(d.readInvoiceBalance).not.toHaveBeenCalled();
+    expect(d.createPayment).not.toHaveBeenCalled();
+    expect(mocks.sendAlert).not.toHaveBeenCalled();
+    expect(mocks.answerKept).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the treasurer approved its refund", { status: "COMPLETED" as const }],
+    ["the webhook refunded it automatically, with no task", { automatic: true as const }],
+  ])("MUTATION: never records it where %s", async (_name, task) => {
+    lateCapture(task);
+    const d = deps();
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 0, refunded: 1 });
+    expect(d.createPayment).not.toHaveBeenCalled();
+    expect(mocks.sendAlert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the treasurer kept it", { status: "DISMISSED" as const }, null],
+    ["its approved refund was closed as paid another way", { status: "COMPLETED" as const }, { id: "close-1" }],
+  ])("records it where %s, then answers any refund already taken", async (_name, task, close) => {
+    lateCapture(task);
+    mocks.paidAnotherWay.mockResolvedValue(close);
+    const d = deps();
+    expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 1, held: 0, failed: 0, waiting: 0, refunded: 0 });
+    expect(d.createPayment).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: "inv-1", amountCents: 4000 }));
+    expect(mocks.answerKept).toHaveBeenCalledWith("pi_1");
+  });
+
+  it("asks nothing of a capture that is not late, and follows up nothing", async () => {
+    const d = deps();
+    expect((await recordCreditReleasePayments({ deps: d, now: NOW })).recorded).toBe(1);
+    expect(mocks.prisma.manualRefundTask.findUnique).not.toHaveBeenCalled();
+    expect(mocks.answerKept).not.toHaveBeenCalled();
+  });
+
+  it("runs no follow-up where the late capture was not recorded", async () => {
+    lateCapture({ status: "DISMISSED" });
+    const d = deps({ due: 0, status: "PAID" });
+    expect((await recordCreditReleasePayments({ deps: d, now: NOW })).held).toBe(1);
+    expect(mocks.answerKept).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a payment that only stood down does not use up the run's limit", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      { id: "pay-late", transactions: [{ id: "ask-late" }] },
+      { id: "pay-1", transactions: [{ id: "ask-1" }] },
+    ]);
+    const lateRow = { ...releaseRow, id: "ask-late", stripePaymentIntentId: "pi_late" };
+    mocks.prisma.payment.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === "pay-late"
+        ? { bookingId: "bk-late", xeroInvoiceId: "inv-late", booking: { status: "CANCELLED" }, transactions: [lateRow] }
+        : { bookingId: "bk-12345678", xeroInvoiceId: "inv-1", booking: { status: "CONFIRMED" }, transactions: [releaseRow] },
+    );
+    mocks.prisma.manualRefundTask.findMany.mockImplementation(async ({ where }: { where: { OR: Array<{ lateCaptureApprovalIntentId?: { in: string[] } }> } }) =>
+      where.OR[0]!.lateCaptureApprovalIntentId!.in.includes("pi_late")
+        ? [{ lateCaptureApprovalIntentId: "pi_late", reason: null, status: "OPEN" }]
+        : [],
+    );
+    mocks.prisma.manualRefundTask.findUnique.mockResolvedValue({ status: "OPEN" });
+    const d = deps();
+    expect(await recordCreditReleasePayments({ limit: 1, deps: d, now: NOW })).toEqual({ recorded: 1, held: 0, failed: 0, waiting: 1, refunded: 0 });
+    expect(d.createPayment).toHaveBeenCalledWith(expect.objectContaining({ localId: "ask-1" }));
+  });
+});
+
 describe("#4494: one recorder per capture, beside a #3980 gap invoice", () => {
   // A release request carried into an edit's request and paid together: 40.00 is the sweep's, 60.00 the edit's.
   const mixedChain = [
@@ -302,7 +407,7 @@ describe("#4494: one recorder per capture, beside a #3980 gap invoice", () => {
     it("MUTATION (a): holds, and tells an officer once, where a gap invoice that sent already took part of the capture", async () => {
       outbox.gapRows = [gapRow("SUCCEEDED", "pi_1", 1000)];
       const d = deps();
-      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 1, failed: 0, waiting: 0 });
+      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 1, failed: 0, waiting: 0, refunded: 0 });
       expect(d.createPayment).not.toHaveBeenCalled();
       expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
       expect(mocks.claimAlertCooldown).toHaveBeenCalledWith(expect.objectContaining({ key: "credit-release-payment-gap-overlap:ask-1" }));
@@ -340,7 +445,7 @@ describe("#4494: one recorder per capture, beside a #3980 gap invoice", () => {
     ])("MUTATION (e): waits, telling nobody, for a gap invoice %s - its send re-checks the overlap", async (_name, row) => {
       outbox.gapRows = [row];
       const d = deps();
-      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 1 });
+      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 0, failed: 0, waiting: 1, refunded: 0 });
       expect(d.createPayment).not.toHaveBeenCalled();
       expect(mocks.sendAlert).not.toHaveBeenCalled();
     });
@@ -367,7 +472,7 @@ describe("#4494: one recorder per capture, beside a #3980 gap invoice", () => {
     ])("MUTATION (g) d-3: holds, and tells an officer which row, for an unsent gap invoice %s", async (_name, status, over, says) => {
       outbox.gapRows = [gapRow(status, "pi_1", 1000, over as Partial<GapRow>)];
       const d = deps();
-      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 1, failed: 0, waiting: 0 });
+      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toEqual({ recorded: 0, held: 1, failed: 0, waiting: 0, refunded: 0 });
       expect(d.createPayment).not.toHaveBeenCalled();
       expect(mocks.claimAlertCooldown).toHaveBeenCalledWith(expect.objectContaining({ key: "credit-release-payment-gap-unsent:ask-1" }));
       const message = mocks.sendAlert.mock.calls[0]![0].errorMessage as string;
@@ -436,6 +541,7 @@ describe("#4494: one recorder per capture, beside a #3980 gap invoice", () => {
       await expect(ask(row.requestPayload)).resolves.toBe(true);
       expect(mocks.prisma.xeroObjectLink.findMany).toHaveBeenLastCalledWith({
         where: { role: CREDIT_RELEASE_PAYMENT_ROLE, active: true, metadata: { path: ["paymentIntentId"], equals: "pi_1" } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         select: { metadata: true },
       });
     });

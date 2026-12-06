@@ -47,7 +47,6 @@ const captureReceipts = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock("@/lib/member-money/doors", () => ({ recordCaptureReceiptManifest: captureReceipts.record }));
 
 vi.mock("@/lib/credit-release-xero-payment", () => ({
-  CREDIT_RELEASE_PAYMENT_ROLE: "CREDIT_RELEASE_PAYMENT",
   unpaidGapPayloadIfOverlapping: mocks.unpaidGapPayloadIfOverlapping,
 }));
 

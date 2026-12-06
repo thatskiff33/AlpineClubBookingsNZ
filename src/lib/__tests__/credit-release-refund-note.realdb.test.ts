@@ -131,7 +131,7 @@ let eventSequence = 0;
           source: "STRIPE", stripePaymentIntentId: intent, amountCents: 4_000, status: "SUCCEEDED",
         },
       });
-      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-xero-payment");
+      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
       await prisma.xeroObjectLink.create({
         data: {
           localModel: "PaymentTransaction", localId: CARD_TXN_ID, xeroObjectType: "PAYMENT",
@@ -286,7 +286,7 @@ let eventSequence = 0;
       expect(await noteRows()).toHaveLength(1);
     });
 
-    it("a late capture keeps its own route and gets no credit-release note", async () => {
+    it("#4380: a late capture the treasurer kept, which the sweep recorded, gets one card note on the sweep's invoice", async () => {
       const intent = "pi_race_4493_late";
       const chargeId = "ch_race_4493_late";
       await capture("STRIPE", intent);
@@ -301,7 +301,14 @@ let eventSequence = 0;
       expect([...(await findLateCapturePaymentIntents([intent]))]).toEqual([intent]);
 
       await deliver(intent, chargeId, [refund("re_race_4493_late", intent, chargeId)]);
-      expect(await noteRows()).toEqual([]);
+      const [note] = await noteRows();
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "PENDING", cents: 4_000 })]);
+
+      await deliver(intent, chargeId, [refund("re_race_4493_late", intent, chargeId)]);
+      expect(await noteRows()).toHaveLength(1);
+
+      expect(await raiseQueuedNote(note!.id, `${P}-late-note`)).toEqual([4_000]);
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 4_000 })]);
     });
   },
 );

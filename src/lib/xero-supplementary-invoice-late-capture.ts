@@ -11,8 +11,10 @@ import { SUPERSEDED_INTENT_OPERATION_TYPES } from "@/lib/superseded-intent-owner
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import {
   decideLateCapture,
+  type LateCaptureDecision,
   type LateCaptureRefundState,
 } from "@/lib/late-capture-kept-xero-rules";
+import { findLateCaptureRefundPaidAnotherWay } from "@/lib/late-capture-paid-another-way";
 import { sendAdminXeroSyncErrorAlert } from "@/lib/email";
 import { adminAlertSendOutcome, type AdminAlertSendOutcome } from "@/lib/email/admin-alert-send-result";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
@@ -100,6 +102,22 @@ export async function lateCaptureRefundState(params: {
   paymentIntentId: string;
   bookingStatus: string | null | undefined;
 }): Promise<LateCaptureRefundState> {
+  return (await readLateCaptureDecision(params, { withReceipt: false })).state;
+}
+
+/**
+ * #4380 (`INV-SSOT`): the whole decision, with what Xero owes the capture as
+ * its receipt (`recordCents`) - the one loader of `decideLateCapture`'s facts
+ * for a caller that records the capture itself, the credit-release sweep. It
+ * adds the capture row and, for an approved refund, whether its card refund was
+ * closed as paid another way (`findLateCaptureRefundPaidAnotherWay`).
+ * `withReceipt: false` (`lateCaptureRefundState`) skips those two reads, which
+ * change only `recordCents`.
+ */
+export async function readLateCaptureDecision(
+  params: { paymentIntentId: string; bookingStatus: string | null | undefined },
+  { withReceipt }: { withReceipt: boolean } = { withReceipt: true },
+): Promise<LateCaptureDecision> {
   const task = await prisma.manualRefundTask.findUnique({
     where: { lateCaptureApprovalIntentId: params.paymentIntentId },
     select: { status: true },
@@ -114,12 +132,23 @@ export async function lateCaptureRefundState(params: {
           select: { id: true },
         })) !== null
       : false;
+  const capture = withReceipt
+    ? await prisma.paymentTransaction.findUnique({
+        where: { stripePaymentIntentId: params.paymentIntentId },
+        select: { status: true, amountCents: true },
+      })
+    : null;
+  const refundClosedPaidAnotherWay =
+    withReceipt && task?.status === "COMPLETED"
+      ? (await findLateCaptureRefundPaidAnotherWay(params.paymentIntentId)) !== null
+      : false;
   return decideLateCapture({
     taskStatus: task?.status ?? null,
     bookingStatus: params.bookingStatus,
     superseded,
-    capture: null,
-  }).state;
+    capture,
+    refundClosedPaidAnotherWay,
+  });
 }
 
 /**

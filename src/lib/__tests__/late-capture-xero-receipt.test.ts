@@ -8,7 +8,12 @@ const mocks = vi.hoisted(() => ({
   keptResolvedFindMany: vi.fn(),
   operationFindMany: vi.fn(),
   captureFindUnique: vi.fn(),
+  sweepLinks: [] as Array<{ active: boolean; metadata: Record<string, unknown> }>,
+  sweepShare: { ownCents: 0, held: false },
 }));
+
+// #4380: the sweep's ledger share of the capture, which its own receipt's plan is net of.
+vi.mock("@/lib/credit-release-capture-share", () => ({ readCreditReleaseCaptureShare: async () => mocks.sweepShare }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -20,6 +25,13 @@ vi.mock("@/lib/prisma", () => ({
       // Round 10: a change's own invoice link is asked apart from the task's.
       findFirst: (args: { where: { role?: string } }) =>
         args.where.role === "SUPPLEMENTARY_INVOICE" ? mocks.changeLinkFindFirst(args) : mocks.linkFindFirst(args),
+      // #4380: the credit-release sweep's links, filtered as PostgreSQL would.
+      findMany: async (args: { where: { role?: string; active?: boolean; metadata?: { equals?: string } } }) =>
+        args.where.role === "CREDIT_RELEASE_PAYMENT"
+          ? mocks.sweepLinks
+              .filter((link) => link.active === args.where.active && link.metadata.paymentIntentId === args.where.metadata?.equals)
+              .map(({ metadata }) => ({ metadata }))
+          : [],
     },
     paymentTransaction: {
       findUnique: (...a: unknown[]) => mocks.captureFindUnique(...a),
@@ -61,6 +73,8 @@ beforeEach(() => {
   mocks.operationFindMany.mockResolvedValue([]);
   mocks.taskFindMany.mockResolvedValue([{ id: "task_kept" }]);
   mocks.captureFindUnique.mockResolvedValue({ amountCents: 8000 });
+  mocks.sweepLinks = [];
+  mocks.sweepShare = { ownCents: 0, held: false };
 });
 
 describe("readLateCaptureXeroReceipt", () => {
@@ -406,5 +420,77 @@ describe("findKeptLateCaptureInvoiceIdForPayment", () => {
     await expect(findKeptLateCaptureInvoiceIdForPayment("payment-1")).resolves.toBe("inv_kept");
     mocks.taskFindMany.mockResolvedValue([]);
     await expect(findKeptLateCaptureInvoiceIdForPayment("payment-1")).resolves.toBeNull();
+  });
+});
+
+/**
+ * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): the credit-release sweep's payment
+ * on the booking invoice is the capture's receipt, after every receipt the
+ * capture has of its own, so a refund of it gets its note.
+ */
+describe("#4380: the credit-release sweep's payment as the receipt", () => {
+  const sweep = (amountCents: number | undefined, invoiceId = "inv_booking", active = true) => ({
+    active,
+    metadata: { invoiceId, paymentIntentId: "pi_late", ...(amountCents === undefined ? {} : { amountCents }) },
+  });
+
+  it("MUTATION: a link alone is recorded against its invoice, for the cents it records, capped at the capture", async () => {
+    mocks.sweepLinks = [sweep(8000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 8000 });
+    mocks.sweepLinks = [sweep(3000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 3000 });
+    // No figure on the link: all of the capture, as the gap check reads it.
+    mocks.sweepLinks = [sweep(undefined)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 8000 });
+    // Two links, newest first: the newest invoice, both figures, never above the capture.
+    mocks.sweepLinks = [sweep(5000, "inv_newest"), sweep(4000, "inv_older")];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_newest", recordedCents: 8000 });
+  });
+
+  it("answers with or without an approval task, and not for an inactive link", async () => {
+    mocks.taskFindUnique.mockResolvedValue(null);
+    mocks.sweepLinks = [sweep(8000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toMatchObject({ kind: "recorded", invoiceId: "inv_booking" });
+    mocks.sweepLinks = [sweep(8000, "inv_booking", false)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "none" });
+  });
+
+  it("leaves the capture's own records first: a kept invoice, and a receipt an officer resolved by hand", async () => {
+    mocks.sweepLinks = [sweep(3000)];
+    mocks.linkFindFirst.mockResolvedValue({ xeroObjectId: "inv_kept" });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+    mocks.linkFindFirst.mockResolvedValue(null);
+    mocks.keptResolvedFindMany.mockResolvedValue([{ xeroObjectId: null }]);
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "resolved-by-hand" });
+  });
+
+  it("MUTATION: beside the capture's capped own receipt, counts the sweep's share only once the sweep has recorded it", async () => {
+    // 80.00 captured, 30.00 the sweep's: the receipt planned the other 50.00 and placed 20.00.
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    mocks.operationFindMany.mockImplementation(async (args: { where: { queueType?: string } }) =>
+      args.where.queueType === "ADDITIONAL_CAPTURE_RECEIPT"
+        ? [{
+            localId: "ptx_change", status: "SUCCEEDED", manuallyResolvedAt: null, responsePayload: null,
+            requestPayload: {
+              queueType: "ADDITIONAL_CAPTURE_RECEIPT", bookingId: "b1", paymentId: "p1", paymentTransactionId: "ptx_change", paymentIntentId: "pi_late",
+              plan: { target: "PRIMARY_INVOICE", invoiceId: "inv_0", amountCents: 2000, capturedCents: 5000, date: "2026-06-20" },
+            },
+          }]
+        : [],
+    );
+    mocks.linkFindFirst.mockImplementation(async (args: { where: { role?: string } }) =>
+      args.where.role === "ADDITIONAL_CAPTURE_PAYMENT" ? { metadata: { invoiceId: "inv_0" } } : null,
+    );
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
+    mocks.sweepLinks = [sweep(3000)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
+  });
+
+  it("MUTATION: the paid-another-way verdict takes the sweep's invoice only where its links record the whole capture", async () => {
+    mocks.sweepLinks = [sweep(8000)];
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 8000 });
+    // Part of it: the rest still needs its own receipt, so the verdict reads on as before #4380.
+    mocks.sweepLinks = [sweep(3000)];
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "none" });
   });
 });
