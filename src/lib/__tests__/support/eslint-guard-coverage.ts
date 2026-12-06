@@ -123,8 +123,8 @@ export const PRODUCTION_GUARD_ROSTER: readonly GuardRosterEntry[] = [
 /** What `no-restricted-syntax` actually resolves to at one path. */
 export type ResolvedRestrictedSyntax = {
   readonly file: string;
-  /** ESLint normalises this to a number: 2 error, 1 warn, 0 off. */
-  readonly severity: number | null;
+  /** ESLint normalises this to a number: 2 error, 1 warn, 0 off. Null: unset. */
+  readonly severity: Linter.Severity | null;
   readonly selectors: readonly string[];
   readonly messages: readonly string[];
 };
@@ -134,8 +134,6 @@ export type GuardCoverageProblem = {
   readonly file: string;
   readonly problem: string;
 };
-
-type RestrictedSyntaxEntry = string | { selector?: string; message?: string };
 
 /**
  * Ask ESLint what the rule resolves to for `file`, exactly as a lint run would.
@@ -149,46 +147,54 @@ export async function resolveRestrictedSyntax(
   repoRoot: string,
   file: string,
 ): Promise<ResolvedRestrictedSyntax> {
-  const config = (await eslint.calculateConfigForFile(
+  // `undefined` when ESLint ignores the path: no config, so no guard.
+  const config = await eslint.calculateConfigForFile(
     path.join(repoRoot, file),
-  )) as Linter.Config | null;
+  );
 
+  // A resolved setting is always `[numeric severity, ...options]`, even where
+  // the config wrote a bare severity such as `"error"`.
   const option = config?.rules?.["no-restricted-syntax"];
 
-  if (!Array.isArray(option)) {
-    // Either unset, or set to a bare severity string with no options at all.
-    const severity =
-      option === "error" || option === 2
-        ? 2
-        : option === "warn" || option === 1
-          ? 1
-          : option === "off" || option === 0
-            ? 0
-            : null;
-    return { file, severity, selectors: [], messages: [] };
+  if (option === undefined) {
+    return { file, severity: null, selectors: [], messages: [] };
   }
 
-  const [severity, ...entries] = option as [
-    Linter.RuleSeverity,
-    ...RestrictedSyntaxEntry[],
-  ];
+  const [severity, ...options] = option;
+  const entries = options.map(readRestrictedSyntaxEntry);
 
   return {
     file,
-    severity:
-      typeof severity === "number"
-        ? severity
-        : severity === "error"
-          ? 2
-          : severity === "warn"
-            ? 1
-            : 0,
-    selectors: entries.map((entry) =>
-      typeof entry === "string" ? entry : (entry.selector ?? ""),
-    ),
-    messages: entries.map((entry) =>
-      typeof entry === "string" ? "" : (entry.message ?? ""),
-    ),
+    severity,
+    selectors: entries.map((entry) => entry.selector),
+    messages: entries.map((entry) => entry.message),
+  };
+}
+
+/**
+ * One `no-restricted-syntax` option is a bare selector string, or an object
+ * holding a `selector` and an optional `message`. ESLint types resolved options
+ * as `unknown`, so each field is read by checking for it.
+ */
+function readRestrictedSyntaxEntry(entry: unknown): {
+  selector: string;
+  message: string;
+} {
+  if (typeof entry === "string") {
+    return { selector: entry, message: "" };
+  }
+  if (typeof entry !== "object" || entry === null) {
+    return { selector: "", message: "" };
+  }
+  return {
+    selector:
+      "selector" in entry && typeof entry.selector === "string"
+        ? entry.selector
+        : "",
+    message:
+      "message" in entry && typeof entry.message === "string"
+        ? entry.message
+        : "",
   };
 }
 
