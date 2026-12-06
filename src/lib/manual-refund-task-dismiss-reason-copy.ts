@@ -15,6 +15,8 @@
  * import.
  */
 
+import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
+
 /** The four reasons, in the order the dialog lists them. */
 export const HAND_BACK_DISMISS_REASONS = ["paid-another-way", "club-keeps", "raised-in-error", "not-now"] as const;
 export type HandBackDismissReason = (typeof HAND_BACK_DISMISS_REASONS)[number];
@@ -50,12 +52,23 @@ export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
   "This item is not a bank or cash refund, so it is closed without a reason. Reload the page and try again.";
 
 /**
- * Q3 (owner decision, 14 Nov 2026): "the club keeps it" is not offered on an edit's refund, nor on an approved
- * appeal's bank part: each was promised on a live decision, and keeping it would leave Xero's credit note and the
- * booking's later refunds disagreeing with the club's books.
+ * Why "the club keeps it" is not offered on a task (`clubKeepsExclusion`), one message each, so no refusal names a
+ * reason that is not the task's (review LOW 4):
+ * - `edit`: an edit's refund. Owner decision, 14 Nov 2026, Q3 on #4516: the edit promised it back on a live booking.
+ * - `appeal`: an approved appeal's bank part. A lane decision, not the owner's (#5355; the owner's question is #5740):
+ *   the appeal's approval already queued its own Xero refund note, which a keep would contradict.
+ * - `other-refund`: any other refund that is not a cancellation's own (a card refund paid another way, a bank refund's
+ *   follow-up): its money was promised by the refund it follows.
+ * - `no-amount`: nothing recorded to keep.
  */
-export const HAND_BACK_CLUB_KEEPS_NOT_OFFERED =
-  "The club can't keep this refund: it was promised back by an edit or an appeal. Mark it paid once the money has gone back, or choose Not now.";
+export type ClubKeepsExclusion = "edit" | "appeal" | "other-refund" | "no-amount";
+
+export const HAND_BACK_CLUB_KEEPS_NOT_OFFERED: Readonly<Record<ClubKeepsExclusion, string>> = {
+  edit: "The club can't keep this refund: a change to the booking promised it back. Mark it paid once the money has gone back, or choose Not now.",
+  appeal: "The club can't keep this refund: an approved refund request promised it back. Mark it paid once the money has gone back, or choose Not now.",
+  "other-refund": "The club can't keep this refund: it follows another refund that promised it back. Mark it paid once the money has gone back, or choose Not now.",
+  "no-amount": "This refund has no amount recorded, so there is nothing for the club to keep. Check the booking's payments, or choose Not now.",
+};
 
 /** The refund owed in the club's books no longer matches the task's amount, so neither figure is kept (a census drift). */
 export const HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS =
@@ -84,7 +97,7 @@ export function setAsideLine(input: { on: string; byName: string | null; note: s
 }
 
 /** How the recently dismissed list names what a four-way dismissal recorded, by its outcome. */
-export const DISMISSAL_OUTCOME_LABEL: Readonly<Record<"CLUB_KEEPS" | "RAISED_IN_ERROR", string>> = {
+export const DISMISSAL_OUTCOME_LABEL: Readonly<Record<HandBackDismissalOutcome, string>> = {
   CLUB_KEEPS: "Member declined: the club kept it",
   RAISED_IN_ERROR: "Raised in error",
 };

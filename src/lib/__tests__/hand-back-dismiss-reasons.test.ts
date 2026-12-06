@@ -3,9 +3,12 @@
  * (`handBackDismissReasons`), the one rule the queue payload and the doors ask, per sub-kind. The doors' locks and
  * writes are `manual-refund-task.test.ts` and, on PostgreSQL, `hand-back-dismiss-reasons.realdb.test.ts`.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { handBackDismissReasons, NO_HAND_BACK_DISPUTES, type PaymentHandBackTask } from "@/lib/manual-refund-task-hand-back-journal";
+
+// The rule is pure, but its module imports the journal doors, which import the Prisma client: never built here.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const task = (facts: Partial<PaymentHandBackTask>): PaymentHandBackTask => ({
   id: "task-1", paymentId: "payment-1", status: "OPEN", createdAt: new Date("2026-06-01T00:00:00.000Z"), amountCents: 8_000, raisedAmountCents: 8_000,

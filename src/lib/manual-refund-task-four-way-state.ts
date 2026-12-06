@@ -27,7 +27,7 @@ export type HandBackDismissalOutcome = ManualRefundTaskDismissalOutcome;
 
 /** An OPEN task still carrying a dismissal's outcome: a reopen the old colour made and did not finish. */
 export function hasUnfinishedReopen(task: { status: string; dismissalOutcome: HandBackDismissalOutcome | null }): boolean {
-  return task.status === "OPEN" && task.dismissalOutcome !== null;
+  return task.status === "OPEN" && Boolean(task.dismissalOutcome);
 }
 
 /** Thrown by a closure door before its claim; never shown to an officer (the door finishes the reopen and retries). */

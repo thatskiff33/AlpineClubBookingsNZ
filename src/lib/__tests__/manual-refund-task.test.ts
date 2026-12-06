@@ -1085,13 +1085,16 @@ describe("resolveManualRefundTask", () => {
       await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS });
     });
 
+    // Review LOW 4: each exclusion says its own reason: an edit's is the owner's Q3, an appeal's a lane decision (#5740),
+    // and a task with no amount is told so, never that an edit or appeal promised it.
     it.each([
-      ["an edit hand-back on a live booking", EDIT],
-      ["a refund request's bank part", { occurrenceKey: "refund-request-hand-back:req-1" }],
-    ])("#5355 (Q3): member declined is refused on %s, before the claim, writing nothing", async (_label, facts) => {
+      ["an edit hand-back on a live booking (owner, Q3)", EDIT, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.edit],
+      ["a refund request's bank part (lane decision)", { occurrenceKey: "refund-request-hand-back:req-1" }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.appeal],
+      ["a cancellation's hand-back with no amount", { occurrenceKey: null, amountCents: null }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED["no-amount"]],
+    ])("#5355: member declined is refused on %s, before the claim, writing nothing", async (_label, facts, message) => {
       await withFacts(facts);
 
-      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: HAND_BACK_CLUB_KEEPS_NOT_OFFERED });
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message });
 
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
       expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();

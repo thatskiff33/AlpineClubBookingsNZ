@@ -2,7 +2,7 @@ import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prism
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { isCancellationOwnHandBack, isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
-import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
   postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut, withdrawRefundObligation,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/manual-refund-task-copy";
 import {
   HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
-  type HandBackDismissalReason, type HandBackDismissReason,
+  type ClubKeepsExclusion, type HandBackDismissalReason, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
@@ -213,8 +213,9 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  * THE FOUR-WAY DISMISS RULE (#5355, `INV-PAY-175`, `INV-SSOT`): the reasons a real bank or cash hand-back's Dismiss
  * offers (`asksReason`), in the dialog's order; none for any other task. The queue payload and the doors both ask it.
  * - "Paid another way" and "not now", always.
- * - "The member declined, so the club keeps it": not on an edit's refund nor an approved appeal's bank part
- *   (owner decision, 14 Nov 2026, Q3), and only with an amount to keep.
+ * - "The member declined, so the club keeps it": only on a cancellation's own hand-back with an amount to keep
+ *   (`clubKeepsExclusion`): never an edit's refund (owner decision, 14 Nov 2026, Q3) nor an approved appeal's bank
+ *   part (a lane decision, #5355; the owner's question is #5740).
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
  */
@@ -226,10 +227,21 @@ export function handBackDismissReasons(task: PaymentHandBackTask, context: HandB
 function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, dismissal: JournalHandBackDismissal, bookingCancelled: boolean): HandBackDismissReason[] {
   if (!dismissal.asksReason) return [];
   return HAND_BACK_DISMISS_REASONS.filter((reason) => {
-    if (reason === "club-keeps") return !isNonCancellationHandBackTask(task) && (task.amountCents ?? 0) > 0;
+    if (reason === "club-keeps") return clubKeepsExclusion(task) === null;
     if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled);
     return true;
   });
+}
+
+/**
+ * Why "the club keeps it" is not offered on a task, or null where it is: the one rule the dialog's list and the door's
+ * refusal both read (`INV-SSOT`, review LOW 4), each exclusion with its own message (`HAND_BACK_CLUB_KEEPS_NOT_OFFERED`).
+ */
+export function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
+  if (isEditRefundHandBackTask(task)) return "edit";
+  if (isRefundRequestHandBackTask(task)) return "appeal";
+  if (isNonCancellationHandBackTask(task)) return "other-refund";
+  return (task.amountCents ?? 0) > 0 ? null : "no-amount";
 }
 
 /** The disputes on the task's booking, and every task on its payment when one is disputed: what the rule reads. */
@@ -288,9 +300,8 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
     return dismissal;
   }
   if (reason !== "club-keeps" && reason !== "raised-in-error") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
-  if (reason === "club-keeps" && !dismissReasonsOf(task, dismissal, task.booking.status === "CANCELLED").includes(reason)) {
-    return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED };
-  }
+  const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
+  if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
   return { ...dismissal, withdraws: reason === "raised-in-error", outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 
