@@ -764,11 +764,15 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   `responseProvesXeroRefusedCreate`), or `UNKNOWN` (anything else: no
   response yet, a timeout or reset, a 408, a 5xx; read as "may be in Xero",
   as the outbox reads its own rows, `INV-INT-041`). An earlier attempt counts
-  when it billed the same total, sent other line tax and was not `REFUSED`
-  (`earlierAttemptSentOtherLineTax`): then no mismatch is recorded and the
+  when it billed the same total, sent other line tax, was not `REFUSED`, and
+  the reply holds its lines: the same cents on each, and the tax it sent
+  wherever it sent any (`earlierAttemptsExplainingReply`, the one test the
+  safeguard and the manifest share). Then no mismatch is recorded and the
   overrides are not paused. So a lost reply's replay, or a second attempt
   overlapping one still in flight, does not pause the club; a refused first
-  attempt followed by a resend whose GST Xero changes is compared and does.
+  attempt followed by a resend whose GST Xero changes is compared and does,
+  and so is a reply holding neither attempt's tax (5.20 lost, 5.21 resent,
+  5.22 returned: Xero changed one or the other).
   The manifest (`confirmBilledSliceDocument`) is planned from an earlier
   attempt's stored lines, never re-allocated, and frozen
   `taxAllocation: "EARLIER_ATTEMPT"` when that attempt is known to be the

@@ -9,7 +9,7 @@ import { isXeroTaxOverrideDocumentRole, xeroTaxOverrideDocumentLabel, type XeroT
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import {
   billsTheSameLines,
-  earlierAttemptSentOtherLineTax,
+  earlierAttemptsExplainingReply,
   lineTaxAmountsMatch,
   lineTaxMismatches,
   parseStoredLineTaxMismatches,
@@ -143,13 +143,15 @@ export async function readEarlierXeroAttempts(idempotencyKey: string): Promise<E
  * as its own conflict.
  *
  * Which earlier attempts count (the same reasoning as `INV-INT-041`). For a supplementary invoice
- * or an edit's credit note, `earlierAttemptSentOtherLineTax`: one that billed
- * the same total, unless its stored response proves Xero refused it. An
- * attempt whose outcome is unknown (a lost reply, a timeout, a 5xx, still in
- * flight) counts, so a lost reply never pauses the club; a proven refusal does
- * not, so Xero changing the GST on the resend still does. The primary invoice
- * keeps #5208's rule unchanged: any earlier attempt that stored other line
- * tax, however it ended.
+ * or an edit's credit note, `earlierAttemptsExplainingReply`: one that billed
+ * the same total with other line tax, unless its stored response proves Xero
+ * refused it, and whose lines the reply holds. An attempt whose outcome is
+ * unknown (a lost reply, a timeout, a 5xx, still in flight) counts, so a lost
+ * reply never pauses the club; a proven refusal does not, so Xero changing
+ * the GST on the resend still does; nor does an attempt that sent tax the
+ * reply does not hold, since Xero then changed one attempt's tax or the
+ * other's. The primary invoice keeps #5208's rule unchanged: any earlier
+ * attempt that stored other line tax, however it ended.
  *
  * Never throws: the sync operation's outcome is not this check's to change.
  */
@@ -167,20 +169,22 @@ export async function recordXeroTaxOverrideMismatch(input: {
   /** The earlier attempts under the same idempotency key (`readEarlierXeroAttempts`). */
   earlierAttempts?: ReadonlyArray<EarlierXeroAttempt>;
 }): Promise<void> {
-  const earlierAttempts = input.earlierAttempts ?? [];
-  const mayBeAnEarlierDocument = input.documentRole === "PRIMARY_BOOKING_INVOICE"
-    ? earlierAttempts.some(({ lines }) => !lineTaxAmountsMatch(lines, input.sent))
-    : earlierAttemptSentOtherLineTax(earlierAttempts, input.sent);
-  if (mayBeAnEarlierDocument) {
-    logger.info({ bookingId: input.bookingId, xeroSyncOperationId: input.xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its document; GST not compared");
-    return;
-  }
-  if (!billsTheSameLines(input.sent, input.returned)) return;
-  const lines = lineTaxMismatches(input.sent, input.returned);
-  if (lines.length === 0) return;
   const { xeroSyncOperationId, bookingId, documentRole, providerInvoiceId, invoiceNumber, documentKind } = input;
-  const document = xeroTaxOverrideDocumentLabel(documentRole).toLowerCase();
+  let lines: XeroLineTaxMismatch[] = [];
+  // The comparison sits inside the try as well: stored lines of an unexpected shape must not fail the operation.
   try {
+    const earlierAttempts = input.earlierAttempts ?? [];
+    const mayBeAnEarlierDocument = documentRole === "PRIMARY_BOOKING_INVOICE"
+      ? earlierAttempts.some((earlier) => !lineTaxAmountsMatch(earlier.lines, input.sent))
+      : earlierAttemptsExplainingReply(earlierAttempts, input.sent, input.returned).length > 0;
+    if (mayBeAnEarlierDocument) {
+      logger.info({ bookingId, xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its document; GST not compared");
+      return;
+    }
+    if (!billsTheSameLines(input.sent, input.returned)) return;
+    lines = lineTaxMismatches(input.sent, input.returned);
+    if (lines.length === 0) return;
+    const document = xeroTaxOverrideDocumentLabel(documentRole).toLowerCase();
     await prisma.$transaction(async (tx) => {
       const row = await tx.xeroTaxOverrideMismatch.create({
         data: { xeroSyncOperationId, bookingId, documentRole, providerInvoiceId, invoiceNumber, documentKind, lines: lines as unknown as Prisma.InputJsonArray },

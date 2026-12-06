@@ -1,8 +1,9 @@
 import type { LineItem } from "xero-node";
 import type { MemberMoneyExportConflictReason } from "@prisma/client";
 import { modificationChangeFeeKey } from "../../booking-ledger-posting-keys";
+import { providerAmountToCents } from "../../money-provider-amount";
 import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
-import { billsTheSameLines, earlierAttemptSentOtherLineTax, lineTaxAmountsMatch, lineTaxMismatches, type EarlierXeroAttempt } from "../../xero-line-tax-mismatches";
+import { billsTheSameLines, earlierAttemptsExplainingReply, lineTaxAmountsMatch, lineTaxMismatches, type EarlierXeroAttempt } from "../../xero-line-tax-mismatches";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, liveComponentGross, liveComponentSplit, movedComponents, type PostedRevenueLeg } from "./components";
@@ -257,8 +258,8 @@ export function coveredSliceDocument(
  * A create replayed under its idempotency key returns the document the FIRST
  * request raised. When Xero's reply is not what this attempt sent, or this
  * attempt sent no tax, and an earlier attempt that sent other line tax
- * (`earlierAttemptSentOtherLineTax`) bills exactly what the reply bills, the
- * manifest is that attempt's: planned from its stored lines, never
+ * bills exactly what the reply bills (`earlierAttemptsExplainingReply`, the
+ * safeguard's own test), the manifest is that attempt's: planned from its stored lines, never
  * re-allocated (`replan`, under no overrides), and frozen `EARLIER_ATTEMPT`.
  * That needs evidence the reply is that attempt's document: the attempt is
  * known to have raised one, or it sent line tax and the reply holds exactly
@@ -292,18 +293,16 @@ export function confirmBilledSliceDocument(
   },
 ): SliceDocumentPlan {
   const { sent, billed, earlierAttempts } = attempt;
-  const carriesTax = (lines: ReadonlyArray<LineItem>) => lines.some((line) => line.taxAmount !== undefined && line.taxAmount !== null);
+  const carriesTax = (lines: ReadonlyArray<LineItem>) => lines.some((line) => providerAmountToCents(line.taxAmount) !== null);
   const sentBilled = billsTheSameLines(sent, billed);
   const sentHolds = sentBilled && lineTaxMismatches(sent, billed).length === 0;
-  // Oldest first: Xero keeps the document the first request under the key raised.
-  const explaining = [...earlierAttempts].reverse().filter((earlier) =>
-    earlierAttemptSentOtherLineTax([earlier], sent) && billsTheSameLines(earlier.lines, billed) && lineTaxMismatches(earlier.lines, billed).length === 0);
+  const explaining = earlierAttemptsExplainingReply(earlierAttempts, sent, billed);
   const replayed = explaining.find((earlier) => earlier.outcome === "RAISED" || carriesTax(earlier.lines) || !sentBilled);
   if (replayed) {
     const earlierPlan = attempt.replan([...replayed.lines]);
     return { ...earlierPlan, frozenMapping: { ...earlierPlan.frozenMapping, taxAllocation: "EARLIER_ATTEMPT" } };
   }
-  const conflict = (reason: MemberMoneyExportConflictReason, problem: string): SliceDocumentPlan => ({
+  const conflict = (reason: MemberMoneyExportConflictReason, problem: string, mapping = plan.frozenMapping): SliceDocumentPlan => ({
     outcome: "CONFLICT",
     reason,
     problem,
@@ -311,11 +310,13 @@ export function confirmBilledSliceDocument(
     legacyKey: plan.legacyKey,
     payloadHash: primaryInvoicePayloadHash(sent),
     lineTotalCents: invoiceLineItemsTotalCents(sent),
-    frozenMapping: { ...plan.frozenMapping, lineCodes: frozenLineCodes(sent), componentTaxCodes: [] },
+    frozenMapping: { ...mapping, lineCodes: frozenLineCodes(sent), componentTaxCodes: [] },
   });
   if (!lineTaxAmountsMatch(plan.lines, sent)) {
-    return plan.outcome === "CONFLICT" ? conflict(plan.reason, plan.problem)
-      : conflict("TAX_CENTS", "the journal's tax moved after the document was sent; the lines sent carry other tax than it now gives");
+    // The re-plan's allocation is not the tax the lines sent carry: it is never frozen beside them.
+    const sentMapping = Object.fromEntries(Object.entries(plan.frozenMapping).filter(([key]) => key !== "taxAllocation"));
+    return plan.outcome === "CONFLICT" ? conflict(plan.reason, plan.problem, sentMapping)
+      : conflict("TAX_CENTS", "the journal's tax moved after the document was sent; the lines sent carry other tax than it now gives", sentMapping);
   }
   // Only an untaxed earlier attempt of unknown outcome is left to explain a reply holding other tax than was sent.
   if (!sentHolds && explaining.length > 0) {

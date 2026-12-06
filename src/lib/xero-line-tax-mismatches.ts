@@ -57,9 +57,7 @@ export interface EarlierXeroAttempt {
  * answers a replayed create with the document the first request raised, so its
  * reply may then hold that attempt's tax, not this one's. An earlier attempt
  * billing another total (a restated amount) is another document and never
- * explains this reply. The one test both the safeguard (which then records no
- * mismatch) and a slice document's manifest (`confirmBilledSliceDocument`)
- * apply.
+ * explains this reply.
  */
 export function earlierAttemptSentOtherLineTax(earlierAttempts: ReadonlyArray<EarlierXeroAttempt>, sent: ReadonlyArray<LineItem>): boolean {
   const sentCents = invoiceLineItemsTotalCents(sent);
@@ -70,6 +68,27 @@ export function earlierAttemptSentOtherLineTax(earlierAttempts: ReadonlyArray<Ea
 export function billsTheSameLines(sent: ReadonlyArray<LineItem>, returned: ReadonlyArray<LineItem>): boolean {
   return sent.length === returned.length
     && sent.every((line, index) => invoiceLineItemsTotalCents([line]) === invoiceLineItemsTotalCents([returned[index]!]));
+}
+
+/**
+ * #5473 review: the earlier attempts whose document Xero's reply may be,
+ * oldest first (Xero keeps the document the first request under the key
+ * raised). One counts when it sent other line tax than this attempt and may
+ * have raised a document (`earlierAttemptSentOtherLineTax`), and the reply
+ * holds its lines: the same cents on each, and the tax it sent wherever it
+ * sent any. The one test both the safeguard (which records no mismatch when
+ * any attempt counts) and a slice document's manifest
+ * (`confirmBilledSliceDocument`) apply, so the one never calls a reply an
+ * earlier attempt's while the other holds it to the lines sent.
+ */
+export function earlierAttemptsExplainingReply(
+  /** Newest first, as `readEarlierXeroAttempts` returns them. */
+  earlierAttempts: ReadonlyArray<EarlierXeroAttempt>,
+  sent: ReadonlyArray<LineItem>,
+  returned: ReadonlyArray<LineItem>,
+): EarlierXeroAttempt[] {
+  return [...earlierAttempts].reverse().filter((earlier) =>
+    earlierAttemptSentOtherLineTax([earlier], sent) && billsTheSameLines(earlier.lines, returned) && lineTaxMismatches(earlier.lines, returned).length === 0);
 }
 
 const isWholeCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);

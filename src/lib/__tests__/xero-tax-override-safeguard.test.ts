@@ -257,6 +257,16 @@ describe("recordXeroTaxOverrideMismatch", () => {
       await expect(recordAfter([{ requestPayload: { invoices: [{ lineItems: [line(30)] }] }, responsePayload: null, xeroObjectId: "inv_0" }])).resolves.toBe(1);
     });
 
+    it("compares when the earlier attempt sent tax the reply does not hold: Xero changed one attempt's tax or the other's (#5473 review)", async () => {
+      const taxedAt = (taxAmount: number) => ({ requestPayload: { invoices: [{ lineItems: [line(40, taxAmount)] }] }, responsePayload: null, xeroObjectId: null });
+      // 5.20 with its reply lost, then 5.21 sent and 5.22 returned: the manifest holds this to the lines sent, so the safeguard pauses.
+      await expect(recordAfter([taxedAt(5.2)])).resolves.toBe(1);
+      // The reply holds the earlier attempt's 5.22: its document, nothing changed.
+      await expect(recordAfter([taxedAt(5.22)])).resolves.toBe(0);
+      // An earlier attempt billing the total over other lines is not the document a reply billing the lines sent holds.
+      await expect(recordAfter([{ requestPayload: { invoices: [{ lineItems: [line(15), line(25)] }] }, responsePayload: null, xeroObjectId: null }])).resolves.toBe(1);
+    });
+
     it("compares after a read failure: no stored lines bill this total", async () => {
       vi.clearAllMocks();
       mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
@@ -288,6 +298,15 @@ describe("recordXeroTaxOverrideMismatch", () => {
     mocks.tx.xeroTaxOverrideMismatch.create.mockRejectedValueOnce(new Error("database down"));
     await expect(record([line(80, 10.44)], [line(80, 10.43)])).resolves.toBeUndefined();
     expect(mocks.logger.error).toHaveBeenCalledWith(expect.objectContaining({ xeroSyncOperationId: "op_1" }), expect.stringContaining("Could not record"));
+
+    // Nor on stored lines of a shape the comparison cannot read: the operation's outcome is not this check's to change.
+    mocks.logger.error.mockClear();
+    const unreadable = [{ lines: [null as never], outcome: "UNKNOWN" as const }];
+    for (const documentRole of ["PRIMARY_BOOKING_INVOICE", "SUPPLEMENTARY_BOOKING_INVOICE"] as const) {
+      await expect(recordXeroTaxOverrideMismatch({ xeroSyncOperationId: "op_1", bookingId: "b1", documentRole, providerInvoiceId: "inv_1", invoiceNumber: null, documentKind: "CREATE",
+        sent: [line(80, 10.44)], returned: [line(80, 10.43)], earlierAttempts: unreadable })).resolves.toBeUndefined();
+    }
+    expect(mocks.logger.error).toHaveBeenCalledTimes(2);
   });
 });
 

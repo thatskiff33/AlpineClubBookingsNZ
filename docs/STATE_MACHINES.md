@@ -5777,10 +5777,11 @@ stateDiagram-v2
 - A create Xero may have answered with an earlier attempt's document records
   no row. For a primary invoice that is any earlier attempt under the key that
   stored other line tax. For a supplementary invoice or an edit credit note it
-  is one that billed the same total, sent other line tax and is not proved
-  refused (`readEarlierXeroAttempts`, `earlierAttemptSentOtherLineTax`): a
-  lost reply or an attempt still in flight counts, a validation refusal or a
-  429 does not and the resend is compared as a first send.
+  is one that billed the same total, sent other line tax, is not proved
+  refused, and whose lines and tax the reply holds (`readEarlierXeroAttempts`,
+  `earlierAttemptsExplainingReply`): a lost reply or an attempt still in
+  flight counts, a validation refusal or a 429 does not and the resend is
+  compared as a first send.
 
 Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
 `xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`

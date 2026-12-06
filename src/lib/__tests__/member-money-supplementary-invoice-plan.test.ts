@@ -483,8 +483,29 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
 
     it("is TAX_CENTS when the journal's tax moved between the send and the record", () => {
       const sentEarlier = plan().lines.map((line, index) => (index === 0 ? { ...line, taxAmount: 5.22 } : line));
-      expect(confirmBilledSliceDocument(plan(), { sent: sentEarlier, billed: stored(sentEarlier), earlierAttempts: [], replan }))
-        .toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(sentEarlier) });
+      const confirmed = confirmBilledSliceDocument(plan(), { sent: sentEarlier, billed: stored(sentEarlier), earlierAttempts: [], replan });
+      expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(sentEarlier) });
+      // The re-plan's allocation (5.21) is not what the lines sent carry (5.22), so it is not frozen beside them.
+      expect(plan().frozenMapping).toHaveProperty("taxAllocation");
+      expect(confirmed.frozenMapping).not.toHaveProperty("taxAllocation");
+    });
+
+    it("holds the reply to the lines sent when an earlier attempt sent tax the reply does not hold: Xero changed one attempt's tax or the other's (#5473 review)", () => {
+      // An earlier attempt at 5.20 whose reply was lost, a resend at 5.21, and Xero answers 5.22: neither attempt's tax.
+      const sent = plan().lines;
+      const first = stored(sent.map((line, index) => (index === 0 ? { ...line, taxAmount: 5.2 } : line)));
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan });
+      expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", problem: expect.not.stringContaining("is unknown") });
+      expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(sent));
+    });
+
+    it("reads the earlier attempts oldest first: Xero keeps the document the first request under the key raised", () => {
+      // Two paused attempts raised the document between them; the manifest is the first one's lines, though both explain the reply.
+      const sent = plan().lines;
+      const oldest = stored(taxed().lines.map((line) => ({ ...line, description: `${line.description} (first)` })));
+      const newer = stored(taxed().lines);
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [{ lines: newer, outcome: "RAISED" }, { lines: oldest, outcome: "RAISED" }], replan: (lines) => ({ ...replan(lines), lines }) });
+      expect(confirmed.lines).toEqual(oldest);
     });
 
     it("records a replay from the stored lines of an earlier attempt known to have raised the document, never re-allocated", () => {
