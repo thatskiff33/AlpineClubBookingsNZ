@@ -12,3 +12,10 @@ reason: the GST check has to run as soon as Xero answers the create, before the
   key is minted and before the request is stored. Both are single calls at
   those two points of the one sequence, which splitting the function would
   only move, not remove.
+
+file: src/lib/xero-api-client.ts
+lines: 818
+reason: `withXeroRetry` is the only place that sees every try of one call, so
+  only it can mark a refusal that follows a try Xero left unanswered (#5473
+  review). The marking itself lives in `xero-json.ts`; what is left here is
+  the flag, one wrapper and one assignment.

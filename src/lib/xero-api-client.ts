@@ -677,14 +677,9 @@ export async function withXeroRetry<T>(
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
 
   let lastError: unknown;
-  // #5473 review: a try repeated after a 5xx or a timeout may have reached
-  // Xero, and only the last try's error is thrown. An error that could read
-  // as Xero's refusal (a 429, the daily limit, a 4xx) is marked when it
-  // follows one. An exhausted transient failure is itself unanswered and
-  // leaves as it arrived.
+  // #5473 review: a refusal after a retried 5xx or timeout is marked (`markXeroErrorAfterUnansweredTry`).
   let earlierTryUnanswered = false;
-  const afterEarlierTries = (error: unknown) =>
-    earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error;
+  const afterEarlierTries = (error: unknown) => (earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error);
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await fn();
