@@ -85,7 +85,7 @@ choose your password. Follow it, set your password, and you are taken to sign in
 | --- | --- |
 | After you submit | You get a "submitted" confirmation on screen; no login exists yet. |
 | Nominators | Both of your two nominators must confirm before the committee can review. Reminder emails go out automatically; there is a limit on how many. |
-| Committee review | A club admin approves or declines. On approval a **joining fee** invoice may be raised (your club decides the amount; it is shown in dollars). |
+| Committee review | A club admin approves or declines. On approval a **joining fee** invoice may be raised (your club decides the amount; it is shown in the club's currency). |
 | Account setup | You receive a setup link to choose your password. Setup links expire — if yours lapses, use **Forgot password** on the login page for a fresh one. |
 | First login | You may be asked to set up two-factor authentication and to confirm your member details before you can book. |
 

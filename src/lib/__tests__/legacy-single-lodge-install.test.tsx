@@ -29,7 +29,7 @@
 // TEST-ONLY: no production code is changed by this issue.
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // #1940: the lodge hub pages read the session permission matrix for view-only

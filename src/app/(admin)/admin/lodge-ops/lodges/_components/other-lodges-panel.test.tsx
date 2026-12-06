@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
   within,
-} from "@testing-library/react";
+} from "@/lib/__tests__/support/club-time-render";
 
 // The panel reads the session permission matrix for view-only gating (#1940).
 // `lodgeLevel` is switched per test so both an editing and a view-only admin
@@ -538,10 +538,10 @@ describe("Other lodges edit popup (triyder/AlpineClubBookingsNZ#51, opened throu
         const name = `${season} rate, ${ageGroup}`;
         expect(within(dialog).getByLabelText(name)).toBeTruthy();
         // MoneyInput names its buttons from the field's <label>: without the
-        // season in it, "Increase Adult by one dollar" would appear twice.
+        // season in it, "Increase Adult by 1.00" would appear twice.
         await waitFor(() =>
           expect(
-            within(dialog).getByRole("button", { name: `Increase ${name} by one dollar` }),
+            within(dialog).getByRole("button", { name: `Increase ${name} by 1.00` }),
           ).toBeTruthy(),
         );
       }
@@ -559,7 +559,7 @@ describe("Other lodges edit popup (triyder/AlpineClubBookingsNZ#51, opened throu
     fireEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toBe("Summer rate, Adult can be at most $99999.99.");
+    expect(alert.textContent).toBe("Summer rate, Adult can be at most $99,999.99.");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 

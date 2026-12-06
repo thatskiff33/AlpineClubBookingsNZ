@@ -103,8 +103,8 @@ export function AccountCreditCard({
           <p className="text-sm text-warning-11">
             {availableCreditCents === 0
               ? actingAsAdmin
-                ? "The member's credit balance is currently $0.00, so this choice cannot be applied right now. It will only apply if credit returns to their account before they pay — or untick it."
-                : "Your credit balance is currently $0.00, so this choice cannot be applied right now. It will only apply if credit returns to your account before you pay — or untick it."
+                ? `The member's credit balance is currently ${formatCents(0, format)}, so this choice cannot be applied right now. It will only apply if credit returns to their account before they pay — or untick it.`
+                : `Your credit balance is currently ${formatCents(0, format)}, so this choice cannot be applied right now. It will only apply if credit returns to your account before you pay — or untick it.`
               : "There is nothing left for account credit to cover on this booking."}
           </p>
         )}

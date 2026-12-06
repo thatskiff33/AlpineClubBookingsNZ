@@ -231,3 +231,21 @@ the module the callers already import. **Never construct another
 `Intl.NumberFormat`**: `club-format-kernel.test.ts` fails a second one anywhere
 under `src/`, and the `INV-CONFIG-001` lint arms independently refuse a literal
 locale or currency code, with no exemption list and no `eslint-disable`.
+
+## Amount boxes: the label and the refusal (#5748)
+
+An amount box takes a plain number with a decimal point, whatever the club's
+format, so its label and its "that is not an amount" message are the two places
+a form is tempted to write "$" or "dollars and cents". Both come from
+`src/lib/amount-field-copy.ts` instead:
+
+- `amountFieldLabel("Amount", format)` gives `Amount (NZD)`; a third argument
+  adds a qualifier, as in `Requested amount (NZD, optional)`.
+- `invalidAmountMessage(format, { what, exampleCents, negative, refuses })`
+  shows one amount twice, as the club writes it and as the box takes it:
+  `Enter a fee. For 25,00 €, enter 25.00.` for a euro club in German format.
+
+Do not put a "$" beside the box either: the label already names the currency.
+`amount-field-wording-census.test.ts` fails on a hand-written "dollars and
+cents", "($)", lone "$", or bracketed currency-code label anywhere in production
+source, and its short exemption list gives a reason for each entry.

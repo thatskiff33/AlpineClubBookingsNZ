@@ -243,7 +243,7 @@ The booking side of this split is described in
 | Account credit covers it all | Nothing to pay: the booking is confirmed at $0 and no card is charged |
 | Payment failed | Booking stays unpaid with a **Complete Payment** card — retry from there |
 
-All amounts are shown in dollars, formatted from the integer cents the club
+All amounts are shown in the club's currency, formatted from the integer cents the club
 stores. Settlement rules are in
 [`payment-and-settlement.md`](../invariants/payment-and-settlement.md).
 

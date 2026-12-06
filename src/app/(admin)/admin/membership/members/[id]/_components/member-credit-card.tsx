@@ -23,6 +23,7 @@ import {
   type OwnMoneyReceiptAccount,
 } from "@/lib/admin-credit-grant-account"
 import { formatAdminName } from "@/lib/admin-member-detail-helpers"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input"
 import { useClubTime } from "@/components/club-time-provider"
 import { formatPayloadInstantDate } from "../../../../_lib/payload-instant"
@@ -149,7 +150,7 @@ export function MemberCreditCard({
           <div className="mb-4 p-4 border border-border rounded-md bg-muted space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label htmlFor="adj-amount">Amount ($)</Label>
+                <Label htmlFor="adj-amount">{amountFieldLabel("Amount", format)}</Label>
                 <MoneyInput
                   id="adj-amount"
                   value={adjustmentAmount}

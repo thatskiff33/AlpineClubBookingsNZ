@@ -12,12 +12,14 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
+import { useClubFormat } from "@/components/club-format-provider"
 import { FocusedActionError } from "@/components/focused-action-error"
 import {
   JoiningFeePreviewHint,
   useJoiningFeePrefill,
   useJoiningFeePreview,
 } from "@/components/admin/joining-fee-preview"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import type { MemberDetail } from "../_types"
 
 interface MemberXeroCreateDialogProps {
@@ -53,6 +55,7 @@ export function MemberXeroCreateDialog({
   onChangeEntranceFeeNarration,
   onSubmit,
 }: MemberXeroCreateDialogProps) {
+  const format = useClubFormat()
   const previewState = useJoiningFeePreview({
     pathId: member.id,
     enabled: open && createEntranceFeeInvoice,
@@ -100,7 +103,7 @@ export function MemberXeroCreateDialog({
           {createEntranceFeeInvoice ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label htmlFor="member-detail-xero-entrance-amount">Amount override ($)</Label>
+                <Label htmlFor="member-detail-xero-entrance-amount">{amountFieldLabel("Amount override", format)}</Label>
                 <MoneyInput
                   id="member-detail-xero-entrance-amount"
                   placeholder="Use configured amount"

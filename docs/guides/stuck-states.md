@@ -209,7 +209,7 @@ refund here:
      nil and less than what is owed. A problem with the amount is shown once
      you have typed it or left the box. Then answer **What happens to the
      rest?** Nothing is chosen for you, and the close waits for an answer:
-     - **The club keeps the rest**: the dialog says in dollars how much will
+     - **The club keeps the rest**: the dialog says how much will
        no longer be owed.
      - **The rest is still owed to the member**: the dialog says how much
        stays on this list.
