@@ -60,6 +60,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 
 (RUN ? describe : describe.skip)(
   "the refund-note create's record checks its note fresh under the Payment row and survives a long holder - real PostgreSQL (#4656)",
+  // Keep: a cold stand-alone test took 36.4 s (docs/REALDB_COLD_TIMINGS.md); the realdb policy's REALDB_TEST_TIMEOUT_MS would fail it.
   { timeout: 120_000 },
   () => {
     async function clearRun() {

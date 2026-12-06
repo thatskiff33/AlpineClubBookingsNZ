@@ -2318,6 +2318,70 @@ so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`, which
 pull request, so quarantine it with its issue rather than loosening the no-skip
 check.
 
+### Realdb timeout policy
+
+A real-database file run alone, on a fresh database, loads and transforms its
+whole module graph inside its first hook or test. That can outrun Vitest's
+defaults (5 s a test, 10 s a hook) even when CI, which loads modules once per
+shard, passes. The Xero sync-now suite failed that way for a reviewer
+(#5331). So every `*.realdb.test.ts` file gets one test limit and one hook
+limit, `REALDB_TEST_TIMEOUT_MS` (30 s) and `REALDB_HOOK_TIMEOUT_MS` (60 s), from
+`src/lib/__tests__/support/realdb-timeouts.ts`. Removing the remaining per-suite
+copies of `60_000` is open work in #5351 part E; #5349 is closed.
+
+- **Where it is applied.** `vitest.setup.ts` calls `applyRealdbTimeouts` for
+  every file, whatever the race env. It does nothing for a file that is not a
+  realdb file. Vitest can scope a timeout to a file pattern only through
+  `projects`, and a `projects` split collected no files when it was tried, so
+  the setup file, which `vitest.config.mts` lists, applies it instead.
+- **It raises, never lowers.** The global setup passes the run's own limits to
+  the workers. The policy replaces a limit only when its own value is larger,
+  so `--testTimeout=600000` still wins. Unlimited values (zero, negative or
+  infinity) stay unlimited, including `--testTimeout=0` for debugging.
+- **It covers every realdb hook on purpose,** set-up and teardown alike. That
+  includes the 138 or so teardowns of row deletes that #5349 asked about. A
+  teardown that hangs now fails after 60 s, not 10 s.
+- **An explicit suite, test or hook limit wins**, even below the policy.
+  A suite needing more time states its own larger limit: `database-roles` (600 s hooks),
+  `data-migration-verification` (900 s) and `load-volume-seed` (600 s). They
+  do not set the policy, or every hung hook would take ten minutes to fail.
+- **How it is sized.** Each value is 3 × the cold, stand-alone maximum among
+  the tests and hooks that rely on it, rounded up to the next 10 s: 20 s for
+  each. The higher floors are judgement calls: 30 s is about five times the
+  6.0 s cold test; hooks seed whole databases and one took over 10 s in CI.
+  A hung test now costs 30 s instead of 5 s. A shard's roughly 14 minutes of
+  slack pays for about 28 consecutive hung tests or 14 hung hooks before job
+  cancellation can cut off the report. The measurements are in
+  [`REALDB_COLD_TIMINGS.md`](REALDB_COLD_TIMINGS.md).
+  `src/lib/__tests__/realdb-timeouts.test.ts` pins the values against that
+  document's recorded maxima and checks that the setup file applies them.
+- **Re-measuring.** Start a throwaway PostgreSQL on a loopback port of 55442 or
+  higher, then create and migrate a template database `concurrency_race_tpl`
+  on it. Run `node scripts/ci/realdb-cold-timings.mjs --port <port> --out
+  <file.jsonl> --markdown <table.md>`, with file paths to measure only some.
+  It runs one file at a time on a fresh copy of the template with no transform
+  cache. A killed run resumes from the `--out` file. Paste the table under the
+  header of `REALDB_COLD_TIMINGS.md` and update its marker and sizing. Run it
+  on unchanged code: it measures under a 1-hour limit, so the policy cannot
+  hide a slow file. The original 266-file run took about 34 minutes on 4 vCPU.
+  A file whose test worker runs out of V8 heap (`concurrency-lock-races` does
+  at Node's default) needs a larger heap: set
+  `NODE_OPTIONS=--max-old-space-size=<MiB>` on the command. The script passes
+  exactly that one option to the measured Vitest run and drops any other
+  `NODE_OPTIONS`. This value is a heap ceiling, not a memory reservation.
+  Keep it below the machine's free memory to leave room for PostgreSQL and
+  memory outside the Node heap.
+- **Not covered: the migration-drift job's five plain `.test.ts` database
+  suites.** `xero-member-grouping-migration`, `email-message-annotation-strip`,
+  `public-book-now-default-off-migration`, `booking-guest-range-triggers` and
+  `manual-refund-task-constraints` use real PostgreSQL but are not named
+  `*.realdb.test.ts`. The policy keys on that name (`isRealdbTestFile`), and
+  the script measures only files that match it, so they keep Vitest's
+  defaults and their own limits and were not measured. Each runs in its own
+  `migration-drift` step against a database that job migrated, gated by an
+  environment key of its own, and never on a realdb shard; renaming one would
+  move it into the shards and the policy, which is a separate change.
+
 ## Mocking a money seam: never in a test that asserts its money
 
 The rule is `INV-OPS-015` ([`invariants/operations.md`](invariants/operations.md));

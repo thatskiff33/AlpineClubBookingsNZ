@@ -96,6 +96,8 @@ const JAVASCRIPT_VITEST_TESTS = [
   "scripts/ci/check-pr-size.test.mjs",
   "scripts/ci/check-prerendered-script-nonces.test.mjs",
   "scripts/ci/check-realdb-ran.test.mjs",
+  // #5351: the suite of the bare-node tool that measures each real-database file cold and alone.
+  "scripts/ci/realdb-cold-timings.test.mjs",
   // #5670: the suite of the bare-node tool that deals the real-database file list to shards.
   "scripts/ci/realdb-files.test.mjs",
   "scripts/ci/check-semgrep-coverage.test.mjs",
