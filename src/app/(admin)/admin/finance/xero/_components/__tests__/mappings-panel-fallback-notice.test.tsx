@@ -261,7 +261,7 @@ describe("a refused save (#5235)", () => {
     fireEvent.change(pickerOnRow("Goodwill & Write-Offs"), { target: { value: "429" } });
     mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
       if (url === "/api/admin/xero/account-mappings" && init?.method === "PUT") {
-        throw new XeroRequestError(refusal, { error: refusal, key: "hutFeeRefunds" });
+        throw new XeroRequestError(refusal, 409, { error: refusal, key: "hutFeeRefunds" });
       }
       throw new Error(`unexpected fetch ${url}`);
     });

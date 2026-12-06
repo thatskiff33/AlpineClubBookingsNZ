@@ -34,11 +34,14 @@ function errorMessageOf(data: ErrorBody | null, fallback: string): string {
 }
 
 /**
- * A refused request, with the refusal's own body: a caller can read a field a
- * route adds beside `error`, such as the account mapping save's `key` (#5235).
+ * A refused request, with the reply's HTTP status and its own parsed body
+ * (`null` when it was not JSON). A caller can read a field a route adds beside
+ * `error`, such as the account mapping save's `key` (#5235), and a staged
+ * section can hand both to the shared refusal reading (`saveRefusalFromBody`)
+ * without telling a 403 from its wording (#5752).
  */
 export class XeroRequestError extends Error {
-  constructor(message: string, readonly body: unknown) {
+  constructor(message: string, readonly status: number, readonly body: unknown) {
     super(message)
     this.name = "XeroRequestError"
   }
@@ -53,7 +56,7 @@ export async function fetchJson<T>(url: string, options?: RequestInit, fallbackM
   }
   if (!res.ok) {
     const data = await readOptionalJson<ErrorBody | null>(res, null)
-    throw new XeroRequestError(errorMessageOf(data, fallbackMessage), data)
+    throw new XeroRequestError(errorMessageOf(data, fallbackMessage), res.status, data)
   }
   return readJson<T>(res)
 }

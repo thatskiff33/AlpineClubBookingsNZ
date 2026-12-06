@@ -1778,13 +1778,8 @@ toggles), the older staged-but-ungated settings forms, the age-tier and
 notification settings panels, and two capacity cards. The last two panels were
 previously written up as blanket exemptions "because they are list sections";
 that is no longer the reason: list sections are in scope (see the per-row shape
-below), and these panels have not yet been brought onto the pattern. The Xero
-Setup **Account Mappings** panel is no longer ungated: its Save waits for a
-change and sends only the part that changed (`mappings-form-changes.ts`,
-#5735). Moving it to `useSectionEditState` is tracked in #5752: the hook loads
-on mount rather than waiting until the panel is open and Xero is connected,
-and updates its saved snapshot only after the whole save succeeds, not after
-each successful request. The capacity cards were touched in #2724 but
+below), and these panels have not yet been brought onto the pattern. The
+capacity cards were touched in #2724 but
 remain explicit, owner-accepted departures under #3441: `/admin/lodges/[id]`
 edits one per-lodge capacity field without Edit/Cancel and enables Save
 only when the value differs from the saved value; the setup
@@ -1891,7 +1886,12 @@ Returning locally-computed values instead (as the email sign-in link and Google
 sign-in cards do, because neither route returns the stored row) is safe only
 while those routes cannot normalise what they store: they reject out-of-range
 input rather than clamping it, so the client value always matches storage. The
-same shortcut against a normalising route would silently diverge. Each card
+same shortcut against a normalising route would silently diverge. A save made
+of several writes calls the state's `reseed` with each part as its write
+answers, so a later write's failure leaves only the unsaved part dirty and a
+retry resends only that; a section that must not read until something else
+holds sets `loadOnMount: false` and starts the load with `reload` (the Xero
+Account Mappings panel does both, #5752). Each card
 keeps its own `save` callback — the
 GET-fresh-then-merge step above, multi-endpoint writes, and per-endpoint failure
 copy all stay local — and throws what the hook's `saveRefusalFromResponse`
@@ -1908,7 +1908,11 @@ reply with no readable sentence shows the fallback the card passed (#5347). A
 card whose reply needs status-specific copy of its own (the allocation
 preferences card's module-off, signed-out and not-found sentences) parses the
 body once, handles those, and hands the rest to `saveRefusalFromBody` or
-`loadRefusalFromBody`. The error a bare 403 becomes is not exported, so a card
+`loadRefusalFromBody`. A card whose requests go through a request helper of
+its own hands that helper's status and parsed body to `saveRefusalFromBody`:
+the Xero Account Mappings panel reads them from `fetchJson`'s
+`XeroRequestError`, with `fetchJson`'s wording of the reply as the fallback, so
+the account route's worded 503 (#5235) stays on screen (#5752). The error a bare 403 becomes is not exported, so a card
 cannot throw it itself, and `section-edit-refusal-census.test.ts` refuses, in
 any file using the hook, a 403 status test that skips these helpers,
 `apiRefusalFromResponse` and the shared reason named directly. Any other
