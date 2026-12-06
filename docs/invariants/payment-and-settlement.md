@@ -4994,41 +4994,32 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-175
 
-**Related:** **`INV-PAY-157`** (disputed card hand-backs, unchanged),
-**`INV-PAY-117`**, **`INV-PAY-118`**, **`INV-MONEY-049`** (the hand-back debt).
+**Related:** **`INV-PAY-157`**, **`INV-PAY-117`**, **`INV-PAY-118`**,
+**`INV-MONEY-049`**.
 
 - **Dismissing a real bank or cash hand-back asks why, and records each answer
   as what it is** (#5355; owner decisions, 14 and 15 Nov 2026, on #4516).
-  `handBackDismissReasons` is the one rule the queue and every door ask; a card
-  shortfall's part to check and a disputed card payment's hand-back keep their
-  own Dismiss. Every answer needs a note; none calls Stripe.
-  - **Already paid another way**: Mark paid's completion, unchanged, cash or
-    bank stated, its R14 and exactly the Xero note Mark paid queues (#5739
-    is a follow-up).
-  - **Member declined, the club keeps it**: claimed OPEN to DISMISSED with
-    `dismissalOutcome` `CLUB_KEEPS`, then a close-out (Dr refund payable, Cr
-    booking revenue gross on the booking's tax anchor); refused if the open
-    debt differs from the task. With R01 but no R05 (pre-M4d) the close-out
-    debits the owner's receivable, unapplied; without R01 nothing posts. A
-    second keep repeats the first's tax split. Not offered on an edit's (Q3)
-    nor, as a lane decision (#5740), an appeal's. The member reads that they
-    declined it (Q1).
-  - **Raised in error** (duplicate or recorded elsewhere, never "never owed",
-    Q2): claimed with `RAISED_IN_ERROR`, then the R05 withdrawn exactly. Not
-    offered on an edit's once its booking is cancelled. The member reads it
-    checked and closed, never refunded.
-  - **Not now**: a status-guarded write of `setAside*` only; the task stays
-    OPEN and still owed; audited, shown on the queue.
+  `handBackDismissReasons` is the one rule; a card shortfall's part to check
+  and a disputed card payment's hand-back keep their own Dismiss. Every answer
+  needs a note; none calls Stripe.
+  - **Already paid another way**: Mark paid's completion, unchanged, with
+    exactly its Xero note.
+  - **Member declined, the club keeps it**: DISMISSED as `CLUB_KEEPS`, then a
+    close-out to booking revenue at the booking's tax (Q4), refused if the open
+    debt differs. With R01 but no R05 it debits the receivable, unapplied;
+    without R01 nothing posts. A second keep repeats the first's tax split. Not
+    offered on an edit's (Q3) nor, by lane decision (#5740), an appeal's. The
+    member reads that they declined (Q1).
+  - **Raised in error** (never "never owed", Q2): `RAISED_IN_ERROR`, the R05
+    withdrawn exactly; the member reads it checked and closed.
+  - **Not now**: only `setAside*`; the task stays OPEN and owed.
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
-  claim posts and audits nothing. "Not now" takes no lock.
-- **Reopen** reverses a close-out exactly, or restores a withdrawn debt, then
-  clears `dismissalOutcome` and any set-aside. Every closure claim clears the
-  set-aside; a completion clears the outcome.
-- **An older server's reopen** (blue-green) leaves OPEN with the outcome set:
-  every closure door rolls back before its claim, the reopen is finished under
-  its own locks, and the door runs once more.
-- **Netting** reads OPEN tasks: "not now" still counts; a declined or erroneous
-  one is not counted again.
+  claim writes nothing. "Not now" takes no lock.
+- **Reopen** reverses a close-out or restores a withdrawn debt, clearing the
+  outcome and set-aside; every closure claim clears the set-aside, a
+  completion the outcome. An older server's reopen (OPEN, outcome set) is
+  finished by the next closure door before its claim.
+- **Netting** reads OPEN tasks: "not now" still counts.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and
   `hand-back-dismiss-reasons.realdb.test.ts`.
