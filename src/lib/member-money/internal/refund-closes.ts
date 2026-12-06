@@ -44,21 +44,22 @@ type Db = Prisma.TransactionClient;
  * #5355 (review LOW 6): THE REVENUE LEG OF A CLOSE-OUT, for both its shapes (`postCloseOut`, and a declined hand-back
  * whose debt the journal does not hold). The first close-out under a record is a fresh charge, split under the
  * treatment in force on the booking's tax anchor date. A close-out posted AFTER an earlier one was reversed (a
- * hand-back kept, put back on the queue and kept again) repeats the split the reversed one posted, read from its
- * revenue line, so a tax setting edited in between cannot give the same kept money two treatments. The builder never
+ * hand-back kept, put back on the queue and kept again) repeats the split the first reversed one at the same gross
+ * posted, read from its revenue line, so a tax setting edited in between cannot give the same kept money two treatments. The builder never
  * apportions a split (`frozenSplitProblem`), so the copy holds only at the same gross: a different amount kept is a
  * fresh charge.
  */
 export async function closeOutRevenue(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], booking: { bookingId: string; lodgeId: string }, recordId: string, grossCents: number) {
-  let earlier: { amountCents: number; grossCents: number | null; netCents: number | null; taxCents: number | null; taxCode: string | null } | null = null;
+  type RevenueLine = { amountCents: number; grossCents: number | null; netCents: number | null; taxCents: number | null; taxCode: string | null };
+  const reversed: RevenueLine[] = [];
   await walkMemberMoneyChain(memberMoneyEventKeys.refundCloseOut(recordId), async (eventKey) => {
     const journal = (await tx.memberMoneyEvent.findUnique({ where: { eventKey },
       select: { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "BOOKING_REVENUE" } } } } } }))?.journal ?? null;
-    if (journal?.reversedBy && journal.lines[0]) earlier = journal.lines[0];
+    if (journal?.reversedBy && journal.lines[0]) reversed.push(journal.lines[0]);
     return journal;
   });
-  const line = earlier as { amountCents: number; grossCents: number | null; netCents: number | null; taxCents: number | null; taxCode: string | null } | null;
-  const copied = line && (line.taxCode === null ? line.amountCents : line.grossCents) === grossCents
+  const line = reversed.find((earlier) => (earlier.taxCode === null ? earlier.amountCents : earlier.grossCents) === grossCents);
+  const copied = line
     ? { frozenTax: line.taxCode === null ? "untaxed" as const : { taxCode: line.taxCode, grossCents, netCents: line.netCents!, taxCents: line.taxCents! } }
     : null;
   return { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents, booking,

@@ -247,8 +247,15 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
  * still open, Cr booking revenue for `amountCents` gross, taxed as the booking was (its tax anchor date), and
  * collected from the receipts on the task's payment, oldest first, as far as they still hold money. Keyed by the
  * chain tip of `refund-close-out:<task>`, so a hand-back kept, put back on the queue (`reverseHandBackCloseOut`) and
- * kept again posts again, while a replay posts nothing. Before M4d, a booking with R01 has no R05: debit the
- * receivable instead. Without R01 nothing posts. Called after the dismissal's status claim, under its `lock(1)`,
+ * kept again posts again, while a replay posts nothing. A second keep repeats the first's tax split
+ * (`closeOutRevenue`).
+ *
+ * A task raised before M4d on a booking whose R01 is in the journal has no R05 (review MEDIUM 1): the kept money is
+ * still the club's revenue, so it closes out unapplied, as `postUnappliedClose` posts a paid-another-way close whose
+ * debt the journal does not hold: Dr the owner's receivable (`evidence.unapplied`), Cr booking revenue, at the
+ * task's amount, under the same chain key, so a reopen reverses it and Mark paid then posts its R14 unapplied, as it
+ * would have without the keep. Posting nothing is right only when the journal is not active for the booking: an
+ * inactive journal, or no R01. Called after the dismissal's status claim, under its `lock(1)`,
  * booking row and Payment row; a refusal rolls the dismissal back. A debt whose open cents differ from the task's
  * amount (census-flagged drift) is not closed out at either figure: `"debt-differs"`, which the door refuses.
  */
