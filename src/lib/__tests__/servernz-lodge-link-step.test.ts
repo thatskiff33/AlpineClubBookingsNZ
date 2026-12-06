@@ -18,8 +18,6 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
 }));
 
-// The NZD-only fill guard (ALP-877) reads the club's format: pin it to NZD.
-vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => ({ currencyCode: "NZD", locale: "en-NZ" }) }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/servernz-settings", () => ({ loadServerNzSettings: mocks.loadServerNzSettings }));
 vi.mock("@/lib/servernz-api", () => ({ assertStoredServerVersionMatches: mocks.assertStoredServerVersionMatches }));

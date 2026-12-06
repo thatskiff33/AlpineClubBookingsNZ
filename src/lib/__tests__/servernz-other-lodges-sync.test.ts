@@ -19,8 +19,6 @@ const mockAmenityUpsert = vi.fn();
 
 // triyder/AlpineClubBookingsNZ#77: the upload first refills this club's own lodge from its Fees page.
 const mockFeesSync = vi.fn();
-// The NZD-only fill guard (ALP-877) reads the club's format: pin it to NZD.
-vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => ({ currencyCode: "NZD", locale: "en-NZ" }) }));
 vi.mock("@/lib/other-lodge-fees-sync", () => ({
   syncOwnOtherLodgesFromFees: (...args: unknown[]) => mockFeesSync(...args),
 }));

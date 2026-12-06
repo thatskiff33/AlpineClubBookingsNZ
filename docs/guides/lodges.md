@@ -187,7 +187,7 @@ central server takes New Zealand dollars and the Fees page's rates are copied
 as they are, with no conversion. For a club in any other currency the switch is
 unavailable, saving it on is refused, and a lodge whose switch was already on
 is never filled: enter that lodge's rates in NZD by hand. Figures the fill
-copied before this change stay on the lodge, and on the central server
+copied before this rule came in stay on the lodge, and on the central server
 labelled NZD, until you replace them.
 
 **When upgrading:** the switch starts on for your lodge. For a club in NZD, the rates and dates
