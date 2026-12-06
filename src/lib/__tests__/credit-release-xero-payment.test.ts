@@ -27,7 +27,7 @@ vi.mock("@/lib/stripe-capture-date", () => ({ readStripeCaptureDocumentDate: vi.
 vi.mock("@/lib/xero-invoice-payments", () => ({ createXeroPaymentForInvoice: vi.fn() }));
 vi.mock("@/lib/late-capture-paid-another-way", () => ({ findLateCaptureRefundPaidAnotherWay: mocks.paidAnotherWay }));
 vi.mock("@/lib/kept-late-capture-change-receipt", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/kept-late-capture-change-receipt")>()),
+  ...((await importOriginal()) as typeof import("@/lib/kept-late-capture-change-receipt")),
   answerKeptLateCaptureRefunds: mocks.answerKept,
 }));
 vi.mock("@/lib/xero-invoice-balance", async () => {
