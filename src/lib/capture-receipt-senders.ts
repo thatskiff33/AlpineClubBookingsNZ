@@ -8,7 +8,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
-import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
+import { readCaptureReceiptManifestPayment, recordCaptureReceiptManifest } from "@/lib/member-money/doors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { asRecord, readString } from "@/lib/xero-json";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
@@ -98,6 +98,15 @@ export async function readStoredPrimaryInvoicePayment(syncOperationId: string): 
     logger.error({ err: error, syncOperationId }, "Could not read the stored primary invoice payment");
     return undefined;
   }
+}
+
+/**
+ * #5721: the primary invoice's Stripe payment as its capture receipt recorded it
+ * (the payment's one key), for a replay whose row lost it: a FAILED row holds
+ * the outbox's error alone. Local; null when none is recorded or the read fails.
+ */
+export function readRecordedPrimaryInvoicePayment(paymentId: string) {
+  return readCaptureReceiptManifestPayment(primaryInvoicePaymentKey(paymentId));
 }
 
 /** The replay's receipt, from the payment `readStoredPrimaryInvoicePayment` read; no stored payment, no receipt. */
