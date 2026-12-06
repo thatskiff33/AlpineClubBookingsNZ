@@ -62,7 +62,6 @@ function request(body: unknown) {
   return new Request("http://localhost/api/admin/payments/manual-refund-tasks/t1", {
     method: "POST",
     body: JSON.stringify(body),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
   }) as any;
 }
 
