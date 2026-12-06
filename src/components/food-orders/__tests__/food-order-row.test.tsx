@@ -123,7 +123,7 @@ describe("FoodOrderRow announcements", () => {
   it("says the price was saved", async () => {
     respond(200, { ok: true });
     renderRow({ ...OPEN_ORDER, priceCents: 4250 });
-    fireEvent.change(screen.getByLabelText("Price"), { target: { value: "42.50" } });
+    fireEvent.change(screen.getByLabelText(/^Price \(/), { target: { value: "42.50" } });
     fireEvent.click(screen.getByRole("button", { name: "Save price" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Price saved."));
   });

@@ -15,7 +15,7 @@ import {
   render,
   screen,
   waitFor,
-} from "@testing-library/react";
+} from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // #1940: the Lodges page reads the session permission matrix for view-only
