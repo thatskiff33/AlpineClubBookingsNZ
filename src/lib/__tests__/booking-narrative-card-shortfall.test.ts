@@ -88,6 +88,12 @@ describe("#4097: the booking page names each part of a card refund shortfall and
     );
   });
 
+  it("#5355 (review LOW 5): a bank part raised in error says the club checked and closed it", () => {
+    expect(narrate({ cardCents: 6000, bankCents: 4000, checkCents: 0 }, { bank: "DISMISSED", raisedInError: { bankPart: true, handBackCents: 0 } })).toBe(
+      `${LEAD}$60.00 was refunded to your card on 5 May 2026, the club checked the $40.00 refund and closed it, as it was raised in error and $20.00 was retained. No further payment is required.`,
+    );
+  });
+
   it.each([
     ["owed", "OPEN", "the club will be in touch about the remaining $40.00"],
     ["paid back", "COMPLETED", "$40.00 was refunded to you by bank transfer"],

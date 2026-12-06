@@ -115,8 +115,13 @@ export type CardRefundState = "settled" | "on-its-way" | "paid-another-way" | "s
  * the pure narrative: each part's task status, and the card part's own refund (#4125: a dead one too, `stalled`).
  * #5355 (Q1): `declined`, what the member declined and the club kept: the bank part, and a cash cancel's own hand-back.
  */
+/** #5355: what a four-way dismissal closed on a booking: a card shortfall's bank part, and cancellation hand-backs' cents. */
+export type FourWayDismissedParts = { bankPart: boolean; handBackCents: number };
+
 export type CardShortfallTaskStatuses = Partial<Record<CancelCardShortfallPart, "OPEN" | "COMPLETED" | "DISMISSED">> & {
-  card?: CardRefundState; declined?: { bankPart: boolean; handBackCents: number };
+  card?: CardRefundState; declined?: FourWayDismissedParts;
+  /** #5355 (review LOW 5): parts dismissed as raised in error, which the page never says are being refunded. */
+  raisedInError?: FourWayDismissedParts;
 };
 
 /** Which part of a card refund shortfall this task is, or null for any other task. */

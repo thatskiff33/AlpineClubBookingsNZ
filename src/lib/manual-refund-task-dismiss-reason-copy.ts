@@ -107,3 +107,9 @@ export const DISMISSAL_OUTCOME_LABEL: Readonly<Record<HandBackDismissalOutcome, 
  * clause of the cancellation sentence.
  */
 export const declinedRefundKeptClause = (amount: string) => `you declined the ${amount} refund, so the club has kept it`;
+
+/**
+ * #5355 (review LOW 5): the member's booking page for a refund dismissed as raised in error (a duplicate, or a refund
+ * recorded elsewhere): checked and closed, never "being refunded", which would promise money no task still owes.
+ */
+export const raisedInErrorClosedClause = (amount: string) => `the club checked the ${amount} refund and closed it, as it was raised in error`;
