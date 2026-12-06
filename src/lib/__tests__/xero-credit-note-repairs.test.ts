@@ -1016,6 +1016,31 @@ describe("repairRefundedPaymentBusinessState undoing a fold on a never-captured 
     });
   });
 
+  it("a payment still PROCESSING goes back to PROCESSING", async () => {
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.PROCESSING, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+
+    await runRepair({ paymentRow: folded(), creditNote: { status: "VOIDED", total: 100 } });
+
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith({
+      where: { id: "pay-1" },
+      data: { refundedAmountCents: 0, status: PaymentStatus.PROCESSING },
+    });
+  });
+
+  it("a replay of the void writes nothing more", async () => {
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.PENDING, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+    const restored = payment({ source: PaymentSource.INTERNET_BANKING, amountCents: 30_000, refundedAmountCents: 0, status: PaymentStatus.PENDING });
+
+    const result = await runRepair({ paymentRow: restored, creditNote: { status: "VOIDED", total: 100 } });
+
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0 });
+  });
+
   it("a captured payment still un-refunds to SUCCEEDED", async () => {
     mocks.paymentTransactionFindMany.mockResolvedValue([
       { kind: "PRIMARY", status: PaymentStatus.PARTIALLY_REFUNDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
@@ -1045,33 +1070,10 @@ describe("the un-refund guard's limits and the write's claim (#3979 review C)", 
       ...overrides,
     });
 
-  it("a payment with no rows at all keeps today's answer: SUCCEEDED", async () => {
-    mocks.paymentTransactionFindMany.mockResolvedValue([]);
-
-    await runRepair({ paymentRow: folded(), creditNote: { status: "VOIDED", total: 100 } });
-
-    expect(mocks.paymentUpdate).toHaveBeenCalledWith({
-      where: { id: "pay-1" },
-      data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED },
-    });
-  });
-
-  it("an organiser-settled child is left to the #3653 mirror, never asked", async () => {
+  it("writes only through a claim on the whole row it read", async () => {
     mocks.paymentTransactionFindMany.mockResolvedValue([
       { kind: "PRIMARY", status: PaymentStatus.PENDING, createdAt: new Date("2026-06-01T00:00:00.000Z") },
     ]);
-
-    await runRepair({ paymentRow: folded({ booking: { organiserSettled: true } }), creditNote: { status: "VOIDED", total: 100 } });
-
-    expect(mocks.paymentTransactionFindMany).not.toHaveBeenCalled();
-    expect(mocks.paymentUpdate).toHaveBeenCalledWith({
-      where: { id: "pay-1" },
-      data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED },
-    });
-  });
-
-  it("writes only through a claim on the whole row it read", async () => {
-    mocks.paymentTransactionFindMany.mockResolvedValue([]);
     const readAt = new Date("2026-06-30T00:00:00.000Z");
 
     await runRepair({ paymentRow: folded({ updatedAt: readAt }), creditNote: { status: "VOIDED", total: 100 } });
@@ -1084,8 +1086,37 @@ describe("the un-refund guard's limits and the write's claim (#3979 review C)", 
         amountCents: 30_000,
         updatedAt: readAt,
       },
-      data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED },
+      data: { refundedAmountCents: 0, status: PaymentStatus.PENDING },
     });
+    // An ordinary payment's restore takes no lock(1): its rows decide it.
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a cancel between the repair's read and its write is never overwritten - the re-run leaves the cancelled status", async () => {
+    mocks.paymentTransactionFindMany.mockResolvedValue([
+      { kind: "PRIMARY", status: PaymentStatus.PENDING, createdAt: new Date("2026-06-01T00:00:00.000Z") },
+    ]);
+    // The cancel flips the never-captured payment FAILED after the repair read it PARTIALLY_REFUNDED.
+    mocks.paymentFindMany
+      .mockResolvedValueOnce([folded({ updatedAt: new Date("2026-06-30T00:00:00.000Z") })])
+      .mockResolvedValueOnce([folded({ status: PaymentStatus.FAILED, updatedAt: new Date("2026-07-01T00:00:00.000Z") })]);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
+    mocks.paymentUpdateMany.mockImplementationOnce(async () => ({ count: 0 }));
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: "VOIDED", total: 100 } as never,
+      directPaymentIds: ["pay-1"],
+      modificationRefundAmountsByPaymentId: new Map(),
+    });
+
+    // The first pass would have written PENDING over the cancel; it lost its claim.
+    expect(mocks.paymentUpdateMany.mock.calls[0][0].data).toEqual({ refundedAmountCents: 0, status: PaymentStatus.PENDING });
+    // The re-run claims the cancelled row and writes the figure alone.
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.paymentUpdateMany.mock.calls[1][0]).toMatchObject({ where: { status: PaymentStatus.FAILED }, data: { refundedAmountCents: 0 } });
+    expect(mocks.paymentUpdateMany.mock.calls[1][0].data).not.toHaveProperty("status");
+    expect(result.updatedPayments).toBe(1);
   });
 
   it("MUTATION: a settle that KEEPS the stored figure between the repair's read and its write is never overwritten - the repair re-runs from scratch (#3979 final review)", async () => {
@@ -1145,6 +1176,272 @@ describe("the un-refund guard's limits and the write's claim (#3979 review C)", 
     expect(mocks.paymentFindMany).toHaveBeenCalledTimes(2);
     expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
     expect(result.updatedPayments).toBe(0);
+  });
+});
+
+// #3911 (`INV-PAY-126`; owner decisions 15 Oct and 11 Nov 2026): a void that takes the last refund off a bank-transfer
+// payment proves no capture for a group joiner the organiser paid for, or for a payment with no payment records. The
+// recount decides those two under lock(1) then the Payment row: SUCCEEDED only for a joiner whose organiser's combined
+// payment is recorded as paid; otherwise the figure alone, the status left, and one officer alert after the commit.
+describe("a void on a payment with no proof of capture is decided under lock(1) (#3911)", () => {
+  const readAt = new Date("2026-06-30T00:00:00.000Z");
+  const folded = (overrides: Record<string, unknown> = {}) =>
+    payment({
+      source: PaymentSource.INTERNET_BANKING,
+      amountCents: 30_000,
+      refundedAmountCents: 10_000,
+      status: PaymentStatus.PARTIALLY_REFUNDED,
+      updatedAt: readAt,
+      ...overrides,
+    });
+  const child = (overrides: Record<string, unknown> = {}) => folded({ booking: { organiserSettled: true }, ...overrides });
+  const AS_READ = { id: "pay-1", status: PaymentStatus.PARTIALLY_REFUNDED, refundedAmountCents: 10_000, amountCents: 30_000, updatedAt: readAt };
+  const CHILD_NOW = { bookingId: "booking-1", booking: { organiserSettled: true, parentBookingId: "organiser-1" } };
+  const ORDINARY_NOW = { bookingId: "booking-1", booking: { organiserSettled: false, parentBookingId: null } };
+  const VOID = { status: "VOIDED", total: 100 };
+
+  /** The decision's transaction: what each read under the locks answers, and the order they ran in. */
+  function restoreTx(now: { payment?: unknown; settlementStatus?: string | null; rows?: unknown[] }) {
+    const order: string[] = [];
+    const tx = {
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        order.push(strings.join("?").includes("pg_advisory_xact_lock(1)") ? "lock(1)" : "payment-row");
+        return 1;
+      }),
+      payment: {
+        findFirst: vi.fn(async () => {
+          order.push("payment");
+          return now.payment === undefined ? CHILD_NOW : now.payment;
+        }),
+        updateMany: mocks.paymentUpdateMany,
+      },
+      paymentTransaction: {
+        findMany: vi.fn(async () => {
+          order.push("rows");
+          return now.rows ?? [];
+        }),
+      },
+      groupBookingSettlement: {
+        findFirst: vi.fn(async () => {
+          order.push("settlement");
+          return now.settlementStatus ? { status: now.settlementStatus } : null;
+        }),
+      },
+    };
+    return { tx, order };
+  }
+  let inTransaction = false;
+  const alertsSentInTransaction: boolean[] = [];
+  function openWith(...clients: Array<ReturnType<typeof restoreTx>>) {
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
+      const client = clients[Math.min(mocks.transaction.mock.calls.length, clients.length) - 1];
+      inTransaction = true;
+      try {
+        return await callback(client.tx);
+      } finally {
+        inTransaction = false;
+      }
+    });
+  }
+  const sentAlerts = () => mocks.notifyXeroSyncError.mock.calls.map(([alert]) => alert as { errorType: string; operation: string; errorMessage: string });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.paymentUpdate.mockResolvedValue({});
+    inTransaction = false;
+    alertsSentInTransaction.length = 0;
+    mocks.notifyXeroSyncError.mockImplementation(async () => {
+      alertsSentInTransaction.push(inTransaction);
+    });
+  });
+
+  it.each([PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED])(
+    "a joiner whose organiser's combined payment is %s goes back to SUCCEEDED, with no alert",
+    async (settlementStatus) => {
+      const client = restoreTx({ settlementStatus });
+      openWith(client);
+
+      const result = await runRepair({ paymentRow: child(), creditNote: VOID });
+
+      expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } });
+      expect(client.tx.groupBookingSettlement.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { groupBooking: { organiserBookingId: "organiser-1" } } }),
+      );
+      expect(mocks.notifyXeroSyncError).not.toHaveBeenCalled();
+      expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    },
+  );
+
+  it("takes lock(1), then the Payment row, then reads; on the lock(1) holders' budget (INV-LOCK-002, INV-LOCK-006)", async () => {
+    const client = restoreTx({ settlementStatus: PaymentStatus.SUCCEEDED });
+    openWith(client);
+
+    await runRepair({ paymentRow: child(), creditNote: VOID });
+
+    expect(client.order.slice(0, 2)).toEqual(["lock(1)", "payment-row"]);
+    expect(client.order.slice(2).sort()).toEqual(["payment", "settlement"]);
+    expect(client.tx.payment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: AS_READ }));
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
+  });
+
+  it.each([PaymentStatus.PENDING, PaymentStatus.FAILED, PaymentStatus.REFUNDED, null])(
+    "MUTATION (settlement re-read): a joiner whose organiser's combined payment is %s keeps its status; the figure follows Xero; one alert after the commit",
+    async (settlementStatus) => {
+      openWith(restoreTx({ settlementStatus }));
+
+      const result = await runRepair({ paymentRow: child(), creditNote: { ...VOID, creditNoteNumber: "CN-0042" } });
+
+      expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0 } });
+      expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+      expect(sentAlerts()).toEqual([
+        {
+          errorType: "bank-transfer-paid-status-unconfirmed",
+          operation: "inbound-credit-note-repair:cn-current",
+          errorMessage: expect.stringMatching(/payment pay-1 on booking booking-1.*CN-0042.*group organiser.*PARTIALLY_REFUNDED.*bank/s),
+        },
+      ]);
+      expect(alertsSentInTransaction).toEqual([false]);
+    },
+  );
+
+  it("MUTATION (capture evidence): a payment with no payment records keeps its status, never SUCCEEDED or PENDING; one alert after the commit", async () => {
+    const client = restoreTx({ payment: ORDINARY_NOW, rows: [] });
+    openWith(client);
+    mocks.paymentTransactionFindMany.mockResolvedValue([]);
+
+    const result = await runRepair({ paymentRow: folded(), creditNote: VOID });
+
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0 } });
+    // Not a joiner: no settlement can vouch for it.
+    expect(client.tx.groupBookingSettlement.findFirst).not.toHaveBeenCalled();
+    expect(client.order.slice(0, 2)).toEqual(["lock(1)", "payment-row"]);
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    expect(sentAlerts()).toEqual([
+      {
+        errorType: "bank-transfer-paid-status-unconfirmed",
+        operation: "inbound-credit-note-repair:cn-current",
+        errorMessage: expect.stringMatching(/payment pay-1 on booking booking-1.*no payment records.*PARTIALLY_REFUNDED.*bank/s),
+      },
+    ]);
+    expect(alertsSentInTransaction).toEqual([false]);
+  });
+
+  it("a replay writes nothing more and alerts again only through the hour's one alert", async () => {
+    openWith(restoreTx({ settlementStatus: PaymentStatus.PENDING }));
+    const left = child({ refundedAmountCents: 0 });
+
+    const result = await runRepair({ paymentRow: left, creditNote: VOID });
+
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0 });
+    expect(sentAlerts()).toHaveLength(1);
+  });
+
+  it("MUTATION (claim fence): a payment another writer changed while the restore waited is left alone; the re-run decides what it left", async () => {
+    // Another writer (a settle that kept the figure, say) touched the joiner's payment before the restore got the locks.
+    const lost = restoreTx({ payment: null, settlementStatus: PaymentStatus.SUCCEEDED });
+    const rerun = restoreTx({ settlementStatus: PaymentStatus.SUCCEEDED });
+    openWith(lost, rerun);
+    const touchedAt = new Date("2026-07-01T00:00:00.000Z");
+    mocks.paymentFindMany.mockResolvedValueOnce([child()]).mockResolvedValueOnce([child({ updatedAt: touchedAt })]);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue([]);
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: "VOIDED", total: 100 } as never,
+      directPaymentIds: ["pay-1"],
+      modificationRefundAmountsByPaymentId: new Map(),
+    });
+
+    // The first pass asked for the row as it read it, found it changed, and read and wrote nothing more.
+    expect(lost.tx.payment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: AS_READ }));
+    expect(lost.tx.groupBookingSettlement.findFirst).not.toHaveBeenCalled();
+    // The re-run read the payment again and wrote through a claim on the row the other writer left.
+    expect(mocks.paymentFindMany).toHaveBeenCalledTimes(2);
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: { ...AS_READ, updatedAt: touchedAt }, data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } });
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    expect(mocks.notifyXeroSyncError).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (claim fence): a claim lost on every pass is handed back unsettled, with nothing written and no alert", async () => {
+    openWith(restoreTx({ payment: null }));
+
+    const result = await runRepair({ paymentRow: child(), creditNote: VOID });
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0, unsettledPaymentIds: ["pay-1"] });
+    expect(mocks.notifyXeroSyncError).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (re-read under the locks): a receipt captured while the restore waited is not decided as missing; the re-run reads it", async () => {
+    // Lock-free, the payment has no rows; under the locks a captured receipt is there.
+    const captured = { kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") };
+    openWith(restoreTx({ payment: ORDINARY_NOW, rows: [captured] }));
+    mocks.paymentTransactionFindMany.mockResolvedValueOnce([]).mockResolvedValue([captured]);
+
+    const result = await runRepair({ paymentRow: folded(), creditNote: VOID });
+
+    // The first pass wrote nothing; the re-run takes the ordinary rule's answer on its own claim.
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } });
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    expect(mocks.notifyXeroSyncError).not.toHaveBeenCalled();
+  });
+
+  it("a joiner that stopped being organiser-settled while the restore waited is decided again, not by the settlement", async () => {
+    const client = restoreTx({ payment: ORDINARY_NOW, settlementStatus: PaymentStatus.SUCCEEDED });
+    openWith(client);
+
+    const result = await runRepair({ paymentRow: child(), creditNote: VOID });
+
+    expect(client.tx.groupBookingSettlement.findFirst).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 0, unsettledPaymentIds: ["pay-1"] });
+  });
+
+  it("one alert per payment per recount: a lost first pass alerts nothing, the re-run's decision alerts once", async () => {
+    openWith(restoreTx({ payment: null }), restoreTx({ settlementStatus: PaymentStatus.PENDING }));
+
+    const result = await runRepair({ paymentRow: child(), creditNote: VOID });
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
+    expect(sentAlerts()).toHaveLength(1);
+  });
+
+  it("with the note's own refund-note row on the payment, that row is re-read under the same locks (#4288)", async () => {
+    const NOTE_ROW = { localId: "pay-1", xeroObjectId: "cn-current", active: false, metadata: { status: "VOIDED", total: 100 } };
+    mocks.paymentFindMany.mockResolvedValue([child()]);
+    mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { xeroObjectId?: string; role?: string } }) =>
+      where.xeroObjectId === "cn-current" && where.role === "REFUND_CREDIT_NOTE" ? [NOTE_ROW] : [],
+    );
+    const client = restoreTx({ settlementStatus: PaymentStatus.SUCCEEDED });
+    const noteRows = vi.fn(async ({ where }: { where: { role?: string } }) => {
+      client.order.push("note-rows");
+      return where.role === "ACCOUNT_CREDIT_NOTE" ? [] : [NOTE_ROW];
+    });
+    Object.assign(client.tx, { xeroObjectLink: { findMany: noteRows } });
+    openWith(client);
+
+    const result = await repairRefundedPaymentBusinessState({
+      creditNoteId: "cn-current",
+      creditNote: { status: "VOIDED", total: 100, appliedAmount: null, remainingCredit: null } as never,
+      directPaymentIds: ["pay-1"],
+      modificationRefundAmountsByPaymentId: new Map(),
+    });
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(client.order.slice(0, 3)).toEqual(["lock(1)", "payment-row", "note-rows"]);
+    expect(mocks.paymentUpdateMany).toHaveBeenCalledWith({ where: AS_READ, data: { refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED } });
+    expect(result).toEqual({ matchedPayments: 1, updatedPayments: 1 });
   });
 });
 
@@ -1472,6 +1769,8 @@ describe("#4347: an account-credit note counts from the payment's own account-cr
     mocks.paymentUpdate.mockResolvedValue({});
     mocks.notifyXeroSyncError.mockResolvedValue(undefined);
     mocks.paymentFindMany.mockResolvedValue([BANK()]);
+    // The transfer was received: its captured receipt is what a total falling to nothing returns it to SUCCEEDED by (#3911).
+    mocks.paymentTransactionFindMany.mockResolvedValue([{ kind: "PRIMARY", status: PaymentStatus.PARTIALLY_REFUNDED, createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
     mocks.xeroObjectLinkFindMany.mockImplementation(async (args: { where: { role?: unknown; xeroObjectId?: string } }) => reads(args));
     rows = { account: () => [ACCOUNT_ROW("AUTHORISED")], refund: () => [] };
     lockedReads();

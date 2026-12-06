@@ -288,9 +288,10 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
       return new Map([["pay-1", { cents: 15_000, correctionCents: 0 }]]);
     });
     mocks.floor.mockImplementation(async (_tx: unknown, input: { xeroDerivedCents: number }) => ({ cents: input.xeroDerivedCents, alert: null }));
-    mocks.refundedTotalStatus.mockImplementation(async (row: { status: string; amountCents: number }, cents: number) =>
-      getNextRefundedPaymentStatus(row.status, row.amountCents, cents),
-    );
+    mocks.refundedTotalStatus.mockImplementation(async (row: { status: string; amountCents: number }, cents: number) => ({
+      status: getNextRefundedPaymentStatus(row.status, row.amountCents, cents),
+      unprovenUnrefund: null,
+    }));
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
         $executeRaw: mocks.lock,
@@ -420,11 +421,22 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
 
   it("a total falling to nothing on a payment never captured returns it to its uncaptured state", async () => {
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
-    mocks.refundedTotalStatus.mockResolvedValue("PENDING");
+    mocks.refundedTotalStatus.mockResolvedValue({ status: "PENDING", unprovenUnrefund: null });
     await writeCurrentCreditNoteAllocation(link, target);
     expect(mocks.refundedTotalStatus).toHaveBeenCalledWith(payment, 0, expect.anything());
     expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, status: "PENDING", updatedAt: expect.any(Date) } });
   });
+
+  // #3911: this write holds the Payment row, so it cannot take lock(1) to ask the organiser's settlement. It never guesses.
+  it.each(["organiser-settled-child", "no-payment-records"] as const)(
+    "MUTATION (#3911): a total falling to nothing with no proof of capture (%s) writes the figure and leaves the status to the recount",
+    async (unprovenUnrefund) => {
+      mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
+      mocks.refundedTotalStatus.mockResolvedValue({ status: null, unprovenUnrefund });
+      await writeCurrentCreditNoteAllocation(link, target);
+      expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, updatedAt: expect.any(Date) } });
+    },
+  );
 
   it("MUTATION (guarded claim): a claim lost under the Payment row lock throws, rolling the allocation write back with it", async () => {
     paymentUpdate.mockResolvedValue({ count: 0 });

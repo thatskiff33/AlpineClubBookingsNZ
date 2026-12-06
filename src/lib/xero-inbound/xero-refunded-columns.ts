@@ -18,7 +18,13 @@
  *   refunded-total status rule (`refundedTotalStatus`: a total falling to
  *   nothing on a payment never captured returns it to its uncaptured state,
  *   #3979), except that a total falling to nothing never un-refunds a card
- *   payment (F5, #1353).
+ *   payment (F5, #1353);
+ * - #3911 (owner decision 11 Nov 2026): a total falling to nothing on a
+ *   refunded bank-transfer payment with no proof of capture - a group joiner
+ *   the organiser paid for, or a payment with no payment records - names no
+ *   status, only the reason (`unprovenUnrefund`). A writer here writes the
+ *   figure and leaves the status; only the recount decides it, under lock(1)
+ *   (`unproven-unrefund.ts`).
  *
  * Both floors' alerts are returned, never sent, so a writer inside a
  * transaction sends them after its commit. Reads on the caller's client;
@@ -32,7 +38,8 @@ import { capCardRefundedTotalAtStripeRefunds } from "@/lib/organiser-child-refun
 import { formatCents } from "@/lib/utils";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { type BankTransferFloorAlert, bankTransferFloorCents, sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
-import { refundedTotalStatus } from "./modification-note-refunds";
+import { refundedTotalStatus, type UnprovenUnrefund } from "./modification-note-refunds";
+import { type PaidStatusUnconfirmedAlert, sendPaidStatusUnconfirmedAlert } from "./unproven-unrefund";
 
 /** F5 (#1353): the card ledger kept above what Xero shows, for the writer to alert after its commit. */
 export type CardLedgerFloorAlert = { paymentId: string; creditNoteId: string | null; xeroDerivedCents: number; ledgerCents: number };
@@ -41,6 +48,8 @@ export type XeroRefundedColumns = {
   refundedAmountCents: number;
   /** Null: the status stays as the writer leaves it. */
   status: PaymentStatus | null;
+  /** #3911: set when the total fell to nothing with no proof of capture, so no status is named (`unrefundedStatus`). */
+  unprovenUnrefund: UnprovenUnrefund | null;
   floorAlert: BankTransferFloorAlert | null;
   /** #5289 E: a card ledger the raise-only floor kept above the Xero-derived figure. */
   cardFloorAlert: CardLedgerFloorAlert | null;
@@ -98,8 +107,8 @@ export async function decideXeroRefundedColumns(
     payment.source === PaymentSource.STRIPE &&
     floored.cents <= 0 &&
     (payment.status === PaymentStatus.REFUNDED || payment.status === PaymentStatus.PARTIALLY_REFUNDED);
-  const status = unrefundsCardPayment ? null : await refundedTotalStatus(payment, floored.cents, store);
-  return { refundedAmountCents: floored.cents, status, floorAlert: floored.alert, cardFloorAlert };
+  const { status, unprovenUnrefund } = unrefundsCardPayment ? { status: null, unprovenUnrefund: null } : await refundedTotalStatus(payment, floored.cents, store);
+  return { refundedAmountCents: floored.cents, status, unprovenUnrefund, floorAlert: floored.alert, cardFloorAlert };
 }
 
 /** F5 (#1353): the raise-only floor's alert, sent outside any transaction. */
@@ -121,8 +130,11 @@ export function lastPerPayment<T extends { paymentId: string }>(entries: readonl
   return [...new Map(entries.map((entry) => [entry.paymentId, entry] as const)).values()];
 }
 
-/** #5714: one recount decision of a payment and the floor alerts it returned, either or both null. */
-export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardFloorAlert"> & { paymentId: string };
+/**
+ * #5714: one recount decision of a payment and the floor alerts it returned, either or both null.
+ * #3911: and the alert of a paid status left unconfirmed, set once the decision under lock(1) left it.
+ */
+export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardFloorAlert"> & { paymentId: string; paidStatusAlert?: PaidStatusUnconfirmedAlert | null };
 
 /**
  * #5714 (`INV-ADDPAY-021`): a recount that decides one payment more than once
@@ -138,9 +150,14 @@ export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardF
  * recount read it at the start, so the failure failed the event and it was
  * retried. This is how the held-alert sender (`withHeldFloorAlerts`) already
  * behaves, and a later sync of the note decides the payment again.
+ *
+ * #3911: a last decision's unconfirmed-paid-status alert goes first. It needs
+ * no club format, so a failure to read one never drops it.
  */
 export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[]): Promise<void> {
-  const last = lastPerPayment(decisions).filter((decision) => decision.floorAlert || decision.cardFloorAlert);
+  const decided = lastPerPayment(decisions);
+  for (const decision of decided) if (decision.paidStatusAlert) await sendPaidStatusUnconfirmedAlert(decision.paidStatusAlert);
+  const last = decided.filter((decision) => decision.floorAlert || decision.cardFloorAlert);
   if (last.length === 0) return;
   try {
     const format = await getClubFormat();
