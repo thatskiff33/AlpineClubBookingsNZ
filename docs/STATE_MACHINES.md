@@ -2903,15 +2903,30 @@ payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
 shortfall's bank part, an edit's, an approved appeal's, an organisation's late
 cash), is dismissed only with one of four reasons and a note. "Already paid
 another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
-declined, so the club keeps it" (not on an edit's or an appeal's) and "raised
-in error" (not on an edit's once its booking is cancelled) are OPEN ->
-DISMISSED: `lock(1)`, the booking row and the Payment row, then the
-status-guarded claim writing `dismissalOutcome`, then the journal posts (a
-close-out, or the debt withdrawn exactly); a lost claim posts nothing. "Not
-now" is OPEN -> OPEN, writing only the set-aside columns. A missing reason is
-refused (400), task OPEN; a keep whose open debt differs from the task is
-refused (409). DISMISSED -> OPEN clears `dismissalOutcome` and any set-aside,
-and undoes what it posted: a close-out is reversed, a withdrawn debt restored. See
+declined, so the club keeps it" (only on a cancellation's own hand-back with an
+amount: never an edit's, owner decision Q3, nor an approved appeal's, a lane
+decision whose owner question is #5740) and "raised in error" (not on an
+edit's once its booking is cancelled) are OPEN -> DISMISSED: `lock(1)`, the
+booking row and the Payment row, then the status-guarded claim writing
+`dismissalOutcome` and clearing any set-aside, then the journal posts (a
+close-out, unapplied when the journal holds no debt but the booking's R01; or
+the debt withdrawn exactly); a lost claim posts nothing. "Not now" is OPEN ->
+OPEN, writing only the set-aside columns. A missing reason is refused (400),
+task OPEN; a keep whose open debt differs from the task is refused (409).
+Every closure claim (Mark paid, Dismiss, the imported booking's credit) clears
+the set-aside columns, and a completion clears `dismissalOutcome`.
+DISMISSED -> OPEN clears both, and undoes what the dismissal posted: a
+close-out is reversed, a withdrawn debt restored.
+
+**An unfinished reopen (#5355 review, blue-green overlap).** An older server's
+reopen leaves an OPEN task still carrying `dismissalOutcome`, and a kept
+hand-back's close-out live. Every closure door (Mark paid, Dismiss, "not now",
+Reduce, the imported booking's credit) checks for that under its own locks
+before its claim and rolls back; a separate transaction then finishes the
+reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
+kept hand-back's Payment row), with a claim guarded on OPEN and the outcome it
+read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
+entry written. The door then runs once more. See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.
 

@@ -208,7 +208,7 @@ member is told the club will arrange their refund.
    and on the booking's history.
 3. **Dismissing one asks why** (#5355; owner decisions, 14 and 15 Nov 2026,
    on #4516). **Dismiss** opens a choice of four reasons, and every reason
-   needs a note. None of them moves money through Stripe or Xero.
+   needs a note. None of them calls Stripe.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
      back** records it, with the same Xero note where Mark paid back queues
@@ -216,18 +216,21 @@ member is told the club will arrange their refund.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
-     booking change's refund or an approved appeal's: those were promised
-     back on a live decision.
+     booking change's refund (owner decision Q3) or an approved appeal's (this
+     feature's own choice, #5740): those were promised back on a live
+     decision. Not offered on a task with no amount either.
    - **Raised in error**: a duplicate, or a refund already recorded
      elsewhere. The refund owed is cancelled exactly. If the member was never
      owed it, don't use this: correct the cancellation instead. Not offered on
      a booking change's refund once the booking is cancelled, because the
-     cancellation already counted it.
+     cancellation already counted it. The member's booking page says the club
+     checked the refund and closed it, never that it is being refunded.
    - **Not now**: nothing is recorded in the money records and the task stays
      open, still counted as owed. The card shows "Set aside <date> by <name>:
      <note>" so the next person can see it was looked at.
    A task dismissed as declined or raised in error can be reopened like any
-   other dismissal: the refund is owed again exactly as before.
+   other dismissal: the refund is owed again exactly as before. Marking it paid
+   or dismissing it clears any "Set aside" line.
    This applies to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund
@@ -383,7 +386,9 @@ made (being retried, or stopped and listed on
 [Stuck States](stuck-states.md#close-a-card-refund-stripe-gave-up-on)). Because an appeal is only ever
 made after the booking is cancelled, the cancellation never counted this task.
 Like every bank or cash hand-back, dismissing it asks why (see step 3 above);
-"the club keeps it" is not offered for an appeal.
+"the club keeps it" is not offered for an appeal. That is this feature's own
+choice, not yet the owner's (#5740): the appeal's approval already queued its
+own Xero refund note, which a keep would contradict.
 
 **On a joiner's booking the group organiser paid for by internet banking
 (#3949).** Both tasks above can be raised on such a booking: a joiner's change

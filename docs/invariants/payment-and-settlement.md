@@ -2793,7 +2793,8 @@ _Legacy: settles tasks raised before #4317._
     owed (`openCardRefundOwedCents`, #4124), read under `lock(1)` and the
     Payment row. None moves `refundedAmountCents`. Edits and cancels exclude
     the cancellation's own task.
-  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (Q3).
+  - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
+    lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
     hand-back reads refundable again, so an appeal could re-promise it.
   - **The member is told the club WILL refund by bank transfer**
@@ -5002,22 +5003,30 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   shortfall's part to check and a disputed card payment's hand-back keep their
   own Dismiss. Every answer needs a note; none calls Stripe.
   - **Already paid another way**: Mark paid's completion, unchanged, cash or
-    bank stated, its R14 and any Xero note it queues.
+    bank stated, its R14 and exactly the Xero note Mark paid queues (#5739
+    is a follow-up).
   - **Member declined, the club keeps it**: claimed OPEN to DISMISSED with
     `dismissalOutcome` `CLUB_KEEPS`, then a close-out (Dr refund payable, Cr
     booking revenue gross on the booking's tax anchor); refused if the open
-    debt differs from the task. Not offered on an edit's or an appeal's
-    hand-back (Q3). The member reads that they declined
-    it (Q1).
+    debt differs from the task. With R01 but no R05 (pre-M4d) the close-out
+    debits the owner's receivable, unapplied; without R01 nothing posts. A
+    second keep repeats the first's tax split. Not offered on an edit's (Q3)
+    nor, as a lane decision (#5740), an appeal's. The member reads that they
+    declined it (Q1).
   - **Raised in error** (duplicate or recorded elsewhere, never "never owed",
     Q2): claimed with `RAISED_IN_ERROR`, then the R05 withdrawn exactly. Not
-    offered on an edit's once its booking is cancelled.
+    offered on an edit's once its booking is cancelled. The member reads it
+    checked and closed, never refunded.
   - **Not now**: a status-guarded write of `setAside*` only; the task stays
     OPEN and still owed; audited, shown on the queue.
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
   claim posts and audits nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out exactly, or restores a withdrawn debt, then
-  clears `dismissalOutcome` and any set-aside.
+  clears `dismissalOutcome` and any set-aside. Every closure claim clears the
+  set-aside; a completion clears the outcome.
+- **An older server's reopen** (blue-green) leaves OPEN with the outcome set:
+  every closure door rolls back before its claim, the reopen is finished under
+  its own locks, and the door runs once more.
 - **Netting** reads OPEN tasks: "not now" still counts; a declined or erroneous
   one is not counted again.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,

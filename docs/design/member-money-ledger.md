@@ -1274,10 +1274,15 @@ what it is (owner decisions, 14 and 15 Nov 2026, #4516; #5355, `INV-PAY-175`):
 "paid another way" is Mark paid's R14; "the member declined, so the club keeps
 it" claims the task and closes the debt out (`refund-close-out:<task>`, chain
 tip: Dr refund payable, Cr booking revenue gross on the booking's tax anchor,
-collected from the receipts on the task's payment), never on an edit's or an
-appeal's hand-back; "raised in error" claims it and withdraws the debt exactly;
-"not now" posts nothing and leaves the task OPEN, still owed. A reopen of a
-kept one reverses its close-out exactly, then the debt is live again. A card
+collected from the receipts on the task's payment), never on an edit's
+hand-back (Q3) or, by a lane decision (#5740), an appeal's; a pre-M4d task
+with no debt but the booking's R01 closes out unapplied (Dr the owner's
+receivable, Cr booking revenue), and without R01 nothing posts; a second keep
+after a reopen repeats the first close-out's tax split at the same gross;
+"raised in error" claims it and withdraws the debt exactly (nothing without a
+debt); "not now" posts nothing and leaves the task OPEN, still owed. A reopen
+of a kept one reverses its close-out exactly, then the debt is live again; a
+reopen an older server left unfinished is finished by the next closure door. A card
 shortfall's part to check keeps its dismissal, and a disputed card payment's
 hand-back, a cancellation's or a dispute-held edit's, is dismissed once its
 dispute is lost, or reduced by a dispute lost for part of it, lost cents counted
