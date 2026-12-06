@@ -168,7 +168,7 @@ const DOORS: Record<string, string> = {
   // #4525 (M13): each capture sender's receipt manifest, after it stores a Xero payment id.
   "src/lib/additional-capture-receipt-send.ts": "M13: a change capture's receipt legs, each leg's capture receipt",
   "src/lib/xero-kept-late-capture-invoice.ts": "M13: a kept late capture's payment, its capture receipt",
-  "src/lib/capture-receipt-senders.ts": "M13: the primary invoice's Stripe payment (raised or replayed) and a PARTIAL repair's payment, their capture receipts",
+  "src/lib/capture-receipt-senders.ts": "M13: records capture receipts for the primary invoice's Stripe payment and a PARTIAL repair's payment; reads the primary receipt to link its payment on replay",
   "src/lib/xero-card-refund-reversal-invoice.ts": "M13: a failed-later refund reversal invoice's export manifest, after its operation completes",
   // #4525 (ALP-437): the organiser's combined group invoice.
   "src/lib/xero-group-settlement-invoices.ts": "M13: the combined group invoice's export manifest, after a kept bind, and replayed on its already-bound returns",

@@ -53,6 +53,9 @@ const TEST_FILE = /\.(?:test|spec)\.[^./]+$/;
 const WRITE_CALL =
   /\.\s*(xeroObjectLink|xeroSyncOperation)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\s*\(/g;
 
+/** Any module specifier naming the link funnel's create-only insert (#5721). */
+const CREATE_ONLY_IMPORT = /["'][^"'\n]*\/xero-object-link-create-only(?:\.[jt]s)?["']/;
+
 /** The strip helper, spelled once. */
 const STRIP = "stripXeroOrgShortCode(";
 
@@ -71,11 +74,17 @@ const STRIP = "stripXeroOrgShortCode(";
  * null`), so a lost race writes nothing. `completeXeroSyncOperation` is an
  * unguarded `update` by id and would defeat that, so this writer strips the
  * short code itself.
+ *
+ * `xero-object-link-create-only.ts` (#5721) is not a writer outside the
+ * funnel: it is the link funnel's create-only insert, moved out of
+ * `xero-sync.ts` for its size budget. Only `xero-sync.ts` may import it, which
+ * the first test below pins.
  */
 const KNOWN_URL_WRITER_FILES = [
   "src/lib/membership-cancellation-xero.ts",
   "src/lib/xero-contact-create-recovery.ts",
   "src/lib/xero-hardening-backfill.ts",
+  "src/lib/xero-object-link-create-only.ts",
   "src/lib/xero-subscription-invoices.ts",
   "src/lib/xero-sync.ts",
 ];
@@ -207,12 +216,23 @@ function findWriteSites(relPath: string, source: string): WriteSite[] {
   return sites;
 }
 
-function loadWriteSites(): { sites: WriteSite[]; sources: Map<string, string> } {
+function loadWriteSites() {
   const root = process.cwd();
   const sites: WriteSite[] = [];
   const sources = new Map<string, string>();
+  const createOnlyImporters: string[] = [];
+  // #5721: the create-only insert has one importer, the link funnel. Scripts
+  // import library modules too, so they are read for this check as well.
+  for (const file of collectSourceFiles(join(root, "scripts"), [])) {
+    if (CREATE_ONLY_IMPORT.test(readFileSync(file, "utf8"))) {
+      createOnlyImporters.push(relative(root, file).replace(/\\/g, "/"));
+    }
+  }
   for (const file of collectSourceFiles(join(root, "src"), [])) {
     const source = readFileSync(file, "utf8");
+    if (CREATE_ONLY_IMPORT.test(source)) {
+      createOnlyImporters.push(relative(root, file).replace(/\\/g, "/"));
+    }
     if (!source.includes("xeroObjectLink") && !source.includes("xeroSyncOperation")) {
       continue;
     }
@@ -220,11 +240,15 @@ function loadWriteSites(): { sites: WriteSite[]; sources: Map<string, string> } 
     sources.set(relPath, source);
     sites.push(...findWriteSites(relPath, source));
   }
-  return { sites, sources };
+  return { sites, sources, createOnlyImporters };
 }
 
 describe("xeroObjectUrl write guard (#2314)", { timeout: CENSUS_TIMEOUT_MS }, () => {
-  const { sites, sources } = loadWriteSites();
+  const { sites, sources, createOnlyImporters } = loadWriteSites();
+
+  it("keeps the create-only insert behind the link funnel", () => {
+    expect(createOnlyImporters).toEqual(["src/lib/xero-sync.ts"]);
+  });
 
   it("strips the organisation at every direct write of the column", () => {
     const offenders: string[] = [];

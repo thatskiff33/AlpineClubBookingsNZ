@@ -10,6 +10,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, componentsPostedBy, liveComponentSplit, type PostedRevenueLeg } from "./components";
+import { coveredPlanAsConflict } from "./covered-plan-conflict";
 import { taxLinesFromJournal } from "./tax";
 
 /**
@@ -212,17 +213,7 @@ export function confirmBilledPrimaryInvoice(plan: PrimaryInvoicePlan, billedLine
   if (plan.outcome !== "COVERED") return plan;
   const billed = billedLinesConflict(plan.lines, billedLines, { document: "invoice", expected: "planned" });
   if (!billed) return plan;
-  const { reason, problem } = billed;
-  return {
-    legacyKey: plan.legacyKey,
-    payloadHash: plan.payloadHash,
-    lineTotalCents: plan.lineTotalCents,
-    lines: plan.lines,
-    outcome: "CONFLICT",
-    reason,
-    problem,
-    frozenMapping: { ...plan.frozenMapping, componentTaxCodes: [] },
-  };
+  return coveredPlanAsConflict(plan, billed.reason, billed.problem);
 }
 
 function coverPrimaryInvoiceLines(input: {

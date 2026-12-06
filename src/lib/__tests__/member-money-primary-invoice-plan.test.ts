@@ -232,6 +232,24 @@ describe("confirmBilledPrimaryInvoice (#4525 review)", () => {
     expect(confirmed.frozenMapping).toMatchObject({ componentTaxCodes: [] });
   });
 
+  it("writes the conflict whole: the plan's key, hash, total, lines and mapping, no coverage and no component tax codes (#5478)", () => {
+    const plan = covered();
+    if (plan.outcome !== "COVERED") throw new Error("expected a COVERED plan");
+    expect(plan.frozenMapping.componentTaxCodes).not.toEqual([]);
+    const original = [{ description: "Ana One - earlier stay", quantity: 1, unitAmount: 120 }, changeFeeLineItem(2500, mapping, BASELINE_XERO_TAX_RENDERING)];
+    // The exact object, so a field added to or dropped from the conflict fails here.
+    expect(confirmBilledPrimaryInvoice(plan, original)).toStrictEqual({
+      legacyKey: plan.legacyKey,
+      payloadHash: plan.payloadHash,
+      lineTotalCents: plan.lineTotalCents,
+      lines: plan.lines,
+      outcome: "CONFLICT",
+      reason: "STAY_CENTS",
+      problem: "the invoice Xero returned bills other lines than were planned",
+      frozenMapping: { ...plan.frozenMapping, componentTaxCodes: [] },
+    });
+  });
+
   it("names the fee when only the change-fee line differs", () => {
     const plan = covered();
     const stay = plan.lines.filter((line) => line.description !== changeFeeLineItem(2500, mapping, BASELINE_XERO_TAX_RENDERING).description);
