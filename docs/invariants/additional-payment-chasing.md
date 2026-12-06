@@ -1624,7 +1624,7 @@ _Legacy: settles tasks raised before #4317._
 - **No new advisory key.** Home: `credit-release-xero-payment.ts`,
   `credit-release-ask-close.ts`.
 - **A recorded capture's refund raises one credit note** (#4493) on that
-  invoice. A replay raises none. A late capture stays #4380.
+  invoice; a replay, none. A late capture (#4380) is recorded once kept.
 
 ### INV-ADDPAY-047
 
