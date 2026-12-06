@@ -5,10 +5,9 @@ import type { PrimaryInvoicePlan } from "./primary-invoice-plan";
  * A COVERED invoice plan turned into the conflict a check found (#5478,
  * #5479). Pure. The same lines, key, hash and total; no coverage, and no
  * component tax codes, because a conflict claims no component. The one shape
- * the live-cover check (`alreadyCoveredPlan`) and the combined invoice's
- * planner and billed-line check write. `confirmBilledPrimaryInvoice` builds the
- * same shape by hand in `primary-invoice-plan.ts`, which another change owns
- * (ALP-831); it moves onto this helper there.
+ * the live-cover check (`alreadyCoveredPlan`), the primary invoice's
+ * billed-line check (`confirmBilledPrimaryInvoice`) and the combined invoice's
+ * planner and billed-line check write (`INV-SSOT`).
  */
 export function coveredPlanAsConflict(
   plan: Extract<PrimaryInvoicePlan, { outcome: "COVERED" }>,
