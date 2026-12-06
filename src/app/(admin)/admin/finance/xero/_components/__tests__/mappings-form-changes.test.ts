@@ -8,8 +8,9 @@ import type { AccountMappings, HutFeeMap } from "../types";
 const WINTER = "type-full_WINTER_ADULT";
 const SUMMER = "type-full_SUMMER_ADULT";
 
-describe("hut-fee save gate", () => {
+describe("mappingsSaveRequests — the hut-fee grid", () => {
   const saved = { [WINTER]: { itemCode: "HUT-A" }, [SUMMER]: { itemCode: "HUT-B" } };
+  /** Whether a save would send the item-code route for this grid alone. */
   function hutFeeGridChanged(snapshot: HutFeeMap, current: HutFeeMap) {
     const accounts = {} as AccountMappings;
     return mappingsSaveRequests({
@@ -18,12 +19,6 @@ describe("hut-fee save gate", () => {
       joiningFees: { saved: {}, current: {} },
     }).itemCodes !== null;
   }
-
-  it("detects a change to a cell field the check does not name", () => {
-    const current = { ...saved, [WINTER]: { ...saved[WINTER], trackingOption: "North" } };
-    expect(hutFeeGridChanged(saved, current)).toBe(true);
-    expect(hutFeeGridChanged(current, structuredClone(current))).toBe(false);
-  });
 
   it("is false for the saved grid, even as a new object", () => {
     expect(hutFeeGridChanged(saved, { ...saved })).toBe(false);
@@ -37,6 +32,15 @@ describe("hut-fee save gate", () => {
 
   it("is false for Clear all on a grid with nothing saved", () => {
     expect(hutFeeGridChanged({}, {})).toBe(false);
+  });
+
+  // INV-SSOT (#5750 review): the save sends each cell whole, so the check
+  // reads the save body whole. A comparison that listed `itemCode` would let
+  // a field added to a cell later be sent without ever enabling Save.
+  it("is true for a change to a cell field the check does not name", () => {
+    const withNewField = { ...saved, [WINTER]: { ...saved[WINTER], trackingOption: "North" } };
+    expect(hutFeeGridChanged(saved, withNewField)).toBe(true);
+    expect(hutFeeGridChanged(withNewField, structuredClone(withNewField))).toBe(false);
   });
 });
 

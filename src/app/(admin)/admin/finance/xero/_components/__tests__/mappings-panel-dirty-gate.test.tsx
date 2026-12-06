@@ -324,7 +324,9 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     expect(storedJoiningFees).toEqual({ ADULT: { itemCode: "HUT-A" } });
   });
 
-  it("a 403 after the accounts save identifies only the item codes as refused", async () => {
+  // The shared refusal opens "This change was not saved", which would
+  // contradict the half that did save, so this case has its own reason.
+  it("a 403 from the item-code route after the account save says that half was saved and the rest refused for permission", async () => {
     await startEditing();
     fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
     fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
@@ -333,9 +335,16 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
 
     fireEvent.click(saveButton());
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe(itemCodesNotSaved("Your role does not have permission to save those items."));
+    expect(alert.textContent).toBe(
+      itemCodesNotSaved(
+        "Your admin role does not have permission to save those items. Refresh the page to see the latest permissions.",
+      ),
+    );
+    expect(alert.textContent).not.toContain("This change was not saved");
     expect(storedAccounts.goodwillWriteOffs.code).toBe("429");
     expect(storedJoiningFees).toEqual({});
+    // Only the refused half is still to save: a retry sends the item codes alone.
+    expect(saveButton().disabled).toBe(false);
   });
 
   it("a 403 from the account route shows the shared refusal, keeps the editor open and leaves Save enabled", async () => {

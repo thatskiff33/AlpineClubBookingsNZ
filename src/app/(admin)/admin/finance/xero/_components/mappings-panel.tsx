@@ -89,6 +89,14 @@ function itemCodesNotSavedMessage(reason: string): string {
   return `The account mappings and credit-note items were saved, but the hut-fee and joining-fee items were not. ${reason}`
 }
 
+/**
+ * The reason given when the account route saved and the item-code route then
+ * answered 403. The shared refusal opens "This change was not saved", which
+ * would contradict the half that did save.
+ */
+const ITEM_CODES_FORBIDDEN_REASON =
+  "Your admin role does not have permission to save those items. Refresh the page to see the latest permissions."
+
 export function MappingsPanel({
   connected,
   open,
@@ -259,9 +267,7 @@ export function MappingsPanel({
       // item-code route's: the officer is told which half is already saved.
       const worded = (reason: string) => (accountsSaved ? itemCodesNotSavedMessage(reason) : reason)
       if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
-        setError(accountsSaved
-          ? itemCodesNotSavedMessage("Your role does not have permission to save those items.")
-          : ADMIN_FORBIDDEN_SAVE_REASON)
+        setError(accountsSaved ? itemCodesNotSavedMessage(ITEM_CODES_FORBIDDEN_REASON) : ADMIN_FORBIDDEN_SAVE_REASON)
         return
       }
       const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined

@@ -1784,11 +1784,11 @@ change and sends only the part that changed (`mappings-form-changes.ts`,
 #5735). Moving it to `useSectionEditState` is tracked in #5752: the hook loads
 on mount rather than waiting until the panel is open and Xero is connected,
 and updates its saved snapshot only after the whole save succeeds, not after
-each successful request. The capacity cards were touched in #2724 but remain
-explicit, owner-accepted departures under #3441: `/admin/lodges/[id]` edits
-one per-lodge capacity field without Edit/Cancel and enables Save only when the
-value differs from the saved value; the setup `LodgeCapacityCard` edits
-capacity, hut-leader lookahead and
+each successful request. The capacity cards were touched in #2724 but
+remain explicit, owner-accepted departures under #3441: `/admin/lodges/[id]`
+edits one per-lodge capacity field without Edit/Cancel and enables Save
+only when the value differs from the saved value; the setup
+`LodgeCapacityCard` edits capacity, hut-leader lookahead and
 school soft-cap fields without Edit/Cancel, and its Save is not dirty-gated.
 Once a lodge is selected, its own disabled prop checks loading or saving.
 Both retain a view-only banner and a permission-gated Save button. This

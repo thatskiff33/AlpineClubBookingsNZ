@@ -37,7 +37,9 @@ function withoutUnset(value: unknown): unknown {
 
 /**
  * Whether sending `current` would change what `saved` holds, for a body that
- * is sent whole. In the hut-fee body, a null entry clears the saved cell.
+ * is sent whole: the account mappings (account codes and credit-note item
+ * codes), the joining-fee item codes, and the hut-fee save body, whose `null`
+ * entry clears a saved cell and so differs from it.
  */
 export function saveBodyChanged(saved: object, current: object): boolean {
   return JSON.stringify(withoutUnset(saved)) !== JSON.stringify(withoutUnset(current));
@@ -60,8 +62,10 @@ interface MappingsSaveRequests {
 
 /** What a save sends now. Both `null` is an unchanged form: there is nothing to save. */
 export function mappingsSaveRequests({ accounts, hutFees, joiningFees }: MappingsFormSnapshot): MappingsSaveRequests {
+  // The hut-fee check reads the body the save sends, cleared cells included.
   const hutFeeBody = hutFeeSaveBody(hutFees.saved, hutFees.current);
-  const itemCodesChanged = saveBodyChanged(hutFees.saved, hutFeeBody) || saveBodyChanged(joiningFees.saved, joiningFees.current);
+  const itemCodesChanged =
+    saveBodyChanged(hutFees.saved, hutFeeBody) || saveBodyChanged(joiningFees.saved, joiningFees.current);
   return {
     accounts: saveBodyChanged(accounts.saved, accounts.current) ? accounts.current : null,
     itemCodes: itemCodesChanged

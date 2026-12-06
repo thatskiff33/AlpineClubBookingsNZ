@@ -113,4 +113,3 @@ export function hiddenHutFeeClearCount(
   const shown = new Set(allHutFeeCellKeys(types, tiers));
   return Object.entries(hutFeeSaveBody(saved, current)).filter(([key, value]) => value === null && !shown.has(key)).length;
 }
-
