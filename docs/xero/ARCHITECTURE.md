@@ -1488,7 +1488,10 @@ note.
    `paymentType`, `status`). None writes `amount`. That covers every writer of
    an `INVOICE_PAYMENT` or `SUPPLEMENTARY_INVOICE_PAYMENT` link, the two roles
    whose amount is read; the inbound payment sync also replaces the metadata
-   of a payment link of any other role it finds, keeping the role. A link
+   of a payment link of any other role it finds, keeping the role. The builder
+   refuses an amount that is not whole cents; the supplementary invoice, whose
+   link is built after its payment is sent, refuses such a net before it
+   sends anything. A link
    stored before #5749 carries Xero's dollars as `amount`. There is no
    backfill: it keeps that shape until an inbound sync next rewrites it, so
    both readers of the amount (`recordedRepairPayment` and the settled-cash
