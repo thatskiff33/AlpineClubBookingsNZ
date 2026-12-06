@@ -1607,8 +1607,8 @@ _Legacy: settles tasks raised before #4317._
   (role `CREDIT_RELEASE_PAYMENT`) is the only marker of done, and the Xero key
   makes a repeat harmless.
 - **It fails closed.** An invoice not open, owing less than the card took, or a
-  chain that cannot be traced records nothing and alerts the officers once a day.
-  Retries are at least an hour apart and capped at five.
+  chain that cannot be traced records nothing and alerts the officers daily.
+  Retries: at least an hour apart, capped at five.
 - **Xero paying first closes the request.** An unpaid request that carries
   nothing, or carried only earlier credit-release requests [INV-ADDPAY-049], is
   closed when Xero shows its invoice paid: the card payment is
@@ -1624,7 +1624,8 @@ _Legacy: settles tasks raised before #4317._
 - **No new advisory key.** Home: `credit-release-xero-payment.ts`,
   `credit-release-ask-close.ts`.
 - **A recorded capture's refund raises one credit note** (#4493) on that
-  invoice; a replay, none. A late capture (#4380) is recorded once kept.
+  invoice; a replay, none. A late capture (#4380) waits unalerted; kept, it
+  is recorded; refunded, never.
 
 ### INV-ADDPAY-047
 
