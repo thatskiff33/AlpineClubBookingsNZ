@@ -119,10 +119,10 @@ import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
  * first, inside the transaction only — `docs/CONCURRENCY_AND_LOCKING.md`.
  */
 export async function resolveManualRefundTask(input: ManualRefundTaskResolution, format: ClubFormat) {
-  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => resolveOnce(input, format)); // #5355 review MEDIUM 2
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => resolveManualRefundTaskOnce(input, format)); // #5355 review MEDIUM 2
 }
 
-async function resolveOnce(input: ManualRefundTaskResolution, format: ClubFormat) {
+async function resolveManualRefundTaskOnce(input: ManualRefundTaskResolution, format: ClubFormat) {
   const { taskId, resolution, note, actingMemberId } = input;
   const trimmedNote = normaliseManualPaymentNote(note);
   if (resolution === "dismissed" && !trimmedNote) throw new ManualBookingPaymentError("Say why this refund is being dismissed — a note is required.", 400);

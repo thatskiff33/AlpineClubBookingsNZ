@@ -33,10 +33,10 @@ import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 export const SET_ASIDE_RACED_MESSAGE = "This refund was closed while you were looking at it — refresh and try again.";
 
 export async function setAsideManualRefundTask(input: { taskId: string; note: string; actingMemberId: string }): Promise<{ taskId: string; setAsideAt: Date }> {
-  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => setAsideOnce(input));
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => setAsideManualRefundTaskOnce(input));
 }
 
-async function setAsideOnce(input: { taskId: string; note: string; actingMemberId: string }): Promise<{ taskId: string; setAsideAt: Date }> {
+async function setAsideManualRefundTaskOnce(input: { taskId: string; note: string; actingMemberId: string }): Promise<{ taskId: string; setAsideAt: Date }> {
   return prisma.$transaction(async (tx) => {
     const task = await tx.manualRefundTask.findUnique({
       where: { id: input.taskId },

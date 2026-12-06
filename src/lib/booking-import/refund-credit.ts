@@ -87,10 +87,10 @@ type ImportedRefundCreditInput = {
 
 /** #5355 (review MEDIUM 2): a reopen an older server left unfinished is finished first, then the credit runs once more. */
 export async function giveImportedRefundAsCredit(input: ImportedRefundCreditInput, format: ClubFormat): Promise<ImportedRefundCredit> {
-  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => giveOnce(input, format));
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => giveImportedRefundAsCreditOnce(input, format));
 }
 
-async function giveOnce(input: ImportedRefundCreditInput, format: ClubFormat): Promise<ImportedRefundCredit> {
+async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, format: ClubFormat): Promise<ImportedRefundCredit> {
   const note = normaliseManualPaymentNote(input.note);
   // `INV-LOCK-004`: the journal and the module state are read before the transaction opens.
   const { journal } = await resolveBookingDoorClock();

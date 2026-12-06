@@ -50,10 +50,10 @@ type ReductionInput = {
 
 /** #5355 (review MEDIUM 2): a reopen an older server left unfinished is finished first, then the reduction runs once more. */
 export async function reduceDisputedHandBack(input: ReductionInput): Promise<DisputedHandBackReduction> {
-  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => reduceOnce(input));
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => reduceDisputedHandBackOnce(input));
 }
 
-async function reduceOnce(input: ReductionInput): Promise<DisputedHandBackReduction> {
+async function reduceDisputedHandBackOnce(input: ReductionInput): Promise<DisputedHandBackReduction> {
   // `INV-LOCK-004`: the journal is read outside the transaction.
   const { journal } = await resolveBookingDoorClock();
   // `INV-LOCK-006`: it waits for lock(1) behind the same holders the dismissal does.
