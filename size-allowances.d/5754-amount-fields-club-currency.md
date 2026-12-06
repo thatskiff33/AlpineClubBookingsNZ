@@ -25,3 +25,9 @@ lines: 616
 reason: the one `useClubFormat()` line that lets the save refusal for a rate
   be written in the club's currency; the refusal is raised in this
   component's own submit handler.
+
+file: src/app/(admin)/admin/finance/payments/page.tsx
+lines: 1423
+reason: one import of the shared amount-label helper, so the three gross-amount
+  filter boxes name the club's currency (review of #5754); splitting a
+  1,420-line page for a one-line label change would be a refactor of its own.
