@@ -1479,20 +1479,27 @@ note.
    repair to FAILED, and that row then needs Resolve in Xero or a by-hand
    check of the payment.
 
-   **How an invoice payment link stores its amount (#5749).** The first run,
-   its replay, this repair, and the inbound invoice and payment syncs (which
-   replace the metadata of whatever payment link they find, keeping its role)
-   all build a payment link's metadata through `invoicePaymentLinkMetadata`
+   **How an invoice payment link stores its amount (#5749).** A booking
+   invoice's first run and its replay, a supplementary invoice, this repair,
+   and the inbound invoice and payment syncs all build a payment link's
+   metadata through `invoicePaymentLinkMetadata`
    (`xero-payment-link-metadata.ts`): `invoiceId` and `amountCents` in integer
    cents, plus what the inbound syncs keep (`creditNoteId`, `date`,
-   `paymentType`, `status`). None writes `amount`. A link stored before #5749
-   carries Xero's dollars as `amount` and is never rewritten for it, so both
-   readers of the amount (`recordedRepairPayment` and the settled-cash audit,
-   `ib-settled-cash-audit.ts`) go through `readPaymentLinkAmountCents`, which
-   reads `amountCents` first and the older `amount` otherwise. This is the
-   stored shape only: what is sent to Xero, and the amount of every payment
-   sent, are unchanged. The inbound credit-note sync still stores dollars on
-   its `REFUND_PAYMENT` link, whose amount nothing reads.
+   `paymentType`, `status`). None writes `amount`. That covers every writer of
+   an `INVOICE_PAYMENT` or `SUPPLEMENTARY_INVOICE_PAYMENT` link, the two roles
+   whose amount is read; the inbound payment sync also replaces the metadata
+   of a payment link of any other role it finds, keeping the role. A link
+   stored before #5749 carries Xero's dollars as `amount`. There is no
+   backfill: it keeps that shape until an inbound sync next rewrites it, so
+   both readers of the amount (`recordedRepairPayment` and the settled-cash
+   audit, `ib-settled-cash-audit.ts`) go through `readPaymentLinkAmountCents`,
+   which reads `amountCents` first and the older `amount` otherwise. This is
+   the stored shape only: what is sent to Xero, and the amount of every
+   payment sent, are unchanged. The inbound credit-note sync still stores
+   dollars on its `REFUND_PAYMENT` link, whose amount nothing reads. After a
+   rollback to a release before #5749, that release's audit lists a receipt
+   whose link was stored in cents as not judged until its inbound sync
+   rewrites the link; its repair check reads `amountCents` and is unaffected.
 
    **Stuck RUNNING rows.** A row RUNNING longer than
    `STALE_RUNNING_XERO_OPERATION_MINUTES` (15) is stale (`xero-stale-operations.ts`).

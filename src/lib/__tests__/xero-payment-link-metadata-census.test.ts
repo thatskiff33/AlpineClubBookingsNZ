@@ -6,13 +6,15 @@ import { balancedBrackets, expressionAt } from "./support/balanced-brackets";
 import { blankLiterals } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
-// #5749 (`INV-MONEY`, `INV-SSOT`): every Xero PAYMENT link's metadata is
-// written in one shape, integer cents under `amountCents`, so the one reader
-// (`readPaymentLinkAmountCents`) can read every link a writer stores. Before
+// #5749 (`INV-MONEY`, `INV-SSOT`): every writer of a payment link whose amount
+// is read (`INVOICE_PAYMENT`, `SUPPLEMENTARY_INVOICE_PAYMENT`) stores it in one
+// shape, integer cents under `amountCents`, through one builder, so the one
+// reader (`readPaymentLinkAmountCents`) can read every link they store. Before
 // this, the first run, its replay and both inbound syncs stored Xero's dollars
 // as `amount` while the PARTIAL repair stored `amountCents`, and the
 // settled-cash audit, which knew only `amount`, could not read a repaired
-// invoice's link.
+// invoice's link. The other roles' own writers build their metadata by hand, in
+// cents, and one still stores dollars (`DOLLAR_AMOUNT_EXCEPTIONS`).
 //
 // Scope and method:
 // - `src/` only, tests excluded: a literal in a test writes no row.
@@ -28,8 +30,12 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 //
 // What it CANNOT see: metadata assembled elsewhere and handed over as an
 // identifier (each such site is pinned by its expression below), a link
-// written by raw SQL (there is none), or a PAYMENT link whose
-// `xeroObjectType` is a variable rather than the literal.
+// written by raw SQL (there is none), a PAYMENT link whose `xeroObjectType` is
+// a variable rather than the literal, or an `update` whose `data` carries the
+// metadata while only its `where` names PAYMENT (the one such write,
+// `writeActivePaymentLink` in `xero-inbound/deleted-payment-links.ts`, stores
+// back the metadata it read with its own markers changed, so it keeps
+// whichever shape the link had).
 
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
 const TEST_FILE = /\.(?:test|spec)\.[^./]+$/;
@@ -37,13 +43,16 @@ const BUILDER = "invoicePaymentLinkMetadata(";
 /** `createXeroPaymentForInvoice`'s parameters that mark a call to it, whatever it is called locally. */
 const PAYMENT_PARAMS_KEYS = ["invoiceId", "amountCents", "idempotencyKey", "role", "metadata"];
 
-/** The writers #5749 moved onto the builder: every site in them must call it. */
+/** The writers of a link whose amount is read: every site in them must call the builder. */
 const BUILDER_WRITER_FILES = [
   // First run and replay of a booking invoice's card payment.
   "src/lib/xero-primary-invoice-payment-link.ts",
   // The PARTIAL repair (through `createXeroPaymentForInvoice`).
   "src/lib/xero-operation-retry.ts",
-  // The inbound invoice and payment syncs, which rewrite a payment link of any role.
+  // A supplementary invoice's card payment, which the PARTIAL repair's check reads.
+  "src/lib/xero-supplementary-invoices.ts",
+  // The inbound syncs: the invoice sync writes the payments of an invoice it
+  // reads; the payment sync also rewrites a payment link of any role.
   "src/lib/xero-inbound/invoice.ts",
   "src/lib/xero-inbound/payment.ts",
 ];
@@ -55,7 +64,7 @@ const BUILDER_WRITER_FILES = [
  */
 const KNOWN_WRITE_SITES: Record<string, string[]> = {
   ...Object.fromEntries(BUILDER_WRITER_FILES.map((file) => [file, [BUILDER]])),
-  // Own roles, written in cents from the start.
+  // Roles neither reader of a link's amount reads, written by hand in cents.
   "src/lib/additional-capture-receipt-send.ts": [
     "receiptLegMetadata(leg, index, input.paymentIntentId)",
     "receiptLegMetadata(leg, index, input.paymentIntentId)",
@@ -64,10 +73,9 @@ const KNOWN_WRITE_SITES: Record<string, string[]> = {
   "src/lib/xero-card-refund-reversal-invoice.ts": ["{ amountCents, bookingId, closeTaskId, invoiceId }"],
   "src/lib/xero-kept-late-capture-invoice.ts": ["{ amountCents, invoiceId }"],
   "src/lib/xero-refund-note-settlement.ts": ["{ amountCents, creditNoteId, invoiceId }"],
-  "src/lib/xero-supplementary-invoices.ts": ["{ amountCents, invoiceId }"],
   // The inbound credit-note sync's REFUND_PAYMENT link: see DOLLAR_AMOUNT_EXCEPTIONS.
   "src/lib/xero-inbound/credit-note.ts": ["{ amount, creditNoteId, date, paymentType, status }"],
-  // A JSON filter matching the stored metadata exactly (a read, built by a helper).
+  // The `where` of a guarded update: a JSON filter matching the stored metadata exactly (see "CANNOT see").
   "src/lib/xero-inbound/deleted-payment-links.ts": ["sameMetadata(metadata)"],
   // `createXeroPaymentForInvoice` passes its caller's metadata through; its callers are the sites above.
   "src/lib/xero-invoice-payments.ts": ["params.metadata"],
@@ -205,7 +213,7 @@ describe("#5749 Xero payment link metadata census", () => {
     for (const file of BUILDER_WRITER_FILES) expect(sites.some((site) => site.file === file)).toBe(true);
   });
 
-  it("builds the metadata through the one builder at every site of the writers #5749 moved", () => {
+  it("builds the metadata through the one builder at every site of a writer whose link's amount is read", () => {
     const offenders = sites
       .filter((site) => BUILDER_WRITER_FILES.includes(site.file) && site.shape !== BUILDER)
       .map((site) => `${site.file}:${site.line} stores ${site.shape}`);

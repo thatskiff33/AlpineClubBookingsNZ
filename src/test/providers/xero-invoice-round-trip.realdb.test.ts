@@ -19,7 +19,6 @@ import { releaseBookingJournalForTeardown } from "@/lib/__tests__/support/bookin
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "@/lib/__tests__/helpers/environment-role";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
-import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 import { XeroFake } from "./xero-fake";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -133,12 +132,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       orderBy: { postingKey: "asc" },
     }),
     credits: await prisma.memberCredit.count({ where: { memberId: MEMBER_ID } }),
-    // Each Xero payment the sync saw, at the amount Xero holds (in integer cents since #5749).
+    // Each Xero payment the sync saw, at the amount Xero holds, as stored: integer cents under `amountCents` (#5749).
     paymentLinks: (await prisma.xeroObjectLink.findMany({
       where: { localId: PAYMENT_ID, role: "INVOICE_PAYMENT" },
       select: { xeroObjectId: true, metadata: true },
       orderBy: { xeroObjectId: "asc" },
-    })).map((link) => ({ id: link.xeroObjectId, amountCents: readPaymentLinkAmountCents(link.metadata) })),
+    })).map((link) => ({ id: link.xeroObjectId, amountCents: (link.metadata as { amountCents?: unknown } | null)?.amountCents })),
     events: await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID }, select: { id: true, type: true }, orderBy: { id: "asc" } }),
   });
   const sync = (invoiceId: string) => inbound.reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST, { skipSubscriptionRefresh: true });

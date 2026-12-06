@@ -2,18 +2,21 @@
  * #5749 (`INV-MONEY`, `INV-SSOT`): the amount a payment link records, written
  * and read in one place.
  *
- * A `PAYMENT` link on a Xero invoice (`INVOICE_PAYMENT`, and the other roles
- * the inbound sync rewrites) stores the payment's amount in its metadata. It
- * used to be stored two ways: the first run, its replay and both inbound syncs
- * wrote Xero's dollars as `amount`; the PARTIAL repair wrote integer cents as
- * `amountCents`. A reader that knew only one key could not read the other's
- * links (the settled-cash audit listed a repaired invoice as "cannot be read").
+ * A `PAYMENT` link on a Xero invoice stores the payment's amount in its
+ * metadata. It used to be stored two ways: the first run, its replay and both
+ * inbound syncs wrote Xero's dollars as `amount`; the PARTIAL repair and the
+ * supplementary invoice wrote integer cents as `amountCents`. A reader that
+ * knew only one key could not read the other's links (the settled-cash audit
+ * listed a repaired invoice as "cannot be read").
  *
- * Every writer now builds the metadata here, in integer cents under
- * `amountCents` and never `amount`. Links already stored keep whichever shape
- * they were written in, and the reader takes both, so no stored row needs
- * rewriting. Nothing sent to Xero is built from this: it is local metadata
- * only.
+ * Every writer of a link whose amount is read (`INVOICE_PAYMENT`,
+ * `SUPPLEMENTARY_INVOICE_PAYMENT`) now builds the metadata here, in integer
+ * cents under `amountCents` and never `amount`; so does the inbound payment
+ * sync for a link of any other role it rewrites. The other roles' own writers
+ * still build theirs by hand (the census test lists them). There is no
+ * backfill: a link keeps the shape it was written in until an inbound sync
+ * next rewrites it, and the reader takes both. Nothing sent to Xero is built
+ * from this: it is local metadata only.
  */
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { asRecord, readNumber } from "@/lib/xero-json";

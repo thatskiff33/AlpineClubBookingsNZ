@@ -22,6 +22,7 @@ import logger from "@/lib/logger";
 import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { asRecord } from "@/lib/xero-json";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import {
   buildXeroIdempotencyKey,
@@ -585,10 +586,7 @@ export async function createXeroSupplementaryInvoice(params: {
                 xeroObjectId: paymentResponseBody.paymentID,
                 xeroObjectNumber: paymentResponseBody.invoiceNumber ?? null,
                 role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-                metadata: {
-                  invoiceId: created.invoiceID,
-                  amountCents: netAmountCents,
-                },
+                metadata: invoicePaymentLinkMetadata({ invoiceId: created.invoiceID, amountCents: netAmountCents }),
               },
             ]
           : []),
