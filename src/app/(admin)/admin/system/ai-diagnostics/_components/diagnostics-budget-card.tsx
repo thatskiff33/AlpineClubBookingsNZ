@@ -9,7 +9,9 @@ import {
 } from "@/hooks/use-admin-area-edit-access";
 import { useClubFormat } from "@/components/club-format-provider";
 import { MoneyInput } from "@/components/ui/money-input";
-import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
+import type { ClubFormat } from "@/lib/club-format";
+import { clubMoneyFormatter } from "@/lib/club-format-intl";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";
@@ -68,18 +70,25 @@ type BudgetState =
     };
 
 /**
- * Dollars typed by a human to integer cents, or null when it is not an amount.
- *
- * A leading "$" is tolerated because people paste one; everything after that is
- * the canonical exact parser's job (#2685), which is also what refuses "12.005"
- * outright rather than quietly deciding which cent the person meant.
+ * The draft with the CLUB's currency symbol taken off either end, because
+ * people paste one ("$25.00", "25.00 €"); the symbol comes from the club's
+ * format, never a fixed "$" (#5748). Everything after that is the canonical
+ * exact parser's job (#2685), which is also what refuses "12.005" outright
+ * rather than quietly deciding which cent the person meant.
  */
-function normalizeBudgetDraft(value: string): string {
-  return value.trim().replace(/^\$/, "");
+function normalizeBudgetDraft(value: string, format: ClubFormat): string {
+  const symbol = clubMoneyFormatter(format, "cents")
+    .formatToParts(0)
+    .find((part) => part.type === "currency")?.value;
+  let draft = value.trim();
+  if (symbol && draft.startsWith(symbol)) draft = draft.slice(symbol.length);
+  if (symbol && draft.endsWith(symbol)) draft = draft.slice(0, -symbol.length);
+  return draft.trim();
 }
 
-function dollarsToCents(value: string): number | null {
-  return parseDecimalDollarsToCents(normalizeBudgetDraft(value));
+/** The typed draft in integer cents, or null when it is not an amount. */
+function draftToCents(value: string, format: ClubFormat): number | null {
+  return parseDecimalDollarsToCents(normalizeBudgetDraft(value, format));
 }
 
 export function DiagnosticsBudgetCard({
@@ -227,10 +236,10 @@ export function DiagnosticsBudgetCard({
   }
 
   const handleSave = async () => {
-    const cents = dollarsToCents(draft);
+    const cents = draftToCents(draft, format);
     if (cents === null) {
-      // Names what is actually refused. A leading "$" is stripped before the
-      // parser sees it, so it is not listed; a thousands separator and a leading
+      // Names what is actually refused. The club's currency symbol is stripped
+      // before the parser sees it, so it is not listed; a thousands separator and a leading
       // zero are refused and were previously unexplained (#2685 review).
       setSaveError(
         invalidAmountMessage(format, { refuses: "no thousands separator or leading zero" }),
@@ -270,7 +279,7 @@ export function DiagnosticsBudgetCard({
     }
   };
 
-  const dirty = dollarsToCents(draft) !== state.monthlyBudgetCents;
+  const dirty = draftToCents(draft, format) !== state.monthlyBudgetCents;
 
   return (
     <div className="text-sm" data-testid="budget-card">
@@ -295,12 +304,12 @@ export function DiagnosticsBudgetCard({
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
           <label htmlFor={inputId} className="font-medium">
-            Monthly budget
+            {amountFieldLabel("Monthly budget", format)}
           </label>
           <MoneyInput
             id={inputId}
             value={draft}
-            normalizeDraft={normalizeBudgetDraft}
+            normalizeDraft={(value) => normalizeBudgetDraft(value, format)}
             aria-describedby={hintId}
             onValueChange={setDraft}
             readOnly={!canEdit}

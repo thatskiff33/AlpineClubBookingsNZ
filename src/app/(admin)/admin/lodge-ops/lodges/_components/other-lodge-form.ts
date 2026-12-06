@@ -134,6 +134,12 @@ export const RATE_FIELD_NAMES = Object.keys(RATE_FIELDS) as OtherLodgeRateField[
 /** "Winter rate, Adult": the accessible name of one grid cell. */
 export const rateFieldLabel = otherLodgeRateLabel;
 
+/** "the adult winter rate": a rate as it reads inside a sentence. */
+function rateInSentence(field: OtherLodgeRateField): string {
+  const { season, ageGroup } = RATE_FIELDS[field];
+  return `the ${ageGroup.toLowerCase()} ${season.toLowerCase()} rate`;
+}
+
 export const TEXT_FIELD_NAMES = Object.keys(TEXT_FIELDS) as OtherLodgeTextField[];
 export const WHOLE_NUMBER_FIELD_NAMES = Object.keys(
   WHOLE_NUMBER_FIELDS,
@@ -277,7 +283,7 @@ export function formProblem(form: OtherLodgeFormState, format: ClubFormat): stri
     if (value === "") continue;
     const cents = parseDecimalDollarsToCents(value);
     if (cents === null) {
-      return invalidAmountMessage(format, { what: `the ${rateFieldLabel(field).toLowerCase()}`, exampleCents: 4_550 });
+      return invalidAmountMessage(format, { what: rateInSentence(field), exampleCents: 4_550 });
     }
     if (cents > OTHER_LODGE_BOUNDS.rateCentsMax) {
       return `${rateFieldLabel(field)} can be at most ${formatCents(OTHER_LODGE_BOUNDS.rateCentsMax, format)}.`;

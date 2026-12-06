@@ -64,7 +64,7 @@ request — from an email, **Needs Attention** or the Bookings Review chip —
 shows that record pinned above the list, with a note, when it is not on the
 page you are looking at.
 
-Money is integer cents (shown as dollars); dates are NZ date-only lodge nights.
+Money is integer cents (shown in the club's currency); dates are NZ date-only lodge nights.
 Every approve/reject/decline flow asks whether to email the member, and records
 your choice in the audit log — except on a booking that has **No emails**
 switched on ([Bookings](bookings.md#turn-off-all-emails-for-one-booking)), where
@@ -502,7 +502,7 @@ group. Before you approve you set:
 
 - **Headcount to book and price** — confirm the real number with the member; the
   member's figure is only an estimate.
-- **Total price override (optional)** — a manual total. It is required when no
+- **Total price override** (in your club's currency; optional) — a manual total. It is required when no
   season covers the dates (there is no separate quote step on this path), and it
   always wins over every other pricing method.
 

@@ -295,7 +295,7 @@ export function FoodOrderRow({
             )}
             <div className="flex flex-wrap items-center gap-2">
               <Label htmlFor={priceInputId} className="whitespace-nowrap">
-                Price
+                {amountFieldLabel("Price", format)}
               </Label>
               {/* Typed only: no step buttons (owner, 13 Nov 2026). */}
               <MoneyInput

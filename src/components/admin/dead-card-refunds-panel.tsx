@@ -2,7 +2,7 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
-import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -490,7 +490,7 @@ export function DeadCardRefundsPanel({
               </fieldset>
               {paidBack !== null && target ? (
                 <div className="space-y-1">
-                  <Label htmlFor={amountId}>Amount paid back</Label>
+                  <Label htmlFor={amountId}>{amountFieldLabel("Amount paid back", format)}</Label>
                   <MoneyInput
                     id={amountId}
                     value={paidBack === "full" ? formatCentsPlain(target.owedCents) : amountInput}

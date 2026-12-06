@@ -15,7 +15,7 @@ Attention** while applications are waiting for committee review.
 
 Applications are a **membership** permission area: you need membership view to
 read the queue and membership **edit** to approve, reject, refresh nominations,
-or replace a nominator. Money is in integer cents (shown as dollars).
+or replace a nominator. Money is in integer cents (shown in the club's currency).
 
 ## When you'd use it
 

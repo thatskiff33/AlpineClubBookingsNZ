@@ -12,7 +12,7 @@ Payments** (`/admin/payments`).
 
 Payments is a **finance** permission area: you need finance view access to open
 it, and finance **edit** access to generate invoices. Amounts are stored as
-integer cents and shown as dollars.
+integer cents and shown in the club's currency.
 
 ## When you'd use it
 
@@ -1068,7 +1068,7 @@ joiners', whose Net Collected already treats that money as refunded.
 | **Generate Invoice** is disabled | Your finance role is view-only, or the payment is not an eligible succeeded card payment | Ask a finance-edit admin; Internet Banking payments generate invoices differently |
 | Xero shows **Failed activity** or **Pending activity** | A Xero sync attempt failed or is still running | Open **View activity**, then retry from the finance/Xero tools |
 | A refund isn't reflected | The settlement is still processing, or you filtered it out | Check the **Settlement** filter and the row's settlement breakdown |
-| Amounts look off by 100× | Amounts are stored as cents and shown as dollars | Enter amount filters as a plain number (for example `90.00`) |
+| Amounts look off by 100× | Amounts are stored as cents and shown in the club's currency | Enter amount filters as a plain number (for example `90.00`) |
 | **Record manual payment** says there is a Xero invoice | The booking already has an invoice in Xero, or one is queued | Record the payment against that invoice in Xero instead — recording it here would leave the two systems permanently disagreeing |
 | An admin alert says a cash settlement and a Xero payment disagree | The member (or their employer) later paid the Xero invoice for a booking already recorded as paid in cash | Check whether the two are genuinely separate money. Reverse the manual record, or refund the duplicate — the system deliberately changed nothing |
 | **Reverse manual payment** is not offered | A refund, a card payment, an open task against **that payment**, or a Xero invoice has appeared since | Cancel the booking instead; a reversal can no longer be undone cleanly |

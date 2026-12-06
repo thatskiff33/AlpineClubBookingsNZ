@@ -77,7 +77,7 @@ export const serverRateWireShape = Object.fromEntries(
     SERVER_RATE_WIRE_NAMES[field],
     z
       .number()
-      .refine((v) => serverRateToCents(v) !== null, "Rates are 0 to 99999.99 dollars, at most two decimal places")
+      .refine((v) => serverRateToCents(v) !== null, "Rates are a plain number from 0 to 99999.99, at most two decimal places")
       .nullable()
       .optional(),
   ]),

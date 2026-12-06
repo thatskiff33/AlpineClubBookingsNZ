@@ -1,6 +1,8 @@
 import "server-only";
 import type { AgeTier } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
+import type { ClubFormat } from "@/lib/club-format";
+import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveLocalLodgeForCentralId } from "@/lib/central-lodge-link";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { formatDateOnly } from "@/lib/date-only";
@@ -24,7 +26,7 @@ import {
 } from "@/lib/other-lodges";
 import { prisma } from "@/lib/prisma";
 import { loadServerNzSettings } from "@/lib/servernz-settings";
-import { formatCentsPlain } from "@/lib/utils";
+import { formatCents, formatCentsPlain } from "@/lib/utils";
 
 /**
  * This club's own Other lodge, filled from its Fees page (triyder/AlpineClubBookingsNZ#77, owner decisions
@@ -71,7 +73,9 @@ export const FEES_FILL_PROBLEM_TEXT: Record<FeesFillProblem, string> = {
   "no-non-member-type": "Not filled: this site has no Non-Member membership type, so the Fees page has no non-member rates.",
   "no-rates":
     "Not filled: the Fees page has no Non-Member rates for this lodge's seasons yet, so the rates and dates below are the last ones saved.",
-  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over $${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}, more than the central server takes.`,
+  // The central server's limit is a plain number: it carries rates with no
+  // currency, so the limit is shown as one, whatever the club charges in (#5748).
+  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over ${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}, more than the central server takes.`,
   failed: "Not filled: the last attempt failed. It is tried again on the next save and before the next upload.",
 };
 
@@ -154,9 +158,10 @@ function same(a: FieldValue, b: FieldValue): boolean {
   return a === b;
 }
 
-function shown(value: FieldValue): string {
+/** A field's value in the audit record; a rate in the club's currency, as the Fees page it came from (#5748). */
+function shown(value: FieldValue, format: ClubFormat): string {
   if (value === null) return "blank";
-  return value instanceof Date ? formatDateOnly(value) : `$${formatCentsPlain(value)}`;
+  return value instanceof Date ? formatDateOnly(value) : formatCents(value, format);
 }
 
 function fieldLabel(field: (typeof FIELDS)[number]): string {
@@ -213,6 +218,7 @@ export async function syncOwnOtherLodgesFromFees(trigger: string, actorMemberId?
     if (!owned || owned.length === 0) return [];
     const typeId = await nonMemberTypeId();
     const today = await clubTodayDateOnlyInstant();
+    const format = await clubFormatValues();
     for (const central of owned) {
       const row = await prisma.otherLodge.findUnique({
         where: { centralId: central.id },
@@ -248,7 +254,7 @@ export async function syncOwnOtherLodgesFromFees(trigger: string, actorMemberId?
           entityType: "OtherLodge",
           entityId: row.id,
           summary: `Non-member rates and season dates updated from the Fees page: ${row.name}`,
-          details: `${fields.map((f) => `${fieldLabel(f)}: ${shown(stored[f] ?? null)} to ${shown(plan.data[f])}`).join("; ")} (${trigger})`,
+          details: `${fields.map((f) => `${fieldLabel(f)}: ${shown(stored[f] ?? null, format)} to ${shown(plan.data[f], format)}`).join("; ")} (${trigger})`,
         });
         results.push({ otherLodgeId: row.id, name: row.name, problem: null, changed: true });
       } catch (error) {

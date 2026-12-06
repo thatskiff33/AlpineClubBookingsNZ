@@ -9,12 +9,14 @@ const mocks = vi.hoisted(() => ({
   resolveLocalLodgeForCentralId: vi.fn(),
   createAuditLog: vi.fn(),
   today: vi.fn(),
+  format: vi.fn(),
 }));
 
 vi.mock("@/lib/servernz-settings", () => ({ loadServerNzSettings: mocks.loadServerNzSettings }));
 vi.mock("@/lib/central-lodge-link", () => ({ resolveLocalLodgeForCentralId: mocks.resolveLocalLodgeForCentralId }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
 vi.mock("@/lib/club-time/server", () => ({ clubTodayDateOnlyInstant: mocks.today }));
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: mocks.format }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     membershipType: { findUnique: mocks.membershipTypeFindUnique },
@@ -162,6 +164,7 @@ describe("syncOwnOtherLodgesFromFees (#77)", () => {
     mocks.otherLodgeUpdateMany.mockResolvedValue({ count: 1 });
     mocks.resolveLocalLodgeForCentralId.mockResolvedValue("lodge-1");
     mocks.today.mockResolvedValue(day("2026-07-01"));
+    mocks.format.mockResolvedValue({ currencyCode: "NZD", locale: "en-NZ" });
     mocks.seasonFindMany.mockResolvedValue([WINTER_2026, SUMMER_2026].map(asRow));
   });
 
@@ -194,6 +197,21 @@ describe("syncOwnOtherLodgesFromFees (#77)", () => {
         entityId: "ol-1",
         details: "Winter rate, Adult: $40.00 to $45.00; Summer season end date: blank to 2027-03-31 (lodge saved)",
       }),
+    );
+  });
+
+  it("records the rates in the club's currency, not a fixed dollar sign (#5748)", async () => {
+    mocks.format.mockResolvedValue({ currencyCode: "EUR", locale: "de-DE" });
+    mocks.otherLodgeFindUnique.mockResolvedValue({ ...stored, winterRateAdultCents: 4000 });
+    await syncOwnOtherLodgesFromFees("lodge saved", "admin-1");
+    const { details } = mocks.createAuditLog.mock.calls[0][0];
+    expect(details).toMatch(/^Winter rate, Adult: 40,00\s€ to 45,00\s€/);
+    expect(details).not.toContain("$");
+  });
+
+  it("states the central server's limit as a plain number, naming no currency (#5748)", () => {
+    expect(FEES_FILL_PROBLEM_TEXT["rate-too-high"]).toBe(
+      "Not filled: a Non-Member rate on the Fees page is over 99999.99, more than the central server takes.",
     );
   });
 

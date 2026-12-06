@@ -52,7 +52,7 @@ describe("other-lodge form: non-member rates", () => {
 
   it.each(["45.555", "-1", "abc", "4,5", "$45"])("refuses %s before saving", (typed) => {
     expect(formProblem(withRate(typed))).toBe(
-      "Enter the winter rate, adult. For $45.50, enter 45.50.",
+      "Enter the adult winter rate. For $45.50, enter 45.50.",
     );
   });
 
@@ -65,7 +65,7 @@ describe("other-lodge form: non-member rates", () => {
   it("writes both refusals in the club's own currency (#5748)", () => {
     const euro = { currencyCode: "EUR", locale: "de-DE" };
     expect(validateForm(withRate("abc"), euro)).toBe(
-      "Enter the winter rate, adult. For 45,50\u00a0€, enter 45.50.",
+      "Enter the adult winter rate. For 45,50\u00a0€, enter 45.50.",
     );
     expect(validateForm(withRate("100000"), euro)).toBe(
       "Winter rate, Adult can be at most 99.999,99\u00a0€.",
@@ -133,7 +133,7 @@ describe("other-lodge form: rates from the Fees page (#77)", () => {
     expect(formProblem(form)).toBeNull();
     expect(formPayload(form).ratesFromFees).toBe(true);
     // Off, the same form is refused as before.
-    expect(formProblem({ ...form, ratesFromFees: false })).toMatch(/Enter the winter rate/);
+    expect(formProblem({ ...form, ratesFromFees: false })).toMatch(/Enter the adult winter rate/);
   });
 
   it("sends no rates or dates while the switch is on, so a stale typed value cannot fail the save", () => {

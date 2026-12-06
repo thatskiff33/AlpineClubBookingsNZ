@@ -12,7 +12,7 @@ Bookings & Beds → Waitlist** (`/admin/waitlist`).
 The waitlist is gated by the **`waitlist`** module, which also gates the
 force-confirm action. Force-confirm itself sits in the **bookings** permission
 area, so a view-only bookings role can browse the queue but not act on it. Money
-is integer cents (shown as dollars); dates are NZ date-only lodge nights.
+is integer cents (shown in the club's currency); dates are NZ date-only lodge nights.
 
 One waitlist repair does not live on this page. **Return to waitlist**, for a
 free booking whose confirmation got half-way, sits on the booking's own page

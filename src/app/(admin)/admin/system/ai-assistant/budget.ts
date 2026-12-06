@@ -29,7 +29,8 @@ export type ParseBudgetResult =
   | { ok: false; error: string };
 
 /**
- * Parse a dollars-and-cents string into integer cents, enforcing the 0..$1,000
+ * Parse a typed amount in the club's currency (a plain number such as `10.00`)
+ * into integer cents, enforcing the 0..`AI_ASSISTANT_MAX_MONTHLY_BUDGET_CENTS`
  * bound and at most two decimal places. Rejects blanks, non-numbers, negatives,
  * and over-precise input so a fat-finger cannot silently truncate.
  */

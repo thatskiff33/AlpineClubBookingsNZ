@@ -7,8 +7,10 @@
  * Columns, matched case- and punctuation-insensitively:
  *  - a member: `Member ID`, or `Email` (narrowed by `First Name` / `Last Name`
  *    when several members share the address);
- *  - an amount: `Amount` as a plain number (`25`, `25.50`, `$1,200.00`) or
- *    `Amount Cents` in whole cents — one or the other, never both;
+ *  - an amount: `Amount` as a number with a decimal point (`25`, `25.50`);
+ *    a leading `$` and thousands commas are tolerated (`$1,200.00`), as
+ *    `parseOpeningCreditDollars` shows; or `Amount Cents` in whole cents — one
+ *    or the other, never both;
  *  - an optional `Description`, defaulting to `OPENING_CREDIT_DEFAULT_DESCRIPTION`.
  *
  * Browser-safe: no Prisma, no server imports.
