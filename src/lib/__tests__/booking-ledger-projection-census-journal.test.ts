@@ -75,6 +75,26 @@ describe("the JOURNAL comparison (#4627)", () => {
     expect(journalChargeComparison(row([nightA, nightB], charges(3000))).identity).toMatchObject({ status: "DISAGREE", deltaCents: 3000 });
   });
 
+  // #5355 review: a declined hand-back's close-out counts its whole amount while it stays kept; put back on the queue
+  // (the close-out reversed to zero) and later reduced, it is not read as a part close's rest. MUTATION: falling back
+  // to the close's unpaid rest for every task fails the reopened case by the 3000 reduction.
+  it("#5355: a declined hand-back's close-out agrees while kept, and still agrees once reopened and reduced", () => {
+    const task = { id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK" as const, settlementDirection: null, paymentId: null, lateCaptureApprovalIntentId: null,
+      occurrenceKey: null, reason: "" };
+    const charges = (closeOutCents: number) => ({
+      charged: true,
+      components: [
+        { account: "BOOKING_REVENUE" as const, chargeIdentity: CHARGE, liveGrossCents: 12000 },
+        { account: "BOOKING_REVENUE" as const, chargeIdentity: `booking:${B}:refund-close-out:task-1`, liveGrossCents: closeOutCents },
+      ],
+      bridgedLineIds: all(["n1", "n2"]),
+    });
+    const kept = { ...task, status: "DISMISSED" as const, dismissalOutcome: "CLUB_KEEPS" as const, amountCents: 9000, raisedAmountCents: 9000 };
+    expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [kept] }).identity).toMatchObject({ status: "AGREE", columnCents: 21000 });
+    const reopened = { ...task, status: "OPEN" as const, dismissalOutcome: null, amountCents: 6000, raisedAmountCents: 9000 };
+    expect(journalChargeComparison({ ...row([nightA, nightB], charges(0)), tasks: [reopened] }).identity).toMatchObject({ status: "AGREE", columnCents: 12000 });
+  });
+
   it("counts a kept late capture on the ledger side as the gross the journal still carries (#4516 M4d)", () => {
     const kept = {
       charged: true,
