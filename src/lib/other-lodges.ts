@@ -71,14 +71,13 @@ export const OTHER_LODGE_DATE_FIELDS = [
 ] as const;
 
 /**
- * The non-member rates (server API 2.2, triyder/AlpineClubBookingsNZ#61): per person per night, in the
- * club's currency incl. GST, a winter and a summer rate for each age group (triyder/AlpineClubBookingsNZ#77).
- * The club's currency because they are typed here or filled from the club's own
- * Fees page (`other-lodge-fees-sync.ts`), and nothing converts them; the central
- * server carries each as a plain number with no currency (#5748). Stored and
+ * The non-member rates (server API 2.2, triyder/AlpineClubBookingsNZ#61): per person per night, NZD incl.
+ * GST, a winter and a summer rate for each age group (triyder/AlpineClubBookingsNZ#77). NZD because
+ * they are the central server's New Zealand dollars, whatever the club's own
+ * currency (`SERVER_RATE_CURRENCY` in `@/lib/servernz-rate`; #5748). Stored and
  * handled here as INTEGER CENTS (INV-MONEY-001); the central server carries
- * whole units with a decimal fraction, and `@/lib/servernz-rate` is the only
- * place the two meet. Display only — nothing is charged from them.
+ * dollars, and `@/lib/servernz-rate` is the only place the two meet. Display
+ * only — nothing is charged from them.
  */
 export const OTHER_LODGE_RATE_FIELDS = [
   "winterRateUnder5Cents",

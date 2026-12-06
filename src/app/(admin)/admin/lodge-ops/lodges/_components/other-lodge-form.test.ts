@@ -62,13 +62,16 @@ describe("other-lodge form: non-member rates", () => {
     );
   });
 
-  it("writes both refusals in the club's own currency (#5748)", () => {
+  it("writes both refusals in the central server's NZ dollars, even for a euro club (#5748)", () => {
+    // The rates are the Alpine Central Server's NZD (`SERVER_RATE_CURRENCY`),
+    // not the club's currency; only the way the amount is written follows the
+    // club's locale.
     const euro = { currencyCode: "EUR", locale: "de-DE" };
     expect(validateForm(withRate("abc"), euro)).toBe(
-      "Enter the adult winter rate. For 45,50\u00a0€, enter 45.50.",
+      "Enter the adult winter rate. For 45,50\u00a0NZ$, enter 45.50.",
     );
     expect(validateForm(withRate("100000"), euro)).toBe(
-      "Winter rate, Adult can be at most 99.999,99\u00a0€.",
+      "Winter rate, Adult can be at most 99.999,99\u00a0NZ$.",
     );
   });
 

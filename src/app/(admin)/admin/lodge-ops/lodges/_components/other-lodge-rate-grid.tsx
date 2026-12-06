@@ -4,6 +4,7 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { MoneyInput } from "@/components/ui/money-input";
 import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { OTHER_LODGE_BOUNDS, type OtherLodgeRateField } from "@/lib/other-lodges";
+import { serverRateFormat } from "@/lib/servernz-rate";
 import {
   RATE_AGE_GROUPS,
   READ_ONLY_FIELD_CLASS,
@@ -45,9 +46,9 @@ export function OtherLodgeRateGrid({
   describedBy?: string;
   onRateChange: (field: OtherLodgeRateField, value: string) => void;
 }) {
-  // In the club's currency: typed here or filled from its own Fees page, and
-  // never converted (`OTHER_LODGE_RATE_FIELDS`; #5748).
-  const format = useClubFormat();
+  // The central server's NZ dollars, whatever the club's own currency
+  // (`SERVER_RATE_CURRENCY`; #5748).
+  const format = serverRateFormat(useClubFormat());
   return (
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium">

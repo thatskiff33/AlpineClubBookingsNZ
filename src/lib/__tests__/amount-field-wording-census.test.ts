@@ -100,6 +100,16 @@ const WORDING_EXEMPTIONS = new Map<string, readonly WordingExemption[]>([
     ],
   ],
   [
+    "src/lib/other-lodge-fees-sync.ts",
+    [
+      {
+        line: "return value instanceof Date ? formatDateOnly(value) : `$${formatCentsPlain(value)}`;",
+        reason:
+          "Builds the STORED audit details of a Fees-page fill. #5748 changed wording only and stored audit text must not change shape, so the pre-#5748 \"$1200.00\" form is kept on purpose for every club; it is not an amount box's label or refusal.",
+      },
+    ],
+  ],
+  [
     "src/lib/booking-invoice-pdf.ts",
     [
       {

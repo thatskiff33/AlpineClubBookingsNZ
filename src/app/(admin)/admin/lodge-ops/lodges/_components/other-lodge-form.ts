@@ -10,6 +10,7 @@ import {
 } from "@/lib/other-lodge-rate-tiers";
 import { seasonDatesProblem } from "@/lib/other-lodge-seasons";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
+import { serverRateFormat } from "@/lib/servernz-rate";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import {
   OTHER_LODGE_BOUNDS,
@@ -282,11 +283,13 @@ export function formProblem(form: OtherLodgeFormState, format: ClubFormat): stri
     const value = form.rates[field].trim();
     if (value === "") continue;
     const cents = parseDecimalDollarsToCents(value);
+    // The central server's NZ dollars, not the club's currency (#5748).
+    const rateFormat = serverRateFormat(format);
     if (cents === null) {
-      return invalidAmountMessage(format, { what: rateInSentence(field), exampleCents: 4_550 });
+      return invalidAmountMessage(rateFormat, { what: rateInSentence(field), exampleCents: 4_550 });
     }
     if (cents > OTHER_LODGE_BOUNDS.rateCentsMax) {
-      return `${rateFieldLabel(field)} can be at most ${formatCents(OTHER_LODGE_BOUNDS.rateCentsMax, format)}.`;
+      return `${rateFieldLabel(field)} can be at most ${formatCents(OTHER_LODGE_BOUNDS.rateCentsMax, rateFormat)}.`;
     }
   }
   // The season rules the save and the central server apply (triyder/AlpineClubBookingsNZ#75).

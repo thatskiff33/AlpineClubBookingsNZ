@@ -23,6 +23,8 @@ import {
 } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ClubFormatProvider } from "@/components/club-format-provider";
+
 import { DiagnosticsBudgetCard } from "../_components/diagnostics-budget-card";
 
 const mocks = vi.hoisted(() => ({ canEdit: true as boolean | undefined }));
@@ -170,5 +172,61 @@ describe("the server owns the number (#2378 decision 3)", () => {
     // A zero budget is a real, meaningful setting (it hard-offs paid calls), so
     // rendering one here would be a lie with operational consequences.
     expect(screen.queryByTestId("budget-input")).toBeNull();
+  });
+});
+
+/*
+  #5748 changed WORDING only. The draft's parse is the pre-#5748 one for every
+  club: exactly one leading literal "$" is stripped, whatever the club's
+  currency, and nothing else. A euro club therefore still takes "$25.00", and
+  no club takes a trailing sign.
+*/
+describe("the budget parse does not follow the club's currency (#5748)", () => {
+  const clubs = [
+    { name: "an NZD club (en-NZ)", currencyCode: "NZD", locale: "en-NZ" },
+    { name: "a euro club (de-DE)", currencyCode: "EUR", locale: "de-DE" },
+  ] as const;
+
+  for (const club of clubs) {
+    function renderFor() {
+      return render(
+        <ClubFormatProvider currencyCode={club.currencyCode} locale={club.locale}>
+          <DiagnosticsBudgetCard moduleEnabled />
+        </ClubFormatProvider>,
+      );
+    }
+
+    it(`accepts "$30.00" for ${club.name}`, async () => {
+      renderFor();
+      const input = await screen.findByTestId("budget-input");
+      fireEvent.change(input, { target: { value: "$30.00" } });
+      fireEvent.click(screen.getByTestId("budget-save"));
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+        "/api/admin/ai-diagnostics/settings",
+        expect.objectContaining({ method: "PUT", body: JSON.stringify({ monthlyBudgetCents: 3000 }) }),
+      ));
+    });
+
+    it(`refuses "30.00$" for ${club.name}`, async () => {
+      renderFor();
+      const input = await screen.findByTestId("budget-input");
+      fireEvent.change(input, { target: { value: "30.00$" } });
+      fireEvent.click(screen.getByTestId("budget-save"));
+      expect(await screen.findByText(/^Enter an amount\. For /)).toBeTruthy();
+      expect(fetch).not.toHaveBeenCalledWith(
+        "/api/admin/ai-diagnostics/settings",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+  }
+
+  it("labels the box in the club's currency while parsing the same way", async () => {
+    render(
+      <ClubFormatProvider currencyCode="EUR" locale="de-DE">
+        <DiagnosticsBudgetCard moduleEnabled />
+      </ClubFormatProvider>,
+    );
+    await screen.findByTestId("budget-input");
+    expect(screen.getByText("Monthly budget (EUR)")).toBeTruthy();
   });
 });
