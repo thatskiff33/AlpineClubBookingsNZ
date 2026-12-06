@@ -20,7 +20,7 @@ import {
 } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
-import { sanitizeForJson } from "@/lib/xero-sync";
+import { redactSensitiveRecord } from "@/lib/redact-sensitive-json";
 import {
   findSubscriptionInvoice,
   shouldBackfillMembershipStatus,
@@ -1025,11 +1025,13 @@ describe("withXeroRetry", () => {
   describe("the error thrown after a try that went unanswered (#5473)", () => {
     const rejection = (statusCode: number, headers: Record<string, string> = {}) =>
       JSON.stringify({ response: { statusCode, headers, body: {} }, body: {} })
+    // `sanitizeForJson` (xero-sync, which opens a database client) is this.
+    const storedAsFailXeroSyncOperationStoresIt = (error: unknown) => JSON.parse(JSON.stringify(redactSensitiveRecord(error)))
     const minuteLimit = { "retry-after": "0", "x-rate-limit-problem": "minute" }
     const thrownBy = async (...replies: unknown[]) => {
       const fn = vi.fn(() => Promise.reject(replies[Math.min(fn.mock.calls.length, replies.length) - 1]))
       const error = await withXeroRetry(fn, { maxRetries: 2, maxWaitSec: 0, armTransientBreaker: false }).catch((thrown: unknown) => thrown)
-      return { error, calls: fn.mock.calls.length, provesRefusal: responseProvesXeroRefusedCreate(sanitizeForJson(error)) }
+      return { error, calls: fn.mock.calls.length, provesRefusal: responseProvesXeroRefusedCreate(storedAsFailXeroSyncOperationStoresIt(error)) }
     }
 
     it("a 5xx then a minute rate limit until the tries run out is not proof of a refusal", async () => {

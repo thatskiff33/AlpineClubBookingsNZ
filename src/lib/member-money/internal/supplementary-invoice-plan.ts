@@ -269,10 +269,10 @@ export function coveredSliceDocument(
  * that could explain it went without line tax and its outcome is unknown (a
  * lost reply). Either that attempt raised the document and the tax is Xero's
  * own, or this one did and Xero changed the tax sent. The safeguard does not
- * pause on it (`INV-INT-041`); the manifest records a TAX_CENTS conflict, the
- * lines sent and no coverage, so finance finds the document among the export
- * conflicts, as `confirmBilledPrimaryInvoice` records a reply it cannot hold
- * to the journal.
+ * pause on it (the same reasoning as `INV-INT-041`); the manifest records a
+ * TAX_CENTS conflict with the lines sent and no coverage, and a warning is
+ * logged, as `confirmBilledPrimaryInvoice` records a reply it cannot hold to
+ * the journal. No admin screen lists manifest conflicts yet.
  *
  * Otherwise a re-plan whose lines carry other tax than was sent (the journal
  * moved in between) is TAX_CENTS; a reply billing other stay or fee cents is

@@ -142,7 +142,7 @@ export async function readEarlierXeroAttempts(idempotencyKey: string): Promise<E
  * before), or when its lines bill other amounts; the manifest records either
  * as its own conflict.
  *
- * Which earlier attempts count (`INV-INT-041`). For a supplementary invoice
+ * Which earlier attempts count (the same reasoning as `INV-INT-041`). For a supplementary invoice
  * or an edit's credit note, `earlierAttemptSentOtherLineTax`: one that billed
  * the same total, unless its stored response proves Xero refused it. An
  * attempt whose outcome is unknown (a lost reply, a timeout, a 5xx, still in

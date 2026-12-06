@@ -804,12 +804,12 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   line's GST (the stand-in rounds half up, as the app's own figure does),
   whether it keeps an idempotency key for a request that created nothing, and
   whether a validation refusal echoes the document under an all-zero id.
-  Two limits of the stored history: an operation stores its last call's reply,
-  so a create whose reply was lost, retried in the same run and then refused
-  reads as refused though the first request may have raised the document; and
-  an outbox row is reused across attempts, so only its last attempt is read.
-  Either can pause the overrides on a document Xero did not change; finance
-  checks it and resumes.
+  An operation stores only its last try's reply, so a refusal that follows a
+  try Xero left unanswered in the same call (a 5xx or a timeout, then a 429)
+  carries a mark from `withXeroRetry` and reads as unknown, not refused. One
+  limit of the stored history remains: an outbox row is reused across
+  attempts, so only its last attempt is read. It can pause the overrides on a
+  document Xero did not change; finance checks it and resumes.
   Documents sent before the release, or while paused, keep Xero's own GST;
   nothing already sent is touched or re-sent.
 

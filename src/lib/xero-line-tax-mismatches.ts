@@ -52,7 +52,8 @@ export interface EarlierXeroAttempt {
 /**
  * #5473: whether an earlier attempt under the same idempotency key billed what
  * this attempt bills and sent other line tax, and may have raised the document
- * (`INV-INT-041`: every attempt counts unless its outcome is REFUSED). Xero
+ * (every attempt counts unless its outcome is REFUSED: the same reasoning as
+ * `INV-INT-041`). Xero
  * answers a replayed create with the document the first request raised, so its
  * reply may then hold that attempt's tax, not this one's. An earlier attempt
  * billing another total (a restated amount) is another document and never

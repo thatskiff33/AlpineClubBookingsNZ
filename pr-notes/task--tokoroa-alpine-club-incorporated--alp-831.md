@@ -63,13 +63,14 @@ a line's GST (the stand-in rounds half up); whether it keeps an idempotency
 key for a request that created nothing; and whether a validation refusal
 echoes the document under an all-zero id (the refusal test ignores one).
 
-Limits of the stored history, stated and not fixed here. An operation stores
-its last call's reply, so a create whose reply was lost, retried inside the
-same run and then refused reads as refused. An outbox row is reused across
-attempts, so only its last attempt is read. Either can pause the overrides on
-a document Xero did not change; finance checks it and resumes.
+A limit of the stored history, stated and not fixed here: an outbox row is
+reused across attempts, so only its last attempt is read. It can pause the
+overrides on a document Xero did not change; finance checks it and resumes.
+(A refusal that follows a try Xero left unanswered in the same call, such as
+a 5xx then a 429, is marked by `withXeroRetry` and read as unknown, not
+refused.)
 
-- None — built to the plan in #5473 (journal GST behind the same safeguard; #5208's owner decision of 18 Nov 2026 covered the primary invoice only and is not cited for these kinds).
+- None — built to the plan in #5473 (journal GST behind the same safeguard; [PR #5384](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5384) (merged) built the journal GST and its safeguard for the primary invoice only).
 
 ## Concurrency And Lock Impact
 
