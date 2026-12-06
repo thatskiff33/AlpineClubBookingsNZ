@@ -53,11 +53,9 @@ export interface MappingsForm {
 }
 
 /** Each part of the form beside its last saved copy. */
-interface MappingsFormSnapshot {
-  accounts: { saved: AccountMappings; current: AccountMappings };
-  hutFees: { saved: HutFeeMap; current: HutFeeMap };
-  joiningFees: { saved: EntranceFeeMap; current: EntranceFeeMap };
-}
+type MappingsFormSnapshot = {
+  [Part in keyof MappingsForm]: { saved: MappingsForm[Part]; current: MappingsForm[Part] };
+};
 
 /** The body each route is sent, or `null` for a route whose part is unchanged. */
 interface MappingsSaveRequests {

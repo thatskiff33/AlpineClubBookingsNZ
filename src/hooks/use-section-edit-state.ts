@@ -223,7 +223,6 @@ type LoadOptions<T> =
     }
   | { load?: undefined; loadErrorFallback?: undefined; loadOnMount?: undefined };
 
-
 export type UseSectionEditStateOptions<T extends object> = LoadOptions<T> & {
   /**
    * Seed value for props-seeded cards, and the value a card with a `load` falls
