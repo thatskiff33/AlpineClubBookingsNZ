@@ -19,7 +19,7 @@
  */
 
 import * as React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 
@@ -119,6 +119,16 @@ function mappingRows(overrides: Record<string, { code: string | null; itemCode?:
     base[key] = { code: value.code, itemCode: value.itemCode ?? null };
   }
   return base;
+}
+
+/**
+ * The account picker on the mapping row with this label. The label is the
+ * row's own `<p>`: another row's notice can name the same mapping in a `<span>`.
+ */
+function pickerOnRow(label: string): HTMLSelectElement {
+  const row = screen.getByText(label, { selector: "p" }).closest("div.grid");
+  if (!row) throw new Error(`no mapping row for ${label}`);
+  return within(row as HTMLElement).getByRole("combobox");
 }
 
 describe("a mappings load failure (#2934)", () => {
@@ -226,6 +236,8 @@ describe("a refused save (#5235)", () => {
     mountPanel(mappingRows({}));
     await screen.findByText("Goodwill & Write-Offs");
     fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
+    // An unchanged form cannot save (#5735), so choose an account first.
+    fireEvent.change(pickerOnRow("Goodwill & Write-Offs"), { target: { value: "429" } });
     mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
       if (url === "/api/admin/xero/account-mappings" && init?.method === "PUT") throw new Error(refusal);
       throw new Error(`unexpected fetch ${url}`);
@@ -244,6 +256,9 @@ describe("a refused save (#5235)", () => {
     mountPanel(mappingRows({ hutFeeRefunds: { code: "429" } }));
     await screen.findByText("Goodwill & Write-Offs");
     fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
+    // An unchanged form cannot save (#5735): change a mapping other than the
+    // refused one, so Hut Fee Refunds still holds the code the server refuses.
+    fireEvent.change(pickerOnRow("Goodwill & Write-Offs"), { target: { value: "429" } });
     mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
       if (url === "/api/admin/xero/account-mappings" && init?.method === "PUT") {
         throw new XeroRequestError(refusal, { error: refusal, key: "hutFeeRefunds" });
@@ -256,10 +271,7 @@ describe("a refused save (#5235)", () => {
     for (const alert of screen.getAllByRole("alert")) expect(alert.textContent).toBe(refusal);
 
     // Choosing another account takes the row's copy away; the top one stays until the next save.
-    const refundsPicker = screen
-      .getAllByRole("combobox")
-      .find((select) => (select as HTMLSelectElement).value === "429")!;
-    fireEvent.change(refundsPicker, { target: { value: "200" } });
+    fireEvent.change(pickerOnRow("Hut Fee Refunds"), { target: { value: "200" } });
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });
