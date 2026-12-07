@@ -309,6 +309,16 @@ one button that reaches Xero at all only asks it a question.
 the account mappings and credit-note items together, and the hut-fee and
 joining-fee items together. It sends only the group or groups you changed.
 
+**Refresh Xero reference data** asks Xero again for its accounts and items.
+Pressed while you are editing, it renews only those two lists: your unsaved
+changes stay exactly as they are and the editor stays open (#5753). Pressed
+with the editor closed, it also re-reads the saved mappings. A chosen code the
+lists do not hold, such as an account archived or an item deleted in Xero,
+stays chosen and its own field says so, whether or not you are editing. The
+item list holds the items Xero has marked as sold, so an item no longer sold
+is flagged too. Choose another code, or refresh again if the account or item
+is new in Xero.
+
 Each account mapping offers only the kind of Xero account it can use: a bank
 mapping lists bank accounts, an income mapping lists revenue accounts, and so
 on.

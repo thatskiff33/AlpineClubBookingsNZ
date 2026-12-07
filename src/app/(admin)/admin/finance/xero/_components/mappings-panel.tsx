@@ -30,6 +30,7 @@ import {
   ACCOUNT_MAPPING_KEYS,
   MAPPING_DESCRIPTIONS,
   MAPPING_LABELS,
+  mappingCodeMissingFromChart,
 } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
 import { mappingsFormChanged, mappingsFormRequests, type MappingsForm } from "./mappings-form-changes"
@@ -66,6 +67,22 @@ function toItemCodeOnly(entranceFees: ItemCodeResponse["entranceFees"]): Entranc
     Object.entries(entranceFees ?? {}).map(([key, value]) => [key, { itemCode: value.itemCode ?? null }]),
   )
 }
+/** The Xero lists the pickers offer, each with when the app's copy was read. */
+type XeroReferenceData = { accounts: AccountsResponse; items: ItemsResponse }
+
+/**
+ * Reads the Xero accounts and items the pickers offer: the app's stored copy,
+ * or Xero itself when `forceRefresh` ("Refresh Xero reference data").
+ */
+async function readXeroReferenceData(forceRefresh: boolean): Promise<XeroReferenceData> {
+  const refreshSuffix = forceRefresh ? "?refresh=1" : ""
+  const [accounts, items] = await Promise.all([
+    fetchJson<AccountsResponse>(`/api/admin/xero/chart-of-accounts${refreshSuffix}`, undefined, "Failed to load Xero accounts"),
+    fetchJson<ItemsResponse>(`/api/admin/xero/items${refreshSuffix}`, undefined, "Failed to load Xero items"),
+  ])
+  return { accounts, items }
+}
+
 type MembershipTypesResponse = {
   membershipTypes?: Array<HutFeeRateType & { isActive: boolean }>
 }
@@ -83,6 +100,7 @@ const FALLBACK_AGE_TIERS = [
 ]
 
 const LOAD_FALLBACK = "Failed to load account mappings"
+const REFRESH_FALLBACK = "Failed to refresh the Xero reference data"
 const SAVE_FALLBACK = "Failed to save mappings"
 
 /**
@@ -164,23 +182,25 @@ export function MappingsPanel({
   // finance:edit); a finance:view admin sees them read-only (#1940).
   const canEdit = useAdminAreaEditAccess("finance")
 
+  const showXeroReferenceData = ({ accounts, items }: XeroReferenceData) => {
+    setChartOfAccounts(accounts.accounts ?? [])
+    setAccountCacheMeta(accounts.cache ?? null)
+    setXeroItems(items.items ?? [])
+    setItemCacheMeta(items.cache ?? null)
+  }
+
   // Reads the three saved parts the form edits, and keeps the reference data
   // (accounts, items, grid dimensions) the form is drawn from beside them.
   const loadMappings = async (options?: { forceRefresh?: boolean }): Promise<MappingsForm> => {
     try {
-      const refreshSuffix = options?.forceRefresh ? "?refresh=1" : ""
-      const [mappings, accounts, items, itemCodes, membershipTypes, ageTierSettings] = await Promise.all([
+      const [mappings, referenceData, itemCodes, membershipTypes, ageTierSettings] = await Promise.all([
         fetchJson<AccountMappings>("/api/admin/xero/account-mappings", undefined, LOAD_FALLBACK),
-        fetchJson<AccountsResponse>(`/api/admin/xero/chart-of-accounts${refreshSuffix}`, undefined, "Failed to load Xero accounts"),
-        fetchJson<ItemsResponse>(`/api/admin/xero/items${refreshSuffix}`, undefined, "Failed to load Xero items"),
+        readXeroReferenceData(options?.forceRefresh ?? false),
         fetchJson<ItemCodeResponse>("/api/admin/xero/item-code-mappings", undefined, "Failed to load item code mappings"),
         fetchJson<MembershipTypesResponse>("/api/admin/membership-types", undefined, "Failed to load membership types"),
         fetchJson<AgeTierSettingsResponse>("/api/admin/age-tier-settings", undefined, "Failed to load age tiers"),
       ])
-      setChartOfAccounts(accounts.accounts ?? [])
-      setAccountCacheMeta(accounts.cache ?? null)
-      setXeroItems(items.items ?? [])
-      setItemCacheMeta(items.cache ?? null)
+      showXeroReferenceData(referenceData)
       const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
       setRateTypes(currentTypes)
       const bookableTierSettings = (ageTierSettings.settings ?? []).filter(
@@ -289,12 +309,26 @@ export function MappingsPanel({
     successTarget: panelRef,
   })
 
-  // Refresh re-reads the saved parts too and closes the editor, so unsaved
-  // edits are discarded (#5753 tracks keeping them).
+  // Refresh asks Xero for its accounts and items again. With the editor closed
+  // it re-reads the saved parts beside them. With it open it renews those two
+  // lists and nothing else (#5753): the officer's unsaved edits, and the saved
+  // copy they are compared with, stay exactly as they are. A choice the new
+  // lists no longer hold stays chosen, and its own field says so.
   const refreshReferenceData = async () => {
     setRefreshingReferenceData(true)
     try {
-      await section.reload(() => loadMappings({ forceRefresh: true }))
+      if (!section.editing) {
+        await section.reload(() => loadMappings({ forceRefresh: true }))
+        return
+      }
+      // Both messages are cleared first, as `reload` clears them.
+      section.setError("")
+      section.setSuccess("")
+      try {
+        showXeroReferenceData(await readXeroReferenceData(true))
+      } catch (err) {
+        section.setError(xeroRefusal(err, REFRESH_FALLBACK).message)
+      }
     } finally {
       setRefreshingReferenceData(false)
     }
@@ -445,11 +479,13 @@ function CreditItemRow({
             <SelectContent>
               <SelectItem value="__none__"><span className="text-muted-foreground">Not configured</span></SelectItem>
               {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
+              <UnofferedItemOption code={currentItemCode} items={items} />
             </SelectContent>
           </Select>
         ) : (
           <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{matchedItem ? `${matchedItem.code} - ${matchedItem.name}` : currentItemCode || <span className="text-muted-foreground">Not configured</span>}</p>
         )}
+        <ItemNotListedNotice code={currentItemCode} items={items} />
       </div>
     </div>
   )
@@ -477,10 +513,15 @@ function HutFeeTable({
   const renderCell = (mapKey: string, label: string) => {
     const currentCode = codes[mapKey]?.itemCode ?? null
     const matchedItem = items.find((item) => item.code === currentCode)
-    return isEditingMappings ? (
-      <ItemSelect currentCode={currentCode} items={items} label={label} onChange={(value) => setCodes((prev) => updateHutFeeMap(prev, mapKey, value))} />
-    ) : (
-      <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem?.code ?? currentCode ?? "Not set"}</span>
+    return (
+      <>
+        {isEditingMappings ? (
+          <ItemSelect currentCode={currentCode} items={items} label={label} onChange={(value) => setCodes((prev) => updateHutFeeMap(prev, mapKey, value))} />
+        ) : (
+          <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem?.code ?? currentCode ?? "Not set"}</span>
+        )}
+        <ItemNotListedNotice code={currentCode} items={items} compact />
+      </>
     )
   }
   return (
@@ -585,7 +626,10 @@ function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEdi
               return (
                 <tr key={key} className="border-b last:border-0">
                   <td className="p-2 font-medium text-foreground">{label}</td>
-                  <td className="p-2">{isEditingMappings ? <ItemSelect currentCode={currentCode} items={items} label={`${label} joining fee`} onChange={(value) => setCodes((prev) => updateEntranceItem(prev, key, value))} /> : <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem ? matchedItem.code : currentCode || "Not set"}</span>}</td>
+                  <td className="p-2">
+                    {isEditingMappings ? <ItemSelect currentCode={currentCode} items={items} label={`${label} joining fee`} onChange={(value) => setCodes((prev) => updateEntranceItem(prev, key, value))} /> : <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem ? matchedItem.code : currentCode || "Not set"}</span>}
+                    <ItemNotListedNotice code={currentCode} items={items} compact />
+                  </td>
                 </tr>
               )
             })}
@@ -605,8 +649,37 @@ function ItemSelect({ currentCode, items, onChange, label }: { currentCode: stri
       <SelectContent>
         <SelectItem value="__none__"><span className="text-muted-foreground">Not set</span></SelectItem>
         {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
+        <UnofferedItemOption code={currentCode} items={items} />
       </SelectContent>
     </Select>
+  )
+}
+
+// The chosen code as an option of its own when the Xero item list does not
+// hold it (#5753): a picker whose value is not among its options shows
+// nothing, which reads as "not set" for a code that is still stored or staged.
+function UnofferedItemOption({ code, items }: { code: string | null | undefined; items: XeroItem[] }) {
+  if (!code || items.some((item) => item.code === code)) return null
+  return <SelectItem value={code}>{code}</SelectItem>
+}
+
+/**
+ * Says, beside its field, that the chosen item code is not in the Xero item
+ * list (#5753): an item deleted or re-coded in Xero is otherwise only a bare
+ * code, and a refresh pressed part-way through an edit keeps the officer's
+ * choice instead of dropping it. Read as an account code is read against the
+ * chart (`mappingCodeMissingFromChart`), and like the account row an empty
+ * list (Xero not connected, or nothing read yet) says nothing. `compact` is
+ * the wording for a grid cell.
+ */
+function ItemNotListedNotice({ code, items, compact = false }: { code: string | null | undefined; items: XeroItem[]; compact?: boolean }) {
+  if (items.length === 0 || !mappingCodeMissingFromChart(code, items)) return null
+  return (
+    <p className="mt-1 text-xs text-warning-11">
+      {compact
+        ? "Not in the Xero item list."
+        : "This code is not in the list of items read from the connected Xero organisation: the item may have been deleted, given a new code, or no longer marked as sold. Choose another item here, or refresh the Xero reference data if the item is new."}
+    </p>
   )
 }
 
