@@ -51,6 +51,7 @@ import { readCaptureRecorder } from "@/lib/additional-capture-recorder";
 import { readCreditReleaseReceiptInvoiceId } from "@/lib/credit-release-xero-payment";
 import { listDuplicateCaptureRefundIntentIds } from "@/lib/duplicate-capture-ownership";
 import logger from "@/lib/logger";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { prisma } from "@/lib/prisma";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 
@@ -74,6 +75,8 @@ export async function findCapturesXeroNeverReceived(
     listDuplicateCaptureRefundIntentIds({ bookingId: payment.bookingId, store: db }),
     db.paymentTransaction.findMany({
       where: { paymentId: payment.id, stripePaymentIntentId: { in: asked } },
+      // Ordered: the recorder read below takes an intent's first row (its capture) for the change id.
+      orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
       select: { stripePaymentIntentId: true, kind: true, source: true, bookingModificationId: true, reason: true },
     }),
   ]);
