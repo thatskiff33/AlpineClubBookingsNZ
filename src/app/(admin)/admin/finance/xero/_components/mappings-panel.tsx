@@ -4,7 +4,6 @@ import Link from "next/link"
 import { adminHref } from "@/lib/admin-hubs"
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
@@ -26,12 +25,10 @@ import {
 } from "./hut-fee-grid"
 import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
 import { useClubTime } from "@/components/club-time-provider"
-import {
-  ACCOUNT_MAPPING_KEYS,
-  MAPPING_DESCRIPTIONS,
-  MAPPING_LABELS,
-} from "@/lib/xero-account-mapping-keys"
+import { ACCOUNT_MAPPING_KEYS } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
+import { fieldsNotInXeroLists } from "./mapping-code-lists"
+import { CreditItemRow, ItemCodeCell } from "./item-code-fields"
 import { mappingsFormChanged, mappingsFormRequests, type MappingsForm } from "./mappings-form-changes"
 import {
   CREDIT_ITEM_MAPPING_KEYS,
@@ -42,7 +39,6 @@ import {
 import { xeroSectionId } from "./types"
 import type {
   AccountMappings,
-  CreditItemMappingKey,
   EntranceFeeMap,
   HutFeeMap,
   XeroAccount,
@@ -66,6 +62,23 @@ function toItemCodeOnly(entranceFees: ItemCodeResponse["entranceFees"]): Entranc
     Object.entries(entranceFees ?? {}).map(([key, value]) => [key, { itemCode: value.itemCode ?? null }]),
   )
 }
+
+/** The Xero lists the pickers offer, each with when the app's copy was read. */
+type XeroReferenceData = { accounts: AccountsResponse; items: ItemsResponse }
+
+/**
+ * Reads the Xero accounts and items the pickers offer: the app's stored copy,
+ * or Xero itself when `forceRefresh` ("Refresh Xero reference data").
+ */
+async function readXeroReferenceData(forceRefresh: boolean): Promise<XeroReferenceData> {
+  const refreshSuffix = forceRefresh ? "?refresh=1" : ""
+  const [accounts, items] = await Promise.all([
+    fetchJson<AccountsResponse>(`/api/admin/xero/chart-of-accounts${refreshSuffix}`, undefined, "Failed to load Xero accounts"),
+    fetchJson<ItemsResponse>(`/api/admin/xero/items${refreshSuffix}`, undefined, "Failed to load Xero items"),
+  ])
+  return { accounts, items }
+}
+
 type MembershipTypesResponse = {
   membershipTypes?: Array<HutFeeRateType & { isActive: boolean }>
 }
@@ -82,6 +95,16 @@ const FALLBACK_AGE_TIERS = [
   { tier: "ADULT", label: "Adult" },
 ]
 
+/** The hut-fee grid's age-tier columns from the saved settings, in their saved order. */
+function bookableAgeTierColumns(settings: AgeTierSettingsResponse["settings"]): Array<{ tier: string; label: string }> {
+  return (settings ?? [])
+    // NOT_APPLICABLE is the organisation/school classification — never a
+    // hut-fee item-code column (#1440).
+    .filter((setting) => setting.tier !== "NOT_APPLICABLE")
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map(({ tier, label }) => ({ tier, label }))
+}
+
 const LOAD_FALLBACK = "Failed to load account mappings"
 const SAVE_FALLBACK = "Failed to save mappings"
 
@@ -92,6 +115,38 @@ const SAVE_FALLBACK = "Failed to save mappings"
  */
 function xeroRefusal(err: unknown, fallback: string): ApiRefusalError {
   return new ApiRefusalError(err instanceof Error ? err.message : fallback)
+}
+
+/**
+ * An edit-mode refresh (#5753): Xero's fresh accounts and items, read without
+ * touching the form. Its failure is its own message, kept apart from the
+ * section's error, so a refresh never replaces or clears a message it did not
+ * raise, such as a partial save's. `announcement` is read out, through a
+ * permanently mounted status region (#2160 pattern), when the fresh lists newly
+ * leave a chosen code unlisted; each such field also says so itself.
+ */
+async function refreshListsKeepingEdits(input: {
+  form: MappingsForm
+  accounts: XeroAccount[]
+  items: XeroItem[]
+  hutFeeCellKeys: string[]
+}): Promise<{ referenceData: XeroReferenceData | null; announcement: string; error: string }> {
+  const { form, hutFeeCellKeys } = input
+  try {
+    const referenceData = await readXeroReferenceData(true)
+    const before = fieldsNotInXeroLists(form, input.accounts, input.items, hutFeeCellKeys)
+    const after = fieldsNotInXeroLists(form, referenceData.accounts.accounts ?? [], referenceData.items.items ?? [], hutFeeCellKeys)
+    const newlyUnlisted = [...after].some((field) => !before.has(field))
+    return {
+      referenceData,
+      announcement: newlyUnlisted ? "Some codes chosen here are not in the refreshed Xero lists. Each is marked beside its field." : "",
+      error: "",
+    }
+  } catch (err) {
+    // `fetchJson` words the failure itself; this says what it means here.
+    const reason = err instanceof Error ? ` ${err.message}` : ""
+    return { referenceData: null, announcement: "", error: `The Xero accounts and items were not refreshed, and your unsaved changes are kept.${reason}` }
+  }
 }
 
 /**
@@ -151,6 +206,9 @@ export function MappingsPanel({
   const [accountCacheMeta, setAccountCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
   const [itemCacheMeta, setItemCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
   const [refreshingReferenceData, setRefreshingReferenceData] = useState(false)
+  // An edit-mode refresh's own failure and announcement (`refreshListsKeepingEdits`).
+  const [refreshError, setRefreshError] = useState("")
+  const [refreshAnnouncement, setRefreshAnnouncement] = useState("")
   // #5235 review: a refused save about one mapping is shown on that row too.
   // It stands while the row still holds the code that was refused.
   const [rowRefusal, setRowRefusal] = useState<{ key: string; code: string | null; message: string } | null>(null)
@@ -164,37 +222,29 @@ export function MappingsPanel({
   // finance:edit); a finance:view admin sees them read-only (#1940).
   const canEdit = useAdminAreaEditAccess("finance")
 
+  const showXeroReferenceData = ({ accounts, items }: XeroReferenceData) => {
+    setChartOfAccounts(accounts.accounts ?? [])
+    setAccountCacheMeta(accounts.cache ?? null)
+    setXeroItems(items.items ?? [])
+    setItemCacheMeta(items.cache ?? null)
+  }
+
   // Reads the three saved parts the form edits, and keeps the reference data
   // (accounts, items, grid dimensions) the form is drawn from beside them.
   const loadMappings = async (options?: { forceRefresh?: boolean }): Promise<MappingsForm> => {
     try {
-      const refreshSuffix = options?.forceRefresh ? "?refresh=1" : ""
-      const [mappings, accounts, items, itemCodes, membershipTypes, ageTierSettings] = await Promise.all([
+      const [mappings, referenceData, itemCodes, membershipTypes, ageTierSettings] = await Promise.all([
         fetchJson<AccountMappings>("/api/admin/xero/account-mappings", undefined, LOAD_FALLBACK),
-        fetchJson<AccountsResponse>(`/api/admin/xero/chart-of-accounts${refreshSuffix}`, undefined, "Failed to load Xero accounts"),
-        fetchJson<ItemsResponse>(`/api/admin/xero/items${refreshSuffix}`, undefined, "Failed to load Xero items"),
+        readXeroReferenceData(options?.forceRefresh ?? false),
         fetchJson<ItemCodeResponse>("/api/admin/xero/item-code-mappings", undefined, "Failed to load item code mappings"),
         fetchJson<MembershipTypesResponse>("/api/admin/membership-types", undefined, "Failed to load membership types"),
         fetchJson<AgeTierSettingsResponse>("/api/admin/age-tier-settings", undefined, "Failed to load age tiers"),
       ])
-      setChartOfAccounts(accounts.accounts ?? [])
-      setAccountCacheMeta(accounts.cache ?? null)
-      setXeroItems(items.items ?? [])
-      setItemCacheMeta(items.cache ?? null)
+      showXeroReferenceData(referenceData)
       const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
       setRateTypes(currentTypes)
-      const bookableTierSettings = (ageTierSettings.settings ?? []).filter(
-        // NOT_APPLICABLE is the organisation/school classification — never a
-        // hut-fee item-code column (#1440).
-        (setting) => setting.tier !== "NOT_APPLICABLE",
-      )
-      if (bookableTierSettings.length > 0) {
-        setAgeTiers(
-          [...bookableTierSettings]
-            .sort((a, b) => a.sortOrder - b.sortOrder)
-            .map(({ tier, label }) => ({ tier, label })),
-        )
-      }
+      const tierColumns = bookableAgeTierColumns(ageTierSettings.settings)
+      if (tierColumns.length > 0) setAgeTiers(tierColumns)
       return {
         accounts: mappings,
         // Only cells the grid shows are kept, so a save sends back nothing else (#5628).
@@ -289,12 +339,29 @@ export function MappingsPanel({
     successTarget: panelRef,
   })
 
-  // Refresh re-reads the saved parts too and closes the editor, so unsaved
-  // edits are discarded (#5753 tracks keeping them).
+  // Refresh asks Xero for its accounts and items again. With the editor closed
+  // it re-reads the saved parts beside them. With it open it renews those two
+  // lists and nothing else (#5753, `refreshListsKeepingEdits`). An editor opened
+  // on nothing, after a failed load, has no edits to keep: Refresh is then
+  // still the retry that reads the saved parts (#5203).
   const refreshReferenceData = async () => {
     setRefreshingReferenceData(true)
+    setRefreshError("")
+    setRefreshAnnouncement("")
     try {
-      await section.reload(() => loadMappings({ forceRefresh: true }))
+      if (!section.editing || !form) {
+        await section.reload(() => loadMappings({ forceRefresh: true }))
+        return
+      }
+      const outcome = await refreshListsKeepingEdits({
+        form,
+        accounts: chartOfAccounts,
+        items: xeroItems,
+        hutFeeCellKeys: allHutFeeCellKeys(rateTypes, ageTiers.map((t) => t.tier)),
+      })
+      if (outcome.referenceData) showXeroReferenceData(outcome.referenceData)
+      setRefreshAnnouncement(outcome.announcement)
+      setRefreshError(outcome.error)
     } finally {
       setRefreshingReferenceData(false)
     }
@@ -335,6 +402,7 @@ export function MappingsPanel({
   return (
     <div>
       {viewOnlyBanner}
+      <div role="status" className="sr-only">{refreshAnnouncement}</div>
     <SectionCard
       id={xeroSectionId("mappings")}
       title="Account Mappings"
@@ -368,6 +436,7 @@ export function MappingsPanel({
               {refreshingReferenceData ? "Refreshing..." : "Refresh Xero reference data"}
             </Button>
           </div>
+          {refreshError ? <p role="alert" className="text-sm text-danger">{refreshError}</p> : null}
           <h3 className="text-sm font-semibold text-foreground">Account Code Mappings</h3>
           {form ? ACCOUNT_MAPPING_KEYS.map((key) => (
             <AccountMappingRow
@@ -417,44 +486,6 @@ export function MappingsPanel({
   )
 }
 
-function CreditItemRow({
-  mappingKey,
-  mappings,
-  setMappings,
-  items,
-  isEditingMappings,
-}: {
-  mappingKey: CreditItemMappingKey
-  mappings: AccountMappings
-  setMappings: (update: (prev: AccountMappings) => AccountMappings) => void
-  items: XeroItem[]
-  isEditingMappings: boolean
-}) {
-  const currentItemCode = mappings[mappingKey]?.itemCode
-  const matchedItem = items.find((item) => item.code === currentItemCode)
-  return (
-    <div className="grid grid-cols-3 items-start gap-4">
-      <div>
-        <p className="text-sm font-medium">{MAPPING_LABELS[mappingKey]}</p>
-        <p className="text-xs text-muted-foreground">{MAPPING_DESCRIPTIONS[mappingKey]}</p>
-      </div>
-      <div className="col-span-2">
-        {isEditingMappings ? (
-          <Select value={currentItemCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], itemCode: value === "__none__" ? null : value } }))}>
-            <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} item`}><SelectValue placeholder="Select item..." /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__"><span className="text-muted-foreground">Not configured</span></SelectItem>
-              {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        ) : (
-          <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{matchedItem ? `${matchedItem.code} - ${matchedItem.name}` : currentItemCode || <span className="text-muted-foreground">Not configured</span>}</p>
-        )}
-      </div>
-    </div>
-  )
-}
-
 function HutFeeTable({
   isEditingMappings,
   items,
@@ -474,15 +505,15 @@ function HutFeeTable({
 }) {
   const tierValues = ageTiers.map((t) => t.tier)
   const hiddenClears = isEditingMappings ? hiddenHutFeeClearCount(savedCodes, codes, rateTypes, tierValues) : 0
-  const renderCell = (mapKey: string, label: string) => {
-    const currentCode = codes[mapKey]?.itemCode ?? null
-    const matchedItem = items.find((item) => item.code === currentCode)
-    return isEditingMappings ? (
-      <ItemSelect currentCode={currentCode} items={items} label={label} onChange={(value) => setCodes((prev) => updateHutFeeMap(prev, mapKey, value))} />
-    ) : (
-      <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem?.code ?? currentCode ?? "Not set"}</span>
-    )
-  }
+  const renderCell = (mapKey: string, label: string) => (
+    <ItemCodeCell
+      editing={isEditingMappings}
+      code={codes[mapKey]?.itemCode ?? null}
+      items={items}
+      label={label}
+      onChange={(code) => setCodes((prev) => updateHutFeeMap(prev, mapKey, code))}
+    />
+  )
   return (
     <>
       <h3 className="text-sm font-semibold text-foreground">Hut Fee Item Codes</h3>
@@ -579,16 +610,20 @@ function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEdi
         <table className="w-full border-collapse text-sm">
           <thead><tr>{["Category", "Xero Item"].map((heading) => <th key={heading} className="border-b p-2 text-left font-medium text-muted-foreground">{heading}</th>)}</tr></thead>
           <tbody>
-            {([{ key: "ADULT", label: "Adult" }, { key: "YOUTH", label: "Youth" }, { key: "CHILD", label: "Child" }, { key: "FAMILY", label: "Family" }] as const).map(({ key, label }) => {
-              const currentCode = codes[key]?.itemCode ?? null
-              const matchedItem = items.find((item) => item.code === currentCode)
-              return (
-                <tr key={key} className="border-b last:border-0">
-                  <td className="p-2 font-medium text-foreground">{label}</td>
-                  <td className="p-2">{isEditingMappings ? <ItemSelect currentCode={currentCode} items={items} label={`${label} joining fee`} onChange={(value) => setCodes((prev) => updateEntranceItem(prev, key, value))} /> : <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem ? matchedItem.code : currentCode || "Not set"}</span>}</td>
-                </tr>
-              )
-            })}
+            {([{ key: "ADULT", label: "Adult" }, { key: "YOUTH", label: "Youth" }, { key: "CHILD", label: "Child" }, { key: "FAMILY", label: "Family" }] as const).map(({ key, label }) => (
+              <tr key={key} className="border-b last:border-0">
+                <td className="p-2 font-medium text-foreground">{label}</td>
+                <td className="p-2">
+                  <ItemCodeCell
+                    editing={isEditingMappings}
+                    code={codes[key]?.itemCode ?? null}
+                    items={items}
+                    label={`${label} joining fee`}
+                    onChange={(code) => setCodes((prev) => updateEntranceItem(prev, key, code))}
+                  />
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -596,35 +631,21 @@ function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEdi
   )
 }
 
-// `label` names the table cell the select sits in (row and column), because a
-// cell's headers are not a select's accessible name (#4466, axe button-name).
-function ItemSelect({ currentCode, items, onChange, label }: { currentCode: string | null; items: XeroItem[]; onChange: (value: string) => void; label: string }) {
-  return (
-    <Select value={currentCode ?? "__none__"} onValueChange={onChange}>
-      <SelectTrigger className="w-full min-w-[140px]" aria-label={`Xero item for ${label}`}><SelectValue placeholder="Not set" /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="__none__"><span className="text-muted-foreground">Not set</span></SelectItem>
-        {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
-      </SelectContent>
-    </Select>
-  )
-}
-
 // "Not set" drops the cell from the grid; the save names it as cleared
 // (`hutFeeSaveBody`, #5707).
-function updateHutFeeMap(prev: HutFeeMap, mapKey: string, value: string): HutFeeMap {
+function updateHutFeeMap(prev: HutFeeMap, mapKey: string, code: string | null): HutFeeMap {
   const next = { ...prev }
-  if (value === "__none__") delete next[mapKey]
-  else next[mapKey] = { itemCode: value }
+  if (code === null) delete next[mapKey]
+  else next[mapKey] = { itemCode: code }
   return next
 }
 
-function updateEntranceItem(prev: EntranceFeeMap, key: string, value: string): EntranceFeeMap {
+function updateEntranceItem(prev: EntranceFeeMap, key: string, code: string | null): EntranceFeeMap {
   const next = { ...prev }
-  if (value === "__none__") {
+  if (code === null) {
     if (next[key]) next[key] = { itemCode: null }
   } else {
-    next[key] = { itemCode: value }
+    next[key] = { itemCode: code }
   }
   return next
 }
