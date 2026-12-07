@@ -93,7 +93,7 @@ export interface ClubTaxChangedRange {
 
 export type ClubTaxWriteRefusal =
   | { refused: "not-future"; earliest: CalendarDate }
-  | { refused: "charges-in-range"; from: CalendarDate; until: CalendarDate; bookings: number; subscriptionCharges: number }
+  | { refused: "charges-in-range"; from: CalendarDate; until: CalendarDate; bookings: number; subscriptionCharges: number; subscriptions: number }
   | { refused: "return-record-missing" }
   | { refused: "xero-code-missing" }
   | { refused: "xero-code"; message: string }
@@ -231,7 +231,7 @@ async function anchoredChargeRefusal(
     const charges = await tx.membershipSubscriptionCharge.count({ where: { createdAt } });
     const subscriptions = await tx.memberSubscription.count({ where: { createdAt } });
     if (bookings + charges + subscriptions > 0) {
-      return { refused: "charges-in-range", from: range.from, until: range.until, bookings, subscriptionCharges: charges + subscriptions };
+      return { refused: "charges-in-range", from: range.from, until: range.until, bookings, subscriptionCharges: charges, subscriptions };
     }
   }
   return null;
@@ -349,7 +349,11 @@ export async function saveClubTaxPeriod({
 
   return prisma.$transaction(
     async (tx): Promise<ClubTaxWriteOutcome> => {
-      const plan = planSave(await loadClubTaxSchedule(tx), period, replacing);
+      const current = await loadClubTaxSchedule(tx);
+      // A Xero-off code is derived from the schedule: one that moved since is judged afresh.
+      const rederived = periodOf(input, { xeroOn, schedule: current, replacing });
+      if (isRefusal(rederived) || !samePeriodValues(rederived, period)) return { refused: "stale" };
+      const plan = planSave(current, period, replacing);
       if ("refusal" in plan) return plan.refusal;
       const refusal = dateRefusal(plan.ranges, zone) ?? (await anchoredChargeRefusal(tx, plan.ranges, zone));
       if (refusal) return refusal;

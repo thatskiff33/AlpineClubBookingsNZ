@@ -105,15 +105,17 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
         { status: 400 },
       );
     case "charges-in-range": {
-      const counts = [
+      const counts = new Intl.ListFormat("en-NZ", { type: "conjunction" }).format([
         refusal.bookings > 0 ? plural(refusal.bookings, "booking", "bookings") : null,
-        refusal.subscriptionCharges > 0 ? plural(refusal.subscriptionCharges, "subscription record", "subscription records") : null,
-      ].filter(Boolean).join(" and ");
+        refusal.subscriptionCharges > 0 ? plural(refusal.subscriptionCharges, "subscription charge", "subscription charges") : null,
+        refusal.subscriptions > 0 ? plural(refusal.subscriptions, "subscription", "subscriptions") : null,
+      ].filter((count) => count !== null));
       return NextResponse.json(
         {
           error: `That would change the tax from ${refusal.from} to ${refusal.until}, but ${counts} were made in that time and keep the treatment they were made under. Past tax can only change where nothing was charged.`,
           bookings: refusal.bookings,
           subscriptionCharges: refusal.subscriptionCharges,
+          subscriptions: refusal.subscriptions,
         },
         { status: 409 },
       );

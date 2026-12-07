@@ -232,6 +232,18 @@ describe("a change to today's treatment", () => {
     expect(h.readXeroTaxRates).not.toHaveBeenCalled();
   });
 
+  it("with Xero off, refuses stale when the period its code came from changed before the transaction", async () => {
+    h.flags.xeroIntegration = false;
+    seed({ id: "default", effectiveFrom: "2010-10-01", xeroTaxType: "OUTPUT3" }, { id: "p1", effectiveFrom: "2026-07-05", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null });
+    // Another admin's save lands between this one's plan and its transaction.
+    h.prisma.$transaction.mockImplementationOnce(async (callback: (client: unknown) => unknown) => {
+      h.rows.find((row) => row.id === "default")!.xeroTaxType = "OUTPUT2";
+      return callback(h.tx);
+    });
+    await expect(save(registered("2026-08-01", { taxRateBasisPoints: 1700 }))).resolves.toEqual({ refused: "stale" });
+    nothingWritten();
+  });
+
   it("re-checks the date inside the transaction, so a Xero read that crosses club midnight cannot start a period today", async () => {
     // Club midnight in Auckland (NZST, UTC+12) falls at 12:00 UTC on the frozen day.
     h.readXeroTaxRates.mockImplementation(async () => {
@@ -283,7 +295,8 @@ describe("recording the club's history (ALP-757)", () => {
       from: "2020-04-01",
       until: "2026-04-01",
       bookings: 3,
-      subscriptionCharges: 2,
+      subscriptionCharges: 0,
+      subscriptions: 2,
     });
     nothingWritten();
   });
@@ -322,6 +335,7 @@ describe("recording the club's history (ALP-757)", () => {
       until: "2015-01-01",
       bookings: 1,
       subscriptionCharges: 0,
+      subscriptions: 0,
     });
     h.tx.booking.count.mockResolvedValue(0);
     await expect(save(registered("2015-01-01"), "2010-10-01")).resolves.toMatchObject({ changed: true });

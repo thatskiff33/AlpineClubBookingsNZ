@@ -267,6 +267,19 @@ describe("PUT and DELETE", () => {
     expect(body.error).toMatch(/2020-04-01 to 2026-04-01, but 4 bookings were made/);
   });
 
+  it("name a subscription and its charge apart, never as two of one kind", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 2);
+    h.tx.behaviour.set("membershipSubscriptionCharge.count", () => 1);
+    h.tx.behaviour.set("memberSubscription.count", () => 1);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; subscriptionCharges: number; subscriptions: number };
+    expect(body).toMatchObject({ subscriptionCharges: 1, subscriptions: 1 });
+    expect(body.error).toContain("but 2 bookings, 1 subscription charge and 1 subscription were made");
+  });
+
   it("refuse to delete the first period", async () => {
     expect((await del({ effectiveFrom: "2010-10-01", confirmed: true })).status).toBe(409);
   });
