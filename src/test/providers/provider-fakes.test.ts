@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { STRIPE_WEBHOOK_EVENT_TYPES } from "@/lib/stripe-webhook-events";
-import { XeroFake, XeroValidationError } from "./xero-fake";
+import { XeroFake, XeroNotFoundError, XeroValidationError } from "./xero-fake";
 import { StripeFake, StripeFakeError } from "./stripe-fake";
 
 function xeroSetup() {
@@ -88,6 +88,36 @@ describe("Xero state and rejection atomicity", () => {
     xero.deletePayment(p.paymentID);
     expect(xero.snapshot().creditNotes[0].status).toBe("VOIDED");
     expect(() => xero.payCreditNote("after-void", credit.creditNoteID, 1)).toThrow("valid status");
+  });
+});
+
+describe("Xero contact groups (#5476)", () => {
+  const groupOf = (xero: XeroFake, id: string) => xero.snapshot().contactGroups.find(g => g.contactGroupID === id)!;
+
+  it("adds a contact once, replays a key, and refuses a reused key with a different group", () => {
+    const { xero, contact } = xeroSetup();
+    const couple = xero.createContactGroup("Couple");
+    const family = xero.createContactGroup("Family");
+    xero.addContactsToGroup("add", couple.contactGroupID, [contact.contactID]);
+    xero.addContactsToGroup("add", couple.contactGroupID, [contact.contactID]);
+    xero.addContactsToGroup("add-again", couple.contactGroupID, [contact.contactID]);
+    expect(groupOf(xero, couple.contactGroupID).contactIDs).toEqual([contact.contactID]);
+    expect(() => xero.addContactsToGroup("add", family.contactGroupID, [contact.contactID])).toThrow(XeroValidationError);
+    expect(groupOf(xero, family.contactGroupID).contactIDs).toEqual([]);
+  });
+
+  it("answers 404 for a deleted group and for removing a contact that is not in the group", () => {
+    const { xero, contact } = xeroSetup();
+    const couple = xero.createContactGroup("Couple");
+    expect(() => xero.removeContactFromGroup(couple.contactGroupID, contact.contactID)).toThrow(XeroNotFoundError);
+    xero.addContactsToGroup("add", couple.contactGroupID, [contact.contactID]);
+    xero.removeContactFromGroup(couple.contactGroupID, contact.contactID);
+    expect(groupOf(xero, couple.contactGroupID).contactIDs).toEqual([]);
+    xero.deleteContactGroup(couple.contactGroupID);
+    expect(() => xero.addContactsToGroup("late", couple.contactGroupID, [contact.contactID])).toThrow(XeroNotFoundError);
+    // A refused add leaves its key free, as every other refusal does.
+    expect(() => xero.addContactsToGroup("late", "missing-group", [contact.contactID])).toThrow(XeroNotFoundError);
+    expect(groupOf(xero, couple.contactGroupID).status).toBe("DELETED");
   });
 });
 

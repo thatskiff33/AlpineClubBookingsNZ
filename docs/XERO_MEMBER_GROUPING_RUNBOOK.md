@@ -129,6 +129,39 @@ scheduled maintenance window.
    group. Members left in a now-unreferenced group are not touched by the
    system; remove them in Xero manually if desired.
 
+## Turning on grouping by subscription category (#5476)
+
+Category grouping is a second axis beside the mode and rules (`INV-INT-049`).
+It is off until a category is mapped, and it works under any mode, `None`
+included.
+
+1. **Make the groups in Xero** (for example "Couples", "Families"). The app
+   never creates, renames or deletes a Xero group.
+2. **Refresh from Xero** on the grouping surface so the new groups appear in
+   the picker.
+3. **Map the categories** under **Groups by subscription category**. Leave a
+   category on **No group** to keep its members out of every mapped group. A
+   group already used by a type or age rule is not offered, and the server
+   refuses it (409).
+4. **Dry run.** Each member line shows a **category add** beside the type add;
+   the call estimate counts both adds. A mapping change moves the grouping
+   fingerprint, so any earlier dry run is refused (`rules_changed`).
+5. **Bulk re-sync** as in steps 6 and 7 above.
+
+After the first run, members move when their current-season category changes,
+one at a time or with **Set Subscription Category** (which re-syncs every
+member it changes once, after the save). A failed member is a `FAILED` row
+under **Xero → Operations**; the next dry run and bulk re-sync repair it.
+
+- **Season change.** Grouping follows the current season. Nothing re-syncs
+  when the season turns: once members' new-season categories are set, run the
+  dry run and bulk re-sync.
+- **Clearing a mapping, re-pointing it, or deleting a category** leaves its
+  members in the old group: that group is no longer one the app manages.
+  Remove them in Xero if you need to.
+- **Unmapped category.** A member whose category has no group is taken out of
+  the mapped category groups and added to none.
+
 ## Member import — mapping modes (#2108)
 
 `/admin/xero` → **Setup Tools** → **Import Members from Xero** creates local
@@ -243,9 +276,10 @@ Rules and guarantees:
   ("all tiers") rule and a migrated single-tier `[X]` rule fingerprint
   **identically** to the old null / scalar values, so the **first post-deploy
   resync sees no spurious churn** — only genuinely new 2+-tier rules move it.
-- **`None` mode is a total no-op.** Selecting `None` leaves every existing Xero
-  group membership untouched and stops all managed adds/removes, including on
-  the membership-cancellation path.
+- **`None` mode with no category mapped is a total no-op.** Selecting `None`
+  leaves every existing Xero group membership untouched and stops all managed
+  adds/removes, including on the membership-cancellation path. With a
+  subscription category mapped, `None` still groups by category (`INV-INT-008`).
 - The legacy `AgeTierXeroAcceptedContactGroup` table was **dropped** by the E13
   contract migration `20260720120000` (#1939) — no deployed code queried or
   joined it after E8. The `AgeTierSetting.xeroContactGroupId/Name` columns were

@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   ruleFindMany: vi.fn(),
   resolveMembershipTypePolicyForMember: vi.fn(),
   refreshFinancialYearConfig: vi.fn(),
+  categoryGroupFindMany: vi.fn(),
+  assignmentFindUnique: vi.fn(),
+  assignmentFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/financial-year-server", () => ({
@@ -15,7 +18,16 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroGroupingSettings: { findUnique: mocks.settingsFindUnique },
     xeroContactGroupRule: { findMany: mocks.ruleFindMany },
+    xeroSubscriptionCategoryGroup: { findMany: mocks.categoryGroupFindMany },
+    seasonalMembershipAssignment: {
+      findUnique: mocks.assignmentFindUnique,
+      findMany: mocks.assignmentFindMany,
+    },
   },
+}));
+
+vi.mock("@/lib/club-time-zone-runtime", () => ({
+  readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland",
 }));
 
 vi.mock("@/lib/membership-type-policy", () => ({
@@ -29,6 +41,25 @@ import {
   resolveMemberGroupingForMember,
   type XeroGroupingRule,
 } from "@/lib/xero-member-grouping";
+import {
+  resolveCategoryGroupingForMember,
+  resolveCategoryGroupingsForMembers,
+  type XeroCategoryGroupMapping,
+} from "@/lib/xero-category-grouping";
+
+const mappings: XeroCategoryGroupMapping[] = [
+  { subscriptionCategoryId: "cat-couple", isIndividual: false, groupId: "g-couple", groupName: "Couples" },
+  { subscriptionCategoryId: "cat-individual", isIndividual: true, groupId: "g-single", groupName: "Singles" },
+];
+
+function dbMapping(mapping: XeroCategoryGroupMapping) {
+  return {
+    subscriptionCategoryId: mapping.subscriptionCategoryId,
+    groupId: mapping.groupId,
+    groupName: mapping.groupName,
+    subscriptionCategory: { isBuiltIn: mapping.isIndividual },
+  };
+}
 
 const rules: XeroGroupingRule[] = [
   { membershipTypeId: null, ageTiers: ["ADULT"], kind: "MANAGED", groupId: "g-adult", groupName: "Adults", sortOrder: 0 },
@@ -51,6 +82,7 @@ describe("xero-member-grouping DB loaders", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.ruleFindMany.mockResolvedValue(rules.map(dbRule));
+    mocks.categoryGroupFindMany.mockResolvedValue([]);
   });
 
   describe("getXeroGroupingMode", () => {
@@ -83,6 +115,14 @@ describe("xero-member-grouping DB loaders", () => {
 
     // The universe names no season. Resolving the year-end here would put a
     // possible Xero read in front of every cancellation's group removal.
+    // #5476: a cancelled member leaves mapped category groups too, even when
+    // no grouping mode is set.
+    it("adds every mapped category group, also under NONE", async () => {
+      mocks.settingsFindUnique.mockResolvedValue({ mode: "NONE" });
+      mocks.categoryGroupFindMany.mockResolvedValue(mappings.map(dbMapping));
+      expect((await getManagedGroupUniverse()).sort()).toEqual(["g-couple", "g-single"]);
+    });
+
     it("never resolves the club's year-end", async () => {
       mocks.settingsFindUnique.mockResolvedValue({ mode: "MEMBERSHIP_TYPE_AND_AGE" });
       await getManagedGroupUniverse();
@@ -96,7 +136,12 @@ describe("xero-member-grouping DB loaders", () => {
     // NONE must not start one (#5259).
     it("does not resolve the club's year-end under NONE", async () => {
       mocks.settingsFindUnique.mockResolvedValue({ mode: "NONE" });
-      expect(await loadXeroGroupingContext()).toEqual({ mode: "NONE", activeRules: rules });
+      expect(await loadXeroGroupingContext()).toEqual({
+        mode: "NONE",
+        activeRules: rules,
+        categoryMappings: [],
+        yearEndMonth: null,
+      });
       expect(mocks.refreshFinancialYearConfig).not.toHaveBeenCalled();
     });
 
@@ -106,7 +151,22 @@ describe("xero-member-grouping DB loaders", () => {
       expect(await loadXeroGroupingContext()).toEqual({
         mode: "MEMBERSHIP_TYPE_AND_AGE",
         activeRules: rules,
+        categoryMappings: [],
         yearEndMonth: 6,
+      });
+    });
+
+    // #5476: the category axis groups at the current season, so a mapping
+    // needs the year-end even with no grouping mode.
+    it("carries the year-end and the mappings under NONE once a category is mapped", async () => {
+      mocks.settingsFindUnique.mockResolvedValue({ mode: "NONE" });
+      mocks.categoryGroupFindMany.mockResolvedValue(mappings.map(dbMapping));
+      mocks.refreshFinancialYearConfig.mockResolvedValue(3);
+      expect(await loadXeroGroupingContext()).toEqual({
+        mode: "NONE",
+        activeRules: rules,
+        categoryMappings: mappings,
+        yearEndMonth: 3,
       });
     });
   });
@@ -116,7 +176,7 @@ describe("xero-member-grouping DB loaders", () => {
       const res = await resolveMemberGroupingForMember({
         memberId: "m1",
         ageTier: "ADULT",
-        context: { mode: "NONE", activeRules: rules },
+        context: { mode: "NONE", activeRules: rules, categoryMappings: [], yearEndMonth: null },
       });
       expect(res.skippedReason).toBe("grouping_mode_none");
       expect(mocks.resolveMembershipTypePolicyForMember).not.toHaveBeenCalled();
@@ -129,7 +189,7 @@ describe("xero-member-grouping DB loaders", () => {
       const res = await resolveMemberGroupingForMember({
         memberId: "m1",
         ageTier: "ADULT",
-        context: { yearEndMonth: 3, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules },
+        context: { yearEndMonth: 3, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules, categoryMappings: [] },
       });
       // type+null(2) beats tier-only ADULT(1) -> g-life wins
       expect(res.managedGroup?.id).toBe("g-life");
@@ -149,7 +209,7 @@ describe("xero-member-grouping DB loaders", () => {
         await resolveMemberGroupingForMember({
           memberId: "m1",
           ageTier: "ADULT",
-          context: { yearEndMonth, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules },
+          context: { yearEndMonth, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules, categoryMappings: [] },
           now: new Date("2026-06-15T00:00:00.000Z"),
         });
         expect(mocks.resolveMembershipTypePolicyForMember).toHaveBeenCalledWith(
@@ -166,9 +226,51 @@ describe("xero-member-grouping DB loaders", () => {
       const res = await resolveMemberGroupingForMember({
         memberId: "m1",
         ageTier: "ADULT",
-        context: { yearEndMonth: 3, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules },
+        context: { yearEndMonth: 3, mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: rules, categoryMappings: [] },
       });
       expect(res.managedGroup?.id).toBe("g-adult");
+    });
+  });
+
+  describe("category axis loaders (#5476)", () => {
+    const active = { mode: "NONE" as const, activeRules: rules, categoryMappings: mappings, yearEndMonth: 3 };
+
+    it("reads no assignment while no category is mapped", async () => {
+      const off = { mode: "MEMBERSHIP_TYPE_AND_AGE" as const, activeRules: rules, categoryMappings: [], yearEndMonth: 3 };
+      expect((await resolveCategoryGroupingForMember({ memberId: "m1", context: off })).skippedReason).toBe("category_grouping_off");
+      expect((await resolveCategoryGroupingsForMembers({ memberIds: ["m1"], context: off })).get("m1")?.skippedReason).toBe("category_grouping_off");
+      expect(mocks.assignmentFindUnique).not.toHaveBeenCalled();
+      expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+    });
+
+    it("places a member by their current-season category, read at the grouping season", async () => {
+      mocks.assignmentFindUnique.mockResolvedValue({ subscriptionCategoryId: "cat-couple" });
+      const res = await resolveCategoryGroupingForMember({
+        memberId: "m1",
+        context: active,
+        now: new Date("2026-06-15T00:00:00.000Z"),
+      });
+      expect(res.managedGroup).toEqual({ id: "g-couple", name: "Couples" });
+      // A 31 March year-end puts 15 June 2026 in the 2026 season.
+      expect(mocks.assignmentFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { memberId_seasonYear: { memberId: "m1", seasonYear: 2026 } } }),
+      );
+    });
+
+    it("treats no current-season assignment, and an assignment with no category, as Individual", async () => {
+      mocks.assignmentFindUnique.mockResolvedValue(null);
+      expect((await resolveCategoryGroupingForMember({ memberId: "m1", context: active })).managedGroup?.id).toBe("g-single");
+      mocks.assignmentFindMany.mockResolvedValue([
+        { memberId: "m1", subscriptionCategoryId: "cat-couple" },
+        { memberId: "m2", subscriptionCategoryId: null },
+      ]);
+      const batch = await resolveCategoryGroupingsForMembers({ memberIds: ["m1", "m2", "m3"], context: active });
+      expect([...batch].map(([id, res]) => [id, res.managedGroup?.id])).toEqual([
+        ["m1", "g-couple"],
+        ["m2", "g-single"],
+        ["m3", "g-single"],
+      ]);
+      expect(mocks.assignmentFindMany).toHaveBeenCalledTimes(1);
     });
   });
 });

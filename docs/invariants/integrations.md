@@ -53,22 +53,29 @@ only the ID heading lines were added.
 
 ### INV-INT-006
 
-- A single club-level mode governs member auto-grouping: `NONE`,
-  `MEMBERSHIP_TYPE`, or `MEMBERSHIP_TYPE_AND_AGE` (`XeroGroupingSettings`
-  singleton). Grouping rules live in one table, `XeroContactGroupRule`
-  (`MANAGED` = the group the sync adds; `ACCEPTED` = tolerated, never removed).
+- A single club-level mode governs member auto-grouping by membership type and
+  age: `NONE`, `MEMBERSHIP_TYPE`, or `MEMBERSHIP_TYPE_AND_AGE`
+  (`XeroGroupingSettings` singleton). Its rules live in one table,
+  `XeroContactGroupRule` (`MANAGED` = the group the sync adds; `ACCEPTED` =
+  tolerated, never removed). Subscription category is a second, independent
+  axis with its own table (`INV-INT-049`).
 
 ### INV-INT-007
 
-- The system NEVER deletes a Xero contact group. It only adds/removes a
-  contact's *membership* of groups in the "managed universe" = groupIds
-  referenced by ACTIVE rules that are applicable under the current mode.
-  Xero groups not referenced by any active rule are never touched.
+- The system NEVER creates, renames or deletes a Xero contact group. It only
+  adds/removes a contact's *membership* of groups in the "managed universe" =
+  groupIds referenced by ACTIVE rules that are applicable under the current
+  mode, plus every group a subscription category is mapped to (`INV-INT-049`).
+  Xero groups outside that universe are never touched.
 
 ### INV-INT-008
 
-- `NONE` mode is a total no-op — the per-member sync short-circuits before any
-  Xero call, and the cancellation path performs no managed removals.
+- Grouping is inactive when the mode is `NONE` and no subscription category
+  is mapped (`isXeroGroupingActive`, the one predicate every short-circuit
+  asks). Inactive grouping is a total no-op — the per-member sync
+  short-circuits before any Xero call, the dry run has no diff, and the
+  cancellation path performs no managed removals. `NONE` with a category
+  mapped groups by category alone.
 
 ### INV-INT-009
 
@@ -1255,3 +1262,60 @@ only when it names an email the app sent, to that address.
 Pinned by `delivery-status-notification.test.ts`,
 `mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
 one on PostgreSQL.
+
+## Xero grouping by subscription category (#5476)
+
+### INV-INT-049
+
+A club may put members in existing Xero contact groups by their
+subscription category, beside the type and age axis.
+
+- **Opt in.** `XeroSubscriptionCategoryGroup` maps a category to one existing
+  Xero group; no row means the axis is off and nothing changes. Mapping and
+  clearing are finance edit, audited `XERO_CATEGORY_GROUP_SET` and
+  `XERO_CATEGORY_GROUP_CLEARED`.
+- **Which category.** The member's current-season
+  `SeasonalMembershipAssignment.subscriptionCategoryId`, at the same season as
+  the type axis. Null, or no assignment, is Individual, which may be mapped.
+- **Placement.** A member is added to their category's group and removed from
+  every other mapped group. A member whose category has no group is removed
+  from all of them and added to none.
+- **One axis per group.** A group a `XeroContactGroupRule` names is refused as
+  a category group (409), and the reverse. The check takes no lock, so two
+  officers saving one group to both axes at once can both succeed; the merge
+  (`INV-INT-050`) still never removes a group either axis keeps.
+- **Leaving members behind.** Clearing a mapping, re-pointing it, or deleting
+  the category (its mapping cascades; the delete audit names it) takes that
+  group out of the universe: nobody is removed from it, now or later.
+- **No automatic re-sync.** A mapping change, and a new season, re-groups
+  nobody. Members move on their next trigger (a current-season category,
+  type or age change; the bulk category save reconciles every changed member
+  once a category is mapped) or by the dry-run-first bulk re-sync
+  (`INV-INT-015`).
+- **Not portable.** Group ids belong to one Xero organisation, so mappings
+  are not in Export & Import.
+
+Pinned by `xero-member-grouping.test.ts`, `xero-member-grouping-loaders.test.ts`,
+`xero-category-groups-sync.test.ts` and the member-grouping `route.test.ts`.
+
+### INV-INT-050
+
+Both grouping axes are planned against one read of the contact and merged,
+and a club that maps no category writes exactly what it wrote before.
+
+- **One read.** `syncManagedXeroContactGroupForMember` reads the contact once,
+  plans each axis with `planMemberGroupingSync` and merges them with
+  `planMemberGroupingAxes`: at most one add per axis, type first, each under
+  its own add key; removals are either axis's, less any group either axis
+  keeps the member in. The rest of `INV-INT-014` holds per add.
+- **Unchanged without a mapping.** The ledger payload and its idempotency
+  key, the rules fingerprint and the planned digest are byte-identical to the
+  pre-category code while no category is mapped. A mapping, a re-pointed
+  mapping or a planned category add moves them, so a dry run recorded before
+  the change is refused (`rules_changed`).
+- **Off the outbox.** Like the type axis, the sync calls Xero directly,
+  outside transactions, through `callXeroApi`'s retry and rate limits. A
+  failure is a `FAILED` ledger row; repair is the dry run and bulk re-sync.
+
+Pinned by `xero-category-groups-sync.test.ts`, `xero-member-grouping.test.ts`
+and `xero-member-grouping-resync.test.ts`.

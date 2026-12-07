@@ -49,7 +49,8 @@ export const XERO_CALLS_PER_MINUTE = 60;
  * create (a member the search matches spends the second call on nothing, so two
  * is the ceiling). With grouping ON the funnel's tail also runs
  * `syncManagedXeroContactGroupForMember`, which short-circuits before any
- * provider call ONLY when the mode is `NONE`; otherwise it reads the contact
+ * provider call ONLY when grouping is inactive (mode `NONE` and no
+ * subscription category mapped, #5476); otherwise it reads the contact
  * back (`getContact`) and may then write group membership. So three is the
  * floor and four the realistic ceiling.
  *

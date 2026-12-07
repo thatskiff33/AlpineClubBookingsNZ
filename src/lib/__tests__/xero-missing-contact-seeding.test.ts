@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     organisation: { findMany: vi.fn() },
     xeroContactCache: { findMany: vi.fn() },
     xeroGroupingSettings: { findUnique: vi.fn() },
+    xeroSubscriptionCategoryGroup: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     xeroObjectLink: { findFirst: vi.fn() },
     xeroSyncOperation: { create: vi.fn(), findFirst: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -928,6 +929,18 @@ describe("the chunk is sized from what a member really costs (#2939 review)", ()
 
     expect(snapshot.chunkSize).toBe(DEFAULT_SEEDING_CHUNK_WITH_GROUPING);
     expect(snapshot.chunkSize).toBeLessThan(DEFAULT_SEEDING_CHUNK);
+  });
+
+  // #5476: a mapped subscription category runs the same grouping tail.
+  it("uses the SMALLER size when only a subscription category is mapped", async () => {
+    givenTree({ members: [member()], groupingMode: "NONE" });
+    mocks.prisma.xeroSubscriptionCategoryGroup.findMany.mockResolvedValueOnce([
+      { subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples", subscriptionCategory: { isBuiltIn: false } },
+    ]);
+
+    const snapshot = await getXeroMissingContactSnapshot();
+
+    expect(snapshot.chunkSize).toBe(DEFAULT_SEEDING_CHUNK_WITH_GROUPING);
   });
 
   it("keeps every size inside half a minute of Xero's budget", async () => {

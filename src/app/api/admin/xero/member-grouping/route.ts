@@ -12,6 +12,11 @@ import { ageTierEnum, canonicalizeAgeTiers } from "@/lib/age-tier-schema";
 import { getXeroContactGroups, getXeroContactGroupCacheLastRefreshedAt } from "@/lib/xero-contact-groups";
 import { isXeroConnected } from "@/lib/xero-token-store";
 import { getXeroGroupingMode } from "@/lib/xero-member-grouping";
+import {
+  RULE_GROUP_IS_CATEGORY_GROUP,
+  saveXeroCategoryGroup,
+  xeroGroupServesCategories,
+} from "@/lib/xero-category-group-admin";
 import { recordXeroMemberGroupingDryRun, runXeroMemberGroupingBulkResyncChunk, StaleDryRunError } from "@/lib/xero-member-grouping-resync";
 
 function requireFinanceEdit(
@@ -54,6 +59,18 @@ const postSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("delete-rule"), id: z.string().min(1) }),
   z.object({ action: z.literal("toggle-rule"), id: z.string().min(1), isActive: z.boolean() }),
+  // Subscription-category axis (#5476): map a category to an existing Xero
+  // group, or clear its mapping. The app never creates a Xero group.
+  z.object({
+    action: z.literal("set-category-group"),
+    subscriptionCategoryId: z.string().trim().min(1),
+    groupId: z.string().trim().min(1).max(100),
+    groupName: z.string().trim().min(1).max(255).nullable().optional(),
+  }),
+  z.object({
+    action: z.literal("clear-category-group"),
+    subscriptionCategoryId: z.string().trim().min(1),
+  }),
   z.object({ action: z.literal("dry-run"), limit: z.number().int().min(1).max(1000).optional() }),
   z.object({
     action: z.literal("bulk-resync"),
@@ -72,7 +89,7 @@ const postSchema = z.discriminatedUnion("action", [
 ]);
 
 async function loadConfig() {
-  const [mode, rules, groups, lastRefreshedAt, membershipTypes] = await Promise.all([
+  const [mode, rules, groups, lastRefreshedAt, membershipTypes, subscriptionCategories, categoryGroups] = await Promise.all([
     getXeroGroupingMode(),
     prisma.xeroContactGroupRule.findMany({
       orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
@@ -95,6 +112,15 @@ async function loadConfig() {
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { id: true, name: true },
     }),
+    // Archived categories are listed too: members can still hold one this
+    // season, and a mapping on one keeps applying (#5476).
+    prisma.subscriptionCategory.findMany({
+      orderBy: [{ isBuiltIn: "desc" }, { isActive: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, isActive: true, isBuiltIn: true },
+    }),
+    prisma.xeroSubscriptionCategoryGroup.findMany({
+      select: { subscriptionCategoryId: true, groupId: true, groupName: true },
+    }),
   ]);
 
   const ageTiers: AgeTier[] = ["INFANT", "CHILD", "YOUTH", "ADULT", "NOT_APPLICABLE"];
@@ -116,6 +142,8 @@ async function loadConfig() {
     lastRefreshedAt,
     membershipTypes,
     ageTiers,
+    subscriptionCategories,
+    categoryGroups,
   };
 }
 
@@ -168,6 +196,10 @@ async function isDuplicateRuleShape(
   });
   return Boolean(existing);
 }
+
+// One Xero group serves one axis (#5476, INV-INT-049).
+const categoryGroupConflict = () =>
+  NextResponse.json({ error: RULE_GROUP_IS_CATEGORY_GROUP }, { status: 409 });
 
 const duplicateResponse = () =>
   NextResponse.json(
@@ -222,6 +254,7 @@ export async function POST(request: NextRequest) {
       case "create-rule": {
         const rule = normalizeRule(data);
         if (await isDuplicateRuleShape(rule)) return duplicateResponse();
+        if (await xeroGroupServesCategories(rule.groupId)) return categoryGroupConflict();
         const created = await prisma.xeroContactGroupRule.create({ data: rule });
         await logAudit({
           action: "XERO_GROUPING_RULE_CREATED",
@@ -237,6 +270,7 @@ export async function POST(request: NextRequest) {
       case "update-rule": {
         const rule = normalizeRule(data);
         if (await isDuplicateRuleShape(rule, data.id)) return duplicateResponse();
+        if (await xeroGroupServesCategories(rule.groupId)) return categoryGroupConflict();
         await prisma.xeroContactGroupRule.update({
           where: { id: data.id },
           data: { ...rule, ...(data.isActive !== undefined ? { isActive: data.isActive } : {}) },
@@ -362,6 +396,13 @@ export async function POST(request: NextRequest) {
           }),
         });
         return NextResponse.json({ result });
+      }
+
+      case "set-category-group":
+      case "clear-category-group": {
+        const outcome = await saveXeroCategoryGroup(data, session.user.id);
+        if (!outcome.ok) return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+        return NextResponse.json(await loadConfig());
       }
     }
   } catch (error) {

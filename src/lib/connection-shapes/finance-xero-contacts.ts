@@ -173,13 +173,21 @@ const CONTACT_GROUP_MISMATCH_FIELDS = {
   cacheReady: true,
   lastRefreshedAt: true,
   activeRuleCount: true,
+  categoryGroupCount: true,
   membersConsidered: true,
   mismatchCount: true,
   addCount: true,
   removeCount: true,
   estimatedXeroCalls: true,
   skippedNoContact: { memberId: true, memberName: true },
-  mismatches: { memberId: true, memberName: true, ageTier: true, managedGroup: { name: true } },
+  mismatches: {
+    memberId: true,
+    memberName: true,
+    ageTier: true,
+    managedGroup: { name: true },
+    // #5476: the group the member's subscription category places them in.
+    categoryGroup: { name: true },
+  },
   informationalCount: true,
   informational: { memberId: true, memberName: true, ageTier: true, unexpectedManagedGroups: { name: true } },
 } as const satisfies ConnectionShapeFor<MemberGroupingSnapshot>;

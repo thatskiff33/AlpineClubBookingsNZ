@@ -48,10 +48,11 @@ function ResyncList({
                 <a href={buildHrefWithReturnTo(`${adminHref("member-detail", { id: mismatch.memberId })}`, currentXeroPath)} className="text-sm font-medium text-primary hover:underline">{mismatch.memberName}</a>
                 <Badge variant="outline">{formatAgeTierName(mismatch.ageTier)}</Badge>
                 {mismatch.addGroupId ? <ToneChip tone="warning" icon={AlertTriangle}>Add {mismatch.managedGroup?.name ?? mismatch.addGroupId}</ToneChip> : null}
+                {mismatch.categoryAddGroupId ? <ToneChip tone="warning" icon={AlertTriangle}>Add {mismatch.categoryGroup?.name ?? mismatch.categoryAddGroupId}</ToneChip> : null}
                 {mismatch.removeGroupIds.length > 0 ? <ToneChip tone="warning" icon={AlertTriangle}>{mismatch.removeGroupIds.length} to remove</ToneChip> : null}
               </div>
               <p className="text-sm text-muted-foreground">{mismatch.memberEmail}</p>
-              <p className="text-xs text-muted-foreground">Would add: {mismatch.addGroupId ? (mismatch.managedGroup?.name ?? mismatch.addGroupId) : "nothing"}</p>
+              <p className="text-xs text-muted-foreground">Would add: {wouldAdd(mismatch)}</p>
               <p className="text-xs text-muted-foreground">Would remove: {mismatch.removeGroupIds.length > 0 ? mismatch.removeGroupIds.join(", ") : "nothing"}</p>
             </div>
             <a href={buildXeroContactUrl(mismatch.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline">Open in Xero</a>
@@ -99,6 +100,15 @@ function ReviewByHandList({
       })}
     </div>
   )
+}
+
+/** Both axes' planned adds (#5476): the type group, then the category group. */
+function wouldAdd(mismatch: ContactGroupMismatchResponse["mismatches"][number]): string {
+  const adds = [
+    mismatch.addGroupId ? (mismatch.managedGroup?.name ?? mismatch.addGroupId) : null,
+    mismatch.categoryAddGroupId ? (mismatch.categoryGroup?.name ?? mismatch.categoryAddGroupId) : null,
+  ].filter((name): name is string => name !== null)
+  return adds.length > 0 ? adds.join(", ") : "nothing"
 }
 
 function mismatchCounts(data: ContactGroupMismatchResponse): ContactGroupMismatchCounts {
@@ -153,8 +163,8 @@ export function ContactGroupMismatchPanel({
                 )}
               </div>
               <p className="text-sm text-muted-foreground">
-                {data.mode === "NONE"
-                  ? "Grouping mode is None — the sync leaves existing Xero groups untouched."
+                {data.mode === "NONE" && !data.categoryGroupCount
+                  ? "Grouping mode is None and no subscription category has a group — the sync leaves existing Xero groups untouched."
                   : `${data.activeRuleCount} active rule${data.activeRuleCount === 1 ? "" : "s"}. ${data.addCount} add${data.addCount === 1 ? "" : "s"} / ${data.removeCount} remove${data.removeCount === 1 ? "" : "s"} across ${data.membersConsidered} linked member${data.membersConsidered === 1 ? "" : "s"} (≈ ${data.estimatedXeroCalls} Xero call${data.estimatedXeroCalls === 1 ? "" : "s"} for a full re-sync).`}
               </p>
               {data.skippedNoContact.length > 0 ? (

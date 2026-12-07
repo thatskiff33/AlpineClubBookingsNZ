@@ -1511,7 +1511,7 @@ group fields and the membership-type Xero rules.
 
   | Mode | Behaviour |
   |---|---|
-  | `None` | The sync is a total no-op. Existing Xero group memberships are left untouched — never added, never removed — including on the membership-cancellation path. |
+  | `None` | No type or age grouping. With no subscription category mapped (below) the sync is a total no-op: existing Xero group memberships are left untouched — never added, never removed — including on the membership-cancellation path. |
   | `Membership Type` | Only type-keyed rules apply. Tier-bearing rules (a non-empty `ageTiers` set) are inert (shown but not applied). |
   | `Membership Type + Age` | Most-specific `MANAGED` match wins: `type + tiers` > `type-only` > `tiers-only`; among tiered rules **fewer tiers is more specific**, and an "all age tiers" (`[]`) rule is the **least** specific. Exact ties break deterministically by `sortOrder` then group id. `ACCEPTED` groups are the union of matching accepted rules plus the matched managed group. |
 
@@ -1549,6 +1549,19 @@ group fields and the membership-type Xero rules.
   (distinct from the lightweight refresh above); it never advances the
   CONTACT delta-sync watermark. See
   `docs/XERO_MEMBER_GROUPING_RUNBOOK.md` for the Tokoroa cutover procedure.
+- **Groups by subscription category** (`XeroSubscriptionCategoryGroup`, #5476):
+  a second, independent axis beside the mode. Each subscription category,
+  Individual included, may be mapped to one existing Xero group; with no
+  mapping the axis is off. A member is placed in the group of their
+  current-season category and taken out of every other mapped group; a member
+  whose category has no group is taken out of all of them. A group a type or
+  age rule uses cannot also be a category group. Mapped groups join the managed
+  universe, so the cancellation path removes a cancelled member from them too.
+  Clearing a mapping or deleting a category leaves its members in that group.
+  Mapping changes never re-group anyone; the bulk category save and a
+  current-season category change re-sync the members they change. Mappings are
+  not carried by Export & Import (group ids belong to one Xero organisation).
+  Invariants: `INV-INT-049`, `INV-INT-050`.
 - Existing age-configured installs migrate to `Membership Type + Age` with
   tier-only rules, preserving behaviour identically (a correctly-grouped member
   produces zero diff). The legacy `AgeTierSetting` Xero group columns and the

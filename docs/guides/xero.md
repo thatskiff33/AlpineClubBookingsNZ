@@ -737,6 +737,19 @@ return it.
    or refreshing from Xero, never re-groups existing members automatically and
    invalidates any prior dry-run. For the full cutover procedure, follow the
    [Xero member grouping runbook](../XERO_MEMBER_GROUPING_RUNBOOK.md).
+2. **Groups by subscription category** (same page) puts members in an existing
+   Xero group by their subscription category this season, alongside the mode
+   and rules. Pick a group for each category you want grouped (Individual
+   covers members with no category); leave the rest on **No group**. The app
+   never makes, renames or deletes a Xero group: make the group in Xero first,
+   then use **Refresh from Xero** so it appears in the picker. A group a type
+   or age rule already uses is not offered. Choosing a group moves nobody
+   straight away: run the dry run, check the **category add** lines, then the
+   bulk re-sync. After that, members move when their category changes,
+   including through **Set Subscription Category** in bulk. Clearing a group,
+   or deleting a category, leaves its members in that Xero group; remove them
+   in Xero if you need to. At the start of a new season, run the dry run and
+   bulk re-sync once members' new categories are set.
 
 ### Change the club's GST treatment
 

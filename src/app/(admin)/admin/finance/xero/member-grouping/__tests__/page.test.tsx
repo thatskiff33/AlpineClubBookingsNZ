@@ -369,3 +369,64 @@ describe("XeroMemberGroupingPage heading outline (#5216)", () => {
     expectSoundOutline(H1);
   });
 });
+
+describe("groups by subscription category (#5476)", () => {
+  const categories = [
+    { id: "cat-individual", name: "Individual", isActive: true, isBuiltIn: true },
+    { id: "cat-couple", name: "Couple", isActive: true, isBuiltIn: false },
+  ];
+  const groups = [
+    { id: "g_adults", name: "Adults group", contactCount: 4 },
+    { id: "g_couples", name: "Couples group", contactCount: 2 },
+  ];
+  const adultsRule: Rule = {
+    id: "rule-1", membershipTypeId: null, membershipTypeName: null, ageTiers: ["ADULT"], mode: "MANAGED",
+    groupId: "g_adults", groupName: "Adults group", isActive: true, sortOrder: 0,
+  };
+
+  /** The picker in a category's row (the Select mock drops the trigger the label points at). */
+  function categorySelect(name: string) {
+    const label = screen.getByText(name, { selector: "label" });
+    return label.parentElement!.querySelector("select") as HTMLSelectElement;
+  }
+
+  it("maps a category to a group, offering only groups no rule uses, and clears it with No group", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== GROUPING_URL) throw new Error(`Unexpected fetch: ${String(input)}`);
+      if ((init?.method ?? "GET") === "POST") posted.push(JSON.parse(String(init?.body)));
+      return jsonResponse(baseConfig({
+        groups,
+        rules: [adultsRule],
+        subscriptionCategories: categories,
+        categoryGroups: posted.some((body) => body.action === "set-category-group")
+          ? [{ subscriptionCategoryId: "cat-couple", groupId: "g_couples", groupName: "Couples group" }]
+          : [],
+      }));
+    });
+
+    await renderLoaded();
+    await screen.findByRole("heading", { level: 2, name: "Groups by subscription category" });
+    const couple = categorySelect("Couple");
+    expect([...couple.options].map((option) => option.textContent)).toEqual(["No group", "Couples group"]);
+
+    fireEvent.change(couple, { target: { value: "g_couples" } });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g_couples", groupName: "Couples group",
+    });
+    await waitFor(() => expect(categorySelect("Couple").value).toBe("g_couples"));
+
+    fireEvent.change(categorySelect("Couple"), { target: { value: "__no_group__" } });
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ action: "clear-category-group", subscriptionCategoryId: "cat-couple" });
+  });
+
+  it("labels Individual as the members with no category", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(baseConfig({ groups, subscriptionCategories: categories, categoryGroups: [] })));
+    await renderLoaded();
+    expect(screen.getByText("members with no category")).toBeInTheDocument();
+    expect(categorySelect("Individual").value).toBe("__no_group__");
+  });
+});
+

@@ -149,7 +149,11 @@ delivery. `invoiceWire` in the
 invoice reads to the native Xero JSON boundary used by the production observer.
 
 Xero models contacts, authorised invoices, receipts, credit notes, allocations,
-allocation removal, payment deletion and voids. A paid invoice refuses a new
+allocation removal, payment deletion and voids, and contact groups (#5476): the
+club makes and deletes them with `createContactGroup` and `deleteContactGroup`,
+and the transport reads them, adds a contact under an idempotency key, removes
+one, and answers 404 for a deleted group or a contact not in it. Only
+`getContact` carries a contact's groups, as Xero's single read does. A paid invoice refuses a new
 allocation; remove existing allocations/payments before voiding a document.
 `payCreditNote` records a hand-back separately from an allocation. Stripe models
 manual authorisation, one full or partial capture, cancellation, pending and
