@@ -252,6 +252,22 @@ account:
    failed refund. Make a $50.00 refund in the dashboard, try a further $0.01
    refund, and save the replies and the `charge.refunded` event for each key in
    the `stripe` block.
+   For the `balanceTransactions` and `payouts` keys (#5069): list the balance
+   transactions those steps made with `expand: ["data.source"]`, and save the
+   charge's (with its `fee_details`) and the refund's. Add a Stripe fee and a
+   balance adjustment if test mode offers them, and a dispute with Stripe's
+   test card for one. Pay out the balance automatically, list that payout's
+   balance transactions, and save the payout once paid; pay one out to Stripe's
+   test bank account for a failed payout and save the payout and its
+   `payout_failure` transaction. Make a manual payout and save Stripe's
+   refusal to list its balance transactions. Where test mode cannot make one of
+   these, say so in the PR; its synthetic fixture stays. Then read them once
+   with a restricted key and record, in the PR, the dashboard's exact names of
+   the read permissions it needed (balance transactions, payouts, and the
+   charges, refunds and disputes they expand) and Stripe's refusal for each one
+   left off. Until that capture those names are unverified, and the operator
+   copy (`DEPLOYMENT.md`, the Stripe setup wizard) names the resources, not the
+   permissions.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.

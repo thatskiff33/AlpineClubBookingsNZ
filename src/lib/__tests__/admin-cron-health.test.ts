@@ -312,6 +312,8 @@ describe("admin cron health", () => {
       "duplicate-capture-kept-alert",
       // #4525 review: the combined group invoice cover-release sweep.
       "combined-invoice-cover-release",
+      // #5069: the Stripe balance evidence sweep.
+      "stripe-balance-evidence",
     ]) {
       expect(
         definitions.find((definition) => definition.jobName === jobName)
