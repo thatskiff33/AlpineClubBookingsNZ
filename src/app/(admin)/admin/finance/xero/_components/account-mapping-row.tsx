@@ -29,7 +29,7 @@ export function AccountMappingRow({
 }: {
   mappingKey: AccountMappingKey
   mappings: AccountMappings
-  setMappings: (value: AccountMappings | null | ((prev: AccountMappings | null) => AccountMappings | null)) => void
+  setMappings: (update: (prev: AccountMappings) => AccountMappings) => void
   accounts: XeroAccount[]
   isEditingMappings: boolean
   /** The last save's refusal when it was about this mapping (#5235 review): shown here as well as at the top. */
@@ -90,7 +90,7 @@ export function AccountMappingRow({
       </div>
       <div className="col-span-2">
         {isEditingMappings ? (
-          <Select value={currentCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => prev ? { ...prev, [mappingKey]: { ...prev[mappingKey], code: value === "__none__" ? null : value } } : prev)}>
+          <Select value={currentCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], code: value === "__none__" ? null : value } }))}>
             <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} account`}><SelectValue placeholder="Select account..." /></SelectTrigger>
             <SelectContent>
               <SelectItem value="__none__"><span className="text-muted-foreground">Not configured (use default)</span></SelectItem>

@@ -239,8 +239,8 @@ describe("#27: Xero Account Mappings lock/edit mode", () => {
     // Should have Save and Cancel in edit mode
     expect(content).toContain("Save Changes");
     expect(content).toContain("Cancel");
-    // Should have savedMappings for revert
-    expect(content).toContain("savedMappings");
+    // Cancel reverts to the saved snapshot through the shared section hook (#5752)
+    expect(content).toContain("useSectionEditState");
     // Locked state should show read-only values on the semantic muted surface
     // so it remains legible in both light and dark themes.
     expect(content).toContain("bg-muted");

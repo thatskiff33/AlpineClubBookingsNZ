@@ -11,7 +11,7 @@ import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, componentsPostedBy, liveComponentSplit, type PostedRevenueLeg } from "./components";
 import { coveredPlanAsConflict } from "./covered-plan-conflict";
-import { allocateTaxAcrossLines } from "./tax";
+import { taxLinesFromJournal } from "./tax";
 
 /**
  * THE PRIMARY BOOKING INVOICE, PLANNED FROM THE JOURNAL (#4525, Ledger M13).
@@ -50,7 +50,7 @@ export interface PrimaryInvoicePlanInput extends PrimaryInvoiceLineInput {
   taxOverrides: XeroTaxOverrides;
 }
 
-/** #5208: whether a new primary invoice carries the journal's tax on each line. */
+/** #5208, #5473: whether a new primary invoice, supplementary invoice or edit credit note carries the journal's tax on each line. */
 export type XeroTaxOverrides = "ON" | "PAUSED";
 
 export interface PrimaryInvoiceCoverage {
@@ -170,12 +170,35 @@ export function frozenLineCodes(
  * `changeFeeLineItem` gives it. The one split every invoice planner uses.
  */
 export function splitStayAndFeeCents(lines: ReadonlyArray<LineItem>): { stayCents: number; feeCents: number } {
-  const isFee = (line: LineItem) => line.description === CHANGE_FEE_LINE_DESCRIPTION;
   return {
-    stayCents: invoiceLineItemsTotalCents(lines.filter((line) => !isFee(line))),
-    feeCents: invoiceLineItemsTotalCents(lines.filter(isFee)),
+    stayCents: invoiceLineItemsTotalCents(lines.filter((line) => !isChangeFeeLine(line))),
+    feeCents: invoiceLineItemsTotalCents(lines.filter(isChangeFeeLine)),
   };
 }
+
+/**
+ * What a document Xero returned bills differently from the lines it was
+ * planned or sent with, in the one order every confirmation reads it (#4525,
+ * #5208, #5473): other stay cents, then other fee cents, then other tax on a
+ * line that carried tax. Null when it bills them. `confirmBilledPrimaryInvoice`
+ * and `confirmBilledSliceDocument` both ask it.
+ */
+export function billedLinesConflict(
+  expected: ReadonlyArray<LineItem>,
+  billedLines: ReadonlyArray<LineItem>,
+  words: { document: "invoice" | "document"; expected: "planned" | "sent" },
+): { reason: MemberMoneyExportConflictReason; problem: string } | null {
+  const planned = splitStayAndFeeCents(expected);
+  const billed = splitStayAndFeeCents(billedLines);
+  const otherLines = `the ${words.document} Xero returned bills other lines than were ${words.expected}`;
+  if (planned.stayCents !== billed.stayCents) return { reason: "STAY_CENTS", problem: otherLines };
+  if (planned.feeCents !== billed.feeCents) return { reason: "FEE_CENTS", problem: otherLines };
+  if (lineTaxMismatches(expected, billedLines).length > 0) return { reason: "TAX_CENTS", problem: `the ${words.document} Xero returned holds other tax than the journal's on a line` };
+  return null;
+}
+
+/** Whether a built line is the change-fee line: the one test the stay/fee split and the slice documents' tax groups share. */
+export const isChangeFeeLine = (line: LineItem) => line.description === CHANGE_FEE_LINE_DESCRIPTION;
 
 /**
  * Hold a built plan to the invoice Xero returned (#4525 review). A create replayed
@@ -188,17 +211,9 @@ export function splitStayAndFeeCents(lines: ReadonlyArray<LineItem>): { stayCent
  */
 export function confirmBilledPrimaryInvoice(plan: PrimaryInvoicePlan, billedLines: ReadonlyArray<LineItem>): PrimaryInvoicePlan {
   if (plan.outcome !== "COVERED") return plan;
-  const planned = splitStayAndFeeCents(plan.lines);
-  const billed = splitStayAndFeeCents(billedLines);
-  let reason: MemberMoneyExportConflictReason;
-  let problem = "the invoice Xero returned bills other lines than were planned";
-  if (planned.stayCents !== billed.stayCents) reason = "STAY_CENTS";
-  else if (planned.feeCents !== billed.feeCents) reason = "FEE_CENTS";
-  else if (lineTaxMismatches(plan.lines, billedLines).length > 0) {
-    reason = "TAX_CENTS";
-    problem = "the invoice Xero returned holds other tax than the journal's on a line";
-  } else return plan;
-  return coveredPlanAsConflict(plan, reason, problem);
+  const billed = billedLinesConflict(plan.lines, billedLines, { document: "invoice", expected: "planned" });
+  if (!billed) return plan;
+  return coveredPlanAsConflict(plan, billed.reason, billed.problem);
 }
 
 function coverPrimaryInvoiceLines(input: {
@@ -216,7 +231,7 @@ function coverPrimaryInvoiceLines(input: {
   const rendering = (
     componentTaxCodes: PrimaryInvoiceCoverage[],
     renderedLines: LineItem[] = lines,
-    taxAllocation?: TaxAllocation,
+    taxAllocation?: TaxAllocation<"JOURNAL_LARGEST_REMAINDER">,
   ): PrimaryInvoiceRendering => ({
     legacyKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
     payloadHash: primaryInvoicePayloadHash(renderedLines),
@@ -244,19 +259,17 @@ function coverPrimaryInvoiceLines(input: {
   if (coverage.some((c) => c.taxCode === null)) {
     return conflict("TAX_CENTS", "the journal records no tax on a component the invoice's lines are taxed under");
   }
-  const stayLines = lines.slice(0, overrides.stayLineCount);
-  const feeLines = lines.slice(overrides.stayLineCount);
-  const stayTax = allocateTaxAcrossLines(stay.taxCents, stayLines.map(lineCents));
-  const feeTax = allocateTaxAcrossLines(fees.reduce((sum, c) => sum + c.taxCents, 0), feeLines.map(lineCents));
-  if ("problem" in stayTax) return conflict("TAX_CENTS", `the stay's tax cannot be shared across its lines: ${stayTax.problem}`);
-  if ("problem" in feeTax) return conflict("TAX_CENTS", `the change fee's tax cannot be shared across its line: ${feeTax.problem}`);
-  const lineTaxCents = [...stayTax.lineTaxCents, ...feeTax.lineTaxCents];
-  const taxed = lines.map((line, index) => ({ ...line, taxAmount: lineTaxCents[index]! / 100 })); // Xero takes whole units, not cents
+  const positions = lines.map((_, index) => index);
+  const taxed = taxLinesFromJournal(lines, lines.map(lineCents), [
+    { indexes: positions.slice(0, overrides.stayLineCount), taxCents: stay.taxCents, label: "the stay's tax cannot be shared across its lines" },
+    { indexes: positions.slice(overrides.stayLineCount), taxCents: fees.reduce((sum, c) => sum + c.taxCents, 0), label: "the change fee's tax cannot be shared across its line" },
+  ]);
+  if ("problem" in taxed) return conflict("TAX_CENTS", taxed.problem);
   return {
     outcome: "COVERED",
-    lines: taxed,
+    lines: taxed.lines,
     coverage,
-    ...rendering(coverage, taxed, { method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents }),
+    ...rendering(coverage, taxed.lines, { method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: taxed.lineTaxCents }),
   };
 }
 
@@ -348,10 +361,21 @@ export function liveBookingInvoiceComponents(
 /** A covered component, with the live tax its lines' `taxAmount` is shared from (#5208). */
 export type CoveredComponent = PrimaryInvoiceCoverage & { taxCents: number };
 
-/** What a plan froze about the tax on its lines (#5208): the cents each line carries, or that overrides were paused. */
-type TaxAllocation = { method: "JOURNAL_LARGEST_REMAINDER"; lineTaxCents: number[] } | "PAUSED";
+/**
+ * How a plan put the journal's tax on its lines. `JOURNAL_LARGEST_REMAINDER`:
+ * each component's tax shared in proportion to its lines' gross
+ * (`allocateTaxAcrossLines`), the primary invoice's (#5208). `JOURNAL_LINE_SPLIT`:
+ * each line's own GST at the journal's rate, then the residual a cent a line
+ * (`allocateTaxByLineSplit`), a supplementary invoice's and an edit credit
+ * note's (#5473).
+ */
+export type TaxAllocationMethod = "JOURNAL_LARGEST_REMAINDER" | "JOURNAL_LINE_SPLIT";
 
-const lineCents = (line: LineItem) => invoiceLineItemsTotalCents([line]);
+/** What a plan froze about the tax on its lines (#5208): how it was shared and the cents each line carries, or that overrides were paused. */
+export type TaxAllocation<Method extends TaxAllocationMethod> = { method: Method; lineTaxCents: number[] } | "PAUSED";
+
+/** One line's gross cents, through the one line totaller. */
+export const lineCents = (line: LineItem) => invoiceLineItemsTotalCents([line]);
 
 /** The primary manifest an update stands on: the one recorded for the same booking's invoice. */
 export interface PrimaryManifestForUpdate {

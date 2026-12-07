@@ -2,14 +2,15 @@
 
 import Link from "next/link"
 import { adminHref } from "@/lib/admin-hubs"
-import { useCallback, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
+import { saveRefusalFromBody, useSectionEditState } from "@/hooks/use-section-edit-state"
+import { ApiRefusalError, wordedForbiddenRefusal } from "@/lib/api-error-message"
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
@@ -31,7 +32,7 @@ import {
   MAPPING_LABELS,
 } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
-import { mappingsSaveRequests } from "./mappings-form-changes"
+import { mappingsFormChanged, mappingsFormRequests, type MappingsForm } from "./mappings-form-changes"
 import {
   CREDIT_ITEM_MAPPING_KEYS,
   formatReferenceCacheLabel,
@@ -81,6 +82,32 @@ const FALLBACK_AGE_TIERS = [
   { tier: "ADULT", label: "Adult" },
 ]
 
+const LOAD_FALLBACK = "Failed to load account mappings"
+const SAVE_FALLBACK = "Failed to save mappings"
+
+/**
+ * A failed request as the sentence the section shows. `fetchJson` words every
+ * failure itself — the route's own sentence, the network sentence, or the
+ * fallback it was given — so its message is shown as it is.
+ */
+function xeroRefusal(err: unknown, fallback: string): ApiRefusalError {
+  return new ApiRefusalError(err instanceof Error ? err.message : fallback)
+}
+
+/**
+ * A failed save as the error the section's `save` throws. A reply the route
+ * sent is read by the shared rule (`saveRefusalFromBody`), so a 403 keeps a
+ * worded refusal and a bare one becomes the shared permission refusal. Its
+ * fallback is `fetchJson`'s own wording of that reply, which keeps the account
+ * route's worded 503 (Xero could not be asked, #5235) on screen. A request
+ * that got no reply keeps `fetchJson`'s network sentence.
+ */
+function saveRefusal(err: unknown, fallback: string): Error {
+  return err instanceof XeroRequestError
+    ? saveRefusalFromBody(err.status, err.body, err.message)
+    : xeroRefusal(err, fallback)
+}
+
 /**
  * What a save says when the account route saved and the item-code route then
  * failed: which half is stored, which is not, and the route's own reason.
@@ -91,11 +118,19 @@ function itemCodesNotSavedMessage(reason: string): string {
 
 /**
  * The reason given when the account route saved and the item-code route then
- * answered 403. The shared refusal opens "This change was not saved", which
- * would contradict the half that did save.
+ * answered a bare 403. The shared refusal opens "This change was not saved",
+ * which would contradict the half that did save.
  */
 const ITEM_CODES_FORBIDDEN_REASON =
   "Your admin role does not have permission to save those items. Refresh the page to see the latest permissions."
+
+/** Why the item-code route refused, for the sentence that says the accounts did save. */
+function itemCodesRefusalReason(err: unknown): string {
+  if (err instanceof XeroRequestError && err.status === 403) {
+    return wordedForbiddenRefusal(err.body)?.message ?? ITEM_CODES_FORBIDDEN_REASON
+  }
+  return saveRefusal(err, SAVE_FALLBACK).message
+}
 
 export function MappingsPanel({
   connected,
@@ -111,25 +146,14 @@ export function MappingsPanel({
   // The reference-cache freshness stamps are real INSTANTS, read in the club's
   // persisted zone (CT-4, #2870; INV-CONFIG-002).
   const clubTime = useClubTime()
-  const [accountMappings, setAccountMappings] = useState<AccountMappings | null>(null)
-  const [savedMappings, setSavedMappings] = useState<AccountMappings | null>(null)
   const [chartOfAccounts, setChartOfAccounts] = useState<XeroAccount[]>([])
   const [xeroItems, setXeroItems] = useState<XeroItem[]>([])
   const [accountCacheMeta, setAccountCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
   const [itemCacheMeta, setItemCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
-  const [loading, setLoading] = useState(false)
   const [refreshingReferenceData, setRefreshingReferenceData] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
   // #5235 review: a refused save about one mapping is shown on that row too.
   // It stands while the row still holds the code that was refused.
   const [rowRefusal, setRowRefusal] = useState<{ key: string; code: string | null; message: string } | null>(null)
-  const [saved, setSaved] = useState(false)
-  const [isEditingMappings, setEditing] = useState(false)
-  const [hutFeeItemCodes, setHutFeeItemCodes] = useState<HutFeeMap>({})
-  const [savedHutFeeItemCodes, setSavedHutFeeItemCodes] = useState<HutFeeMap>({})
-  const [entranceFeeItemCodes, setEntranceFeeItemCodes] = useState<EntranceFeeMap>({})
-  const [savedEntranceFeeItemCodes, setSavedEntranceFeeItemCodes] = useState<EntranceFeeMap>({})
   // Grid dimensions (#1930, E4): rows = rate-bearing membership types, columns
   // = age tiers (single FLAT cell for ageGroupsApply=false types).
   const [rateTypes, setRateTypes] = useState<HutFeeRateType[]>([])
@@ -140,32 +164,24 @@ export function MappingsPanel({
   // finance:edit); a finance:view admin sees them read-only (#1940).
   const canEdit = useAdminAreaEditAccess("finance")
 
-  const fetchMappings = useCallback(async (options?: { forceRefresh?: boolean }) => {
-    setLoading(true)
-    setError("")
+  // Reads the three saved parts the form edits, and keeps the reference data
+  // (accounts, items, grid dimensions) the form is drawn from beside them.
+  const loadMappings = async (options?: { forceRefresh?: boolean }): Promise<MappingsForm> => {
     try {
       const refreshSuffix = options?.forceRefresh ? "?refresh=1" : ""
       const [mappings, accounts, items, itemCodes, membershipTypes, ageTierSettings] = await Promise.all([
-        fetchJson<AccountMappings>("/api/admin/xero/account-mappings", undefined, "Failed to load account mappings"),
+        fetchJson<AccountMappings>("/api/admin/xero/account-mappings", undefined, LOAD_FALLBACK),
         fetchJson<AccountsResponse>(`/api/admin/xero/chart-of-accounts${refreshSuffix}`, undefined, "Failed to load Xero accounts"),
         fetchJson<ItemsResponse>(`/api/admin/xero/items${refreshSuffix}`, undefined, "Failed to load Xero items"),
         fetchJson<ItemCodeResponse>("/api/admin/xero/item-code-mappings", undefined, "Failed to load item code mappings"),
         fetchJson<MembershipTypesResponse>("/api/admin/membership-types", undefined, "Failed to load membership types"),
         fetchJson<AgeTierSettingsResponse>("/api/admin/age-tier-settings", undefined, "Failed to load age tiers"),
       ])
-      setAccountMappings(mappings)
-      setSavedMappings(mappings)
       setChartOfAccounts(accounts.accounts ?? [])
       setAccountCacheMeta(accounts.cache ?? null)
       setXeroItems(items.items ?? [])
       setItemCacheMeta(items.cache ?? null)
       const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
-      // Only cells the grid shows are kept, so a save sends back nothing else (#5628).
-      const hutFees = hutFeeMappingsForTypes(itemCodes.hutFees, currentTypes)
-      setHutFeeItemCodes(hutFees)
-      setSavedHutFeeItemCodes(hutFees)
-      setEntranceFeeItemCodes(toItemCodeOnly(itemCodes.entranceFees))
-      setSavedEntranceFeeItemCodes(toItemCodeOnly(itemCodes.entranceFees))
       setRateTypes(currentTypes)
       const bookableTierSettings = (ageTierSettings.settings ?? []).filter(
         // NOT_APPLICABLE is the organisation/school classification — never a
@@ -179,118 +195,123 @@ export function MappingsPanel({
             .map(({ tier, label }) => ({ tier, label })),
         )
       }
+      return {
+        accounts: mappings,
+        // Only cells the grid shows are kept, so a save sends back nothing else (#5628).
+        hutFees: hutFeeMappingsForTypes(itemCodes.hutFees, currentTypes),
+        joiningFees: toItemCodeOnly(itemCodes.entranceFees),
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load account mappings")
-    } finally {
-      setLoading(false)
+      throw xeroRefusal(err, LOAD_FALLBACK)
     }
-  }, [])
+  }
+
+  const section = useSectionEditState<MappingsForm>({
+    // Loaded only once the section is open and Xero is connected (#5203),
+    // below, and again by "Refresh Xero reference data".
+    loadOnMount: false,
+    load: () => loadMappings(),
+    loadErrorFallback: LOAD_FALLBACK,
+    // Save is dirty-gated (#5735) on the bodies the save sends (#5752): an
+    // unchanged form has nothing to send, and a save sends only the route
+    // whose part changed.
+    isDirty: (draft, saved) => mappingsFormChanged(saved, draft),
+    save: async (draft, saved) => {
+      setRowRefusal(null)
+      const requests = mappingsFormRequests(saved ?? draft, draft)
+      // Set once the account route has answered, so a failure after it can
+      // say that part did save.
+      let accountsSaved = false
+      try {
+        let { accounts, hutFees, joiningFees } = draft
+        if (requests.accounts) {
+          accounts = await fetchJson<AccountMappings>(
+            "/api/admin/xero/account-mappings",
+            { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.accounts) },
+            SAVE_FALLBACK,
+          )
+          // Stored at once, so after a failure below only the item codes stay
+          // dirty and a retry resends them alone.
+          section.reseed({ accounts })
+          accountsSaved = true
+        }
+        if (requests.itemCodes) {
+          const savedItemCodes = await fetchJson<ItemCodeResponse>(
+            "/api/admin/xero/item-code-mappings",
+            { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.itemCodes) },
+            "Failed to save item code mappings",
+          )
+          hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
+          joiningFees = toItemCodeOnly(savedItemCodes.entranceFees)
+        }
+        return { accounts, hutFees, joiningFees }
+      } catch (err) {
+        const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
+        if (typeof refusedKey === "string") {
+          const refusedCode = draft.accounts[refusedKey as keyof AccountMappings]?.code ?? null
+          setRowRefusal({ key: refusedKey, code: refusedCode, message: err instanceof Error ? err.message : "" })
+        }
+        // The account route goes first, so a failure after it answered is the
+        // item-code route's: the officer is told which half is already saved.
+        throw accountsSaved
+          ? new ApiRefusalError(itemCodesNotSavedMessage(itemCodesRefusalReason(err)))
+          : saveRefusal(err, SAVE_FALLBACK)
+      }
+    },
+    successMessage: "Account mappings saved.",
+    saveErrorFallback: SAVE_FALLBACK,
+  })
+  const form = section.draft
 
   // Auto-load once per opening: a failed load stays shown until the admin
   // presses Refresh, instead of re-firing each time `loading` settles (#5203).
   useAutoLoadOncePerOpening({
     active: connected && open,
-    needed: !accountMappings,
-    busy: loading,
-    load: fetchMappings,
+    needed: !form,
+    busy: section.loading,
+    load: section.reload,
   })
+
+  // The saved message clears itself after a few seconds.
+  const { success, setSuccess } = section
+  useEffect(() => {
+    if (!success) return
+    const timer = window.setTimeout(() => setSuccess(""), 3000)
+    return () => window.clearTimeout(timer)
+  }, [success, setSuccess])
 
   // Failure wins, success positions at the top, and neither runs for a
   // passive re-render — the shared action-attention rule (#2934).
   useActionAttention({
-    error: error,
+    error: section.error,
     errorTarget: errorRef,
-    success: saved,
+    success,
     successTarget: panelRef,
   })
 
+  // Refresh re-reads the saved parts too and closes the editor, so unsaved
+  // edits are discarded (#5753 tracks keeping them).
   const refreshReferenceData = async () => {
     setRefreshingReferenceData(true)
     try {
-      await fetchMappings({ forceRefresh: true })
+      await section.reload(() => loadMappings({ forceRefresh: true }))
     } finally {
       setRefreshingReferenceData(false)
     }
   }
 
-  // Save is dirty-gated (#5735): the body each route would be sent, or null
-  // for a route whose part matches its last saved copy. An unchanged form has
-  // nothing to send, and a save sends only the route whose part changed.
-  const requests = accountMappings && savedMappings
-    ? mappingsSaveRequests({
-        accounts: { saved: savedMappings, current: accountMappings },
-        hutFees: { saved: savedHutFeeItemCodes, current: hutFeeItemCodes },
-        joiningFees: { saved: savedEntranceFeeItemCodes, current: entranceFeeItemCodes },
-      })
-    : null
-  const dirty = requests !== null && (requests.accounts !== null || requests.itemCodes !== null)
-
-  const saveMappings = async () => {
-    if (!accountMappings || !requests || !dirty) return
-    setSaving(true)
-    setError("")
-    setRowRefusal(null)
-    setSaved(false)
-    // Set once the account route has answered, so a failure after it can say
-    // that part did save.
-    let accountsSaved = false
-    try {
-      // Each part is re-seeded as soon as its own save answers, so after a
-      // failure only the part still unsaved stays dirty and a retry resends it.
-      if (requests.accounts) {
-        const savedAccounts = await fetchJson<AccountMappings>(
-          "/api/admin/xero/account-mappings",
-          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.accounts) },
-          "Failed to save mappings"
-        )
-        setAccountMappings(savedAccounts)
-        setSavedMappings(savedAccounts)
-        accountsSaved = true
-      }
-      if (requests.itemCodes) {
-        const savedItemCodes = await fetchJson<ItemCodeResponse>(
-          "/api/admin/xero/item-code-mappings",
-          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.itemCodes) },
-          "Failed to save item code mappings"
-        )
-        const hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
-        setHutFeeItemCodes(hutFees)
-        setSavedHutFeeItemCodes(hutFees)
-        setEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
-        setSavedEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
-      }
-      setEditing(false)
-      setSaved(true)
-      window.setTimeout(() => setSaved(false), 3000)
-    } catch (err) {
-      // The account route goes first, so a failure after it answered is the
-      // item-code route's: the officer is told which half is already saved.
-      const worded = (reason: string) => (accountsSaved ? itemCodesNotSavedMessage(reason) : reason)
-      if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
-        setError(accountsSaved ? itemCodesNotSavedMessage(ITEM_CODES_FORBIDDEN_REASON) : ADMIN_FORBIDDEN_SAVE_REASON)
-        return
-      }
-      const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
-      if (typeof refusedKey === "string") {
-        const refusedCode = accountMappings[refusedKey as keyof AccountMappings]?.code ?? null
-        setRowRefusal({ key: refusedKey, code: refusedCode, message: err instanceof Error ? err.message : "" })
-      }
-      setError(worded(err instanceof Error ? err.message : "Failed to save mappings"))
-    } finally {
-      setSaving(false)
-    }
-  }
+  // Each part of the form is edited through the one draft.
+  const editPart = <K extends keyof MappingsForm>(part: K) =>
+    (update: (current: MappingsForm[K]) => MappingsForm[K]) =>
+      section.setDraft((current) => ({ ...current, [part]: update(current[part]) }))
 
   const cancelEditing = () => {
-    setAccountMappings(savedMappings)
-    setHutFeeItemCodes(savedHutFeeItemCodes)
-    setEntranceFeeItemCodes(savedEntranceFeeItemCodes)
-    setEditing(false)
+    section.cancelEditing()
     setRowRefusal(null)
     // With nothing saved yet the only error on screen is the failed opening
     // load, and nothing re-asserts it now that the load no longer loops; keep
     // it shown until the admin retries (#5203).
-    if (savedMappings) setError("")
+    if (section.saved) section.setError("")
   }
 
   /*
@@ -320,71 +341,73 @@ export function MappingsPanel({
       description={`Map ${clubName} booking transactions to Xero accounts and items.`}
       open={open}
       onToggle={(nextOpen) => onToggle("mappings", nextOpen)}
+      regionProps={section.sectionRegionProps}
+      titleProps={section.titleProps}
     >
-      {loading ? (
+      {section.loading ? (
         <p className="text-sm text-muted-foreground">Loading accounts...</p>
       ) : (
         <div ref={panelRef} className="space-y-4">
-          {error ? (
+          {section.error ? (
             <p
               ref={errorRef}
               role="alert"
               tabIndex={-1}
               className="scroll-mt-20 text-sm text-danger focus:outline-none"
             >
-              {error}
+              {section.error}
             </p>
           ) : null}
-          {saved ? <p className="text-sm text-success">Account mappings saved.</p> : null}
+          {success ? <p className="text-sm text-success">{success}</p> : null}
           <div className="flex flex-col gap-2 rounded-md border border-border bg-muted p-3 text-xs text-muted-foreground md:flex-row md:items-center md:justify-between">
             <div className="space-y-1">
               <p>{formatReferenceCacheLabel(clubTime, "Accounts", accountCacheMeta)}</p>
               <p>{formatReferenceCacheLabel(clubTime, "Items", itemCacheMeta)}</p>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => void refreshReferenceData()} disabled={loading || refreshingReferenceData}>
+            <Button type="button" variant="outline" size="sm" onClick={() => void refreshReferenceData()} disabled={section.loading || refreshingReferenceData}>
               {refreshingReferenceData ? "Refreshing..." : "Refresh Xero reference data"}
             </Button>
           </div>
           <h3 className="text-sm font-semibold text-foreground">Account Code Mappings</h3>
-          {accountMappings ? ACCOUNT_MAPPING_KEYS.map((key) => (
+          {form ? ACCOUNT_MAPPING_KEYS.map((key) => (
             <AccountMappingRow
               key={key}
               mappingKey={key}
-              mappings={accountMappings}
-              setMappings={setAccountMappings}
+              mappings={form.accounts}
+              setMappings={editPart("accounts")}
               accounts={chartOfAccounts}
-              isEditingMappings={isEditingMappings}
+              isEditingMappings={section.editing}
               refusal={
-                rowRefusal?.key === key && (accountMappings[key]?.code ?? null) === rowRefusal.code ? rowRefusal.message : null
+                rowRefusal?.key === key && (form.accounts[key]?.code ?? null) === rowRefusal.code ? rowRefusal.message : null
               }
             />
           )) : null}
           <Separator />
           <h3 className="text-sm font-semibold text-foreground">Credit Note Item Codes</h3>
           <p className="text-xs text-muted-foreground">Xero Items for credit note line items. When set, Xero can apply the item configuration while the mapped account remains available for reporting.</p>
-          {accountMappings ? CREDIT_ITEM_MAPPING_KEYS.map((key) => (
-            <CreditItemRow key={key} mappingKey={key} mappings={accountMappings} setMappings={setAccountMappings} items={xeroItems} isEditingMappings={isEditingMappings} />
+          {form ? CREDIT_ITEM_MAPPING_KEYS.map((key) => (
+            <CreditItemRow key={key} mappingKey={key} mappings={form.accounts} setMappings={editPart("accounts")} items={xeroItems} isEditingMappings={section.editing} />
           )) : null}
           <Separator />
           <HutFeeTable
-            isEditingMappings={isEditingMappings}
+            isEditingMappings={section.editing}
             items={xeroItems}
-            codes={hutFeeItemCodes}
-            savedCodes={savedHutFeeItemCodes}
-            setCodes={setHutFeeItemCodes}
+            codes={form?.hutFees ?? {}}
+            savedCodes={section.saved?.hutFees ?? {}}
+            setCodes={editPart("hutFees")}
             rateTypes={rateTypes}
             ageTiers={ageTiers}
           />
           <Separator />
-          <EntranceFeeTable isEditingMappings={isEditingMappings} items={xeroItems} codes={entranceFeeItemCodes} setCodes={setEntranceFeeItemCodes} />
+          <EntranceFeeTable isEditingMappings={section.editing} items={xeroItems} codes={form?.joiningFees ?? {}} setCodes={editPart("joiningFees")} />
           <div className="flex gap-2 pt-2">
-            {isEditingMappings ? (
+            {section.editing ? (
               <>
-                <Button onClick={() => void saveMappings()} disabled={saving || !dirty}>{saving ? "Saving..." : "Save Changes"}</Button>
-                <Button variant="outline" onClick={cancelEditing} disabled={saving}>Cancel</Button>
+                <Button onClick={() => void section.save()} disabled={section.saving || !section.dirty}>{section.saving ? "Saving..." : "Save Changes"}</Button>
+                <Button variant="outline" onClick={cancelEditing} disabled={section.saving}>Cancel</Button>
               </>
             ) : (
-              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" onClick={() => setEditing(true)}>Edit Mappings</ViewOnlyActionButton>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" onClick={section.startEditing} {...section.editTriggerProps}>Edit Mappings</ViewOnlyActionButton>
             )}
           </div>
         </div>
@@ -403,7 +426,7 @@ function CreditItemRow({
 }: {
   mappingKey: CreditItemMappingKey
   mappings: AccountMappings
-  setMappings: (value: AccountMappings | null | ((prev: AccountMappings | null) => AccountMappings | null)) => void
+  setMappings: (update: (prev: AccountMappings) => AccountMappings) => void
   items: XeroItem[]
   isEditingMappings: boolean
 }) {
@@ -417,7 +440,7 @@ function CreditItemRow({
       </div>
       <div className="col-span-2">
         {isEditingMappings ? (
-          <Select value={currentItemCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => prev ? { ...prev, [mappingKey]: { ...prev[mappingKey], itemCode: value === "__none__" ? null : value } } : prev)}>
+          <Select value={currentItemCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], itemCode: value === "__none__" ? null : value } }))}>
             <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} item`}><SelectValue placeholder="Select item..." /></SelectTrigger>
             <SelectContent>
               <SelectItem value="__none__"><span className="text-muted-foreground">Not configured</span></SelectItem>
@@ -445,7 +468,7 @@ function HutFeeTable({
   items: XeroItem[]
   codes: HutFeeMap
   savedCodes: HutFeeMap
-  setCodes: (value: HutFeeMap | ((prev: HutFeeMap) => HutFeeMap)) => void
+  setCodes: (update: (prev: HutFeeMap) => HutFeeMap) => void
   rateTypes: HutFeeRateType[]
   ageTiers: Array<{ tier: string; label: string }>
 }) {
@@ -481,7 +504,7 @@ function HutFeeTable({
             for (const key of allHutFeeCellKeys(rateTypes, tierValues)) filled[key] = { itemCode: firstItem.code }
             setCodes((prev) => ({ ...prev, ...filled }))
           }}>Copy first item to all</Button>
-          <Button variant="outline" size="sm" onClick={() => setCodes({})}>Clear all</Button>
+          <Button variant="outline" size="sm" onClick={() => setCodes(() => ({}))}>Clear all</Button>
         </div>
       ) : null}
       {hiddenClears > 0 ? (
@@ -543,7 +566,7 @@ function HutFeeTable({
 // schedule (fee configuration page) — the amountCents column on these mapping
 // rows is no longer read at runtime, so an editable amount here would accept a
 // change that silently has no effect (the wrong-fee trap).
-function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEditingMappings: boolean; items: XeroItem[]; codes: EntranceFeeMap; setCodes: (value: EntranceFeeMap | ((prev: EntranceFeeMap) => EntranceFeeMap)) => void }) {
+function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEditingMappings: boolean; items: XeroItem[]; codes: EntranceFeeMap; setCodes: (update: (prev: EntranceFeeMap) => EntranceFeeMap) => void }) {
   return (
     <>
       <h3 className="text-sm font-semibold text-foreground">Joining Fee Categories</h3>

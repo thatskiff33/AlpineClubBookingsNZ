@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ClubFormatProvider } from "@/components/club-format-provider";
+import { FEES_FILL_NOT_NZD_TEXT } from "@/lib/servernz-rate";
 import {
   cleanup,
   fireEvent,
@@ -1056,6 +1059,56 @@ describe("rates and season dates from the Fees page (triyder/AlpineClubBookingsN
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const [write] = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
     expect(JSON.parse(write[1].body)).toMatchObject({ ratesFromFees: false, winterRateAdultCents: 5000 });
+  });
+
+  describe("for a club whose currency is not the central server's (ALP-877)", () => {
+    const euro = (ui: ReactElement) => (
+      <ClubFormatProvider currencyCode="EUR" locale="en-IE">
+        {ui}
+      </ClubFormatProvider>
+    );
+    const renderEuroPanel = async () => {
+      render(euro(<OtherLodgesPanel ancestorRendersViewOnlyBanner />));
+      await screen.findByText("Tararua Lodge");
+    };
+
+    it("shows the switch unavailable, with the reason, while it is off", async () => {
+      stubFetch(fromFees(false));
+      await renderEuroPanel();
+      fireEvent.click(editMyLodge());
+      const dialog = await screen.findByRole("dialog");
+      expect(feesSwitch(dialog).disabled).toBe(true);
+      expect(feesSwitch(dialog).checked).toBe(false);
+      expect(within(dialog).getByText(FEES_FILL_NOT_NZD_TEXT)).toBeTruthy();
+      expect(within(dialog).queryByText(/Turn this on to fill them/)).toBeNull();
+    });
+
+    it("keeps a stored-on switch turn-off-able, shows the reason, and saves typed rates once it is off", async () => {
+      stubFetch(fromFees(true));
+      await renderEuroPanel();
+      fireEvent.click(editMyLodge());
+      const dialog = await screen.findByRole("dialog");
+      expect(feesSwitch(dialog).disabled).toBe(false);
+      expect(within(dialog).getByText(FEES_FILL_NOT_NZD_TEXT)).toBeTruthy();
+      expect(within(dialog).queryByText(/Filled when you save/)).toBeNull();
+      fireEvent.click(feesSwitch(dialog));
+      expect(feesSwitch(dialog).checked).toBe(false);
+      // Off, it cannot be turned back on.
+      expect(feesSwitch(dialog).disabled).toBe(true);
+      fireEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const [write] = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+      expect(JSON.parse(write[1].body)).toMatchObject({ ratesFromFees: false });
+    });
+
+    it("leaves an NZD club's switch available", async () => {
+      stubFetch(fromFees(false));
+      await renderPanel();
+      fireEvent.click(editMyLodge());
+      const dialog = await screen.findByRole("dialog");
+      expect(feesSwitch(dialog).disabled).toBe(false);
+      expect(within(dialog).queryByText(FEES_FILL_NOT_NZD_TEXT)).toBeNull();
+    });
   });
 
   it("shows no switch, and sends none, for a lodge the list carries no switch for", async () => {

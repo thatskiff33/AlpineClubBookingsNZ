@@ -1,0 +1,298 @@
+{
+  "on": {
+    "outcome": "COVERED",
+    "lines": [
+      {
+        "description": "Ana One - (ADULT, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201",
+        "taxAmount": 10.44
+      },
+      {
+        "description": "Bo Two - (ADULT, Non-member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201",
+        "taxAmount": 10.43
+      },
+      {
+        "description": "Cy Three - (CHILD, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 20,
+        "taxType": "OUTPUT2",
+        "accountCode": "201",
+        "taxAmount": 5.22
+      },
+      {
+        "description": "Late notice booking change fee",
+        "quantity": 1,
+        "unitAmount": 25,
+        "taxType": "OUTPUT2",
+        "itemCode": "HUT",
+        "accountCode": "201",
+        "taxAmount": 3.26
+      }
+    ],
+    "frozenMapping": {
+      "source": "BUILT",
+      "taxType": "OUTPUT2",
+      "lineAmountTypes": "Inclusive",
+      "hutFee": {
+        "accountCode": "201",
+        "itemCode": "HUT",
+        "codeExplicitlyConfigured": true
+      },
+      "itemCodeMap": {
+        "byKey": [
+          [
+            "a",
+            "A-ITEM"
+          ],
+          [
+            "b",
+            "B-ITEM"
+          ]
+        ],
+        "fullTypeId": null,
+        "nonMemberTypeId": null,
+        "legacyItemCode": null
+      },
+      "seasonType": "WINTER",
+      "promoCodes": [],
+      "componentTaxCodes": [
+        {
+          "account": "BOOKING_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": "GST_INCLUSIVE_1500BP"
+        },
+        {
+          "account": "FEE_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": "GST_INCLUSIVE_1500BP"
+        }
+      ],
+      "taxAllocation": {
+        "method": "JOURNAL_LARGEST_REMAINDER",
+        "lineTaxCents": [
+          1044,
+          1043,
+          522,
+          326
+        ]
+      }
+    },
+    "payloadHash": "43d6b02e5637ce44ff95e590d6d0f283c6966669918ff9d645fed3f330e8a161"
+  },
+  "paused": {
+    "outcome": "COVERED",
+    "lines": [
+      {
+        "description": "Ana One - (ADULT, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Bo Two - (ADULT, Non-member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Cy Three - (CHILD, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 20,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Late notice booking change fee",
+        "quantity": 1,
+        "unitAmount": 25,
+        "taxType": "OUTPUT2",
+        "itemCode": "HUT",
+        "accountCode": "201"
+      }
+    ],
+    "frozenMapping": {
+      "source": "BUILT",
+      "taxType": "OUTPUT2",
+      "lineAmountTypes": "Inclusive",
+      "hutFee": {
+        "accountCode": "201",
+        "itemCode": "HUT",
+        "codeExplicitlyConfigured": true
+      },
+      "itemCodeMap": {
+        "byKey": [
+          [
+            "a",
+            "A-ITEM"
+          ],
+          [
+            "b",
+            "B-ITEM"
+          ]
+        ],
+        "fullTypeId": null,
+        "nonMemberTypeId": null,
+        "legacyItemCode": null
+      },
+      "seasonType": "WINTER",
+      "promoCodes": [],
+      "componentTaxCodes": [
+        {
+          "account": "BOOKING_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": "GST_INCLUSIVE_1500BP"
+        },
+        {
+          "account": "FEE_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": "GST_INCLUSIVE_1500BP"
+        }
+      ],
+      "taxAllocation": "PAUSED"
+    },
+    "payloadHash": "af854f33649da647ed9e653b36ea35241990282110135e0daaffbf19f106ec6e"
+  },
+  "unregistered": {
+    "outcome": "COVERED",
+    "lines": [
+      {
+        "description": "Ana One - (ADULT, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "accountCode": "201"
+      },
+      {
+        "description": "Bo Two - (ADULT, Non-member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "accountCode": "201"
+      },
+      {
+        "description": "Cy Three - (CHILD, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 20,
+        "accountCode": "201"
+      },
+      {
+        "description": "Late notice booking change fee",
+        "quantity": 1,
+        "unitAmount": 25,
+        "itemCode": "HUT",
+        "accountCode": "201"
+      }
+    ],
+    "frozenMapping": {
+      "source": "BUILT",
+      "taxType": null,
+      "lineAmountTypes": "NoTax",
+      "hutFee": {
+        "accountCode": "201",
+        "itemCode": "HUT",
+        "codeExplicitlyConfigured": true
+      },
+      "itemCodeMap": {
+        "byKey": [
+          [
+            "a",
+            "A-ITEM"
+          ],
+          [
+            "b",
+            "B-ITEM"
+          ]
+        ],
+        "fullTypeId": null,
+        "nonMemberTypeId": null,
+        "legacyItemCode": null
+      },
+      "seasonType": "WINTER",
+      "promoCodes": [],
+      "componentTaxCodes": [
+        {
+          "account": "BOOKING_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": null
+        },
+        {
+          "account": "FEE_REVENUE",
+          "chargeIdentity": "[REDACTED]",
+          "taxCode": null
+        }
+      ]
+    },
+    "payloadHash": "df90bc7d7b4c6973ca87254c6f7b0e4aed2f67e60d7416d9ec1268de7df694c8"
+  },
+  "conflict": {
+    "outcome": "CONFLICT",
+    "reason": "STAY_CENTS",
+    "lines": [
+      {
+        "description": "Ana One - (ADULT, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Bo Two - (ADULT, Non-member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 40,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Cy Three - (CHILD, Member) - 2 nights - 2026-07-10 - 2026-07-12",
+        "quantity": 2,
+        "unitAmount": 20,
+        "taxType": "OUTPUT2",
+        "accountCode": "201"
+      },
+      {
+        "description": "Late notice booking change fee",
+        "quantity": 1,
+        "unitAmount": 25,
+        "taxType": "OUTPUT2",
+        "itemCode": "HUT",
+        "accountCode": "201"
+      }
+    ],
+    "frozenMapping": {
+      "source": "BUILT",
+      "taxType": "OUTPUT2",
+      "lineAmountTypes": "Inclusive",
+      "hutFee": {
+        "accountCode": "201",
+        "itemCode": "HUT",
+        "codeExplicitlyConfigured": true
+      },
+      "itemCodeMap": {
+        "byKey": [
+          [
+            "a",
+            "A-ITEM"
+          ],
+          [
+            "b",
+            "B-ITEM"
+          ]
+        ],
+        "fullTypeId": null,
+        "nonMemberTypeId": null,
+        "legacyItemCode": null
+      },
+      "seasonType": "WINTER",
+      "promoCodes": [],
+      "componentTaxCodes": []
+    },
+    "payloadHash": "af854f33649da647ed9e653b36ea35241990282110135e0daaffbf19f106ec6e"
+  }
+}

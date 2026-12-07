@@ -363,9 +363,9 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
   // --- GST overrides (#5208) -----------------------------------------------
   {
     id: "list_xero_tax_override_mismatches",
-    title: "List invoices whose GST Xero changed",
+    title: "List invoices and credit notes whose GST Xero changed",
     summary:
-      "The invoices whose GST Xero changed after the app sent it, oldest first: the booking, the invoice number, whether it was a new invoice or an update, and each line's GST the app sent and Xero kept, in integer cents. While any are listed, new invoices go to Xero without the club's own GST figures (`problem` says so). Reading it changes nothing.",
+      "The invoices and edit credit notes whose GST Xero changed after the app sent it, oldest first: the booking, which kind of document (`documentRole`: a primary, supplementary or edit credit note; null is a primary invoice), its number, whether it was a new document or an update, and each line's GST the app sent and Xero kept, in integer cents. While any are listed, new invoices and credit notes go to Xero without the club's own GST figures (`problem` says so). Reading it changes nothing.",
     method: "GET",
     path: "/api/admin/xero/tax-override-pause",
     kind: "read",
@@ -376,7 +376,7 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
     id: "resume_xero_tax_overrides",
     title: "Resume the club's GST overrides in Xero",
     summary:
-      "Clears the listed invoices (`ids`, from `list_xero_tax_override_mismatches`) once the officer has checked them in Xero, with `note` saying what they found; `confirmed` must be `true`, sent only after the officer confirms. Only those still listed are cleared, so one flagged since stays. When none remain, new invoices carry the club's own GST figures again. Answers with how many cleared and what is still listed. It cannot be undone from the app.",
+      "Clears the listed invoices and credit notes (`ids`, from `list_xero_tax_override_mismatches`) once the officer has checked them in Xero, with `note` saying what they found; `confirmed` must be `true`, sent only after the officer confirms. Only those still listed are cleared, so one flagged since stays. When none remain, new invoices and edit credit notes carry the club's own GST figures again. Answers with how many cleared and what is still listed. It cannot be undone from the app.",
     method: "POST",
     path: "/api/admin/xero/tax-override-pause/clear",
     body: xeroTaxOverridePauseClearBodySchema,

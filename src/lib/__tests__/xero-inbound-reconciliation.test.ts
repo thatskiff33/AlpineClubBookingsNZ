@@ -516,6 +516,9 @@ import {
   XeroInboundReplayError,
 } from "@/lib/xero-inbound-reconciliation";
 import { runIncrementalInvoiceReconciliation } from "@/lib/xero-inbound/invoice";
+import { documentNamedByLink } from "@/lib/xero-inbound/deleted-payment-links";
+import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
+import { refundNoteSettlementOnRecord } from "@/lib/xero-refund-note-settlement";
 import {
   sendAdminBankTransferSettlementFigureAlert,
   sendAdminPaymentFailureAlert,
@@ -5914,6 +5917,8 @@ describe("processStoredXeroInboundEvents", () => {
                   invoiceNumber: "INV-SUP-001",
                   status: "PAID",
                 },
+                // #5749: Xero gave no amount; the link records none, never zero.
+                { paymentID: "xpay_sup_2", invoiceNumber: "INV-SUP-001", status: "AUTHORISED" },
               ],
               lineItems: [{ accountCode: "200" }],
             },
@@ -5950,11 +5955,15 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_sup_1",
         role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-        metadata: expect.objectContaining({
-          invoiceId: "inv_sup_1",
-          amount: 30,
-          status: "PAID",
-        }),
+        // #5749: Xero's 30.00 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_sup_1", amountCents: 3_000, date: null, paymentType: null, status: "PAID" },
+      })
+    );
+    expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        xeroObjectId: "xpay_sup_2",
+        role: "SUPPLEMENTARY_INVOICE_PAYMENT",
+        metadata: { invoiceId: "inv_sup_1", amountCents: null, date: null, paymentType: null, status: "AUTHORISED" },
       })
     );
   });
@@ -6053,6 +6062,8 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_1",
         role: "INVOICE_PAYMENT",
+        // #5749: Xero's 123.45 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_1", creditNoteId: null, amountCents: 12_345, date: null, paymentType: null, status: null },
       })
     );
   });
@@ -6315,6 +6326,17 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
       expect.objectContaining({ xeroObjectId: "refund_payment_1", role: "REFUND_PAYMENT", active: true }),
     );
+
+    // #5749: the credit-note sync stores Xero's 50.00 in integer cents, never as dollars, the shape the
+    // inbound payment sync stores on the same link, so the link no longer changes shape with whichever ran last.
+    const refundLink = mocks.upsertXeroObjectLink.mock.calls
+      .map(([link]) => link)
+      .find((link) => link.xeroObjectId === "refund_payment_1" && link.role === "REFUND_PAYMENT");
+    expect(refundLink.metadata).toEqual({ invoiceId: null, creditNoteId: "cn_1", amountCents: 5_000, date: null, paymentType: null, status: null });
+    // What reads a refund payment link still reads it: the amount, and the credit note the payment sits on.
+    expect(readPaymentLinkAmountCents(refundLink.metadata)).toBe(5_000);
+    expect(documentNamedByLink(refundLink)).toEqual({ kind: "CREDIT_NOTE", id: "cn_1" });
+    expect(refundNoteSettlementOnRecord("cn_1", { paymentLinks: [refundLink], noteOperations: [] })).toBe(true);
   });
 
   it("reconciles a CREDITNOTE webhook, including a VOIDED note, and ignores a redelivery", async () => {

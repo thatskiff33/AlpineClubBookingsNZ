@@ -3,6 +3,8 @@
 import type { Dispatch, SetStateAction } from "react";
 import Link from "next/link";
 import { adminHref } from "@/lib/admin-hubs";
+import { useClubFormat } from "@/components/club-format-provider";
+import { FEES_FILL_NOT_NZD_TEXT, feesFillAvailable } from "@/lib/servernz-rate";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,6 +38,9 @@ export function OtherLodgeSeasonRates({
   feesProblem?: string;
 }) {
   const fromFees = form.ratesFromFees === true;
+  // The fill is for a club whose currency is the central server's only. A club
+  // whose switch is already stored on can still turn it off, never back on.
+  const feesAvailable = feesFillAvailable(useClubFormat());
   return (
     <div className="space-y-4">
       {form.ratesFromFees !== undefined && (
@@ -45,12 +50,22 @@ export function OtherLodgeSeasonRates({
               id="other-lodge-ratesFromFees"
               aria-describedby={FEES_HINT_ID}
               checked={fromFees}
+              disabled={!feesAvailable && !fromFees}
               onCheckedChange={(checked) => setForm((prev) => ({ ...prev, ratesFromFees: checked === true }))}
             />
             Rates and season dates from the Fees page
           </label>
           <div id={FEES_HINT_ID} className="space-y-1 text-xs text-muted-foreground">
-            {fromFees ? (
+            {!feesAvailable ? (
+              <>
+                <p className={fromFees ? "text-destructive" : undefined}>{FEES_FILL_NOT_NZD_TEXT}</p>
+                <p>
+                  {fromFees
+                    ? "Turn this off to type the rates and season dates here."
+                    : "Type the rates and season dates below."}
+                </p>
+              </>
+            ) : fromFees ? (
               <p>
                 Filled when you save, and kept up to date after that, from the Non-Member rates and the seasons
                 on{" "}
@@ -63,7 +78,7 @@ export function OtherLodgeSeasonRates({
             ) : (
               <p>Off: type the rates and season dates below. Turn this on to fill them from the Fees page instead.</p>
             )}
-            {fromFees && feesProblem && <p className="text-destructive">{feesProblem}</p>}
+            {feesAvailable && fromFees && feesProblem && <p className="text-destructive">{feesProblem}</p>}
           </div>
         </div>
       )}

@@ -113,7 +113,7 @@ Two things worth knowing:
 3. Activating, deactivating, editing or deleting a season here, like changing
    one in Fees, also refreshes your own lodge's non-member rates and season
    dates in the Other lodges list while its **Rates and season dates from the
-   Fees page** switch is on. See [Lodges](lodges.md#edit-your-own-lodges-details).
+   Fees page** switch is on (NZD clubs only). See [Lodges](lodges.md#edit-your-own-lodges-details).
 
 ## Settings reference
 

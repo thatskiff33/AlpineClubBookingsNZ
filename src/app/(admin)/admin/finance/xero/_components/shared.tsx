@@ -23,6 +23,7 @@ import { buildXeroContactUrl } from "@/lib/xero-links"
 import { parseInstant, type BoundClubTime } from "@/lib/club-time"
 import { formatRedactedJson } from "@/lib/redact-sensitive-json"
 import { cn } from "@/lib/utils"
+import type { SectionEditState } from "@/hooks/use-section-edit-state"
 import { CHIP_TONE_CLASSES, type SemanticTone } from "@/lib/chip-tones"
 import type {
   CreditItemMappingKey,
@@ -42,6 +43,8 @@ export function SectionCard({
   open,
   onToggle,
   actions,
+  regionProps,
+  titleProps,
   children,
 }: {
   id: string
@@ -50,6 +53,13 @@ export function SectionCard({
   open: boolean
   onToggle: (nextOpen: boolean) => void
   actions?: ReactNode
+  /**
+   * A staged section's `sectionRegionProps` and `titleProps` from
+   * `useSectionEditState`, for a section whose card is this one (#5752): focus
+   * returns to this card after Save or Cancel, named by this title.
+   */
+  regionProps?: SectionEditState<object>["sectionRegionProps"]
+  titleProps?: SectionEditState<object>["titleProps"]
   children: ReactNode
 }) {
   // A NAMED region, because this card is a reveal target: "go to section" on
@@ -61,12 +71,13 @@ export function SectionCard({
   // the primitive's default 5rem) is this card's own clearance: its header is a
   // two-line collapsible button, and the primitive now leaves a declared
   // clearance alone.
-  const titleId = `${id}-title`
+  const titleId = titleProps?.id ?? `${id}-title`
   return (
     <Card
       id={id}
       role="region"
       aria-labelledby={titleId}
+      {...regionProps}
       tabIndex={-1}
       className="mb-6 scroll-mt-24 focus:outline-none"
     >

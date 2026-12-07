@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Invoice, LineAmountTypes, type LineItem } from "xero-node";
+import { CreditNote, Invoice, LineAmountTypes, type LineItem } from "xero-node";
 import Stripe from "stripe";
 import { xeroTransport } from "./xero-transport";
 import { stripeTransport } from "./stripe-transport";
@@ -96,6 +96,34 @@ describe("provider transport mapping", () => {
     await expect(api.updateInvoice(tenantId, id, { invoices: [invoice(c)] })).rejects.toThrow("keep the total");
     await expect(api.createInvoices(tenantId, { invoices: [{ ...invoice(c), lineItems: [{ quantity: 1, unitAmount: 1, taxType: "OUTPUT9" }] }] }))
       .rejects.toSatisfy((error: unknown) => getXeroErrorStatusCode(error) === 400);
+  });
+
+  it("keeps a credit note's sent line tax and recalculates it when told to, as an invoice's (#5473)", async () => {
+    const session = xeroTransport(new XeroFake()); const { xero, tenantId } = session; const api = xero.accountingApi;
+    const c = (await api.createContacts(tenantId, { contacts: [{ name: "member-a" }] })).body.contacts![0].contactID!;
+    const note = (taxAmount: number | undefined, key: string) => api.createCreditNotes(tenantId, { creditNotes: [{
+      type: CreditNote.TypeEnum.ACCRECCREDIT, contact: { contactID: c }, lineAmountTypes: LineAmountTypes.Inclusive,
+      lineItems: [{ description: "a", quantity: 1, unitAmount: 90, taxType: "OUTPUT2", taxAmount }],
+    }] }, undefined, undefined, key);
+    const tax = async (reply: ReturnType<typeof note>) => (await reply).body.creditNotes![0].lineItems!.map((line) => line.taxAmount);
+    // 9000c at 15% is 1173.91c: the line's own GST, rounded half up, is 11.74; the journal's may be 11.73.
+    expect(await tax(note(11.73, "n1"))).toEqual([11.73]);
+    expect(await tax(note(undefined, "n2"))).toEqual([11.74]);
+    session.recalculateTaxNext();
+    expect(await tax(note(11.73, "n3"))).toEqual([11.74]);
+    // A replay returns the first request's note, with its tax.
+    expect(await tax(note(11.70, "n1"))).toEqual([11.73]);
+    // A note whose reply is lost is still made; its replay is the note the lost request made.
+    session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
+    await expect(note(undefined, "n4")).rejects.toBeDefined();
+    expect(await tax(note(11.73, "n4"))).toEqual([11.74]);
+    // A held reply: the note is made at once, a second request under its key is answered with it, and the first waits.
+    const release = session.holdReplyAfterApply("createCreditNotes");
+    const held = tax(note(undefined, "n5"));
+    expect(await tax(note(11.73, "n5"))).toEqual([11.74]);
+    expect(await Promise.race([held, Promise.resolve("in flight")])).toBe("in flight");
+    release();
+    expect(await held).toEqual([11.74]);
   });
 
   it("maps credit notes and allocations and preserves Xero validation failures", async () => {
