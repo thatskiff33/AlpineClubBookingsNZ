@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { GstAccountingBasis, GstReturnFrequency, Prisma } from "@prisma/client";
 import {
   calendarDateOfDateOnlyInstant,
   compareCalendarDates,
@@ -21,8 +21,10 @@ import { DEFAULT_XERO_OUTPUT_TAX_TYPE } from "@/lib/xero-tax-rendering";
  * Zealand's rate became 15%. So a deployment that never writes a row renders and
  * posts exactly what it always did. The migrations' column defaults equal these
  * values, and `club-tax-settings.test.ts` reads them to hold them together.
- * Later rows are changes a Full Admin scheduled from a future club date
- * (`club-tax-settings-write.ts`, the one writer): history is never edited.
+ * Later rows are periods a Full Admin saved (`club-tax-settings-write.ts`, the
+ * one writer), which changes a treatment already in force only over a closed
+ * past range no charge anchors in (ALP-757), so nothing rendered or posted
+ * under a period ever changes under it.
  *
  * WHICH PERIOD A CHARGE TAKES is fixed by its anchor date, never the date it is
  * rendered or posted (#4632, owner decision A): a booking keeps the treatment
@@ -60,6 +62,14 @@ export interface ClubTaxPeriod {
   xeroTaxType: string | null;
   /** The first club civil date this treatment covers. */
   effectiveFrom: CalendarDate;
+  /**
+   * How often a registered period files its GST returns, and on which basis
+   * (ALP-757). A record only: nothing splits tax by them, so neither is part of
+   * the treatment. Null on an unregistered period; null on a registered one is
+   * "not recorded".
+   */
+  returnFrequency: GstReturnFrequency | null;
+  accountingBasis: GstAccountingBasis | null;
 }
 
 /** The periods in start order. The first is the baseline; a date before it has no treatment. */
@@ -70,6 +80,8 @@ export const CLUB_TAX_SETTINGS_DEFAULTS: Readonly<ClubTaxPeriod> = Object.freeze
   taxRateBasisPoints: 1500,
   xeroTaxType: DEFAULT_XERO_OUTPUT_TAX_TYPE,
   effectiveFrom: requireCalendarDate("2010-10-01"),
+  returnFrequency: null,
+  accountingBasis: null,
 });
 
 /** The schedule of a club that never wrote a row. */
@@ -125,8 +137,11 @@ export function clubTaxRateOfCode(code: string): number | null {
   return Number.isSafeInteger(rate) && rate <= MAX_TAX_RATE_BASIS_POINTS && clubTaxCode(rate) === code ? rate : null;
 }
 
-/** A period's shape as the schema's CHECKs hold it: a registered period names a Xero code, an unregistered one none. */
-function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
+/**
+ * A period's shape as the schema's CHECKs hold it: a registered period names a
+ * Xero code, an unregistered one none and records no GST return.
+ */
+export function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   requireTaxRate(period.taxRateBasisPoints);
   const code = period.xeroTaxType;
   if (period.gstRegistered && (code === null || code.trim().length === 0)) {
@@ -134,6 +149,9 @@ function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   }
   if (!period.gstRegistered && code !== null) {
     throw new Error(`The tax period from ${period.effectiveFrom} is not registered but names Xero tax type ${code}.`);
+  }
+  if (!period.gstRegistered && (period.returnFrequency !== null || period.accountingBasis !== null)) {
+    throw new Error(`The tax period from ${period.effectiveFrom} is not registered but records a GST return.`);
   }
   return period;
 }
@@ -166,6 +184,8 @@ export const CLUB_TAX_PERIOD_SELECT = {
   taxRateBasisPoints: true,
   xeroTaxType: true,
   effectiveFrom: true,
+  returnFrequency: true,
+  accountingBasis: true,
 } as const satisfies Prisma.ClubTaxSettingsSelect;
 
 type StoredPeriod = Prisma.ClubTaxSettingsGetPayload<{ select: typeof CLUB_TAX_PERIOD_SELECT }>;
@@ -176,6 +196,8 @@ function periodOfRow(row: StoredPeriod): ClubTaxPeriod {
     taxRateBasisPoints: row.taxRateBasisPoints,
     xeroTaxType: row.xeroTaxType,
     effectiveFrom: calendarDateOfDateOnlyInstant(row.effectiveFrom),
+    returnFrequency: row.returnFrequency,
+    accountingBasis: row.accountingBasis,
   });
 }
 
