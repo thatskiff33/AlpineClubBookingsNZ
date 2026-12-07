@@ -444,12 +444,13 @@ home for that explanation and is not repeated here.
   the one `readBookingTaxAnchorInstant`.
   A date the schedule does not cover refuses only a fresh split, never a guess.
 - **The one writer is behind Full Admin, audited:**
-  `scheduleClubTaxChange`/`cancelScheduledClubTaxChange`
+  `saveClubTaxPeriod`/`deleteClubTaxPeriod`
   ([`club-tax-settings-write.ts`](../../src/lib/club-tax-settings-write.ts)),
-  reached through `PUT`/`DELETE /api/admin/club-tax`. History is append-only —
-  a change only ever adds a period starting from a future club date, checked
-  against Xero's own tax-rate list before it saves — and a period already in
-  force or already rendered is never edited.
+  reached through `PUT`/`DELETE /api/admin/club-tax` (ALP-757). No charge
+  already made changes treatment: a change to today's treatment starts
+  tomorrow, and a past change must end by today with no booking or
+  subscription anchored in its dates. With Xero on, Xero must carry a changed
+  code.
   `club-tax-settings-one-writer-census.test.ts` holds every other path to reads.
 - **It is instance-local:** a legal fact about this club, excluded from config
   transfer.
