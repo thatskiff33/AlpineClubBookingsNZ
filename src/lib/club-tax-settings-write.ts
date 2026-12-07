@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { GstAccountingBasis, GstReturnFrequency, Prisma } from "@prisma/client";
 
+import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
 import { countBookingsAnchoredBetween } from "@/lib/booking-tax-anchor";
 import {
@@ -28,6 +29,7 @@ import {
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 import { prisma } from "@/lib/prisma";
+import { XERO_OUTBOX_ENTRANCE_FEE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { DEFAULT_XERO_OUTPUT_TAX_TYPE } from "@/lib/xero-tax-rendering";
 import { xeroTaxCodeProblem } from "@/lib/xero-tax-rate-options";
 import { readXeroTaxRates } from "@/lib/xero-tax-rates";
@@ -48,7 +50,8 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
  * - a treatment change covering today or later must start tomorrow at the
  *   earliest, so nothing already made changes under it;
  * - a treatment change starting on or before today must also end by today, and
- *   is refused while any booking or subscription charge anchors in its range
+ *   is refused while any booking, subscription charge or operation-anchored
+ *   Xero document anchors in its range
  *   (owner decision A: a charge keeps the treatment it was made under for its
  *   whole life, so its later documents must agree with those already sent).
  *   That is what lets a club record its past registrations on an empty club,
@@ -93,7 +96,16 @@ export interface ClubTaxChangedRange {
 
 export type ClubTaxWriteRefusal =
   | { refused: "not-future"; earliest: CalendarDate }
-  | { refused: "charges-in-range"; from: CalendarDate; until: CalendarDate; bookings: number; subscriptionCharges: number; subscriptions: number }
+  | {
+    refused: "charges-in-range";
+    from: CalendarDate;
+    until: CalendarDate;
+    bookings: number;
+    subscriptionCharges: number;
+    subscriptions: number;
+    /** Entrance fee and account-credit Xero documents, which anchor on their own outbox operation. */
+    xeroOperations: number;
+  }
   | { refused: "return-record-missing" }
   | { refused: "xero-code-missing" }
   | { refused: "xero-code"; message: string }
@@ -210,10 +222,14 @@ function dateRefusal(ranges: readonly ClubTaxChangedRange[], zone: ClubTimeZone)
 /**
  * The charges whose anchor falls in a past range (`xero-tax-anchors.ts`): a
  * booking by its own or its organiser's moment, and a subscription by its
- * charge rows' and its own `createdAt`, the two anchors its documents take.
- * The entrance fee's anchor is its Xero operation, which only a club with Xero
- * on has; this does not count it.
+ * charge rows' and its own `createdAt`, the two anchors its documents take;
+ * and a document with no charge row (the entrance fee, an account-credit
+ * grant) by its queued Xero operation's `createdAt`, a retry of which renders
+ * under that anchor. A club that never ran Xero has no such operations.
  */
+/** The outbox queue types whose documents anchor on their own operation (`xero-tax-anchors.ts`, `kind: "xero-operation"`). */
+const OPERATION_ANCHORED_QUEUE_TYPES = [XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE] as const;
+
 async function anchoredChargeRefusal(
   tx: Prisma.TransactionClient,
   ranges: readonly ClubTaxChangedRange[],
@@ -230,8 +246,19 @@ async function anchoredChargeRefusal(
     const bookings = await countBookingsAnchoredBetween(tx, from, until);
     const charges = await tx.membershipSubscriptionCharge.count({ where: { createdAt } });
     const subscriptions = await tx.memberSubscription.count({ where: { createdAt } });
-    if (bookings + charges + subscriptions > 0) {
-      return { refused: "charges-in-range", from: range.from, until: range.until, bookings, subscriptionCharges: charges, subscriptions };
+    const xeroOperations = await tx.xeroSyncOperation.count({
+      where: { createdAt, queueType: { in: [...OPERATION_ANCHORED_QUEUE_TYPES] } },
+    });
+    if (bookings + charges + subscriptions + xeroOperations > 0) {
+      return {
+        refused: "charges-in-range",
+        from: range.from,
+        until: range.until,
+        bookings,
+        subscriptionCharges: charges,
+        subscriptions,
+        xeroOperations,
+      };
     }
   }
   return null;

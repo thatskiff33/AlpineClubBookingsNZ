@@ -109,6 +109,9 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
         refusal.bookings > 0 ? plural(refusal.bookings, "booking", "bookings") : null,
         refusal.subscriptionCharges > 0 ? plural(refusal.subscriptionCharges, "subscription charge", "subscription charges") : null,
         refusal.subscriptions > 0 ? plural(refusal.subscriptions, "subscription", "subscriptions") : null,
+        refusal.xeroOperations > 0
+          ? plural(refusal.xeroOperations, "entrance fee or account credit Xero document", "entrance fee or account credit Xero documents")
+          : null,
       ].filter((count) => count !== null));
       return NextResponse.json(
         {
@@ -116,6 +119,7 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
           bookings: refusal.bookings,
           subscriptionCharges: refusal.subscriptionCharges,
           subscriptions: refusal.subscriptions,
+          xeroOperations: refusal.xeroOperations,
         },
         { status: 409 },
       );

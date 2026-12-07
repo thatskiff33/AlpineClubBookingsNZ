@@ -53,6 +53,7 @@ const h = vi.hoisted(() => {
     booking: { count: vi.fn(async () => 0) },
     membershipSubscriptionCharge: { count: vi.fn(async () => 0) },
     memberSubscription: { count: vi.fn(async () => 0) },
+    xeroSyncOperation: { count: vi.fn(async () => 0) },
     auditLog: { create: vi.fn() },
   };
   return {
@@ -158,6 +159,7 @@ beforeEach(() => {
   h.tx.booking.count.mockResolvedValue(0);
   h.tx.membershipSubscriptionCharge.count.mockResolvedValue(0);
   h.tx.memberSubscription.count.mockResolvedValue(0);
+  h.tx.xeroSyncOperation.count.mockResolvedValue(0);
 });
 
 describe("a change to today's treatment", () => {
@@ -297,6 +299,17 @@ describe("recording the club's history (ALP-757)", () => {
       bookings: 3,
       subscriptionCharges: 0,
       subscriptions: 2,
+      xeroOperations: 0,
+    });
+    nothingWritten();
+  });
+
+  it("refuses a past treatment change an entrance fee or credit grant's Xero operation anchors in", async () => {
+    seed({ id: "p1", effectiveFrom: "2026-04-01", returnFrequency: "MONTHLY", accountingBasis: "INVOICE" });
+    h.tx.xeroSyncOperation.count.mockResolvedValue(1);
+    await expect(save(unregistered("2020-04-01"))).resolves.toMatchObject({ refused: "charges-in-range", bookings: 0, xeroOperations: 1 });
+    expect(h.tx.xeroSyncOperation.count.mock.calls[0]![0]).toMatchObject({
+      where: { queueType: { in: ["ENTRANCE_FEE_INVOICE", "ADMIN_GRANT_CREDIT_NOTE"] } },
     });
     nothingWritten();
   });
@@ -336,6 +349,7 @@ describe("recording the club's history (ALP-757)", () => {
       bookings: 1,
       subscriptionCharges: 0,
       subscriptions: 0,
+      xeroOperations: 0,
     });
     h.tx.booking.count.mockResolvedValue(0);
     await expect(save(registered("2015-01-01"), "2010-10-01")).resolves.toMatchObject({ changed: true });

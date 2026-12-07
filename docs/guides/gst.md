@@ -54,9 +54,9 @@ rate or Xero code on any date:
   earliest. Bookings already made keep the treatment they were made under for
   their whole life, including later edits, credit notes and refunds; the form
   counts how many have nights after the date.
-- A change to past dates is saved only if it ends before today and no booking
-  or subscription was made in the dates it changes. Otherwise the page says how
-  many were, and nothing is saved.
+- A change to past dates is saved only if it ends before today and no booking,
+  subscription, entrance fee or account credit grant was charged in the dates it
+  changes. Otherwise the page says how many were, and nothing is saved.
 
 To record a past gap in registration, add the period that follows the gap first,
 then the gap. For example, a club registered since 2010, unregistered from
@@ -64,8 +64,8 @@ April 2020 and registered again from April 2026 adds the April 2026 period
 before the April 2020 one.
 
 The first period can be edited, including its start date, but not deleted.
-Moving its start later is refused while any booking or subscription was made in
-the dates it would leave.
+Moving its start later is refused while anything was charged in the dates it
+would leave.
 
 ## Delete a period
 

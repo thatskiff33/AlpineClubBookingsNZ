@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 */
 
 const h = vi.hoisted(() => {
-  const delegates = ["clubTaxSettings", "auditLog", "member", "booking", "membershipSubscriptionCharge", "memberSubscription"];
+  const delegates = ["clubTaxSettings", "auditLog", "member", "booking", "membershipSubscriptionCharge", "memberSubscription", "xeroSyncOperation"];
   const methods = ["findUnique", "findFirst", "findMany", "create", "update", "upsert", "delete", "deleteMany", "count"];
 
   function makeClient() {

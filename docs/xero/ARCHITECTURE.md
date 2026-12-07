@@ -566,8 +566,8 @@ Each is judged by the dates whose treatment (registration, rate, Xero code) it
 changes: none, as when a period's GST return frequency or accounting basis is
 recorded, is allowed anywhere; a change covering today or later starts
 tomorrow at the earliest; a change starting earlier must end by today and is
-refused while any booking (by its anchor) or subscription charge or
-subscription was made in its dates. So no document already rendered, and no
+refused while any booking (by its anchor), subscription charge, subscription,
+or entrance-fee or account-credit grant outbox operation was made in its dates. So no document already rendered, and no
 charge already made, changes treatment. With the Xero module on, a period whose
 treatment changes is refused outright when Xero's own tax-rate list does not
 carry the chosen code active, at the chosen rate, usable on revenue; the

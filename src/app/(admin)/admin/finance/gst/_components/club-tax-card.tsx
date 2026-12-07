@@ -51,7 +51,7 @@ import {
  * ANY PERIOD CAN BE ADDED, EDITED OR DELETED (the first only edited), and the
  * server's one writer decides whether it may: a change to today's treatment
  * starts tomorrow at the earliest, and a past change is refused, with the
- * count, while any booking or subscription was made in the dates it changes.
+ * count, while anything was charged in the dates it changes.
  * The staged edit (Add or Edit -> choose -> acknowledge -> Save) shows that
  * refusal as the server words it. The acknowledgement is not decoration: the
  * API refuses an unconfirmed save.
