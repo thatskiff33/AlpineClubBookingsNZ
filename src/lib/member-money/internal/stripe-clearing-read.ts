@@ -1,0 +1,63 @@
+import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
+
+/**
+ * Every leg the journal has posted to Stripe clearing, with the event that
+ * posted it (#5069, Ledger M8 PR 1b), for the clearing report. A read only,
+ * inside the report's read-only snapshot.
+ *
+ * `kind` says what moved clearing, decided here beside the key builders so no
+ * caller parses an event key: an R06 capture (`capture:<intent>`), an R12
+ * refund (`refund:<refund>`), or anything else (a reversal of either, a capture
+ * keyed by its row, a kept capture). `reversesEventKey` names the event a
+ * reversal journal reversed, so a refund Stripe failed later can be matched to
+ * the reversal of its R12.
+ */
+export interface StripeClearingLeg {
+  eventKey: string;
+  reversesEventKey: string | null;
+  kind: "CAPTURE" | "REFUND" | "OTHER";
+  effectiveAt: Date;
+  /** The journal's currency, as the journal stores it. */
+  currency: string;
+  side: MemberMoneySide;
+  amountCents: number;
+}
+
+const CAPTURE_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.capture);
+const REFUND_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.refund);
+
+/**
+ * The journal side of classification, from the legs: the events that moved clearing, and the events a reversal
+ * journal reversed. The one derivation, for the report and its tests.
+ */
+export function journalKeysOfStripeClearingLegs(legs: readonly StripeClearingLeg[]) {
+  return {
+    journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)) as ReadonlySet<string>,
+    reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))) as ReadonlySet<string>,
+  };
+}
+
+export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
+  const lines = await db.memberMoneyLine.findMany({
+    where: { account: "STRIPE_CLEARING" },
+    select: {
+      side: true,
+      amountCents: true,
+      journal: {
+        select: {
+          currency: true,
+          event: { select: { eventKey: true, effectiveAt: true } },
+          reverses: { select: { event: { select: { eventKey: true } } } },
+        },
+      },
+    },
+    orderBy: { id: "asc" },
+  });
+  return lines.map(({ side, amountCents, journal }) => {
+    const eventKey = journal.event.eventKey;
+    const reversesEventKey = journal.reverses?.event.eventKey ?? null;
+    const kind = reversesEventKey ? "OTHER" : eventKey.startsWith(CAPTURE_PREFIX) ? "CAPTURE" : eventKey.startsWith(REFUND_PREFIX) ? "REFUND" : "OTHER";
+    return { eventKey, reversesEventKey, kind, effectiveAt: journal.event.effectiveAt, currency: journal.currency, side, amountCents };
+  });
+}

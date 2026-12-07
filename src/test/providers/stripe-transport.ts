@@ -7,6 +7,28 @@ type Snapshot = ReturnType<StripeFake["snapshot"]>;
 type FakeIntent = Snapshot["intents"][number];
 type FakeRefund = Snapshot["refunds"][number];
 type FakeObject = Snapshot["events"][number]["data"]["object"];
+type FakeTxn = Snapshot["balanceTransactions"][number];
+type FakePayout = Snapshot["payouts"][number];
+type Created = Stripe.RangeQueryParam | number | undefined;
+
+/** Whether a Unix time is inside a list's `created` filter, as Stripe reads it. */
+const inCreated = (created: number, filter: Created) => typeof filter === "number" ? created === filter
+  : !filter || ((filter.gt === undefined || created > filter.gt) && (filter.gte === undefined || created >= filter.gte)
+    && (filter.lt === undefined || created < filter.lt) && (filter.lte === undefined || created <= filter.lte));
+
+/**
+ * One page of a list, newest first as Stripe returns it, after `starting_after` and at most `limit` (Stripe's default
+ * 10, its ceiling 100). The async iterator walks every page, as stripe-node's auto-pagination does.
+ */
+function listPage<T extends { id: string }>(all: T[], params: { limit?: number; starting_after?: string }) {
+  const start = params.starting_after === undefined ? 0 : all.findIndex(item => item.id === params.starting_after) + 1;
+  if (start === 0 && params.starting_after !== undefined) throw new Stripe.errors.StripeInvalidRequestError({ code: "resource_missing", message: "No such object for starting_after" });
+  const limit = Math.min(params.limit ?? 10, 100);
+  const data = all.slice(start, start + limit);
+  return Object.assign(Promise.resolve({ object: "list" as const, data, has_more: start + limit < all.length, url: "/v1/fake" }), {
+    async *[Symbol.asyncIterator]() { yield* all.slice(start); },
+  });
+}
 
 /**
  * An in-memory Stripe client over `StripeFake` (#4908). The app reaches it
@@ -15,11 +37,17 @@ type FakeObject = Snapshot["events"][number]["data"]["object"];
  * retrieve, list and `events()` alike, so a webhook payload and a read of the
  * same object agree. Fake refusals become the SDK's own error classes.
  * Unsupported operations fail closed, and so does any `expand` but an intent's
- * `latest_charge`. Times are Unix seconds from the (frozen) test clock.
+ * `latest_charge` and a balance transaction list's `data.source`. Times are
+ * Unix seconds from the (frozen) test clock, moved on by `StripeFake.advance`.
+ *
+ * Balance transactions and payouts (#5069) are read-only here: the fake makes
+ * them as money moves. A payout's own listing answers only for an automatic
+ * payout; a manual one is refused with Stripe's wording.
  *
  * Not modelled: payment-method collection (an intent is authorised on create,
- * `confirm` or not), customers, Checkout, disputes, and refund fields beyond
- * amount, reason and metadata.
+ * `confirm` or not), customers, Checkout, a dispute's lifecycle (one exists only
+ * as a balance transaction's source), and refund fields beyond amount, reason
+ * and metadata.
  */
 export function stripeTransport(fake: StripeFake) {
   let sequence = 0;
@@ -58,6 +86,33 @@ export function stripeTransport(fake: StripeFake) {
     if ("origin" in o) return refundWire(o);
     return intentWire(o);
   };
+
+  const payoutWire = (p: FakePayout) => ({ ...p, object: "payout", method: "standard", type: "bank_account", livemode: false });
+  /** A balance transaction's source, expanded to the object Stripe would put there. */
+  const sourceWire = (id: string | null) => {
+    if (id === null) return null;
+    const s = fake.snapshot();
+    const charged = s.intents.find(i => `charge-${i.id}` === id);
+    if (charged) return chargeWire(charged);
+    const refund = s.refunds.find(r => r.id === id);
+    if (refund) return refundWire(refund);
+    const payout = s.payouts.find(p => p.id === id);
+    if (payout) return payoutWire(payout);
+    const dispute = s.disputes.find(d => d.id === id);
+    if (dispute) return { ...dispute, object: "dispute", currency: currency(dispute.payment_intent) };
+    throw new Error(`The Stripe test transport cannot expand source ${id}`);
+  };
+  // `paidOutBy` is the fake's own bookkeeping, not a Stripe field: it never leaves.
+  const txnWire = (txn: FakeTxn, expand: string[] = []) => {
+    const unknown = expand.filter(field => field !== "data.source");
+    if (unknown.length) throw new Error(`The Stripe test transport does not model expand ${unknown.join(", ")}`);
+    const t: Omit<FakeTxn, "paidOutBy"> & { paidOutBy?: string | null } = { ...txn };
+    delete t.paidOutBy;
+    return { ...t, object: "balance_transaction", available_on: t.created, status: "available", description: null, exchange_rate: null,
+      source: expand.length ? sourceWire(t.source) : t.source };
+  };
+  const newestFirst = <T extends { created: number }>(items: T[]) => items.map((item, n) => ({ item, n }))
+    .sort((a, b) => b.item.created - a.item.created || b.n - a.n).map(({ item }) => item);
 
   const intent = (id: string, expand: string[] = []) => {
     const i = fake.snapshot().intents.find(i => i.id === id);
@@ -109,6 +164,30 @@ export function stripeTransport(fake: StripeFake) {
         return Object.assign(Promise.resolve({ object: "list", data, has_more: false }), {
           async *[Symbol.asyncIterator]() { yield* data; },
         });
+      },
+    }),
+    balanceTransactions: strictTestClient("Stripe", {
+      list: (params: Stripe.BalanceTransactionListParams = {}) => {
+        const s = fake.snapshot();
+        let all = s.balanceTransactions.filter(t => inCreated(t.created, params.created));
+        if (params.payout !== undefined) {
+          const payout = s.payouts.find(p => p.id === params.payout);
+          if (!payout) throw new Stripe.errors.StripeInvalidRequestError({ code: "resource_missing", message: "No such payout" });
+          if (!payout.automatic) throw new Stripe.errors.StripeInvalidRequestError({ message: "Balance transaction history can only be filtered on automatic transfers, not manual." });
+          all = all.filter(t => t.paidOutBy === payout.id);
+        }
+        return listPage(newestFirst(all).map(t => txnWire(t, params.expand)), params);
+      },
+    }),
+    payouts: strictTestClient("Stripe", {
+      list: (params: Stripe.PayoutListParams = {}) => {
+        if (params.expand?.length) throw new Error(`The Stripe test transport does not model expand ${params.expand.join(", ")}`);
+        return listPage(newestFirst(fake.snapshot().payouts.filter(p => inCreated(p.created, params.created))).map(payoutWire), params);
+      },
+      retrieve: async (id: string) => {
+        const p = fake.snapshot().payouts.find(p => p.id === id);
+        if (!p) throw new Stripe.errors.StripeInvalidRequestError({ code: "resource_missing", message: "No such payout" });
+        return payoutWire(p);
       },
     }),
   };

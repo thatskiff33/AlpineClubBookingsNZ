@@ -1255,3 +1255,37 @@ only when it names an email the app sent, to that address.
 Pinned by `delivery-status-notification.test.ts`,
 `mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
 one on PostgreSQL.
+
+### INV-INT-049
+
+Stripe's balance transactions and payouts are evidence the app reads and
+stores; it never changes them, and never infers one from another fact.
+
+- **One sweep.** The payments cron's `stripe-balance-evidence` job
+  (`stripe-balance-evidence-sync.ts`) and its `--since` back-fill read
+  Stripe through read-only wrappers (`stripe-balance-read.ts`). A pull, not
+  webhooks. A club with Stripe unconfigured runs nothing.
+- **Read first.** Every Stripe call comes before the first write, and no
+  transaction is open while Stripe is called.
+- **Stored once.** A balance transaction is one insert-only row keyed by
+  Stripe's id; a repeat or racing sweep stores nothing more. A payout head's
+  status moves only forward, claimed on the status read.
+- **As Stripe sent it.** Integer cents, `amount - fee = net`, `fee_details`
+  summing to `fee`, currency as sent. A row that breaks a rule, or a payout
+  status the app does not know, is refused and counted, never stored. The
+  intent, refund and payout ids come only from the transaction's own source.
+- **Matched by id.** `classifyStripeBalanceTransaction` is the one
+  classification: R06 and R12 by event key, a payment the app did not create
+  by its intent or charge, a dispute by category or id. Never by amount or
+  time.
+- **Never guessed.** The clearing report attributes a payout only from
+  Stripe's own listing of it; a manual, unreconciled or unlistable payout is
+  reported as unattributable, with the reason.
+- **A refused read, or one past its time budget,** is a warning on Background
+  Jobs, not a failure, and writes nothing. A report that cannot vouch for its
+  range says `INCOMPLETE`, never balanced.
+
+Pinned by `stripe-balance-evidence.test.ts`,
+`stripe-balance-classification.test.ts`, `stripe-clearing-report.test.ts`,
+`stripe-balance-evidence-sync.test.ts` and the two `realdb` suites of those
+names on PostgreSQL.
