@@ -57,7 +57,7 @@ describe("decideXeroRefundedColumns (#4449)", () => {
   it("MUTATION (floor): the bank-transfer floor's figure and alert are what it returns, on the caller's client", async () => {
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-1", creditNoteNumber: null, xeroDerivedCents: 1_000, floorCents: 4_000 };
     mocks.floor.mockResolvedValueOnce({ cents: 4_000, alert });
-    await expect(decide(1_000)).resolves.toEqual({ refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", floorAlert: alert, cardFloorAlert: null });
+    await expect(decide(1_000)).resolves.toEqual({ refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", unprovenUnrefund: null, floorAlert: alert, cardFloorAlert: null });
   });
 
   it("the status the total implies, from the status the writer leaves", async () => {
@@ -68,13 +68,41 @@ describe("decideXeroRefundedColumns (#4449)", () => {
 
   it("MUTATION (#3979): a total falling to nothing on a payment never captured returns it to its uncaptured state", async () => {
     mocks.rows.mockResolvedValue(pendingPrimary);
-    await expect(decide(0)).resolves.toMatchObject({ refundedAmountCents: 0, status: "PENDING" });
+    await expect(decide(0)).resolves.toMatchObject({ refundedAmountCents: 0, status: "PENDING", unprovenUnrefund: null });
     expect(mocks.rows).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: "pay-1" } }));
   });
 
-  it("MUTATION (#3653): never for an organiser-settled child, whose mirror keeps SUCCEEDED", async () => {
+  it.each(["PROCESSING", "FAILED"] as const)("#3979: a latest PRIMARY row left %s gives that status back", async (status) => {
+    mocks.rows.mockResolvedValue([pendingPrimary[0], { ...pendingPrimary[0], status, insertionSeq: 2 }]);
+    await expect(decide(0)).resolves.toMatchObject({ refundedAmountCents: 0, status, unprovenUnrefund: null });
+  });
+
+  it("#3979: a captured row still un-refunds to SUCCEEDED", async () => {
+    await expect(decide(0)).resolves.toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED", unprovenUnrefund: null });
+  });
+
+  // #3911 (owner decision 11 Nov 2026): this step proves no capture for these two, so it names no status.
+  it("MUTATION (#3911): an organiser-settled child is never SUCCEEDED here; the figure is decided, the status left, the reason returned", async () => {
     mocks.rows.mockResolvedValue(pendingPrimary);
-    await expect(decide(0, {}, true)).resolves.toMatchObject({ status: "SUCCEEDED" });
+    await expect(decide(0, {}, true)).resolves.toMatchObject({ refundedAmountCents: 0, status: null, unprovenUnrefund: "organiser-settled-child" });
+    expect(mocks.rows).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (#3911): a payment with no payment records is never SUCCEEDED or PENDING by guess", async () => {
+    mocks.rows.mockResolvedValue([]);
+    await expect(decide(0)).resolves.toMatchObject({ refundedAmountCents: 0, status: null, unprovenUnrefund: "no-payment-records" });
+  });
+
+  it("#3911: rows that neither captured nor give a PRIMARY status prove nothing either", async () => {
+    mocks.rows.mockResolvedValue([{ ...pendingPrimary[0], kind: "ADDITIONAL" }]); // an unpaid top-up on a payment with no PRIMARY row
+    await expect(decide(0)).resolves.toMatchObject({ status: null, unprovenUnrefund: "no-payment-records" });
+  });
+
+  it("#3911: only a total falling to nothing on a refunded payment is in question", async () => {
+    mocks.rows.mockResolvedValue([]);
+    await expect(decide(10_000, {}, true)).resolves.toMatchObject({ status: "PARTIALLY_REFUNDED", unprovenUnrefund: null });
+    await expect(decide(0, { status: "PENDING", refundedAmountCents: 0 })).resolves.toMatchObject({ status: null, unprovenUnrefund: null });
+    expect(mocks.rows).not.toHaveBeenCalled();
   });
 
   it("MUTATION (F5, #1353): never un-refunds a card payment", async () => {
@@ -91,6 +119,7 @@ describe("decideXeroRefundedColumns (#4449)", () => {
       expect(decided).toEqual({
         refundedAmountCents: 15_000,
         status: "REFUNDED",
+        unprovenUnrefund: null,
         floorAlert: null,
         cardFloorAlert: { paymentId: "pay-1", creditNoteId: "cn-1", xeroDerivedCents: 10_000, ledgerCents: 15_000 },
       });
