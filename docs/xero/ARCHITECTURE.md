@@ -4310,9 +4310,20 @@ page and both routes, so neither can serve what the page does not offer.
   a period recorded as not registered gets the document. The schedule is read
   strictly: a failed read offers nothing and the download answers 503. See
   `src/lib/booking-invoice.ts`.
-- **Later work.** A single statement PDF for a Xero club's booking (invoice,
-  credits, payments and balance in one document) is #5292; any bank details on
-  the generated document wait on #4526.
+- **The statement** (#5292; owner decisions of 17 Nov 2026 on PR #5201 and
+  20 Nov 2026 on #5066). Beside Xero's invoice (`XERO_INVOICE` only), the page
+  also offers one PDF titled "Statement" (`GET /api/bookings/[id]/invoice/statement`):
+  the invoice number, the summary's rows exactly as the card shows them
+  (`bookingInvoiceSummaryRows` over `resolveBookingInvoiceAccount`), each
+  credit note by number and purpose (no per-note amounts), and any "not
+  showing the latest change" line. It is rendered in-process from the app's
+  records (`booking-statement.ts`, `booking-statement-pdf.ts`, on the generated
+  invoice's PDF kit `booking-document-pdf.ts`): no Xero call, no connection
+  check, and it says the invoice and credit notes of record are in the club's
+  accounts. Payments are the summary's one net row, not an itemised history.
+  Same audience, budgets and `404` for every refusal as the invoice; its audit
+  row is `booking.statement.downloaded`.
+- **Later work.** Any bank details on the generated document wait on #4526.
 
 ## OAuth and token lifecycle (supporting flow)
 
