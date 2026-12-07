@@ -7,6 +7,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
   handBackRaisedCents,
   isDisputeLossHandBack,
+  isLostDisputeDismissal,
   lossAppliedByTask,
   lostCentsOnPayment,
   olderThan,
@@ -55,7 +56,8 @@ export function lateWinOwedAgain(paymentId: string, tasks: readonly PaymentHandB
     if (owed <= 0) break;
     const raised = handBackRaisedCents(task);
     const rest = task.amountCents ?? raised;
-    if (task.status === "DISMISSED" && rest > 0) {
+    // #5355: a four-way dismissal (declined, or raised in error) applied no lost cents, so a late win never reopens it.
+    if (isLostDisputeDismissal(task) && rest > 0) {
       result.reopen.push({ taskId: task.id, cents: Math.min(owed, rest), taskCents: rest });
       owed -= rest;
     }

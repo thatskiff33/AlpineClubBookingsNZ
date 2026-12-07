@@ -202,6 +202,10 @@ describe("the queue payload marks an appeal's hand-back for the card", () => {
       partPaymentReviewXeroPaidCents: null,
       occurrenceKey: APPEAL_KEY,
       reviewContext: null,
+      // #5355: no officer has set this refund aside.
+      setAsideAt: null,
+      setAsideNote: null,
+      setAsideBy: null,
       reason: "r",
       createdAt: new Date("2026-07-01T00:00:00.000Z"),
       booking: {

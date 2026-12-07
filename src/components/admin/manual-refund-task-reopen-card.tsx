@@ -36,6 +36,7 @@ import type { DismissedManualRefundTaskPayload } from "@/lib/manual-refund-task-
   back to the rule at all.
 */
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { DISMISSAL_OUTCOME_LABEL } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { useClubFormat } from "@/components/club-format-provider";
 
 const NOTE_MAX_LENGTH = MANUAL_PAYMENT_NOTE_MAX;
@@ -204,6 +205,8 @@ export function ManualRefundTaskReopenCard({
               </p>
               <p className="text-xs text-muted-foreground">{task.reason}</p>
               <p className="text-xs text-muted-foreground">
+                {/* #5355: what a four-way dismissal recorded, before the officer's note. */}
+                {task.dismissalOutcome ? `${DISMISSAL_OUTCOME_LABEL[task.dismissalOutcome]}. ` : ""}
                 Closed
                 {task.dismissedAt
                   ? ` on ${clubTime.instantDate(new Date(task.dismissedAt))}`

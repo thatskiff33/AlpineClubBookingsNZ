@@ -11,6 +11,7 @@ import type {
   LedgerLineKind,
   LedgerSide,
   ManualRefundTaskDirection,
+  ManualRefundTaskDismissalOutcome,
   ManualRefundTaskKind,
   ManualRefundTaskStatus,
   PaymentRecoveryOperationStatus,
@@ -119,6 +120,8 @@ export type BookingLedgerCensusRow = {
     reason: string;
     /** #4516 review M2: with `amountCents`, what a "Paid another way" close kept (`paidAnotherWayUnpaidCents`). */
     raisedAmountCents?: number | null;
+    /** #5355: a hand-back dismissed as declined (`CLUB_KEEPS`) kept its whole amount, closed out under its id. */
+    dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
   }>;
   modifications: ReadonlyArray<{
     id: string;

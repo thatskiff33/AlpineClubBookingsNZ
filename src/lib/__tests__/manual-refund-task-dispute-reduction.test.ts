@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   lockBookingRow: vi.fn(async () => undefined),
   lockPayment: vi.fn(async () => undefined),
   withdraw: vi.fn(async () => true),
+  restore: vi.fn(async () => undefined),
   audit: vi.fn(async () => undefined),
   transactionOptions: vi.fn(),
 }));
@@ -35,6 +36,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   resolveBookingDoorClock: vi.fn(async () => ({ zone: "Pacific/Auckland", journal: { stub: "journal" } })),
   lockBookingRowForOwnerRead: mocks.lockBookingRow,
   withdrawRefundObligation: mocks.withdraw,
+  restoreHandBackObligation: mocks.restore,
   postHandBackPayment: vi.fn(),
   postRefundObligation: vi.fn(),
 }));
@@ -159,5 +161,28 @@ describe("reducing a disputed card payment's hand-back by a dispute lost for par
     await expect(reduce()).rejects.toMatchObject({ status: 409, message: DISPUTED_HAND_BACK_REDUCTION_STALE_MESSAGE });
     expect(mocks.withdraw).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  // #5355 (review MEDIUM 2): a reopen an older server left unfinished (OPEN, still carrying its dismissal's outcome)
+  // is found after the task re-read and BEFORE the reduction's claim, so the first run writes nothing; the reopen is
+  // finished, then the reduction runs once more. MUTATION: dropping `assertNoUnfinishedReopen` from the door makes its
+  // first run claim and withdraw, with no reopen finished, and fails this case.
+  it("#5355: finishes an older server's unfinished reopen before its own claim, then reduces once", async () => {
+    const unfinished = { ...TASK, dismissalOutcome: "RAISED_IN_ERROR", note: null, completedAt: null, completedByMemberId: null };
+    // The door's first re-read and the finish's re-read find it unfinished; the door's second run finds it finished.
+    mocks.taskFindUniqueOrThrow.mockResolvedValueOnce(unfinished).mockResolvedValueOnce(unfinished);
+
+    expect(await reduce()).toEqual({ taskId: "task-1", wasCents: 10_000, reducedByCents: 3_000, stillOwedCents: 7_000 });
+
+    expect(mocks.taskUpdateMany.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      { where: { id: "task-1", status: "OPEN", dismissalOutcome: "RAISED_IN_ERROR" }, data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null } },
+      { where: { id: "task-1", status: "OPEN", amountCents: 10_000 }, data: { amountCents: 7_000 } },
+    ]);
+    expect(mocks.restore).toHaveBeenCalledExactlyOnceWith(expect.anything(), { stub: "journal" }, expect.objectContaining({ taskId: "task-1", amountCents: 10_000, origin: "OFFICER", actorMemberId: "officer-1" }));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(1);
+    expect(mocks.restore.mock.invocationCallOrder[0]).toBeLessThan(mocks.withdraw.mock.invocationCallOrder[0]!);
+    expect(mocks.audit.mock.calls.map((call) => ((call as unknown[])[0] as { action: string }).action)).toEqual([
+      "booking-payment.manual-refund-task.reopen", "booking-payment.manual-refund-task.reduce-by-lost-dispute",
+    ]);
   });
 });
