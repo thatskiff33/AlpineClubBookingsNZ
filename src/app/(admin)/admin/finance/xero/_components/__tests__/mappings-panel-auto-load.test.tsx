@@ -177,6 +177,27 @@ describe("MappingsPanel — auto-load runs once per opening (#5203)", () => {
     expect(mappingsRequests()).toBe(1);
   });
 
+  it("Refresh retries a failed load when the admin has opened editing on nothing", async () => {
+    // A refresh pressed while editing keeps the unsaved edits by not reading
+    // the saved mappings again (#5753). With nothing loaded there are no edits
+    // to keep, and Refresh is the only retry on screen.
+    render(panel(true));
+    await screen.findByText("Xero is unreachable");
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mappings" }));
+    mockFetchJson.mockImplementation(async (url: string) =>
+      url.startsWith(MAPPINGS_URL) ? { goodwillWriteOffs: { code: "429", itemCode: null } } : referenceRead(url),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Xero reference data" }));
+
+    // The saved mappings are read and shown, and the editor that had nothing in it is closed.
+    await screen.findByText("429");
+    expect(mappingsRequests()).toBe(2);
+    expect(screen.queryByText("Xero is unreachable")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit Mappings" })).toBeTruthy();
+  });
+
   it("disconnecting and reconnecting Xero loads again after a failed load", async () => {
     const { rerender } = render(panel(true));
     await screen.findByText("Xero is unreachable");
