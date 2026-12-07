@@ -975,9 +975,12 @@ officer to check), a card payment replaced by a bank transfer, or a payment
 the app never recorded as paid. When Stripe tells the app such a payment was
 refunded, the app records the refund and writes one
 `booking.payment.unreceived_capture_refunded` entry, category `payment`,
-severity `important`. It raises no Xero refund credit note, then or overnight,
-because a note would take out of Xero's Stripe account money that never went
-in. No email is sent.
+severity `important`. It raises no Xero refund credit note for it, and the
+nightly check leaves the refund out too, because a note would take out of
+Xero's Stripe account money that never went in. That holds for an automatic
+refund made before the invoice was raised as well. No email is sent. Where the
+app cannot tell whether the invoice received the payment, it writes no entry
+and raises the note as before ([Maintenance](../MAINTENANCE.md)).
 
 | Field | What it means |
 | --- | --- |

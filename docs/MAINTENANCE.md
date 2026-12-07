@@ -2102,8 +2102,10 @@ the refunded total. The app does not read that note as a card refund that
 failed later: closing a failed refund on the payment as "Paid another way"
 queues no Stripe reversal for it, and the inbound credit-note recount takes
 nothing off for it. Where such a note names its refund, the app takes it off
-the coverage; where it is a payment-wide note, the app cannot tell it apart
-and decides nothing from the payment's coverage until the note is voided.
+the coverage. Where a payment-wide note was queued after such a refund, the
+app cannot tell it apart and decides nothing from the payment's coverage until
+that note is voided. A refund no note could have answered leaves the coverage
+readable, so a card refund that failed later is still reversed as before.
 
 ### Refund credit notes with no settlement on record (#3548)
 

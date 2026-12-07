@@ -15,25 +15,38 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
   readResolvedRefundCreditNoteCoverage: resolved,
   sumRefundCreditNoteCoverageCents: covered,
   sumRefundCreditNoteCoverageOfRowsCents: ownNote,
+  paymentRefundNoteCreateRowsWhere: (paymentId: string) => ({ localId: paymentId }),
 }));
 vi.mock("@/lib/refund-note-eligible-cash", () => ({ resolveRefundNoteEligibleCash: eligible }));
 vi.mock("@/lib/late-capture-card-notes-in-xero", () => ({ readLateCapturePreCapOverNoteCents: preCap }));
 vi.mock("@/lib/card-refund-paid-another-way-cash", () => ({
   cardRefundNoteRowsWhere: (paymentId: string, stripeRefundId: string) => ({ paymentId, stripeRefundId }),
+  cardRefundNoteKeyTag: (stripeRefundId: string) => `:card-refund:${stripeRefundId}:`,
 }));
 
 import { readRefundNoteCoverageAboveCashCents } from "@/lib/refund-note-coverage-above-cash";
 
 const PAYMENT = { id: "payment_1", bookingId: "booking_1", refundedAmountCents: 20000 };
 const state = {
-  refunds: [] as Array<{ stripeRefundId: string; stripePaymentIntentId: string; amountCents: number; status: string }>,
+  refunds: [] as Array<{ stripeRefundId: string; stripePaymentIntentId: string; amountCents: number; status: string; createdAt: Date }>,
   /** What the notes naming each refund cover. */
   ownNoteCents: {} as Record<string, number>,
+  /** The payment's refund-note creates, live ones only. */
+  noteCreates: [] as Array<{ createdAt: Date; correlationKey: string | null; requestPayload: Record<string, unknown> }>,
 };
+const REFUND_RECORDED_AT = new Date("2026-06-20T00:00:00.000Z");
 const refundFindMany = vi.fn(async ({ where }: { where: { paymentId: string; stripePaymentIntentId: { in: string[] } } }) =>
   state.refunds.filter((row) => where.stripePaymentIntentId.in.includes(row.stripePaymentIntentId)),
 );
-const db = { paymentRefund: { findMany: refundFindMany } } as unknown as Prisma.TransactionClient;
+const noteCreateFindMany = vi.fn(async ({ where }: { where: { createdAt: { gte: Date } } }) =>
+  state.noteCreates.filter((row) => row.createdAt >= where.createdAt.gte),
+);
+const db = {
+  paymentRefund: { findMany: refundFindMany },
+  xeroSyncOperation: { findMany: noteCreateFindMany },
+} as unknown as Prisma.TransactionClient;
+/** A payment-wide refund note (it names no refund), queued at this instant. */
+const paymentWideNote = (createdAt: Date) => ({ createdAt, correlationKey: "xero:refund-note:payment_1", requestPayload: { amountCents: 20000 } });
 
 /** The payment's notes cover this much, against this much note-eligible cash. */
 function figures(coveredCents: number, eligibleCashCents: number, neverReceivedPaymentIntentIds: string[] = []) {
@@ -42,9 +55,11 @@ function figures(coveredCents: number, eligibleCashCents: number, neverReceivedP
 }
 
 beforeEach(() => {
-  state.refunds = [{ stripeRefundId: "re_duplicate", stripePaymentIntentId: "pi_duplicate", amountCents: 20000, status: "succeeded" }];
+  state.refunds = [{ stripeRefundId: "re_duplicate", stripePaymentIntentId: "pi_duplicate", amountCents: 20000, status: "succeeded", createdAt: REFUND_RECORDED_AT }];
   state.ownNoteCents = {};
+  state.noteCreates = [];
   refundFindMany.mockClear();
+  noteCreateFindMany.mockClear();
   resolved.mockReset().mockResolvedValue({ unreadableOperationIds: [] });
   covered.mockReset();
   eligible.mockReset();
@@ -72,10 +87,10 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
   });
 
   describe("#4322: a payment with a refund of a capture the invoice never received", () => {
-    it("reads no refund where the notes cover no more than the eligible cash", async () => {
+    it("MUTATION: takes a named note off whatever the sign: a pre-fix note with no excess reads as cover below cash", async () => {
       figures(20000, 20000, ["pi_duplicate"]);
-      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(0);
-      expect(refundFindMany).not.toHaveBeenCalled();
+      state.ownNoteCents = { re_duplicate: 20000 };
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(-20000);
     });
 
     it("MUTATION: a note raised before the fix that names that refund is not a refund that failed later", async () => {
@@ -84,7 +99,7 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(0);
       expect(refundFindMany).toHaveBeenCalledExactlyOnceWith({
         where: { paymentId: "payment_1", stripePaymentIntentId: { in: ["pi_duplicate"] } },
-        select: { stripeRefundId: true, amountCents: true, status: true },
+        select: { stripeRefundId: true, amountCents: true, status: true, createdAt: true },
       });
       expect(ownNote).toHaveBeenCalledExactlyOnceWith("payment_1", { paymentId: "payment_1", stripeRefundId: "re_duplicate" }, db);
     });
@@ -102,14 +117,32 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
     });
 
-    it("is null where a payment-wide note may be that refund's: the excess cannot be told apart", async () => {
+    it("is null where a payment-wide note queued after that refund may be its: the excess cannot be told apart", async () => {
       figures(20000, 0, ["pi_duplicate"]);
+      state.noteCreates = [paymentWideNote(new Date("2026-06-21T00:00:00.000Z"))];
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
     });
 
-    it("is null where the named note answers part of the refund and excess is left over", async () => {
+    it("MUTATION: answers a later-failed card refund's 6,000 note beside a refund the routing skipped (no note could be its)", async () => {
+      // The same figures as the null case above: only the payment-wide note queued after the refund differs.
+      figures(6000, 0, ["pi_duplicate"]);
+      state.noteCreates = [{ createdAt: new Date("2026-06-21T00:00:00.000Z"), correlationKey: "xero:refund-note:payment_1:card-refund:re_failed:", requestPayload: { cardRefundId: "re_failed" } }];
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
+      // A payment-wide note queued before the refund was recorded cannot be that refund's either.
+      state.noteCreates.push(paymentWideNote(new Date("2026-06-19T00:00:00.000Z")));
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
+      // Nor can a "Paid another way" close's note.
+      state.noteCreates.push({ createdAt: new Date("2026-06-22T00:00:00.000Z"), correlationKey: "xero:refund-note:payment_1:close", requestPayload: { paidAnotherWayTaskId: "close_1" } });
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
+      // A payment-wide note queued after it can.
+      state.noteCreates.push(paymentWideNote(new Date("2026-06-20T00:00:00.000Z")));
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
+    });
+
+    it("is null where the named note answers part of the refund, excess is left over, and a payment-wide note may answer the rest", async () => {
       figures(8000, 0, ["pi_duplicate"]);
       state.ownNoteCents = { re_duplicate: 5000 };
+      state.noteCreates = [paymentWideNote(new Date("2026-06-21T00:00:00.000Z"))];
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
       // With no excess left over there is nothing to attribute.
       figures(5000, 0, ["pi_duplicate"]);
@@ -118,7 +151,7 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
 
     it("counts only recorded refunds of those captures: one Stripe refused answers for nothing", async () => {
       figures(6000, 0, ["pi_duplicate"]);
-      state.refunds = [{ stripeRefundId: "re_refused", stripePaymentIntentId: "pi_duplicate", amountCents: 20000, status: "failed" }];
+      state.refunds = [{ stripeRefundId: "re_refused", stripePaymentIntentId: "pi_duplicate", amountCents: 20000, status: "failed", createdAt: REFUND_RECORDED_AT }];
       state.ownNoteCents = { re_refused: 6000 };
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
       expect(ownNote).not.toHaveBeenCalled();

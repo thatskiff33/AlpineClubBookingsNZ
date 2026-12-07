@@ -30,6 +30,8 @@ const state = {
   payment: { source: "STRIPE", xeroInvoiceId: "inv_primary" as string | null },
   captures: [] as Capture[],
   superseded: [] as string[],
+  createQueuedAt: new Date("2026-06-30T00:00:00.000Z"),
+  refundsRecordedAt: [] as Date[],
 };
 const paymentFindUnique = vi.fn(async () => state.payment);
 const captureFindMany = vi.fn(async ({ where }: { where: { stripePaymentIntentId: { in: string[] } } }) =>
@@ -38,8 +40,12 @@ const captureFindMany = vi.fn(async ({ where }: { where: { stripePaymentIntentId
 const supersededFindMany = vi.fn(async ({ where }: { where: { paymentIntentId: { in: string[] } } }) =>
   state.superseded.filter((intent) => where.paymentIntentId.in.includes(intent)).map((paymentIntentId) => ({ paymentIntentId })),
 );
+const createFindUnique = vi.fn(async () => ({ createdAt: state.createQueuedAt }));
+const refundFindMany = vi.fn(async () => state.refundsRecordedAt.map((createdAt) => ({ createdAt })));
 const db = {
   payment: { findUnique: paymentFindUnique },
+  xeroSyncOperation: { findUnique: createFindUnique },
+  paymentRefund: { findMany: refundFindMany },
   paymentTransaction: { findMany: captureFindMany },
   paymentRecoveryOperation: { findMany: supersededFindMany },
 } as unknown as Prisma.TransactionClient;
@@ -51,12 +57,13 @@ beforeEach(() => {
   state.payment = { source: "STRIPE", xeroInvoiceId: "inv_primary" };
   state.captures = [primary("pi_settling"), primary("pi_other")];
   state.superseded = [];
-  for (const mock of [paymentFindUnique, captureFindMany, supersededFindMany]) mock.mockClear();
+  state.refundsRecordedAt = [];
+  for (const mock of [paymentFindUnique, captureFindMany, supersededFindMany, createFindUnique, refundFindMany]) mock.mockClear();
   duplicates.mockReset().mockResolvedValue([]);
   recorder.mockReset().mockResolvedValue({ kind: "receipt", alreadyRecordedCents: 0 });
   receiptInvoice.mockReset().mockResolvedValue(null);
   sweepInvoice.mockReset().mockResolvedValue(null);
-  feeAtLink.mockReset().mockResolvedValue({ atLink: { paymentIntentIdsRecordedAtLink: ["pi_settling"] } });
+  feeAtLink.mockReset().mockResolvedValue({ operationId: "op_create", atLink: { paymentIntentIdsRecordedAtLink: ["pi_settling"] } });
   warn.mockReset();
 });
 
@@ -167,6 +174,44 @@ describe("findCapturesXeroNeverReceived", () => {
         expect(warn).not.toHaveBeenCalled();
       },
     );
+
+    describe("a duplicate refunded before the invoice was built (on its list at nothing)", () => {
+      beforeEach(() => {
+        duplicates.mockResolvedValue(["pi_other"]);
+        recorder.mockResolvedValue({ kind: "primary-invoice" });
+      });
+
+      it("MUTATION: keeps it where the link stored it as refunded in full at the build", async () => {
+        feeAtLink.mockResolvedValue({
+          operationId: "op_create",
+          atLink: { paymentIntentIdsRecordedAtLink: ["pi_settling", "pi_other"], paymentIntentIdsRefundedAtBuild: ["pi_other"] },
+        });
+        expect(await ask("pi_other")).toEqual([["pi_other", "duplicate-refund"]]);
+      });
+
+      it("MUTATION: keeps it on an older link where every refund was recorded before the create was queued", async () => {
+        state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z")];
+        expect(await ask("pi_other")).toEqual([["pi_other", "duplicate-refund"]]);
+        expect(createFindUnique).toHaveBeenCalledExactlyOnceWith({ where: { id: "op_create" }, select: { createdAt: true } });
+      });
+
+      it("drops it where any refund was recorded after the create was queued", async () => {
+        state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z"), new Date("2026-06-30T00:00:00.000Z")];
+        expect(await ask("pi_other")).toEqual([]);
+      });
+
+      it("drops it where the link's figures cannot be read", async () => {
+        feeAtLink.mockResolvedValue(null);
+        state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z")];
+        expect(await ask("pi_other")).toEqual([]);
+      });
+
+      it("still drops it where its receipt is linked", async () => {
+        state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z")];
+        receiptInvoice.mockResolvedValue("inv_receipt");
+        expect(await ask("pi_other")).toEqual([]);
+      });
+    });
 
     it("MUTATION: drops a candidate whose receipt is linked or planned", async () => {
       receiptInvoice.mockResolvedValue("inv_primary");

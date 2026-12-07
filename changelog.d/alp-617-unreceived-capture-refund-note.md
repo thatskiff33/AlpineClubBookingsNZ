@@ -7,11 +7,15 @@
   raised one a day later if it had not. That note took money out of Xero's
   Stripe account that never went in.
 
-  The refund is still recorded, but no credit note is raised for it, then or
-  overnight. An audit entry, `booking.payment.unreceived_capture_refunded`,
-  names it instead. Where the app cannot tell whether the invoice received the
-  payment (an invoice raised before the app recorded which card payments paid
-  it, or no Xero invoice at all), it raises the note as before.
+  The refund is still recorded, but no credit note is raised for it, and the
+  nightly check leaves it out too, including an automatic refund made before
+  the invoice was raised. An audit entry,
+  `booking.payment.unreceived_capture_refunded`, names it instead. A second
+  payment refunded automatically or replaced by a bank transfer is recognised
+  with or without a Xero invoice. Any other payment kept on the booking is
+  recognised only where the invoice records which card payments paid it; where
+  it does not (an invoice raised before the app recorded that, or no Xero
+  invoice at all), the app raises the note as before.
 
   A note raised for such a refund before this release is not removed: void it
   in Xero if it is still there. The upgrade and maintenance notes say how to

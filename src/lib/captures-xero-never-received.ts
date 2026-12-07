@@ -25,8 +25,9 @@
  *    `INV-PAY-139`): a second tab's capture kept on the booking, or one the app
  *    never recorded as paid.
  *
- * An invoice linked with no stored list, no invoice at all, and a change
- * payment (`ADDITIONAL`) are no evidence, and read as before. The
+ * For `not-on-invoice`, an invoice linked with no stored list, no invoice at
+ * all, and a change payment (`ADDITIONAL`) are no evidence, and read as
+ * before. The other two need no invoice. The
  * duplicate-capture alert's cooldown row is never evidence: it says an alert
  * was sent, not what the capture paid.
  *
@@ -38,9 +39,14 @@
  * writer recorded only part of is dropped too and logged: the split is never
  * guessed.
  *
- * Stated limit: a duplicate refunded BEFORE the invoice was built is on the
- * invoice's list at nothing (the list holds no cents), so the recorder names
- * the primary invoice and the refund reads as before.
+ * REFUNDED BEFORE THE BUILD. A duplicate refunded before the invoice was built
+ * is on the invoice's list at nothing (the list holds no cents), so the
+ * recorder names the primary invoice. That answer is not a veto where the
+ * invoice's payment received none of the capture: the link stored it as
+ * refunded in full at the build (`paymentIntentIdsRefundedAtBuild`), or every
+ * refund of the capture was recorded before the invoice's create was queued.
+ * Stated limit: on a link stored before that list, a refund recorded between
+ * the queue and the build reads as before.
  *
  * Reads only, on the caller's client. No read at all where no intent is asked
  * about, and no recorder read where there is no candidate.
@@ -98,8 +104,11 @@ export async function findCapturesXeroNeverReceived(
     }
   }
   const primaryCardCaptures = captures.filter((row) => row.kind === "PRIMARY" && row.source === "STRIPE");
+  // The figures stored with the invoice's link: read at most once, and only when a capture needs them.
+  let linkFigures: Promise<Awaited<ReturnType<typeof readPrimaryInvoiceFeeAtLink>>> | null = null;
+  const readLinkFigures = () => (linkFigures ??= invoiceId ? readPrimaryInvoiceFeeAtLink(payment.bookingId, invoiceId, db) : Promise.resolve(null));
   if (invoiceId && primaryCardCaptures.some((row) => !candidates.has(row.stripePaymentIntentId ?? ""))) {
-    const recordedAtLink = (await readPrimaryInvoiceFeeAtLink(payment.bookingId, invoiceId, db))?.atLink.paymentIntentIdsRecordedAtLink;
+    const recordedAtLink = (await readLinkFigures())?.atLink.paymentIntentIdsRecordedAtLink;
     for (const { stripePaymentIntentId: intent } of primaryCardCaptures) {
       if (!intent || !recordedAtLink || candidates.has(intent) || recordedAtLink.includes(intent)) continue;
       candidates.set(intent, "not-on-invoice");
@@ -118,8 +127,11 @@ export async function findCapturesXeroNeverReceived(
       },
       db,
     );
-    if (recorder.kind !== "receipt") continue;
-    if (recorder.alreadyRecordedCents > 0 || recorder.namingUnreadable) {
+    if (recorder.kind === "primary-invoice") {
+      if (!(await refundedBeforeBuild(paymentIntentId, payment.id, await readLinkFigures(), db))) continue;
+    } else if (recorder.kind !== "receipt") {
+      continue;
+    } else if (recorder.alreadyRecordedCents > 0 || recorder.namingUnreadable) {
       logger.warn(
         { bookingId: payment.bookingId, paymentId: payment.id, paymentIntentId, reason, alreadyRecordedCents: recorder.alreadyRecordedCents },
         "Xero holds part of a card capture its invoice otherwise never received: its refund is read as an ordinary one, and the split is not guessed (#4322)",
@@ -131,4 +143,25 @@ export async function findCapturesXeroNeverReceived(
     neverReceived.set(paymentIntentId, reason);
   }
   return neverReceived;
+}
+
+/**
+ * Whether the primary invoice's payment received none of this capture's refunded
+ * money although its link lists it: the link stored it as refunded in full at
+ * the build, or every refund of it was recorded before the invoice's create was
+ * queued. No link figures, or no refund: false.
+ */
+async function refundedBeforeBuild(
+  paymentIntentId: string,
+  paymentId: string,
+  figures: Awaited<ReturnType<typeof readPrimaryInvoiceFeeAtLink>>,
+  db: Prisma.TransactionClient,
+): Promise<boolean> {
+  if (!figures) return false;
+  if (figures.atLink.paymentIntentIdsRefundedAtBuild?.includes(paymentIntentId)) return true;
+  const [create, refunds] = await Promise.all([
+    db.xeroSyncOperation.findUnique({ where: { id: figures.operationId }, select: { createdAt: true } }),
+    db.paymentRefund.findMany({ where: { paymentId, stripePaymentIntentId: paymentIntentId }, select: { createdAt: true } }),
+  ]);
+  return Boolean(create) && refunds.length > 0 && refunds.every((refund) => refund.createdAt < create!.createdAt);
 }

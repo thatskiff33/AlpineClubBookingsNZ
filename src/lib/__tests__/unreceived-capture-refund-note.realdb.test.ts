@@ -550,6 +550,47 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         expect((await getRefundsMissingXeroCreditNotes({ limit: 50 })).payments.filter((row) => row.paymentId === PAYMENT_ID)).toEqual([]);
       });
 
+      it("(e') the automatic duplicate refunded BEFORE the invoice was built: on its list at nothing, yet the self-heal raises no note", async () => {
+        await seedBooking("STRIPE");
+        const made = stripeMakesRefunds();
+        // Xero is not connected while the booking is paid and the duplicate is refunded, so no invoice is raised yet.
+        xeroOverride.resetXeroClientForTests();
+        await settleByCard();
+        await captureArrives(OTHER);
+        expect(made.map((refund) => refund.intent)).toEqual([OTHER]);
+        expect(await captureRow(OTHER)).toMatchObject({ status: "REFUNDED", refundedAmountCents: PRICE_CENTS });
+        expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId).toBeNull();
+        xeroOverride.setXeroClientForTests(xeroTransport(fake));
+        expect(await raiseInvoice(), "the refunded duplicate joins the list at nothing").toEqual([SETTLING, OTHER]);
+        const { readPrimaryInvoiceFeeAtLink } = await import("@/lib/xero-primary-invoice-gap-anchors");
+        const invoiceId = (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId!;
+        const stored = await readPrimaryInvoiceFeeAtLink(BOOKING_ID, invoiceId);
+        expect(stored?.atLink.paymentIntentIdsRefundedAtBuild, "the link says the build read it as refunded in full").toEqual([OTHER]);
+
+        await nightlySelfHeal();
+
+        await expectNoRefundNote();
+        expect(await eligibleCash()).toMatchObject({ neverReceivedExcludedCents: PRICE_CENTS, neverReceivedPaymentIntentIds: [OTHER], eligibleCashCents: 0 });
+
+        // A link stored before that list: every refund of the duplicate was recorded before the create was queued, so the same answer.
+        const payload = (await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: stored!.operationId } })).requestPayload as Record<string, Record<string, unknown>>;
+        const olderAtLink = { ...payload[PRIMARY_INVOICE_FEE_AT_LINK_KEY]! };
+        delete olderAtLink.paymentIntentIdsRefundedAtBuild;
+        await prisma.xeroSyncOperation.update({
+          where: { id: stored!.operationId },
+          data: { createdAt: new Date("2026-07-01T00:00:00.000Z"), requestPayload: { ...payload, [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: olderAtLink } as never },
+        });
+        expect((await readPrimaryInvoiceFeeAtLink(BOOKING_ID, invoiceId))?.atLink.paymentIntentIdsRefundedAtBuild).toBeUndefined();
+        const refundRecordedAt = (at: string) =>
+          prisma.paymentRefund.updateMany({ where: { paymentId: PAYMENT_ID, stripePaymentIntentId: OTHER }, data: { createdAt: new Date(at) } });
+        await refundRecordedAt("2026-06-30T23:00:00.000Z");
+        expect(await eligibleCash()).toMatchObject({ neverReceivedPaymentIntentIds: [OTHER], eligibleCashCents: 0 });
+
+        // MUTATION control: on such a link, a refund recorded once the create was queued is not one the build is known to have netted.
+        await refundRecordedAt("2026-07-01T00:00:00.000Z");
+        expect(await eligibleCash()).toMatchObject({ neverReceivedPaymentIntentIds: [], eligibleCashCents: PRICE_CENTS });
+      });
+
       it("a cancellation whose card refund is taken from the kept duplicate gets no note; the settling capture's refund gets the invoice's one, and the totals balance", async () => {
         await seedBooking("STRIPE");
         const made = stripeMakesRefunds();

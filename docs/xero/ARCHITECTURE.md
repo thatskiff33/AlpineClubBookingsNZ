@@ -3173,7 +3173,10 @@ document automatically** — that judgement stays with the operator.
    **cash refund-note target** — the provider-backed cash evidence of
    INV-PAY-050 (#2902) less refunds of late captures Xero never received
    and (#4322) of any other capture the booking's invoice never received
-   (`findCapturesXeroNeverReceived`) (`resolveRefundNoteEligibleCash`,
+   (`findCapturesXeroNeverReceived`; a duplicate refunded before the invoice's
+   build is one, by the link's `paymentIntentIdsRefundedAtBuild`, or for an
+   older link by every refund predating the create's queueing)
+   (`resolveRefundNoteEligibleCash`,
    `INV-PAY-110`, #3635), shown beside the
    raw refunded mirror with the rule that produced it (`provider-ledger` /
    `legacy-mirror`) — the report lists

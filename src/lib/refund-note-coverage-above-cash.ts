@@ -20,9 +20,12 @@
  * note-eligible cash now leaves that refund out, so its note reads as cover
  * above cash; it is the officer's to void, never a refund that failed later.
  * A note that names such a refund (`cardRefundNoteRowsWhere`) is taken off,
- * up to the refund. A payment-wide note names no refund, so where the excess
- * is still positive and such a refund has no note of its own answering all of
- * it, the excess cannot be told apart from that note and the answer is null.
+ * up to the refund, whatever the sign of the excess. A payment-wide note names
+ * no refund, so where the excess is still positive and a payment-wide note was
+ * queued at or after such a refund that no note of its own answers in full,
+ * the excess cannot be told apart from that note and the answer is null. A
+ * refund no note could have answered (the routing skipped it) leaves the
+ * excess as it is: a later-failed card refund's note stays readable.
  *
  * Signed: negative where the notes cover less than the cash. Null when a note
  * an officer resolved by hand has an amount that cannot be read, or (#4322) as
@@ -30,11 +33,12 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { cardRefundNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
+import { cardRefundNoteKeyTag, cardRefundNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { readLateCapturePreCapOverNoteCents } from "@/lib/late-capture-card-notes-in-xero";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import {
+  paymentRefundNoteCreateRowsWhere,
   readResolvedRefundCreditNoteCoverage,
   sumRefundCreditNoteCoverageCents,
   sumRefundCreditNoteCoverageOfRowsCents,
@@ -50,30 +54,34 @@ export async function readRefundNoteCoverageAboveCashCents(
   const { eligibleCashCents, neverReceivedPaymentIntentIds } = await resolveRefundNoteEligibleCash(payment, db);
   const preCapOverNoteCents = await readLateCapturePreCapOverNoteCents(payment.id, db);
   const aboveCashCents = coveredCents - eligibleCashCents - preCapOverNoteCents;
-  if (aboveCashCents <= 0 || neverReceivedPaymentIntentIds.length === 0) return aboveCashCents;
+  if (neverReceivedPaymentIntentIds.length === 0) return aboveCashCents;
+  // Signed whatever the raw figure: a pre-fix note naming such a refund is never cover a close reverses.
   const neverReceived = await readNeverReceivedRefundNotes(payment.id, neverReceivedPaymentIntentIds, db);
   const restCents = aboveCashCents - neverReceived.ownNoteCents;
-  if (restCents <= 0 || neverReceived.withoutOwnNoteCents <= 0) return restCents;
+  if (restCents <= 0 || !neverReceived.answerableByPaymentWideNote) return restCents;
   return null;
 }
 
 /**
  * #4322: of the recorded refunds of these captures - the ones the note-eligible
  * cash left out - what notes naming each refund cover, counted as the
- * payment's coverage counts them and never above the refund, and what no such
- * note answers (a payment-wide note raised before #4322 may).
+ * payment's coverage counts them and never above the refund, and whether one
+ * no such note answers in full may be answered by a payment-wide note: one
+ * queued, not cancelled, at or after the refund was recorded. A refund with no
+ * such note was never noted at all (the routing skipped it), so it leaves the
+ * excess readable.
  */
 async function readNeverReceivedRefundNotes(
   paymentId: string,
   paymentIntentIds: readonly string[],
   db: Prisma.TransactionClient,
-): Promise<{ ownNoteCents: number; withoutOwnNoteCents: number }> {
+): Promise<{ ownNoteCents: number; answerableByPaymentWideNote: boolean }> {
   const refunds = await db.paymentRefund.findMany({
     where: { paymentId, stripePaymentIntentId: { in: [...paymentIntentIds] } },
-    select: { stripeRefundId: true, amountCents: true, status: true },
+    select: { stripeRefundId: true, amountCents: true, status: true, createdAt: true },
   });
   let ownNoteCents = 0;
-  let withoutOwnNoteCents = 0;
+  const unanswered: Date[] = [];
   for (const refund of refunds ?? []) {
     if (!isRecordedRefundStatus(refund.status)) continue;
     const refundedCents = Math.max(0, refund.amountCents);
@@ -82,7 +90,27 @@ async function readNeverReceivedRefundNotes(
       await sumRefundCreditNoteCoverageOfRowsCents(paymentId, cardRefundNoteRowsWhere(paymentId, refund.stripeRefundId), db),
     );
     ownNoteCents += notedCents;
-    withoutOwnNoteCents += refundedCents - notedCents;
+    if (notedCents < refundedCents) unanswered.push(refund.createdAt);
   }
-  return { ownNoteCents, withoutOwnNoteCents };
+  if (unanswered.length === 0) return { ownNoteCents, answerableByPaymentWideNote: false };
+  const earliest = new Date(Math.min(...unanswered.map((at) => at.getTime())));
+  const paymentWide = await db.xeroSyncOperation.findMany({
+    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), status: { not: "CANCELLED" }, createdAt: { gte: earliest } },
+    select: { createdAt: true, correlationKey: true, requestPayload: true },
+  });
+  const answerable = (paymentWide ?? []).some(
+    (row) => namesNoRefund(row) && unanswered.some((recordedAt) => row.createdAt >= recordedAt),
+  );
+  return { ownNoteCents, answerableByPaymentWideNote: answerable };
+}
+
+/** A refund-note create raised for the payment as a whole: it names no card refund and no "Paid another way" close. */
+function namesNoRefund(row: { correlationKey: string | null; requestPayload: Prisma.JsonValue }): boolean {
+  const payload = row.requestPayload && typeof row.requestPayload === "object" && !Array.isArray(row.requestPayload) ? row.requestPayload : {};
+  return !("cardRefundId" in payload) && !("paidAnotherWayTaskId" in payload) && !(row.correlationKey ?? "").includes(cardRefundNoteKeyMark());
+}
+
+/** What every card refund's own note key carries (`cardRefundNoteKeyTag`), without the refund id. */
+function cardRefundNoteKeyMark(): string {
+  return cardRefundNoteKeyTag("").replace(/:$/, "");
 }
