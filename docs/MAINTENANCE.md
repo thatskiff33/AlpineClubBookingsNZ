@@ -2484,14 +2484,17 @@ It repairs nothing and writes nothing. It reads each payout's composition from
 Stripe first, then everything else in one read-only snapshot. Its JSON gives,
 per currency:
 
-- `journal`: opening clearing, member captures (R06), refunds (R12), other
-  clearing legs, closing clearing.
+- `journal`: opening clearing, member captures (R06), refunds (R12), Stripe
+  fees (R16, `feesCents`), payouts and their returns (R17, `payoutsCents`),
+  other clearing legs, closing clearing.
 - `categories` and `listed`: every balance transaction in the range that is not
   in the journal: `MEMBER_ITEM_NOT_JOURNALLED`, `UNRECOGNISED_PAYMENT` (a
   payment the app did not create, with its fee), `DISPUTE` (#4911),
   `ADJUSTMENT`, `PAYOUT`, `PAYOUT_UNATTRIBUTABLE`, `PAYOUT_FAILURE` and `OTHER`.
   `FEE_ON_JOURNALLED_ITEM` is the fee Stripe kept on a captured or refunded
-  member item, which the journal does not post until M8's fee postings.
+  member item whose R16 is not posted yet (normally only until the next
+  payments cycle), or a fee Stripe charged on a payout itself. A posted fee or
+  payout is matched by Stripe id like a capture, so it is not listed.
 - `journalOnlyLegs`: clearing legs in the range no transaction in the range
   names (a capture Stripe stamped just outside the range, a capture with no
   intent, a kept capture).
@@ -2507,6 +2510,11 @@ per currency:
   when neither the newest stored transaction nor the sweep's last good run
   (`coverage.lastGoodSweepAt`) reaches the range's end, when a sweep that read
   the range refused a transaction, or when `journalOnlyCents` is not zero.
+
+`coding` names the Xero account each leg kind is sent to: Stripe clearing
+(`stripeBankAccount`), Stripe fees (`stripeFees`, unset unless the club chose
+one) and Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
+the treasurer before any export sends fees or payouts to Xero.
 
 `payouts` lists each payout created in the range: what it carried (captures,
 refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
@@ -2528,6 +2536,21 @@ today stays `INCOMPLETE` until a sweep has run after it ends. Exit 1: an error.
 When the warning is that the range starts before the stored evidence, check
 first when the club's Stripe account took its first transaction: back-filling
 from before that adds nothing, so start the range on or after that date.
+
+**Fees and payouts in the journal (#4520).** Every payments cycle, after the
+evidence sweep, the `stripe-provider-postings` job posts each stored fee on a
+member capture or refund whose own entry is in the journal (R16), each payout
+Stripe says is paid (R17, a manual payout too) and each return of a posted
+payout, once (`INV-MONEY-054`). A payout created before the journal's first
+card capture entry is never posted, so back-filling old evidence with
+`member-money:stripe-evidence --since` posts no old payouts; the report lists
+them. Background Jobs shows it as "Stripe fee and
+payout postings". A warning there names each refused balance transaction and
+why: a stored fee whose components do not add up, or a posting that conflicts
+with one already in the journal. These are retried every run and never stop
+the others. Do not edit the journal: take the transaction id and the message to
+the developer. A dispute, a payment the app did not create and a fee charged on
+its own are never posted; they stay listed in this report.
 
 Refused transactions are read from the sweep's Background Jobs records, which
 are deleted after 90 days, and the back-fill records none. So a range older

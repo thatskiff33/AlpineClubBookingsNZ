@@ -6,8 +6,9 @@
  * journal's Stripe clearing account beside what Stripe's own balance did, by
  * currency:
  *
- * - the journal: opening clearing, member captures (R06), refunds (R12), other
- *   clearing legs, closing clearing;
+ * - the journal: opening clearing, member captures (R06), refunds (R12), Stripe
+ *   fees (R16), payouts and their returns (R17), other clearing legs, closing
+ *   clearing;
  * - each payout created in the range: what it carried (captures, refunds, fees,
  *   other) and the payout itself, or why it cannot be attributed (a manual
  *   payout, one Stripe has not finished reconciling, or one it will not list),
@@ -15,8 +16,10 @@
  * - every balance transaction not in the journal, by category: a member item
  *   not yet journalled, a payment the app did not create (with its fee), a
  *   dispute (#4911), an adjustment, a payout, a payout that cannot be
- *   attributed, a payout returned, other; and the fee Stripe kept on each
- *   journalled item, which M8 PR 2's R16 is to post;
+ *   attributed, a payout returned, other; and the fee Stripe kept on a
+ *   journalled item whose R16 is not posted yet. A posted R16 is matched to its
+ *   transaction's fee, and a posted R17 or its return to the payout's own
+ *   transaction, by Stripe id like the rest (#4520, M8 PR 2);
  * - journal clearing legs in the range that no transaction in the range names;
  * - the proof: journal clearing legs matched to the range's transactions by
  *   Stripe id, plus the listed items, equals the sum of Stripe's `net` for the
@@ -29,6 +32,9 @@
  *   clearing legs in the range no transaction names; `BALANCED` only otherwise.
  *   A balanced proof says the matched amounts and listed items add up, nothing
  *   about evidence the sweep never stored.
+ * - the coding: the Xero account each clearing-report leg kind is sent to, read
+ *   from the account registry and the club's mappings, so the treasurer can
+ *   check them before an export posts them (#4520).
  *
  * Each payout's composition is read from Stripe live FIRST, then everything else
  * in one READ ONLY RepeatableRead snapshot, so no Stripe call sits in a
@@ -36,12 +42,14 @@
  */
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
-import { journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { isProposedMemberMoneyMappingKey, resolveMappingCode } from "@/lib/xero-account-mapping-keys";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import {
   classifyStripeBalanceTransaction,
+  readStripeClassificationIds,
   type StripeBalanceClass,
   type StripeBalanceClassificationContext,
   type StripeBalanceFacts,
@@ -98,7 +106,19 @@ export interface StripeClearingReportInput {
   legs: readonly StripeClearingLeg[];
   context: StripeBalanceClassificationContext;
   payouts: readonly ClearingPayout[];
+  /** The Xero account each leg kind the Stripe postings write is sent to (`STRIPE_CODING_ACCOUNTS`). */
+  coding: StripeClearingCoding;
 }
+
+/** The journal accounts R06/R12/R16/R17 post to, whose Xero coding the report shows. */
+export const STRIPE_CODING_ACCOUNTS = ["STRIPE_CLEARING", "STRIPE_FEES", "BANK"] as const;
+export type StripeClearingCoding = Record<(typeof STRIPE_CODING_ACCOUNTS)[number], {
+  mappingKey: string;
+  /** The Xero account code in force; null when unset, or for a key that is not a setting yet. */
+  code: string | null;
+  /** Set when the key is one of the ledger's proposed keys, which no screen sets yet. */
+  note?: string;
+}>;
 
 const CATEGORY_OF: Record<StripeBalanceClass, ClearingReportCategory | null> = {
   MEMBER_CAPTURE_JOURNALLED: null,
@@ -156,6 +176,8 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
       openingCents: sum(legs.filter((leg) => leg.effectiveAt < from).map(signed)),
       capturesCents: sum(ranged.filter((leg) => leg.kind === "CAPTURE").map(signed)),
       refundsCents: sum(ranged.filter((leg) => leg.kind === "REFUND").map(signed)),
+      feesCents: sum(ranged.filter((leg) => leg.kind === "FEE").map(signed)),
+      payoutsCents: sum(ranged.filter((leg) => leg.kind === "PAYOUT").map(signed)),
       otherCents: sum(ranged.filter((leg) => leg.kind === "OTHER").map(signed)),
       closingCents: sum(legs.filter((leg) => leg.effectiveAt < to).map(signed)),
     };
@@ -163,26 +185,33 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
     const listed: ClearingListedItem[] = [];
     const matches = new Map<string, { eventKey: string; reversal: boolean; stripeCents: number; transactionIds: string[] }>();
     for (const txn of transactions) {
-      const { class: cls, journal: match } = classifyStripeBalanceTransaction(txn, context);
+      const { class: cls, journal: match, fee } = classifyStripeBalanceTransaction(txn, context);
       const item = (category: ClearingReportCategory, listedCents: number, reason?: string): ClearingListedItem => ({
         transactionId: txn.id, category, class: cls, type: txn.type, amountCents: txn.amountCents, feeCents: txn.feeCents, listedCents,
         stripeCreatedAt: txn.stripeCreatedAt.toISOString(), paymentIntentId: txn.paymentIntentId ?? null, stripeRefundId: txn.stripeRefundId ?? null,
         payoutId: txn.payoutId, ...(reason ? { reason } : {}),
       });
-      if (match) {
-        const key = matchKey(match.eventKey, match.reversal);
-        const entry = matches.get(key) ?? { ...match, stripeCents: 0, transactionIds: [] };
-        entry.stripeCents += txn.amountCents;
+      const matchTo = (journal: { eventKey: string; reversal: boolean }, stripeCents: number) => {
+        const key = matchKey(journal.eventKey, journal.reversal);
+        const entry = matches.get(key) ?? { ...journal, stripeCents: 0, transactionIds: [] };
+        entry.stripeCents += stripeCents;
         entry.transactionIds.push(txn.id);
         matches.set(key, entry);
-        if (txn.feeCents !== 0) listed.push(item("FEE_ON_JOURNALLED_ITEM", -txn.feeCents));
+      };
+      // #4520: a posted R16 is matched to the fee Stripe kept, as the item's own entry is matched to its amount.
+      if (fee) matchTo(fee, -txn.feeCents);
+      if (match) {
+        matchTo(match, txn.amountCents);
+        if (txn.feeCents !== 0 && !fee) listed.push(item("FEE_ON_JOURNALLED_ITEM", -txn.feeCents));
         continue;
       }
+      // What of the transaction the journal does not hold: all of it, or its amount when only its fee is posted.
+      const unmatchedCents = fee ? txn.amountCents : txn.netCents;
       const composition = cls === "PAYOUT" ? payoutsById.get(txn.payoutId ?? "")?.composition : undefined;
       if (cls === "PAYOUT" && !composition?.listable) {
-        listed.push(item("PAYOUT_UNATTRIBUTABLE", txn.netCents, composition?.reason ?? "The payout's head is not stored, so its composition was not read for this report; the next sweep stores it."));
+        listed.push(item("PAYOUT_UNATTRIBUTABLE", unmatchedCents, composition?.reason ?? "The payout's head is not stored, so its composition was not read for this report; the next sweep stores it."));
       } else {
-        listed.push(item(CATEGORY_OF[cls]!, txn.netCents));
+        listed.push(item(CATEGORY_OF[cls]!, unmatchedCents));
       }
     }
 
@@ -254,6 +283,7 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
     /** `BALANCED` only when the proof balances AND nothing makes it incomplete; never read `balanced` alone. */
     verdict: !balanced ? ("DIFFERENCE" as const) : incomplete.length > 0 ? ("INCOMPLETE" as const) : ("BALANCED" as const),
     warnings,
+    coding: input.coding,
     payouts: input.payouts.map((payout) => ({ currency: payout.currency, ...payoutSummary(payout, context) })),
     currencies: byCurrency,
     /** The proof's arithmetic alone: matched journal amounts plus listed items equal Stripe's movement. */
@@ -286,6 +316,23 @@ async function readComposition(payoutId: string): Promise<PayoutComposition> {
 }
 
 type SnapshotClient = Parameters<Parameters<typeof withReadOnlySnapshot>[1]>[0];
+
+/**
+ * The Xero coding of each leg kind, by the registry's mapping key for that account (`MEMBER_MONEY_ACCOUNTS`) and the
+ * club's stored mapping, resolved by the one rule the senders use (`resolveMappingCode`). A proposed key is not a
+ * setting yet (BANK's `memberReceiptsBankAccount`, registered by the step that first sends a payout to Xero).
+ */
+async function readStripeClearingCoding(tx: SnapshotClient): Promise<StripeClearingCoding> {
+  const keys = STRIPE_CODING_ACCOUNTS.map((account) => MEMBER_MONEY_ACCOUNTS[account].mappingKey);
+  const rows = await tx.xeroAccountMapping.findMany({ where: { key: { in: keys } }, select: { key: true, code: true } });
+  const stored = new Map(rows.map((row) => [row.key, row.code]));
+  return Object.fromEntries(STRIPE_CODING_ACCOUNTS.map((account) => {
+    const mappingKey = MEMBER_MONEY_ACCOUNTS[account].mappingKey;
+    return [account, isProposedMemberMoneyMappingKey(mappingKey)
+      ? { mappingKey, code: null, note: "Not a setting yet: registered by the step that first sends this account to Xero." }
+      : { mappingKey, code: resolveMappingCode(mappingKey, stored.get(mappingKey)) }];
+  })) as StripeClearingCoding;
+}
 
 /**
  * The cron sweep's record for the range, from its `CronJobRun` rows: when its last successful read began, and the
@@ -342,20 +389,14 @@ export async function readStripeClearingReport(
     });
     const sweep = await readSweepRecord(tx, { from, to });
     const composed = [...compositions.values()].flatMap((composition) => (composition.listable ? composition.transactions : []));
-    const ids = [...new Set([...transactions, ...composed].flatMap((txn) => [txn.paymentIntentId, txn.sourceId]).filter((id): id is string => Boolean(id)))];
-    const unrecognised = await tx.unrecognisedStripePayment.findMany({
-      where: { OR: [{ stripePaymentIntentId: { in: ids } }, { stripeChargeId: { in: ids } }] }, select: { stripePaymentIntentId: true, stripeChargeId: true },
-    });
-    const disputes = await tx.stripeDispute.findMany({ where: { stripeDisputeId: { in: ids } }, select: { stripeDisputeId: true } });
+    const ids = [...transactions, ...composed].flatMap((txn) => [txn.paymentIntentId, txn.sourceId]).filter((id): id is string => Boolean(id));
+    const classificationIds = await readStripeClassificationIds(tx, ids);
     const legs = await readStripeClearingLegs(tx);
+    const coding = await readStripeClearingCoding(tx);
     return {
-      from, to, transactions, legs, sweep,
+      from, to, transactions, legs, sweep, coding,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
-      context: {
-        ...journalKeysOfStripeClearingLegs(legs),
-        unrecognisedPaymentIds: new Set(unrecognised.flatMap((row) => [row.stripePaymentIntentId, row.stripeChargeId].filter((id): id is string => Boolean(id)))),
-        disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
-      },
+      context: { ...journalKeysOfStripeClearingLegs(legs), ...classificationIds },
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.
       payouts: heads.map((head) => ({
         ...head,

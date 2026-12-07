@@ -1292,3 +1292,23 @@ Xero holds voided, deleted or not yet approved is not a paid one: the credit
 waits. A voided season charge re-billed on another, or not re-billed by the
 season's end, fails the operation for Finance. Never credit one share twice or
 refund through Stripe.
+
+## INV-MONEY-054
+
+The journal records a Stripe fee (R16) and a payout (R17) only from stored
+balance evidence, by the balance transaction's own id: `stripe-fee:<txn>`,
+`stripe-payout:<txn>`, `stripe-payout-return:<txn>`, never an amount or a time,
+so each posts once however often it is read. R16 posts the fee Stripe kept on
+a member capture or refund only once that item's R06 or R12 is in the journal,
+in the journal's currency: one Stripe fees leg per `fee_details` component,
+either side, against one Stripe clearing leg. Stripe's `tax` component is a fee
+leg, never member GST. R17 posts Dr Bank, Cr Stripe clearing for a payout's
+amount once its stored head is PAID, a manual payout included, never for one
+created before the journal's first R06, and its return the opposite only after
+that R17. A dispute, a payment the app did not create
+and a fee charged on its own post nothing. The plan builder refuses any other
+shape for a FEE or a provider-fact TRANSFER: no debtor, obligation or
+application. Each fact posts in its own short transaction with no lock; a
+refusal is named in the run's result and never stops the others. Pins:
+`stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
+`stripe-clearing-report.test.ts`.

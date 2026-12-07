@@ -11,6 +11,9 @@
  *  2. It writes nothing: every table's content hash is the same after it.
  *  3. It reads one snapshot: a transaction committed by another connection
  *     while the report is reading is not in it.
+ *  4. Once the Stripe fee and payout postings run (#4520, M8 PR 2), the fee and
+ *     the paid manual payout are matched to their R16 and R17, nothing is
+ *     listed, and the range is BALANCED.
  *
  * Ordinary Vitest runs skip the file. Sekreton's `kept-change-realdb` check runs
  * it against a disposable loopback PostgreSQL; it cleans its own `race-5069-`
@@ -25,6 +28,7 @@ import { recordStripeRefundsAgainstTransaction } from "@/lib/payment-transaction
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseMemberMoneyEventsForTeardown } from "./support/booking-financial-history-teardown";
 import { tableContentHashes } from "./support/table-content-hashes";
 
 // DATABASE_URL must point at the race database before any import builds the Prisma client.
@@ -49,6 +53,7 @@ const AT = new Date("2026-07-01T00:00:00.000Z");
 
 let db: PrismaClient;
 let report: typeof import("@/lib/stripe-clearing-report");
+let postings: typeof import("@/lib/stripe-provider-postings");
 
 const evidence = (id: string, patch: Partial<Prisma.StripeBalanceTransactionEvidenceCreateManyInput>): Prisma.StripeBalanceTransactionEvidenceCreateManyInput => ({
   id: `${PREFIX}${id}`, type: "charge", reportingCategory: "charge", amountCents: 0, feeCents: 0, netCents: 0, currency: "nzd", feeDetails: [], stripeCreatedAt: AT, ...patch,
@@ -58,6 +63,7 @@ async function clean(): Promise<void> {
   await db.stripeBalanceTransactionEvidence.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await db.stripePayout.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await db.cronJobRun.deleteMany({ where: { id: { startsWith: PREFIX } } });
+  await releaseMemberMoneyEventsForTeardown(db, PREFIX);
   await cleanHistories(db, PREFIX);
 }
 
@@ -67,6 +73,7 @@ async function clean(): Promise<void> {
     assertSafeRaceDbUrl(url, "Stripe clearing report");
     ({ prisma: db } = (await import("@/lib/prisma")) as unknown as { prisma: PrismaClient });
     report = await import("@/lib/stripe-clearing-report");
+    postings = await import("@/lib/stripe-provider-postings");
     await clean();
     await seedHistoryFixtures(db, PREFIX);
 
@@ -120,6 +127,25 @@ async function clean(): Promise<void> {
     expect(result.payouts.find((payout) => payout.id === MANUAL_PAYOUT)).toMatchObject({ attributable: false, automatic: false });
     // Balanced arithmetic is not a clean bill: an unattributable payout aside, only BALANCED or INCOMPLETE may follow.
     expect(result.verdict).not.toBe("DIFFERENCE");
+  });
+
+  it("matches the fee and the paid manual payout to their R16 and R17 once posted, lists nothing, and is BALANCED (#4520)", async () => {
+    const posted = await postings.postStripeProviderFacts();
+    expect(posted).toMatchObject({ outcome: "posted" });
+    // A good sweep that began after the range ended vouches for it; removed again so the next case reads its own runs.
+    const goodRun = { id: `${PREFIX}run-good`, jobName: "stripe-balance-evidence", status: "SUCCESS", startedAt: new Date(TO.getTime() + 3_600_000), resultSummary: { outcome: "swept", refusedCount: 0 } };
+    await db.cronJobRun.create({ data: goodRun });
+    try {
+      // From the first stored evidence, which is this suite's: earlier days hold none, so a range from them is INCOMPLETE.
+      const result = await report.readStripeClearingReport({ from: AT, to: TO });
+      const nzd = result.currencies.find((entry) => entry.currency === "NZD")!;
+      expect(nzd.listed.filter((item) => item.transactionId.startsWith(PREFIX))).toEqual([]);
+      expect(nzd.journal).toMatchObject({ feesCents: expect.any(Number), payoutsCents: expect.any(Number) });
+      expect(nzd.proof.disagreements).toEqual([]);
+      expect({ verdict: result.verdict, warnings: result.warnings, only: nzd.journalOnlyLegs }).toEqual({ verdict: "BALANCED", warnings: [], only: [] });
+    } finally {
+      await db.cronJobRun.delete({ where: { id: goodRun.id } });
+    }
   });
 
   it("reads the sweep's record from its runs: a refused transaction makes the range INCOMPLETE; a refused read is not a good sweep", async () => {

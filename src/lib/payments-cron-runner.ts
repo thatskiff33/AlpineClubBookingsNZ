@@ -25,6 +25,7 @@ import { drainOwedNewCaptureAlerts } from "@/lib/duplicate-capture-kept-alert-dr
 import { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "@/lib/member-money/doors";
 import { sweepOnceEverAlerts, type OnceEverAlertSweepResult } from "@/lib/admin-alert-once-sweep";
 import { syncStripeBalanceEvidence, type StripeBalanceEvidenceSweepResult } from "@/lib/stripe-balance-evidence-sync";
+import { postStripeProviderFacts, type StripeProviderPostingsResult } from "@/lib/stripe-provider-postings";
 import { runRecordedCronTask } from "@/lib/cron-recorded-task";
 import {
   PAYMENTS_CRON_JOB_NAMES,
@@ -54,6 +55,8 @@ export interface PaymentsCronCycleResult {
   combinedInvoiceCoverRelease: CombinedCoverSweepResult | null;
   /** #5069: Stripe's balance transactions and payouts, stored as evidence. */
   stripeBalanceEvidence: StripeBalanceEvidenceSweepResult | null;
+  /** #4520: Stripe fees (R16) and payouts (R17) from that evidence, posted to the member-money journal. */
+  stripeProviderPostings: StripeProviderPostingsResult | null;
 }
 
 export interface PaymentsCronFailure {
@@ -177,6 +180,19 @@ function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }
 
+/**
+ * #4520: a posting the journal refused, or one that conflicts with what it holds, is retried every run, so it is a
+ * warning on Background Jobs, not a failure. A run capped by its limit says so; the rest post next run.
+ */
+function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
+  if (run.outcome !== "posted") return run;
+  const warnings: string[] = [];
+  if (run.refused.length > 0) warnings.push(`${run.refused.length} Stripe fee or payout posting(s) were refused and will be retried next run; see the refused list and docs/MAINTENANCE.md.`);
+  if (run.truncated) warnings.push(`The run stopped at its limit of ${run.candidates} posting(s); the rest post next run.`);
+  const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length, refused: run.refused.slice(0, 20), refusedCount: run.refused.length };
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
+}
+
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
   const result: PaymentsCronCycleResult = {
     onceEverAlertSweep: null,
@@ -188,6 +204,7 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     duplicateCaptureKeptAlert: null,
     combinedInvoiceCoverRelease: null,
     stripeBalanceEvidence: null,
+    stripeProviderPostings: null,
   } satisfies Record<PaymentsCronTask, null>;
   const failures: PaymentsCronFailure[] = [];
 
@@ -236,12 +253,20 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     work: () => sweepVoidedCombinedGroupInvoiceCover(),
     summaryFor: combinedCoverSweepSummary,
   });
-  // #5069: last, and only reads Stripe and inserts evidence; it changes nothing the tasks above read.
+  // #5069: only reads Stripe and inserts evidence; it changes nothing the tasks above read.
   await runRecordedTask(result, failures, {
     resultKey: "stripeBalanceEvidence",
     failureMessage: "Failed to sweep Stripe balance evidence",
     work: () => syncStripeBalanceEvidence(),
     summaryFor: stripeBalanceEvidenceSummary,
+  });
+  // #4520: after the sweep, so this cycle's evidence posts in it; its own row, so a refused posting never marks the
+  // sweep's record (which the clearing report reads) as anything but what the sweep did.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeProviderPostings",
+    failureMessage: "Failed to post Stripe fees and payouts to the member-money journal",
+    work: () => postStripeProviderFacts(),
+    summaryFor: stripeProviderPostingsSummary,
   });
 
   if (failures.length > 0) {

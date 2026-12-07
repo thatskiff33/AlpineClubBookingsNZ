@@ -143,6 +143,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-051` | A birthday that starts liability bills the remaining whole months |
 | `INV-MONEY-052` | A dearer age tier raises one top-up for the difference |
 | `INV-MONEY-053` | A cheaper age tier credits the invoice or the member, never both |
+| `INV-MONEY-054` | Stripe fees and payouts post once, by balance transaction id |
 
 ## Booking Dates And Capacity
 
