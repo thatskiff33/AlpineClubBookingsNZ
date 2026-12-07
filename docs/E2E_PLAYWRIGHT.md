@@ -1214,13 +1214,15 @@ every member who already holds an app or a passkey.
   `playwright.request.newContext`) calls `proveRecentAuth(target, email)` just
   before the listed call. It accepts a page or a request context, so the module
   helper (`setModuleSettings`, `overrideModules`) and `resetXeroSetupWizard`
-  prove for themselves. A proof made in the last minute is reused, so at least
-  four minutes remain when it returns; a test that runs longer calls it again.
+  prove for themselves. A proof younger than a fifth of `RECENT_AUTH_WINDOW_MS`
+  (one minute of five) is reused, so at least four fifths of the window remain
+  when it returns; a test that runs longer calls it again.
   A spec that waits for the listed request's response proves first, so the
   response it waits for is not the refusal.
 - **Officers only.** Both helpers refuse any email outside the closed
-  `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN, Alice, the Membership Officer).
-  Never install one for a member: a member never sees the dialog, and
+  `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN and the Membership Officer).
+  Never install one for a member: a member never sees the dialog on member
+  pages (only before changing a factor they hold), and
   `officer-sign-in.spec.ts` asserts that on the member's own pages (no dialog,
   no request to `/api/auth/reauth`). A helper on a member page would hide that
   regression.

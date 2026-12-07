@@ -20,7 +20,9 @@ member export, and the others listed with them — ask "Confirm it's you" when
 your last sign-in or confirmation is more than five minutes old. You enter the
 code from your authenticator app, use your passkey, or type your password if
 you have neither. There is nothing to configure here, and the five minutes is
-not a setting. Adding or removing your own sign-in factor asks the same way.
+not a setting. Adding or removing your own sign-in factor asks for your app or
+passkey the same way if you hold one; otherwise it works only within five
+minutes of signing in, and you are asked to sign out and sign in again.
 See [Confirm it's you](../SECURITY.md#confirm-its-you-4616).
 
 **A lost second factor.** Whenever two-factor sign-in is on for the club (the

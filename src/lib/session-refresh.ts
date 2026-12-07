@@ -39,7 +39,10 @@ import { loadEffectiveModuleFlags } from "./module-settings";
 import { loadLoginSecurityRefresh } from "./login-security-settings";
 import { OFFICER_SIGN_IN_ENFORCED } from "./officer-sign-in-switch";
 import { resolveOfficerTwoFactorClaims } from "./officer-two-factor";
-import { signInChallengeOwed } from "./officer-two-factor-claims";
+import {
+  passedChallengeStillStands,
+  signInChallengeOwed,
+} from "./officer-two-factor-claims";
 import { clubTimeZone } from "./club-time/server";
 import { isSessionPastMaxAge } from "./session-max-age";
 import { isKioskSessionMember } from "./session-idle-expiry";
@@ -210,7 +213,11 @@ export async function refreshSessionToken(
         token.twoFactorVerifiedByChallenge = false;
       } else {
         const verifiedByChallenge =
-          token.twoFactorVerifiedByChallenge === true;
+          token.twoFactorVerifiedByChallenge === true &&
+          passedChallengeStillStands({
+            officerSignInChallenge: officerClaims.officerSignInChallenge,
+            twoFactorChallengeKind: token.twoFactorChallengeKind,
+          });
         token.twoFactorVerified = verifiedByChallenge;
         token.twoFactorVerifiedByChallenge = verifiedByChallenge;
       }

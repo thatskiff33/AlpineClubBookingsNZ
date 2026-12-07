@@ -5,7 +5,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import * as OTPAuth from "otpauth";
 import { adminHref, adminUrlPattern } from "./admin-url";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./fixtures";
-import { DEMO_PASSWORD, personas, type Persona } from "./personas";
+import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
+import { DEMO_PASSWORD, type Persona } from "./personas";
 
 // Matches the app's TOTP parameters (src/lib/two-factor.ts): SHA1, 6 digits,
 // 30-second period.
@@ -335,16 +336,14 @@ export async function signIn(page: Page, persona: Persona): Promise<void> {
 
 /**
  * The officer sign-ins these helpers may answer for. Closed on purpose: a
- * member never sees "Confirm it's you", and officer-sign-in.spec.ts asserts
- * that, so adding a member here would hide exactly the regression it guards.
+ * member never sees "Confirm it's you" on member pages (only before changing
+ * a factor they hold), and officer-sign-in.spec.ts asserts that, so adding a
+ * member here would hide exactly the regression it guards.
  * Each enrols an authenticator app at its first sign-in (the club-wide module
  * is on in the E2E stack), and `loginPersona` stores the secret.
  */
 const CONFIRM_ITS_YOU_OFFICERS: ReadonlySet<string> = new Set([
   E2E_ADMIN.email,
-  // Alice is a Finance Manager (prisma/demo-seed.ts): an officer as well as
-  // the booking persona.
-  personas.booker.email,
   // The seeded Membership Officer edits a member in admin-member-detail.spec.ts.
   // Its fresh sign-in is a proof only when it verified an app it already had:
   // a first sign-in that enrols one proves nothing (INV-AUTH-008).
@@ -370,8 +369,9 @@ function storedOfficerSecret(email: string): string {
  * A private client-IP bucket for one test attempt's proofs. The reauth route
  * shares the two-factor limiter (10 per 10 minutes per client IP), so every
  * proof in a run from one address would exhaust it. The worker index changes
- * on every retry and the test id differs per test, so no two attempts share a
- * bucket. Outside syntheticClientIp's 10.99.0.0/16 and the booking-create
+ * on every retry and the test id differs per test, so attempts rarely share a
+ * bucket (the test id hashes to one of 256 values; a shared bucket costs only
+ * a shared limiter count). Outside syntheticClientIp's 10.99.0.0/16 and the booking-create
  * buckets (10.240.0.0/16). Only inside a running test or hook: a script
  * outside the test runner passes its own `clientIp`.
  */
@@ -384,13 +384,13 @@ function reauthClientIp(): string {
 
 /**
  * When each request context last proved itself through `proveRecentAuth`. A
- * proof lasts five minutes on the server. One younger than a minute is reused,
- * so calls in quick succession (a cleanup loop, a module toggle and the reset
- * after it) spend one authenticator step and one limiter slot, and at least
- * four minutes of the window remain whenever the helper returns. A browser
- * page and its `page.request` share one context.
+ * proof lasts `RECENT_AUTH_WINDOW_MS` on the server. One younger than a fifth
+ * of that is reused, so calls in quick succession (a cleanup loop, a module
+ * toggle and the reset after it) spend one authenticator step and one limiter
+ * slot, and four fifths of the window remain whenever the helper returns. A
+ * browser page and its `page.request` share one context.
  */
-const REUSE_PROOF_FOR_MS = 60_000;
+const REUSE_PROOF_FOR_MS = RECENT_AUTH_WINDOW_MS / 5;
 const lastProofAt = new WeakMap<APIRequestContext, number>();
 
 /**

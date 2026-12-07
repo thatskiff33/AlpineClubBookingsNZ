@@ -12,8 +12,9 @@
   even where two-factor sign-in is off for the rest of the club. Restores,
   credentials, roles, erasure, refunds, the member export and the other
   listed admin actions ask "Confirm it's you" when the last sign-in or
-  confirmation is more than five minutes old, and every member confirms the
-  same way before adding or removing a sign-in factor.
+  confirmation is more than five minutes old. Before adding or removing a
+  sign-in factor, every member confirms with an app or passkey they already
+  hold, or, holding neither, must have signed in within the last five minutes.
 
   A Full Admin sees who has not set up yet on the Officer two-factor card, and
   resets a lost factor from the member's page. A club with one Full Admin uses

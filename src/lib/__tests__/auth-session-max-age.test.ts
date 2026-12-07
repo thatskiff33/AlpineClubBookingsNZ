@@ -419,7 +419,7 @@ describe("nothing in the jwt callback extends the maximum session age (#4611)", 
     const verified = await jwt({
       token: { ...token },
       trigger: "update",
-      session: { user: { twoFactorChallengeToken: "challenge" } },
+      session: { user: { twoFactorChallengeToken: "TOTP.challenge" } },
     });
     expect(verified.twoFactorVerified).toBe(true);
     expect(verified.sessionIssuedAt).toBe(signedInAt);

@@ -6509,7 +6509,8 @@ challenge owed, not yet passed, no factor held -> an emailed code or an app may 
 challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
-session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
+session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true, twoFactorChallengeKind = its kind
+refresh, officer challenge now owed (switch-on, new officer role), earlier pass not an app, app enrolment, passkey or recovery code -> twoFactorVerified=false -> /login/verify (passedChallengeStillStands, #4620)
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
 enrollment accepted -> recovery codes stay visible until Continue -> replace document at server-resolved destination

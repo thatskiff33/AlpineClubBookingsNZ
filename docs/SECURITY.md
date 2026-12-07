@@ -817,7 +817,11 @@ While it is open, no emailed code is sent to that session
 (`officerSignInChallengePending`).
 An officer with only an emailed code is not challenged while the module is
 off: they see the grace reminder, then the enrolment gate. At the switch-on
-deploy an officer's open session is sent to verify on its next request, and an
+deploy an officer's open session is sent to verify on its next request, even
+one that passed the club-wide module's challenge with an emailed code: a
+refresh keeps an earlier pass for a required officer only when it used an app
+(or the code that set one up), a passkey or a recovery code
+(`passedChallengeStillStands`, #4620). An
 AI app connection they approved earlier is refused until they approve it
 again after passing the challenge (`INV-MCP-005`).
 

@@ -13,6 +13,7 @@ import {
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
 import type { ClubTimeZone } from "@/lib/club-time";
+import type { TwoFactorChallengeProof } from "@/lib/two-factor";
 import {
   officerGraceClosedByReset,
   officerGraceHasEnded,
@@ -149,6 +150,34 @@ export function signInChallengeOwed(user: {
   officerSignInChallenge?: boolean | null;
 }): boolean {
   return user.twoFactorRequired === true || user.officerSignInChallenge === true;
+}
+
+/**
+ * The session challenges that answer a required officer's challenge: their
+ * app (including the code that sets one up), their passkey, or a recovery
+ * code standing in for a lost one. An emailed code never does (INV-AUTH-012).
+ */
+const OFFICER_CHALLENGE_KINDS = [
+  "TOTP",
+  "TOTP_ENROLMENT",
+  "PASSKEY",
+  "RECOVERY",
+] as const satisfies readonly TwoFactorChallengeProof[];
+
+/**
+ * Whether a challenge this session passed earlier still stands at a refresh
+ * (#4620, INV-AUTH-012). The officer challenge can start mid-session: when
+ * officer sign-in is switched on, or a member becomes a required officer. A
+ * session that passed only the module's challenge with an emailed code, or
+ * before the session recorded which challenge it passed, has not answered
+ * it, so the refresh asks again rather than carrying the old pass forward.
+ */
+export function passedChallengeStillStands(input: {
+  officerSignInChallenge?: boolean | null;
+  twoFactorChallengeKind?: unknown;
+}): boolean {
+  if (input.officerSignInChallenge !== true) return true;
+  return (OFFICER_CHALLENGE_KINDS as readonly unknown[]).includes(input.twoFactorChallengeKind);
 }
 
 /**

@@ -22,14 +22,15 @@ import {
   setGraceStartedAt,
   signInWithEmailCode,
 } from "./helpers/officer-fixtures";
+import { OFFICER_TWO_FACTOR_GRACE_MAX_DAYS } from "../src/lib/officer-two-factor-grace";
 import { RECENT_AUTH_WINDOW_MS, REAUTH_REQUIRED_CODE, REAUTH_ROUTE_PATH } from "../src/lib/recent-auth";
 
 // docs/END_TO_END_TEST_MATRIX.md, "Officer sign-in" rows (#4620). Officer
 // sign-in is on: a listed destructive admin route refuses a session whose last
 // proof is more than five minutes old, and the page asks "Confirm it's you"
 // before sending the request once more. A required officer must hold an
-// authenticator app or a passkey once a 14-day grace ends; an emailed code does
-// not count (INV-AUTH-010, INV-AUTH-012).
+// authenticator app or a passkey once their grace period (14 days by default)
+// ends; an emailed code does not count (INV-AUTH-010, INV-AUTH-012).
 //
 // This spec drives the dialog BY HAND: it never installs answerConfirmItsYou.
 // The officer states (in grace, past grace, reset) are reached on accounts the
@@ -220,7 +221,8 @@ test("an officer on an emailed code is reminded during grace, then held at set-u
     await expect(page.getByRole("dialog", { name: CONFIRM_DIALOG })).toHaveCount(0);
 
     // ── Grace over: every page sends the officer to set-up ──
-    await setGraceStartedAt(officer, daysAgo(30));
+    // Past the longest grace a club can set, whatever the E2E club's is.
+    await setGraceStartedAt(officer, daysAgo(OFFICER_TWO_FACTOR_GRACE_MAX_DAYS + 1));
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login\/enroll/);
     await expect(page.getByRole("heading", { name: "Set up two-factor authentication" })).toBeVisible();

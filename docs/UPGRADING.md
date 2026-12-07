@@ -184,8 +184,10 @@ What officers see after the deploy:
 - **"Confirm it's you" before destructive admin actions** (restores,
   credentials, roles, erasure, refunds, the member export and the others listed
   in [Confirm it's you](SECURITY.md#confirm-its-you-4616)) when their last
-  sign-in or confirmation is more than five minutes old. Every member, officer
-  or not, confirms the same way before adding or removing a sign-in factor.
+  sign-in or confirmation is more than five minutes old. Before adding or
+  removing a sign-in factor, every member, officer or not, confirms with an
+  app or passkey they already hold; a member with neither must have signed in
+  within the last five minutes, or is asked to sign in again.
 
 **After the deploy: check who is not set up.** A Full Admin sees, on the
 **Officer two-factor** card, which covered officers have not set up an app or
