@@ -5668,6 +5668,9 @@ late change capture KEPT on a cancelled, invoiced booking (the #3639 task
       invoice billing it) ->
       KEPT_LATE_CAPTURE_INVOICE PENDING, less what another writer records
       (readCaptureRecorder); nothing where another records all of it
+    released credit (no change) on a booking invoice the cancel's clearing
+      note took to nothing owed (#4380) -> KEPT_LATE_CAPTURE_INVOICE PENDING,
+      as above
     no change readable (even where an unpaid invoice names the capture) ->
       nothing; the repair tool names it
   approval after a reopen, under the task row then the anchor: a receipt that

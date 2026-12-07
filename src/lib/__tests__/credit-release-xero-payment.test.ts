@@ -51,6 +51,8 @@ import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
 import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
+import { CARD_REFUND_PAID_ANOTHER_WAY_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
+import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
 
 /*
@@ -243,10 +245,19 @@ describe("recordCreditReleasePayments", () => {
     // MUTATION A2 (#4380): a late capture's window runs from its treasurer's decision, not its request.
     expect(release.OR[1].transactions.some).toMatchObject({ reason: CREDIT_RELEASE_ASK_REASON, withdrawnAt: null });
     expect(release.OR[1].transactions.some.createdAt).toBeUndefined();
-    expect(release.OR[1].manualRefundTasks.some.OR).toEqual([
-      { lateCaptureApprovalIntentId: { not: null }, status: "OPEN" },
-      { completedAt: { gt: since } },
-    ]);
+    // MUTATION (delta review, L5): only the approval task, or a paid-another-way close, opens the window;
+    // any other task completed within it revives no old request.
+    const window = { OR: release.OR[1].manualRefundTasks.some.OR };
+    const base = { lateCaptureApprovalIntentId: null, status: "COMPLETED", kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: null, completedAt: NOW };
+    expect(matchesWhere({ ...base, lateCaptureApprovalIntentId: "pi_late", status: "OPEN", completedAt: null }, window)).toBe(true);
+    expect(matchesWhere({ ...base, lateCaptureApprovalIntentId: "pi_late", status: "DISMISSED" }, window)).toBe(true);
+    expect(matchesWhere({ ...base, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${CARD_REFUND_PAID_ANOTHER_WAY_KEY_PREFIX}op-1` }, window)).toBe(true);
+    expect(matchesWhere(base, window)).toBe(false);
+    expect(matchesWhere({ ...base, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:op-1" }, window)).toBe(false);
+    // Outside the window: neither revives it.
+    const old = new Date(since.getTime() - 1);
+    expect(matchesWhere({ ...base, lateCaptureApprovalIntentId: "pi_late", status: "DISMISSED", completedAt: old }, window)).toBe(false);
+    expect(matchesWhere({ ...base, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${CARD_REFUND_PAID_ANOTHER_WAY_KEY_PREFIX}op-1`, completedAt: old }, window)).toBe(false);
     expect(captured.OR[0].transactions.some.status.in).toEqual([PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED]);
     // MUTATION A1 (#4380): a refunded capture only where a late-capture task owns one on the payment.
     expect(captured.OR[1]).toMatchObject({

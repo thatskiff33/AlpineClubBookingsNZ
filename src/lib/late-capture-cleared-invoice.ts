@@ -10,10 +10,12 @@ import { asRecord } from "@/lib/xero-json";
  * that takes its Xero invoice to nothing owed (`booking-cancel.ts`,
  * `clearsUnpaidInvoice`). Money a member then pays late, and a treasurer
  * keeps, touches neither that invoice nor its clearing note (`INV-PAY-110`):
- * it gets an invoice of its own. So the credit-release sweep, which records a
- * request's card payment on the booking's own invoice, has no share of such a
- * capture (`readCreditReleaseLateCaptureReading`): the recorder leaves the
- * sweep's share out of it, and the sweep stands down for it.
+ * it gets an invoice of its own (`KEPT_LATE_CAPTURE_INVOICE`: the keep routes a
+ * released-credit capture here to one, `keptChangeCaptureRoute`). So the
+ * credit-release sweep, which records a request's card payment on the
+ * booking's own invoice, has no share of such a capture
+ * (`readCreditReleaseLateCaptureReading`): the recorder leaves the sweep's
+ * share out of it, and the sweep stands down for it.
  *
  * True where an approval task owns the capture and the booking has a clearing
  * note row in any state but CANCELLED. A note scoped to one review task

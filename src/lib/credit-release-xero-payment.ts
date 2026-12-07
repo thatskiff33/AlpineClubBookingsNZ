@@ -44,6 +44,7 @@ import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
+import { CARD_REFUND_PAID_ANOTHER_WAY_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { prisma } from "@/lib/prisma";
 import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
@@ -95,8 +96,9 @@ import { buildXeroIdempotencyKey, sanitizeForJson } from "@/lib/xero-sync";
  * still gets its receipt and its bank note. While a treasurer decides, or
  * while a capture that landed after the cancel has no record yet, it waits;
  * refunded, it is never recorded (`refunded`); where the cancel's clearing
- * note took the booking invoice to nothing owed, its kept document records it
- * instead (`clearedAtCancel`). None writes anything, alerts anyone or uses up
+ * note took the booking invoice to nothing owed, its own kept-capture invoice
+ * (`KEPT_LATE_CAPTURE_INVOICE`, `keptChangeCaptureRoute`) records it instead
+ * (`clearedAtCancel`). None writes anything, alerts anyone or uses up
  * the run's `limit`. A late capture's window runs from its treasurer's
  * decision, not its request. Once one is recorded, any refund of it already
  * taken gets its note (`answerKeptLateCaptureRefunds`), and each run asks
@@ -131,7 +133,8 @@ export type CreditReleasePaymentRunResult = {
   refunded: number;
   /**
    * #4380 (`INV-PAY-110`): late captures whose booking invoice the cancel's
-   * clearing note took to nothing owed; their kept-capture document records them.
+   * clearing note took to nothing owed; their own kept-capture invoice
+   * (`KEPT_LATE_CAPTURE_INVOICE`) records them.
    */
   clearedAtCancel: number;
 };
@@ -195,11 +198,18 @@ export async function recordCreditReleasePayments(
           OR: [
             { transactions: { some: { ...ask, createdAt: { gt: since } } } },
             // #4380: a late capture's window runs from its treasurer's decision (or a
-            // later close of its refund): still open, or a task closed within it.
+            // later close of its refund): its approval task still open, or closed
+            // within it, or a paid-another-way close within it. No other task revives an old request.
             {
               transactions: { some: ask },
               manualRefundTasks: {
-                some: { OR: [{ lateCaptureApprovalIntentId: { not: null }, status: "OPEN" }, { completedAt: { gt: since } }] },
+                some: {
+                  OR: [
+                    { lateCaptureApprovalIntentId: { not: null }, status: "OPEN" },
+                    { lateCaptureApprovalIntentId: { not: null }, completedAt: { gt: since } },
+                    { ...CARD_REFUND_PAID_ANOTHER_WAY_TASK_WHERE, completedAt: { gt: since } },
+                  ],
+                },
               },
             },
           ],
@@ -354,7 +364,7 @@ type SweepStandDown = "waiting" | "refunded" | "clearedAtCancel";
  * `waiting`; refunded with no receipt owed, `refunded`, never recorded - the
  * money went back. Otherwise Xero owes its receipt, read by the one rule the
  * recorder shares (`readCreditReleaseLateCaptureReading`): the cancel cleared
- * the booking invoice, `clearedAtCancel`, its kept document records it; or
+ * the booking invoice, `clearedAtCancel`, its own kept-capture invoice records it; or
  * refunded since, `asCaptured`; or as it stands. A stand-down writes nothing
  * and alerts nobody, so a later keep, close or reopen is seen by the next run.
  */

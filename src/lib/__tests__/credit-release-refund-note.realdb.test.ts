@@ -64,8 +64,8 @@ let eventSequence = 0;
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
-      await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID] } } });
-      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID, BOOKING_ID] } } });
+      await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID, `${P}-cleared-task`] } } });
+      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID, BOOKING_ID, `${P}-cleared-task`] } } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -491,6 +491,49 @@ let eventSequence = 0;
       // The keep's readers agree: the sweep has no share, so the capture's own document records all of it.
       const { readCreditReleaseCaptureShareAsSwept } = await import("@/lib/credit-release-capture-share");
       await expect(readCreditReleaseCaptureShareAsSwept(intent)).resolves.toEqual({ ownCents: 0, held: false });
+
+      // MUTATION (delta review, M2; `INV-PAY-110`): that document is its own kept-capture invoice. Released
+      // credit names no change, so without the cleared-invoice route the keep queued nothing at all.
+      const keep = await import("@/lib/late-capture-kept-xero");
+      const plan = await prisma.$transaction(
+        (tx) => keep.planKeptLateCaptureXeroRecord({
+          manualRefundTaskId: `${P}-cleared-task`, bookingId: BOOKING_ID, paymentIntentId: intent,
+          clubZone: "Pacific/Auckland" as never, store: tx,
+        }),
+        { timeout: 20_000 },
+      );
+      expect(plan).toMatchObject({ kind: "kept-invoice-queued" });
+      const { XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE } = await import("@/lib/kept-late-capture-invoice-payload");
+      const kept = await prisma.xeroSyncOperation.findMany({
+        where: { queueType: XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE, localModel: "ManualRefundTask", localId: `${P}-cleared-task` },
+        select: { requestPayload: true },
+      });
+      expect(kept).toEqual([expect.objectContaining({ requestPayload: expect.objectContaining({ paymentIntentId: intent, capturedCents: 4_000 }) })]);
+      // Asked again (the repair tool's apply): the live row answers, so nothing is queued twice.
+      await prisma.$transaction(
+        (tx) => keep.planKeptLateCaptureXeroRecord({
+          manualRefundTaskId: `${P}-cleared-task`, bookingId: BOOKING_ID, paymentIntentId: intent,
+          clubZone: "Pacific/Auckland" as never, store: tx,
+        }),
+        { timeout: 20_000 },
+      );
+      expect(await prisma.xeroSyncOperation.count({ where: { queueType: XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE, localId: `${P}-cleared-task` } })).toBe(1);
+
+      // Delta review L4: once Xero holds it, a refund of the capture is sized beside that invoice by the
+      // sweep's own reading (none here, the invoice was cleared): all 4000, never short.
+      const { KEPT_LATE_CAPTURE_INVOICE_ROLE } = await import("@/lib/late-capture-kept-xero-rules");
+      await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "ManualRefundTask", localId: `${P}-cleared-task`, xeroObjectType: "INVOICE", xeroObjectId: `${P}-kept-invoice`,
+          role: KEPT_LATE_CAPTURE_INVOICE_ROLE, metadata: { amountCents: 4_000, paymentIntentId: intent },
+        },
+      });
+      const { readLateCaptureXeroReceipt } = await import("@/lib/late-capture-xero-receipt");
+      await expect(readLateCaptureXeroReceipt(intent)).resolves.toEqual({ kind: "recorded", invoiceId: `${P}-kept-invoice`, recordedCents: 4_000 });
+      await expect(recordCreditReleasePayments({ deps: deps as never, now: new Date("2026-07-01T00:00:00.000Z") })).resolves.toMatchObject({
+        recorded: 0, clearedAtCancel: 1,
+      });
+      expect(paid).toEqual([]);
     });
   },
 );

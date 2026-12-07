@@ -1892,7 +1892,9 @@ entered by hand in Xero would then be recorded twice. So:
 A payment whose ledger row names no booking change (even where an unpaid
 invoice names the payment), or one on a booking paid by internet banking, is
 reported `manual_review` and never applied: record it
-by hand in Xero. The tool cannot acknowledge a finding, so these come back on
+by hand in Xero. The exception (#4380) is a payment for released credit on a
+booking whose Xero invoice the cancellation cleared: the tool queues its own
+kept-payment invoice, as for any other kept payment nothing in Xero bills. The tool cannot acknowledge a finding, so these come back on
 every run after you have recorded them; that is expected, not a sign the hand
 entry failed. A payment another writer already records (the credit-release
 sweep, say) raises no finding. One on a booking whose payment row lacks its

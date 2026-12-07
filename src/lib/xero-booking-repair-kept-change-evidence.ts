@@ -134,7 +134,7 @@ export async function loadKeptChangeCaptureEvidence(
           select: { metadata: true },
         }),
       ]);
-      const read = { paymentIntentId, changeId, bookingId: booking.id, primaryInvoiceId };
+      const read = { paymentIntentId, changeId, bookingId: booking.id, primaryInvoiceId, captureReason: capture.reason ?? null };
       const receiptStoodDown = reading.receiptRow?.stoodDown === true;
       const liveRecord = reading.liveKeptInvoice !== null || (reading.receiptRow !== null && !receiptStoodDown) || links.length > 0;
       const route = reading.decided?.route ?? keptChangeCaptureRoute(await readKeptChangeCaptureEvidence(store, read));

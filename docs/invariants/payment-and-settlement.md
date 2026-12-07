@@ -968,7 +968,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides a late capture) **and `INV-PAY-104`**
-(the change payment's waiting invoice).
+(the change's waiting invoice).
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -977,23 +977,23 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   row before the send. Keeping is dismissing the #3639 task; one pure
   `decideLateCapture` (`late-capture-kept-xero-rules.ts`) answers everywhere.
 - **Which document**: a change payment on an invoiced booking goes by its
-  change's evidence (`INV-PAY-144`); anything else gets a
-  `KEPT_LATE_CAPTURE_INVOICE` anchored on the task, touching neither the
-  booking's invoice nor its clearing note.
+  change's evidence (`INV-PAY-144`); anything else (#4380: cleared-invoice
+  released credit too) gets a `KEPT_LATE_CAPTURE_INVOICE` anchored on
+  the task, touching neither the booking's invoice nor its clearing note.
 - **Refunds** are the ordinary refund note, owed only once the APP recorded
-  the capture's receipt (`readLateCaptureXeroReceipt`; a credit-release
-  payment from #4380's cut-over counts), never because `payment.xeroInvoiceId` exists, and
+  the capture's receipt (`readLateCaptureXeroReceipt`, the sweep's from
+  #4380's cut-over too), never because `payment.xeroInvoiceId` exists, and
   capped at what it recorded. An approved refund closed paid another way owes
   the receipt (`INV-PAY-122`). Noted per capture (`noteLateCaptureRefunds`),
   naming it, dated the refund's day. Refunds without one, or above it, are
-  outside the note-eligible cash, so the self-heal raises none.
+  outside the note-eligible cash; the self-heal raises none.
 - **The task row is the lock**: the enqueue and the worker's send-time check
   take it `FOR UPDATE`. A raised invoice's payment is retried whatever the
   task's status, by the repair tool too. An approval withdraws an unsent row;
   one already past its check still sends, and its worker notes the refund.
 - **The repair tool** queues a missing one (`KEPT_LATE_CAPTURE_WITHOUT_XERO_INVOICE`).
   Its late-capture refund writes the webhook's record first, then notes per
-  capture the same way (#3635).
+  capture alike (#3635).
 - **Resolved in Xero** (`INV-INT-025`): never re-sent; unless its invoice
   link stays active, the app notes no refund of it and
   `KEPT_LATE_CAPTURE_REFUND_RECORD_BY_HAND` asks an officer to (#4039).

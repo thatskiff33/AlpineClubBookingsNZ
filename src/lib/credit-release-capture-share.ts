@@ -67,7 +67,9 @@ export type CreditReleaseSweptShareStore = Pick<
  *
  * - `cleared-at-cancel`: the cancel's clearing note took the booking invoice
  *   to nothing owed (`lateCaptureInvoiceClearedAtCancel`). The sweep has no
- *   share; the capture's own kept document records all of it.
+ *   share; the capture's own kept-capture invoice (`KEPT_LATE_CAPTURE_INVOICE`,
+ *   which `keptChangeCaptureRoute` gives a released-credit capture there)
+ *   records all of it.
  * - `as-captured`: refunded since it landed, in part or whole, but Xero
  *   still owes its receipt (`lateCaptureReceiptOwed`: kept, or its approved
  *   refund closed as paid another way). The share is read as the capture

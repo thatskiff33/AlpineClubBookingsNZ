@@ -24,6 +24,8 @@ import { enqueueAdditionalCaptureReceiptOperation } from "@/lib/additional-captu
 import { additionalCaptureReceiptKey } from "@/lib/additional-capture-xero-receipt";
 import { RECORDED_BY_ANOTHER_WRITER_PREFIX, additionalCaptureReceiptStoodDown } from "@/lib/additional-capture-receipt-payload";
 import { captureChangeId } from "@/lib/additional-capture-receipt-link";
+import { isCreditReleaseAskReason } from "@/lib/additional-ask-cause";
+import { lateCaptureInvoiceClearedAtCancel } from "@/lib/late-capture-cleared-invoice";
 import { supplementaryInvoicesMovedOffIntentWhere } from "@/lib/supplementary-invoice-parked-from";
 import { readCreditReleaseCaptureShareAsSwept } from "@/lib/credit-release-capture-share";
 import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
@@ -100,7 +102,7 @@ export type KeptLateCaptureXeroPlan =
  */
 export async function readKeptChangeCaptureEvidence(
   store: GapAnchorStore,
-  input: { paymentIntentId: string; changeId: string | null; bookingId: string; primaryInvoiceId: string | null },
+  input: { paymentIntentId: string; changeId: string | null; bookingId: string; primaryInvoiceId: string | null; captureReason: string | null },
 ): Promise<KeptChangeCaptureEvidence> {
   // #3403 (LANE-SYNC): a change's invoice moved off this intent onto the
   // request carrying its balance still bills THIS capture's change; the
@@ -127,9 +129,13 @@ export async function readKeptChangeCaptureEvidence(
   );
   const { changeId } = input;
   if (changeId === null) {
+    // #4380 (`INV-PAY-110`): a released-credit capture the sweep stands down for gets its own kept invoice.
+    const creditReleaseClearedAtCancel =
+      isCreditReleaseAskReason(input.captureReason) && (await lateCaptureInvoiceClearedAtCancel(input.paymentIntentId, store));
     return {
       answeredByChangeInvoice,
       changeId,
+      creditReleaseClearedAtCancel,
       settledAgainstPrimary: false,
       changeInvoices: "none",
       billedByGapInvoice: false,
@@ -171,6 +177,7 @@ export async function readKeptChangeCaptureEvidence(
   return {
     answeredByChangeInvoice,
     changeId,
+    creditReleaseClearedAtCancel: false,
     // Codex re-review: the marker is the primary's billing only where the primary did not miss the change.
     settledAgainstPrimary: recordedPrimaryInvoiceSettlement(change?.newData) !== null && !gap.primaryMissedChange,
     changeInvoices,
@@ -342,7 +349,13 @@ export async function readKeptCaptureRecord(
     return { ...reading, liveKeptInvoice: null, receiptRow: { ...row, stoodDown }, decided: null };
   }
   const route = keptChangeCaptureRoute(
-    await readKeptChangeCaptureEvidence(store, { paymentIntentId, changeId, bookingId: input.bookingId, primaryInvoiceId }),
+    await readKeptChangeCaptureEvidence(store, {
+      paymentIntentId,
+      changeId,
+      bookingId: input.bookingId,
+      primaryInvoiceId,
+      captureReason: capture.reason,
+    }),
   );
   // Review M-F2: another writer's part of the capture, by the one reading.
   const elsewhere =

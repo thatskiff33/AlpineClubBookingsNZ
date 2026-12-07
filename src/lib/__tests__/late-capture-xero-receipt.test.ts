@@ -10,13 +10,17 @@ const mocks = vi.hoisted(() => ({
   captureFindUnique: vi.fn(),
   sweepLinks: [] as Array<{ active: boolean; metadata: Record<string, unknown> }>,
   sweepShare: { ownCents: 0, held: false },
+  /** The share as the capture landed, whatever the sweep's reading says: only for the L4 proof below. */
+  asCapturedShare: { ownCents: 0, held: false },
 }));
 
 // #4380: the sweep's ledger share of the capture, which its own receipt's plan is net of -
-// as the capture landed. The live share reads nothing once the capture is refunded.
+// as the sweep reads it (none where the cancel cleared the invoice, else as captured where a
+// refund still owes the receipt). The live share reads nothing once the capture is refunded.
 vi.mock("@/lib/credit-release-capture-share", () => ({
   readCreditReleaseCaptureShare: async () => ({ ownCents: 0, held: false }),
-  readCreditReleaseCaptureShareAsCaptured: async () => mocks.sweepShare,
+  readCreditReleaseCaptureShareAsSwept: async () => mocks.sweepShare,
+  readCreditReleaseCaptureShareAsCaptured: async () => mocks.asCapturedShare,
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -79,6 +83,7 @@ beforeEach(() => {
   mocks.captureFindUnique.mockResolvedValue({ amountCents: 8000 });
   mocks.sweepLinks = [];
   mocks.sweepShare = { ownCents: 0, held: false };
+  mocks.asCapturedShare = { ownCents: 0, held: false };
 });
 
 describe("readLateCaptureXeroReceipt", () => {
@@ -505,9 +510,21 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
     mocks.sweepLinks = [sweep(3000)];
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
-    // A4: a link from before the cut-over adds nothing, as before this release.
+    // MUTATION (delta review, M1): a link from before the cut-over is in Xero too, so it counts
+    // beside the capture's own receipt; the cut-over decides only whether the sweep's payment is a receipt.
     mocks.sweepLinks = [sweep(3000, "inv_booking", true, false)];
-    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
+  });
+
+  it("MUTATION (delta review, M1): a refund of a capture the sweep part-recorded before this release gets a note for all 100.00, not 60.00", async () => {
+    // 100.00 captured: the sweep recorded its 40.00 before the cut-over, the receipt the other 60.00.
+    mocks.captureFindUnique.mockResolvedValue({ amountCents: 10000 });
+    mocks.sweepShare = { ownCents: 4000, held: false };
+    ownReceipt(6000, 6000, 4000);
+    mocks.sweepLinks = [sweep(4000, "inv_booking", true, false)];
+    const receipt = await readLateCaptureXeroReceipt("pi_late");
+    expect(receipt).toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 10000 });
+    expect(lateCaptureNotableRefundCents(receipt, 10000)).toBe(10000);
   });
 
   /** The capture's own receipt, planned for `capturedCents` of the 80.00 and placing `placed`. */
@@ -574,6 +591,18 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     mocks.sweepLinks = [];
     mocks.keptResolvedFindMany.mockResolvedValue([{ xeroObjectId: "inv_kept", requestPayload: { capturedCents: 5000 } }]);
     await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+  });
+
+  it("MUTATION (delta review, L4): a document with no stored share takes out the share as the sweep reads it, never as captured", async () => {
+    // 80.00 captured; the keep billed 50.00, another writer the other 30.00. The cancel cleared the
+    // booking invoice, so the sweep has no share (as swept: none), though the ledger once gave it 30.00.
+    mocks.sweepShare = { ownCents: 0, held: false };
+    mocks.asCapturedShare = { ownCents: 3000, held: false };
+    mocks.linkFindFirst.mockResolvedValue({ xeroObjectId: "inv_kept", metadata: { amountCents: 5000, paymentIntentId: "pi_late" } });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 8000 });
+    // The as-swept share is what is taken out: 30.00 of it waits for the sweep's links.
+    mocks.sweepShare = { ownCents: 3000, held: false };
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_kept", recordedCents: 5000 });
   });
 
   it("a plan from before the share was stored takes out no more than the plan left out of the gross", async () => {

@@ -118,6 +118,14 @@ export type KeptChangeCaptureEvidence = {
   /** The change the capture pays for (`captureChangeId`); null when none can be read. */
   changeId: string | null;
   /**
+   * #4380 (`INV-PAY-110`): a released-credit request's own capture
+   * (`isCreditReleaseAskReason`, so no change) whose booking invoice the
+   * cancel's clearing note took to nothing owed
+   * (`lateCaptureInvoiceClearedAtCancel`). The sweep stands down for it, so
+   * nothing else records it.
+   */
+  creditReleaseClearedAtCancel: boolean;
+  /**
    * The primary invoice bills the change: #3980's settlement marker, and the
    * primary did not miss it (`primaryMissedChange`).
    */
@@ -195,11 +203,13 @@ export function keptCaptureBilledCentsFromReading(input: {
  *   and its gap invoice was voided or withdrawn; the kept-capture invoice does
  *   (`INV-PAY-110`).
  * - `change-unknown`: no change can be read from the capture; nothing is
- *   queued, and the repair tool names it for an officer.
+ *   queued, and the repair tool names it for an officer. Except (#4380) a
+ *   released-credit capture on a booking invoice the cancel cleared: it is no
+ *   change payment, so it is `kept-invoice`, `INV-PAY-110`'s "anything else".
  */
 export function keptChangeCaptureRoute(evidence: KeptChangeCaptureEvidence): KeptChangeCaptureRoute {
   if (evidence.answeredByChangeInvoice) return "change-invoice";
-  if (evidence.changeId === null) return "change-unknown";
+  if (evidence.changeId === null) return evidence.creditReleaseClearedAtCancel ? "kept-invoice" : "change-unknown";
   if (evidence.billedByGapInvoice || evidence.settledAgainstPrimary) return "receipt";
   if (evidence.changeInvoices === "live") return "receipt";
   if (evidence.changeInvoices === "withdrawn") return "kept-invoice";

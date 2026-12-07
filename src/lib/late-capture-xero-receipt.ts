@@ -10,7 +10,7 @@ import {
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
 import logger from "@/lib/logger";
-import { readCreditReleaseCaptureShareAsCaptured } from "@/lib/credit-release-capture-share";
+import { readCreditReleaseCaptureShareAsSwept } from "@/lib/credit-release-capture-share";
 import {
   creditReleaseLinkedCents,
   creditReleaseReceiptInvoiceId,
@@ -26,7 +26,7 @@ import {
 
 type ReceiptStore = Pick<
   Prisma.TransactionClient,
-  "manualRefundTask" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
+  "manualRefundTask" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation" | "paymentRecoveryOperation"
 >;
 
 /** #4381: the paid-another-way verdict also reads which other document records a change capture. */
@@ -391,9 +391,12 @@ function planOfReceiptRows(
  * net of the credit-release sweep's share - the capture's own receipt, or its
  * kept-capture invoice. The one sum both read (`INV-SSOT`): the document's
  * figure (`figureCents`, which counts that share as recorded) less the share it
- * left to the sweep (`sweepShareLeftOutOf`) plus what the sweep's links record
- * (only links written since the cut-over, `notesRefunds`; a link with no
- * figure counts for none), within 0..gross.
+ * left to the sweep (`sweepShareLeftOutOf`) plus what the sweep's active links
+ * record (a link with no figure counts for none), within 0..gross. Every
+ * active link counts, from before the cut-over too: the payment it records is
+ * in Xero either way, and this sizes what the document beside it records. The
+ * cut-over decides only whether the sweep's own payment is a receipt
+ * ({@link readSweptReceipt}).
  */
 async function recordedBesideSweepShare(
   paymentIntentId: string,
@@ -405,10 +408,7 @@ async function recordedBesideSweepShare(
     sweepShareLeftOutOf(document.storedShareCents, document.leftOutCents, paymentIntentId, store),
     readCreditReleasePaymentLinks(paymentIntentId, store),
   ]);
-  // Only links from the cut-over on count, each for its figure (none without one):
-  // a payment the sweep recorded before then gets no note, as before (#4380, A4).
-  const noting = links.filter((link) => link.notesRefunds);
-  return Math.min(gross, Math.max(0, document.figureCents - leftToSweep + creditReleaseLinkedCents(noting, 0)));
+  return Math.min(gross, Math.max(0, document.figureCents - leftToSweep + creditReleaseLinkedCents(links, 0)));
 }
 
 /**
@@ -416,9 +416,10 @@ async function recordedBesideSweepShare(
  * left out of it - the capture's own receipt, or its kept-capture invoice -
  * which counts as Xero's only once the sweep's links record it. As the plan
  * stored it (`creditReleaseCents`). Otherwise - a plan from before #4380, or a
- * kept-capture invoice, which stores none - the share as the capture landed
- * (`readCreditReleaseCaptureShareAsCaptured`; a refund since turns the live
- * share to none), never more than the document left out of the gross
+ * kept-capture invoice, which stores none - the share as the sweep reads it
+ * (`readCreditReleaseCaptureShareAsSwept`, as the recorder does: none where
+ * the cancel cleared the booking invoice, as captured where a refund since
+ * still owes the receipt), never more than the document left out of the gross
  * (`leftOutCents`): that bound is 0 where a refund had dropped the share before
  * the document was made, so the document recorded it itself. The stated limit:
  * there, where another writer also records part of it, the bound may take out
@@ -432,7 +433,7 @@ async function sweepShareLeftOutOf(
   store: ReceiptStore,
 ): Promise<number> {
   if (typeof stored === "number") return stored;
-  const share = await readCreditReleaseCaptureShareAsCaptured(paymentIntentId, store);
+  const share = await readCreditReleaseCaptureShareAsSwept(paymentIntentId, store);
   const ownCents = Math.max(0, share.ownCents);
   return leftOutCents === null ? ownCents : Math.min(ownCents, Math.max(0, leftOutCents));
 }
