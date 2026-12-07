@@ -80,7 +80,8 @@ async function reusedLotProblems(db: Db, credit: readonly CreditLine[]): Promise
   const created = credit.filter((line) => line.side === "CREDIT");
   if (created.length === 0) return [];
   const posted = await db.memberMoneyLine.findMany({
-    where: { account: "MEMBER_CREDIT", OR: created.map((line) => ({ memberId: line.memberId, creditLotId: line.creditLotId })) },
+    // Any member's: a lot is one `MemberCredit` row, so its id is never a second member's new lot either.
+    where: { account: "MEMBER_CREDIT", creditLotId: { in: created.map((line) => line.creditLotId!) } },
     select: { creditLotId: true }, distinct: ["creditLotId"],
   });
   return posted.map((line) => `lot ${line.creditLotId} already has posted credit; a grant or restore creates a new lot`);

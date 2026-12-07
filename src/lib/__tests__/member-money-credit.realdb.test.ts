@@ -181,12 +181,15 @@ async function creditFindings() {
       expect(await lotCents("lot-restore")).toBe(0);
     });
 
-    it("refuses a second restore of one applied row, an unposted, give-back or other booking's application, a reused lot, and more than was applied", async () => {
+    it("refuses a second restore of one applied row, an unposted, give-back or other booking's application, a reused lot (any member's), and more than was applied", async () => {
       await expect(post(restore("restore-again", BOOKING, ["applied-2"], 100))).rejects.toThrow(/applied credit applied-2 is already restored/);
       await expect(post(restore("restore-ghost", BOOKING, ["never-applied"], 100))).rejects.toThrow(/is not a posted application on booking b-restore/);
       await expect(post(restore("restore-elsewhere", BOOKING, ["apply-fits"], 100))).rejects.toThrow(/is not a posted application on booking b-restore/);
       await expect(post(restore("restore-give-back", "b-give", ["give-1"], 100))).rejects.toThrow(/applied credit give-1 is not a posted application on booking b-give/);
       await expect(post(restore("lot-restore", BOOKING, ["applied-1"], 100))).rejects.toThrow(/lot lot-restore already has posted credit/);
+      await expect(post(planCreditGrant({ ...common, memberId: OTHER, origin: "OFFICER", rule: "R11", memberCreditId: "restore-7", cents: 100,
+        approval: { requestId: "req-other", requesterId: "officer", approverId: "treasurer", reason: "goodwill" }, funding: { kind: "GOODWILL" } }),
+      { lockAs: OTHER })).rejects.toThrow(/lot restore-7 already has posted credit/);
       await chargedBooking("b-small", 100);
       await post(goodwill("lot-small", 100));
       await post(apply("applied-small", "b-small", [{ creditLotId: "lot-small", cents: 100 }]));
