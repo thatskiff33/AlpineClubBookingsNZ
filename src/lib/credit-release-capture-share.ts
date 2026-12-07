@@ -9,6 +9,7 @@ import {
   planCreditReleasePayments,
   type AskLedgerRow,
 } from "@/lib/credit-release-payment-plan";
+import { creditReleaseLinkedCents, readCreditReleasePaymentLinks } from "@/lib/credit-release-payment-link";
 import { lateCaptureInvoiceClearedAtCancel } from "@/lib/late-capture-cleared-invoice";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { prisma } from "@/lib/prisma";
@@ -58,6 +59,9 @@ export type CreditReleaseSweptShareStore = Pick<
   "paymentTransaction" | "manualRefundTask" | "xeroSyncOperation" | "paymentRecoveryOperation"
 >;
 
+/** The share as swept also reads the sweep's links for a capture on a cleared invoice. */
+export type CreditReleaseAsSweptStore = CreditReleaseSweptShareStore & Pick<Prisma.TransactionClient, "xeroObjectLink">;
+
 /**
  * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`; `INV-SSOT`): HOW THE SWEEP READS A
  * LATE CAPTURE'S SHARE. The one rule the sweep's plan
@@ -66,10 +70,11 @@ export type CreditReleaseSweptShareStore = Pick<
  * about who records it:
  *
  * - `cleared-at-cancel`: the cancel's clearing note took the booking invoice
- *   to nothing owed (`lateCaptureInvoiceClearedAtCancel`). The sweep has no
- *   share; the capture's own kept-capture invoice (`KEPT_LATE_CAPTURE_INVOICE`,
- *   which `keptChangeCaptureRoute` gives a released-credit capture there)
- *   records all of it.
+ *   to nothing owed (`lateCaptureInvoiceClearedAtCancel`). The sweep records
+ *   nothing more; the capture's own kept-capture invoice
+ *   (`KEPT_LATE_CAPTURE_INVOICE`, which `keptChangeCaptureRoute` gives a
+ *   released-credit capture there) records the rest of it, beyond what the
+ *   sweep's links already record.
  * - `as-captured`: refunded since it landed, in part or whole, but Xero
  *   still owes its receipt (`lateCaptureReceiptOwed`: kept, or its approved
  *   refund closed as paid another way). The share is read as the capture
@@ -94,9 +99,13 @@ export async function readCreditReleaseLateCaptureReading(
 
 /**
  * #4380: the capture's share AS THE SWEEP RECORDS IT
- * ({@link readCreditReleaseLateCaptureReading}): none where the cancel cleared
- * the booking invoice, as captured where a refund since still owes the
- * receipt, else the live share. Read by the recorder
+ * ({@link readCreditReleaseLateCaptureReading}): where the cancel cleared the
+ * booking invoice, only what the sweep's active links already record (an
+ * older release, or a sweep that ran before the clearing note reached Xero),
+ * a link with no figure read as all of the capture so nothing is billed twice
+ * (as `gapPaymentOverlapsCreditRelease` reads it), never more than the
+ * capture; as captured where a refund since still owes the receipt; else the
+ * live share. Read by the recorder
  * (`readCaptureRecorder`) and the keep's figure for a booking with no primary
  * id (`readKeptCaptureRecordedElsewhere`). The #3980 gap invoice's cash keeps
  * the live share: no gap invoice is raised on a cancelled booking
@@ -104,14 +113,18 @@ export async function readCreditReleaseLateCaptureReading(
  */
 export async function readCreditReleaseCaptureShareAsSwept(
   paymentIntentId: string,
-  store: CreditReleaseSweptShareStore = prisma,
+  store: CreditReleaseAsSweptStore = prisma,
 ): Promise<CreditReleaseCaptureShare> {
   const capture = await store.paymentTransaction.findUnique({
     where: { stripePaymentIntentId: paymentIntentId },
-    select: { status: true },
+    select: { status: true, amountCents: true },
   });
   const reading = await readCreditReleaseLateCaptureReading(paymentIntentId, capture?.status ?? null, store);
-  if (reading === "cleared-at-cancel") return { ownCents: 0, held: false };
+  if (reading === "cleared-at-cancel") {
+    const grossCents = Math.max(0, capture?.amountCents ?? 0);
+    const linkedCents = creditReleaseLinkedCents(await readCreditReleasePaymentLinks(paymentIntentId, store), grossCents);
+    return { ownCents: Math.min(grossCents, linkedCents), held: false };
+  }
   if (reading === "as-captured") return readCreditReleaseCaptureShareAsCaptured(paymentIntentId, store);
   return readCreditReleaseCaptureShare(paymentIntentId, store);
 }

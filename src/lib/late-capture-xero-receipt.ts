@@ -417,9 +417,9 @@ async function recordedBesideSweepShare(
  * which counts as Xero's only once the sweep's links record it. As the plan
  * stored it (`creditReleaseCents`). Otherwise - a plan from before #4380, or a
  * kept-capture invoice, which stores none - the share as the sweep reads it
- * (`readCreditReleaseCaptureShareAsSwept`, as the recorder does: none where
- * the cancel cleared the booking invoice, as captured where a refund since
- * still owes the receipt), never more than the document left out of the gross
+ * (`readCreditReleaseCaptureShareAsSwept`, as the recorder does: only what
+ * the sweep's links record where the cancel cleared the booking invoice, as
+ * captured where a refund since still owes the receipt), never more than the document left out of the gross
  * (`leftOutCents`): that bound is 0 where a refund had dropped the share before
  * the document was made, so the document recorded it itself. The stated limit:
  * there, where another writer also records part of it, the bound may take out

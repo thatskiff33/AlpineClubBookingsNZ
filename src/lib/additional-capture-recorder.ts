@@ -173,8 +173,9 @@ export function changeInvoiceBillsCapture(requestPayload: Prisma.JsonValue | nul
  * capture is recorded by the sweep against the booking's own invoice, so the
  * receipt records only the rest, and stands down where the sweep has all of it.
  * #4380: that share as the sweep records it (`readCreditReleaseCaptureShareAsSwept`):
- * none for a late capture whose booking invoice the cancel cleared, and as
- * captured for one refunded since that still owes its receipt.
+ * only what the sweep's links already record for a late capture whose booking
+ * invoice the cancel cleared, and as captured for one refunded since that
+ * still owes its receipt.
  */
 export async function readCaptureRecorder(
   input: {

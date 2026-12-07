@@ -130,13 +130,14 @@ describe("readCreditReleaseCaptureShareAsSwept (#4380: the one rule the sweep an
     manualRefundTask: { findUnique: vi.fn() },
     xeroSyncOperation: { findMany: vi.fn() },
     paymentRecoveryOperation: {},
+    xeroObjectLink: { findMany: vi.fn() },
   };
   const chain = (status: string) => [
     ask({ id: "r1" }),
     ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status, stripePaymentIntentId: "pi_edit" }),
   ];
   function capture(status: string) {
-    swept.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1", status });
+    swept.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1", status, amountCents: 6_500 });
     swept.paymentTransaction.findMany.mockResolvedValue(chain(status));
   }
 
@@ -144,6 +145,7 @@ describe("readCreditReleaseCaptureShareAsSwept (#4380: the one rule the sweep an
     vi.clearAllMocks();
     swept.manualRefundTask.findUnique.mockResolvedValue({ bookingId: "bk-1" });
     swept.xeroSyncOperation.findMany.mockResolvedValue([]);
+    swept.xeroObjectLink.findMany.mockResolvedValue([]);
     mocks.receiptOwed.mockResolvedValue(false);
   });
 
@@ -173,6 +175,22 @@ describe("readCreditReleaseCaptureShareAsSwept (#4380: the one rule the sweep an
     swept.manualRefundTask.findUnique.mockResolvedValue(null);
     swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
     await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+  });
+
+  it("MUTATION (lane delta review): on a cleared invoice, what the sweep's links already record, so a keep never bills it twice", async () => {
+    capture("SUCCEEDED");
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    // An older release recorded 4,000 of the capture before the clearing note reached Xero.
+    swept.xeroObjectLink.findMany.mockResolvedValue([
+      { metadata: { invoiceId: "inv-1", amountCents: 4_000, paymentIntentId: "pi_edit" } },
+    ]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // A link with no figure is read as all of the capture (fail closed), never more than it.
+    swept.xeroObjectLink.findMany.mockResolvedValue([
+      { metadata: { invoiceId: "inv-1", paymentIntentId: "pi_edit" } },
+      { metadata: { invoiceId: "inv-1", amountCents: 4_000, paymentIntentId: "pi_edit" } },
+    ]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 6_500, held: false });
   });
 });
 
