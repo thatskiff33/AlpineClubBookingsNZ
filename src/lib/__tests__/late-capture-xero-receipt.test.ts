@@ -434,9 +434,13 @@ describe("findKeptLateCaptureInvoiceIdForPayment", () => {
  * capture has of its own, so a refund of it gets its note.
  */
 describe("#4380: the credit-release sweep's payment as the receipt", () => {
-  const sweep = (amountCents: number | undefined, invoiceId = "inv_booking", active = true) => ({
+  /** A sweep link; `notesRefunds` false is one written before the cut-over (A4). */
+  const sweep = (amountCents: number | undefined, invoiceId = "inv_booking", active = true, notesRefunds = true) => ({
     active,
-    metadata: { invoiceId, paymentIntentId: "pi_late", ...(amountCents === undefined ? {} : { amountCents }) },
+    metadata: {
+      invoiceId, paymentIntentId: "pi_late", ...(amountCents === undefined ? {} : { amountCents }),
+      ...(notesRefunds ? { notesRefunds: true } : {}),
+    },
   });
 
   it("MUTATION: a link alone is recorded against its invoice, for the cents it records, capped at the capture", async () => {
@@ -444,12 +448,23 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 8000 });
     mocks.sweepLinks = [sweep(3000)];
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 3000 });
-    // No figure on the link: all of the capture, as the gap check reads it.
+    // MUTATION A5: no figure on the link sizes no note - nothing is credited on a figure nobody recorded.
     mocks.sweepLinks = [sweep(undefined)];
-    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 8000 });
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 0 });
     // Two links, newest first: the newest invoice, both figures, never above the capture.
     mocks.sweepLinks = [sweep(5000, "inv_newest"), sweep(4000, "inv_older")];
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_newest", recordedCents: 8000 });
+  });
+
+  it("MUTATION A4: a payment the sweep recorded before the cut-over is resolved by hand in both verdicts, so no note credits a refund recorded by hand", async () => {
+    mocks.sweepLinks = [sweep(8000, "inv_booking", true, false)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "resolved-by-hand", sweptBeforeCutover: true });
+    await expect(readPaidAnotherWayLateCaptureXeroReceipt("pi_late")).resolves.toEqual({
+      kind: "resolved-by-hand", sweptBeforeCutover: true,
+    });
+    // A newer link from the cut-over on is the receipt, for its own figure only.
+    mocks.sweepLinks = [sweep(3000, "inv_newest"), sweep(5000, "inv_older", true, false)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_newest", recordedCents: 3000 });
   });
 
   it("answers with or without an approval task, and not for an inactive link", async () => {
@@ -490,6 +505,9 @@ describe("#4380: the credit-release sweep's payment as the receipt", () => {
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
     mocks.sweepLinks = [sweep(3000)];
     await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 5000 });
+    // A4: a link from before the cut-over adds nothing, as before this release.
+    mocks.sweepLinks = [sweep(3000, "inv_booking", true, false)];
+    await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_0", recordedCents: 2000 });
   });
 
   /** The capture's own receipt, planned for `capturedCents` of the 80.00 and placing `placed`. */

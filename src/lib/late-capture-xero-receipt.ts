@@ -101,10 +101,13 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  * credit-release sweep's payment on the booking invoice is the receipt: its
  * active `CREDIT_RELEASE_PAYMENT` links (`readCreditReleasePaymentLinks`),
  * `recorded` naming the newest link's invoice, for the cents they record
- * capped at the gross capture (a link with no figure counts as all of it). In
+ * capped at the gross capture (a link with no figure counts for none). In
  * both verdicts, with or without an approval task; the paid-another-way verdict
  * only where the links record the whole capture, so a capture split with
- * another writer still gets its own receipt for the rest.
+ * another writer still gets its own receipt for the rest. Only links written
+ * since the cut-over count; a capture with only older ones is
+ * `resolved-by-hand` (`sweptBeforeCutover`), so no note credits a refund an
+ * officer may already have recorded by hand ({@link readSweptReceipt}).
  *
  * HOW MUCH IS RECORDED (#4383, `INV-PAY-110`). A `recorded` answer carries
  * `recordedCents`, the cents of the capture Xero holds. The capture's own
@@ -126,7 +129,11 @@ export type PaidAnotherWayReceiptStore = ReceiptStore & RecordedElsewhereStore;
  */
 export type LateCaptureXeroReceipt =
   | { kind: "none" }
-  | { kind: "resolved-by-hand" }
+  | {
+      kind: "resolved-by-hand";
+      /** #4380: the credit-release sweep recorded it before its card refunds were noted (`readSweptReceipt`). */
+      sweptBeforeCutover?: true;
+    }
   | {
       kind: "recorded";
       invoiceId: string | null;
@@ -330,10 +337,17 @@ async function readKeptCaptureReceipt(
  * #4380 (`INV-ADDPAY-046`, `INV-PAY-110`): the credit-release sweep's payment
  * for this capture on the booking invoice (`readCreditReleasePaymentLinks`), as
  * a receipt: named by the newest link's invoice, for the cents the links
- * record, capped at the gross capture (a link with no figure is all of it).
+ * record (a link with no figure counts for none), capped at the gross capture.
  * `wholeOnly` (the paid-another-way verdict): only where the links record the
  * whole capture, so a capture split with another writer keeps its own receipt
  * for the rest. Null without an active link naming an invoice.
+ *
+ * THE CUT-OVER (A4): only links written since the sweep began noting refunds
+ * (`notesRefunds`) are a receipt. Where every link is older, the capture's
+ * card refunds were left to an officer before this release and may have been
+ * recorded by hand, so the answer is `resolved-by-hand` with
+ * `sweptBeforeCutover`: no note is raised, and the repair tool asks the
+ * treasurer to check them (`readLateCaptureCardRefundsByHand`).
  */
 async function readSweptReceipt(
   paymentIntentId: string,
@@ -341,12 +355,14 @@ async function readSweptReceipt(
   grossCents: () => Promise<number | null>,
   { wholeOnly }: { wholeOnly: boolean },
 ): Promise<LateCaptureXeroReceipt | null> {
-  const links = await readCreditReleasePaymentLinks(paymentIntentId, store);
+  const all = await readCreditReleasePaymentLinks(paymentIntentId, store);
+  if (!creditReleaseReceiptInvoiceId(all)) return null;
+  const links = all.filter((link) => link.notesRefunds);
   const invoiceId = creditReleaseReceiptInvoiceId(links);
-  if (!invoiceId) return null;
+  if (!invoiceId) return { kind: "resolved-by-hand", sweptBeforeCutover: true };
   const gross = await grossCents();
   if (gross === null) return wholeOnly ? null : { kind: "recorded", invoiceId, recordedCents: null };
-  const recordedCents = Math.min(gross, creditReleaseLinkedCents(links, gross));
+  const recordedCents = Math.min(gross, creditReleaseLinkedCents(links, 0));
   if (wholeOnly && recordedCents < gross) return null;
   return { kind: "recorded", invoiceId, recordedCents };
 }
@@ -375,8 +391,9 @@ function planOfReceiptRows(
  * net of the credit-release sweep's share - the capture's own receipt, or its
  * kept-capture invoice. The one sum both read (`INV-SSOT`): the document's
  * figure (`figureCents`, which counts that share as recorded) less the share it
- * left to the sweep (`sweepShareLeftOutOf`) plus what the sweep's links record,
- * within 0..gross.
+ * left to the sweep (`sweepShareLeftOutOf`) plus what the sweep's links record
+ * (only links written since the cut-over, `notesRefunds`; a link with no
+ * figure counts for none), within 0..gross.
  */
 async function recordedBesideSweepShare(
   paymentIntentId: string,
@@ -388,7 +405,10 @@ async function recordedBesideSweepShare(
     sweepShareLeftOutOf(document.storedShareCents, document.leftOutCents, paymentIntentId, store),
     readCreditReleasePaymentLinks(paymentIntentId, store),
   ]);
-  return Math.min(gross, Math.max(0, document.figureCents - leftToSweep + creditReleaseLinkedCents(links, gross)));
+  // Only links from the cut-over on count, each for its figure (none without one):
+  // a payment the sweep recorded before then gets no note, as before (#4380, A4).
+  const noting = links.filter((link) => link.notesRefunds);
+  return Math.min(gross, Math.max(0, document.figureCents - leftToSweep + creditReleaseLinkedCents(noting, 0)));
 }
 
 /**

@@ -13,7 +13,13 @@ import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-pay
 /** What the reading below needs: the recorder's tables, and the payment's primary invoice. */
 export type RecordedElsewhereStore = Pick<
   Prisma.TransactionClient,
-  "bookingModification" | "manualRefundTask" | "payment" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
+  | "bookingModification"
+  | "manualRefundTask"
+  | "payment"
+  | "paymentRecoveryOperation"
+  | "paymentTransaction"
+  | "xeroObjectLink"
+  | "xeroSyncOperation"
 >;
 
 /**

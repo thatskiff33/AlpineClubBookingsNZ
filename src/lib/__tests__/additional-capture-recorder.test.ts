@@ -197,7 +197,8 @@ describe("readCaptureRecorder (B, C)", () => {
     xeroObjectLink: { findFirst: vi.fn() },
     paymentTransaction: { findUnique: vi.fn(), findMany: vi.fn() },
     bookingModification: {},
-    manualRefundTask: {},
+    // #4380: no approval task, so the share is the ledger's as it stands.
+    manualRefundTask: { findUnique: vi.fn(async () => null) },
   };
   const input = { bookingId: "booking_1", primaryInvoiceId: "inv_primary", paymentIntentId: "pi_change", bookingModificationId: "mod_change" };
   const figures = { operationId: "op_primary", atLink: { xeroInvoiceId: "inv_primary", paymentIntentIdsRecordedAtLink: ["pi_primary"] } };
@@ -246,6 +247,18 @@ describe("readCaptureRecorder (B, C)", () => {
       await expect(readCaptureRecorder({ ...input, paymentIntentId: "pi_release", bookingModificationId: null }, store as never)).resolves.toEqual({
         kind: "credit-release-sweep",
       });
+    });
+
+    it("MUTATION #4380 (A1): a late capture refunded since that still owes its receipt stays the sweep's, as the sweep plans it", async () => {
+      store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 4_000, paymentId: "pay_1", status: "REFUNDED" });
+      store.paymentTransaction.findMany.mockResolvedValue([ledgerRow({ id: "r1", status: "REFUNDED" })]);
+      const read = () => readCaptureRecorder({ ...input, paymentIntentId: "pi_release", bookingModificationId: null }, store as never);
+      // Kept (DISMISSED): the receipt is owed, so the share is read as it was captured.
+      store.manualRefundTask.findUnique.mockResolvedValue({ status: "DISMISSED", bookingId: "booking_1" } as never);
+      await expect(read()).resolves.toEqual({ kind: "credit-release-sweep" });
+      // No task owes it a receipt: refunded and gone, the live ledger gives the sweep nothing.
+      store.manualRefundTask.findUnique.mockResolvedValue(null as never);
+      await expect(read()).resolves.toMatchObject({ kind: "receipt" });
     });
 
     it("records only the rest of a capture it shares with an edit's own money", async () => {

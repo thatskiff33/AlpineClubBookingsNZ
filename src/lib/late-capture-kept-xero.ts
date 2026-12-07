@@ -25,7 +25,7 @@ import { additionalCaptureReceiptKey } from "@/lib/additional-capture-xero-recei
 import { RECORDED_BY_ANOTHER_WRITER_PREFIX, additionalCaptureReceiptStoodDown } from "@/lib/additional-capture-receipt-payload";
 import { captureChangeId } from "@/lib/additional-capture-receipt-link";
 import { supplementaryInvoicesMovedOffIntentWhere } from "@/lib/supplementary-invoice-parked-from";
-import { readCreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
+import { readCreditReleaseCaptureShareAsSwept } from "@/lib/credit-release-capture-share";
 import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
 import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { changeInvoiceBillsCapture, readCaptureRecorder, type RecorderStore } from "@/lib/additional-capture-recorder";
@@ -225,7 +225,7 @@ export async function readKeptCaptureRecordedElsewhere(
       },
       select: { id: true },
     }),
-    readCreditReleaseCaptureShare(paymentIntentId, store),
+    readCreditReleaseCaptureShareAsSwept(paymentIntentId, store),
     store.paymentTransaction.findUnique({ where: { stripePaymentIntentId: paymentIntentId }, select: { amountCents: true } }),
   ]);
   if (kept || share.held || (share.ownCents > 0 && share.ownCents >= (capture?.amountCents ?? 0))) return "all";

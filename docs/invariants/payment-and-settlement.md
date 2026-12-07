@@ -982,12 +982,11 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   booking's invoice nor its clearing note.
 - **Refunds** are the ordinary refund note, owed only once the APP recorded
   the capture's receipt (`readLateCaptureXeroReceipt`; a credit-release
-  payment counts, #4380), never because `payment.xeroInvoiceId` exists, and
+  payment from #4380's cut-over counts), never because `payment.xeroInvoiceId` exists, and
   capped at what it recorded. An approved refund closed paid another way owes
   the receipt (`INV-PAY-122`). Noted per capture (`noteLateCaptureRefunds`),
   naming it, dated the refund's day. Refunds without one, or above it, are
-  outside the note-eligible cash (`refund-note-eligible-cash.ts`), so the
-  self-heal raises none.
+  outside the note-eligible cash, so the self-heal raises none.
 - **The task row is the lock**: the enqueue and the worker's send-time check
   take it `FOR UPDATE`. A raised invoice's payment is retried whatever the
   task's status, by the repair tool too. An approval withdraws an unsent row;
@@ -1959,8 +1958,9 @@ and **`INV-PAY-147`** (slice evidence).
   paid-another-way close takes this split (#4381, `INV-PAY-122`). Where
   another writer records the whole capture, the close's note credits the one
   invoice in Xero that does (`readLateCaptureRecordedElsewhere`), never
-  above it; the credit-release sweep stays `after-receipt` until it records
-  it all (#4380), never by hand; otherwise `none` (owner, 28 Nov 2026).
+  above it; the sweep's stays `after-receipt` until it records it, as
+  captured (#4380, lane choice 7 Dec 2026); otherwise `none` (owner,
+  28 Nov 2026).
 - **Repair.** `KEPT_LATE_CAPTURE_NOT_RECORDED_IN_XERO`: a dry run of the
   cents `--apply` records; "cannot tell yet" without the primary's id. A
   close with no note raised or queued:

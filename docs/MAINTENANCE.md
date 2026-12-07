@@ -1938,8 +1938,8 @@ planned none - the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND`
 with what was paid back: record that refund by hand in Xero against the
 invoice that records the payment. It is report-only and keeps appearing after
 you do. Where the credit-release sweep holds the payment, the close keeps
-waiting for its note, which is queued once the sweep records the payment (#4380;
-where the close came first the sweep never records it, and no note follows):
+waiting for its note, which is queued once the sweep records the payment
+(#4380; the sweep records it after the close, as it was captured):
 the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`, also
 report-only, and the dialog says the same. Do not record that refund by hand,
 or the note that follows credits it a second time. A close made
@@ -2014,7 +2014,12 @@ invoice resolved before the app sent it, and a close whose note row exists.
 Record those by hand in Xero, except a card note sent with no reply, which it
 names apart for you to check in Xero first (round 14), as the kept invoice's
 finding does. Each capture is named by one record-by-hand finding at most, and
-by none when the app raises its card note. One exception (#4383): where the
+by none when the app raises its card note. Since #4380 the same finding names
+the card refunds of a late card payment for released credit that the app
+recorded on the booking's invoice before that release: the app raised no note
+for them then and raises none now. Its wording asks you to check whether each
+was recorded by hand and record only what was not (the release's after-deploy
+step). One exception (#4383): where the
 app recorded only part of a late card payment in Xero (its invoice had less
 room than the payment, and the receipt's alert told you about the rest), its
 refund note stops at that part, and the same finding names the refund above it

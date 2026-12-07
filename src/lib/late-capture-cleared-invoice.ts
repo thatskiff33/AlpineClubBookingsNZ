@@ -12,8 +12,8 @@ import { asRecord } from "@/lib/xero-json";
  * keeps, touches neither that invoice nor its clearing note (`INV-PAY-110`):
  * it gets an invoice of its own. So the credit-release sweep, which records a
  * request's card payment on the booking's own invoice, has no share of such a
- * capture: `readCaptureRecorder` leaves the sweep's share out of it, and the
- * sweep stands down for it (`lateCaptureSweepStandDown`).
+ * capture (`readCreditReleaseLateCaptureReading`): the recorder leaves the
+ * sweep's share out of it, and the sweep stands down for it.
  *
  * True where an approval task owns the capture and the booking has a clearing
  * note row in any state but CANCELLED. A note scoped to one review task

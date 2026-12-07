@@ -6305,8 +6305,10 @@ close (no receipt in Xero; a change capture on an invoiced booking, #4381) ->
     one invoice in Xero records the whole capture -> plan `now`: the bank
       note PENDING with the close, crediting that invoice
     the credit-release sweep holds it -> waiting key, nothing queued; the
-      note follows once the sweep records the capture, so it is never
-      recorded by hand (PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE)
+      close marks the capture REFUNDED, and the sweep's next run records it
+      as captured (#4380, lane choice 7 Dec 2026), then queues the note, so
+      it is never recorded by hand
+      (PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE)
     the sweep already recorded all of it (#4380) -> plan `now`: the bank
       note PENDING with the close, crediting the sweep's invoice
     anything else -> nothing, plan `none`; the repair tool names it

@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 
-const mocks = vi.hoisted(() => ({ prisma: {} }));
+const mocks = vi.hoisted(() => ({ prisma: {}, receiptOwed: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/kept-late-capture-change-receipt", () => ({ lateCaptureReceiptOwed: mocks.receiptOwed }));
 
 import {
   creditReleaseSweptCents,
   readCreditReleaseCaptureShare,
   readCreditReleaseCaptureShareAsCaptured,
+  readCreditReleaseCaptureShareAsSwept,
 } from "@/lib/credit-release-capture-share";
 
 /*
@@ -119,6 +121,58 @@ describe("readCreditReleaseCaptureShareAsCaptured (#4380)", () => {
       ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 1_000, status: "REFUNDED", stripePaymentIntentId: "pi_edit" }),
     ]);
     await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 0, held: true });
+  });
+});
+
+describe("readCreditReleaseCaptureShareAsSwept (#4380: the one rule the sweep and the recorder share)", () => {
+  const swept = {
+    paymentTransaction: { findUnique: vi.fn(), findMany: vi.fn() },
+    manualRefundTask: { findUnique: vi.fn() },
+    xeroSyncOperation: { findMany: vi.fn() },
+    paymentRecoveryOperation: {},
+  };
+  const chain = (status: string) => [
+    ask({ id: "r1" }),
+    ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status, stripePaymentIntentId: "pi_edit" }),
+  ];
+  function capture(status: string) {
+    swept.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1", status });
+    swept.paymentTransaction.findMany.mockResolvedValue(chain(status));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    swept.manualRefundTask.findUnique.mockResolvedValue({ bookingId: "bk-1" });
+    swept.xeroSyncOperation.findMany.mockResolvedValue([]);
+    mocks.receiptOwed.mockResolvedValue(false);
+  });
+
+  it("MUTATION A1: a refunded late capture that still owes its receipt reads the share it landed with", async () => {
+    capture("REFUNDED");
+    mocks.receiptOwed.mockResolvedValue(true);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // Owing nothing - refunded and gone - it reads the live share: none.
+    mocks.receiptOwed.mockResolvedValue(false);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 0, held: false });
+  });
+
+  it("asks nothing of a capture still held in full: the live share", async () => {
+    capture("SUCCEEDED");
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    expect(mocks.receiptOwed).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION A3: none where the cancel's clearing note took the booking invoice to nothing owed, whatever the ledger says", async () => {
+    capture("SUCCEEDED");
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 0, held: false });
+    // A note scoped to one review task clears part of a paid invoice: not this.
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true, reviewTaskId: "review-1" } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // No approval task: not a late capture, so no clearing note is read.
+    swept.manualRefundTask.findUnique.mockResolvedValue(null);
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
   });
 });
 

@@ -81,6 +81,8 @@ vi.mock("@/lib/additional-capture-xero-receipt", () => ({
 }));
 vi.mock("@/lib/credit-release-capture-share", () => ({
   readCreditReleaseCaptureShare: (...a: unknown[]) => mocks.readCreditReleaseCaptureShare(...a),
+  // #4380: the keep's readers ask the share as the sweep records it; its own suite pins that reading.
+  readCreditReleaseCaptureShareAsSwept: (...a: unknown[]) => mocks.readCreditReleaseCaptureShare(...a),
 }));
 vi.mock("@/lib/late-capture-refund-credit-note", () => ({
   creditBackLateCaptureRefunds: (...a: unknown[]) => mocks.creditBackLateCaptureRefunds(...a),

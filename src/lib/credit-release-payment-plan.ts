@@ -67,11 +67,10 @@ export function isHeldCapture(status: PaymentStatus): boolean {
  * #4380 (`INV-PAY-110`, `INV-PAY-144`): THE LEDGER AS THESE CAPTURES LANDED,
  * whatever was refunded since - each named capture's row read as SUCCEEDED. A
  * refund turns the row REFUNDED or PARTIALLY_REFUNDED and the plan below then
- * drops or holds it. The one spelling (`INV-SSOT`) for the two readers that
- * must not lose it: the receipt verdict's share
- * (`readCreditReleaseCaptureShareAsCaptured`), and the sweep, for a late
- * capture that still owes its receipt after its refund
- * (`sweepRecordsRefundedLateCapture`).
+ * drops or holds it. The one spelling (`INV-SSOT`) for the readers that must
+ * not lose it: the as-captured share (`readCreditReleaseCaptureShareAsCaptured`),
+ * and the sweep's plan for a late capture that still owes its receipt after
+ * its refund (`readCreditReleaseLateCaptureReading`).
  */
 export function ledgerRowsAsCaptured(rows: readonly AskLedgerRow[], paymentIntentIds: ReadonlySet<string>): AskLedgerRow[] {
   return rows.map((row) =>

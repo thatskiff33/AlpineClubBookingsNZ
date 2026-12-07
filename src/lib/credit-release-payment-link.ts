@@ -8,8 +8,8 @@ import { asRecord } from "@/lib/xero-json";
  * (`credit-release-xero-payment.ts`) writes an active `XeroObjectLink` of this
  * role on the ask row, its metadata naming the booking invoice, the cents
  * recorded and the capture's intent, and (#4380) `notesRefunds: true` on every
- * link written since the late-capture card verdict began reading them. A leaf, so every reader of a capture's
- * links - the sweep's gap check and receipt invoice, the capture's own
+ * link written since the late-capture verdicts began reading them. A leaf, so
+ * every reader of a capture's links - the sweep's gap check and receipt invoice, the capture's own
  * receipt and the late-capture verdict (#4380) - reads them one way without
  * importing the sweep. Two reads ask other questions and keep their own
  * query: the sweep's done-check, by ask row, and the receipt send's "is this
@@ -18,8 +18,18 @@ import { asRecord } from "@/lib/xero-json";
 export const CREDIT_RELEASE_PAYMENT_ROLE = "CREDIT_RELEASE_PAYMENT";
 export const CREDIT_RELEASE_PAYMENT_LOCAL_MODEL = "PaymentTransaction";
 
-/** #4380: the metadata key the sweep stamps on every link it writes since the cut-over below. */
-export const CREDIT_RELEASE_PAYMENT_NOTES_REFUNDS_KEY = "notesRefunds";
+/**
+ * What the sweep stores on each link it writes (`INV-SSOT`: the writer
+ * `satisfies` it and the reader below keys on it). `notesRefunds` (#4380) is
+ * the cut-over's stamp, described on {@link CreditReleasePaymentLink}.
+ */
+export type CreditReleasePaymentLinkMetadata = {
+  invoiceId: string;
+  amountCents: number;
+  paymentIntentId: string;
+  notesRefunds: true;
+};
+const NOTES_REFUNDS_KEY: keyof CreditReleasePaymentLinkMetadata = "notesRefunds";
 
 /**
  * One recorded part of a capture: the invoice its payment is on (null where
@@ -57,7 +67,7 @@ export async function readCreditReleasePaymentLinks(
     return {
       invoiceId: typeof invoiceId === "string" && invoiceId.length > 0 ? invoiceId : null,
       amountCents: typeof amountCents === "number" && Number.isInteger(amountCents) ? amountCents : null,
-      notesRefunds: metadata?.[CREDIT_RELEASE_PAYMENT_NOTES_REFUNDS_KEY] === true,
+      notesRefunds: metadata?.[NOTES_REFUNDS_KEY] === true,
     };
   });
 }
