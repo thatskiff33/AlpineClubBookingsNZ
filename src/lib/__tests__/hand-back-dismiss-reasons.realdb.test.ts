@@ -59,7 +59,7 @@ vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")
  */
 const preM4d = vi.hoisted(() => ({ cancelling: false }));
 vi.mock("@/lib/member-money/internal/hand-backs", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/member-money/internal/hand-backs")>();
+  const real = (await importOriginal()) as typeof import("@/lib/member-money/internal/hand-backs");
   const postHandBackObligation: typeof real.postHandBackObligation = async (...args) => (preM4d.cancelling ? null : real.postHandBackObligation(...args));
   return { ...real, postHandBackObligation };
 });
