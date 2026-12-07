@@ -2631,6 +2631,30 @@ record, the closed alert once ever on the first closed status, and a third once
 ever on LOST -> WON, owed by a marker written in the same transaction as the
 status. To verify: `stripe-dispute.test.ts`, `stripe-dispute-edit.realdb.test.ts`.
 
+### Stripe payout head lifecycle (#5069)
+
+One `StripePayout` row per Stripe payout, written only by the
+`stripe-balance-evidence` sweep (`stripe-balance-evidence-sync.ts`). It holds
+Stripe's status; the sweep moves it only forward:
+
+```text
+(none)     -> any status  first read: inserted as Stripe sends it
+PENDING    -> IN_TRANSIT -> PAID
+PENDING / IN_TRANSIT / PAID -> FAILED     the bank returned it (a payout_failure transaction)
+PENDING / IN_TRANSIT        -> CANCELED   Stripe cancelled it
+```
+
+FAILED and CANCELED are final. A read of an earlier status than the one stored
+changes nothing. Each move is an `updateMany` claimed on the status the sweep
+read; a claim another sweep won first matches nothing and has no side effect. A
+status the schema does not know is not stored. The sweep re-reads every head
+still PENDING or IN_TRANSIT, and any payout a failure or cancel transaction
+names, each run; one Stripe says it does not have for the current key (the
+club changed its Stripe account, or moved from test to live) is left as stored
+and counted in the run's `payoutsNotFound`. The payout's balance transactions are insert-only evidence and
+have no lifecycle. To verify: `stripe-balance-evidence-sync.test.ts`,
+`stripe-balance-evidence-sync.realdb.test.ts`.
+
 ### Manual refund task lifecycle (#2262)
 
 ```text

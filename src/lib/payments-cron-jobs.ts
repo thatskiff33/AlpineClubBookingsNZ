@@ -25,6 +25,7 @@ export const PAYMENTS_CRON_JOB_NAMES = {
   creditReleaseAsks: "credit-release-asks",
   duplicateCaptureKeptAlert: "duplicate-capture-kept-alert",
   combinedInvoiceCoverRelease: "combined-invoice-cover-release",
+  stripeBalanceEvidence: "stripe-balance-evidence",
 } as const;
 
 export type PaymentsCronTask = keyof typeof PAYMENTS_CRON_JOB_NAMES;

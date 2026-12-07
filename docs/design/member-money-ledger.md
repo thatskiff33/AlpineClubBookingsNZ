@@ -1439,6 +1439,28 @@ milestone that answers unapplied refunds. A source census classifies every
 `ManualRefundTask` creation, so a new raise site cannot skip its R05
 (`INV-MONEY-049`).
 
+**M8 PR 1b: Stripe evidence, its classification and the clearing report (#5069).**
+The tables (#5014) are filled by the payments cron's `stripe-balance-evidence`
+sweep, a pull of Stripe's balance transactions and payouts through read-only
+wrappers (`INV-INT-049`); no webhook event is added and no journal row is
+posted. A transaction's intent, refund and payout ids come only from its own
+expanded source, so which payout carried a capture is not stored: R16 keys to
+the balance-transaction component and R17 to the evidenced transfer, and the
+clearing report reads a payout's composition from Stripe live.
+`classifyStripeBalanceTransaction` is the one classification R16/R17 are to
+read: a capture with or without its R06 (`capture:<intent>`), a refund with or
+without its R12 (`refund:<refund>`, or the reversal of it for a refund Stripe
+failed later), a payment the app did not create, a dispute, a payout, a payout
+returned, an adjustment, other; by Stripe id, never amount or time. The
+read-only report (`member-money:stripe-clearing`) rolls journal clearing from
+opening to closing and proves that clearing legs matched by id, plus every
+transaction not in the journal and every fee Stripe kept, equal Stripe's own
+movement, and says `INCOMPLETE` rather than balanced when the stored evidence
+cannot vouch for the range. Fee and payout postings (R16/R17), the FEE plan kind, key builders
+and account coding are M8 PR 2. The fixtures are hand-written; the
+owner-captured sandbox recordings this row's dependency names are still owed
+before the postings go live.
+
 ## 11. Proposed children, in shipping order
 
 The owner approves this design before these issues are filed or built. Labels

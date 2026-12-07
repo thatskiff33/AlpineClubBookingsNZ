@@ -2471,6 +2471,95 @@ posted unapplied (a debt raised before M4c, a Stripe dashboard refund, a merged
 debtor's) pays no refund obligation, so the receipt census keeps listing its
 booking as `OVER_COLLECTED`. Both censuses list it; nothing to repair by hand.
 
+### Back-fill Stripe balance evidence (M8, #5069)
+
+The payments cron's `stripe-balance-evidence` job stores the club's Stripe
+balance transactions and payouts every 15 minutes, from 7 days before the
+newest one stored (`INV-INT-049`). Its first run reaches back only 7 days. For
+earlier days, the owner runs the same sweep from a club day:
+
+```bash
+pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>
+```
+
+It reads Stripe only and changes nothing there. It stores each transaction once,
+so a repeat run, or one beside the cron, adds nothing. Unlike the cron's sweep,
+which gives up after 4 minutes of reading and writes nothing (its Background
+Jobs warning names this command), it has no time limit. It prints the sweep's
+JSON: transactions and payouts read and inserted, payout statuses moved, and
+anything refused. Exit 1: Stripe refused the key a read (the JSON's `message`
+is Stripe's, naming the resource; grant the restricted key that read access,
+see `DEPLOYMENT.md`), Stripe is not configured, or an error. Exit 2: Stripe
+sent a transaction that does not add up or a payout status the app does not
+know; nothing of it was stored. Report it as a defect with the ids listed.
+
+The cron's window starts from the newest transaction stored, whichever Stripe
+account or mode stored it. After any change of Stripe key, account or mode, run
+this command with `--since` the date of the change.
+
+### Report the Stripe clearing account (M8, #5069)
+
+A read-only report setting the journal's Stripe clearing account beside what
+Stripe's balance did, for a range of club days, both included:
+
+```bash
+DATABASE_URL=<non-prod copy or, read-only, production> pnpm run member-money:stripe-clearing --from <YYYY-MM-DD> --to <YYYY-MM-DD>
+```
+
+It repairs nothing and writes nothing. It reads each payout's composition from
+Stripe first, then everything else in one read-only snapshot. Its JSON gives,
+per currency:
+
+- `journal`: opening clearing, member captures (R06), refunds (R12), other
+  clearing legs, closing clearing.
+- `categories` and `listed`: every balance transaction in the range that is not
+  in the journal: `MEMBER_ITEM_NOT_JOURNALLED`, `UNRECOGNISED_PAYMENT` (a
+  payment the app did not create, with its fee), `DISPUTE` (#4911),
+  `ADJUSTMENT`, `PAYOUT`, `PAYOUT_UNATTRIBUTABLE`, `PAYOUT_FAILURE` and `OTHER`.
+  `FEE_ON_JOURNALLED_ITEM` is the fee Stripe kept on a captured or refunded
+  member item, which the journal does not post until M8's fee postings.
+- `journalOnlyLegs`: clearing legs in the range no transaction in the range
+  names (a capture Stripe stamped just outside the range, a capture with no
+  intent, a kept capture).
+- `proof`: journal clearing legs matched to the range's transactions by Stripe
+  id, plus the listed items, against the sum of Stripe's `net`. A non-zero
+  `differenceCents` names the matches that disagree in `disagreements`.
+  `journalOnlyCents` is the total of `journalOnlyLegs`, which the proof does
+  not cover.
+- `verdict`: `BALANCED`, `DIFFERENCE` or `INCOMPLETE`. A proof that adds up
+  says only that the matched amounts and listed items agree; it says nothing
+  about Stripe items never stored. So the verdict is `INCOMPLETE`, with the
+  reasons in `warnings`, when the range starts before the stored evidence,
+  when neither the newest stored transaction nor the sweep's last good run
+  (`coverage.lastGoodSweepAt`) reaches the range's end, when a sweep that read
+  the range refused a transaction, or when `journalOnlyCents` is not zero.
+
+`payouts` lists each payout created in the range: what it carried (captures,
+refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
+exactly what it swept) or, for a manual payout, one Stripe has not finished
+reconciling, or one it will not list, `attributable: false` and the reason. A
+payout is never attributed by amount.
+
+Exit 0 only on `BALANCED`: every Stripe movement in the range is matched to
+the journal or listed by category. `BALANCED` can still list
+`MEMBER_ITEM_NOT_JOURNALLED` items (a member capture or refund whose journal
+posting never happened); act on any such line. Exit 2: `DIFFERENCE`, the proof
+does not balance. A match whose transactions fall either side of the range's
+edge can disagree on its own; widen the range by a day before reporting a
+defect. Exit 3: `INCOMPLETE`, the proof may balance but the report cannot vouch
+for the range; act on `warnings` (back-fill with the command above, wait for
+the next sweep, or grant the key's access) and run it again. A range ending
+today stays `INCOMPLETE` until a sweep has run after it ends. Exit 1: an error.
+
+When the warning is that the range starts before the stored evidence, check
+first when the club's Stripe account took its first transaction: back-filling
+from before that adds nothing, so start the range on or after that date.
+
+Refused transactions are read from the sweep's Background Jobs records, which
+are deleted after 90 days, and the back-fill records none. So a range older
+than 90 days cannot show refused transactions: re-run the back-fill for it
+(`--since` the range's start) and read its `refused` list and exit code.
+
 ### Census the booking ledger against its money columns (#3583)
 
 `pnpm run booking-ledger:census` is the booking ledger's cut-over gate
