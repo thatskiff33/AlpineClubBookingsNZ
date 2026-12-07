@@ -160,12 +160,16 @@ export function drawBillToAndStay(p: Pen, block: { billTo: string; placeOfStay: 
 
 export type DocumentAmountRow = { label: string; cents: number; bold: boolean };
 
-/** Amount rows under a rule: each label right-aligned before its amount. */
-export function drawAmountRows(p: Pen, rows: readonly DocumentAmountRow[]) {
+/**
+ * Amount rows, each label right-aligned before its amount: under a rule after
+ * a table (the invoice's lines), or with none where a heading introduces them
+ * (the statement).
+ */
+export function drawAmountRows(p: Pen, rows: readonly DocumentAmountRow[], options: { rule: boolean } = { rule: true }) {
   const { doc } = p;
   ensureRoom(p, (LINE + 1) * rows.length + 6);
   p.y += 2;
-  doc.line(DOCUMENT_COLUMNS.middle, p.y - 3, DOCUMENT_COLUMNS.right, p.y - 3);
+  if (options.rule) doc.line(DOCUMENT_COLUMNS.middle, p.y - 3, DOCUMENT_COLUMNS.right, p.y - 3);
   for (const row of rows) {
     doc.setFont("helvetica", row.bold ? "bold" : "normal");
     p.text(row.label, DOCUMENT_COLUMNS.labelRight, p.y, right);

@@ -84,6 +84,7 @@ export function renderBookingStatementPdf(data: BookingStatementData, format: Cl
   drawAmountRows(
     p,
     data.rows.map((row) => ({ label: row.label, cents: row.cents, bold: row.emphasis })),
+    { rule: false },
   );
   p.y += 4;
 
