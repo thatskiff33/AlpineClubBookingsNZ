@@ -9,7 +9,7 @@
  * recount decides it under `lock(1)` then its Payment row
  * (`decideUnprovenUnrefund`): a joiner is SUCCEEDED only when its organiser's
  * combined settlement, read under those locks, is paid; otherwise, and for a
- * payment with no records, the refunded figure follows Xero, the status is
+ * payment with no record showing capture, the refunded figure follows Xero, the status is
  * left as it is, and one alert goes to an officer.
  *
  * Each case runs the REAL sync (`reconcileXeroCreditNote`) against a fake Xero
@@ -234,6 +234,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(alert!.errorMessage).toContain("credit note CN-3911");
       expect(alert!.errorMessage).toContain("left as PARTIALLY_REFUNDED");
       expect(alert!.errorMessage).toContain("the group organiser's transfer");
+      // How the app treats the booking while the status is left: a joiner reads as paid, so a cancel owes the whole amount back.
+      expect(alert!.errorMessage).toContain("treats this booking as fully paid: a cancellation will count the full amount as paid and owe it back, so do not cancel or refund it before checking the bank");
       expect(await unconfirmedRecords()).toEqual([
         { category: "xero", severity: "critical", targetId: BOOKING_ID, subjectMemberId: null, metadata: expect.objectContaining({ xeroCreditNoteId: NOTE_ID, reason: "organiser-settled-child", statusLeft: "PARTIALLY_REFUNDED" }) },
       ]);
@@ -252,21 +254,25 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(unconfirmedAlerts()).toHaveLength(1);
     });
 
-    it("MUTATION (no records): a payment with no payment records has the refund taken off, its status left, and one alert; a replayed event changes nothing more", async () => {
+    it("MUTATION (no records, once per payment): a payment with no payment records has the refund taken off, its status left, and one alert; a replay and a later note alert nobody again", async () => {
       await seed("no-records");
       await syncVoided();
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "PARTIALLY_REFUNDED" });
       expect(unconfirmedAlerts()).toHaveLength(1);
       expect(unconfirmedAlerts()[0]!.errorMessage).toContain(`payment ${PAYMENT_ID} on booking ${BOOKING_ID}`);
-      expect(unconfirmedAlerts()[0]!.errorMessage).toContain("no payment records");
+      expect(unconfirmedAlerts()[0]!.errorMessage).toContain("no payment record showing its money was received");
+      expect(unconfirmedAlerts()[0]!.errorMessage).toContain("treats this booking as never paid: a cancellation will treat it as unpaid");
 
-      // The same reading again: nothing to write, the status still left, and the officer told again (one window holds repeats, `notifyXeroSyncError`).
+      // The same reading again: nothing to write, the status still left, and the officer already told: no second alert or row.
       const before = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } });
       alerts = [];
       await syncVoided();
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).toEqual(before);
-      expect(unconfirmedAlerts()).toHaveLength(1);
-      // The durable record is kept once per payment, note and reason: the replay adds none.
+      expect(unconfirmedAlerts()).toEqual([]);
+      // Keyed on the payment and reason, not the note: a recount with no note of its own finds the row too.
+      const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [PAYMENT_ID], modificationRefundAmountsByPaymentId: new Map() });
+      expect(unconfirmedAlerts()).toEqual([]);
       expect(await unconfirmedRecords()).toEqual([expect.objectContaining({ category: "xero", severity: "critical", metadata: expect.objectContaining({ reason: "no-payment-records" }) })]);
     });
 
@@ -282,18 +288,28 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 
     it("RACE, MUTATION (settlement read under lock(1)): a combined payment handed back while the restore waits leaves the joiner's status, with one alert", async () => {
       await seed({ joinerUnder: "SUCCEEDED" });
+      const decision = vi.spyOn(await import("@/lib/xero-inbound/unproven-unrefund"), "decideUnprovenUnrefund");
       await syncVoidedBehindLock1Holder(async (tx) => {
         await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "REFUNDED" } });
       });
+      // The decision saw the seeded status (the void's removal had taken the figure off under the Payment row, leaving the
+      // status to it), before the hand-back, and read the settlement only once it held lock(1).
+      expect(decision).toHaveBeenCalledTimes(1);
+      expect(decision.mock.calls[0]![0]).toMatchObject({ asRead: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 0 }, reason: "organiser-settled-child" });
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "PARTIALLY_REFUNDED" });
       expect(unconfirmedAlerts()).toHaveLength(1);
     });
 
     it("RACE: a combined payment settled while the restore waits returns the joiner's payment to SUCCEEDED, with no alert", async () => {
       await seed({ joinerUnder: "PENDING" });
+      const decision = vi.spyOn(await import("@/lib/xero-inbound/unproven-unrefund"), "decideUnprovenUnrefund");
       await syncVoidedBehindLock1Holder(async (tx) => {
         await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "SUCCEEDED" } });
       });
+      // Seeded unpaid; the decision saw the seeded status, waited on lock(1) and read the settlement the holder left.
+      expect(await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: SETTLEMENT_ID }, select: { status: true } })).toEqual({ status: "SUCCEEDED" });
+      expect(decision).toHaveBeenCalledTimes(1);
+      expect(decision.mock.calls[0]![0]).toMatchObject({ asRead: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 0 }, reason: "organiser-settled-child" });
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "SUCCEEDED" });
       expect(unconfirmedAlerts()).toEqual([]);
     });
