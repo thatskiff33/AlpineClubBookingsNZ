@@ -125,6 +125,21 @@ describe("a Full Admin", () => {
     expect(screen.getByText(/already the club.s GST treatment and return record on that date/)).toBeInTheDocument()
   })
 
+  it("refills an untouched new period from the period its new date follows, and keeps values typed in", async () => {
+    const recorded = { ...BASELINE, returnFrequency: "TWO_MONTHLY", accountingBasis: "PAYMENTS", recorded: true, status: "past" }
+    const later = { ...recorded, taxRateBasisPoints: 1700, xeroTaxType: "TAX009", effectiveFrom: "2025-04-01", status: "current" }
+    serve({ ...STATE, periods: [recorded, later] })
+    await openAdd()
+    expect(screen.getByLabelText("GST rate, in basis points")).toHaveValue("1700")
+    choose("Starts on", "2023-01-01")
+    expect(screen.getByLabelText("GST rate, in basis points")).toHaveValue("1500")
+    expect(screen.getByLabelText("Xero tax code")).toHaveValue("OUTPUT2")
+    choose("GST return frequency", "MONTHLY")
+    choose("Starts on", "2026-08-01")
+    expect(screen.getByLabelText("GST rate, in basis points")).toHaveValue("1500")
+    expect(screen.getByLabelText("GST return frequency")).toHaveValue("MONTHLY")
+  })
+
   it("needs the return record on a registered period, and the tick, before it can be saved", async () => {
     await openAdd()
     fireEvent.click(screen.getByLabelText(/I understand/))

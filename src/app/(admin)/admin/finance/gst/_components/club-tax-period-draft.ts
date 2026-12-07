@@ -100,14 +100,18 @@ export function useClubTaxPeriodDraft(state: ClubTaxStateView | null, editing: C
   const [acknowledged, setAcknowledged] = useState(false)
   const keepingCount = useKeepingCount(editing, state, effectiveFrom)
 
-  /** Start from the edited period, or the treatment a change from tomorrow would follow. */
-  function start(replacing: ClubTaxPeriodView | null) {
-    const from = replacing ?? (state ? periodBefore(state.periods, state.earliestChangeDate) : null)
+  /** The form's values set from one period, or emptied. */
+  function fill(from: ClubTaxPeriodView | null) {
     setRegistered(from?.gstRegistered ?? true)
     setRateText(String(from?.taxRateBasisPoints ?? ""))
     setTaxType(from?.xeroTaxType ?? "")
     setReturnFrequency(from?.returnFrequency ?? "")
     setAccountingBasis(from?.accountingBasis ?? "")
+  }
+
+  /** Start from the edited period, or the treatment a change from tomorrow would follow. */
+  function start(replacing: ClubTaxPeriodView | null) {
+    fill(replacing ?? (state ? periodBefore(state.periods, state.earliestChangeDate) : null))
     setEffectiveFrom(replacing?.effectiveFrom ?? state?.earliestChangeDate ?? "")
     setAcknowledged(false)
   }
@@ -129,6 +133,16 @@ export function useClubTaxPeriodDraft(state: ClubTaxStateView | null, editing: C
   const replacing = editing?.replacing ?? null
   const compareWith = replacing ?? (validDate && state ? periodBefore(state.periods, effectiveFrom) : null)
   const unchanged = compareWith !== null && sameValues(compareWith, chosen, { date: replacing !== null, code: showCode })
+  /**
+   * A new period whose values still repeat the period its old date followed
+   * takes the values of the period its new date follows, so moving it into the
+   * past changes nothing unless the admin changes it. Values typed in stay.
+   */
+  function changeEffectiveFrom(next: string) {
+    setEffectiveFrom(next)
+    const follows = state && isCalendarDate(next) ? periodBefore(state.periods, next) : null
+    if (replacing === null && unchanged && follows) fill(follows)
+  }
   const complete = validDate && rateValid
     && (!registered || ((!showCode || taxType !== "") && returnFrequency !== "" && accountingBasis !== ""))
 
@@ -157,7 +171,7 @@ export function useClubTaxPeriodDraft(state: ClubTaxStateView | null, editing: C
       accountingBasis,
       onAccountingBasisChange: setAccountingBasis,
     },
-    date: { effectiveFrom, onEffectiveFromChange: setEffectiveFrom },
+    date: { effectiveFrom, onEffectiveFromChange: changeEffectiveFrom },
     acknowledgement: { acknowledged, onAcknowledgedChange: setAcknowledged },
   }
 }
