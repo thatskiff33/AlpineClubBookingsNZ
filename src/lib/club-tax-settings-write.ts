@@ -188,10 +188,10 @@ function planSave(schedule: ClubTaxSchedule, period: ClubTaxPeriod, replacing: C
   // The baseline is the first row, and the only one the "default" id holds.
   if ((replacedIndex === 0) !== (next[0] === period)) return { refusal: { refused: "out-of-order" } };
 
-  const following = next[next.indexOf(period) - 1];
+  const preceding = next[next.indexOf(period) - 1];
   const nothingNew = replaced
     ? samePeriodValues(replaced, period) && replaced.effectiveFrom === period.effectiveFrom
-    : following !== undefined && samePeriodValues(following, period);
+    : preceding !== undefined && samePeriodValues(preceding, period);
   if (nothingNew) return { refusal: { refused: "unchanged" } };
   return { next, replaced, ranges: clubTaxChangedRanges(schedule, next) };
 }
