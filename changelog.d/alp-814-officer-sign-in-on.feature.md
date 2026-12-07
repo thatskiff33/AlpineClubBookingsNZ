@@ -20,3 +20,8 @@
   resets a lost factor from the member's page. A club with one Full Admin uses
   `pnpm run auth:reset-factors -- --member <email>` on the server. See
   [Upgrading](../docs/UPGRADING.md) before you deploy.
+
+  Fixed: after a factor reset the member could not sign in again for about
+  13 hours, because the reset was time-stamped in the database's New Zealand
+  time and read back as UTC. The reset and the start of an officer's grace
+  period now use the app's clock.

@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "./helpers/accessibility";
+import { expect, test, type Page } from "./helpers/accessibility";
 import {
   acceptableTotpCode,
   loginPersona,
@@ -8,7 +8,7 @@ import {
 } from "./helpers/auth";
 import { completeMemberDetailsGateIfShown } from "./helpers/booking";
 import { E2E_ADMIN } from "./helpers/fixtures";
-import { overrideModules, setModuleSettings, type ModuleSettings } from "./helpers/modules";
+import { overrideModules } from "./helpers/modules";
 import {
   createDedicatedAccount,
   daysAgo,
@@ -123,20 +123,38 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
 // #4620: an officer whose ONLY factor is a passkey. The club-wide module (on
 // in this stack) makes every member enrol an app or an emailed code at sign-in
 // and nothing removes one, so this case turns the module off for its own run,
-// as a club without it would be, and restores it after. A required officer in
-// grace signs in with the password alone, adds a passkey, is then challenged
-// for that passkey at every sign-in, and "Confirm it's you" offers only it.
-test("a passkey-only officer is challenged for the passkey and confirms with it", async ({
-  browser,
-  page,
-}) => {
-  const officer = dedicatedAccount("passkey", "Piper");
-  const officerIp = `10.243.4.${test.info().retry + 1}`;
-  let adminContext: BrowserContext | undefined;
-  let previousModules: ModuleSettings | undefined;
-  try {
-    adminContext = await browser.newContext({ storageState: storageStatePath(E2E_ADMIN.email) });
-    previousModules = await overrideModules(adminContext.request, { twoFactor: false });
+// as a club without it would be, and turns it back on afterwards. A required
+// officer in grace signs in with the password alone, adds a passkey, is then
+// challenged for that passkey at every sign-in, and "Confirm it's you" offers
+// only it.
+test.describe("a passkey-only officer", () => {
+  // The module is put back in a hook of its own, with fresh contexts, so a
+  // timed-out attempt cannot leave it off for the retries and the specs after
+  // it (docs/E2E_PLAYWRIGHT.md, flake invariant 1). The stack's baseline is
+  // ON, so that is what is restored, never a value a dirty attempt read.
+  test.afterEach(async ({ browser }) => {
+    const adminContext = await browser.newContext({
+      storageState: storageStatePath(E2E_ADMIN.email),
+    });
+    try {
+      await overrideModules(adminContext.request, { twoFactor: true });
+    } finally {
+      await adminContext.close();
+    }
+    await deleteDedicatedAccount(dedicatedAccount("passkey", "Piper"));
+  });
+
+  test("is challenged for the passkey and confirms with it", async ({ browser, page }) => {
+    const officer = dedicatedAccount("passkey", "Piper");
+    const officerIp = `10.243.4.${test.info().retry + 1}`;
+    const adminContext = await browser.newContext({
+      storageState: storageStatePath(E2E_ADMIN.email),
+    });
+    try {
+      await overrideModules(adminContext.request, { twoFactor: false });
+    } finally {
+      await adminContext.close();
+    }
     // A Treasurer one day into grace: required, but not locked out yet.
     await createDedicatedAccount(officer, { officer: true, graceStartedAt: daysAgo(1) });
 
@@ -147,7 +165,9 @@ test("a passkey-only officer is challenged for the passkey and confirms with it"
     // No factor held: a sign-in from the last five minutes is the proof, so
     // no dialog. Adding it can send this session to finish the challenge the
     // new passkey now owes, so the database says when it is saved.
-    await page.getByRole("button", { name: "Add passkey" }).click();
+    const addPasskey = page.getByRole("button", { name: "Add passkey" });
+    await expect(addPasskey).toBeEnabled();
+    await addPasskey.click();
     await expect
       .poll(async () => (await readFactorState(officer))._count.webAuthnCredentials)
       .toBe(1);
@@ -160,7 +180,9 @@ test("a passkey-only officer is challenged for the passkey and confirms with it"
     await expect(page.getByText("Use your passkey to continue.")).toBeVisible();
     await expect(page.locator("#two-factor-code")).toHaveCount(0);
     await page.getByRole("button", { name: "Use your passkey" }).click();
-    await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+    // Bounded, so a refused passkey fails here rather than at the test timeout.
+    await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
+    await completeMemberDetailsGateIfShown(page);
 
     // ── "Confirm it's you" offers the passkey and nothing else ──
     const proved = openConfirmDialog(page);
@@ -171,12 +193,8 @@ test("a passkey-only officer is challenged for the passkey and confirms with it"
     await expect(dialog.getByLabel("Authenticator code")).toHaveCount(0);
     await expect(dialog.getByLabel("Password")).toHaveCount(0);
     await usePasskey.click();
+    // The dialog closes only on a proof; a refusal stays open with its reason.
+    await expect(dialog).toBeHidden();
     await expect(proved).resolves.toBe(true);
-  } finally {
-    await deleteDedicatedAccount(officer);
-    if (adminContext && previousModules) {
-      await setModuleSettings(adminContext.request, previousModules);
-    }
-    await adminContext?.close();
-  }
+  });
 });
