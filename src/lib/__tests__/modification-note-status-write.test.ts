@@ -58,7 +58,7 @@ describe("writeCreditNoteLinks (#5251)", () => {
     mocks.upsert.mockImplementation(async (link: { localId: string }, options?: { store?: unknown }) => void steps.push(`write ${link.localId}${options?.store === TX ? " in tx" : ""}`));
     mocks.decide.mockImplementation(async (_tx: unknown, payment: { id: string }) => {
       steps.push(`decide ${payment.id}`);
-      return null;
+      return { floorAlert: null, leftUnproven: false };
     });
     mocks.findMany.mockResolvedValue([stored("AUTHORISED")]);
     mocks.paymentsOfNote.mockResolvedValue([allocation("inv-b", "pay-b"), allocation("inv-a", "pay-a"), allocation("inv-none", null)]);
@@ -68,7 +68,7 @@ describe("writeCreditNoteLinks (#5251)", () => {
     const held: ReturnType<typeof floorAlert>[] = [];
     mocks.decide.mockImplementation(async (_tx: unknown, payment: { id: string }) => {
       steps.push(`decide ${payment.id}`);
-      return payment.id === "pay-a" ? floorAlert("pay-a") : null;
+      return { floorAlert: payment.id === "pay-a" ? floorAlert("pay-a") : null, leftUnproven: false };
     });
     await writeCreditNoteLinks(NOTE, [noteLink("VOIDED")], held);
     expect(steps).toEqual([
@@ -77,6 +77,25 @@ describe("writeCreditNoteLinks (#5251)", () => {
     // Decided as a write of the link: the row's `updatedAt` moves, so a lock-free recount that read the old status decides again.
     expect(mocks.decide).toHaveBeenCalledWith(TX, { id: "pay-b", invoiceId: "inv-b", creditNoteId: NOTE }, true);
     expect(held).toEqual([floorAlert("pay-a")]);
+  });
+
+  it("MUTATION (#3911): a payment a decision left with no proof of capture is handed to the sync's recount, only once the write committed", async () => {
+    mocks.decide.mockImplementation(async (_tx: unknown, payment: { id: string }) => {
+      steps.push(`decide ${payment.id}`);
+      return { floorAlert: null, leftUnproven: payment.id === "pay-b" };
+    });
+    const unproven: string[] = [];
+    await writeCreditNoteLinks(NOTE, [noteLink("VOIDED")], [], unproven);
+    expect(unproven).toEqual(["pay-b"]);
+
+    // A write rolled back for its retry hands over nothing from the attempt that did not commit.
+    mocks.paymentsOfNote
+      .mockResolvedValueOnce([allocation("inv-b", "pay-b")])
+      .mockResolvedValueOnce([allocation("inv-b", "pay-b"), allocation("inv-c", "pay-c")])
+      .mockResolvedValue([allocation("inv-b", "pay-b"), allocation("inv-c", "pay-c")]);
+    const retried: string[] = [];
+    await writeCreditNoteLinks(NOTE, [noteLink("VOIDED")], [], retried);
+    expect(retried).toEqual(["pay-b"]);
   });
 
   it("a live reading over a live link changes nothing the total reads: the funnel's own write, no Payment row", async () => {

@@ -100,9 +100,9 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     logger.warn({ err, creditNoteId: creditNote.creditNoteID }, "Could not refresh a credit note's spend reading; its links keep the previous one until the note's next event");
     return {};
   });
-  // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
-  const statusFloorAlerts: BankTransferFloorAlert[] = [];
-  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts);
+  // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again (#3911: unproven ones recounted).
+  const statusFloorAlerts: BankTransferFloorAlert[] = [], statusUnprovenPaymentIds: string[] = [];
+  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts, statusUnprovenPaymentIds);
   // #4347: whether the note's account-credit rows, as the writes above left
   // them, still take this reading. One they refused (a stored void, a newer
   // snapshot) neither stamps a member's credit nor mirrors outside spend.
@@ -214,7 +214,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     })),
   ]);
 
-  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);
+  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts, statusUnprovenPaymentIds);
 
   // #4288: a LIVE reading's allocations and refund payments are as old as its
   // status, so neither is written for a payment whose refund-note row (either
@@ -279,7 +279,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     allocationTargets,
     allocationLinks,
     linkedPaymentIds: [...paymentCandidates, ...accountCreditPayments].map((payment) => payment.id),
-    statusFloorAlerts,
+    statusFloorAlerts, statusUnprovenPaymentIds,
   });
   const matchedPaymentIds = new Set(paymentCandidates.map((payment) => payment.id));
   // Audit-only entries naming the payments only the voided-mirror lookup found,
