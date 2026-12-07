@@ -625,12 +625,8 @@ export const authConfig = {
           token.twoFactorVerified = true;
           token.twoFactorVerifiedByChallenge = true;
           // The kind is the prefix of the hashed token, not a session field.
-          // It decides which proof times are written (INV-AUTH-008), and
-          // whether the pass answers a required officer's challenge that
-          // starts later in the session (#4620, INV-AUTH-012).
-          const challengeKind = twoFactorChallengeProofKind(challengeToken);
-          token.twoFactorChallengeKind = challengeKind;
-          recordSignInSecondStep(token, challengeKind);
+          // It decides which proof times are written (INV-AUTH-008, #4620).
+          recordSignInSecondStep(token, twoFactorChallengeProofKind(challengeToken));
         }
       }
 
