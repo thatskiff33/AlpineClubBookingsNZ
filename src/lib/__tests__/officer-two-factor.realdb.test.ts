@@ -18,6 +18,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -88,6 +89,8 @@ let twoFactor: typeof import("@/lib/two-factor");
     }, 60_000);
 
     beforeEach(async () => {
+      // Two cases move the clock past a reset; start each case at the frozen instant.
+      vi.setSystemTime(frozenTestNow());
       await prisma.memberAccessRole.deleteMany({ where: { memberId: MEMBER } });
       await prisma.webAuthnCredential.deleteMany({ where: { memberId: MEMBER } });
       await prisma.twoFactorRecoveryCode.deleteMany({ where: { memberId: MEMBER } });
