@@ -214,6 +214,44 @@ describe("readCardShortfallTaskStatuses reads a dead card part as stalled (#4125
 
     expect(await readCardShortfallTaskStatuses("booking-1")).toEqual({ bank: "OPEN", card });
   });
+
+  // #5355: a four-way dismissal is read with the parts, so the booking page can say the club kept the money or
+  // closed a refund raised in error. A cancellation's own hand-back counts its cents; a bank part is a flag.
+  const dismissed = (facts: Record<string, unknown>) =>
+    ({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, status: "DISMISSED", partPaymentReviewPaymentId: null, reason: "Booking booking-1 cancelled", ...facts });
+
+  it("#5355: a declined bank part and a hand-back raised in error are each read under their own outcome", async () => {
+    db.tasks.mockResolvedValue([
+      dismissed({ occurrenceKey: "cancel-card-shortfall:booking-1", dismissalOutcome: "CLUB_KEEPS", amountCents: 4_000 }),
+      dismissed({ dismissalOutcome: "RAISED_IN_ERROR", amountCents: 3_000 }),
+      dismissed({ dismissalOutcome: "RAISED_IN_ERROR", amountCents: null }),
+    ]);
+    db.findUnique.mockResolvedValue(row({ idempotencyKey: "booking_cancel_refund_recovery_booking-1" }));
+
+    expect(await readCardShortfallTaskStatuses("booking-1")).toEqual({
+      bank: "DISMISSED", card: "on-its-way",
+      declined: { bankPart: true, handBackCents: 0 },
+      raisedInError: { bankPart: false, handBackCents: 3_000 },
+    });
+    // MUTATION: reading only shortfall parts would miss a cash cancellation's own dismissed hand-back.
+    expect(db.tasks).toHaveBeenCalledWith(expect.objectContaining({
+      where: { bookingId: "booking-1", OR: [{ occurrenceKey: { startsWith: "cancel-card-shortfall:" } }, { status: "DISMISSED", dismissalOutcome: { not: null } }] },
+    }));
+  });
+
+  it("#5355: a cash cancellation's declined hand-back is read with no shortfall part, and reads no card refund", async () => {
+    db.tasks.mockResolvedValue([dismissed({ dismissalOutcome: "CLUB_KEEPS", amountCents: 8_000 })]);
+
+    expect(await readCardShortfallTaskStatuses("booking-1")).toEqual({ declined: { bankPart: false, handBackCents: 8_000 } });
+    expect(db.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("#5355: a dismissal with no outcome (a part to check, or one from before the four-way Dismiss) names neither", async () => {
+    db.tasks.mockResolvedValue([dismissed({ occurrenceKey: "cancel-card-shortfall:booking-1:check", dismissalOutcome: null, amountCents: 4_000 })]);
+    db.findUnique.mockResolvedValue(row({ idempotencyKey: "booking_cancel_refund_recovery_booking-1" }));
+
+    expect(await readCardShortfallTaskStatuses("booking-1")).toEqual({ check: "DISMISSED", card: "on-its-way" });
+  });
 });
 
 // #4516 (round-2 review B, round-3 review 1): a part "Paid another way" close of the cancel's card refund whose rest

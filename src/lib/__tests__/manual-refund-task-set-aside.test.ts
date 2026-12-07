@@ -68,6 +68,13 @@ describe("not now (setAsideManualRefundTask)", () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
+  it("a task that is gone answers 404 before any write", async () => {
+    mocks.taskFindUnique.mockResolvedValueOnce(null);
+    await expect(setAside()).rejects.toMatchObject({ status: 404 });
+    expect(mocks.taskUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
   it("a task already closed answers 409 before any write", async () => {
     mocks.taskFindUnique.mockResolvedValueOnce({ ...TASK, status: "COMPLETED" });
     await expect(setAside()).rejects.toMatchObject({ status: 409 });

@@ -5,7 +5,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { handBackDismissReasons, NO_HAND_BACK_DISPUTES, type PaymentHandBackTask } from "@/lib/manual-refund-task-hand-back-journal";
+import { HAND_BACK_DISMISS_NO_AMOUNT } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { handBackDismissReasons, journalHandBackDismissal, NO_HAND_BACK_DISPUTES, type PaymentHandBackTask } from "@/lib/manual-refund-task-hand-back-journal";
 
 // The rule is pure, but its module imports the journal doors, which import the Prisma client: never built here.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -47,5 +48,14 @@ describe("handBackDismissReasons (#5355)", () => {
     expect(handBackDismissReasons(task({}), { disputes, paymentTasks: [] }, true)).toEqual([]);
     // A dispute on another payment (a group settlement's) is not this task's: it asks the reasons.
     expect(handBackDismissReasons(task({}), { disputes: [{ ...disputes[0]!, paymentId: null }], paymentTasks: [] }, true)).toEqual(ALL);
+  });
+
+  it("a disputed card payment's hand-back with no amount recorded is refused: the dispute rules have nothing to set a loss against", () => {
+    const disputes = [{ stripeDisputeId: "dp_1", status: "LOST" as const, amountCents: 8_000, paymentId: "payment-1" }];
+    const noAmount = task({ amountCents: null, raisedAmountCents: null });
+    expect(journalHandBackDismissal(noAmount, { disputes, paymentTasks: [] })).toMatchObject({ refusal: HAND_BACK_DISMISS_NO_AMOUNT, withdraws: false, asksReason: false, reduction: null });
+    expect(handBackDismissReasons(noAmount, { disputes, paymentTasks: [] }, true)).toEqual([]);
+    // CONTROL: with no dispute on its payment it asks the reasons, less "club keeps" (nothing to keep).
+    expect(journalHandBackDismissal(noAmount, NO_HAND_BACK_DISPUTES)).toMatchObject({ refusal: null, asksReason: true });
   });
 });
