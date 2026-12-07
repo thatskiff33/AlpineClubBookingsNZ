@@ -616,7 +616,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           select: { id: true, requestPayload: true },
         });
         const payload = create.requestPayload as Record<string, Record<string, unknown>>;
-        const { paymentIntentIdsRecordedAtLink: _list, partiallyRecordedCaptureAtLink: _part, ...older } = payload[PRIMARY_INVOICE_FEE_AT_LINK_KEY]!;
+        // An invoice recorded before the list existed: drop the list and its partial-capture note.
+        const older = { ...payload[PRIMARY_INVOICE_FEE_AT_LINK_KEY]! };
+        delete older.paymentIntentIdsRecordedAtLink;
+        delete older.partiallyRecordedCaptureAtLink;
         await prisma.xeroSyncOperation.update({ where: { id: create.id }, data: { requestPayload: { ...payload, [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: older } as never } });
 
         await chargeRefundedInStripe(OTHER);

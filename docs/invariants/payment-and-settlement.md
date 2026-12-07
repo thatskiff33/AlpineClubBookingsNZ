@@ -985,9 +985,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `payment.xeroInvoiceId` exists, and capped at what it recorded. An
   approved refund closed as paid another way also owes the receipt
   (`INV-PAY-122`). Noted per capture (`noteLateCaptureRefunds`), naming its
-  receipt, dated the refund's day. Refunds without one, or above it, are
-  outside the note-eligible cash (`refund-note-eligible-cash.ts`), so the
-  self-heal never raises them.
+  receipt, dated the refund's day. Refunds without one, above it, or (#4322)
+  of any capture the invoice never received (`findCapturesXeroNeverReceived`)
+  get no note and stay outside the note-eligible cash: no self-heal raises
+  them.
 - **The task row is the lock**: the enqueue and the worker's send-time check
   take it `FOR UPDATE`. A raised invoice's payment is retried whatever the
   task's status, by the repair tool too. An approval withdraws an unsent row;
@@ -998,9 +999,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **Resolved in Xero** (`INV-INT-025`): never re-sent; unless its invoice
   link stays active, the app notes no refund of it and
   `KEPT_LATE_CAPTURE_REFUND_RECORD_BY_HAND` asks an officer to (#4039).
-- Pinned by `xero-kept-late-capture-ledger.test.ts` (the books and the
-  self-heal), `xero-kept-late-capture-invoice.test.ts` and
-  `refund-note-eligible-cash.test.ts`.
+- Pinned by `xero-kept-late-capture-ledger`, `xero-kept-late-capture-invoice`,
+  `refund-note-eligible-cash` and `unreceived-capture-refund-note.realdb`.
 
 ## INV-PAY-019
 
@@ -1455,10 +1455,11 @@ one, check the other.
   - **Paid another way** queues a Stripe reversal for the cents a card note
     still covers, and a bank note for the whole close (`INV-PAY-151`).
   - **Inbound recount**: `INV-PAY-155`.
-  - **Neither reads a capped late capture's pre-#4383 over-note as cover**
-    (`readLateCapturePreCapOverNoteCents`).
-  - **Officers hear once per refused slice or failed-later decision**, and
-    again if retries run out.
+  - **Neither counts as cover a pre-#4383 over-note**
+    (`readLateCapturePreCapOverNoteCents`) **or pre-#4322
+    unreceived-capture note** (`INV-PAY-110`).
+  - **Officers hear once per refused slice or failed-later decision**,
+    again once retries run out.
   - **Deploy window**: an older release closes a refused row as paid and drops
     `refund.failed`; the read-back finds a dropped one pending.
   - **Every other door**: `INV-PAY-130` (#4103).

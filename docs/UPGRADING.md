@@ -1989,10 +1989,14 @@ payment:
    Stripe's `charge.refunded` event and queues a Xero refund credit note for
    it, so do not enter anything in Xero by hand; check Xero instead.
 
-For any extra payment you find this way, whether or not you resent its event,
-the queued credit note is wrong until #4322 is fixed: a kept payment is
-recorded by the app, but Xero never held that money. Once the note reaches Xero, delete it there if it is still a draft, or
-void it.
+For any extra payment you find this way, whether or not you resent its event:
+on a release before #4322, the queued credit note is wrong, because a kept
+payment is recorded by the app but Xero never held that money. Once the note
+reaches Xero, delete it there if it is still a draft, or void it. From #4322
+the app queues no note where the booking's Xero invoice records which card
+payments paid it and this one is not among them. Where the invoice predates
+that record, or the booking has no Xero invoice, it still queues one, and the
+same check applies. See [Maintenance](MAINTENANCE.md#a-refund-of-card-money-the-invoice-never-received-4322).
 
 **Limit.** The query cannot see whether Stripe captured a payment it shows as
 `PENDING`, `PROCESSING` or `FAILED`, so abandoned tabs are listed too, as is
