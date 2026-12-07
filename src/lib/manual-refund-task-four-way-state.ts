@@ -16,7 +16,7 @@ import type { ManualRefundTaskDismissalOutcome } from "@prisma/client";
  * (`resolveManualRefundTask` for Mark paid and Dismiss, the "not now" set-aside, the dispute reduction and the
  * imported booking's credit) asks `assertNoUnfinishedReopen` under its own locks, before its claim. The error rolls the
  * door back; `finishingUnfinishedReopen` (`manual-refund-task-reopen.ts`) then finishes the reopen under the reopen's
- * own locks and runs the door once more.
+ * own locks and runs the door once more. A second finding is a 409 asking the officer to refresh, never a retry loop.
  */
 export const CLEARED_SET_ASIDE = { setAsideAt: null, setAsideNote: null, setAsideByMemberId: null } as const;
 

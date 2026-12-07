@@ -8847,7 +8847,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   reverses the close-out and audits, and the door runs once more. Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
-  doors finishing at once: one claims, the other finds it done.
+  doors finishing at once: one claims, the other finds it done. A door that
+  finds a second unfinished reopen on its one retry answers 409 ("refresh and
+  try again") with nothing written.
 
 Reconciled against #5728 (the reopen's restore), #5650, #5647, #5312 (the
 kept-capture claim, untouched) and #5722 (migration order only). The inventory

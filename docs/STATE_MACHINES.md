@@ -2931,7 +2931,8 @@ before its claim and rolls back; a separate transaction then finishes the
 reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
 kept hand-back's Payment row), with a claim guarded on OPEN and the outcome it
 read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
-entry written. The door then runs once more. See
+entry written. The door then runs once more; if it finds another, the officer
+is asked to refresh and try again (409). See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.
 
