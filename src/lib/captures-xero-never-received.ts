@@ -43,10 +43,11 @@
  * is on the invoice's list at nothing (the list holds no cents), so the
  * recorder names the primary invoice. That answer is not a veto where the
  * invoice's payment received none of the capture: the link stored it as
- * refunded in full at the build (`paymentIntentIdsRefundedAtBuild`), or every
- * refund of the capture was recorded before the invoice's create was queued.
- * Stated limit: on a link stored before that list, a refund recorded between
- * the queue and the build reads as before.
+ * refunded in full at the build (`paymentIntentIdsRefundedAtBuild`, written on
+ * every new link, empty too, and then the only answer), or, on an older link
+ * without that list, every refund of the capture was recorded before the
+ * invoice's create was queued. Stated limit: on such an older link, a refund
+ * recorded between the queue and the build reads as before.
  *
  * Reads only, on the caller's client. No read at all where no intent is asked
  * about, and no recorder read where there is no candidate.
@@ -148,8 +149,9 @@ export async function findCapturesXeroNeverReceived(
 /**
  * Whether the primary invoice's payment received none of this capture's refunded
  * money although its link lists it: the link stored it as refunded in full at
- * the build, or every refund of it was recorded before the invoice's create was
- * queued. No link figures, or no refund: false.
+ * the build (a stored list, empty too, is the whole answer), or, on an older
+ * link without the list, every refund of it was recorded before the invoice's
+ * create was queued. No link figures, or no refund: false.
  */
 async function refundedBeforeBuild(
   paymentIntentId: string,
@@ -158,7 +160,9 @@ async function refundedBeforeBuild(
   db: Prisma.TransactionClient,
 ): Promise<boolean> {
   if (!figures) return false;
-  if (figures.atLink.paymentIntentIdsRefundedAtBuild?.includes(paymentIntentId)) return true;
+  // A link that stored the list answers alone, empty too: insert times are not commit times.
+  const refundedAtBuild = figures.atLink.paymentIntentIdsRefundedAtBuild;
+  if (refundedAtBuild) return refundedAtBuild.includes(paymentIntentId);
   const [create, refunds] = await Promise.all([
     db.xeroSyncOperation.findUnique({ where: { id: figures.operationId }, select: { createdAt: true } }),
     db.paymentRefund.findMany({ where: { paymentId, stripePaymentIntentId: paymentIntentId }, select: { createdAt: true } }),

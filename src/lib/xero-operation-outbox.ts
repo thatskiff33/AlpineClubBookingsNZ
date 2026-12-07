@@ -17,6 +17,7 @@ import {
   readPaidAnotherWayCloseShare,
 } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
+import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -980,10 +981,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
       // late captures the app never recorded in Xero (`INV-PAY-110`).
       const { eligibleCashCents } = await resolveRefundNoteEligibleCash(payment, db);
-      noteAmountCents = Math.max(
-        0,
-        Math.min(refundAmountCents, eligibleCashCents - coveredCents)
-      );
+      noteAmountCents = Math.max(0, Math.min(refundAmountCents, eligibleCashCents - coveredCents));
     }
     watermarkCents = coveredCents + noteAmountCents;
     if (noteAmountCents <= 0) {
@@ -1119,6 +1117,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       ...(options?.creditsInvoiceId ? { creditsInvoiceId: options.creditsInvoiceId } : {}),
       ...(options?.handBackTaskId ? { handBackTaskId: options.handBackTaskId } : {}),
       ...(options?.cardRefundId ? { cardRefundId: options.cardRefundId } : {}),
+      ...neverReceivedSizingStamp(stepped && !options?.paidAnotherWayTaskId && !options?.cardRefundId), // #4322: the eligible-cash branch above
     },
     createdByMemberId: options?.createdByMemberId ?? null,
     store: db,

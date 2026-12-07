@@ -27,6 +27,26 @@ export function isAccountCreditNotePayload(payload: Record<string, unknown>): bo
 }
 
 /**
+ * #4322 (`INV-PAY-128`): the key a refund-note row carries when its amount was
+ * sized against `resolveRefundNoteEligibleCash` by a release that leaves out
+ * refunds of captures Xero never received (`findCapturesXeroNeverReceived`).
+ * Written at enqueue and again on the executed payload, so it survives the
+ * handler's overwrite. Such a note never answers one of those refunds; a note
+ * without it (older, or sized another way) may have.
+ */
+const NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY = "neverReceivedExcludedAtSizing" as const;
+
+/** #4322: the key to spread into a refund-note payload, where its amount was sized against the note-eligible cash. */
+export function neverReceivedSizingStamp(sizedByEligibleCash: boolean): { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]?: true } {
+  return sizedByEligibleCash ? { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]: true } : {};
+}
+
+/** #4322: whether a stored refund-note payload, either shape, carries that key. */
+export function sizedWithoutNeverReceivedRefunds(payload: Record<string, unknown> | null): boolean {
+  return payload?.[NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY] === true;
+}
+
+/**
  * `INV-PAY-101`: the refund method a stored payload carries, as the cash-refund
  * builders take it. Both the enqueue-time shape and the execution-time shape
  * record it under the same key; account credit never reaches a cash builder, so

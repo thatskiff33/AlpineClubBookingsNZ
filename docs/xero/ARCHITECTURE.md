@@ -3174,8 +3174,9 @@ document automatically** — that judgement stays with the operator.
    INV-PAY-050 (#2902) less refunds of late captures Xero never received
    and (#4322) of any other capture the booking's invoice never received
    (`findCapturesXeroNeverReceived`; a duplicate refunded before the invoice's
-   build is one, by the link's `paymentIntentIdsRefundedAtBuild`, or for an
-   older link by every refund predating the create's queueing)
+   build is one, by the link's `paymentIntentIdsRefundedAtBuild`, written on
+   every new link, empty too, or for an older link without it by every refund
+   predating the create's queueing)
    (`resolveRefundNoteEligibleCash`,
    `INV-PAY-110`, #3635), shown beside the
    raw refunded mirror with the rule that produced it (`provider-ledger` /

@@ -550,6 +550,40 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         expect((await getRefundsMissingXeroCreditNotes({ limit: 50 })).payments.filter((row) => row.paymentId === PAYMENT_ID)).toEqual([]);
       });
 
+      it("(e) then a 6,000 refund of the settling capture whose payment-wide note Stripe fails later: the note reads as a failed refund's, never the duplicate's", async () => {
+        await seedBooking("STRIPE");
+        stripeMakesRefunds();
+        await settleByCard();
+        expect(await raiseInvoice()).toEqual([SETTLING]);
+        const { readPrimaryInvoiceFeeAtLink } = await import("@/lib/xero-primary-invoice-gap-anchors");
+        const invoiceId = (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId!;
+        expect(
+          (await readPrimaryInvoiceFeeAtLink(BOOKING_ID, invoiceId))?.atLink.paymentIntentIdsRefundedAtBuild,
+          "a new link stores the list even with nothing refunded in full",
+        ).toEqual([]);
+        await captureArrives(OTHER);
+        await expectNoRefundNote();
+
+        // Weeks later an officer refunds 6,000 of the settling capture: a card payment's note is payment-wide.
+        await chargeRefundedInStripe(SETTLING, [stripeRefund(SETTLING, 6000, "re_race_4322_partial")]);
+        await expectOneRefundNoteOf(6000);
+        const [note] = await refundNotesQueued();
+        expect(note!.requestPayload, "sized against cash that leaves the duplicate out, and says so").toMatchObject({ neverReceivedExcludedAtSizing: true });
+        expect(note!.requestPayload).not.toHaveProperty("cardRefundId");
+
+        // Stripe fails that refund later: the note's 6,000 is cover above cash a "Paid another way" close reverses.
+        await prisma.paymentRefund.updateMany({ where: { paymentId: PAYMENT_ID, stripeRefundId: "re_race_4322_partial" }, data: { status: "failed" } });
+        const { readRefundNoteCoverageAboveCashCents } = await import("@/lib/refund-note-coverage-above-cash");
+        const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+        expect(await readRefundNoteCoverageAboveCashCents(payment, prisma)).toBe(6000);
+
+        // MUTATION control: the same note without the stamp (an older release sized it) may be the duplicate's.
+        const unstamped = { ...(note!.requestPayload as Record<string, unknown>) };
+        delete unstamped.neverReceivedExcludedAtSizing;
+        await prisma.xeroSyncOperation.updateMany({ where: { localId: PAYMENT_ID, queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE }, data: { requestPayload: unstamped as never } });
+        expect(await readRefundNoteCoverageAboveCashCents(payment, prisma)).toBeNull();
+      });
+
       it("(e') the automatic duplicate refunded BEFORE the invoice was built: on its list at nothing, yet the self-heal raises no note", async () => {
         await seedBooking("STRIPE");
         const made = stripeMakesRefunds();
@@ -588,6 +622,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
         // MUTATION control: on such a link, a refund recorded once the create was queued is not one the build is known to have netted.
         await refundRecordedAt("2026-07-01T00:00:00.000Z");
+        expect(await eligibleCash()).toMatchObject({ neverReceivedPaymentIntentIds: [], eligibleCashCents: PRICE_CENTS });
+
+        // A new link's stored list is the whole answer, empty too: a refund timed before the create is not read from timestamps.
+        await refundRecordedAt("2026-06-30T23:00:00.000Z");
+        await prisma.xeroSyncOperation.update({
+          where: { id: stored!.operationId },
+          data: { requestPayload: { ...payload, [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: { ...olderAtLink, paymentIntentIdsRefundedAtBuild: [] } } as never },
+        });
         expect(await eligibleCash()).toMatchObject({ neverReceivedPaymentIntentIds: [], eligibleCashCents: PRICE_CENTS });
       });
 

@@ -195,6 +195,19 @@ describe("findCapturesXeroNeverReceived", () => {
         expect(createFindUnique).toHaveBeenCalledExactlyOnceWith({ where: { id: "op_create" }, select: { createdAt: true } });
       });
 
+      it("MUTATION: a stored list that leaves it off is the whole answer, empty too: no timestamp is read", async () => {
+        state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z")];
+        for (const refundedAtBuild of [[], ["pi_third"]]) {
+          feeAtLink.mockResolvedValue({
+            operationId: "op_create",
+            atLink: { paymentIntentIdsRecordedAtLink: ["pi_settling", "pi_other"], paymentIntentIdsRefundedAtBuild: refundedAtBuild },
+          });
+          expect(await ask("pi_other")).toEqual([]);
+        }
+        expect(createFindUnique).not.toHaveBeenCalled();
+        expect(refundFindMany).not.toHaveBeenCalled();
+      });
+
       it("drops it where any refund was recorded after the create was queued", async () => {
         state.refundsRecordedAt = [new Date("2026-06-29T23:59:00.000Z"), new Date("2026-06-30T00:00:00.000Z")];
         expect(await ask("pi_other")).toEqual([]);

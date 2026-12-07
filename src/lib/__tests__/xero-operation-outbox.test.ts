@@ -1627,6 +1627,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1655,6 +1656,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
           refundMethod: "card",
           paymentIntentId: "pi_late",
           documentDate: "2026-06-12",
@@ -1741,6 +1743,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 4000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -2006,7 +2009,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         expect.objectContaining({
           correlationKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
           idempotencyKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
-          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1" },
+          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1", neverReceivedExcludedAtSizing: true },
         })
       );
     });
@@ -2033,6 +2036,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
             refundMethod: "internet-banking",
             noteWording: "cash",
             reviewTaskId: "task_1",
+            neverReceivedExcludedAtSizing: true,
           },
         })
       );

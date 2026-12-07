@@ -58,8 +58,8 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
   /**
    * #4322 (`INV-PAY-110`): the captures the build read as fully refunded (net
    * nothing). They can sit on `paymentIntentIdsRecordedAtLink` at no cents, yet
-   * the invoice's payment received none of their money. Written only when one
-   * exists; absent on a record written before it.
+   * the invoice's payment received none of their money. Written on every new
+   * link, empty where none was; absent only on a record written before it.
    */
   readonly paymentIntentIdsRefundedAtBuild?: readonly string[];
   /** #3953: the capture the primary's cash reached only part of, and how much. */
