@@ -192,16 +192,16 @@ function hrefExpectations(code: string): string[] {
  * A literal admin href a spec may keep, because the APP writes the same literal
  * by hand: the address does not move with the switch, so the spec pins what the
  * app renders. Each entry is checked against both the spec and the app, so it
- * cannot outlive the reason it is here.
+ * cannot outlive the reason it is here. None is left: the last, the
+ * diagnostics panel's Modules link, became `adminHref` when Modules moved
+ * (C12 part 2 #4809).
  */
-const APP_LITERAL_HREFS = [
-  {
-    file: "e2e/ai-diagnostics.spec.ts",
-    expectation: '"href", "/admin/modules"',
-    app: "src/components/help-widget/diagnostics-view.tsx",
-    appText: 'href="/admin/modules"',
-  },
-] as const;
+const APP_LITERAL_HREFS: readonly {
+  readonly file: string;
+  readonly expectation: string;
+  readonly app: string;
+  readonly appText: string;
+}[] = [];
 
 describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
   const files = e2eSourceFiles();

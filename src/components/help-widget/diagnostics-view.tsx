@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Stethoscope } from "lucide-react";
 
+import { adminHref } from "@/lib/admin-hubs";
 import {
   DIAGNOSTICS_WIRE_BOUNDS,
   type DiagnosticsAskRequest,
@@ -16,7 +17,6 @@ import {
   DIAGNOSTICS_STILL_WORKING_AFTER_MS,
   type UseDiagnosticsChat,
 } from "./use-diagnostics-chat";
-import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * THE DIAGNOSTICS SURFACE INSIDE THE HELP BUBBLE (AID-7, #2378; owner decisions D8-D10,
