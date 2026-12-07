@@ -541,6 +541,9 @@ const TRANSACTION_OPENERS = [
   // #5553: a refund document's manifest is planned by its caller's callback in
   // the short transaction that writes it, and once more if it lost a race.
   "recordInOwnTransaction(",
+  // #3911: a voided note's un-refund with no proof of capture runs the
+  // recount's re-read of the note's rows under lock(1) then the Payment row.
+  "decideUnprovenUnrefund(",
 ] as const;
 
 /**

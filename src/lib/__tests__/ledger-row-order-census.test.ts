@@ -148,7 +148,7 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
   "src/lib/xero-inbound/invoice-correction-payments.ts > paymentsCountingInvoiceCorrections":
     "receiptCountsInvoiceCorrections asks whether every captured IB receipt carries a stored-figure " +
     "reason (`.every` / `.filter`), not which comes first.",
-  "src/lib/xero-inbound/modification-note-refunds.ts > uncapturedPrimaryStatus":
+  "src/lib/xero-inbound/modification-note-refunds.ts > unrefundedStatus":
     "asks whether ANY row was captured, then latestTransactionOfKind, which compares createdAt and " +
     "insertionSeq itself and so returns the same row in any input order.",
   "src/lib/xero-inbound/settle-from-cash.ts > decideInternetBankingReceiptFigure":
