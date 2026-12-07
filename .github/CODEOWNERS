@@ -34,6 +34,8 @@
 /src/lib/booking-money-lines.ts                @thatskiff33
 /src/lib/required-price-cents.ts               @thatskiff33
 /src/lib/stripe.ts                             @thatskiff33
+/src/lib/stripe-balance-*.ts                   @thatskiff33
+/src/lib/stripe-clearing-*.ts                  @thatskiff33
 /src/lib/xero-*payment*.ts                     @thatskiff33
 /src/lib/xero-*credit*.ts                      @thatskiff33
 /src/lib/xero-*settlement*.ts                  @thatskiff33

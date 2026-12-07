@@ -1,6 +1,8 @@
 import Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import {
+  isStripeInvalidRequestError,
+  isStripePermissionError,
   isStripeResourceMissingError,
   readStripeErrorFields,
   stripeErrorApiType,
@@ -148,5 +150,30 @@ describe("isStripeResourceMissingError", () => {
     expect(isStripeResourceMissingError(undefined)).toBe(false);
     expect(isStripeResourceMissingError("resource_missing")).toBe(false);
     expect(isStripeResourceMissingError(new Error("plain"))).toBe(false);
+  });
+});
+
+describe("isStripePermissionError / isStripeInvalidRequestError (#5069)", () => {
+  const permission = new Stripe.errors.StripePermissionError({ message: "The provided key does not have access to balance_transactions", type: "invalid_request_error" });
+  const invalid = new Stripe.errors.StripeInvalidRequestError({ message: "Payout filter not allowed for manual payouts", type: "invalid_request_error" });
+
+  it("tells a 403 permission refusal from an invalid request by the SDK class, though both carry invalid_request_error", () => {
+    expect(isStripePermissionError(permission)).toBe(true);
+    expect(isStripeInvalidRequestError(permission)).toBe(false);
+    expect(isStripeInvalidRequestError(invalid)).toBe(true);
+    expect(isStripePermissionError(invalid)).toBe(false);
+  });
+
+  it("reads structurally, so an error that crossed a module boundary (a plain object) is still recognised", () => {
+    expect(isStripePermissionError({ type: "StripePermissionError", message: "no access" })).toBe(true);
+    expect(isStripeInvalidRequestError({ type: "StripeInvalidRequestError", message: "bad" })).toBe(true);
+  });
+
+  it("is false for a raw API error object, a non-Stripe error and a non-object", () => {
+    expect(isStripePermissionError({ type: "invalid_request_error" })).toBe(false);
+    expect(isStripeInvalidRequestError({ type: "invalid_request_error" })).toBe(false);
+    expect(isStripePermissionError(new Error("StripePermissionError"))).toBe(false);
+    expect(isStripePermissionError(null)).toBe(false);
+    expect(isStripeInvalidRequestError("StripeInvalidRequestError")).toBe(false);
   });
 });
