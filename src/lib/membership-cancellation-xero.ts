@@ -1122,9 +1122,8 @@ export async function syncXeroMembershipCancellationContact(params: {
     };
   }
 
-  // Managed universe now derives from active grouping rules under the current
-  // mode (E8, #1934) plus every mapped subscription-category group (#5476):
-  // inactive grouping ⇒ empty ⇒ no managed removals. The cancellation-group
+  // Managed universe: active rules under the mode (E8) plus mapped category
+  // groups (#5476); inactive grouping ⇒ empty ⇒ no removals. The cancellation-group
   // ADDS from MembershipCancellationSettings are mode-independent and unchanged.
   const [settings, managedGroupIds] = await Promise.all([
     loadMembershipCancellationSettings(),
