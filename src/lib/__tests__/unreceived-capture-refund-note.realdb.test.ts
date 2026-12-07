@@ -178,6 +178,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           data: { paymentId: PAYMENT_ID, kind: "PRIMARY", source: "STRIPE", stripePaymentIntentId: paymentIntentId, amountCents: PRICE_CENTS, status: "PENDING", createdAt },
         });
       }
+      if (source === "INTERNET_BANKING") {
+        // The switch to bank transfer minted the newest PRIMARY row: the payment's source follows it.
+        await prisma.paymentTransaction.create({
+          data: { paymentId: PAYMENT_ID, kind: "PRIMARY", source: "INTERNET_BANKING", amountCents: PRICE_CENTS, status: "PENDING", createdAt: MINTED_LATER },
+        });
+      }
     }
 
     /** Stripe makes every refund it is asked for, recording the intents asked. */
@@ -440,6 +446,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           cashRefundCents: PRICE_CENTS,
           lateCaptureExcludedCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
+          neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: 0,
         });
 
@@ -536,10 +543,11 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           cashRefundCents: PRICE_CENTS,
           lateCaptureExcludedCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
+          neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: 0,
         });
         const { getRefundsMissingXeroCreditNotes } = await import("@/lib/xero-admin-health");
-        expect((await getRefundsMissingXeroCreditNotes({ limit: 50 })).rows.filter((row) => row.paymentId === PAYMENT_ID)).toEqual([]);
+        expect((await getRefundsMissingXeroCreditNotes({ limit: 50 })).payments.filter((row) => row.paymentId === PAYMENT_ID)).toEqual([]);
       });
 
       it("a cancellation whose card refund is taken from the kept duplicate gets no note; the settling capture's refund gets the invoice's one, and the totals balance", async () => {
@@ -566,6 +574,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
           cashRefundCents: 2 * PRICE_CENTS,
           lateCaptureExcludedCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
+          neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: PRICE_CENTS,
         });
         // The invoice received 20,000 by card and its notes hand back 20,000: no more can be queued.
@@ -577,14 +586,21 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     describe("controls: no evidence the invoice never received it, or evidence Xero did", () => {
       it("(f) no Xero invoice at all: the kept duplicate's dashboard refund still queues its note, and no entry is written", async () => {
         await seedBooking("STRIPE");
+        // Xero is not connected while the booking is paid, so no invoice is raised for it.
+        xeroOverride.resetXeroClientForTests();
         await settleByCard();
         await keptDuplicateArrives();
+        expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId).toBeNull();
+        xeroOverride.setXeroClientForTests(xeroTransport(fake));
 
         await chargeRefundedInStripe(OTHER);
 
-        await expectOneRefundNoteOf(PRICE_CENTS);
+        // The note is queued for the whole refund; with no invoice to credit it waits, as it did before.
+        const queued = await refundNotesQueued();
+        expect(queued, "one refund credit note is queued").toHaveLength(1);
+        expect(queued[0]!.requestPayload).toMatchObject({ refundAmountCents: PRICE_CENTS });
         expect(await skippedEntries()).toEqual([]);
-        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
+        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
       });
 
       it("(f) an invoice whose record predates the list of captures it recorded: still one note", async () => {
@@ -626,7 +642,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
         await expectOneRefundNoteOf(PRICE_CENTS);
         expect(await skippedEntries()).toEqual([]);
-        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
+        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
       });
 
       it("(h) the credit-release sweep recorded the capture in Xero: its refund is noted", async () => {
@@ -647,7 +663,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
         await expectOneRefundNoteOf(PRICE_CENTS);
         expect(await skippedEntries()).toEqual([]);
-        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
+        expect(await eligibleCash()).toMatchObject({ lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0, eligibleCashCents: PRICE_CENTS });
       });
     });
   },
