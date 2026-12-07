@@ -6171,7 +6171,7 @@ insert's foreign-key check (`FOR KEY SHARE`) on the same payment is not blocked.
 the row as read. One decision takes locks: a bank-transfer payment whose
 refunded total falls to nothing with no proof of capture (`unrefundedStatus`
 names no status: a group joiner the organiser paid for, or a payment with no
-payment records). `decideUnprovenUnrefund` (`unproven-unrefund.ts`) runs one
+payment record showing capture). `decideUnprovenUnrefund` (`unproven-unrefund.ts`) runs one
 short transaction (`LOCK1_HOLDER_TRANSACTION_BUDGET`):
 
 1. global `lock(1)`, then the `Payment` row (`lockPaymentForRefundedTotal`):
@@ -6187,17 +6187,29 @@ short transaction (`LOCK1_HOLDER_TRANSACTION_BUDGET`):
 5. for a joiner, the organiser's combined `GroupBookingSettlement` status
    (`organiserHasPaidSettlement`);
 6. one `updateMany` through the claim: SUCCEEDED for a joiner whose
-   settlement is paid, otherwise the refunded figure alone.
+   settlement is paid, otherwise the refunded figure alone;
+7. a status left: the officer's audit row
+   (`xero.payment.paid-status-unconfirmed`, one per payment and reason) read
+   and, the first time, written. Only this transaction writes it, under the
+   `Payment` row lock, so two recounts cannot both write it, and a lost claim
+   writes none.
 
 Counterparts: the group settle, its reaper's release, a group hand-back,
 cancel and capture all take `lock(1)` before they write a settlement or a
 `Payment`, so the settlement read in step 5 cannot change before the write
-commits, and a `Payment` write they made first fails the claim. The allocation
-write and the card-refund writer take the `Payment` row without `lock(1)`;
-they queue behind this transaction or move `updatedAt` first, which the claim
-sees. No provider call, formatting or alert send runs inside: the alert
-(`bank-transfer-paid-status-unconfirmed`, with its audit row) is returned and
-recorded and sent after the whole recount, and a lost claim returns none. No new key. The site is
+commits, and a `Payment` write they made first fails the claim. The note's
+status write, its allocation writes and removals, the outbound completion of
+its own allocation and the card-refund writer take `Payment` rows without
+`lock(1)`; they queue behind this transaction or move `updatedAt` first,
+which the claim sees. The first four cannot take `lock(1)` after the row, so a
+payment they leave with no proof of capture is handed to a recount after
+their commit (the sync's, or one with no note for the outbound completion),
+which decides it here. No provider call, money formatting or email runs
+inside: the email (`bank-transfer-paid-status-unconfirmed`) is returned only
+when step 7 wrote the row, and sent after the whole recount. A held payment
+re-enters this transaction on each later recount (its refunded status with
+nothing refunded asks for SUCCEEDED again) and writes nothing. No new key. The
+site is
 registered as `decideUnprovenUnrefund#1` (`advisory-lock-guard.test.ts`,
 `INV-LOCK-003`), which also pins the order above. Proved, with a settlement
 handed back or settled and a receipt recorded while the decision waits on

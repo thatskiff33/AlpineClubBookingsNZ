@@ -19,11 +19,13 @@
  *   nothing on a payment never captured returns it to its uncaptured state,
  *   #3979), except that a total falling to nothing never un-refunds a card
  *   payment (F5, #1353);
- * - #3911 (owner decision 11 Nov 2026): a total falling to nothing on a
- *   refunded bank-transfer payment with no proof of capture - a group joiner
- *   the organiser paid for, or a payment with no payment records - names no
- *   status, only the reason (`unprovenUnrefund`). A writer here writes the
- *   figure and leaves the status; only the recount decides it, under lock(1)
+ * - #3911: a total falling to nothing on a refunded bank-transfer payment
+ *   with no proof of capture - a group joiner the organiser paid for, or a
+ *   payment with no payment record showing capture - is never marked paid by
+ *   guess (the outcome is the owner's decision of 11 Nov 2026). How is this
+ *   build's design: the step names no status, only the reason
+ *   (`unprovenUnrefund`); a writer here writes the figure and leaves the
+ *   status, and only the recount decides it, under lock(1)
  *   (`unproven-unrefund.ts`).
  *
  * Both floors' alerts are returned, never sent, so a writer inside a

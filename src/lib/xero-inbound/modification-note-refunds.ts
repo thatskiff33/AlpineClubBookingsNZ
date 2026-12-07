@@ -175,12 +175,13 @@ export type RefundedTotalStatus = { status: PaymentStatus | null; unprovenUnrefu
  * whose refunded total falls to nothing. Its own rows decide it: a captured
  * row, SUCCEEDED (a refund given back); none captured and a PRIMARY row, that
  * row's latest status (an older fold of an invoice correction undone, never a
- * refund given back). Two payments carry no such proof, and get no status
- * here, only the reason (owner decision 11 Nov 2026): a group joiner the
+ * refund given back). Two payments carry no such proof: a group joiner the
  * organiser paid for, whose own payment was written SUCCEEDED with no receipt
  * of its own (its rows are not read), and a payment with no captured row and
- * no PRIMARY row. The recount decides those two under lock(1)
- * (`unproven-unrefund.ts`), re-asking this rule there.
+ * no PRIMARY row. Neither is marked paid by guess (the outcome is the owner's
+ * decision of 11 Nov 2026); returning the reason with no status, for the
+ * recount to decide under lock(1) (`unproven-unrefund.ts`, re-asking this rule
+ * there), is this build's design.
  */
 export async function unrefundedStatus(
   payment: { id: string; booking: { organiserSettled: boolean } },
