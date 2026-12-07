@@ -34,8 +34,7 @@ const PAYMENTS_CRON_HEALTH_LABELS: Record<PaymentsCronTask, string> = {
   lateCaptureHeldAlert: "Held late payment alert",
   duplicateCaptureKeptAlert: "Kept card payment alert",
   combinedInvoiceCoverRelease: "Combined group invoice cover release",
-  // #5069: Stripe's balance transactions and payouts, read and stored as evidence.
-  stripeBalanceEvidence: "Stripe balance evidence",
+  stripeBalanceEvidence: "Stripe balance evidence", // #5069
   // #4253: asks for credit released after a Xero credit note was spent, records its payment.
   creditReleaseAsks: "Released credit payment requests",
 };
