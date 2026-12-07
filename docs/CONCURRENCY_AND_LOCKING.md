@@ -129,7 +129,8 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [primary invoice link (#3980)](#an-edit-against-the-primary-invoices-link-the-payment-row-lock-no-advisory-key-3980) ·
 [combined group invoice manifest (#4525)](#the-combined-group-invoices-export-manifest-no-lock-the-unique-keys-4525) ·
 [a Stripe dispute's record (#4911)](#a-stripe-disputes-record-4911) ·
-[a deposit settle and its balance request (#5008)](#a-deposit-settle-and-its-balance-request-the-manual-settles-tiers-no-new-key-5008).
+[a deposit settle and its balance request (#5008)](#a-deposit-settle-and-its-balance-request-the-manual-settles-tiers-no-new-key-5008) ·
+[Stripe balance evidence and the clearing report (#5069)](#stripe-balance-evidence-and-the-clearing-report-no-lock-the-primary-key-and-a-guarded-status-5069).
 
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-deliberately-lock-free-2901) ·
@@ -1031,6 +1032,35 @@ no new row-lock statement, `INV-LOCK-003`):
   transaction rolls back whole and its report is read again on the next run.
   The overlap is proven against real PostgreSQL, behind a held row lock and
   unforced, by `bounce-mailbox.realdb.test.ts`.
+
+### Stripe balance evidence and the clearing report: no lock, the primary key and a guarded status (#5069)
+
+The payments cron's `stripe-balance-evidence` sweep (`syncStripeBalanceEvidence`,
+also run by `member-money:stripe-evidence --since`) is lock-free
+(`INV-LOCK-001`: no booking lifecycle, settlement money, capacity or
+member-night state is read or written, so no `lock(1)`, lodge or member key;
+`INV-LOCK-002`: no key, so no order; `INV-LOCK-003`: no new row-lock
+statement):
+
+- **Stripe first.** Every Stripe read happens before the first write, and the
+  sweep opens no interactive transaction, so no provider call sits in one.
+- **Evidence rows** (`StripeBalanceTransactionEvidence`) are insert-only:
+  `createMany` with `skipDuplicates`. The primary key is Stripe's id, so a
+  transaction read twice, or by two sweeps racing, is stored once. They are
+  never locked: `SELECT FOR UPDATE` needs the UPDATE privilege the table does
+  not grant.
+- **Payout heads** (`StripePayout`) are inserted the same way, then a status
+  Stripe has moved on is claimed with `updateMany` on the status the sweep
+  read (`claimPayoutStatus`). A claim another sweep won first matches nothing
+  and has no side effect; a status only moves forward
+  ([`STATE_MACHINES.md`](STATE_MACHINES.md#stripe-payout-head-lifecycle-5069)).
+
+The clearing report (`member-money:stripe-clearing`) writes nothing: it reads
+each payout's composition from Stripe first, then one `READ ONLY`
+`RepeatableRead` snapshot of the evidence, the payout heads and the journal's
+Stripe clearing legs. All proven against real PostgreSQL by
+`stripe-balance-evidence-sync.realdb.test.ts` and
+`stripe-clearing-report.realdb.test.ts`.
 
 ## The lock families
 

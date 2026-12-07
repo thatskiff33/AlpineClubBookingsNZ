@@ -220,6 +220,29 @@ let a page on another hostname read it.
 Read `DEPLOYMENT.md` → "Hostnames and DNS records" for what turning the route
 on accepts.
 
+### Stripe balance evidence is swept every 15 minutes (#5069)
+
+What changes: the payments cron gains a `stripe-balance-evidence` task. It
+reads the club's Stripe balance transactions and payouts and stores them in
+the two tables the v0.13.2 → v0.14.0 upgrade added
+([Stripe balance evidence tables (#4520)](#stripe-balance-evidence-tables-4520)).
+It changes nothing in Stripe, posts nothing to the journal and sends nothing
+to Xero. No migration: during the blue/green switch the old colour never reads
+the tables, and the new one only adds rows.
+
+What you do, after the deploy, only if the club takes card payments:
+
+1. If the app's Stripe key is a restricted key (`rk_…`), grant it **Read**
+   access to **Balance transactions** and **Payouts**, as `DEPLOYMENT.md` →
+   "Stripe restricted key" lists. Until then Background Jobs shows a warning on
+   "Stripe balance evidence" and nothing is stored. A standard secret key
+   needs nothing.
+2. The first run stores only the last 7 days. To store earlier history, run
+   `pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>`
+   ([`MAINTENANCE.md`](MAINTENANCE.md#back-fill-stripe-balance-evidence-m8-5069)).
+
+A club with Stripe not configured has nothing to do: the task runs nothing.
+
 ---
 
 ## v0.14.0 → v0.15.0
