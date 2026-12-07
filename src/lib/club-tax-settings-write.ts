@@ -131,9 +131,9 @@ function treatmentKey(schedule: ClubTaxSchedule, date: CalendarDate): string {
 /**
  * Every run of dates whose treatment differs between two schedules. Both are
  * constant between start dates, so comparing each start date of either is
- * enough. Exported for its tests: the writer's rules rest on it.
+ * enough. The writer's date rules rest on it.
  */
-export function clubTaxChangedRanges(before: ClubTaxSchedule, after: ClubTaxSchedule): ClubTaxChangedRange[] {
+function clubTaxChangedRanges(before: ClubTaxSchedule, after: ClubTaxSchedule): ClubTaxChangedRange[] {
   const starts = [...new Set([...before, ...after].map((period) => period.effectiveFrom))]
     .sort(compareCalendarDates);
   const ranges: ClubTaxChangedRange[] = [];
