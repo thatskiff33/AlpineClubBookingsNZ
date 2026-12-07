@@ -12,8 +12,9 @@ import {
 } from "@/lib/manual-refund-task-hand-back-journal";
 import {
   DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING,
-  DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, JOURNAL_HAND_BACK_DISMISS_REFUSAL,
+  DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE,
 } from "@/lib/manual-refund-task-copy";
+import { lateWinOwedAgain } from "@/lib/stripe-dispute-late-win";
 
 const at = (day: number) => new Date(`2026-08-${String(day).padStart(2, "0")}T00:00:00.000Z`);
 const task = (id: string, facts: Partial<PaymentHandBackTask>): PaymentHandBackTask => ({
@@ -76,7 +77,8 @@ describe("lost dispute cents are applied once across a payment's hand-backs (own
     const appeal = task("appeal", { occurrenceKey: "refund-request-hand-back:req-1", createdAt: at(1), status: "DISMISSED" });
     const cancel = task("cancel", { createdAt: at(2) });
     expect(disputeLossAvailableToTask(cancel, context([other, appeal, cancel]))).toBe(10_000);
-    expect(journalHandBackDismissal(appeal, context([appeal], [lost(10_000)])).refusal).toBe(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
+    // #5355: no dispute is set against an appeal's bank part, so its Dismiss asks the four-way reason.
+    expect(journalHandBackDismissal(appeal, context([appeal], [lost(10_000)]))).toMatchObject({ refusal: null, withdraws: false, asksReason: true });
   });
 
   it("an open dispute refuses Dismiss and Reduce for every task; Mark paid waits only where a loss is already this task's", () => {
@@ -90,5 +92,18 @@ describe("lost dispute cents are applied once across a payment's hand-backs (own
   it("a won dispute leaves an edit's hand-back payable and not dismissible", () => {
     const edit = task("edit", { occurrenceKey: EDIT_KEY });
     expect(journalHandBackDismissal(edit, context([edit], [lost(10_000, "dp_1", "WON")]))).toMatchObject({ withdraws: false, reduction: null, markPaidRefusal: null });
+  });
+});
+
+describe("#5355: a four-way dismissal applied no lost cents", () => {
+  it("a hand-back dismissed as raised in error (or declined) before a dispute was lost leaves the loss for the task still owed", () => {
+    for (const dismissalOutcome of ["RAISED_IN_ERROR", "CLUB_KEEPS"] as const) {
+      const duplicate = task("duplicate", { occurrenceKey: EDIT_KEY, createdAt: at(1), status: "DISMISSED", dismissalOutcome });
+      const owed = task("owed", { createdAt: at(2) });
+      // MUTATION: counting every DISMISSED task as having applied its whole amount leaves `owed` 0 here.
+      expect(disputeLossAvailableToTask(owed, context([duplicate, owed]))).toBe(10_000);
+      expect(journalHandBackDismissal(owed, context([duplicate, owed]))).toMatchObject({ withdraws: true, disputeLost: true });
+      expect(lateWinOwedAgain("payment-1", [duplicate, { ...owed, status: "DISMISSED" }], [lost(10_000, "dp_1", "WON")]).reopen.map((r) => r.taskId)).toEqual(["owed"]);
+    }
   });
 });

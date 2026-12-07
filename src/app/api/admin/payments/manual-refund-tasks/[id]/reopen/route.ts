@@ -22,7 +22,8 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
  * queue. Gated `finance:edit`, the same permission as closing one — undoing a
  * decision is not a lesser act than taking it — and audited either way.
  *
- * It moves no money and calls no provider. Every rule about WHICH closures may
+ * It takes and pays no money and calls no provider; it does undo the journal
+ * record its dismissal posted (#5355). Every rule about WHICH closures may
  * be reopened, and why a completion may never be, lives in
  * `manual-refund-task-reopen.ts` rather than here.
  *

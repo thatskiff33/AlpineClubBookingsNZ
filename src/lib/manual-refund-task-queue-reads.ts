@@ -151,6 +151,8 @@ export function readDismissedManualRefundTasks(
       reason: true,
       note: true,
       completedAt: true,
+      // #5355: what a four-way dismissal recorded, said on the card.
+      dismissalOutcome: true,
       booking: {
         select: {
           checkIn: true,
