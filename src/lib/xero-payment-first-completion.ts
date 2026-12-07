@@ -126,7 +126,11 @@ async function recountUnprovenPayments(paymentIds: readonly string[]): Promise<v
   if (paymentIds.length === 0) return;
   try {
     const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
-    await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [...paymentIds], modificationRefundAmountsByPaymentId: new Map() });
+    const recount = await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [...paymentIds], modificationRefundAmountsByPaymentId: new Map() });
+    // Lost its claim twice to a concurrent writer: logged as the other callers report it; the next recount decides it again.
+    if (recount.unsettledPaymentIds?.length) {
+      logger.error({ paymentIds, unsettledPaymentIds: recount.unsettledPaymentIds }, "The recount of a payment a credit note allocation left with no proof of capture lost its claim twice to a concurrent writer (#3911)");
+    }
   } catch (err) {
     logger.error({ err, paymentIds }, "Failed to recount a payment a credit note allocation left with no proof of capture (#3911)");
   }

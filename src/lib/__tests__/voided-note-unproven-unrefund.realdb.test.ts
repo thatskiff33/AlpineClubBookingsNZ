@@ -45,6 +45,10 @@ const SETTLEMENT_ID = `${P}-settlement`;
 const INVOICE_ID = `${P}-invoice`;
 const NOTE_ID = `${P}-note`;
 const MODIFICATION_ID = `${P}-modification`;
+/** A later edit's note on the same payment, for a second episode. */
+const LATER_NOTE_ID = `${P}-note-later`;
+const LATER_MODIFICATION_ID = `${P}-modification-later`;
+const MODIFICATIONS = [MODIFICATION_ID, LATER_MODIFICATION_ID];
 const BOOKINGS = [BOOKING_ID, ORGANISER_BOOKING_ID];
 const PAYMENT_CENTS = 50_000;
 const NOTE_CENTS = 10_000;
@@ -66,10 +70,10 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
     const unconfirmedAlerts = () => alerts.filter((alert) => alert.errorType === UNCONFIRMED);
 
     async function clean() {
-      await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { in: [...BOOKINGS, PAYMENT_ID] } }, { targetId: { in: BOOKINGS } }, { metadata: { path: ["creditNoteId"], equals: NOTE_ID } }] } });
+      await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { in: [...BOOKINGS, PAYMENT_ID] } }, { targetId: { in: BOOKINGS } }, { metadata: { path: ["creditNoteId"], equals: NOTE_ID } }, { metadata: { path: ["creditNoteId"], equals: LATER_NOTE_ID } }] } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
-      await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: { in: [PAYMENT_ID, ...BOOKINGS, MODIFICATION_ID] } }, { xeroObjectId: { in: [INVOICE_ID, NOTE_ID] } }] } });
-      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, ...BOOKINGS, MODIFICATION_ID] } } });
+      await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: { in: [PAYMENT_ID, ...BOOKINGS, ...MODIFICATIONS] } }, { xeroObjectId: { in: [INVOICE_ID, NOTE_ID, LATER_NOTE_ID] } }] } });
+      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, ...BOOKINGS, ...MODIFICATIONS] } } });
       // The ledger lines, journal rows and the group's settlement, which a booking's delete no longer takes with it.
       await releaseBookingFinancialHistoryForTeardown(prisma, BOOKINGS);
       await prisma.bookingModification.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
@@ -146,35 +150,40 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
           data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "INVOICE", xeroObjectId: INVOICE_ID, role: "PRIMARY_INVOICE", active: true },
         });
       }
+      await seedEditNote(MODIFICATION_ID, NOTE_ID);
+    }
+
+    /** An edit's $100 invoice correction on the booking, synced AUTHORISED and allocated to its invoice, as the note's writers leave it. */
+    async function seedEditNote(modificationId: string, noteId: string) {
       await prisma.bookingModification.create({
-        data: { id: MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: -NOTE_CENTS, changeFeeCents: 0 },
+        data: { id: modificationId, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: -NOTE_CENTS, changeFeeCents: 0 },
       });
       await prisma.xeroSyncOperation.create({
         data: {
-          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "BookingModification", localId: MODIFICATION_ID,
-          idempotencyKey: `${P}-mod-credit-note`, correlationKey: `${P}-mod-credit-note`, status: "SUCCEEDED", xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE_ID,
+          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "BookingModification", localId: modificationId,
+          idempotencyKey: `${noteId}-mod-credit-note`, correlationKey: `${noteId}-mod-credit-note`, status: "SUCCEEDED", xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId,
           requestPayload: { invoiceId: INVOICE_ID, refundAmountCents: NOTE_CENTS, noteWording: "invoice-correction" },
         },
       });
       const syncedAt = "2026-06-29T12:00:00.000Z";
       await prisma.xeroObjectLink.create({
         data: {
-          localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE_ID, role: "MODIFICATION_CREDIT_NOTE", active: true,
+          localModel: "BookingModification", localId: modificationId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, role: "MODIFICATION_CREDIT_NOTE", active: true,
           metadata: { status: "AUTHORISED", total: NOTE_CENTS / 100, providerUpdatedAt: syncedAt },
         },
       });
       await prisma.xeroObjectLink.create({
         data: {
-          localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "ALLOCATION", xeroObjectId: `${NOTE_ID}:${INVOICE_ID}:${NOTE_CENTS}`,
-          role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true, metadata: { creditNoteId: NOTE_ID, invoiceId: INVOICE_ID, amountCents: NOTE_CENTS, providerUpdatedAt: syncedAt },
+          localModel: "BookingModification", localId: modificationId, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}:${INVOICE_ID}:${NOTE_CENTS}`,
+          role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true, metadata: { creditNoteId: noteId, invoiceId: INVOICE_ID, amountCents: NOTE_CENTS, providerUpdatedAt: syncedAt },
         },
       });
     }
 
     /** The note voided in Xero, its allocation gone with it. */
-    function syncVoided() {
+    function syncVoided(noteId = NOTE_ID) {
       return syncFakeXeroCreditNote({
-        creditNoteID: NOTE_ID, creditNoteNumber: "CN-3911", status: "VOIDED", total: NOTE_CENTS / 100, appliedAmount: 0, remainingCredit: 0,
+        creditNoteID: noteId, creditNoteNumber: noteId === NOTE_ID ? "CN-3911" : "CN-3912", status: "VOIDED", total: NOTE_CENTS / 100, appliedAmount: 0, remainingCredit: 0,
         updatedDateUTC: new Date("2026-06-30T12:00:00.000Z"), allocations: [], payments: [],
       });
     }
@@ -276,6 +285,38 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(await unconfirmedRecords()).toEqual([expect.objectContaining({ category: "xero", severity: "critical", metadata: expect.objectContaining({ reason: "no-payment-records" }) })]);
     });
 
+    it("MUTATION (once per episode): an officer corrects the held payment by hand, a later edit's note is folded in and voided: a second alert; its replay and a note-less recount alert nobody", async () => {
+      await seed("no-records");
+      await syncVoided();
+      expect(unconfirmedAlerts()).toHaveLength(1);
+
+      // A day later the officer corrects it by hand; a later edit's note is then folded in, as its writers leave it. The
+      // frozen clock is moved on so those writes stamp the payment later, as they would in real time; restored after.
+      const frozenNow = new Date();
+      try {
+        vi.setSystemTime(new Date(frozenNow.getTime() + 24 * 60 * 60_000));
+        await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { status: "SUCCEEDED" } });
+        await seedEditNote(LATER_MODIFICATION_ID, LATER_NOTE_ID);
+        await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: NOTE_CENTS } });
+        alerts = [];
+        await syncVoided(LATER_NOTE_ID);
+      } finally {
+        vi.setSystemTime(frozenNow);
+      }
+      expect(await payment()).toEqual({ refundedAmountCents: 0, status: "PARTIALLY_REFUNDED" });
+      expect(unconfirmedAlerts()).toHaveLength(1);
+      expect(unconfirmedAlerts()[0]!.errorMessage).toContain("credit note CN-3912");
+      expect(await unconfirmedRecords()).toHaveLength(2);
+
+      // The same episode again: nothing written, so the record is found and nobody is told twice.
+      alerts = [];
+      await syncVoided(LATER_NOTE_ID);
+      const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [PAYMENT_ID], modificationRefundAmountsByPaymentId: new Map() });
+      expect(unconfirmedAlerts()).toEqual([]);
+      expect(await unconfirmedRecords()).toHaveLength(2);
+    });
+
     it("a payment whose own receipt shows the money arrived still returns to SUCCEEDED, with no alert", async () => {
       await seed("no-records");
       await prisma.paymentTransaction.create({
@@ -290,6 +331,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await seed({ joinerUnder: "SUCCEEDED" });
       const decision = vi.spyOn(await import("@/lib/xero-inbound/unproven-unrefund"), "decideUnprovenUnrefund");
       await syncVoidedBehindLock1Holder(async (tx) => {
+        // Before the holder writes: the sync is already inside the decision, waiting on lock(1), so it can only read what this leaves.
+        expect(decision).toHaveBeenCalledTimes(1);
         await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "REFUNDED" } });
       });
       // The decision saw the seeded status (the void's removal had taken the figure off under the Payment row, leaving the
@@ -304,6 +347,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await seed({ joinerUnder: "PENDING" });
       const decision = vi.spyOn(await import("@/lib/xero-inbound/unproven-unrefund"), "decideUnprovenUnrefund");
       await syncVoidedBehindLock1Holder(async (tx) => {
+        // Before the holder writes: the sync is already inside the decision, waiting on lock(1), so it can only read what this leaves.
+        expect(decision).toHaveBeenCalledTimes(1);
         await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "SUCCEEDED" } });
       });
       // Seeded unpaid; the decision saw the seeded status, waited on lock(1) and read the settlement the holder left.

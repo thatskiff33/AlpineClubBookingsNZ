@@ -151,6 +151,14 @@ describe("completeUnderPaymentRows (#4279, #5289 B)", () => {
     expect(mocks.logError).toHaveBeenCalledWith(expect.objectContaining({ paymentIds: ["pay-b"] }), expect.stringContaining("#3911"));
   });
 
+  it("a recount that lost its claim twice is logged with the payments it left, as the other callers report it", async () => {
+    mocks.decide.mockResolvedValue({ floorAlert: null, leftUnproven: true });
+    mocks.recount.mockResolvedValueOnce({ matchedPayments: 1, updatedPayments: 0, unsettledPaymentIds: ["pay-b"] });
+    const { run, linksRecorded } = complete();
+    await expect(completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded)).resolves.toEqual({ id: "op-1" });
+    expect(mocks.logError).toHaveBeenCalledWith({ paymentIds: ["pay-b"], unsettledPaymentIds: ["pay-b"] }, expect.stringContaining("lost its claim twice"));
+  });
+
   it("MUTATION (store refusal): an injected store is refused for an allocation, as for an adoption, which also needs a retry's own claim", async () => {
     const { run, linksRecorded } = complete();
     await expect(completeUnderPaymentRows(db, { allocation }, { store: tx as never }, run, linksRecorded)).rejects.toThrow(/#5289/);

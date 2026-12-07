@@ -6189,10 +6189,11 @@ short transaction (`LOCK1_HOLDER_TRANSACTION_BUDGET`):
 6. one `updateMany` through the claim: SUCCEEDED for a joiner whose
    settlement is paid, otherwise the refunded figure alone;
 7. a status left: the officer's audit row
-   (`xero.payment.paid-status-unconfirmed`, one per payment and reason) read
-   and, the first time, written. Only this transaction writes it, under the
-   `Payment` row lock, so two recounts cannot both write it, and a lost claim
-   writes none.
+   (`xero.payment.paid-status-unconfirmed`, one per episode: the payment, the
+   reason, the status left and the payment's `updatedAt` read after step 6)
+   read and, the first time, written. Only this transaction writes it, under
+   the `Payment` row lock, so two recounts cannot both write it, and a lost
+   claim writes none.
 
 Counterparts: the group settle, its reaper's release, a group hand-back,
 cancel and capture all take `lock(1)` before they write a settlement or a

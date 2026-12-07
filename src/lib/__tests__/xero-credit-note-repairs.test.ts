@@ -1201,7 +1201,8 @@ describe("a void on a payment with no proof of capture is decided under lock(1) 
   const VOID = { status: "VOIDED", total: 100 };
 
   /** The decision's transaction: what each read under the locks answers, and the order they ran in. */
-  function restoreTx(now: { payment?: unknown; settlementStatus?: string | null; rows?: unknown[]; recorded?: boolean }) {
+  const HELD_SINCE = new Date("2026-06-30T06:00:00.000Z");
+  function restoreTx(now: { payment?: unknown; settlementStatus?: string | null; rows?: unknown[]; recorded?: boolean | { heldSince: string } }) {
     const order: string[] = [];
     const tx = {
       $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
@@ -1214,6 +1215,8 @@ describe("a void on a payment with no proof of capture is decided under lock(1) 
           return now.payment === undefined ? CHILD_NOW : now.payment;
         }),
         updateMany: mocks.paymentUpdateMany,
+        // The payment's stamp as the locks hold it, after the decision's own write: the record's episode.
+        findUniqueOrThrow: vi.fn(async () => ({ updatedAt: HELD_SINCE })),
       },
       paymentTransaction: {
         findMany: vi.fn(async () => {
@@ -1229,9 +1232,13 @@ describe("a void on a payment with no proof of capture is decided under lock(1) 
       },
       // #3911: the officer's record, one per payment and reason, read and written under the Payment row lock.
       auditLog: {
-        findFirst: vi.fn(async () => {
+        // A recorded row answers only a lookup for its own episode, as the JSON-path filter does.
+        findFirst: vi.fn(async (args: { where: { AND: Array<{ metadata: { path: string[]; equals: unknown } }> } }) => {
           order.push("record?");
-          return now.recorded ? { id: "audit-1" } : null;
+          if (!now.recorded) return null;
+          const heldSince = now.recorded === true ? HELD_SINCE.toISOString() : now.recorded.heldSince;
+          const asked = args.where.AND.find(({ metadata }) => metadata.path[0] === "heldSince")?.metadata.equals;
+          return asked === undefined || asked === heldSince ? { id: "audit-1" } : null;
         }),
         create: vi.fn(async () => {
           order.push("record");
@@ -1361,25 +1368,52 @@ describe("a void on a payment with no proof of capture is decided under lock(1) 
 
     expect(client.order.slice(0, 2)).toEqual(["lock(1)", "payment-row"]);
     expect(client.order.slice(-2)).toEqual(["record?", "record"]);
+    expect(client.tx.payment.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: "pay-1" }, select: { updatedAt: true } });
     expect(client.tx.auditLog.findFirst).toHaveBeenCalledWith({
-      where: { action: "xero.payment.paid-status-unconfirmed", entityId: "pay-1", metadata: { path: ["reason"], equals: "organiser-settled-child" } },
+      where: {
+        action: "xero.payment.paid-status-unconfirmed",
+        entityId: "pay-1",
+        AND: [
+          { metadata: { path: ["reason"], equals: "organiser-settled-child" } },
+          { metadata: { path: ["statusLeft"], equals: "PARTIALLY_REFUNDED" } },
+          { metadata: { path: ["heldSince"], equals: HELD_SINCE.toISOString() } },
+        ],
+      },
       select: { id: true },
     });
     expect(client.tx.auditLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ action: "xero.payment.paid-status-unconfirmed", category: "xero", severity: "critical", entityId: "pay-1", targetId: "booking-1" }),
+      data: expect.objectContaining({
+        action: "xero.payment.paid-status-unconfirmed", category: "xero", severity: "critical", entityId: "pay-1", targetId: "booking-1",
+        metadata: expect.objectContaining({ reason: "organiser-settled-child", statusLeft: "PARTIALLY_REFUNDED", heldSince: HELD_SINCE.toISOString() }),
+      }),
     });
     expect(sentAlerts()).toHaveLength(1);
     expect(alertsSentInTransaction).toEqual([false]);
   });
 
+  it("MUTATION (once per episode): a row from an earlier episode, before the payment was written again, does not silence this one", async () => {
+    const client = restoreTx({ settlementStatus: PaymentStatus.PENDING, recorded: { heldSince: "2026-06-01T00:00:00.000Z" } });
+    openWith(client);
+
+    await runRepair({ paymentRow: child(), creditNote: VOID });
+
+    expect(client.tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(sentAlerts()).toHaveLength(1);
+  });
+
+  // The paid cancel path admits SUCCEEDED and PARTIALLY_REFUNDED only (`paymentEligibleForPaidCancelPath`), so the joiner's sentence turns on the status left.
   it.each([
-    ["organiser-settled-child", "treats this booking as fully paid: a cancellation will count the full amount as paid and owe it back, so do not cancel or refund it before checking the bank"],
-    ["no-payment-records", "treats this booking as never paid: a cancellation will treat it as unpaid and give nothing back"],
-  ] as const)("the alert for %s says how the app treats the booking until an officer corrects it", async (reason, meanwhile) => {
+    ["organiser-settled-child", PaymentStatus.PARTIALLY_REFUNDED, "treats this booking as fully paid: a cancellation will count the full amount as paid and owe it back, so do not cancel or refund it before checking the bank"],
+    ["organiser-settled-child", PaymentStatus.REFUNDED, "treats this booking as paid and already refunded: a cancellation will keep that status and give nothing back, so do not refund it by hand before checking the bank"],
+    ["no-payment-records", PaymentStatus.PARTIALLY_REFUNDED, "treats this booking as never paid: a cancellation will treat it as unpaid and give nothing back"],
+    ["no-payment-records", PaymentStatus.REFUNDED, "treats this booking as never paid: a cancellation will treat it as unpaid and give nothing back"],
+  ] as const)("the alert for %s left %s says how the app treats the booking until an officer corrects it", async (reason, statusLeft, meanwhile) => {
     const { paidStatusUnconfirmedMessage } = await import("@/lib/xero-inbound/unproven-unrefund");
-    const message = paidStatusUnconfirmedMessage({ paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-current", creditNoteNumber: "CN-0042", reason, statusLeft: PaymentStatus.PARTIALLY_REFUNDED });
+    const message = paidStatusUnconfirmedMessage({ paymentId: "pay-1", bookingId: "booking-1", creditNoteId: "cn-current", creditNoteNumber: "CN-0042", reason, statusLeft });
+    expect(message).toContain(`Its status was left as ${statusLeft}`);
     expect(message).toContain(`Until it is corrected, the app ${meanwhile}.`);
     expect(message).not.toContain("not marked paid or unpaid");
+    if (statusLeft === PaymentStatus.REFUNDED) expect(message).not.toContain("owe it back");
   });
 
   it("MUTATION (claim fence): a payment another writer changed while the restore waited is left alone; the re-run decides what it left", async () => {

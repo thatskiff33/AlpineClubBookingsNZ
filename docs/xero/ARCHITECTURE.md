@@ -2487,17 +2487,23 @@ such record, and the recount decides them in one short transaction under
 Otherwise the refunded figure still follows Xero (within the bank-transfer
 floor, `INV-ADDPAY-021`) and the status is left as it is. That is not
 neutral: the app goes on treating the booking by the status left. A joiner's
-refunded status still reads as captured (`paymentShowsCaptureEvidence`), so a
-cancellation counts the full amount as paid and owes it back; a payment with
-no record reads as never paid. An officer is alerted once per payment and
-reason: the first time, a critical `xero` audit row
-(`xero.payment.paid-status-unconfirmed`) is written under the `Payment` row
-lock in the same transaction, and the email goes after the commit. A later
-recount finds the row and sends nothing. The row is the record an officer can
-always find, since the email shares the one-an-hour limit of every Xero alert.
-A held payment re-enters the locked decision on every later recount (its
-refunded status with nothing refunded asks for SUCCEEDED again), writing
-nothing:
+refunded status still reads as captured (`paymentShowsCaptureEvidence`). Left
+PARTIALLY_REFUNDED, a cancellation counts the full amount as paid and owes it
+back; left REFUNDED, the paid cancel path refuses it
+(`paymentEligibleForPaidCancelPath` admits only SUCCEEDED and
+PARTIALLY_REFUNDED), so a cancellation keeps the status and gives nothing
+back. A payment with no record reads as never paid. The alert says whichever
+applies. An officer is alerted once per episode: the first time, a critical
+`xero` audit row (`xero.payment.paid-status-unconfirmed`) is written under the
+`Payment` row lock in the same transaction, carrying the payment's
+`updatedAt` as the locks hold it, and the email goes after the commit. A
+later recount that finds the payment unwritten since finds the row and sends
+nothing. Once anything writes the payment again (an officer's correction by
+hand, a later edit's note folded in), a later void that leaves it is a new
+episode and alerts again. The row is the record an officer can always find,
+since the email shares the one-an-hour limit of every Xero alert. A held
+payment re-enters the locked decision on every later recount (its refunded
+status with nothing refunded asks for SUCCEEDED again), writing nothing:
 
 | Alert type | When | What the officer does |
 | --- | --- | --- |
