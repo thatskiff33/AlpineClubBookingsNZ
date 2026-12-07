@@ -1210,7 +1210,7 @@ allocated (on a group child's mirror, an edit review's too: by bank, unfunded,
 #5480). Cash is never refused for a cap: the applied part trims to what is open
 and the rest debits the owner's receivable. A task raised before M4d has no
 debt, so its payment posts unapplied. Dismissing a real bank or cash
-hand-back is refused for now (owner decision, 14 Nov 2026); a card shortfall's
+hand-back asks why (`INV-PAY-175`); a card shortfall's
 part to check, and a disputed card payment's hand-back once a lost dispute
 covers it, dismiss and withdraw the debt exactly, and a dispute lost for part
 of one reduces it by those cents. A reopen posts the withdrawn debt again

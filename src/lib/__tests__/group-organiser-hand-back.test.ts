@@ -434,7 +434,8 @@ describe("a growing claim keeps the alert's record", () => {
 describe("the finance queue payload marks it for the card's own sentence", () => {
   it("true for the group key only", async () => {
     const { toOpenManualRefundTaskPayload } = await import("@/lib/manual-refund-task-queue-payload");
-    const { DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, JOURNAL_HAND_BACK_DISMISS_REFUSAL, disputedHandBackDismissRefusal } = await import("@/lib/manual-refund-task-copy");
+    const { DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, disputedHandBackDismissRefusal } = await import("@/lib/manual-refund-task-copy");
+    const FOUR_WAY = ["paid-another-way", "club-keeps", "raised-in-error", "not-now"];
     const row = {
       id: "task-1",
       bookingId: "org-booking",
@@ -451,6 +452,9 @@ describe("the finance queue payload marks it for the card's own sentence", () =>
       reviewContext: null,
       reason: "r",
       createdAt: new Date("2026-07-01T00:00:00.000Z"),
+      setAsideAt: null,
+      setAsideNote: null,
+      setAsideBy: null,
       booking: {
         checkIn: new Date("2026-08-01T00:00:00.000Z"),
         checkOut: new Date("2026-08-03T00:00:00.000Z"),
@@ -468,13 +472,17 @@ describe("the finance queue payload marks it for the card's own sentence", () =>
     const payload = toOpenManualRefundTaskPayload(row, null);
     expect(payload).toMatchObject({ groupOrganiserHandBack: true, editRefundHandBack: false, refundRequestHandBack: false, memberName: "Olive Organiser" });
     expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null }, null).groupOrganiserHandBack).toBe(false);
-    // #4516 (owner decisions, 14 and 15 Nov 2026): the queue hides Dismiss on a real bank or cash hand-back. An
-    // organiser's is not one (M6, it has its own refusal); a cash cancellation's hand-back on the same row is; a card
-    // shortfall's part to check keeps Dismiss and its bank-transfer part does not.
-    expect(payload.journalHandBackDismissRefusal).toBeNull();
-    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null }, null).journalHandBackDismissRefusal).toBe(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
-    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "cancel-card-shortfall:booking-1:check" }, null).journalHandBackDismissRefusal).toBeNull();
-    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "cancel-card-shortfall:booking-1" }, null).journalHandBackDismissRefusal).toBe(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
+    // #5355 (owner decisions, 14 and 15 Nov 2026): a real bank or cash hand-back's Dismiss asks why. An organiser's is
+    // not one (M6, it has its own refusal); a cash cancellation's hand-back on the same row is; a card shortfall's part
+    // to check keeps its plain Dismiss and its bank-transfer part asks why.
+    expect(payload).toMatchObject({ journalHandBackDismissRefusal: null, dismissReasons: [] });
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null }, null)).toMatchObject({ journalHandBackDismissRefusal: null, dismissReasons: FOUR_WAY });
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "cancel-card-shortfall:booking-1:check" }, null)).toMatchObject({ journalHandBackDismissRefusal: null, dismissReasons: [] });
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "cancel-card-shortfall:booking-1" }, null).dismissReasons).toEqual(FOUR_WAY);
+    // #5355: a "not now" is shown on the row, with who and when.
+    expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: null, setAsideAt: new Date("2026-07-02T00:00:00.000Z"), setAsideNote: "Waiting to hear back", setAsideBy: { firstName: "Tess", lastName: "Treasurer" } }, null).setAside)
+      .toEqual({ at: "2026-07-02T00:00:00.000Z", byName: "Tess Treasurer", note: "Waiting to hear back" });
+    expect(payload.setAside).toBeNull();
     // #4516 (owner decision, 15 Nov 2026): a disputed card payment's hand-back, by the same rule the server asks.
     const cash = { ...row, occurrenceKey: null, amountCents: 9000, paymentId: "payment-1" };
     expect(toOpenManualRefundTaskPayload(cash, null, { disputes: [{ stripeDisputeId: "dp_1", status: "OPEN", amountCents: 9000, paymentId: "payment-1" }], paymentTasks: [] }).journalHandBackDismissRefusal).toBe(disputedHandBackDismissRefusal("OPEN"));
@@ -488,7 +496,9 @@ describe("the finance queue payload marks it for the card's own sentence", () =>
     expect(toOpenManualRefundTaskPayload(cash, null).disputeReduction).toBeNull();
     expect(toOpenManualRefundTaskPayload(cash, null)).toMatchObject({ disputedHandBackLost: false });
     // A group settlement's dispute (no payment) on the organiser's booking is not this task's (review).
-    expect(toOpenManualRefundTaskPayload(cash, null, { disputes: [{ stripeDisputeId: "dp_s", status: "LOST", amountCents: 100_000, paymentId: null }], paymentTasks: [] }).journalHandBackDismissRefusal).toBe(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
+    expect(toOpenManualRefundTaskPayload(cash, null, { disputes: [{ stripeDisputeId: "dp_s", status: "LOST", amountCents: 100_000, paymentId: null }], paymentTasks: [] }).dismissReasons).toEqual(FOUR_WAY);
+    // INV-PAY-157 unchanged: a dispute on its own payment means the dispute rules, never the four-way reasons.
+    expect(toOpenManualRefundTaskPayload(cash, null, { disputes: [{ stripeDisputeId: "dp_1", status: "OPEN", amountCents: 9000, paymentId: "payment-1" }], paymentTasks: [] }).dismissReasons).toEqual([]);
     // Organiser shares stay private; the retired review evidence is no longer projected.
     const withShares = toOpenManualRefundTaskPayload({ ...row, reviewContext: { groupOrganiserHandBack: { settlementId: "settle-1", shares: [] } } }, null);
     expect(withShares).not.toHaveProperty("reviewContext");
