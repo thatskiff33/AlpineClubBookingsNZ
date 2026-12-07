@@ -2514,14 +2514,25 @@ exactly what it swept) or, for a manual payout, one Stripe has not finished
 reconciling, or one it will not list, `attributable: false` and the reason. A
 payout is never attributed by amount.
 
-Exit 0 only on `BALANCED`: the journal and Stripe agree for the range. Exit 2:
-`DIFFERENCE`, the proof does not balance. A match whose transactions fall
-either side of the range's edge can disagree on its own; widen the range by a
-day before reporting a defect. Exit 3: `INCOMPLETE`, the proof may balance but
-the report cannot vouch for the range; act on `warnings` (back-fill with the
-command above, wait for the next sweep, or grant the key's access) and run it
-again. A range ending today stays `INCOMPLETE` until a sweep has run after it
-ends. Exit 1: an error.
+Exit 0 only on `BALANCED`: every Stripe movement in the range is matched to
+the journal or listed by category. `BALANCED` can still list
+`MEMBER_ITEM_NOT_JOURNALLED` items (a member capture or refund whose journal
+posting never happened); act on any such line. Exit 2: `DIFFERENCE`, the proof
+does not balance. A match whose transactions fall either side of the range's
+edge can disagree on its own; widen the range by a day before reporting a
+defect. Exit 3: `INCOMPLETE`, the proof may balance but the report cannot vouch
+for the range; act on `warnings` (back-fill with the command above, wait for
+the next sweep, or grant the key's access) and run it again. A range ending
+today stays `INCOMPLETE` until a sweep has run after it ends. Exit 1: an error.
+
+When the warning is that the range starts before the stored evidence, check
+first when the club's Stripe account took its first transaction: back-filling
+from before that adds nothing, so start the range on or after that date.
+
+Refused transactions are read from the sweep's Background Jobs records, which
+are deleted after 90 days, and the back-fill records none. So a range older
+than 90 days cannot show refused transactions: re-run the back-fill for it
+(`--since` the range's start) and read its `refused` list and exit code.
 
 ### Census the booking ledger against its money columns (#3583)
 
