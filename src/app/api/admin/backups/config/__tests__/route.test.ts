@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({

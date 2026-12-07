@@ -17,6 +17,9 @@ const h = vi.hoisted(() => ({
   modules: { workParties: true },
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/session-guards", () => ({
   requireAdmin: vi.fn(async (requirement: unknown) => {

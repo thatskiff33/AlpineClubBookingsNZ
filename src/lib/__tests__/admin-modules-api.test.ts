@@ -31,6 +31,9 @@ const mocks = vi.hoisted(() => ({
   revalidatePublicSite: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/public-layout-cache", () => ({
   PUBLIC_LAYOUT_CACHE_TAGS: {
     modules: "public-layout:modules",
