@@ -72,7 +72,9 @@ export const OTHER_LODGE_DATE_FIELDS = [
 
 /**
  * The non-member rates (server API 2.2, triyder/AlpineClubBookingsNZ#61): per person per night, NZD incl.
- * GST, a winter and a summer rate for each age group (triyder/AlpineClubBookingsNZ#77). Stored and
+ * GST, a winter and a summer rate for each age group (triyder/AlpineClubBookingsNZ#77). NZD because
+ * they are the central server's New Zealand dollars, whatever the club's own
+ * currency (`SERVER_RATE_CURRENCY` in `@/lib/servernz-rate`; #5748). Stored and
  * handled here as INTEGER CENTS (INV-MONEY-001); the central server carries
  * dollars, and `@/lib/servernz-rate` is the only place the two meet. Display
  * only — nothing is charged from them.

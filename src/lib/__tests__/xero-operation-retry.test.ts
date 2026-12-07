@@ -4567,8 +4567,9 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
   });
 
   it.each([
-    ["the repair's own link (amountCents)", { invoiceId: "inv_123", amountCents: 4567 }],
-    ["the create's or the inbound sync's link (dollar amount)", { invoiceId: "inv_123", amount: 45.67, status: "AUTHORISED" }],
+    ["the repair's or the create's own link (amountCents)", { invoiceId: "inv_123", amountCents: 4567 }],
+    ["the inbound sync's link (amountCents, #5749)", { invoiceId: "inv_123", amountCents: 4567, status: "AUTHORISED" }],
+    ["a link stored before #5749 (dollar amount)", { invoiceId: "inv_123", amount: 45.67, status: "AUTHORISED" }],
   ])("MUTATION: a payment already recorded for this invoice at this amount - %s - is never sent again; the row closes on it", async (_label, metadata) => {
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyXeroObjectLink.mockResolvedValue([paymentLink(metadata)]);

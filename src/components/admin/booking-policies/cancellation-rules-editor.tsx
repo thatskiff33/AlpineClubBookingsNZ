@@ -5,12 +5,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useClubFormat } from "@/components/club-format-provider"
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCentsPlain } from "@/lib/utils"
 import type { PolicyRule } from "./types"
-
-/** What a refused fixed-fee box says (#2685). */
-const FEE_FIELD_ERROR = "Enter a fee in dollars and cents, for example 25.00."
 
 type FeeField = "fixedFeeCents" | "creditFixedFeeCents"
 
@@ -34,6 +33,7 @@ export function CancellationRulesEditor({
    */
   onInvalidAmountsChange?: (hasInvalidAmounts: boolean) => void
 }) {
+  const format = useClubFormat()
   /*
     #2685: the raw text of each fixed-fee box, and the complaint for any box
     whose text is not an amount.
@@ -110,7 +110,7 @@ export function CancellationRulesEditor({
     // An empty box is a deliberate "no fee", not a mistake.
     const cents = value.trim() === "" ? 0 : parseDecimalDollarsToCents(value)
     if (cents === null) {
-      setFeeErrors((prev) => ({ ...prev, [key]: FEE_FIELD_ERROR }))
+      setFeeErrors((prev) => ({ ...prev, [key]: invalidAmountMessage(format, { what: "a fee" }) }))
       return
     }
 
@@ -163,8 +163,8 @@ export function CancellationRulesEditor({
             <TableHead>Days Before Stay (min)</TableHead>
             <TableHead>Card Refund %</TableHead>
             <TableHead>Credit Refund %</TableHead>
-            <TableHead>Card Fixed Fee ($)</TableHead>
-            <TableHead>Credit Fixed Fee ($)</TableHead>
+            <TableHead>{amountFieldLabel("Card Fixed Fee", format)}</TableHead>
+            <TableHead>{amountFieldLabel("Credit Fixed Fee", format)}</TableHead>
             <TableHead className="w-20"></TableHead>
           </TableRow>
         </TableHeader>
@@ -219,21 +219,18 @@ export function CancellationRulesEditor({
                 </div>
               </TableCell>
               <TableCell>
-                <div className="flex items-center space-x-2">
-                  <span className="text-sm text-muted-foreground">$</span>
-                  <MoneyInput
-                    value={feeValue(index, "fixedFeeCents")}
-                    onValueChange={(value) => handleFeeChange(index, "fixedFeeCents", value)}
-                    aria-invalid={feeErrors[feeKey(index, "fixedFeeCents")] ? true : undefined}
-                    aria-describedby={
-                      feeErrors[feeKey(index, "fixedFeeCents")]
-                        ? feeErrorId(index, "fixedFeeCents")
-                        : undefined
-                    }
-                    className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
-                    disabled={disabled}
-                  />
-                </div>
+                <MoneyInput
+                  value={feeValue(index, "fixedFeeCents")}
+                  onValueChange={(value) => handleFeeChange(index, "fixedFeeCents", value)}
+                  aria-invalid={feeErrors[feeKey(index, "fixedFeeCents")] ? true : undefined}
+                  aria-describedby={
+                    feeErrors[feeKey(index, "fixedFeeCents")]
+                      ? feeErrorId(index, "fixedFeeCents")
+                      : undefined
+                  }
+                  className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
+                  disabled={disabled}
+                />
                 {feeErrors[feeKey(index, "fixedFeeCents")] && (
                   <p
                     id={feeErrorId(index, "fixedFeeCents")}
@@ -245,25 +242,22 @@ export function CancellationRulesEditor({
                 )}
               </TableCell>
               <TableCell>
-                <div className="flex items-center space-x-2">
-                  <span className="text-sm text-muted-foreground">$</span>
-                  <MoneyInput
-                    value={feeValue(index, "creditFixedFeeCents")}
-                    onValueChange={(value) =>
-                      handleFeeChange(index, "creditFixedFeeCents", value)
-                    }
-                    aria-invalid={
-                      feeErrors[feeKey(index, "creditFixedFeeCents")] ? true : undefined
-                    }
-                    aria-describedby={
-                      feeErrors[feeKey(index, "creditFixedFeeCents")]
-                        ? feeErrorId(index, "creditFixedFeeCents")
-                        : undefined
-                    }
-                    className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
-                    disabled={disabled}
-                  />
-                </div>
+                <MoneyInput
+                  value={feeValue(index, "creditFixedFeeCents")}
+                  onValueChange={(value) =>
+                    handleFeeChange(index, "creditFixedFeeCents", value)
+                  }
+                  aria-invalid={
+                    feeErrors[feeKey(index, "creditFixedFeeCents")] ? true : undefined
+                  }
+                  aria-describedby={
+                    feeErrors[feeKey(index, "creditFixedFeeCents")]
+                      ? feeErrorId(index, "creditFixedFeeCents")
+                      : undefined
+                  }
+                  className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
+                  disabled={disabled}
+                />
                 {feeErrors[feeKey(index, "creditFixedFeeCents")] && (
                   <p
                     id={feeErrorId(index, "creditFixedFeeCents")}

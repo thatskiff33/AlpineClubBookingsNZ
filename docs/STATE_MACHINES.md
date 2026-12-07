@@ -5750,8 +5750,10 @@ and, against real PostgreSQL, `xero-cash-credit-allocation.realdb.test.ts`.
 
 ### GST-override pause (#5208)
 
-New primary invoices carry the journal's GST on each line while the overrides
-are ON. The state is derived, never stored as a flag: the overrides are PAUSED
+New primary invoices, supplementary invoices and edit credit notes (#5473)
+carry the journal's GST on each line while the overrides are ON. A row names
+the document's kind (`documentRole`; null on a row from before #5473, read as
+the primary invoice), and any open row pauses all three. The state is derived, never stored as a flag: the overrides are PAUSED
 while any `XeroTaxOverrideMismatch` row has `clearedAt IS NULL`.
 
 ```mermaid
@@ -5770,11 +5772,21 @@ stateDiagram-v2
   `clearedByMemberId` and `clearNote`; a lost claim writes no audit row. A
   cleared row never reopens.
 - The pause is read outside any transaction when each outbox run builds a
-  primary invoice's lines (`INV-LOCK-004`); a run already past that read still
-  sends with overrides. Clearing re-sends nothing.
+  document's lines (`INV-LOCK-004`); a run already past that read still sends
+  with overrides. Clearing re-sends nothing.
+- A create Xero may have answered with an earlier attempt's document records
+  no row. For a primary invoice that is any earlier attempt under the key that
+  stored other line tax. For a supplementary invoice or an edit credit note it
+  is one that billed the same total, sent other line tax, is not proved
+  refused, and whose lines and tax the reply holds (`readEarlierXeroAttempts`,
+  `earlierAttemptsExplainingReply`): a lost reply or an attempt still in
+  flight counts, a validation refusal or a 429 does not and the resend is
+  compared as a first send.
 
-Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`
-and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts`.
+Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
+`xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`
+and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts` and
+`xero-slice-document-journal-tax.realdb.test.ts`.
 
 ## Cron And Recovery Lifecycle
 
@@ -6490,6 +6502,11 @@ module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
   app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
+challenge owed, not yet passed, a factor already held (a passkey counts) -> a new factor waits (enrolmentWaitsForSignInChallenge)
+  send a code to enrol email, enrol an emailed code, set up or enrol an app -> 403, session stays unverified
+  the emailed code a member already has enrolled is still sent: that is the challenge, not an enrolment
+challenge owed, not yet passed, no factor held -> an emailed code or an app may be enrolled, the member's first factor
+challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
@@ -6511,7 +6528,9 @@ To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
 `two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
-code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
+code single-use consumption, lockout reset after successful verification, and
+a new factor waiting for the sign-in challenge (`INV-AUTH-009`: "enrolment
+while a member's sign-in challenge is open" in `two-factor-routes.test.ts`). The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.

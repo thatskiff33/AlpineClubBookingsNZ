@@ -22,6 +22,7 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { isFullAdmin } from "@/lib/access-roles";
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
 import type { AiAssistantKeyState } from "@/lib/ai-assistant-config";
@@ -368,7 +369,7 @@ function BudgetCard() {
         ) : (
           <>
             <div className="grid gap-2 sm:max-w-xs">
-              <Label htmlFor="ai-budget">Monthly cap ({currencyCode})</Label>
+              <Label htmlFor="ai-budget">{amountFieldLabel("Monthly cap", format)}</Label>
               <div className="flex items-center gap-2">
                 <MoneyInput
                   id="ai-budget"

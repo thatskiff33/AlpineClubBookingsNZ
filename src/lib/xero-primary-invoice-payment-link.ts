@@ -27,8 +27,10 @@
  */
 import { readRecordedPrimaryInvoicePayment } from "@/lib/capture-receipt-senders";
 import logger from "@/lib/logger";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import type { XeroObjectLinkInput } from "@/lib/xero-sync";
 
 export function primaryInvoicePaymentLinks(
@@ -39,15 +41,26 @@ export function primaryInvoicePaymentLinks(
   const recorded = asRecord(sent);
   const paymentId = readString(recorded?.paymentID);
   if (!paymentId) return [];
+  const amountCents = providerAmountToCents(readNumber(recorded?.amount)) ?? payment.amountCents;
+  return paymentLink(payment.id, invoiceId, paymentId, readString(recorded?.invoiceNumber), amountCents);
+}
+
+function paymentLink(
+  localPaymentId: string,
+  invoiceId: string,
+  paymentId: string,
+  invoiceNumber: string | null,
+  amountCents: number,
+): XeroObjectLinkInput[] {
   return [
     {
       localModel: "Payment",
-      localId: payment.id,
+      localId: localPaymentId,
       xeroObjectType: "PAYMENT",
       xeroObjectId: paymentId,
-      xeroObjectNumber: readString(recorded?.invoiceNumber),
+      xeroObjectNumber: invoiceNumber,
       role: INVOICE_PAYMENT_ROLE,
-      metadata: { invoiceId, amount: readNumber(recorded?.amount) ?? payment.amountCents / 100 },
+      metadata: invoicePaymentLinkMetadata({ invoiceId, amountCents }),
     },
   ];
 }
@@ -79,9 +92,8 @@ export async function replayedPrimaryInvoicePaymentLinks(
   }
   if (!receipt) return [];
   if (receipt.invoiceId !== invoiceId) return invoiceMismatch(invoiceId, receipt.invoiceId, receipt.providerPaymentId);
-  // A conflicting receipt has no cents: the Payment fallback may differ after a refund. No card reader uses this amount; inbound sync replaces it (#5749).
-  const amount = receipt.amountCents === null ? undefined : receipt.amountCents / 100;
-  return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, { paymentID: receipt.providerPaymentId, amount }));
+  // A conflicting receipt has no cents: the Payment fallback may differ after a refund. No card reader uses this amount; inbound sync replaces it.
+  return createOnly(paymentLink(payment.id, invoiceId, receipt.providerPaymentId, null, receipt.amountCents ?? payment.amountCents));
 }
 
 function invoiceMismatch(invoiceId: string, recordedInvoiceId: string | null, paymentId: string): XeroObjectLinkInput[] {

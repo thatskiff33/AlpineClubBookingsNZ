@@ -3,6 +3,7 @@ import {
   adminPaymentsQuerySchema,
   listAdminPayments,
 } from "@/lib/admin-payments-service";
+import { clubFormatValues } from "@/lib/club-format-server";
 import { ADMIN_PAYMENTS_CONNECTION_SHAPE } from "@/lib/connection-shapes/finance-payments";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const { searchParams } = new URL(request.url);
-  const parsed = adminPaymentsQuerySchema.safeParse({
+  const parsed = adminPaymentsQuerySchema(await clubFormatValues()).safeParse({
     status: searchParams.get("status") ?? undefined,
     source: searchParams.get("source") ?? undefined,
     xeroState: searchParams.get("xeroState") ?? undefined,

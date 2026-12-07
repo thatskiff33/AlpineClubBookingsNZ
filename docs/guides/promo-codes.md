@@ -12,8 +12,8 @@ Find it at **Admin → Rates & Policies → Promo Codes**
 
 Managing promo codes needs **bookings edit** access. The create/edit form can
 also pull your Xero chart of accounts and items; if your role has no finance
-access, those fields fall back to plain text entry. Money is entered in dollars
-and stored as integer cents; dates are NZ date-only lodge nights.
+access, those fields fall back to plain text entry. Money is entered as a plain
+number such as `25.00` and stored as integer cents; dates are NZ date-only lodge nights.
 
 ## When you'd use it
 
@@ -303,7 +303,7 @@ written to the audit log as `promo_code.guest_lookup` (see the
 | --- | --- | --- | --- |
 | Code | The text members enter | — | Required; auto-uppercased |
 | Discount Type | Percentage / Fixed Amount / Free Nights / Fixed Price per Night | Percentage | Reveals type-specific fields |
-| Percentage / Amount / Free nights / Fixed nightly price | The discount value | — | Percent 1–100; money in dollars stored as cents |
+| Percentage / Amount / Free nights / Fixed nightly price | The discount value | — | Percent 1–100; money as a plain number such as `25.00`, stored as cents |
 | Fixed nightly mode | Set everyone to this price, or use as a cap | Cap only | Fixed-price type only |
 | Max nightly value covered | Cap the discount applied to any one night | unlimited | Percentage and Free Nights only |
 | Usage limits | Guests/booking, unique members, uses/member, total redemptions | unlimited | Blank = no limit; only applications that gave a benefit count |

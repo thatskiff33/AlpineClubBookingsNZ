@@ -224,6 +224,43 @@ describe("useSectionEditState", () => {
     expect(result.current.success).toBe("Saved");
   });
 
+  // #5752: a save made of two requests stores the first part as soon as its
+  // request answers, so a failure in the second leaves only that part dirty.
+  it("keeps what `reseed` stored when a later request of the same save fails", async () => {
+    let fail = true;
+    const save = vi.fn(async (draft: Draft): Promise<Draft> => {
+      if (!fail) return draft;
+      fail = false;
+      // The first request stores a clamped size; the second then fails.
+      section.current.reseed({ minGroupSize: draft.minGroupSize + 1 });
+      throw new ApiRefusalError("The second part was not saved.");
+    });
+    const { result: section } = renderSection({ save });
+
+    act(() => section.current.startEditing());
+    act(() => section.current.setDraft({ minGroupSize: 9, enabled: true }));
+    await act(async () => {
+      await section.current.save();
+    });
+
+    expect(section.current.error).toBe("The second part was not saved.");
+    expect(section.current.editing).toBe(true);
+    // The stored part is re-seeded in both; the unsaved part is still dirty.
+    expect(section.current.saved).toEqual({ minGroupSize: 10, enabled: false });
+    expect(section.current.draft).toEqual({ minGroupSize: 10, enabled: true });
+    expect(section.current.dirty).toBe(true);
+
+    await act(async () => {
+      await section.current.save();
+    });
+    // The retry is compared with the re-seeded snapshot.
+    expect(save).toHaveBeenLastCalledWith(
+      { minGroupSize: 10, enabled: true },
+      { minGroupSize: 10, enabled: false },
+    );
+    expect(section.current.saved).toEqual({ minGroupSize: 10, enabled: true });
+  });
+
   it("computes the success message from the saved value when it is conditional", async () => {
     const { result } = renderSection({
       successMessage: (saved) => (saved.enabled ? "On." : "Off."),
@@ -541,6 +578,62 @@ describe("useSectionEditState", () => {
       expect(result.current.success).toBe("");
       // Reloading drops back to read-only, discarding any in-flight edit.
       expect(result.current.editing).toBe(false);
+    });
+
+    // #5752: the Xero Account Mappings panel must not read until it is opened
+    // and Xero is connected, so the caller decides when the load runs.
+    it("with loadOnMount false, loads nothing until the section asks, then loads as on mount", async () => {
+      const load = vi.fn(async () => ({ minGroupSize: 8, enabled: true }));
+      const { result } = renderHook(() =>
+        useSectionEditState<Draft>({
+          load,
+          loadErrorFallback: LOAD_FALLBACK,
+          loadOnMount: false,
+          save: async (draft) => draft,
+          successMessage: "Saved",
+          saveErrorFallback: SAVE_FALLBACK,
+        }),
+      );
+
+      await act(async () => {});
+      expect(load).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(false);
+      expect(result.current.draft).toBeNull();
+
+      await act(async () => {
+        await result.current.reload();
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(result.current.draft).toEqual({ minGroupSize: 8, enabled: true });
+      expect(result.current.saved).toEqual({ minGroupSize: 8, enabled: true });
+    });
+
+    it("reload runs the loader it is given in place of `load`, for that one request", async () => {
+      const load = vi.fn(async () => ({ minGroupSize: 8, enabled: true }));
+      const { result } = renderHook(() =>
+        useSectionEditState<Draft>({
+          load,
+          loadErrorFallback: LOAD_FALLBACK,
+          save: async (draft) => draft,
+          successMessage: "Saved",
+          saveErrorFallback: SAVE_FALLBACK,
+        }),
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => {
+        await result.current.reload(async () => ({ minGroupSize: 2, enabled: false }));
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(result.current.saved).toEqual({ minGroupSize: 2, enabled: false });
+
+      // Its failure is worded as `load`'s is.
+      await act(async () => {
+        await result.current.reload(async () => {
+          throw new Error("Failed to fetch");
+        });
+      });
+      expect(result.current.error).toBe(LOAD_FALLBACK);
     });
   });
 

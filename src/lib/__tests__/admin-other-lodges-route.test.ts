@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
@@ -17,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   syncOwnOtherLodgesFromFees: vi.fn(),
   otherLodgeFeesProblem: vi.fn(),
   uploadOtherClubsAfterSave: vi.fn(),
+  // The club's currency, switched per test (ALP-877); NZD unless a test says so.
+  clubCurrency: "NZD",
+}));
+
+vi.mock("@/lib/club-format-server", () => ({
+  clubFormatValues: async () => ({ currencyCode: mocks.clubCurrency, locale: "en-NZ" }),
 }));
 
 // Server onboarding B4: a save of the club's own lodge uploads it straight
@@ -78,6 +84,7 @@ vi.mock("@/lib/prisma", () => {
 import * as listRoute from "@/app/api/admin/other-lodges/route";
 import * as itemRoute from "@/app/api/admin/other-lodges/[id]/route";
 import { OTHER_LODGE_NOT_OWNED_CODE } from "@/lib/other-lodges";
+import { FEES_FILL_NOT_NZD_TEXT } from "@/lib/servernz-rate";
 
 const { GET } = listRoute;
 const { PATCH } = itemRoute;
@@ -796,6 +803,38 @@ describe("PATCH /api/admin/other-lodges/[id]: rates and dates from the Fees page
     expect(response.status).toBe(200);
     expect(mocks.update.mock.calls[0][0].data).toEqual({ winterRateAdultCents: 9900 });
     expect(mocks.syncOwnOtherLodgesFromFees).not.toHaveBeenCalled();
+  });
+
+  describe("for a club whose currency is not the central server's (ALP-877)", () => {
+    beforeEach(() => {
+      mocks.clubCurrency = "EUR";
+    });
+    afterEach(() => {
+      mocks.clubCurrency = "NZD";
+    });
+
+    it("refuses turning the switch on, with the reason, and saves and fills nothing", async () => {
+      mocks.findUnique.mockResolvedValue(record({ ratesFromFees: false }));
+      const response = await PATCH(jsonRequest("PATCH", { ratesFromFees: true, bedCapacity: 12 }), params("ol-1"));
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe(FEES_FILL_NOT_NZD_TEXT);
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.syncOwnOtherLodgesFromFees).not.toHaveBeenCalled();
+    });
+
+    it("still lets the switch be turned off, and the typed rates saved", async () => {
+      mocks.findUnique.mockResolvedValue(record({ ratesFromFees: true }));
+      const response = await PATCH(jsonRequest("PATCH", { ...sentRatesAndDates, ratesFromFees: false }), params("ol-1"));
+      expect(response.status).toBe(200);
+      expect(mocks.update.mock.calls[0][0].data).toMatchObject({ ratesFromFees: false, winterRateAdultCents: 9900 });
+    });
+
+    it("still saves the rest of a lodge whose switch was already stored on", async () => {
+      mocks.findUnique.mockResolvedValue(record({ ratesFromFees: true }));
+      const response = await PATCH(jsonRequest("PATCH", { ratesFromFees: true, bedCapacity: 12 }), params("ol-1"));
+      expect(response.status).toBe(200);
+      expect(mocks.update.mock.calls[0][0].data).toEqual({ bedCapacity: 12 });
+    });
   });
 
   it("refuses a switch that is not true or false", async () => {

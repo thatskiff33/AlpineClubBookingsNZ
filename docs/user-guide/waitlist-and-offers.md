@@ -68,7 +68,7 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
 | After accepting | Pay as normal; a cross-lodge accept creates a fresh booking at that lodge |
 | Leaving the waitlist | Open the waitlisted booking (or the one holding an offer) and cancel it — nothing was paid, so there is no refund to work out |
 
-Prices are shown in dollars. The cross-lodge alternate-lodge behaviour follows
+Prices are shown in the club's currency. The cross-lodge alternate-lodge behaviour follows
 the club's multi-lodge configuration.
 
 ## Troubleshooting

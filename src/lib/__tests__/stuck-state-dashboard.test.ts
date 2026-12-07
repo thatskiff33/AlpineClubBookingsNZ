@@ -393,8 +393,8 @@ describe("getStuckStateDashboard", () => {
           severity: "critical",
           owner: "Finance",
           count: 3,
-          summary: "Xero changed the GST on 3 invoices after the app sent it. Until someone in finance checks them and resumes, "
-            + "new invoices go to Xero without the club's own GST figures and Xero works the GST out itself.",
+          summary: "Xero changed the GST on 3 invoices and credit notes after the app sent it. Until someone in finance checks them and resumes, "
+            + "new invoices and credit notes go to Xero without the club's own GST figures and Xero works the GST out itself.",
         }),
         expect.objectContaining({
           id: "email-token-recovery",

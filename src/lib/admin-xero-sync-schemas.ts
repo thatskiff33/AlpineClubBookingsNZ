@@ -132,8 +132,8 @@ export const xeroForceSyncFields = {
 export const xeroForceSyncBodySchema = z.object(xeroForceSyncFields);
 
 /**
- * `POST /api/admin/xero/tax-override-pause/clear`: the flagged invoices the
- * officer checked in Xero, what they found, and their confirmation (#5208).
+ * `POST /api/admin/xero/tax-override-pause/clear`: the flagged invoices and
+ * credit notes the officer checked in Xero, what they found, and their confirmation (#5208).
  */
 export const xeroTaxOverridePauseClearBodySchema = z
   .object({

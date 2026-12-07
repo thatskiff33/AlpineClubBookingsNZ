@@ -215,7 +215,7 @@ guide.
 | Cancel an unpaid booking | No payment was taken, so no refund — the booking is simply cancelled |
 | Confirmation/cancellation email missing | The booking page always shows the true current state |
 
-All amounts are shown in dollars. Refund/credit timing and eligibility follow the
+All amounts are shown in the club's currency. Refund/credit timing and eligibility follow the
 [refund & credit lifecycle](../STATE_MACHINES.md#refund-and-credit-lifecycle).
 
 ## Cancelling your membership

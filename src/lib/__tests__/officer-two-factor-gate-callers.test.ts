@@ -133,18 +133,10 @@ describe("authenticator enrolment for a required officer (#4618)", () => {
     ).toBeNull();
   });
 
-  it("refuses to replace an enrolled factor before the module challenge is passed", () => {
-    expect(
-      authenticatorEnrolmentBlock({
-        twoFactorRequired: true,
-        twoFactorVerified: false,
-        officerTwoFactorRequired: true,
-        twoFactorSatisfiesOfficer: false,
-        twoFactorEnabled: true,
-        twoFactorMethod: "EMAIL",
-      })?.status,
-    ).toBe(403);
-    // Not yet enrolled: the module asks them to enrol, so they may.
+  it("allows a required officer with no factor yet to enrol while the module challenge is owed", () => {
+    // The module asks them to enrol, so they may. An officer who already
+    // holds a factor is asked to finish signing in first by the routes'
+    // shared check (two-factor-routes.test.ts).
     expect(
       authenticatorEnrolmentBlock({
         twoFactorRequired: true,
