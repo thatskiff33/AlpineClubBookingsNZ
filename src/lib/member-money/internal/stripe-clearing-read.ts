@@ -1,5 +1,5 @@
 import type { MemberMoneySide, Prisma } from "@prisma/client";
-import { memberMoneyEventKeys } from "./keys";
+import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 
 /**
  * Every leg the journal has posted to Stripe clearing, with the event that
@@ -24,10 +24,19 @@ export interface StripeClearingLeg {
   amountCents: number;
 }
 
-/** The prefix one builder puts before its id, read from the builder so the two cannot drift. */
-const prefixOf = (build: (id: string) => string) => build("x").slice(0, -1);
-const CAPTURE_PREFIX = prefixOf(memberMoneyEventKeys.capture);
-const REFUND_PREFIX = prefixOf(memberMoneyEventKeys.refund);
+const CAPTURE_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.capture);
+const REFUND_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.refund);
+
+/**
+ * The journal side of classification, from the legs: the events that moved clearing, and the events a reversal
+ * journal reversed. The one derivation, for the report and its tests.
+ */
+export function journalKeysOfStripeClearingLegs(legs: readonly StripeClearingLeg[]) {
+  return {
+    journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)) as ReadonlySet<string>,
+    reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))) as ReadonlySet<string>,
+  };
+}
 
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
   const lines = await db.memberMoneyLine.findMany({
