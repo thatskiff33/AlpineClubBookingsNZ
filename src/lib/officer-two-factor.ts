@@ -83,8 +83,9 @@ export function officerAssignmentsFromMember(member: {
 }
 
 /**
- * Set the grace stamp once, with the database clock, only while it is still
- * null. A second refresh updates nothing. Returns the stamp now stored, which
+ * Set the grace stamp once, with the app's clock (the database's NOW() is
+ * written in its own time zone into a column that holds UTC), only while it
+ * is still null. A second refresh updates nothing. Returns the stamp now stored, which
  * may be the other refresh's. A reset of a required officer writes the stamp
  * itself if it was still null (`clearMemberSecondFactors`), so this never
  * opens grace after such a reset; a member reset before the rule reached them
@@ -96,7 +97,7 @@ export async function stampOfficerGraceStart(memberId: string): Promise<{
 }> {
   await prisma.$executeRaw`
     UPDATE "Member"
-    SET "twoFactorGraceStartedAt" = NOW()
+    SET "twoFactorGraceStartedAt" = ${new Date()}
     WHERE "id" = ${memberId}
       AND "twoFactorGraceStartedAt" IS NULL
   `;

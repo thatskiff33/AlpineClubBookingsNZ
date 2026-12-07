@@ -66,7 +66,11 @@ function graceStampBinding(): unknown {
     (strings as readonly string[]).join("?").includes("twoFactorGraceStartedAt"),
   );
   expect(stamping).toBeDefined();
-  return stamping?.[1];
+  // The value bound right after `WHEN`: the template part before value k is strings[k].
+  const strings = stamping![0] as readonly string[];
+  const k = strings.findIndex((part) => part.trimEnd().endsWith("WHEN"));
+  expect(k).toBeGreaterThanOrEqual(0);
+  return stamping![k + 1];
 }
 
 function reset() {

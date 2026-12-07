@@ -1,9 +1,9 @@
 /**
  * Real-PostgreSQL proofs for the officer two-factor rule (#4618).
  *
- * The grace stamp is one set-if-null `UPDATE … NOW()`: two concurrent
- * refreshes store one stamp and both read it back. A reset of a required
- * officer closes their grace with the reset's own NOW(), once officer sign-in
+ * The grace stamp is one set-if-null `UPDATE`: two concurrent refreshes store
+ * one stamp and both read it back. A reset of a required officer closes their
+ * grace with the reset's own instant, once officer sign-in
  * is on (`officerRuleLive`, passed here; production reads the release
  * switch); a member reset before
  * the rule reached them is still stamped on first exposure. A reset racing an enrolment from a session issued before it
@@ -16,7 +16,7 @@
  * `concurrency_race_1881` marker). The race harness imports this file.
  */
 import type { PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 
@@ -43,7 +43,11 @@ let twoFactor: typeof import("@/lib/two-factor");
   () => {
     beforeAll(async () => {
       assertSafeRaceDbUrl(RACE_DB_URL, LABEL);
-      process.env.DATABASE_URL = RACE_DB_URL;
+      // The shipped compose file runs PostgreSQL in Pacific/Auckland, so the
+      // code under test writes through connections in that zone (#4620).
+      const appUrl = new URL(RACE_DB_URL);
+      appUrl.searchParams.set("options", "-c timezone=Pacific/Auckland");
+      process.env.DATABASE_URL = appUrl.toString();
       savedAuthSecret.value = process.env.AUTH_SECRET;
       savedAuthSecret.saved = true;
       process.env.AUTH_SECRET ??= "officer-two-factor-race-secret";
@@ -129,6 +133,36 @@ let twoFactor: typeof import("@/lib/two-factor");
       expect(again.graceStartedAt?.getTime()).toBe(first.graceStartedAt?.getTime());
     });
 
+    // #4620: the columns hold UTC without a zone. A stamp taken from the
+    // database's NOW() in a Pacific/Auckland session lands hours ahead, and a
+    // reset that far ahead refuses every new session until then.
+    it("stamps the reset and the grace start at the app's instant, whatever the database's zone", async () => {
+      await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
+      const { timezone } = (
+        await (await import("@/lib/prisma")).prisma.$queryRaw<{ timezone: string }[]>`
+          SELECT current_setting('TimeZone') AS timezone`
+      )[0]!;
+      expect(timezone).toBe("Pacific/Auckland");
+
+      const stamped = await officer.stampOfficerGraceStart(MEMBER);
+      expect(Math.abs(stamped.graceStartedAt!.getTime() - Date.now())).toBeLessThan(60_000);
+
+      await prisma.member.update({ where: { id: MEMBER }, data: { twoFactorGraceStartedAt: null } });
+      const result = await reset.clearMemberSecondFactors({
+        memberId: MEMBER,
+        actor: { kind: "admin", memberId: ADMIN },
+        officerRuleLive: true,
+      });
+      expect(result.ok).toBe(true);
+      const row = await prisma.member.findUnique({
+        where: { id: MEMBER },
+        select: { factorsResetAt: true, sessionsRevokedAt: true, twoFactorGraceStartedAt: true },
+      });
+      expect(Math.abs(row!.factorsResetAt!.getTime() - Date.now())).toBeLessThan(60_000);
+      expect(row!.sessionsRevokedAt?.getTime()).toBe(row!.factorsResetAt!.getTime());
+      expect(row!.twoFactorGraceStartedAt?.getTime()).toBe(row!.factorsResetAt!.getTime());
+    });
+
     it("closes a required officer's grace at the reset", async () => {
       // Full Admin: required whatever a role definition says.
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
@@ -160,6 +194,8 @@ let twoFactor: typeof import("@/lib/two-factor");
       expect(cleared?.twoFactorGraceStartedAt).toBeNull();
       expect(cleared?.factorsResetAt).toBeInstanceOf(Date);
 
+      // Switch-on comes later than the reset; the frozen clock would not move.
+      vi.setSystemTime(new Date(Date.now() + 60_000));
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
       expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(false);
     });
@@ -190,6 +226,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       expect(cleared?.factorsResetAt).toBeInstanceOf(Date);
 
       // Promoted later: the first refresh that reaches them stamps grace.
+      vi.setSystemTime(new Date(Date.now() + 60_000));
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
       expect(stamped.graceStartedAt).toBeInstanceOf(Date);

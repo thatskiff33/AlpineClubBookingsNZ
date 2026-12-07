@@ -6645,14 +6645,14 @@ here runs except the reset: it also runs while the club-wide module is on
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
-required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = NOW(), set once)
+required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = now, the app clock, set once)
 in grace -> gated: club midnight after (first club date + grace days); 0 days gates at once
 gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth and the enrolment APIs answer
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
-  factors cleared, sessions ended, factorsResetAt = NOW(), member emailed;
-  a required officer's missing grace stamp is set to the same NOW()
+  factors cleared, sessions ended, factorsResetAt = now (the app clock), member emailed;
+  a required officer's missing grace stamp is set to the same instant
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
