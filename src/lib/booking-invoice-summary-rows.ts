@@ -35,3 +35,12 @@ export function bookingInvoiceAccountRows(summary: BookingInvoiceSummary): Booki
     { label: BALANCE_LABEL[summary.balanceWhen], cents: summary.balanceCents, emphasis: true },
   ];
 }
+
+/**
+ * Every row, charges then account: what the booking page's Invoice and credits
+ * card lists and the booking statement PDF prints (#5292), so the two cannot
+ * list different rows.
+ */
+export function bookingInvoiceSummaryRows(summary: BookingInvoiceSummary): BookingInvoiceSummaryRow[] {
+  return [...bookingInvoiceChargeRows(summary), ...bookingInvoiceAccountRows(summary)];
+}
