@@ -33,14 +33,17 @@ export type StripeEvidenceRefusal = { id: string; problem: string };
 
 export type StripeEvidenceMapping<T> = { ok: true; value: T } | ({ ok: false } & StripeEvidenceRefusal);
 
-/** Stripe's payout statuses and the schema's. The record is exhaustive over the SDK's union. */
-export const STRIPE_PAYOUT_STATUSES = {
+/**
+ * Stripe's payout statuses and the schema's. stripe-node types a payout's status as a plain string, so a status
+ * missing here is one the app does not know, and is refused.
+ */
+const STRIPE_PAYOUT_STATUSES: Readonly<Record<string, StripePayoutStatus>> = {
   pending: "PENDING",
   in_transit: "IN_TRANSIT",
   paid: "PAID",
   failed: "FAILED",
   canceled: "CANCELED",
-} as const satisfies Record<Stripe.Payout["status"], StripePayoutStatus>;
+};
 
 /** The frozen `fee_details` component as stored: Stripe's own fields, the application named by id. */
 export type StoredFeeDetail = { type: string; amount: number; currency: string; description: string | null; application: string | null };
@@ -109,7 +112,7 @@ export function payoutHead(payout: Stripe.Payout): StripeEvidenceMapping<StripeP
   const id = isId(payout.id) ? payout.id : String(payout.id);
   const refuse = (problem: string) => ({ ok: false as const, id, problem });
   if (!isId(payout.id)) return refuse("it has no Stripe id");
-  const status = Object.hasOwn(STRIPE_PAYOUT_STATUSES, payout.status) ? STRIPE_PAYOUT_STATUSES[payout.status] : undefined;
+  const status = typeof payout.status === "string" && Object.hasOwn(STRIPE_PAYOUT_STATUSES, payout.status) ? STRIPE_PAYOUT_STATUSES[payout.status] : undefined;
   if (!status) return refuse(`its status ${String(payout.status)} is not one the app knows`);
   if (!isCents(payout.amount)) return refuse("its amount is not integer cents");
   if (!isCurrency(payout.currency)) return refuse("its currency is not a three-letter code");

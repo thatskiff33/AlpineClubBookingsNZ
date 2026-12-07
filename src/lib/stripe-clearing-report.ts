@@ -27,6 +27,7 @@
  * transaction and every database figure is from one instant.
  */
 import { Prisma, type PrismaClient, type StripePayoutStatus } from "@prisma/client";
+import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import {
@@ -103,7 +104,8 @@ const matchKey = (eventKey: string, reversal: boolean) => `${reversal ? "reversa
 
 function payoutSummary(payout: ClearingPayout, context: StripeBalanceClassificationContext) {
   const head = { id: payout.id, status: payout.status, automatic: payout.automatic, amountCents: payout.amountCents,
-    arrivalDate: payout.arrivalDate?.toISOString().slice(0, 10) ?? null, stripeCreatedAt: payout.stripeCreatedAt.toISOString() };
+    // A `@db.Date` column: its UTC midnight encodes Stripe's bank date (INV-DATE-010).
+    arrivalDate: payout.arrivalDate ? calendarDateOfDateOnlyInstant(requireInstant(payout.arrivalDate)) : null, stripeCreatedAt: payout.stripeCreatedAt.toISOString() };
   if (!payout.composition.listable) return { ...head, attributable: false as const, reason: payout.composition.reason };
   let capturesCents = 0, refundsCents = 0, otherCents = 0, payoutCents = 0;
   const carried = payout.composition.transactions;

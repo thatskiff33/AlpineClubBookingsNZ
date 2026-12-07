@@ -64,7 +64,7 @@ describe("balanceTransactionEvidence", () => {
     [{ fee_details: [{ type: "stripe_fee", amount: "190", currency: "nzd" }] }, "a fee_details component is malformed"],
     [{ id: "" }, "it has no Stripe id"],
   ])("refuses a transaction that does not add up or is malformed: %o", (patch, problem) => {
-    expect(balanceTransactionEvidence(txn(patch))).toEqual({ ok: false, id: patch.id ?? "txn-1", problem });
+    expect(balanceTransactionEvidence(txn(patch))).toEqual({ ok: false, id: (patch as { id?: string }).id ?? "txn-1", problem });
   });
 });
 

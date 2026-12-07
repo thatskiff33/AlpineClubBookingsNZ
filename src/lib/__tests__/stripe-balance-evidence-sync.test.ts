@@ -87,7 +87,9 @@ describe("syncStripeBalanceEvidence", () => {
     const first = await syncStripeBalanceEvidence({ now: NOW, db: tables.db });
     expect(first).toMatchObject({ outcome: "swept", since: new Date(NOW.getTime() - STRIPE_EVIDENCE_OVERLAP_MS).toISOString(),
       transactionsRead: 3, transactionsInserted: 3, payoutsRead: 1, payoutsInserted: 1, refused: [] });
-    expect(log.indexOf("write")).toBeGreaterThan(log.findLastIndex((entry) => entry.startsWith("stripe")));
+    const lastStripe = log.map((entry) => entry.startsWith("stripe")).lastIndexOf(true);
+    expect(lastStripe).toBeGreaterThan(-1);
+    expect(log.indexOf("write")).toBeGreaterThan(lastStripe);
     expect(tables.payouts.get(payout.id)).toMatchObject({ status: "PENDING", automatic: true, amountCents: 2810 });
     expect(tables.evidence.get("txn-1")).toMatchObject({ paymentIntentId: intent.id, payoutId: null, feeCents: 190 });
     expect(tables.evidence.get("txn-3")).toMatchObject({ type: "payout", payoutId: payout.id });

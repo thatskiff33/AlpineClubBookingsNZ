@@ -102,9 +102,12 @@ export function stripeTransport(fake: StripeFake) {
     if (dispute) return { ...dispute, object: "dispute", currency: currency(dispute.payment_intent) };
     throw new Error(`The Stripe test transport cannot expand source ${id}`);
   };
-  const txnWire = ({ paidOutBy: _paidOutBy, ...t }: FakeTxn, expand: string[] = []) => {
+  // `paidOutBy` is the fake's own bookkeeping, not a Stripe field: it never leaves.
+  const txnWire = (txn: FakeTxn, expand: string[] = []) => {
     const unknown = expand.filter(field => field !== "data.source");
     if (unknown.length) throw new Error(`The Stripe test transport does not model expand ${unknown.join(", ")}`);
+    const t: Omit<FakeTxn, "paidOutBy"> & { paidOutBy?: string | null } = { ...txn };
+    delete t.paidOutBy;
     return { ...t, object: "balance_transaction", available_on: t.created, status: "available", description: null, exchange_rate: null,
       source: expand.length ? sourceWire(t.source) : t.source };
   };
