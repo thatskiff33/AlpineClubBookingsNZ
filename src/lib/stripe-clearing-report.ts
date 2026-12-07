@@ -26,10 +26,11 @@
  * in one READ ONLY RepeatableRead snapshot, so no Stripe call sits in a
  * transaction and every database figure is from one instant.
  */
-import { Prisma, type PrismaClient, type StripePayoutStatus } from "@prisma/client";
+import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
+import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import {
   classifyStripeBalanceTransaction,
   type StripeBalanceClass,
@@ -266,8 +267,7 @@ export async function readStripeClearingReport(
     }
   }
 
-  const input = await db.$transaction(async (tx) => {
-    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  const input = await withReadOnlySnapshot(db, async (tx) => {
     const transactions = await tx.stripeBalanceTransactionEvidence.findMany({ where: { stripeCreatedAt: { gte: from, lt: to } }, select: TRANSACTION_SELECT, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
     const coverage = await tx.stripeBalanceTransactionEvidence.aggregate({ _min: { stripeCreatedAt: true }, _max: { stripeCreatedAt: true } });
     const heads = await tx.stripePayout.findMany({ where: { id: { in: payoutIds } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
@@ -289,6 +289,6 @@ export async function readStripeClearingReport(
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.
       payouts: heads.map((head) => ({ ...head, composition: compositions.get(head.id)! })),
     } satisfies StripeClearingReportInput;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
+  }, { timeout: 60_000 });
   return buildStripeClearingReport(input);
 }
