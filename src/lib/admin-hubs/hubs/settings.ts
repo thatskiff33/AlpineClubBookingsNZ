@@ -7,7 +7,10 @@ import { defineHub } from "../define";
  * #4468), and put the AI help assistant in Help & system.
  *
  * C12 part 1 (#4809) moved `setup` (with `finance` and `foundations`) and the
- * four wizards under `/admin/settings`; the other nine pages follow in part 2.
+ * four wizards under `/admin/settings`; part 2 (#4809) moved the other nine
+ * pages (`modules`, `security`, `access-roles`, `privacy-retention`,
+ * `club-time`, `club-format`, `environment`, `config-transfer`,
+ * `integrations`), so every page of this hub has moved.
  *
  * `setup` holds only this hub's pages since S1 (#4796) retired the three that
  * belonged to other hubs (`setup/booking-rules`, `setup/cancellation`,

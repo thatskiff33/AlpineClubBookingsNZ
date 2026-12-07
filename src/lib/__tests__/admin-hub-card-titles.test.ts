@@ -173,7 +173,7 @@ describe("admin hub cards are titled with their page's registry label", { timeou
     expect(checked).toContain(
       'src/app/(admin)/admin/lodge-ops/display/page.tsx: adminHref("display-builder")',
     );
-    expect(checked).toContain('src/app/(admin)/admin/integrations/page.tsx: adminHref("stripe-setup")');
+    expect(checked).toContain('src/app/(admin)/admin/settings/integrations/page.tsx: adminHref("stripe-setup")');
     expect(checked).toContain(
       'src/app/(admin)/admin/membership/membership-setup/page.tsx: adminLink("membership-types").href',
     );
