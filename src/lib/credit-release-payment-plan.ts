@@ -3,6 +3,7 @@ import { PaymentSource, PaymentStatus } from "@prisma/client";
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 
 /**
  * WHICH CARD CAPTURES PAID FOR CREDIT-RELEASE MONEY, AND HOW MUCH OF EACH
@@ -60,6 +61,24 @@ export type CreditReleasePaymentPlan = {
 /** Captured and not given back in full: money the club holds. */
 export function isHeldCapture(status: PaymentStatus): boolean {
   return status === PaymentStatus.SUCCEEDED || status === PaymentStatus.PARTIALLY_REFUNDED;
+}
+
+/**
+ * #4380 (`INV-PAY-110`, `INV-PAY-144`): THE LEDGER AS THESE CAPTURES LANDED,
+ * whatever was refunded since - each named capture's row read as SUCCEEDED. A
+ * refund turns the row REFUNDED or PARTIALLY_REFUNDED and the plan below then
+ * drops or holds it. The one spelling (`INV-SSOT`) for the two readers that
+ * must not lose it: the receipt verdict's share
+ * (`readCreditReleaseCaptureShareAsCaptured`), and the sweep, for a late
+ * capture that still owes its receipt after its refund
+ * (`sweepRecordsRefundedLateCapture`).
+ */
+export function ledgerRowsAsCaptured(rows: readonly AskLedgerRow[], paymentIntentIds: ReadonlySet<string>): AskLedgerRow[] {
+  return rows.map((row) =>
+    row.stripePaymentIntentId !== null && paymentIntentIds.has(row.stripePaymentIntentId) && isCapturedTransactionStatus(row.status)
+      ? { ...row, status: PaymentStatus.SUCCEEDED }
+      : row,
+  );
 }
 
 export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): CreditReleasePaymentPlan {

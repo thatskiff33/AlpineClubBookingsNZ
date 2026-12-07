@@ -1,15 +1,16 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { PaymentStatus, PaymentTransactionKind } from "@prisma/client";
+import { PaymentTransactionKind } from "@prisma/client";
 
 import {
   creditReleaseShareFromPlan,
+  ledgerRowsAsCaptured,
   planCreditReleasePayments,
   type AskLedgerRow,
+  type CreditReleasePaymentPlan,
 } from "@/lib/credit-release-payment-plan";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -47,12 +48,16 @@ export async function readCreditReleaseCaptureShareAsCaptured(
   paymentIntentId: string,
   store: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
 ): Promise<CreditReleaseCaptureShare> {
-  const rows = (await readAskLedger(paymentIntentId, store)).map((row) =>
-    row.stripePaymentIntentId === paymentIntentId && isCapturedTransactionStatus(row.status)
-      ? { ...row, status: PaymentStatus.SUCCEEDED }
-      : row,
-  );
-  return creditReleaseShareFromPlan(planCreditReleasePayments(rows), paymentIntentId);
+  return creditReleaseShareFromPlan(await readCreditReleasePlanAsCaptured(paymentIntentId, store), paymentIntentId);
+}
+
+/** The plan that share is read off, for a reader that also needs its request rows. */
+export async function readCreditReleasePlanAsCaptured(
+  paymentIntentId: string,
+  store: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
+): Promise<CreditReleasePaymentPlan> {
+  const rows = await readAskLedger(paymentIntentId, store);
+  return planCreditReleasePayments(ledgerRowsAsCaptured(rows, new Set([paymentIntentId])));
 }
 
 /** The payment's ADDITIONAL rows, oldest first: the chain both shares fold. None for an unknown intent. */
