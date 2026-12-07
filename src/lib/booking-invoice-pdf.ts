@@ -16,6 +16,7 @@
  * document kit's (`booking-document-pdf.ts`), which the statement (#5292) draws
  * with too.
  */
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import {
   BOOKING_INVOICE_NOT_YET_APPROVED,
   BOOKING_INVOICE_NOT_YET_APPROVED_NOTE,
@@ -119,7 +120,7 @@ export function renderBookingInvoicePdf(data: BookingInvoiceData, format: ClubFo
   drawLineTable(p, data.lines);
   // The total, then the account rows the booking page's card shows, in its words.
   drawAmountRows(p, [
-    { label: `Total (${format.currencyCode})`, cents: data.totalCents, bold: true },
+    { label: amountFieldLabel("Total", format), cents: data.totalCents, bold: true },
     ...data.accountRows.map((row) => ({ label: row.label, cents: row.cents, bold: row.emphasis })),
   ]);
 

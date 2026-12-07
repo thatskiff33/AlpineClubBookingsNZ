@@ -7,6 +7,7 @@
  * line naming where the documents of record are. No GST wording, bank details
  * or line items.
  */
+import { amountFieldLabel } from "@/lib/amount-field-copy";
 import {
   LINE,
   PAGE,
@@ -80,7 +81,7 @@ export function renderBookingStatementPdf(data: BookingStatementData, format: Cl
   drawBillToAndStay(p, data);
   if (data.invoiceUpdateNotice) drawUpdateNotice(p, data.invoiceUpdateNotice);
 
-  drawHeading(p, `Account (${format.currencyCode})`);
+  drawHeading(p, amountFieldLabel("Account", format));
   drawAmountRows(
     p,
     data.rows.map((row) => ({ label: row.label, cents: row.cents, bold: row.emphasis })),
