@@ -630,7 +630,7 @@ describe("prepareBookingInvoiceDownload", () => {
       ["a linked guest", booking(), "guest-1", "USER", XERO_ON],
       ["a stranger", booking(), "stranger-1", "USER", XERO_ON],
       ["a content officer", booking(), "content-1", "ADMIN_CONTENT", XERO_ON],
-      ["a club with Xero off (its generated invoice has no statement)", offBooking(), OWNER_ID, "USER", XERO_OFF],
+      ["a Xero-off booking pointed at the club", offBooking(), OWNER_ID, "USER", XERO_OFF],
       ["a booking the club is asked about (a further invoice)", booking({}, { transactions: [{}] }), OWNER_ID, "USER", XERO_ON],
       ["a cancelled booking", booking({ status: "CANCELLED" }), OWNER_ID, "USER", XERO_ON],
       ["a booking with no invoice", booking({}, { xeroInvoiceId: null, xeroInvoiceNumber: null }), OWNER_ID, "USER", XERO_ON],
@@ -641,6 +641,21 @@ describe("prepareBookingInvoiceDownload", () => {
       expect(d.renderStatement).not.toHaveBeenCalled();
       expect(d.renderGenerated).not.toHaveBeenCalled();
       noXeroCalls(d);
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("refuses a club with Xero off, whose generated invoice has no statement beside it", async () => {
+      const d = deps({
+        loadBooking: vi.fn(async () => offBooking()),
+        modules: vi.fn(async () => XERO_OFF),
+        offer: (input: Parameters<typeof resolveBookingInvoiceOffer>[0]) => resolveBookingInvoiceOffer(input, noXeroDocuments),
+      });
+      // The invoice itself is on offer (GENERATED); the statement is not.
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), { kind: "INVOICE" }, request, d)).toMatchObject({ kind: "PDF" });
+      vi.clearAllMocks();
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).toEqual({ kind: "NOT_FOUND" });
+      expect(d.renderStatement).not.toHaveBeenCalled();
       expect(chargeBookingLimit).not.toHaveBeenCalled();
       expect(createAuditLog).not.toHaveBeenCalled();
     });
