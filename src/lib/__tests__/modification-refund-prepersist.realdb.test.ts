@@ -60,6 +60,8 @@ let ledgerRows: typeof import("@/lib/payment-transactions");
 let application: typeof import("@/lib/member-money/internal/application-read");
 let applicationState: typeof import("@/lib/member-money/internal/application-state");
 let restoreInline: (() => void) | undefined;
+// ALP-879: off for a case that proves an edit's whole outcome, after-commit work included; on again before each case.
+let crashInline = true;
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 async function clean(): Promise<void> {
@@ -330,7 +332,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     const settlement = await import("@/lib/booking-modification-settlement");
     const original = settlement.executeBookingModificationRefund;
     const spy = vi.spyOn(settlement, "executeBookingModificationRefund").mockImplementation((input) => {
-      if (input.bookingId === BOOKING) throw CRASH;
+      if (crashInline && input.bookingId === BOOKING) throw CRASH;
       return original(input);
     });
     restoreInline = () => spy.mockRestore();
@@ -370,6 +372,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
 
   beforeEach(async () => {
     resetStripeRaceHooks();
+    crashInline = true;
     await clean();
   });
 
@@ -740,12 +743,34 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     });
 
     // Review of #5290 (item 9), ALP-857: account credit is the member's other choice, and the same row holds it,
-    // whether or not the booking's charge is in the journal.
-    it.each([true, false])("account credit on it, with no ledger rows, is held once against the payment (journal %s)", async (journaled) => {
+    // whether or not the booking's charge is in the journal. ALP-879: on every edit door that grants it, each of
+    // which lowers the price by $100 (one guest's two nights, or the second night for both guests).
+    // MUTATION, per door: dropping `journal` from its `createBookingModificationCredit` call (the guest removal's,
+    // the date change's at `booking-date-modification-service.ts`, the batch edit's `preparation.journal`) makes the
+    // allocation refuse with `RefundAllocationExceedsCapturedError`, and that door's two cases fail.
+    const creditDoors: Record<"guest removal" | "date change" | "batch edit", () => Promise<void>> = {
+      "guest removal": async () => {
+        expect(await remove("credit")).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+      },
+      "date change": async () => {
+        expect(await dates.modifyBookingDates({
+          bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN },
+          input: { checkIn: "2026-09-01", checkOut: "2026-09-02", settlementMethod: "credit" }, ipAddress: "127.0.0.1",
+        })).toMatchObject({ accountCreditAmountCents: 10_000 });
+        expect((await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING } })).finalPriceCents).toBe(10_000);
+      },
+      "batch edit": async () => {
+        const args = batchArgs();
+        expect(await batches.modifyBookingBatch({ ...args, input: { ...args.input, settlementMethod: "credit" } }))
+          .toMatchObject({ accountCreditAmountCents: 10_000 });
+        expect(await prisma.bookingGuest.count({ where: { id: LEAVING } })).toBe(0);
+      },
+    };
+    it.each(Object.keys(creditDoors).flatMap((door) => [true, false].map((journaled) => ({ door: door as keyof typeof creditDoors, journaled }))))(
+      "account credit on it by $door, with no ledger rows, is held once against the payment (journal $journaled)", async ({ door, journaled }) => {
       await seed("NO_STRIPE_RECORD", { journaled });
-      // MUTATION: allocating the credit with no journal context refuses here (`RefundAllocationExceedsCapturedError`).
-      const result = await remove("credit");
-      expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+      crashInline = false;
+      await creditDoors[door]();
       // The refunded total the credit wrote, and the same after a recount from the payment's rows (as `paidBackOnce`).
       expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
       await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
@@ -769,7 +794,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       // PR #5650 review (N4): the journal's own conservation check, as the hand-back cases' `journalCleared` runs it.
       const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
       expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
-      // ALP-857 review: the receipt collects exactly the live $100 charge left after the guest's removal, not the $200
+      // ALP-857 review: the receipt collects exactly the live $100 charge left after the edit, not the $200
       // it carries (the census above only brackets it). The edit's own entries post before the credit, so the receipt
       // posts after them; no production writer journals the member credit itself.
       expect(applicationState.memberMoneyApplicationTotals(state).collected).toBe(10_000);
