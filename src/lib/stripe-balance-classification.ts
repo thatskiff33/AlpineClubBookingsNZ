@@ -80,6 +80,7 @@ const CHARGE_TYPES = new Set(["charge", "payment"]);
 const REFUND_TYPES = new Set(["refund", "payment_refund"]);
 const REFUND_FAILURE_TYPES = new Set(["refund_failure", "payment_failure_refund"]);
 const PAYOUT_FAILURE_TYPES = new Set(["payout_failure", "payout_cancel"]);
+const DISPUTE_CATEGORIES = new Set(["dispute", "dispute_reversal"]);
 
 /**
  * The Stripe types a capture, a refund (or a refund failed later) and a payout returned carry, for a reader that must
@@ -110,7 +111,6 @@ export async function readStripeClassificationIds(
     disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
   };
 }
-const DISPUTE_CATEGORIES = new Set(["dispute", "dispute_reversal"]);
 
 /** A key builder refuses an id it could not tell apart from another; such an id matches no journal event. */
 function keyOf(build: (id: string) => string, id: string | null | undefined): string | null {
