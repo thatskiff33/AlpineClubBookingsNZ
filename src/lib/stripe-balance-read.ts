@@ -11,14 +11,21 @@
  * sweep must not wait stripe-node's default 80 seconds and its retries. Pages
  * are read one request at a time until Stripe says there are no more.
  *
- * The restricted key needs read access to "Balance transactions" and
- * "Payouts" (DEPLOYMENT.md); without it Stripe answers a permission error,
- * which the caller reports, never guesses around.
+ * A restricted key needs read access to balance transactions and payouts, plus
+ * the objects `expand: ["data.source"]` returns (charges, refunds, disputes);
+ * the exact dashboard permission names are unverified until the owner's sandbox
+ * capture (DEPLOYMENT.md). Without one, Stripe answers a permission error whose
+ * message names the refused resource; the caller reports that message, never
+ * guesses around it.
+ *
+ * A caller with a time budget passes `checkDeadline`, called before every
+ * request; it throws to stop the read, so no partial list is ever returned.
  */
 import "server-only";
 
 import type Stripe from "stripe";
 import { boundedStripeRequest, getStripe } from "@/lib/stripe";
+import { isStripeInvalidRequestError, readStripeErrorFields } from "@/lib/stripe-errors";
 import { getOperationalStripeSecretKey } from "@/lib/stripe-config";
 import { stripeTestClientOverride } from "@/lib/stripe-test-client-override";
 
@@ -36,10 +43,12 @@ type Page<T> = { data: T[]; has_more: boolean };
  */
 async function readAllPages<T extends { id: string }>(
   fetchPage: (startingAfter: string | undefined) => Promise<Page<T>>,
+  checkDeadline?: () => void,
 ): Promise<T[]> {
   const items: T[] = [];
   let startingAfter: string | undefined;
   for (;;) {
+    checkDeadline?.();
     const page = await fetchPage(startingAfter);
     items.push(...page.data);
     const last = page.data.at(-1);
@@ -70,6 +79,7 @@ export async function isStripeReadable(): Promise<boolean> {
 export async function listBalanceTransactionsSince(
   since: Date,
   until?: Date,
+  checkDeadline?: () => void,
 ): Promise<Stripe.BalanceTransaction[]> {
   const stripe = await getStripe();
   const created: Stripe.RangeQueryParam = { gte: stripeUnixSeconds(since) };
@@ -79,6 +89,7 @@ export async function listBalanceTransactionsSince(
       { created, limit: PAGE_SIZE, expand: ["data.source"], ...(startingAfter ? { starting_after: startingAfter } : {}) },
       boundedStripeRequest(STRIPE_BALANCE_READ_TIMEOUT_MS),
     ),
+    checkDeadline,
   );
 }
 
@@ -107,7 +118,7 @@ export async function listPayoutBalanceTransactions(payoutId: string): Promise<P
   } catch (error) {
     // Stripe refuses the payout filter for a manual payout with a 400 invalid request; any refusal of this one
     // filter means Stripe will not say what the payout carried, so it is reported, not retried another way.
-    if (isInvalidRequest(error)) return { listable: false, reason: error.message };
+    if (isStripeInvalidRequestError(error)) return { listable: false, reason: readStripeErrorFields(error).message };
     throw error;
   }
   if (transactions.length === 0) return { listable: false, reason: "Stripe lists no balance transactions for this payout." };
@@ -115,13 +126,14 @@ export async function listPayoutBalanceTransactions(payoutId: string): Promise<P
 }
 
 /** Every payout created at or after `since`. */
-export async function listPayoutsSince(since: Date): Promise<Stripe.Payout[]> {
+export async function listPayoutsSince(since: Date, checkDeadline?: () => void): Promise<Stripe.Payout[]> {
   const stripe = await getStripe();
   return readAllPages((startingAfter) =>
     stripe.payouts.list(
       { created: { gte: stripeUnixSeconds(since) }, limit: PAGE_SIZE, ...(startingAfter ? { starting_after: startingAfter } : {}) },
       boundedStripeRequest(STRIPE_BALANCE_READ_TIMEOUT_MS),
     ),
+    checkDeadline,
   );
 }
 
@@ -129,22 +141,4 @@ export async function listPayoutsSince(since: Date): Promise<Stripe.Payout[]> {
 export async function retrievePayout(payoutId: string): Promise<Stripe.Payout> {
   const stripe = await getStripe();
   return stripe.payouts.retrieve(payoutId, {}, boundedStripeRequest(STRIPE_BALANCE_READ_TIMEOUT_MS));
-}
-
-/**
- * The SDK puts its CLASS name in `type` (`stripe-errors.ts` explains why the API type is `rawType`); these two checks
- * want the class, which says what HTTP answer Stripe gave whatever the API type.
- */
-function isInvalidRequest(error: unknown): error is Error & { type: string } {
-  return error instanceof Error && (error as { type?: unknown }).type === "StripeInvalidRequestError";
-}
-
-/**
- * Whether a Stripe failure is the restricted key lacking a read permission:
- * Stripe answers 403 (`StripePermissionError`) for a restricted key without the
- * resource's read access. The sweep reports it as a warning for the operator to
- * grant, not as a failure every 15 minutes.
- */
-export function isStripePermissionError(error: unknown): boolean {
-  return error instanceof Error && (error as { type?: unknown }).type === "StripePermissionError";
 }

@@ -232,11 +232,13 @@ the tables, and the new one only adds rows.
 
 What you do, after the deploy, only if the club takes card payments:
 
-1. If the app's Stripe key is a restricted key (`rk_…`), grant it **Read**
-   access to **Balance transactions** and **Payouts**, as `DEPLOYMENT.md` →
-   "Stripe restricted key" lists. Until then Background Jobs shows a warning on
-   "Stripe balance evidence" and nothing is stored. A standard secret key
-   needs nothing.
+1. If the app's Stripe key is a restricted key (`rk_…`), grant it read access
+   to balance transactions and payouts, plus the objects they expand (charges,
+   refunds, disputes), as `DEPLOYMENT.md` → "Stripe restricted key" lists; the
+   dashboard's exact permission names are unverified until the owner's sandbox
+   capture. Until then Background Jobs shows a warning on "Stripe balance
+   evidence" quoting Stripe's refusal, which names what is missing, and nothing
+   is stored. A standard secret key needs nothing.
 2. The first run stores only the last 7 days. To store earlier history, run
    `pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>`
    ([`MAINTENANCE.md`](MAINTENANCE.md#back-fill-stripe-balance-evidence-m8-5069)).

@@ -34,10 +34,17 @@ describe("classifyStripeBalanceTransaction (#5069)", () => {
     expect(classify({ type: "refund_failure", reportingCategory: "refund_failure", stripeRefundId: "refund-journalled" }).class).toBe("MEMBER_REFUND_NOT_JOURNALLED");
   });
 
-  it("names a payment the app did not create by its intent or its charge, before any journal match", () => {
+  it("names a payment the app did not create by its intent or its charge, when the journal does not hold it", () => {
     expect(classify({ paymentIntentId: "intent-link" }).class).toBe("UNRECOGNISED_PAYMENT");
     expect(classify({ sourceId: "charge-link", paymentIntentId: "intent-other" }).class).toBe("UNRECOGNISED_PAYMENT");
-    expect(classify({ type: "refund", reportingCategory: "refund", paymentIntentId: "intent-link", stripeRefundId: "refund-journalled" }).class).toBe("UNRECOGNISED_PAYMENT");
+    expect(classify({ type: "refund", reportingCategory: "refund", paymentIntentId: "intent-link", stripeRefundId: "refund-unjournalled" }).class).toBe("UNRECOGNISED_PAYMENT");
+  });
+
+  it("lets a journal match win over an unrecognised-payment row: an intent matched and journalled later is the member's", () => {
+    expect(classify({ paymentIntentId: "intent-journalled", sourceId: "charge-link" }))
+      .toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey: "capture:intent-journalled", reversal: false } });
+    expect(classify({ type: "refund", reportingCategory: "refund", paymentIntentId: "intent-link", stripeRefundId: "refund-journalled" }))
+      .toEqual({ class: "MEMBER_REFUND_JOURNALLED", journal: { eventKey: "refund:refund-journalled", reversal: false } });
   });
 
   it("classes disputes, payouts, payout returns, adjustments and the rest by type and category", () => {

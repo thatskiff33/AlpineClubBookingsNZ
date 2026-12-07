@@ -22,6 +22,10 @@
  *    claim another sweep won first updates nothing and has no side effect. A
  *    status only moves forward (`STATE_MACHINES.md`, "Stripe payout head").
  *
+ * The cron's read has a time budget (`STRIPE_EVIDENCE_READ_BUDGET_MS`); past it the
+ * sweep gives up before writing and says to run the `--since` back-fill, which has
+ * none.
+ *
  * The window starts at `since` when given; else 7 days before the newest stored
  * transaction, so a transaction Stripe stamped earlier but listed late is still
  * read; else 7 days before now. Older history is the `--since` back-fill's.
@@ -33,7 +37,6 @@
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
-import { isStripeResourceMissingError } from "@/lib/stripe-errors";
 import {
   balanceTransactionEvidence,
   payoutHead,
@@ -41,8 +44,8 @@ import {
   type StripeEvidenceRefusal,
   type StripePayoutHead,
 } from "@/lib/stripe-balance-evidence";
+import { isStripePermissionError, isStripeResourceMissingError, readStripeErrorFields } from "@/lib/stripe-errors";
 import {
-  isStripePermissionError,
   isStripeReadable,
   listBalanceTransactionsSince,
   listPayoutsSince,
@@ -52,11 +55,23 @@ import {
 /** How far before the newest stored transaction each sweep reads again. */
 export const STRIPE_EVIDENCE_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * How long the cron's sweep may spend reading Stripe before it gives up, writing nothing. The payments cycle runs
+ * every 15 minutes with a 10-minute runtime bound and other tasks before this one, so a slow Stripe and a wide window
+ * must not hold the cycle past its next run. The back-fill command passes no budget.
+ */
+export const STRIPE_EVIDENCE_READ_BUDGET_MS = 4 * 60 * 1000;
+
+/** Thrown by the read budget's check; caught by the sweep alone. */
+class StripeEvidenceReadBudgetExceeded extends Error {}
+
 type Db = Pick<PrismaClient, "stripeBalanceTransactionEvidence" | "stripePayout">;
 
 export type StripeBalanceEvidenceSweepResult =
   | { outcome: "skipped"; reason: "stripe-not-configured" }
   | { outcome: "permission-denied"; since: string; message: string }
+  /** The read ran past its time budget; nothing was written. The back-fill command (`--since`) has no budget. */
+  | { outcome: "read-budget-exceeded"; since: string; budgetMs: number; requestsMade: number }
   | {
       outcome: "swept";
       since: string;
@@ -74,14 +89,20 @@ export type StripeBalanceEvidenceSweepResult =
     };
 
 /**
- * A payout status's place in its lifecycle. A head moves only to a higher rank:
- * pending, in transit, paid, then failed or cancelled, which are final. A paid
- * payout can still fail (the bank returns it), so PAID can move to FAILED.
+ * The moves a stored payout head may make, exactly as `STATE_MACHINES.md` ("Stripe payout head lifecycle") draws
+ * them: forward only; a paid payout can still fail (the bank returns it) but is never cancelled; FAILED and CANCELED
+ * are final. Any other read leaves the head as stored.
  */
-const PAYOUT_STATUS_RANK: Record<StripePayoutStatus, number> = { PENDING: 0, IN_TRANSIT: 1, PAID: 2, FAILED: 3, CANCELED: 3 };
+const PAYOUT_STATUS_MOVES: Record<StripePayoutStatus, readonly StripePayoutStatus[]> = {
+  PENDING: ["IN_TRANSIT", "PAID", "FAILED", "CANCELED"],
+  IN_TRANSIT: ["PAID", "FAILED", "CANCELED"],
+  PAID: ["FAILED"],
+  FAILED: [],
+  CANCELED: [],
+};
 
 export function isPayoutStatusAdvance(from: StripePayoutStatus, to: StripePayoutStatus): boolean {
-  return PAYOUT_STATUS_RANK[to] > PAYOUT_STATUS_RANK[from];
+  return PAYOUT_STATUS_MOVES[from].includes(to);
 }
 
 /** The transaction types whose source is a payout whose status Stripe has just changed. */
@@ -91,19 +112,30 @@ export async function syncStripeBalanceEvidence({
   since,
   now = new Date(),
   db = prisma,
-}: { since?: Date; now?: Date; db?: Db } = {}): Promise<StripeBalanceEvidenceSweepResult> {
+  readBudgetMs = STRIPE_EVIDENCE_READ_BUDGET_MS,
+}: { since?: Date; now?: Date; db?: Db; readBudgetMs?: number } = {}): Promise<StripeBalanceEvidenceSweepResult> {
   if (!(await isStripeReadable())) return { outcome: "skipped", reason: "stripe-not-configured" };
 
   const windowStart = since ?? (await defaultWindowStart(db, now));
   const open = await db.stripePayout.findMany({ where: { status: { in: ["PENDING", "IN_TRANSIT"] } }, select: { id: true } });
+
+  // The read budget, checked before every Stripe request on a monotonic clock (the frozen test clock does not stop
+  // it). Running out stops the read before any write: rows are never written page by page, because Stripe lists
+  // newest first and a partial write would move the next window's start past rows never read.
+  const readStartedAt = performance.now();
+  let requestsMade = 0;
+  const checkDeadline = () => {
+    if (performance.now() - readStartedAt >= readBudgetMs) throw new StripeEvidenceReadBudgetExceeded();
+    requestsMade += 1;
+  };
 
   // Every Stripe read, before the first write.
   let transactions: Stripe.BalanceTransaction[];
   let payouts: Map<string, Stripe.Payout>;
   let payoutsNotFound = 0;
   try {
-    transactions = await listBalanceTransactionsSince(windowStart);
-    payouts = new Map((await listPayoutsSince(windowStart)).map((payout) => [payout.id, payout]));
+    transactions = await listBalanceTransactionsSince(windowStart, undefined, checkDeadline);
+    payouts = new Map((await listPayoutsSince(windowStart, checkDeadline)).map((payout) => [payout.id, payout]));
     // A payout a transaction in the window carries as its own source, when the payout list did not hold it.
     for (const txn of transactions) {
       const source = txn.source;
@@ -118,6 +150,7 @@ export async function syncStripeBalanceEvidence({
       }
     }
     for (const id of refresh) {
+      checkDeadline();
       try {
         payouts.set(id, await retrievePayout(id));
       } catch (error) {
@@ -128,8 +161,11 @@ export async function syncStripeBalanceEvidence({
       }
     }
   } catch (error) {
+    if (error instanceof StripeEvidenceReadBudgetExceeded) {
+      return { outcome: "read-budget-exceeded", since: windowStart.toISOString(), budgetMs: readBudgetMs, requestsMade };
+    }
     if (!isStripePermissionError(error)) throw error;
-    return { outcome: "permission-denied", since: windowStart.toISOString(), message: error instanceof Error ? error.message : String(error) };
+    return { outcome: "permission-denied", since: windowStart.toISOString(), message: readStripeErrorFields(error).message };
   }
 
   const refused: StripeEvidenceRefusal[] = [];

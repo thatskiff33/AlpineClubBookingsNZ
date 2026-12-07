@@ -41,7 +41,8 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
   ];
   return {
     from: FROM, to: TO, transactions, legs,
-    coverage: { earliest: at(5), newest: at(20) },
+    coverage: { earliest: at(-48), newest: at(20) },
+    sweep: { lastGoodRunAt: at(25), refusedIds: [] },
     context: {
       ...journalKeysOfStripeClearingLegs(legs),
       unrecognisedPaymentIds: new Set(["intent-link"]),
@@ -72,8 +73,11 @@ describe("buildStripeClearingReport (#5069)", () => {
     const report = buildStripeClearingReport(scenario());
     const [nzd] = report.currencies;
     expect(nzd!.stripe).toEqual({ transactions: 9, grossCents: -110, feesCents: -2799, movementCents: -2909 });
-    expect(nzd!.proof).toEqual({ journalMatchedCents: 3400, listedCents: -6309, stripeMovementCents: -2909, differenceCents: 0, disagreements: [] });
+    expect(nzd!.proof).toEqual({ journalMatchedCents: 3400, listedCents: -6309, stripeMovementCents: -2909, differenceCents: 0, disagreements: [], journalOnlyCents: 700 });
     expect(report.balanced).toBe(true);
+    // The kept capture's leg is in the journal but named by no transaction: balanced arithmetic, incomplete report.
+    expect(report.verdict).toBe("INCOMPLETE");
+    expect(report.warnings).toEqual([expect.stringContaining("holds 7.00 NZD of clearing")]);
     expect(nzd!.categories).toMatchObject({
       FEE_ON_JOURNALLED_ITEM: { count: 1, listedCents: -190 },
       UNRECOGNISED_PAYMENT: { count: 1, amountCents: 1000, feeCents: 57, listedCents: 943 },
@@ -93,6 +97,45 @@ describe("buildStripeClearingReport (#5069)", () => {
     const report = buildStripeClearingReport(scenario(4999));
     expect(report.currencies[0]!.proof).toMatchObject({ differenceCents: 1, disagreements: [{ eventKey: "capture:intent-1", reversal: false, transactionIds: ["txn-1"], stripeCents: 5000, journalCents: 4999 }] });
     expect(report.balanced).toBe(false);
+    expect(report.verdict).toBe("DIFFERENCE");
+  });
+
+  it("is BALANCED only when the proof balances and nothing makes it incomplete", () => {
+    const input = scenario();
+    const clean = { ...input, legs: input.legs.filter((entry) => entry.eventKey !== "kept-capture:intent-9") };
+    const clearContext = { ...clean, context: { ...clean.context, ...journalKeysOfStripeClearingLegs(clean.legs) } };
+    const report = buildStripeClearingReport(clearContext);
+    expect(report.currencies[0]!.proof.journalOnlyCents).toBe(0);
+    expect(report).toMatchObject({ verdict: "BALANCED", balanced: true, warnings: [] });
+  });
+
+  it("is INCOMPLETE, not balanced, when evidence for the end of the range is missing (the sweep stopped mid-range)", () => {
+    // The reviewer's case: the sweep was refused from hour 6; the journal's capture and refund after it are journal-only.
+    const input = scenario();
+    const report = buildStripeClearingReport({
+      ...input,
+      transactions: input.transactions.filter((t) => t.id !== "txn-1" && t.id !== "txn-2"),
+      coverage: { earliest: at(-48), newest: at(5) },
+      sweep: { lastGoodRunAt: at(6), refusedIds: [] },
+    });
+    const [nzd] = report.currencies;
+    expect(nzd!.proof.differenceCents).toBe(0);
+    expect(nzd!.proof.journalOnlyCents).toBe(5000 - 2000 + 700);
+    expect(report.verdict).toBe("INCOMPLETE");
+    expect(report.warnings).toEqual(expect.arrayContaining([expect.stringContaining("reaches only"), expect.stringContaining("NZD of clearing")]));
+  });
+
+  it("takes the last good sweep as the evidence's reach when the newest transaction is older (a quiet club)", () => {
+    const quiet = buildStripeClearingReport({ ...scenario(), coverage: { earliest: at(-48), newest: at(-1) }, sweep: { lastGoodRunAt: at(30), refusedIds: [] } });
+    expect(quiet.warnings.some((w) => w.includes("reaches only"))).toBe(false);
+    const stale = buildStripeClearingReport({ ...scenario(), coverage: { earliest: at(-48), newest: at(-1) }, sweep: { lastGoodRunAt: null, refusedIds: [] } });
+    expect(stale.warnings).toEqual(expect.arrayContaining([expect.stringContaining("last good sweep none recorded")]));
+  });
+
+  it("is INCOMPLETE when a sweep that read the range refused a transaction", () => {
+    const report = buildStripeClearingReport({ ...scenario(), sweep: { lastGoodRunAt: at(25), refusedIds: ["txn-bad"] } });
+    expect(report.verdict).toBe("INCOMPLETE");
+    expect(report.warnings).toEqual(expect.arrayContaining([expect.stringContaining("txn-bad")]));
   });
 
   it("shows each payout's composition, or why it cannot be attributed", () => {
@@ -101,9 +144,10 @@ describe("buildStripeClearingReport (#5069)", () => {
     expect(payouts[1]).toMatchObject({ id: "payout-2", attributable: false, reason: expect.stringContaining("manual payout") });
   });
 
-  it("warns when the range runs outside the stored evidence", () => {
-    expect(buildStripeClearingReport(scenario()).warnings).toEqual([expect.stringContaining("after the range starts")]);
-    expect(buildStripeClearingReport({ ...scenario(), coverage: { earliest: null, newest: null } }).warnings).toEqual([expect.stringContaining("No Stripe balance evidence")]);
-    expect(buildStripeClearingReport({ ...scenario(), coverage: { earliest: at(-48), newest: at(-1) } }).warnings).toEqual([expect.stringContaining("before the range starts")]);
+  it("warns, and is INCOMPLETE, when the range runs outside the stored evidence", () => {
+    const late = buildStripeClearingReport({ ...scenario(), coverage: { earliest: at(5), newest: at(20) } });
+    expect(late.warnings).toEqual(expect.arrayContaining([expect.stringContaining("after the range starts")]));
+    expect(late.verdict).toBe("INCOMPLETE");
+    expect(buildStripeClearingReport({ ...scenario(), coverage: { earliest: null, newest: null } }).warnings).toEqual(expect.arrayContaining([expect.stringContaining("No Stripe balance evidence")]));
   });
 });

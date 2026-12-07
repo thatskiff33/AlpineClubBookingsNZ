@@ -4,8 +4,10 @@
  *
  * Read-only and repairs nothing. The dates are club days, both included. Each payout's composition is read from
  * Stripe first; everything else in one READ ONLY RepeatableRead snapshot (`stripe-clearing-report.ts`). Prints the
- * report as JSON. Exits 2 when the proof does not balance (journal clearing matched by Stripe id, plus the listed
- * items, is not Stripe's own movement), 1 on an error, 0 otherwise. `docs/MAINTENANCE.md` has the card.
+ * report as JSON with a `verdict`. Exits 2 on `DIFFERENCE` (journal clearing matched by Stripe id, plus the listed
+ * items, is not Stripe's own movement); 3 on `INCOMPLETE` (it balances, but the stored evidence does not reach the
+ * range's end, a sweep refused a transaction, or the journal holds clearing no transaction names; `warnings` says
+ * which); 1 on an error; 0 only on `BALANCED`. `docs/MAINTENANCE.md` has the card.
  */
 import { endOfClubDayExclusive, requireCalendarDate, startOfClubDay } from "../src/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "../src/lib/club-time-zone-runtime";
@@ -33,7 +35,8 @@ async function main(): Promise<void> {
   const zone = await readClubTimeZoneOutsideRequest();
   const report = await readStripeClearingReport({ from: startOfClubDay(first, zone), to: endOfClubDayExclusive(last, zone) });
   console.log(JSON.stringify({ range: { from: first, to: last, zone }, ...report }, null, 2));
-  if (!report.balanced) process.exitCode = 2;
+  if (report.verdict === "DIFFERENCE") process.exitCode = 2;
+  else if (report.verdict === "INCOMPLETE") process.exitCode = 3;
 }
 
 main()

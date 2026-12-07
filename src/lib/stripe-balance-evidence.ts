@@ -8,8 +8,9 @@
  *
  * What a row may say is limited to what Stripe said about that transaction:
  *
- * - Money is integer cents as Stripe sent it, and must add up the way Stripe's
- *   does: `amount - fee = net`, and the `fee_details` components sum to `fee`.
+ * - Money is integer cents as Stripe sent it, within the 32-bit columns, and
+ *   must add up the way Stripe's does: `amount - fee = net`, and the
+ *   `fee_details` components, each in the transaction's currency, sum to `fee`.
  *   A transaction that breaks either is refused, never stored.
  * - The currency is stored as sent (lower case), never normalised.
  * - `paymentIntentId`, `stripeRefundId` and `payoutId` come only from the
@@ -48,10 +49,12 @@ const STRIPE_PAYOUT_STATUSES: Readonly<Record<string, StripePayoutStatus>> = {
 /** The frozen `fee_details` component as stored: Stripe's own fields, the application named by id. */
 export type StoredFeeDetail = { type: string; amount: number; currency: string; description: string | null; application: string | null };
 
-const isCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);
+/** The cents columns are PostgreSQL `integer`: a value outside 32 bits is refused here, not failed at the insert. */
+const INT32_MAX = 2_147_483_647;
+const isCents = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= INT32_MAX;
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.trim() === value;
 const isCurrency = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z]{3}$/.test(value);
-const isUnixSeconds = (value: unknown): value is number => isCents(value) && value > 0;
+const isUnixSeconds = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const idOf = (value: string | { id: string } | null | undefined): string | null =>
   typeof value === "string" ? value : value && typeof value === "object" ? value.id : null;
 
@@ -86,6 +89,7 @@ export function balanceTransactionEvidence(txn: Stripe.BalanceTransaction): Stri
   const feeDetails: StoredFeeDetail[] = [];
   for (const detail of txn.fee_details) {
     if (!isCents(detail.amount) || !isId(detail.type) || !isCurrency(detail.currency)) return refuse("a fee_details component is malformed");
+    if (detail.currency.toLowerCase() !== txn.currency.toLowerCase()) return refuse(`a fee_details component is in ${detail.currency}, not the transaction's ${txn.currency}`);
     feeDetails.push({ type: detail.type, amount: detail.amount, currency: detail.currency, description: detail.description ?? null, application: idOf(detail.application) });
   }
   const feeSum = feeDetails.reduce((sum, detail) => sum + detail.amount, 0);

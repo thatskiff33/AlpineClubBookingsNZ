@@ -157,17 +157,24 @@ function onceEverAlertSweepSummary(sweep: OnceEverAlertSweepResult) {
 }
 
 /**
- * #5069: a restricted key without read access to balance transactions or payouts, or a transaction Stripe sent that
- * does not add up, is a warning on Background Jobs: the operator grants the access, and nothing is stored meanwhile.
+ * #5069: a refused read, a read past its time budget, a transaction Stripe sent that does not add up, or an open
+ * payout Stripe no longer has for this key is a warning on Background Jobs, not a failure every 15 minutes. A refused
+ * read carries Stripe's own message, which names the resource the key cannot read. `refusedCount` is what the
+ * clearing report reads to mark a range incomplete.
  */
 function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
   if (sweep.outcome === "permission-denied") {
-    return { ...sweep, warning: "The Stripe key cannot read balance transactions or payouts. Grant the restricted key read access to both (see DEPLOYMENT.md); no evidence is stored until then." };
+    return { ...sweep, warning: `Stripe refused the key a read: "${sweep.message}". A restricted key needs read access to balance transactions and payouts, plus the objects they expand (charges, refunds, disputes); see DEPLOYMENT.md. No evidence is stored until then.` };
   }
-  if (sweep.outcome === "swept" && sweep.refused.length > 0) {
-    return { ...sweep, refused: sweep.refused.slice(0, 20), warning: `${sweep.refused.length} Stripe balance transaction(s) or payout(s) were refused and not stored; see the refused list.` };
+  if (sweep.outcome === "read-budget-exceeded") {
+    return { ...sweep, warning: `Reading Stripe took longer than ${Math.round(sweep.budgetMs / 1000)} seconds, so nothing was stored. Run pnpm run member-money:stripe-evidence --since <a recent day> once from a shell; it has no time limit, and later sweeps then start from what it stored.` };
   }
-  return sweep;
+  if (sweep.outcome !== "swept") return sweep;
+  const warnings: string[] = [];
+  if (sweep.refused.length > 0) warnings.push(`${sweep.refused.length} Stripe balance transaction(s) or payout(s) were refused and not stored; see the refused list.`);
+  if (sweep.payoutsNotFound > 0) warnings.push(`${sweep.payoutsNotFound} stored open payout(s) are not in the Stripe account and mode of the current key; they are left as stored (a changed key, account or mode: see docs/MAINTENANCE.md).`);
+  const summary = { ...sweep, refused: sweep.refused.slice(0, 20), refusedCount: sweep.refused.length };
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }
 
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {

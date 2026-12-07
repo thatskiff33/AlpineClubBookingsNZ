@@ -57,6 +57,7 @@ const evidence = (id: string, patch: Partial<Prisma.StripeBalanceTransactionEvid
 async function clean(): Promise<void> {
   await db.stripeBalanceTransactionEvidence.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await db.stripePayout.deleteMany({ where: { id: { startsWith: PREFIX } } });
+  await db.cronJobRun.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await cleanHistories(db, PREFIX);
 }
 
@@ -117,6 +118,23 @@ async function clean(): Promise<void> {
     expect(nzd.journalOnlyLegs.map((leg) => leg.eventKey)).not.toContain(memberMoneyEventKeys.refund(REFUND));
     expect(nzd.proof.differenceCents).toBe(0);
     expect(result.payouts.find((payout) => payout.id === MANUAL_PAYOUT)).toMatchObject({ attributable: false, automatic: false });
+    // Balanced arithmetic is not a clean bill: an unattributable payout aside, only BALANCED or INCOMPLETE may follow.
+    expect(result.verdict).not.toBe("DIFFERENCE");
+  });
+
+  it("reads the sweep's record from its runs: a refused transaction makes the range INCOMPLETE; a refused read is not a good sweep", async () => {
+    const run = (id: string, startedAt: Date, resultSummary: Prisma.InputJsonValue) =>
+      ({ id: `${PREFIX}${id}`, jobName: "stripe-balance-evidence", status: "SUCCESS", startedAt, resultSummary });
+    const swept = new Date(AT.getTime() + 3_600_000);
+    const denied = new Date(AT.getTime() + 7_200_000);
+    await db.cronJobRun.createMany({ data: [
+      run("run-swept", swept, { outcome: "swept", refusedCount: 1, refused: [{ id: `${PREFIX}txn-bad`, problem: "amount 1 less fee 0 is not net 2" }] }),
+      run("run-denied", denied, { outcome: "permission-denied", message: "The provided key does not have access to charges" }),
+    ] });
+    const result = await report.readStripeClearingReport({ from: FROM, to: TO });
+    expect(result.verdict).not.toBe("BALANCED");
+    expect(result.warnings).toEqual(expect.arrayContaining([expect.stringContaining(`${PREFIX}txn-bad`)]));
+    expect(result.coverage.lastGoodSweepAt).not.toBe(denied.toISOString());
   });
 
   it("reads one snapshot: a transaction another connection commits mid-read is not in the report", async () => {

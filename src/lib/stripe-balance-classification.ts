@@ -18,7 +18,9 @@
  * - `MEMBER_REFUND_JOURNALLED` / `MEMBER_REFUND_NOT_JOURNALLED`: a refund with or
  *   without its R12; a refund Stripe failed later, with or without the reversal
  *   of that R12.
- * - `UNRECOGNISED_PAYMENT`: a payment the app did not create, or a refund of one.
+ * - `UNRECOGNISED_PAYMENT`: a payment the app did not create, or a refund of one,
+ *   that the journal does not hold (a journal match wins: an intent first
+ *   recorded unrecognised and later matched and journalled is the member's).
  * - `DISPUTE` (#4911 handles disputes), `PAYOUT`, `PAYOUT_FAILURE` (a payout
  *   the bank returned or Stripe cancelled), `ADJUSTMENT`, and `OTHER` (a Stripe
  *   fee charged on its own, or anything else).
@@ -91,24 +93,22 @@ export function classifyStripeBalanceTransaction(
   if (PAYOUT_FAILURE_TYPES.has(type)) return is("PAYOUT_FAILURE");
   if (type === "adjustment") return is("ADJUSTMENT");
 
+  // A journal match wins over an `UnrecognisedStripePayment` row: an intent the app created but could not match at
+  // first (APP_INTENT_NO_TRANSACTION, APP_INTENT_NOT_PRIMARY) keeps its row after it is matched and journalled.
   const unrecognised = [paymentIntentId, sourceId].some((id) => id && context.unrecognisedPaymentIds.has(id));
   if (CHARGE_TYPES.has(type)) {
-    if (unrecognised) return is("UNRECOGNISED_PAYMENT");
     const capture = keyOf(memberMoneyEventKeys.capture, paymentIntentId);
-    if (!capture) return is("OTHER");
-    return context.journalledEventKeys.has(capture)
-      ? is("MEMBER_CAPTURE_JOURNALLED", { eventKey: capture, reversal: false })
-      : is("MEMBER_CAPTURE_NOT_JOURNALLED");
+    if (capture && context.journalledEventKeys.has(capture)) return is("MEMBER_CAPTURE_JOURNALLED", { eventKey: capture, reversal: false });
+    if (unrecognised) return is("UNRECOGNISED_PAYMENT");
+    return is(capture ? "MEMBER_CAPTURE_NOT_JOURNALLED" : "OTHER");
   }
   if (REFUND_TYPES.has(type) || REFUND_FAILURE_TYPES.has(type)) {
-    if (unrecognised) return is("UNRECOGNISED_PAYMENT");
     const refund = keyOf(memberMoneyEventKeys.refund, stripeRefundId);
-    if (!refund) return is("OTHER");
     const failed = REFUND_FAILURE_TYPES.has(type);
-    const journalled = failed ? context.reversedEventKeys.has(refund) : context.journalledEventKeys.has(refund);
-    return journalled
-      ? is("MEMBER_REFUND_JOURNALLED", { eventKey: refund, reversal: failed })
-      : is("MEMBER_REFUND_NOT_JOURNALLED");
+    const journalled = refund !== null && (failed ? context.reversedEventKeys.has(refund) : context.journalledEventKeys.has(refund));
+    if (journalled) return is("MEMBER_REFUND_JOURNALLED", { eventKey: refund, reversal: failed });
+    if (unrecognised) return is("UNRECOGNISED_PAYMENT");
+    return is(refund ? "MEMBER_REFUND_NOT_JOURNALLED" : "OTHER");
   }
   return is("OTHER");
 }

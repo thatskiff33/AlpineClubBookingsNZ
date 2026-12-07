@@ -1281,8 +1281,9 @@ stores; it never changes them, and never infers one from another fact.
 - **Never guessed.** The clearing report attributes a payout only from
   Stripe's own listing of it; a manual, unreconciled or unlistable payout is
   reported as unattributable, with the reason.
-- **A key without read access** is a warning on Background Jobs, not a
-  failure.
+- **A refused read, or one past its time budget,** is a warning on Background
+  Jobs, not a failure, and writes nothing. A report that cannot vouch for its
+  range says `INCOMPLETE`, never balanced.
 
 Pinned by `stripe-balance-evidence.test.ts`,
 `stripe-balance-classification.test.ts`, `stripe-clearing-report.test.ts`,

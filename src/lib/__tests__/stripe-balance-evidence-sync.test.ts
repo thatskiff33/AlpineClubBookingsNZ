@@ -11,7 +11,7 @@ import { StripeFake } from "@/test/providers/stripe-fake";
 import { stripeTransport } from "@/test/providers/stripe-transport";
 import { getStripe } from "@/lib/stripe";
 import { resetStripeClientForTests, setStripeClientForTests } from "@/lib/stripe-test-client-override";
-import { STRIPE_EVIDENCE_OVERLAP_MS, syncStripeBalanceEvidence } from "@/lib/stripe-balance-evidence-sync";
+import { isPayoutStatusAdvance, STRIPE_EVIDENCE_OVERLAP_MS, syncStripeBalanceEvidence } from "@/lib/stripe-balance-evidence-sync";
 
 const { getOperationalStripeSecretKey } = vi.hoisted(() => ({ getOperationalStripeSecretKey: vi.fn(async (): Promise<string | undefined> => undefined) }));
 vi.mock("@/lib/stripe-config", () => ({ getOperationalStripeSecretKey }));
@@ -168,6 +168,33 @@ describe("syncStripeBalanceEvidence", () => {
     expect(log).not.toContain("write");
   });
 
+  it("gives up before any write when the read runs past its time budget, and names how many requests it made", async () => {
+    const tables = memoryTables(log);
+    const intent = fake.createIntent("intent", "member-a", 5000);
+    fake.capture("capture", intent.id, 5000);
+    expect(await syncStripeBalanceEvidence({ now: NOW, db: tables.db, readBudgetMs: 0 }))
+      .toEqual({ outcome: "read-budget-exceeded", since: new Date(NOW.getTime() - STRIPE_EVIDENCE_OVERLAP_MS).toISOString(), budgetMs: 0, requestsMade: 0 });
+    expect(log).toEqual([]);
+    expect(tables.evidence.size).toBe(0);
+  });
+
+  it("stops between pages, not after them: a budget spent mid-read stores nothing it read", async () => {
+    const tables = memoryTables(log);
+    const intent = fake.createIntent("intent", "member-a", 5000);
+    fake.capture("capture", intent.id, 5000);
+    const list = vi.mocked((await getStripe()).balanceTransactions.list);
+    const real = list.getMockImplementation()!;
+    // The first page says there is more, and takes a moment: the budget runs out before the second request.
+    list.mockImplementationOnce((async (params: Stripe.BalanceTransactionListParams) => {
+      const page = await (real(params) as Promise<Stripe.ApiList<Stripe.BalanceTransaction>>);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { ...page, has_more: true };
+    }) as never);
+    expect(await syncStripeBalanceEvidence({ now: NOW, db: tables.db, readBudgetMs: 20 })).toMatchObject({ outcome: "read-budget-exceeded", requestsMade: 1 });
+    expect(log).not.toContain("write");
+    expect(tables.evidence.size).toBe(0);
+  });
+
   it("fails loudly on any other Stripe failure, before writing", async () => {
     const tables = memoryTables(log);
     vi.mocked((await getStripe()).balanceTransactions.list).mockImplementationOnce(() => {
@@ -175,5 +202,17 @@ describe("syncStripeBalanceEvidence", () => {
     });
     await expect(syncStripeBalanceEvidence({ now: NOW, db: tables.db })).rejects.toThrow("socket hang up");
     expect(log).not.toContain("write");
+  });
+});
+
+describe("isPayoutStatusAdvance: the moves STATE_MACHINES.md draws, and no others", () => {
+  const ALL: StripePayoutStatus[] = ["PENDING", "IN_TRANSIT", "PAID", "FAILED", "CANCELED"];
+  const ALLOWED = new Set([
+    "PENDING>IN_TRANSIT", "PENDING>PAID", "PENDING>FAILED", "PENDING>CANCELED",
+    "IN_TRANSIT>PAID", "IN_TRANSIT>FAILED", "IN_TRANSIT>CANCELED",
+    "PAID>FAILED",
+  ]);
+  it.each(ALL.flatMap((from) => ALL.map((to) => [from, to] as const)))("%s -> %s", (from, to) => {
+    expect(isPayoutStatusAdvance(from, to)).toBe(ALLOWED.has(`${from}>${to}`));
   });
 });

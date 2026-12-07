@@ -261,7 +261,13 @@ account:
    test bank account for a failed payout and save the payout and its
    `payout_failure` transaction. Make a manual payout and save Stripe's
    refusal to list its balance transactions. Where test mode cannot make one of
-   these, say so in the PR; its synthetic fixture stays.
+   these, say so in the PR; its synthetic fixture stays. Then read them once
+   with a restricted key and record, in the PR, the dashboard's exact names of
+   the read permissions it needed (balance transactions, payouts, and the
+   charges, refunds and disputes they expand) and Stripe's refusal for each one
+   left off. Until that capture those names are unverified, and the operator
+   copy (`DEPLOYMENT.md`, the Stripe setup wizard) names the resources, not the
+   permissions.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.

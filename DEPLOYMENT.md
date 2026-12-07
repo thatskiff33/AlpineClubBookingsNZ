@@ -729,10 +729,13 @@ Minimum production categories:
   readiness — see the **Upgrade: DB-only provider credentials** runbook below.
 - Stripe restricted key (#5069): the secret key may be a restricted key
   (`rk_…`) instead of the standard one. Besides the access the Stripe setup
-  wizard lists, it needs **Read** on **Balance transactions** and
-  **Payouts**: the payments cron's
-  `stripe-balance-evidence` task reads both, and changes neither. Without the
-  last two, Background Jobs shows a warning on "Stripe balance evidence" and no
+  wizard lists, it needs read access to balance transactions and payouts, plus
+  read access to the objects they expand (charges, refunds, disputes): the
+  payments cron's `stripe-balance-evidence` task reads them all and changes
+  none. The exact names of these permissions in the Stripe dashboard are
+  unverified until the owner's sandbox capture (`docs/TESTING.md`). If one is
+  missing, Background Jobs shows a warning on "Stripe balance evidence" that
+  quotes Stripe's own refusal, which names the resource still missing, and no
   evidence is stored; payments and refunds are unaffected.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at

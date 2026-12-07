@@ -218,10 +218,14 @@ describe("POST /api/cron/payments", () => {
   });
 
   it.each([
-    [{ outcome: "permission-denied", since: "2026-06-24T00:00:00.000Z", message: "The provided key does not have the required permissions" }, /cannot read balance transactions or payouts/],
+    // Stripe's own message, which names the refused resource, is carried; the app does not guess the permission name.
+    [{ outcome: "permission-denied", since: "2026-06-24T00:00:00.000Z", message: "The provided key does not have access to charges" }, /^Stripe refused the key a read: "The provided key does not have access to charges"/],
+    [{ outcome: "read-budget-exceeded", since: "2026-06-24T00:00:00.000Z", budgetMs: 240_000, requestsMade: 31 }, /longer than 240 seconds.*--since/],
     [{ outcome: "swept", since: "2026-06-24T00:00:00.000Z", transactionsRead: 2, transactionsInserted: 1, payoutsRead: 0, payoutsNotFound: 0, payoutsInserted: 0, payoutStatusesMoved: 0, payoutStatusClaimsLost: 0,
       refused: [{ id: "txn-1", problem: "amount 1 less fee 0 is not net 2" }] }, /^1 Stripe balance transaction/],
-  ])("records a Stripe key without read access, or a refused transaction, as a warning, not a failure (#5069)", async (sweep, warning) => {
+    [{ outcome: "swept", since: "2026-06-24T00:00:00.000Z", transactionsRead: 0, transactionsInserted: 0, payoutsRead: 1, payoutsNotFound: 1, payoutsInserted: 0, payoutStatusesMoved: 0, payoutStatusClaimsLost: 0,
+      refused: [] }, /^1 stored open payout\(s\) are not in the Stripe account and mode of the current key/],
+  ])("records a refused read, a read past its budget, a refused transaction or a missing payout as a warning, not a failure (#5069)", async (sweep, warning) => {
     mockSyncStripeBalanceEvidence.mockResolvedValueOnce(sweep);
     const { POST } = await import("@/app/api/cron/payments/route");
     const response = await POST(authorisedRequest("http://localhost/api/cron/payments?task=recovery"));

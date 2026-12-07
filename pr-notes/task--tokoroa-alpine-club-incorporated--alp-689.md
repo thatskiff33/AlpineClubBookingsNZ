@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None — built to #5069's scope. The read-only wrappers live in a sibling module, `src/lib/stripe-balance-read.ts`, rather than in `src/lib/stripe.ts` (which is at its line budget), so the payment and refund requests in `src/lib/stripe.ts` are untouched by construction.
+None — no material deviation as `docs/agents/ISSUE_WORKFLOW.md` → "Plan deviation" defines it, so none needs an owner link. Recorded for review, each a deviation from the brief's letter, not an owner decision: Wrappers' home (the lane's instruction, not an owner decision): the brief names `src/lib/stripe.ts`; that file is at its line budget, so the read-only wrappers live in the sibling `src/lib/stripe-balance-read.ts`. The payment and refund requests in `src/lib/stripe.ts` are untouched by construction. Stripe permission names are unverified: the operator copy (`DEPLOYMENT.md`, the deploy fragment, the setup wizard) asks for read access to balance transactions and payouts plus the objects they expand (charges, refunds, disputes), naming resources, not dashboard permissions, until the owner's sandbox capture (`docs/TESTING.md`) records the exact names. The Background Jobs warning quotes Stripe's own refusal, which names the resource still missing. Invariant id: `INV-INT-049` is next on `main` (last 048), but open PR #5651 (alp-847) also defines `INV-INT-049`. This PR keeps 049; whichever of the two merges second renumbers its entry and index row.
 
 ## Concurrency And Lock Impact
 

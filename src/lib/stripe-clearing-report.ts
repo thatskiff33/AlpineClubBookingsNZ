@@ -20,7 +20,15 @@
  * - journal clearing legs in the range that no transaction in the range names;
  * - the proof: journal clearing legs matched to the range's transactions by
  *   Stripe id, plus the listed items, equals the sum of Stripe's `net` for the
- *   range. A difference names the matches that disagree, and the command exits 2.
+ *   range, with the journal-only legs' total beside it. A difference names the
+ *   matches that disagree.
+ * - the verdict: `DIFFERENCE` when the proof does not balance (the command exits
+ *   2); `INCOMPLETE` when it balances but cannot vouch for the range (exit 3):
+ *   neither the last good sweep nor the newest stored transaction reaches the
+ *   range's end, a sweep refused a transaction it may hold, or the journal holds
+ *   clearing legs in the range no transaction names; `BALANCED` only otherwise.
+ *   A balanced proof says the matched amounts and listed items add up, nothing
+ *   about evidence the sweep never stored.
  *
  * Each payout's composition is read from Stripe live FIRST, then everything else
  * in one READ ONLY RepeatableRead snapshot, so no Stripe call sits in a
@@ -30,6 +38,7 @@ import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
 import { journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
+import { formatCentsPlain } from "@/lib/utils";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import {
   classifyStripeBalanceTransaction,
@@ -39,6 +48,8 @@ import {
 } from "@/lib/stripe-balance-classification";
 import { balanceTransactionEvidence } from "@/lib/stripe-balance-evidence";
 import { isStripeReadable, listPayoutBalanceTransactions, retrievePayout } from "@/lib/stripe-balance-read";
+import { STRIPE_EVIDENCE_OVERLAP_MS } from "@/lib/stripe-balance-evidence-sync";
+import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
 
 /** A balance transaction as the report reads it: the stored row's facts and money. */
 export type ClearingTransaction = StripeBalanceFacts & {
@@ -78,6 +89,11 @@ export interface StripeClearingReportInput {
   /** Every stored transaction created in `[from, to)`. */
   transactions: readonly ClearingTransaction[];
   coverage: { earliest: Date | null; newest: Date | null };
+  /**
+   * The cron sweep's record: when its last successful read began (it holds every transaction created before then),
+   * and the ids any sweep that could have read the range refused (stored only in its run summary, never as evidence).
+   */
+  sweep: { lastGoodRunAt: Date | null; refusedIds: readonly string[] };
   /** Every Stripe clearing leg the journal holds, of any date. */
   legs: readonly StripeClearingLeg[];
   context: StripeBalanceClassificationContext;
@@ -164,7 +180,7 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
       }
       const composition = cls === "PAYOUT" ? payoutsById.get(txn.payoutId ?? "")?.composition : undefined;
       if (cls === "PAYOUT" && !composition?.listable) {
-        listed.push(item("PAYOUT_UNATTRIBUTABLE", txn.netCents, composition?.reason ?? "The payout's head is not stored, so its composition was not read for this report."));
+        listed.push(item("PAYOUT_UNATTRIBUTABLE", txn.netCents, composition?.reason ?? "The payout's head is not stored, so its composition was not read for this report; the next sweep stores it."));
       } else {
         listed.push(item(CATEGORY_OF[cls]!, txn.netCents));
       }
@@ -183,6 +199,7 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
     }
     const stripeMovementCents = sum(transactions.map((txn) => txn.netCents));
     const listedCents = sum(listed.map((item) => item.listedCents));
+    const journalOnlyLegs = ranged.filter((leg) => !matchedLegs.has(leg)).map((leg) => ({ eventKey: leg.eventKey, effectiveAt: leg.effectiveAt.toISOString(), signedCents: signed(leg) }));
 
     const categories = Object.fromEntries(CLEARING_REPORT_CATEGORIES.map((category) => {
       const items = listed.filter((item) => item.category === category);
@@ -195,27 +212,52 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
       stripe: { transactions: transactions.length, grossCents: sum(transactions.map((t) => t.amountCents)), feesCents: -sum(transactions.map((t) => t.feeCents)), movementCents: stripeMovementCents },
       categories,
       listed,
-      journalOnlyLegs: ranged.filter((leg) => !matchedLegs.has(leg)).map((leg) => ({ eventKey: leg.eventKey, effectiveAt: leg.effectiveAt.toISOString(), signedCents: signed(leg) })),
-      proof: { journalMatchedCents, listedCents, stripeMovementCents, differenceCents: stripeMovementCents - journalMatchedCents - listedCents, disagreements },
+      journalOnlyLegs,
+      proof: {
+        journalMatchedCents, listedCents, stripeMovementCents, differenceCents: stripeMovementCents - journalMatchedCents - listedCents, disagreements,
+        /** Journal clearing in the range that no transaction in the range names: outside the proof, and why it is not complete. */
+        journalOnlyCents: sum(journalOnlyLegs.map((leg) => leg.signedCents)),
+      },
     };
   });
 
   const warnings: string[] = [];
+  // Each reason the report cannot vouch for the range; any one makes a balanced proof INCOMPLETE.
+  const incomplete: string[] = [];
   const { earliest, newest } = input.coverage;
-  if (!earliest || !newest) warnings.push("No Stripe balance evidence is stored yet: the sweep has not run, or Stripe is not configured.");
+  const { lastGoodRunAt, refusedIds } = input.sweep;
+  if (!earliest || !newest) incomplete.push("No Stripe balance evidence is stored yet: the sweep has not run, or Stripe is not configured.");
   else {
-    if (from < earliest) warnings.push(`Stored evidence starts at ${earliest.toISOString()}, after the range starts; run member-money:stripe-evidence --since for earlier days.`);
-    if (newest < from) warnings.push(`The newest stored transaction is from ${newest.toISOString()}, before the range starts: the sweep has not stored anything for it yet.`);
+    if (from < earliest) incomplete.push(`Stored evidence starts at ${earliest.toISOString()}, after the range starts; run member-money:stripe-evidence --since for earlier days.`);
+    // The sweep holds everything created before its last good read began; a quiet club's newest transaction can be
+    // older than that, so whichever is later is how far the evidence reaches.
+    const reach = lastGoodRunAt && lastGoodRunAt > newest ? lastGoodRunAt : newest;
+    if (reach < to) {
+      incomplete.push(`Stored evidence reaches only ${reach.toISOString()} (newest transaction ${newest.toISOString()}, last good sweep ${lastGoodRunAt?.toISOString() ?? "none recorded"}), before the range ends at ${to.toISOString()}: Stripe items after it are missing from this report. Check Background Jobs for "Stripe balance evidence", or run member-money:stripe-evidence --since.`);
+    }
   }
+  if (refusedIds.length > 0) {
+    incomplete.push(`A sweep that read this range refused at least ${refusedIds.length} Stripe object(s) (${refusedIds.slice(0, 10).join(", ")}); they are not stored and may belong in the range.`);
+  }
+  for (const entry of byCurrency) {
+    if (entry.proof.journalOnlyCents !== 0) {
+      incomplete.push(`${entry.currency}: the journal holds ${formatCentsPlain(entry.proof.journalOnlyCents)} ${entry.currency} of clearing in the range that no stored Stripe transaction in the range names (journalOnlyLegs).`);
+    }
+  }
+  warnings.push(...incomplete);
+  const balanced = byCurrency.every((entry) => entry.proof.differenceCents === 0 && entry.proof.disagreements.length === 0);
 
   return {
     from: from.toISOString(),
     to: to.toISOString(),
-    coverage: { earliest: earliest?.toISOString() ?? null, newest: newest?.toISOString() ?? null },
+    coverage: { earliest: earliest?.toISOString() ?? null, newest: newest?.toISOString() ?? null, lastGoodSweepAt: lastGoodRunAt?.toISOString() ?? null },
+    /** `BALANCED` only when the proof balances AND nothing makes it incomplete; never read `balanced` alone. */
+    verdict: !balanced ? ("DIFFERENCE" as const) : incomplete.length > 0 ? ("INCOMPLETE" as const) : ("BALANCED" as const),
     warnings,
     payouts: input.payouts.map((payout) => ({ currency: payout.currency, ...payoutSummary(payout, context) })),
     currencies: byCurrency,
-    balanced: byCurrency.every((entry) => entry.proof.differenceCents === 0 && entry.proof.disagreements.length === 0),
+    /** The proof's arithmetic alone: matched journal amounts plus listed items equal Stripe's movement. */
+    balanced,
   };
 }
 
@@ -241,6 +283,29 @@ async function readComposition(payoutId: string): Promise<PayoutComposition> {
       stripeRefundId: mapped.value.stripeRefundId ?? null, payoutId: mapped.value.payoutId ?? null, stripeCreatedAt: new Date(mapped.value.stripeCreatedAt) });
   }
   return { listable: true, transactions };
+}
+
+type SnapshotClient = Parameters<Parameters<typeof withReadOnlySnapshot>[1]>[0];
+
+/**
+ * The cron sweep's record for the range, from its `CronJobRun` rows: when its last successful read began, and the
+ * ids refused by any successful sweep whose window could hold the range (it began after the range started and no
+ * more than the overlap after it ended). The back-fill command records no run; the newest stored row covers it.
+ */
+async function readSweepRecord(tx: SnapshotClient, { from, to }: { from: Date; to: Date }): Promise<StripeClearingReportInput["sweep"]> {
+  const jobName = PAYMENTS_CRON_JOB_NAMES.stripeBalanceEvidence;
+  const swept = { jobName, status: "SUCCESS", resultSummary: { path: ["outcome"], equals: "swept" } } as const;
+  const last = await tx.cronJobRun.findFirst({ where: swept, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
+  const refusing = await tx.cronJobRun.findMany({
+    where: { AND: [swept, { resultSummary: { path: ["refusedCount"], gt: 0 } }], startedAt: { gte: from, lt: new Date(to.getTime() + STRIPE_EVIDENCE_OVERLAP_MS) } },
+    select: { resultSummary: true },
+  });
+  const refusedIds = new Set<string>();
+  for (const run of refusing) {
+    const refused = (run.resultSummary as { refused?: unknown } | null)?.refused;
+    if (Array.isArray(refused)) for (const entry of refused) if (typeof entry?.id === "string") refusedIds.add(entry.id);
+  }
+  return { lastGoodRunAt: last?.startedAt ?? null, refusedIds: [...refusedIds].sort() };
 }
 
 /**
@@ -270,7 +335,12 @@ export async function readStripeClearingReport(
   const input = await withReadOnlySnapshot(db, async (tx) => {
     const transactions = await tx.stripeBalanceTransactionEvidence.findMany({ where: { stripeCreatedAt: { gte: from, lt: to } }, select: TRANSACTION_SELECT, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
     const coverage = await tx.stripeBalanceTransactionEvidence.aggregate({ _min: { stripeCreatedAt: true }, _max: { stripeCreatedAt: true } });
-    const heads = await tx.stripePayout.findMany({ where: { id: { in: payoutIds } }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }] });
+    // Heads re-read here: a payout the sweep stored after the Stripe reads above is named as such, not as unstored.
+    const snapshotPayoutIds = [...new Set([...payoutIds, ...transactions.flatMap((txn) => (txn.type === "payout" && txn.payoutId ? [txn.payoutId] : []))])];
+    const heads = await tx.stripePayout.findMany({
+      where: { OR: [{ id: { in: snapshotPayoutIds } }, { stripeCreatedAt: { gte: from, lt: to } }] }, orderBy: [{ stripeCreatedAt: "asc" }, { id: "asc" }],
+    });
+    const sweep = await readSweepRecord(tx, { from, to });
     const composed = [...compositions.values()].flatMap((composition) => (composition.listable ? composition.transactions : []));
     const ids = [...new Set([...transactions, ...composed].flatMap((txn) => [txn.paymentIntentId, txn.sourceId]).filter((id): id is string => Boolean(id)))];
     const unrecognised = await tx.unrecognisedStripePayment.findMany({
@@ -279,7 +349,7 @@ export async function readStripeClearingReport(
     const disputes = await tx.stripeDispute.findMany({ where: { stripeDisputeId: { in: ids } }, select: { stripeDisputeId: true } });
     const legs = await readStripeClearingLegs(tx);
     return {
-      from, to, transactions, legs,
+      from, to, transactions, legs, sweep,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
       context: {
         ...journalKeysOfStripeClearingLegs(legs),
@@ -287,7 +357,11 @@ export async function readStripeClearingReport(
         disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
       },
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.
-      payouts: heads.map((head) => ({ ...head, composition: compositions.get(head.id)! })),
+      payouts: heads.map((head) => ({
+        ...head,
+        composition: compositions.get(head.id)
+          ?? { listable: false as const, reason: "The sweep stored this payout while the report was reading Stripe, so its composition was not read; run the report again." },
+      })),
     } satisfies StripeClearingReportInput;
   }, { timeout: 60_000 });
   return buildStripeClearingReport(input);

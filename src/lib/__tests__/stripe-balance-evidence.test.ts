@@ -63,6 +63,9 @@ describe("balanceTransactionEvidence", () => {
     [{ reporting_category: "" }, "it has no type or reporting category"],
     [{ fee_details: [{ type: "stripe_fee", amount: "190", currency: "nzd" }] }, "a fee_details component is malformed"],
     [{ id: "" }, "it has no Stripe id"],
+    // The cents columns are 32-bit integers: one past their bound is refused here, not failed at the insert.
+    [{ amount: 2_147_483_648, fee: 0, net: 2_147_483_648, fee_details: [] }, "its amount, fee or net is not integer cents"],
+    [{ fee_details: [{ type: "stripe_fee", amount: 190, currency: "aud", description: null, application: null }] }, "a fee_details component is in aud, not the transaction's nzd"],
   ])("refuses a transaction that does not add up or is malformed: %o", (patch, problem) => {
     expect(balanceTransactionEvidence(txn(patch))).toEqual({ ok: false, id: (patch as { id?: string }).id ?? "txn-1", problem });
   });

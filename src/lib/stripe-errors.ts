@@ -116,3 +116,30 @@ export function isStripeResourceAbsentHere(error: unknown): boolean {
     readStripeErrorFields(error).message,
   );
 }
+
+/**
+ * The SDK error class a thrown Stripe error names in `type` (`"StripePermissionError"`), read structurally. `null`
+ * for a raw API error object (its `type` is the lower-case API type) and for anything that is not a Stripe error.
+ */
+function stripeSdkErrorClass(err: unknown): string | null {
+  if (typeof err !== "object" || err === null) return null;
+  const type = optionalString(err, "type");
+  return type !== null && /^Stripe[A-Za-z]*Error$/.test(type) ? type : null;
+}
+
+/**
+ * True when Stripe refused the key's access to the resource (#5069): HTTP 403, which the SDK throws as
+ * `StripePermissionError`. Its API type is `invalid_request_error`, so it is told apart by the class, never the API
+ * type. A restricted key without a read permission answers this; Stripe's message names the resource refused.
+ */
+export function isStripePermissionError(error: unknown): boolean {
+  return stripeSdkErrorClass(error) === "StripePermissionError";
+}
+
+/**
+ * True when Stripe refused the request itself as invalid (HTTP 400/404, `StripeInvalidRequestError`), which a
+ * permission refusal (403) is not, though both carry the API type `invalid_request_error`.
+ */
+export function isStripeInvalidRequestError(error: unknown): boolean {
+  return stripeSdkErrorClass(error) === "StripeInvalidRequestError";
+}

@@ -2457,13 +2457,19 @@ pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>
 ```
 
 It reads Stripe only and changes nothing there. It stores each transaction once,
-so a repeat run, or one beside the cron, adds nothing. It prints the sweep's
+so a repeat run, or one beside the cron, adds nothing. Unlike the cron's sweep,
+which gives up after 4 minutes of reading and writes nothing (its Background
+Jobs warning names this command), it has no time limit. It prints the sweep's
 JSON: transactions and payouts read and inserted, payout statuses moved, and
-anything refused. Exit 1: the Stripe key cannot read balance transactions or
-payouts (grant the restricted key read access to both, see `DEPLOYMENT.md`),
-Stripe is not configured, or an error. Exit 2: Stripe sent a transaction that
-does not add up or a payout status the app does not know; nothing of it was
-stored. Report it as a defect with the ids listed.
+anything refused. Exit 1: Stripe refused the key a read (the JSON's `message`
+is Stripe's, naming the resource; grant the restricted key that read access,
+see `DEPLOYMENT.md`), Stripe is not configured, or an error. Exit 2: Stripe
+sent a transaction that does not add up or a payout status the app does not
+know; nothing of it was stored. Report it as a defect with the ids listed.
+
+The cron's window starts from the newest transaction stored, whichever Stripe
+account or mode stored it. After any change of Stripe key, account or mode, run
+this command with `--since` the date of the change.
 
 ### Report the Stripe clearing account (M8, #5069)
 
@@ -2492,16 +2498,30 @@ per currency:
 - `proof`: journal clearing legs matched to the range's transactions by Stripe
   id, plus the listed items, against the sum of Stripe's `net`. A non-zero
   `differenceCents` names the matches that disagree in `disagreements`.
+  `journalOnlyCents` is the total of `journalOnlyLegs`, which the proof does
+  not cover.
+- `verdict`: `BALANCED`, `DIFFERENCE` or `INCOMPLETE`. A proof that adds up
+  says only that the matched amounts and listed items agree; it says nothing
+  about Stripe items never stored. So the verdict is `INCOMPLETE`, with the
+  reasons in `warnings`, when the range starts before the stored evidence,
+  when neither the newest stored transaction nor the sweep's last good run
+  (`coverage.lastGoodSweepAt`) reaches the range's end, when a sweep that read
+  the range refused a transaction, or when `journalOnlyCents` is not zero.
 
 `payouts` lists each payout created in the range: what it carried (captures,
 refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
 exactly what it swept) or, for a manual payout, one Stripe has not finished
 reconciling, or one it will not list, `attributable: false` and the reason. A
-payout is never attributed by amount. `warnings` says when the range starts
-before the stored evidence; back-fill it first (above). Exit 2: the proof does
-not balance. A match whose transactions fall either side of the range's edge
-can disagree on its own; widen the range by a day before reporting a defect.
-Exit 1: an error.
+payout is never attributed by amount.
+
+Exit 0 only on `BALANCED`: the journal and Stripe agree for the range. Exit 2:
+`DIFFERENCE`, the proof does not balance. A match whose transactions fall
+either side of the range's edge can disagree on its own; widen the range by a
+day before reporting a defect. Exit 3: `INCOMPLETE`, the proof may balance but
+the report cannot vouch for the range; act on `warnings` (back-fill with the
+command above, wait for the next sweep, or grant the key's access) and run it
+again. A range ending today stays `INCOMPLETE` until a sweep has run after it
+ends. Exit 1: an error.
 
 ### Census the booking ledger against its money columns (#3583)
 

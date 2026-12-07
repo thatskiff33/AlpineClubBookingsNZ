@@ -1455,7 +1455,8 @@ returned, an adjustment, other; by Stripe id, never amount or time. The
 read-only report (`member-money:stripe-clearing`) rolls journal clearing from
 opening to closing and proves that clearing legs matched by id, plus every
 transaction not in the journal and every fee Stripe kept, equal Stripe's own
-movement. Fee and payout postings (R16/R17), the FEE plan kind, key builders
+movement, and says `INCOMPLETE` rather than balanced when the stored evidence
+cannot vouch for the range. Fee and payout postings (R16/R17), the FEE plan kind, key builders
 and account coding are M8 PR 2. The fixtures are hand-written; the
 owner-captured sandbox recordings this row's dependency names are still owed
 before the postings go live.
