@@ -681,11 +681,14 @@ describe("an officer's sign-in challenge", () => {
 // passkey-only member; the shared rule refuses them. A member with no factor
 // still enrols, which is how they get one.
 describe("enrolment while a member's sign-in challenge is open", () => {
+  const appEnrolmentCalls = [
+    ["set up an authenticator app", () => setupTotp()],
+    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }))],
+  ] as const;
   const enrolmentCalls = [
     ["send an emailed code", () => sendEmailCode(request("/api/auth/2fa/email/send"))],
     ["enrol an emailed code", () => enrollEmail(request("/api/auth/2fa/enroll/email", { code: "123456" }))],
-    ["set up an authenticator app", () => setupTotp()],
-    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }))],
+    ...appEnrolmentCalls,
   ] as const;
 
   beforeEach(() => {
@@ -774,7 +777,7 @@ describe("enrolment while a member's sign-in challenge is open", () => {
   // A required officer may replace an emailed code with an app, so the app
   // routes' own checks let them through. Only the shared rule holds that
   // back until the emailed code has answered the challenge.
-  it.each(enrolmentCalls.slice(2))(
+  it.each(appEnrolmentCalls)(
     "asks a required officer with an emailed code to finish signing in before they %s",
     async (_name, call) => {
       mocks.memberHasStoredPasskey.mockResolvedValue(false);
