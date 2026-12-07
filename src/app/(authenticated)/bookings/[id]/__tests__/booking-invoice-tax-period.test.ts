@@ -65,6 +65,8 @@ const row = (id: string, effectiveFrom: string, registered: boolean) => ({
   taxRateBasisPoints: registered ? 1500 : 0,
   xeroTaxType: registered ? "OUTPUT2" : null,
   effectiveFrom: day(effectiveFrom),
+  returnFrequency: null,
+  accountingBasis: null,
 });
 /** The club records registration from 1 Sep 2026 (NZST), and records it ends from 1 Oct 2026 (NZDT). */
 const REGISTERED_FROM_SEP = row("registered", "2026-09-01", true);

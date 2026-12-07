@@ -197,7 +197,7 @@ describe("buildMemberMoneyBatch", () => {
       grossCents: 11500, booking: { bookingId: "b1", lodgeId: "l1" }, taxAnchorDate: requireCalendarDate(taxAnchorDate) });
     // Registered at 15% until 2026-08-01, then not registered: the context's own date (2026-07-01) is not what decides.
     const changing = memberMoneyTestContext({ taxSchedule: [CLUB_TAX_SETTINGS_DEFAULTS,
-      { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01") }] });
+      { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01"), returnFrequency: null, accountingBasis: null }] });
 
     it("splits a charge made before a change under the old treatment, and one made after under the new", () => {
       expect(legsOf(buildMemberMoneyBatch(changing, anchored("2026-07-31")).lines).slice(1))

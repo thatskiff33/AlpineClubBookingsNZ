@@ -88,7 +88,7 @@ const RATES: XeroTaxRateOption[] = [
   { taxType: "TAX009", name: "17% GST on Income", rateBasisPoints: 1700, active: true, revenue: true, expenses: false },
 ];
 
-function seed(...rows: Array<Partial<Row> & { id: string; effectiveFrom: string }>) {
+function seed(...rows: Array<Omit<Partial<Row>, "effectiveFrom"> & { id: string; effectiveFrom: string }>) {
   for (const row of rows) {
     h.rows.push({
       gstRegistered: true,
