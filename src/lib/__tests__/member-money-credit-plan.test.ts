@@ -123,6 +123,11 @@ describe("R10 application and give-back", () => {
     expect(refusal(() => planCreditGiveBack({ ...common, memberCreditId: "g1", booking, releases: [{
       applicationId: "app-1", sourceLineId: "line-1", obligationKey: "o", creditLotId: "lot-a", applicationCents: 700, keepCents: 700,
     }] }))).toEqual(["a credit give-back of application app-1 returns between one cent and all of it"]);
+    expect(refusal(() => planCreditGiveBack({ ...common, memberCreditId: "g1", booking, releases: [{
+      applicationId: "app-1", sourceLineId: " ", obligationKey: "o", creditLotId: "lot-a", applicationCents: 700, keepCents: 0,
+    }] }))).toEqual(["a credit give-back names each application, its source line, its obligation and its lot"]);
+    expect(refusal(() => planCreditGiveBack({ ...common, memberCreditId: "g1", booking, releases: [] })))
+      .toEqual(["a credit give-back names at least one posted application"]);
   });
 });
 
@@ -146,6 +151,13 @@ describe("R10 restore", () => {
     expect(refusal(() => planCreditRestore({ ...common, restoreRowId: "r1", booking, cents: 500,
       restores: undefined as never, to: { account: "MEMBER_RECEIVABLE" } }))).toContain("a credit restore names the applied credit rows it restores");
     expect(refusal(() => restore({ bookingId: "b2", appliedCreditIds: ["a1"] }))).toEqual(["a credit restore restores its own booking's applications"]);
+    expect(refusal(() => restore({ bookingId: "b1", appliedCreditIds: ["a1", "a1"] }))).toEqual(["a credit restore names an applied credit row twice"]);
+  });
+
+  it("into a refund debt debits that debt, never the receivable as well", () => {
+    const plan = planCreditRestore({ ...common, restoreRowId: "r1", booking, cents: 500, restores: { bookingId: "b1", appliedCreditIds: ["a1"] },
+      to: { account: "REFUND_PAYABLE", obligationKey: "refund-obligation|cancellation|b1" } });
+    expect(legs(plan)).toEqual([["REFUND_PAYABLE", "DEBIT", 500, null, "b1"], ["MEMBER_CREDIT", "CREDIT", 500, "r1", "b1"]]);
   });
 });
 
