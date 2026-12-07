@@ -4,7 +4,6 @@ import Link from "next/link"
 import { adminHref } from "@/lib/admin-hubs"
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
@@ -26,13 +25,9 @@ import {
 } from "./hut-fee-grid"
 import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
 import { useClubTime } from "@/components/club-time-provider"
-import {
-  ACCOUNT_MAPPING_KEYS,
-  MAPPING_DESCRIPTIONS,
-  MAPPING_LABELS,
-  mappingCodeMissingFromChart,
-} from "@/lib/xero-account-mapping-keys"
+import { ACCOUNT_MAPPING_KEYS } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
+import { CreditItemRow, ItemCodeCell } from "./item-code-fields"
 import { mappingsFormChanged, mappingsFormRequests, type MappingsForm } from "./mappings-form-changes"
 import {
   CREDIT_ITEM_MAPPING_KEYS,
@@ -43,7 +38,6 @@ import {
 import { xeroSectionId } from "./types"
 import type {
   AccountMappings,
-  CreditItemMappingKey,
   EntranceFeeMap,
   HutFeeMap,
   XeroAccount,
@@ -67,6 +61,7 @@ function toItemCodeOnly(entranceFees: ItemCodeResponse["entranceFees"]): Entranc
     Object.entries(entranceFees ?? {}).map(([key, value]) => [key, { itemCode: value.itemCode ?? null }]),
   )
 }
+
 /** The Xero lists the pickers offer, each with when the app's copy was read. */
 type XeroReferenceData = { accounts: AccountsResponse; items: ItemsResponse }
 
@@ -451,46 +446,6 @@ export function MappingsPanel({
   )
 }
 
-function CreditItemRow({
-  mappingKey,
-  mappings,
-  setMappings,
-  items,
-  isEditingMappings,
-}: {
-  mappingKey: CreditItemMappingKey
-  mappings: AccountMappings
-  setMappings: (update: (prev: AccountMappings) => AccountMappings) => void
-  items: XeroItem[]
-  isEditingMappings: boolean
-}) {
-  const currentItemCode = mappings[mappingKey]?.itemCode
-  const matchedItem = items.find((item) => item.code === currentItemCode)
-  return (
-    <div className="grid grid-cols-3 items-start gap-4">
-      <div>
-        <p className="text-sm font-medium">{MAPPING_LABELS[mappingKey]}</p>
-        <p className="text-xs text-muted-foreground">{MAPPING_DESCRIPTIONS[mappingKey]}</p>
-      </div>
-      <div className="col-span-2">
-        {isEditingMappings ? (
-          <Select value={currentItemCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], itemCode: value === "__none__" ? null : value } }))}>
-            <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} item`}><SelectValue placeholder="Select item..." /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__"><span className="text-muted-foreground">Not configured</span></SelectItem>
-              {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
-              <UnofferedItemOption code={currentItemCode} items={items} />
-            </SelectContent>
-          </Select>
-        ) : (
-          <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{matchedItem ? `${matchedItem.code} - ${matchedItem.name}` : currentItemCode || <span className="text-muted-foreground">Not configured</span>}</p>
-        )}
-        <ItemNotListedNotice code={currentItemCode} items={items} />
-      </div>
-    </div>
-  )
-}
-
 function HutFeeTable({
   isEditingMappings,
   items,
@@ -510,20 +465,15 @@ function HutFeeTable({
 }) {
   const tierValues = ageTiers.map((t) => t.tier)
   const hiddenClears = isEditingMappings ? hiddenHutFeeClearCount(savedCodes, codes, rateTypes, tierValues) : 0
-  const renderCell = (mapKey: string, label: string) => {
-    const currentCode = codes[mapKey]?.itemCode ?? null
-    const matchedItem = items.find((item) => item.code === currentCode)
-    return (
-      <>
-        {isEditingMappings ? (
-          <ItemSelect currentCode={currentCode} items={items} label={label} onChange={(value) => setCodes((prev) => updateHutFeeMap(prev, mapKey, value))} />
-        ) : (
-          <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem?.code ?? currentCode ?? "Not set"}</span>
-        )}
-        <ItemNotListedNotice code={currentCode} items={items} compact />
-      </>
-    )
-  }
+  const renderCell = (mapKey: string, label: string) => (
+    <ItemCodeCell
+      editing={isEditingMappings}
+      code={codes[mapKey]?.itemCode ?? null}
+      items={items}
+      label={label}
+      onChange={(code) => setCodes((prev) => updateHutFeeMap(prev, mapKey, code))}
+    />
+  )
   return (
     <>
       <h3 className="text-sm font-semibold text-foreground">Hut Fee Item Codes</h3>
@@ -620,19 +570,20 @@ function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEdi
         <table className="w-full border-collapse text-sm">
           <thead><tr>{["Category", "Xero Item"].map((heading) => <th key={heading} className="border-b p-2 text-left font-medium text-muted-foreground">{heading}</th>)}</tr></thead>
           <tbody>
-            {([{ key: "ADULT", label: "Adult" }, { key: "YOUTH", label: "Youth" }, { key: "CHILD", label: "Child" }, { key: "FAMILY", label: "Family" }] as const).map(({ key, label }) => {
-              const currentCode = codes[key]?.itemCode ?? null
-              const matchedItem = items.find((item) => item.code === currentCode)
-              return (
-                <tr key={key} className="border-b last:border-0">
-                  <td className="p-2 font-medium text-foreground">{label}</td>
-                  <td className="p-2">
-                    {isEditingMappings ? <ItemSelect currentCode={currentCode} items={items} label={`${label} joining fee`} onChange={(value) => setCodes((prev) => updateEntranceItem(prev, key, value))} /> : <span className={currentCode ? "text-foreground" : "text-muted-foreground"}>{matchedItem ? matchedItem.code : currentCode || "Not set"}</span>}
-                    <ItemNotListedNotice code={currentCode} items={items} compact />
-                  </td>
-                </tr>
-              )
-            })}
+            {([{ key: "ADULT", label: "Adult" }, { key: "YOUTH", label: "Youth" }, { key: "CHILD", label: "Child" }, { key: "FAMILY", label: "Family" }] as const).map(({ key, label }) => (
+              <tr key={key} className="border-b last:border-0">
+                <td className="p-2 font-medium text-foreground">{label}</td>
+                <td className="p-2">
+                  <ItemCodeCell
+                    editing={isEditingMappings}
+                    code={codes[key]?.itemCode ?? null}
+                    items={items}
+                    label={`${label} joining fee`}
+                    onChange={(code) => setCodes((prev) => updateEntranceItem(prev, key, code))}
+                  />
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -640,64 +591,21 @@ function EntranceFeeTable({ isEditingMappings, items, codes, setCodes }: { isEdi
   )
 }
 
-// `label` names the table cell the select sits in (row and column), because a
-// cell's headers are not a select's accessible name (#4466, axe button-name).
-function ItemSelect({ currentCode, items, onChange, label }: { currentCode: string | null; items: XeroItem[]; onChange: (value: string) => void; label: string }) {
-  return (
-    <Select value={currentCode ?? "__none__"} onValueChange={onChange}>
-      <SelectTrigger className="w-full min-w-[140px]" aria-label={`Xero item for ${label}`}><SelectValue placeholder="Not set" /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="__none__"><span className="text-muted-foreground">Not set</span></SelectItem>
-        {items.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} - {item.name}</SelectItem>)}
-        <UnofferedItemOption code={currentCode} items={items} />
-      </SelectContent>
-    </Select>
-  )
-}
-
-// The chosen code as an option of its own when the Xero item list does not
-// hold it (#5753): a picker whose value is not among its options shows
-// nothing, which reads as "not set" for a code that is still stored or staged.
-function UnofferedItemOption({ code, items }: { code: string | null | undefined; items: XeroItem[] }) {
-  if (!code || items.some((item) => item.code === code)) return null
-  return <SelectItem value={code}>{code}</SelectItem>
-}
-
-/**
- * Says, beside its field, that the chosen item code is not in the Xero item
- * list (#5753): an item deleted or re-coded in Xero is otherwise only a bare
- * code, and a refresh pressed part-way through an edit keeps the officer's
- * choice instead of dropping it. Read as an account code is read against the
- * chart (`mappingCodeMissingFromChart`), and like the account row an empty
- * list (Xero not connected, or nothing read yet) says nothing. `compact` is
- * the wording for a grid cell.
- */
-function ItemNotListedNotice({ code, items, compact = false }: { code: string | null | undefined; items: XeroItem[]; compact?: boolean }) {
-  if (items.length === 0 || !mappingCodeMissingFromChart(code, items)) return null
-  return (
-    <p className="mt-1 text-xs text-warning-11">
-      {compact
-        ? "Not in the Xero item list."
-        : "This code is not in the list of items read from the connected Xero organisation: the item may have been deleted, given a new code, or no longer marked as sold. Choose another item here, or refresh the Xero reference data if the item is new."}
-    </p>
-  )
-}
-
 // "Not set" drops the cell from the grid; the save names it as cleared
 // (`hutFeeSaveBody`, #5707).
-function updateHutFeeMap(prev: HutFeeMap, mapKey: string, value: string): HutFeeMap {
+function updateHutFeeMap(prev: HutFeeMap, mapKey: string, code: string | null): HutFeeMap {
   const next = { ...prev }
-  if (value === "__none__") delete next[mapKey]
-  else next[mapKey] = { itemCode: value }
+  if (code === null) delete next[mapKey]
+  else next[mapKey] = { itemCode: code }
   return next
 }
 
-function updateEntranceItem(prev: EntranceFeeMap, key: string, value: string): EntranceFeeMap {
+function updateEntranceItem(prev: EntranceFeeMap, key: string, code: string | null): EntranceFeeMap {
   const next = { ...prev }
-  if (value === "__none__") {
+  if (code === null) {
     if (next[key]) next[key] = { itemCode: null }
   } else {
-    next[key] = { itemCode: value }
+    next[key] = { itemCode: code }
   }
   return next
 }
