@@ -30,6 +30,7 @@ import type { BookingMoneyCensusSummary } from "@/lib/booking-money-census-summa
 
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { tableContentHashes } from "./support/table-content-hashes";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -115,27 +116,8 @@ async function settledCardBooking(id: string): Promise<void> {
   expect(settled.outcome).toBe("paid");
 }
 
-/**
- * A content hash of every table in the schema, by table: a count alone misses
- * an update in place (a `payment.updateMany` keeps every count). Covers the
- * money tables (Payment, BookingLedgerLine, MemberCredit, the journal) and the
- * rest alike.
- */
-async function tableHashes(): Promise<Record<string, string>> {
-  const tables = await prisma.$queryRaw<Array<{ name: string }>>`
-    SELECT table_name AS name FROM information_schema.tables
-    WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'
-    ORDER BY table_name`;
-  const hashes: Record<string, string> = {};
-  for (const { name } of tables) {
-    const quoted = `"${name.replaceAll('"', '""')}"`;
-    const [row] = await prisma.$queryRawUnsafe<Array<{ h: string | null }>>(
-      `SELECT md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '')) AS h FROM ${quoted} AS t`,
-    );
-    hashes[name] = row.h ?? "";
-  }
-  return hashes;
-}
+/** Every table's content hash, so an update that changes no row count still shows. */
+const tableHashes = () => tableContentHashes(prisma);
 
 /** The census classes the summary names `bookingId` under. */
 function classesNaming(summary: BookingMoneyCensusSummary, bookingId: string): string[] {

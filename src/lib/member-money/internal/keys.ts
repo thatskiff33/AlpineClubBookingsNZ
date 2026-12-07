@@ -25,6 +25,9 @@ function revision(value: number): string {
   return String(value);
 }
 
+/** The prefix of every key a builder makes for any id, read off the builder itself (`INV-SSOT`). */
+export const eventKeyPrefixOf = (build: (id: string) => string) => build("x").slice(0, -1);
+
 /** What every closure key of one review task starts with (`memberMoneyEventKeys.reviewClose`): its closures, found by prefix. */
 export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(taskId, "task id")}:`;
 
