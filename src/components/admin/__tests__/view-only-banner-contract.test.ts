@@ -341,6 +341,8 @@ const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
   "components/admin/committee-photo-display-control.tsx": 1,
   "components/admin/family-groups/login-holder-section.tsx": 2,
   "components/admin/family-groups/request-review-card.tsx": 2,
+  // #5355: a leaf row action beside the queue's own Dismiss and Reduce, FINANCE-gated like them.
+  "components/admin/manual-refund-task-dismiss-reasons.tsx": 1,
   "components/admin/manual-refund-task-dispute-reduction.tsx": 1,
   "components/admin/manual-refund-task-imported-credit.tsx": 1,
   "components/admin/manual-refund-task-queue.tsx": 2,
