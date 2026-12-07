@@ -4069,11 +4069,11 @@ _Split from `INV-PAY-057` (#3220)._
   #5289); the edit's payment is decided later,
   [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Recounts are
   a retried backstop (#4095).
-- **The refunded-total repair writes through a claim** on the row it read
-  (status, totals, `updatedAt`, which every settle transition touches),
-  re-running once from scratch when lost, and never un-refunds a payment whose
-  PRIMARY rows show nothing captured to SUCCEEDED; with no rows, or for an
-  organiser-settled child, today's answer stands.
+- **The refunded-total repair claims the row it read** (status, totals,
+  `updatedAt`), re-running once when lost. A total reaching nothing becomes
+  SUCCEEDED only on capture proof (`unrefundedStatus`): a captured row, or
+  a child's organiser settlement paid under `lock(1)` (#3911). Uncaptured
+  PRIMARY rows give their status; else it stays, alerting officers.
 - The Xero repair tool leaves notes that moved no cash out of its known
   modification refunds.
 - Pinned by the [Xero guide](../xero/ARCHITECTURE.md#card-recount-stripe-cap)'s
@@ -4858,29 +4858,29 @@ edit's by-hand refund).
 
 - **A by-hand refund on a card payment with no card to refund closes by Mark
   paid back, and shows once in each record** (#5290, owner decision of 22 Nov
-  2026): an edit's or a cancellation's hand-back, and a guest removal's, date
-  change's or batch edit's account credit. `bookingHasCardToRefund` alone says
-  there is no card.
+  2026): an edit's or cancellation's hand-back, and a guest removal's, date
+  change's or batch edit's account credit. `bookingHasCardToRefund` alone
+  decides there is no card.
 - **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
   succeeded card payment with no captured rows as one captured intentless row,
   under the Payment lock. An edit hand-back's raise calls it, so a later
   card capture counts beside it; the close takes the refund off non-card rows
   first. An allocation given a journal context (every hand-back close passes
-  one) calls it for older tasks, an edit taken as account credit and a
-  cancellation's part to check, whose dismissal records no money; a caller
-  passing none is refused.
+  one) calls it for older tasks, an edit's account credit and a cancellation's
+  part to check, whose dismissal records no money; otherwise it refuses.
 - **The journal.** Its receipt posts with it, keyed by the row, in Stripe
-  clearing for matching. Its first poster collects what the charge still owes;
-  R14 is funded from the rest. An allocation catches receipts up only where
-  such a row exists.
+  clearing for matching, once the charge is journalled. Its first poster
+  collects what the charge still owes; R14 is funded from the rest. An
+  allocation catches receipts up only on a payment whose intentless row
+  predates it.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line where
   the raise recorded no card (`readNoCardRefundAtRaise`), whatever was
   captured since. A dispute-held hand-back recorded a card: none. Older tasks
   read the live rule.
 - **Limits.** The receipt is dated when the row is written. A card captured
   before a hand-back's raise, or a rowless task's close (older, part to
-  check), drops that money from the recount (#5665). Account
-  credit refuses there for a cancellation (#5661) and an edit review.
+  check), drops it from the recount (#5665). Account
+  credit refuses there for a cancellation (#5661) or edit review.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,

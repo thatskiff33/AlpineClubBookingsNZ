@@ -1,6 +1,6 @@
 import { APPLIED_CREDIT_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
 import { storedShortBookingId } from "@/lib/booking-reference";
-import { CreditType, PaymentStatus } from "@prisma/client";
+import { CreditType, PaymentStatus, type Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { prisma } from "@/lib/prisma";
@@ -13,6 +13,7 @@ import { accountCreditNoteReadingIsCurrent, type CountedNoteRow, countedNoteRows
 import { findActiveXeroObjectLinks } from "./object-links";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { type DecidedFloorAlerts, decideXeroRefundedColumns, sendLastDecisionFloorAlerts } from "./xero-refunded-columns";
+import { decideUnprovenUnrefund } from "./unproven-unrefund";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
@@ -277,7 +278,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     // alert returned) and capped at Stripe's refunds (#3653, #4444, `INV-PAY-126`); a bank
     // transfer is held at its own refund detail plus the corrections counted (#4162, `INV-ADDPAY-021`);
     // then the status rule (F5: never un-refund a card payment; #3979: a total falling to nothing on a
-    // payment never captured returns it to its uncaptured state).
+    // payment never captured returns it to its uncaptured state; #3911: with no proof of capture, no status here).
     const decided = await decideXeroRefundedColumns(prisma, {
       payment,
       decidedCents: rawRefundedTotalCents,
@@ -286,7 +287,8 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
       creditNoteNumber: input.creditNote.creditNoteNumber ?? null,
     });
     // #5714: sent once, after the whole recount, with this payment's last decision.
-    decidedFloorAlerts.push({ paymentId: payment.id, floorAlert: decided.floorAlert, cardFloorAlert: decided.cardFloorAlert });
+    const decision: DecidedFloorAlerts = { paymentId: payment.id, floorAlert: decided.floorAlert, cardFloorAlert: decided.cardFloorAlert };
+    decidedFloorAlerts.push(decision);
     const effectiveRefundedTotalCents = decided.refundedAmountCents;
     const nextStatus = decided.status;
     const updates: {
@@ -307,7 +309,8 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     // keeps the stored figure and leaves status and refunded total alone, so
     // `updatedAt` is what catches it.
     const asRead = { id: payment.id, status: payment.status, refundedAmountCents: payment.refundedAmountCents, amountCents: payment.amountCents, updatedAt: payment.updatedAt };
-    if (!currentNoteRows.has(payment.id)) {
+    const hasNoteRows = currentNoteRows.has(payment.id);
+    if (!hasNoteRows && !decided.unprovenUnrefund) {
       if (Object.keys(updates).length === 0) return "unchanged";
       return (await prisma.payment.updateMany({ where: asRead, data: updates })).count === 1 ? "updated" : "lost";
     }
@@ -316,10 +319,28 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     // counting writes nothing ("recount"); an unchanged verdict also checks the row as read, so a recount that waited on this
     // lock sees the write it waited for. Every outcome is then some serial order of the claim and the void. The budget is
     // the Payment row's (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`), not Prisma's 2s/5s: the nightly bank-void follow-up holds it for up to 30s.
+    const noteStoppedCounting = async (tx: Prisma.TransactionClient) => {
+      const now = input.creditNoteId === null ? undefined : (await readCountedNoteRows(input.creditNoteId, [payment.id], tx)).get(payment.id);
+      return includesCurrentCreditNoteContribution(payment.id) && !(now && includesCurrentCreditNoteContribution(payment.id, now));
+    };
+    // #3911 (`INV-PAY-126`): a total falling to nothing with no proof of capture (a group joiner the organiser paid for, or no
+    // payment records) is decided under lock(1) then the Payment row (`decideUnprovenUnrefund`), the note's rows re-read there
+    // too. Its alert is recorded only once that transaction has committed, so a lost claim alerts nothing.
+    if (decided.unprovenUnrefund) {
+      const restored = await decideUnprovenUnrefund({
+        asRead,
+        reason: decided.unprovenUnrefund,
+        refundedAmountCents: effectiveRefundedTotalCents,
+        creditNoteId: input.creditNoteId,
+        creditNoteNumber: input.creditNote.creditNoteNumber ?? null,
+        noteStoppedCounting: hasNoteRows ? noteStoppedCounting : undefined,
+      });
+      decision.paidStatusAlert = restored.alert;
+      return restored.outcome;
+    }
     return prisma.$transaction(async (tx) => {
       await lockPaymentForRefundedTotal(tx, payment.id);
-      const now = input.creditNoteId === null ? undefined : (await readCountedNoteRows(input.creditNoteId, [payment.id], tx)).get(payment.id);
-      if (includesCurrentCreditNoteContribution(payment.id) && !(now && includesCurrentCreditNoteContribution(payment.id, now))) return "recount" as const;
+      if (await noteStoppedCounting(tx)) return "recount" as const;
       if (Object.keys(updates).length === 0) return (await tx.payment.findFirst({ where: asRead, select: { id: true } })) ? ("unchanged" as const) : ("lost" as const);
       return (await tx.payment.updateMany({ where: asRead, data: updates })).count === 1 ? ("updated" as const) : ("lost" as const);
     }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
