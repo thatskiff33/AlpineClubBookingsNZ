@@ -3,11 +3,12 @@
  *
  * M3a (#4626) forbade any writer while the Xero renderers hard-coded their tax
  * code. #4632 routed every Xero document through the one renderer and added
- * the one writer, `club-tax-settings-write.ts`, which only adds or cancels
- * periods that start after the club's today, audits each change, and never
- * touches the baseline. Every other production path — the app, a seed, a
- * script, config transfer — stays a reader, so history cannot be rewritten
- * behind the writer's rules. Migrations (SQL) and tests are outside it.
+ * the one writer, `club-tax-settings-write.ts`; ALP-757 let it add, edit and
+ * delete any period under its treatment-change rules (a change to today's
+ * treatment starts tomorrow; a past one only where no charge anchors), and
+ * audits each. Every other production path — the app, a seed, a script, config
+ * transfer — stays a reader, so history cannot be rewritten behind the
+ * writer's rules. Migrations (SQL) and tests are outside it.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -45,16 +46,18 @@ describe("the club tax treatment has one writer (#4632)", { timeout: CENSUS_TIME
     expect(offenders, `a production path other than ${WRITER} writes ClubTaxSettings`).toEqual([]);
   });
 
-  it("the writer only creates periods and deletes non-baseline ones", () => {
+  it("the writer creates periods, upserts only the baseline, and edits and deletes later periods fenced off it", () => {
     const writer = naming.find(({ file }) => file === WRITER);
     expect(writer, "the writer was not scanned").toBeDefined();
     const lines = writer!.text.split("\n");
     const writes = delegateUsesBeyondReads(writer!.text, WRITER, (name) => name === DELEGATE).map(({ line }) => lines[line - 1]!);
-    expect(writes.length).toBe(2);
-    expect(writes.some((text) => /\.create\(/.test(text))).toBe(true);
-    expect(writes.some((text) => /\.deleteMany\(/.test(text))).toBe(true);
-    // The delete is fenced off the baseline row in its own where clause.
-    expect(stripComments(writer!.text)).toMatch(/deleteMany\(\{\s*where: \{[^}]*\}?[^}]*id: \{ not: CLUB_TAX_SETTINGS_ID \}/);
+    expect(writes.map((text) => /\.(create|upsert|updateMany|deleteMany)\(/.exec(text)?.[1]).sort())
+      .toEqual(["create", "deleteMany", "updateMany", "upsert"]);
+    const code = stripComments(writer!.text);
+    // The upsert names the baseline row; the edit and the delete are fenced off it in their own where clauses.
+    expect(code).toMatch(/upsert\(\{\s*where: \{ id: CLUB_TAX_SETTINGS_ID \}/);
+    expect(code).toMatch(/updateMany\(\{\s*where: \{[^}]*\}?[^}]*id: \{ not: CLUB_TAX_SETTINGS_ID \}/);
+    expect(code).toMatch(/deleteMany\(\{\s*where: \{[^}]*\}?[^}]*id: \{ not: CLUB_TAX_SETTINGS_ID \}/);
   });
 
   it("is written by no raw SQL, in source or in a shell or SQL file outside the migrations", () => {
