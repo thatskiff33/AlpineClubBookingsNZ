@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   paymentsOfInvoices: vi.fn(),
   decide: vi.fn(),
   sendFloorAlerts: vi.fn(),
+  recount: vi.fn(),
   logError: vi.fn(),
 }));
 
@@ -19,6 +20,7 @@ vi.mock("@/lib/payment-transactions", () => ({
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 1, timeout: 2 },
 }));
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ bankTransferPaymentIdsOfInvoices: mocks.paymentsOfInvoices }));
+vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({ repairRefundedPaymentBusinessState: mocks.recount }));
 vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
   decideBankTransferRefundedTotal: mocks.decide,
   sendFloorAlerts: mocks.sendFloorAlerts,
@@ -54,7 +56,11 @@ beforeEach(() => {
   mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-1", "pay-b"]]));
   mocks.decide.mockImplementation(async (_tx: unknown, target: { id: string }) => {
     mocks.steps.push(`decide ${target.id}`);
-    return null;
+    return { floorAlert: null, leftUnproven: false };
+  });
+  mocks.recount.mockImplementation(async (input: { directPaymentIds: string[] }) => {
+    mocks.steps.push(`recount ${input.directPaymentIds.join(",")}`);
+    return { matchedPayments: 1, updatedPayments: 0 };
   });
   mocks.sendFloorAlerts.mockImplementation(async (alerts: unknown[]) => void mocks.steps.push(`send ${alerts.length}`));
 });
@@ -115,12 +121,42 @@ describe("completeUnderPaymentRows (#4279, #5289 B)", () => {
 
   it("sends the floor alerts it decided after the commit; a failed send is logged, never thrown", async () => {
     const alert = { paymentId: "pay-b" };
-    mocks.decide.mockResolvedValue(alert);
+    mocks.decide.mockResolvedValue({ floorAlert: alert, leftUnproven: false });
     mocks.sendFloorAlerts.mockRejectedValueOnce(new Error("mail down"));
     const { run, linksRecorded } = complete();
     await expect(completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded)).resolves.toEqual({ id: "op-1" });
     expect(mocks.sendFloorAlerts).toHaveBeenCalledWith([alert]);
     expect(mocks.logError).toHaveBeenCalled();
+  });
+
+  it("MUTATION (#3911): a payment the decision left with no proof of capture is recounted with no note after the commit, which decides its status and alerts", async () => {
+    mocks.decide.mockImplementation(async (_tx: unknown, target: { id: string }) => {
+      mocks.steps.push(`decide ${target.id}`);
+      return { floorAlert: null, leftUnproven: true };
+    });
+    const { run, linksRecorded } = complete();
+    await completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded);
+    expect(mocks.steps.slice(-3)).toEqual(["commit", "send 0", "recount pay-b"]);
+    expect(mocks.recount).toHaveBeenCalledWith({ creditNoteId: null, creditNote: {}, directPaymentIds: ["pay-b"], modificationRefundAmountsByPaymentId: new Map() });
+  });
+
+  it("recounts nothing when no decision left a status unproven, and a failed recount is logged, never thrown", async () => {
+    const { run, linksRecorded } = complete();
+    await completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded);
+    expect(mocks.recount).not.toHaveBeenCalled();
+
+    mocks.decide.mockResolvedValue({ floorAlert: null, leftUnproven: true });
+    mocks.recount.mockRejectedValueOnce(new Error("database down"));
+    await expect(completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded)).resolves.toEqual({ id: "op-1" });
+    expect(mocks.logError).toHaveBeenCalledWith(expect.objectContaining({ paymentIds: ["pay-b"] }), expect.stringContaining("#3911"));
+  });
+
+  it("a recount that lost its claim twice is logged with the payments it left, as the other callers report it", async () => {
+    mocks.decide.mockResolvedValue({ floorAlert: null, leftUnproven: true });
+    mocks.recount.mockResolvedValueOnce({ matchedPayments: 1, updatedPayments: 0, unsettledPaymentIds: ["pay-b"] });
+    const { run, linksRecorded } = complete();
+    await expect(completeUnderPaymentRows(db, { allocation }, undefined, run, linksRecorded)).resolves.toEqual({ id: "op-1" });
+    expect(mocks.logError).toHaveBeenCalledWith({ paymentIds: ["pay-b"], unsettledPaymentIds: ["pay-b"] }, expect.stringContaining("lost its claim twice"));
   });
 
   it("MUTATION (store refusal): an injected store is refused for an allocation, as for an adoption, which also needs a retry's own claim", async () => {

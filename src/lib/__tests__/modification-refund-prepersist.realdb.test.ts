@@ -739,19 +739,40 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       expect(await paymentTotals()).toEqual({ amountCents: 20_000 + captureCents, refundedAmountCents: 10_000 + captureCents });
     });
 
-    // Review of #5290 (item 9): account credit is the member's other choice, and the same row holds it.
-    it("account credit on it, with no ledger rows, is held once against the payment", async () => {
-      await seed("NO_STRIPE_RECORD", { journaled: true });
+    // Review of #5290 (item 9), ALP-857: account credit is the member's other choice, and the same row holds it,
+    // whether or not the booking's charge is in the journal.
+    it.each([true, false])("account credit on it, with no ledger rows, is held once against the payment (journal %s)", async (journaled) => {
+      await seed("NO_STRIPE_RECORD", { journaled });
+      // MUTATION: allocating the credit with no journal context refuses here (`RefundAllocationExceedsCapturedError`).
       const result = await remove("credit");
       expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+      // The refunded total the credit wrote, and the same after a recount from the payment's rows (as `paidBackOnce`).
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
       await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
-      expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT } })).refundedAmountCents).toBe(10_000);
-      expect(await prisma.memberCredit.count({ where: { memberId: OWNER, sourceBookingId: BOOKING } })).toBe(1);
-      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
+        .toEqual([{ stripePaymentIntentId: null, amountCents: 20_000, refundedAmountCents: 10_000 }]);
+      expect(await prisma.memberCredit.findMany({ where: { memberId: OWNER, sourceBookingId: BOOKING }, select: { amountCents: true } }))
+        .toEqual([{ amountCents: 10_000 }]);
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING } })).toBe(0);
+      expect(await prisma.paymentRecoveryOperation.count({ where: { bookingId: BOOKING, type: "REFUND_BOOKING_MODIFICATION" } })).toBe(0);
       expect(await expectJournalAndDebtsAgree()).toEqual([]);
+      // A booking whose charge was never journalled is outside the receipt census (R01) and gets no journal lines.
+      if (!journaled) {
+        expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
+        return;
+      }
+      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      // The seeded row's receipt books in Stripe clearing, for the charge's whole $200.
+      expect(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } }))
+        .toEqual([{ amountCents: 20_000 }]);
       // PR #5650 review (N4): the journal's own conservation check, as the hand-back cases' `journalCleared` runs it.
       const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
       expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
+      // ALP-857 review: the receipt collects exactly the live $100 charge left after the guest's removal, not the $200
+      // it carries (the census above only brackets it). The edit's own entries post before the credit, so the receipt
+      // posts after them; no production writer journals the member credit itself.
+      expect(applicationState.memberMoneyApplicationTotals(state).collected).toBe(10_000);
     });
 
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {

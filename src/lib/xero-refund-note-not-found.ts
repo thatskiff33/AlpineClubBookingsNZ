@@ -213,7 +213,9 @@ export async function retireRefundNoteXeroCannotFind(input: {
     audit.before = await totals(input.paymentId);
     const othersBefore = await otherTotals((await paymentIdsTheReadingReaches(input.creditNoteId, links)).filter((id) => id !== input.paymentId));
     const statusFloorAlerts: BankTransferFloorAlert[] = [];
-    await writeCreditNoteLinks(input.creditNoteId, links, statusFloorAlerts);
+    // #3911: a payment the status write left with no proof of capture, for the recount below to decide.
+    const statusUnprovenPaymentIds: string[] = [];
+    await writeCreditNoteLinks(input.creditNoteId, links, statusFloorAlerts, statusUnprovenPaymentIds);
     // The sync's second pass: a payment whose pointer was set to the note after the links were listed gets its own
     // marked link too, through the same rule.
     const refundPayments = await refundPaymentsOfReading(input.creditNoteId, links);
@@ -221,7 +223,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
       localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, xeroObjectNumber: link.xeroObjectNumber,
       role: "REFUND_CREDIT_NOTE", mergeMetadata: true, metadata: { ...deletedSnapshot(ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: false } },
     }));
-    if (lateLinks.length > 0) await writeCreditNoteLinks(input.creditNoteId, lateLinks, statusFloorAlerts);
+    if (lateLinks.length > 0) await writeCreditNoteLinks(input.creditNoteId, lateLinks, statusFloorAlerts, statusUnprovenPaymentIds);
     const { refundedPaymentRepair, recountedPaymentIds } = await recountAfterCreditNoteReading({
       creditNoteId: input.creditNoteId,
       creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: link.xeroObjectNumber ?? undefined },
@@ -233,7 +235,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
       allocationLinks: [],
       // The void's own rule: the payments its refund-note links name, and any still pointing at it.
       linkedPaymentIds: refundPayments.map((row) => row.id),
-      statusFloorAlerts,
+      statusFloorAlerts, statusUnprovenPaymentIds,
     });
     if (refundedPaymentRepair.unsettledPaymentIds?.length) throw new XeroSyncNowError("The link is retired, but its refunded total could not be recounted. Retry Retire to finish.", 409);
     await markRecounted(input.creditNoteId, retired);
