@@ -652,6 +652,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "decideUnprovenUnrefund#1",
+    tier: "GLOBAL",
+    reason:
+      "#3911: a voided edit credit note's un-refund of a bank-transfer payment with no proof of capture (a group joiner the organiser paid for, or no payment records) reads the organiser's combined settlement to decide the joiner's status, so it must exclude the group settle, the reaper's release, cancel and capture, which all take this key; it takes this key first and then the Payment row, the order every lock(1) holder that writes a Payment takes them.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "cancelReapedChildren#1",
     tier: "GLOBAL",
     reason:
@@ -2240,7 +2247,20 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     inOrder(normalise, ["if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);", "REFUND_NOTE_LINK_ROLES.some(", "client.payment.findUnique("]);
     expect(sync).toContain("return isRefundNoteLinkOf(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);");
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
-    inOrder(repairs, ["await lockPaymentForRefundedTotal(tx, payment.id);", "readCountedNoteRows(input.creditNoteId, [payment.id], tx)"]);
+    // The re-read of the note's rows is one closure (`noteStoppedCounting`), run only under a Payment row lock by both transactions that take it.
+    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (await noteStoppedCounting(tx)) return \"recount\" as const;"]);
+    expect(repairs.match(/noteStoppedCounting\(tx\)/g)).toHaveLength(1);
+    // #3911: the un-refund with no proof of capture takes lock(1), then the Payment row, and only then re-reads the note's rows,
+    // the payment (the claim), the capture rule and the organiser's settlement, before its one guarded write.
+    inOrder(text("src/lib/xero-inbound/unproven-unrefund.ts"), [
+      "await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;",
+      "await lockPaymentForRefundedTotal(tx, asRead.id);",
+      "await input.noteStoppedCounting?.(tx)",
+      "tx.payment.findFirst(",
+      "unrefundedStatus(",
+      "tx.groupBookingSettlement.findFirst(",
+      "tx.payment.updateMany({ where: asRead, data })",
+    ]);
     inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
   });
 
@@ -2335,7 +2355,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
     const afterTheWrites = ["writeCurrentCreditNoteAllocation(", "holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts)", "sendFloorAlerts(floorAlerts)"];
-    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "writeCurrentCreditNoteAllocation(link, decidedPaymentOf(link, byInvoiceId))", ...afterTheWrites.slice(1)]);
+    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)]);
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
     inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites]);
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
@@ -2344,7 +2364,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const tail = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note-reading-recount.ts")?.text ?? "");
     inOrder(tail, [
       "return withHeldFloorAlerts(async (held) => {",
-      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts })",
+      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts })",
       "const removal = await retireUnlistedCreditNoteAllocations({",
       "heldFloorAlerts: held.alerts,",
       "removal.decidedPaymentIds",
@@ -2354,7 +2374,8 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     ]);
     for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
       const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
-      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts,"]);
+      // #3911: the status writes' unproven payments are handed to the same recount.
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts, statusUnprovenPaymentIds,"]);
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.
