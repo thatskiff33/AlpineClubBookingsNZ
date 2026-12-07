@@ -94,6 +94,16 @@ const FALLBACK_AGE_TIERS = [
   { tier: "ADULT", label: "Adult" },
 ]
 
+/** The hut-fee grid's age-tier columns from the saved settings, in their saved order. */
+function bookableAgeTierColumns(settings: AgeTierSettingsResponse["settings"]): Array<{ tier: string; label: string }> {
+  return (settings ?? [])
+    // NOT_APPLICABLE is the organisation/school classification — never a
+    // hut-fee item-code column (#1440).
+    .filter((setting) => setting.tier !== "NOT_APPLICABLE")
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map(({ tier, label }) => ({ tier, label }))
+}
+
 const LOAD_FALLBACK = "Failed to load account mappings"
 const REFRESH_FALLBACK = "Failed to refresh the Xero reference data"
 const SAVE_FALLBACK = "Failed to save mappings"
@@ -198,18 +208,8 @@ export function MappingsPanel({
       showXeroReferenceData(referenceData)
       const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
       setRateTypes(currentTypes)
-      const bookableTierSettings = (ageTierSettings.settings ?? []).filter(
-        // NOT_APPLICABLE is the organisation/school classification — never a
-        // hut-fee item-code column (#1440).
-        (setting) => setting.tier !== "NOT_APPLICABLE",
-      )
-      if (bookableTierSettings.length > 0) {
-        setAgeTiers(
-          [...bookableTierSettings]
-            .sort((a, b) => a.sortOrder - b.sortOrder)
-            .map(({ tier, label }) => ({ tier, label })),
-        )
-      }
+      const tierColumns = bookableAgeTierColumns(ageTierSettings.settings)
+      if (tierColumns.length > 0) setAgeTiers(tierColumns)
       return {
         accounts: mappings,
         // Only cells the grid shows are kept, so a save sends back nothing else (#5628).
@@ -308,11 +308,13 @@ export function MappingsPanel({
   // it re-reads the saved parts beside them. With it open it renews those two
   // lists and nothing else (#5753): the officer's unsaved edits, and the saved
   // copy they are compared with, stay exactly as they are. A choice the new
-  // lists no longer hold stays chosen, and its own field says so.
+  // lists no longer hold stays chosen, and its own field says so. An editor
+  // opened on nothing, after a failed load, has no edits to keep: Refresh is
+  // then still the retry that reads the saved parts (#5203).
   const refreshReferenceData = async () => {
     setRefreshingReferenceData(true)
     try {
-      if (!section.editing) {
+      if (!section.editing || !form) {
         await section.reload(() => loadMappings({ forceRefresh: true }))
         return
       }
