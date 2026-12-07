@@ -17,7 +17,8 @@ import type { AccountCreditAllocationTarget, RefundedPaymentBusinessStateRepairR
  * removal of the invoices it no longer lists (#4447; #5289 A: every one for a cancelled modification note, each
  * payment decided under its row), then the recount (`repairRefundedPaymentBusinessState`) of the linked payments,
  * those whose mirror a void turned off (#4291), and those the removal decided, and
- * the card payments its allocations reached (#5562).
+ * the card payments its allocations reached (#5562); and (#3911) every payment a status
+ * write, an allocation write or a removal left with no proof of capture, live reading or not.
  */
 export async function recountAfterCreditNoteReading(input: {
   creditNoteId: string;
@@ -32,10 +33,13 @@ export async function recountAfterCreditNoteReading(input: {
   linkedPaymentIds: readonly string[];
   /** The floor alerts `writeCreditNoteLinks` held for this reading. */
   statusFloorAlerts: BankTransferFloorAlert[];
+  /** #3911: the payments `writeCreditNoteLinks` left with no proof of capture, whose status only the recount decides. */
+  statusUnprovenPaymentIds?: readonly string[];
 }): Promise<{ refundedPaymentRepair: RefundedPaymentBusinessStateRepairResult; voidedMirrorPaymentIds: string[]; recountedPaymentIds: string[] }> {
   const { creditNoteId, creditNote, isModificationNote, allocationTargets } = input;
   return withHeldFloorAlerts(async (held) => {
-    await writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts });
+    const unprovenPaymentIds = [...(input.statusUnprovenPaymentIds ?? [])];
+    await writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts });
     // A refusing snapshot turns nothing off.
     const removal = await retireUnlistedCreditNoteAllocations({
       creditNoteId,
@@ -57,10 +61,10 @@ export async function recountAfterCreditNoteReading(input: {
     const voidedMirrorPaymentIds = isIncludedRefundCreditNoteStatus(creditNote.status) ? [] : await findPaymentIdsWithCancelledRefundNoteMirror(creditNoteId);
 
     // #5289 A: a cancelled reading's removed payments are found nowhere else; the recount decides them again,
-    // #5562: and the card payments its allocations reached.
+    // #5562: and the card payments its allocations reached; #3911: and, live or not, those left with no proof of capture.
     const directPaymentIds = directRecountPaymentIds({
       linkedPaymentIds: input.linkedPaymentIds, voidedMirrorPaymentIds, status: creditNote.status,
-      removedPaymentIds: [...removal.decidedPaymentIds, ...removal.cardPaymentIds],
+      removedPaymentIds: [...removal.decidedPaymentIds, ...removal.cardPaymentIds], unprovenPaymentIds: [...unprovenPaymentIds, ...removal.unprovenPaymentIds],
     });
     held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()]);
     const refundedPaymentRepair = await repairRefundedPaymentBusinessState({

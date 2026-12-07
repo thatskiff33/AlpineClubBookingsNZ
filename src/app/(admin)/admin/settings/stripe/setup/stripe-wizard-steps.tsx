@@ -118,7 +118,9 @@ export function PortalGuideStep({ context }: { context: StripeWizardContext }) {
               create a restricted key
             </a>{" "}
             instead if you prefer to limit its scope, as long as it can read the
-            account and create payment intents, refunds and customers.
+            account, balance transactions and payouts and the charges,
+            refunds and disputes they refer to, and create payment intents,
+            refunds and customers.
           </li>
         </ul>
       </div>
