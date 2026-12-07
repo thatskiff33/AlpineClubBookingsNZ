@@ -283,6 +283,8 @@ import "./allocation-floor-alert-once.realdb.test";
 import "./voided-modification-note-recount.realdb.test";
 // #5562: and a card payment on its allocated invoice is handed to the recount, whose raise-only floor keeps it and alerts.
 import "./voided-modification-note-card-recount.realdb.test";
+// #3911: and a group joiner or a payment with no records is never marked paid without proof, raced under lock(1).
+import "./voided-note-unproven-unrefund.realdb.test";
 // #5289 D, F: the bank-transfer floor adds back the corrections the links count, alerts nothing while a
 // refund note is queued, and a kept settle's floor alert is recorded with its total and sent exactly once.
 import "./bank-transfer-floor-corrections.realdb.test";

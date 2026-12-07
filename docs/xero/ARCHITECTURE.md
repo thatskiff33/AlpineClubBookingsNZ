@@ -2476,6 +2476,61 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `xero-refunded-columns.test.ts` and
 `kept-settle-queued-cancel.realdb.test.ts`.
 
+### A void with no proof of capture
+
+`INV-PAY-126`, #3911. The outcome is the owner's (decisions 15 Oct and 11 Nov
+2026); the mechanism below is this build's design. When an edit's
+credit note is voided in Xero, the recount takes its refund back off the
+payment. A bank-transfer payment whose refunded total falls to nothing returns
+to SUCCEEDED only when something shows its money arrived
+(`unrefundedStatus`): a captured payment record of its own. Two kinds have no
+such record, and the recount decides them in one short transaction under
+`lock(1)` then the `Payment` row (`decideUnprovenUnrefund`,
+[locking guide](../CONCURRENCY_AND_LOCKING.md#a-voided-note-on-a-payment-with-no-proof-of-capture-3911)):
+
+- **A group joiner the organiser paid for** (`organiserSettled`, #3854)
+  returns to SUCCEEDED only when the organiser's combined settlement, read
+  under those locks, is recorded as paid (`organiserHasPaidSettlement`).
+- **A payment with no payment record showing capture** keeps its status: it
+  is never marked paid by guess.
+
+Otherwise the refunded figure still follows Xero (within the bank-transfer
+floor, `INV-ADDPAY-021`) and the status is left as it is. That is not
+neutral: the app goes on treating the booking by the status left. A joiner's
+refunded status still reads as captured (`paymentShowsCaptureEvidence`). Left
+PARTIALLY_REFUNDED, a cancellation counts the full amount as paid and owes it
+back; left REFUNDED, the paid cancel path refuses it
+(`paymentEligibleForPaidCancelPath` admits only SUCCEEDED and
+PARTIALLY_REFUNDED), so a cancellation keeps the status and gives nothing
+back. A payment with no record reads as never paid. The alert says whichever
+applies. An officer is alerted once per episode: the first time, a critical
+`xero` audit row (`xero.payment.paid-status-unconfirmed`) is written under the
+`Payment` row lock in the same transaction, carrying the payment's
+`updatedAt` as the locks hold it, and the email goes after the commit. A
+later recount that finds the payment unwritten since finds the row and sends
+nothing. Once anything writes the payment again (an officer's correction by
+hand, a later edit's note folded in), a later void that leaves it is a new
+episode and alerts again. The row is the record an officer can always find,
+since the email shares the one-an-hour limit of every Xero alert. A held
+payment re-enters the locked decision on every later recount (its refunded
+status with nothing refunded asks for SUCCEEDED again), writing nothing:
+
+| Alert type | When | What the officer does |
+| --- | --- | --- |
+| `bank-transfer-paid-status-unconfirmed` | A voided note took the last refund off a joiner whose combined payment is not paid, or off a payment with no record showing capture. The message names the payment, the booking and the note, and says how the app treats the booking meanwhile. | For a joiner, do not cancel or refund the booking before checking the bank for the organiser's transfer; for a payment with no record, check the bank for the booking's transfer. Then correct the payment by hand. |
+
+The writers that hold only `Payment` rows (the note's status write, its
+allocation writes and removals, and the outbound completion of a note's own
+allocation) cannot take `lock(1)` after them, so they write the figure, leave
+the status, and hand the payment to a recount after their commit: the sync's
+own recount, live reading or not, or for the outbound completion a recount
+with no note of its own. A card payment is never un-refunded here (F5).
+Pinned by `xero-credit-note-repairs.test.ts`, `xero-refunded-columns.test.ts`,
+`retire-unlisted-credit-note-allocations.test.ts`,
+`modification-note-status-write.test.ts`,
+`xero-payment-first-completion.test.ts` and
+`voided-note-unproven-unrefund.realdb.test.ts`.
+
 ### Shared credit notes
 
 `INV-PAY-126`, #5466 (`shared-note-owner.ts`). A payment counts a note

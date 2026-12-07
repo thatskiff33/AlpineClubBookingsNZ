@@ -20,7 +20,10 @@
  *   inbound sync's allocation write decides it (`INV-PAY-126`). So a kept
  *   settle holding the row either already counted the allocation or is waited
  *   for, and a cancel queued behind it reads a net that counts it. The floor's
- *   alert goes out after the commit.
+ *   alert goes out after the commit. #3911: a payment that decision left with
+ *   no proof of capture (`leftUnproven`) is handed, after the commit, to the
+ *   recount with no note of its own (`repairRefundedPaymentBusinessState`),
+ *   which decides its status under `lock(1)` and alerts an officer once.
  *
  * An injected store is refused for either: this transaction must take the
  * Payment rows before its claim, and a caller's transaction may already hold
@@ -92,21 +95,43 @@ export async function completeUnderPaymentRows<T>(
   // Read before the lock; the decision re-checks each under it.
   const decided = allocation ? [...(await bankTransferPaymentIdsOfInvoices(allocation.invoiceIds))] : [];
   const paymentIds = [...new Set([...(adoption ? [adoption.paymentId] : []), ...decided.map(([, paymentId]) => paymentId)])].sort();
-  const floorAlerts: Awaited<ReturnType<typeof decideBankTransferRefundedTotal>>[] = [];
+  const decisions: Array<Awaited<ReturnType<typeof decideBankTransferRefundedTotal>> & { paymentId: string }> = [];
   const result = await db.$transaction(async (tx) => {
-    floorAlerts.length = 0;
+    decisions.length = 0;
     for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
     const completed = await complete(tx);
     if (linksRecorded()) {
       for (const [invoiceId, paymentId] of decided) {
-        floorAlerts.push(await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId, creditNoteId: allocation?.creditNoteId ?? null }, true));
+        decisions.push({ paymentId, ...(await decideBankTransferRefundedTotal(tx, { id: paymentId, invoiceId, creditNoteId: allocation?.creditNoteId ?? null }, true)) });
       }
     }
     return completed;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
   // After the commit, outside any transaction; a failed send never fails the completion that committed.
-  await sendFloorAlerts(floorAlerts.filter((alert) => alert !== null)).catch((err: unknown) => {
+  await sendFloorAlerts(decisions.flatMap(({ floorAlert }) => (floorAlert ? [floorAlert] : []))).catch((err: unknown) => {
     logger.error({ err, paymentIds }, "Failed to send the bank-transfer floor alert after a credit note allocation completed (#5289)");
   });
+  await recountUnprovenPayments(decisions.filter((decision) => decision.leftUnproven).map((decision) => decision.paymentId));
   return result;
+}
+
+/**
+ * #3911 (`INV-PAY-126`): the payments this completion left with no proof of
+ * capture, decided by the recount with no note of its own, after the commit and
+ * outside every lock. Best-effort, as the floor alert above: the completion has
+ * committed, the status it left is never marked paid, and any later recount of
+ * the payment decides it again.
+ */
+async function recountUnprovenPayments(paymentIds: readonly string[]): Promise<void> {
+  if (paymentIds.length === 0) return;
+  try {
+    const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+    const recount = await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [...paymentIds], modificationRefundAmountsByPaymentId: new Map() });
+    // Lost its claim twice to a concurrent writer: logged as the other callers report it; the next recount decides it again.
+    if (recount.unsettledPaymentIds?.length) {
+      logger.error({ paymentIds, unsettledPaymentIds: recount.unsettledPaymentIds }, "The recount of a payment a credit note allocation left with no proof of capture lost its claim twice to a concurrent writer (#3911)");
+    }
+  } catch (err) {
+    logger.error({ err, paymentIds }, "Failed to recount a payment a credit note allocation left with no proof of capture (#3911)");
+  }
 }
