@@ -212,7 +212,9 @@ member is told the club will arrange their refund.
    - **Already paid another way**: the member already has the money, by bank
      transfer or in cash. Say which. It is recorded exactly as **Mark paid
      back** records it, with the same Xero note where Mark paid back queues
-     one, so use it for a payment the treasurer already made.
+     one, so use it for a payment the treasurer already made. A known limit
+     (#5739): when a cancellation's own refund was handed back in cash, the
+     Xero note it queues is still worded as a bank transfer.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
@@ -387,8 +389,9 @@ made (being retried, or stopped and listed on
 made after the booking is cancelled, the cancellation never counted this task.
 Like every bank or cash hand-back, dismissing it asks why (see step 3 above);
 "the club keeps it" is not offered for an appeal. That is this feature's own
-choice, not yet the owner's (#5740): the appeal's approval already queued its
-own Xero refund note, which a keep would contradict.
+choice, not yet the owner's (#5740): an appeal's refund is a concession,
+recorded as goodwill given. Closing it out to booking income would record
+goodwill given and income kept for the same money.
 
 **On a joiner's booking the group organiser paid for by internet banking
 (#3949).** Both tasks above can be raised on such a booking: a joiner's change

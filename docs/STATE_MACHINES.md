@@ -2760,7 +2760,12 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      already refunded, so putting one in the hand-settle queue
                      would invite a second refund. The transition is the same
                      status-fenced conditional update as every arm above, in the
-                     other direction; it moves no money and calls no provider; it
+                     other direction; it takes and pays no money and calls no
+                     provider, but it undoes the journal record its dismissal
+                     posted: a withdrawn hand-back debt is restored (#5197,
+                     #5480) and a "club keeps" close-out is reversed (#5355;
+                     see "a real bank or cash hand-back's Dismiss asks why"
+                     below). It
                      clears `completedAt` and `completedByMemberId` and leaves the
                      dismissal's own `note` exactly as it was written. A note is
                      REQUIRED and goes to the audit entry

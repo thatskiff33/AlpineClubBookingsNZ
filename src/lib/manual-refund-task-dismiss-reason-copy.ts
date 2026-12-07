@@ -56,7 +56,8 @@ export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
  * reason that is not the task's (review LOW 4):
  * - `edit`: an edit's refund. Owner decision, 14 Nov 2026, Q3 on #4516: the edit promised it back on a live booking.
  * - `appeal`: an approved appeal's bank part. A lane decision, not the owner's (#5355; the owner's question is #5740):
- *   the appeal's approval already queued its own Xero refund note, which a keep would contradict.
+ *   an appeal's refund is a concession, posted against goodwill. Closing it out to booking revenue would record
+ *   goodwill given and revenue kept for the same money.
  * - `other-refund`: any other refund that is not a cancellation's own (a card refund paid another way, a bank refund's
  *   follow-up): its money was promised by the refund it follows. Defensive only: neither is offered the four-way
  *   Dismiss today, so no officer sees this sentence unless the rule's population is widened.
