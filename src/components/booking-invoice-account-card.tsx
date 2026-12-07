@@ -13,7 +13,7 @@ import { formatCents } from "@/lib/utils";
  * 2026), after the Payment card whenever the page offers an invoice — Xero's,
  * or with Xero off the app's own: a line when the app knows the invoice in Xero
  * does not show the latest change, a short summary from the app's own records
- * (the rows the generated invoice prints too, `bookingInvoiceAccountRows`), and
+ * (`bookingInvoiceSummaryRows`; the generated invoice prints the same account rows), and
  * one download per Xero credit note raised against the booking (none with Xero
  * off). With Xero's invoice on offer it also offers the booking statement
  * (#5292): one PDF of these same rows and credit notes. Renders the server's
