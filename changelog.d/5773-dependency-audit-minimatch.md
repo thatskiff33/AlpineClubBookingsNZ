@@ -1,0 +1,2 @@
+- **A file-matching dependency moves to its fixed version, so the dependency audit shows no advisories (#5730).**
+  `minimatch` goes from 11.0.9 to 11.0.10, which fixes a low advisory (GHSA-3924-r96c-gp9w). It reaches the site only through build and lint tools, and nothing a member or officer does changes. The fixed release was held back for the project's 7-day wait on new package versions, which this change respects.
