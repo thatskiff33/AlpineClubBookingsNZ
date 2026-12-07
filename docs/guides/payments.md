@@ -218,9 +218,10 @@ member is told the club will arrange their refund.
    - **The member declined it, so the club keeps it**: the refund is closed
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
-     booking change's refund (owner decision Q3) or an approved appeal's (this
-     feature's own choice, #5740): those were promised back on a live
-     decision. Not offered on a task with no amount either.
+     booking change's refund (owner decision Q3: it was promised back on a
+     live decision) or an approved appeal's (this feature's own choice,
+     #5740: an appeal's refund is a concession, see below). Not offered on a
+     task with no amount either.
    - **Raised in error**: a duplicate, or a refund already recorded
      elsewhere. The refund owed is cancelled exactly. If the member was never
      owed it, don't use this: correct the cancellation instead. Not offered on
