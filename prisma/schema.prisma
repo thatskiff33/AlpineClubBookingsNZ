@@ -6448,19 +6448,25 @@ model ClubFormatSettings {
 // row id="default" is the baseline, and an ABSENT baseline resolves to the code
 // defaults in src/lib/club-tax-settings.ts (registered, 1500 basis points, Xero
 // tax type OUTPUT2, from 2010-10-01), which these column defaults equal. Every
-// other row is a change a Full Admin scheduled from a FUTURE club date through
-// the one writer, src/lib/club-tax-settings-write.ts, which never edits the
-// baseline or a period that has started. CHECKs hold the rate to whole basis
+// other row is a later period a Full Admin saved through the one writer,
+// src/lib/club-tax-settings-write.ts, which changes a treatment already in force
+// only over a closed past range no booking anchors in (ALP-757). CHECKs hold the rate to whole basis
 // points from 0 to 10000, and xeroTaxType to a non-blank code when registered and
 // NULL when not; effectiveFrom is unique, so a date has one period. Readers read
 // the schedule before their transaction (INV-LOCK-004). updatedByMemberId is the
-// Full Admin who scheduled the period, kept as tax-record attribution; no foreign key.
+// Full Admin who saved the period, kept as tax-record attribution; no foreign key.
+// ALP-757: returnFrequency and accountingBasis record how a registered period
+// files its GST returns. They are a record only: nothing splits tax by them. A
+// CHECK (club_tax_return_record) holds both NULL on an unregistered period; NULL
+// on a registered one reads as "not recorded" (every row written before ALP-757).
 model ClubTaxSettings {
-  id                 String   @id @default("default")
-  gstRegistered      Boolean  @default(true)
-  taxRateBasisPoints Int      @default(1500)
-  xeroTaxType        String?  @default("OUTPUT2")
-  effectiveFrom      DateTime @unique @default(dbgenerated("'2010-10-01'::date")) @db.Date
+  id                 String              @id @default("default")
+  gstRegistered      Boolean             @default(true)
+  taxRateBasisPoints Int                 @default(1500)
+  xeroTaxType        String?             @default("OUTPUT2")
+  effectiveFrom      DateTime            @unique @default(dbgenerated("'2010-10-01'::date")) @db.Date
+  returnFrequency    GstReturnFrequency?
+  accountingBasis    GstAccountingBasis?
   updatedByMemberId  String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @default(now()) @updatedAt
@@ -10537,6 +10543,22 @@ enum XeroTaxCategory {
   SALES_TAX_ON_EXPENSES
   EXEMPT
   ZERO_RATED
+}
+
+/// How often a GST-registered tax period files its returns (ALP-757). A record on
+/// ClubTaxSettings only; nothing in the app computes tax from it.
+enum GstReturnFrequency {
+  MONTHLY
+  TWO_MONTHLY
+  SIX_MONTHLY
+}
+
+/// The accounting basis a GST-registered tax period files on (ALP-757). A record
+/// on ClubTaxSettings only; nothing in the app computes tax from it.
+enum GstAccountingBasis {
+  PAYMENTS
+  INVOICE
+  HYBRID
 }
 
 /// Food orders (fork triyder/AlpineClubBookingsNZ#121). Whether an order is open or the food arrived.
