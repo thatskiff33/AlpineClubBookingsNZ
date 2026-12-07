@@ -137,6 +137,13 @@ describe("syncStripeBalanceEvidence", () => {
     expect(tables.payouts.get(payout.id)?.status).toBe("FAILED");
   });
 
+  it("leaves a stored payout Stripe no longer has for this key as stored, and counts it", async () => {
+    const tables = memoryTables(log);
+    tables.payouts.set("payout-other-account", { id: "payout-other-account", status: "PENDING" });
+    expect(await syncStripeBalanceEvidence({ now: NOW, db: tables.db })).toMatchObject({ outcome: "swept", payoutsNotFound: 1, payoutStatusesMoved: 0 });
+    expect(tables.payouts.get("payout-other-account")?.status).toBe("PENDING");
+  });
+
   it("refuses a transaction that does not add up, and stores the rest", async () => {
     const tables = memoryTables(log);
     const intent = fake.createIntent("intent", "member-a", 5000);

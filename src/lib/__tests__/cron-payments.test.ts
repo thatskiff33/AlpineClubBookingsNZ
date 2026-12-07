@@ -219,7 +219,7 @@ describe("POST /api/cron/payments", () => {
 
   it.each([
     [{ outcome: "permission-denied", since: "2026-06-24T00:00:00.000Z", message: "The provided key does not have the required permissions" }, /cannot read balance transactions or payouts/],
-    [{ outcome: "swept", since: "2026-06-24T00:00:00.000Z", transactionsRead: 2, transactionsInserted: 1, payoutsRead: 0, payoutsInserted: 0, payoutStatusesMoved: 0, payoutStatusClaimsLost: 0,
+    [{ outcome: "swept", since: "2026-06-24T00:00:00.000Z", transactionsRead: 2, transactionsInserted: 1, payoutsRead: 0, payoutsNotFound: 0, payoutsInserted: 0, payoutStatusesMoved: 0, payoutStatusClaimsLost: 0,
       refused: [{ id: "txn-1", problem: "amount 1 less fee 0 is not net 2" }] }, /^1 Stripe balance transaction/],
   ])("records a Stripe key without read access, or a refused transaction, as a warning, not a failure (#5069)", async (sweep, warning) => {
     mockSyncStripeBalanceEvidence.mockResolvedValueOnce(sweep);

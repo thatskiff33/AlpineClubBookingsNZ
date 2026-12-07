@@ -33,6 +33,7 @@
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
+import { isStripeResourceMissingError } from "@/lib/stripe-errors";
 import {
   balanceTransactionEvidence,
   payoutHead,
@@ -62,6 +63,8 @@ export type StripeBalanceEvidenceSweepResult =
       transactionsRead: number;
       transactionsInserted: number;
       payoutsRead: number;
+      /** Stored open payouts Stripe answered it does not have for this key; left as stored. */
+      payoutsNotFound: number;
       payoutsInserted: number;
       payoutStatusesMoved: number;
       /** A status another sweep moved first; this sweep changed nothing for it. */
@@ -97,6 +100,7 @@ export async function syncStripeBalanceEvidence({
   // Every Stripe read, before the first write.
   let transactions: Stripe.BalanceTransaction[];
   let payouts: Map<string, Stripe.Payout>;
+  let payoutsNotFound = 0;
   try {
     transactions = await listBalanceTransactionsSince(windowStart);
     payouts = new Map((await listPayoutsSince(windowStart)).map((payout) => [payout.id, payout]));
@@ -113,7 +117,16 @@ export async function syncStripeBalanceEvidence({
         if (id) refresh.add(id);
       }
     }
-    for (const id of refresh) payouts.set(id, await retrievePayout(id));
+    for (const id of refresh) {
+      try {
+        payouts.set(id, await retrievePayout(id));
+      } catch (error) {
+        // A stored payout this key's account and mode do not hold (the club changed its Stripe account, or moved
+        // from test to live) is left as stored and counted; any other failure fails the sweep.
+        if (!isStripeResourceMissingError(error)) throw error;
+        payoutsNotFound += 1;
+      }
+    }
   } catch (error) {
     if (!isStripePermissionError(error)) throw error;
     return { outcome: "permission-denied", since: windowStart.toISOString(), message: error instanceof Error ? error.message : String(error) };
@@ -141,6 +154,7 @@ export async function syncStripeBalanceEvidence({
     transactionsRead: transactions.length,
     transactionsInserted: inserted,
     payoutsRead: payouts.size,
+    payoutsNotFound,
     ...payoutWrite,
     refused,
   };

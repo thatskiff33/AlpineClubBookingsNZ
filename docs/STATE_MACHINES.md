@@ -2649,7 +2649,9 @@ changes nothing. Each move is an `updateMany` claimed on the status the sweep
 read; a claim another sweep won first matches nothing and has no side effect. A
 status the schema does not know is not stored. The sweep re-reads every head
 still PENDING or IN_TRANSIT, and any payout a failure or cancel transaction
-names, each run. The payout's balance transactions are insert-only evidence and
+names, each run; one Stripe says it does not have for the current key (the
+club changed its Stripe account, or moved from test to live) is left as stored
+and counted in the run's `payoutsNotFound`. The payout's balance transactions are insert-only evidence and
 have no lifecycle. To verify: `stripe-balance-evidence-sync.test.ts`,
 `stripe-balance-evidence-sync.realdb.test.ts`.
 
