@@ -15,9 +15,8 @@ import {
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
   useFullAdminEditAccess,
 } from "@/hooks/use-admin-area-edit-access"
-import { isCalendarDate } from "@/lib/club-time"
 import { GST_ACCOUNTING_BASIS_LABELS, GST_RETURN_FREQUENCY_LABELS } from "@/lib/gst-return-record"
-import { formatBasisPoints, usableXeroTaxRates, type XeroTaxRateOption } from "@/lib/xero-tax-rate-options"
+import { formatBasisPoints } from "@/lib/xero-tax-rate-options"
 
 import {
   ClubTaxCardHeader,
@@ -27,6 +26,14 @@ import {
   ClubTaxReturnRecordFields,
   ClubTaxTreatmentFields,
 } from "./club-tax-card-fields"
+import {
+  CLUB_TAX_API_PATH as API_PATH,
+  useClubTaxPeriodDraft,
+  type ClubTaxEditing,
+  type ClubTaxPeriodView,
+  type ClubTaxStateView,
+  type PeriodValues,
+} from "./club-tax-period-draft"
 
 /**
  * The club's GST registration history on the Finance GST page (#4632, ALP-757;
@@ -54,31 +61,6 @@ import {
  * save, so a caller that skips this card gets the same answer.
  */
 
-type ClubTaxPeriodView = {
-  gstRegistered: boolean
-  taxRateBasisPoints: number
-  xeroTaxType: string | null
-  effectiveFrom: string
-  returnFrequency: keyof typeof GST_RETURN_FREQUENCY_LABELS | null
-  accountingBasis: keyof typeof GST_ACCOUNTING_BASIS_LABELS | null
-  status: "past" | "current" | "scheduled"
-  recorded: boolean
-}
-
-type ClubTaxStateView = {
-  periods: ClubTaxPeriodView[]
-  earliestChangeDate: string
-  xeroIntegration: boolean
-  xeroRevenueRates: XeroTaxRateOption[] | null
-}
-
-type PeriodValues = Pick<
-  ClubTaxPeriodView,
-  "gstRegistered" | "taxRateBasisPoints" | "xeroTaxType" | "effectiveFrom" | "returnFrequency" | "accountingBasis"
->
-
-const API_PATH = "/api/admin/club-tax"
-
 const STATUS_LABEL: Record<ClubTaxPeriodView["status"], string> = {
   past: "Ended",
   current: "In force",
@@ -97,34 +79,11 @@ function describeReturnRecord(period: PeriodValues): string {
   return `${GST_RETURN_FREQUENCY_LABELS[period.returnFrequency]}, ${GST_ACCOUNTING_BASIS_LABELS[period.accountingBasis].toLowerCase()}`
 }
 
-/** The period a new one starting on `date` would follow. Calendar dates compare as strings. */
-function periodBefore(periods: readonly ClubTaxPeriodView[], date: string): ClubTaxPeriodView | null {
-  return periods.filter((period) => period.effectiveFrom < date).at(-1) ?? null
-}
-
-/** With Xero off the form names no code (the server keeps or derives it), so the code is not compared. */
-function sameValues(a: PeriodValues, b: PeriodValues, compare: { date: boolean; code: boolean }): boolean {
-  return a.gstRegistered === b.gstRegistered
-    && a.taxRateBasisPoints === b.taxRateBasisPoints
-    && (!compare.code || a.xeroTaxType === b.xeroTaxType)
-    && a.returnFrequency === b.returnFrequency
-    && a.accountingBasis === b.accountingBasis
-    && (!compare.date || a.effectiveFrom === b.effectiveFrom)
-}
-
 export function ClubTaxCard() {
   const [state, setState] = useState<ClubTaxStateView | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
-  // Null while not editing; `replacing` is the edited period's start, null when adding one.
-  const [editing, setEditing] = useState<{ replacing: ClubTaxPeriodView | null } | null>(null)
-  const [registered, setRegistered] = useState(true)
-  const [rateText, setRateText] = useState("")
-  const [taxType, setTaxType] = useState("")
-  const [returnFrequency, setReturnFrequency] = useState("")
-  const [accountingBasis, setAccountingBasis] = useState("")
-  const [effectiveFrom, setEffectiveFrom] = useState("")
-  const [acknowledged, setAcknowledged] = useState(false)
-  const [keepingCount, setKeepingCount] = useState<number | null>(null)
+  const [editing, setEditing] = useState<ClubTaxEditing>(null)
+  const draft = useClubTaxPeriodDraft(state, editing)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [forbiddenSave, setForbiddenSave] = useState(false)
@@ -157,30 +116,6 @@ export function ClubTaxCard() {
     load()
   }, [])
 
-  // A real calendar day, not just its shape (ALP-580).
-  const validDate = isCalendarDate(effectiveFrom)
-  // Only a future start leaves bookings already made on the old treatment; a past one is judged by the server.
-  const futureStart = validDate && state !== null && effectiveFrom >= state.earliestChangeDate
-  useEffect(() => {
-    if (!editing || !futureStart) {
-      setKeepingCount(null)
-      return
-    }
-    let cancelled = false
-    void fetch(`${API_PATH}?from=${encodeURIComponent(effectiveFrom)}`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error("count failed")
-        const payload = (await response.json()) as { keepingOldTreatment: number | null }
-        if (!cancelled) setKeepingCount(payload.keepingOldTreatment)
-      })
-      .catch(() => {
-        if (!cancelled) setKeepingCount(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [editing, futureStart, effectiveFrom])
-
   if (loadFailed || !state) {
     return (
       <ClubTaxCardLoading
@@ -192,35 +127,10 @@ export function ClubTaxCard() {
     )
   }
 
-  const showCode = state.xeroIntegration
-  const rateBasisPoints = registered ? Number(rateText) : 0
-  const rateValid = !registered || (rateText.trim() !== "" && Number.isInteger(rateBasisPoints) && rateBasisPoints >= 0)
-  const codeOptions = state.xeroRevenueRates && rateValid ? usableXeroTaxRates(state.xeroRevenueRates, rateBasisPoints) : []
-  const chosen: PeriodValues = {
-    gstRegistered: registered,
-    taxRateBasisPoints: rateBasisPoints,
-    // With Xero off the server keeps or derives the code, and ignores what is sent.
-    xeroTaxType: registered && showCode ? taxType || null : null,
-    effectiveFrom,
-    returnFrequency: registered ? ((returnFrequency || null) as PeriodValues["returnFrequency"]) : null,
-    accountingBasis: registered ? ((accountingBasis || null) as PeriodValues["accountingBasis"]) : null,
-  }
-  const compareWith = editing?.replacing ?? (validDate ? periodBefore(state.periods, effectiveFrom) : null)
-  const unchanged = compareWith !== null && sameValues(compareWith, chosen, { date: editing?.replacing != null, code: showCode })
-  const complete = validDate && rateValid
-    && (!registered || ((!showCode || taxType !== "") && returnFrequency !== "" && accountingBasis !== ""))
-  const readyToSave = complete && acknowledged && !unchanged
+  const showCode = draft.showCode
 
   function startEditing(replacing: ClubTaxPeriodView | null) {
-    // Start from the edited period, or the treatment a change from tomorrow would follow.
-    const from = replacing ?? (state ? periodBefore(state.periods, state.earliestChangeDate) : null)
-    setRegistered(from?.gstRegistered ?? true)
-    setRateText(String(from?.taxRateBasisPoints ?? ""))
-    setTaxType(from?.xeroTaxType ?? "")
-    setReturnFrequency(from?.returnFrequency ?? "")
-    setAccountingBasis(from?.accountingBasis ?? "")
-    setEffectiveFrom(replacing?.effectiveFrom ?? state?.earliestChangeDate ?? "")
-    setAcknowledged(false)
+    draft.start(replacing)
     setError(null)
     setForbiddenSave(false)
     setEditing({ replacing })
@@ -228,7 +138,6 @@ export function ClubTaxCard() {
 
   function stopEditing() {
     setEditing(null)
-    setAcknowledged(false)
     setError(null)
     setForbiddenSave(false)
   }
@@ -263,9 +172,9 @@ export function ClubTaxCard() {
   }
 
   async function save() {
-    if (canEdit !== true || !readyToSave || !editing) return
+    if (canEdit !== true || !draft.readyToSave || !editing) return
     const replacing = editing.replacing?.effectiveFrom ?? null
-    if (await send("PUT", { ...chosen, replacing })) stopEditing()
+    if (await send("PUT", { ...draft.chosen, replacing })) stopEditing()
   }
 
   async function deletePeriod(period: ClubTaxPeriodView) {
@@ -382,41 +291,16 @@ export function ClubTaxCard() {
               <p className="text-sm font-semibold">
                 {editing.replacing ? `Edit the period from ${editing.replacing.effectiveFrom}` : "Add a period"}
               </p>
-              <ClubTaxTreatmentFields
-                registered={registered}
-                onRegisteredChange={setRegistered}
-                rateText={rateText}
-                onRateTextChange={setRateText}
-                rateValid={rateValid}
-                rateBasisPoints={rateBasisPoints}
-                showXeroCode={showCode}
-                taxType={taxType}
-                onTaxTypeChange={setTaxType}
-                codeOptions={codeOptions}
-              />
-              {registered ? (
-                <ClubTaxReturnRecordFields
-                  returnFrequency={returnFrequency}
-                  onReturnFrequencyChange={setReturnFrequency}
-                  accountingBasis={accountingBasis}
-                  onAccountingBasisChange={setAccountingBasis}
-                />
-              ) : null}
-
-              <ClubTaxEffectiveDateField
-                earliestChangeDate={state.earliestChangeDate}
-                effectiveFrom={effectiveFrom}
-                onEffectiveFromChange={setEffectiveFrom}
-              />
-
+              <ClubTaxTreatmentFields {...draft.treatment} />
+              {draft.treatment.registered ? <ClubTaxReturnRecordFields {...draft.returnRecord} /> : null}
+              <ClubTaxEffectiveDateField earliestChangeDate={state.earliestChangeDate} {...draft.date} />
               <ClubTaxChangeAcknowledgement
-                chosenTreatment={describeTreatment(chosen, showCode)}
-                keepingCount={keepingCount}
-                acknowledged={acknowledged}
-                onAcknowledgedChange={setAcknowledged}
+                chosenTreatment={describeTreatment(draft.chosen, showCode)}
+                keepingCount={draft.keepingCount}
+                {...draft.acknowledgement}
               />
 
-              {unchanged ? (
+              {draft.unchanged ? (
                 <p className="text-sm text-muted-foreground">
                   {editing.replacing
                     ? "Nothing has changed yet. Change something to save it."
@@ -432,7 +316,7 @@ export function ClubTaxCard() {
                   describeReason={false}
                   readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                   onClick={() => void save()}
-                  disabled={!readyToSave || saving}
+                  disabled={!draft.readyToSave || saving}
                 >
                   {saving ? "Saving…" : "Save period"}
                 </ViewOnlyActionButton>

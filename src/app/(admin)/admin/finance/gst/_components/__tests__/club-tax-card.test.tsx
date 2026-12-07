@@ -25,7 +25,7 @@ vi.mock("next-auth/react", () => ({ useSession: () => session.value }))
 
 // Render the design-system Select as a native <select> carrying its trigger's id, so its <Label> names it.
 vi.mock("@/components/ui/select", () => {
-  const SelectTrigger = (_props: { id?: string; children?: ReactNode }) => null
+  const SelectTrigger: (props: { id?: string; children?: ReactNode }) => null = () => null
   return {
     Select: ({ value, onValueChange, children }: { value?: string; onValueChange?: (value: string) => void; children?: ReactNode }) => {
       const trigger = Children.toArray(children).find((child) => isValidElement(child) && child.type === SelectTrigger)
