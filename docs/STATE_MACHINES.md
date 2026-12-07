@@ -6538,6 +6538,11 @@ module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
   app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
+challenge owed, not yet passed, a factor already held (a passkey counts) -> a new factor waits (enrolmentWaitsForSignInChallenge)
+  send a code to enrol email, enrol an emailed code, set up or enrol an app -> 403, session stays unverified
+  the emailed code a member already has enrolled is still sent: that is the challenge, not an enrolment
+challenge owed, not yet passed, no factor held -> an emailed code or an app may be enrolled, the member's first factor
+challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
@@ -6559,7 +6564,9 @@ To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
 `two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
-code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
+code single-use consumption, lockout reset after successful verification, and
+a new factor waiting for the sign-in challenge (`INV-AUTH-009`: "enrolment
+while a member's sign-in challenge is open" in `two-factor-routes.test.ts`). The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.
