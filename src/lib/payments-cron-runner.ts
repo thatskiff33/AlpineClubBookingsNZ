@@ -24,6 +24,7 @@ import { runCreditReleaseAskSweep } from "@/lib/credit-release-ask-sweep";
 import { drainOwedNewCaptureAlerts } from "@/lib/duplicate-capture-kept-alert-drain";
 import { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "@/lib/member-money/doors";
 import { sweepOnceEverAlerts, type OnceEverAlertSweepResult } from "@/lib/admin-alert-once-sweep";
+import { syncStripeBalanceEvidence, type StripeBalanceEvidenceSweepResult } from "@/lib/stripe-balance-evidence-sync";
 import { runRecordedCronTask } from "@/lib/cron-recorded-task";
 import {
   PAYMENTS_CRON_JOB_NAMES,
@@ -51,6 +52,8 @@ export interface PaymentsCronCycleResult {
   duplicateCaptureKeptAlert: Awaited<ReturnType<typeof drainOwedNewCaptureAlerts>> | null;
   /** #4525 review: the sweep that releases a combined group invoice's cover once its VOID ended it. */
   combinedInvoiceCoverRelease: CombinedCoverSweepResult | null;
+  /** #5069: Stripe's balance transactions and payouts, stored as evidence. */
+  stripeBalanceEvidence: StripeBalanceEvidenceSweepResult | null;
 }
 
 export interface PaymentsCronFailure {
@@ -153,6 +156,27 @@ function onceEverAlertSweepSummary(sweep: OnceEverAlertSweepResult) {
     : sweep;
 }
 
+/**
+ * #5069: a refused read, a read past its time budget, a transaction Stripe sent that does not add up, or an open
+ * payout Stripe no longer has for this key is a warning on Background Jobs, not a failure every 15 minutes. A refused
+ * read carries Stripe's own message, which names the resource the key cannot read. `refusedCount` is what the
+ * clearing report reads to mark a range incomplete.
+ */
+function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
+  if (sweep.outcome === "permission-denied") {
+    return { ...sweep, warning: `Stripe refused the key a read: "${sweep.message}". A restricted key needs read access to balance transactions and payouts, plus the objects they expand (charges, refunds, disputes); see DEPLOYMENT.md. No evidence is stored until then.` };
+  }
+  if (sweep.outcome === "read-budget-exceeded") {
+    return { ...sweep, warning: `Reading Stripe took longer than ${Math.round(sweep.budgetMs / 1000)} seconds, so nothing was stored. Run pnpm run member-money:stripe-evidence --since <a recent day> once from a shell; it has no time limit, and later sweeps then start from what it stored.` };
+  }
+  if (sweep.outcome !== "swept") return sweep;
+  const warnings: string[] = [];
+  if (sweep.refused.length > 0) warnings.push(`${sweep.refused.length} Stripe balance transaction(s) or payout(s) were refused and not stored; see the refused list.`);
+  if (sweep.payoutsNotFound > 0) warnings.push(`${sweep.payoutsNotFound} stored open payout(s) are not in the Stripe account and mode of the current key; they are left as stored (a changed key, account or mode: see docs/MAINTENANCE.md).`);
+  const summary = { ...sweep, refused: sweep.refused.slice(0, 20), refusedCount: sweep.refused.length };
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
+}
+
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
   const result: PaymentsCronCycleResult = {
     onceEverAlertSweep: null,
@@ -163,6 +187,7 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     creditReleaseAsks: null,
     duplicateCaptureKeptAlert: null,
     combinedInvoiceCoverRelease: null,
+    stripeBalanceEvidence: null,
   } satisfies Record<PaymentsCronTask, null>;
   const failures: PaymentsCronFailure[] = [];
 
@@ -210,6 +235,13 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     failureMessage: "Failed to sweep the combined group invoices' cover on void invoices",
     work: () => sweepVoidedCombinedGroupInvoiceCover(),
     summaryFor: combinedCoverSweepSummary,
+  });
+  // #5069: last, and only reads Stripe and inserts evidence; it changes nothing the tasks above read.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeBalanceEvidence",
+    failureMessage: "Failed to sweep Stripe balance evidence",
+    work: () => syncStripeBalanceEvidence(),
+    summaryFor: stripeBalanceEvidenceSummary,
   });
 
   if (failures.length > 0) {

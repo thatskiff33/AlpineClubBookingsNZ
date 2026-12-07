@@ -3,7 +3,7 @@ import { isJournalHandBackTask } from "../../manual-refund-task-hand-back-popula
 import { isLateCaptureAwaitingDecisionTask, openHandBackOwedCents, openTaskOwedCents } from "../../manual-refund-task-settlement-rules";
 import { isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
 import { exactPrefix } from "../../prisma-exact-prefix";
-import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip, refundPayableOpenCents } from "./refund-family";
 import { refundDoorOfObligationKey, resolveCardRefundObligation } from "./refund-obligation-map";
 import type { HandBackCensusClass } from "./refund-census";
@@ -78,12 +78,10 @@ export interface BookingHandBackJournal {
 
 export interface HandBackCensusFinding { bookingId: string; identity: string; kind: HandBackCensusClass; cents: number; detail: string }
 
-/** The prefix of every key a builder makes for any id, read off the builder itself (`INV-SSOT`). */
-const prefixOf = (build: (id: string) => string) => build("x").slice(0, -1);
 const M4D_EVENT_PREFIXES = [
-  prefixOf((id) => memberMoneyEventKeys.refundObligation("hand-back", id)),
-  prefixOf(memberMoneyEventKeys.handBackPaid),
-  prefixOf(memberMoneyEventKeys.keptCapture),
+  eventKeyPrefixOf((id) => memberMoneyEventKeys.refundObligation("hand-back", id)),
+  eventKeyPrefixOf(memberMoneyEventKeys.handBackPaid),
+  eventKeyPrefixOf(memberMoneyEventKeys.keptCapture),
 ];
 
 /** When the journal recorded its first M4d event; null before any. */

@@ -13,6 +13,7 @@ import { isXeroConnected } from "@/lib/xero-token-store";
 import { getStripe, getPaymentIntent, processRefund } from "@/lib/stripe";
 import { setStripeClientForTests, resetStripeClientForTests } from "@/lib/stripe-test-client-override";
 import { assertCaptureNotDisputed } from "@/lib/stripe-dispute-hold";
+import { listBalanceTransactionsSince, listPayoutBalanceTransactions, listPayoutsSince, retrievePayout } from "@/lib/stripe-balance-read";
 
 // #4911 (`INV-PAY-154`): `processRefund` first asks the dispute hold, a
 // database read. This file has no database, so that read answers "no holding
@@ -209,6 +210,46 @@ describe("provider transport mapping", () => {
     fake.failRefund(r.id);
     expect(transport.events().map(e => e.type)).toContain("refund.failed");
     expect(transport.events().find(e => e.type === "charge.refunded")!.data.object).toMatchObject({ amount_refunded: 2000 });
+  });
+
+  it("reads balance transactions and payouts read-only, page by page, from a created bound in Unix seconds (#5069)", async () => {
+    const fake = new StripeFake(); const transport = stripeTransport(fake); setStripeClientForTests(transport.client);
+    const stripe = await getStripe();
+    const list = vi.spyOn(stripe.balanceTransactions, "list");
+    const start = new Date(Date.now() + 1_500);
+    const i = fake.createIntent("intent", "member-a", 8000);
+    fake.capture("capture", i.id, 8000);
+    fake.advance(2);
+    // Every transaction from here on is at or after the bound; the capture above, a second earlier, is not.
+    for (let n = 0; n < 150; n += 1) fake.stripeFee(1);
+    const r = fake.refund("refund", i.id, 3000);
+    const read = await listBalanceTransactionsSince(start);
+    expect(read).toHaveLength(151);
+    // Newest first, two pages of at most 100, the second after the first's last id, each bounded with no retries.
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[0]).toEqual([{ created: { gte: Math.floor(start.getTime() / 1000) }, limit: 100, expand: ["data.source"] }, { timeout: 20_000, maxNetworkRetries: 0 }]);
+    expect(list.mock.calls[1]![0]).toMatchObject({ starting_after: read[99]!.id });
+    expect(read[0]).toMatchObject({ type: "refund", amount: -3000, source: { id: r.id, object: "refund", payment_intent: i.id } });
+    expect(new Set(read.map((txn) => txn.id)).size).toBe(151);
+    // The expanded charge names its intent.
+    const all = await listBalanceTransactionsSince(new Date(0));
+    expect(all.at(-1)).toMatchObject({ type: "charge", amount: 8000, fee: 283, net: 7717, source: { object: "charge", payment_intent: i.id } });
+    expect(() => stripe.balanceTransactions.list({ expand: ["data.source.customer"] })).toThrow("does not model expand");
+  });
+
+  it("lists an automatic payout's transactions, and reports a manual payout's as not listable, never empty (#5069)", async () => {
+    const fake = new StripeFake(); setStripeClientForTests(stripeTransport(fake).client);
+    const i = fake.createIntent("intent", "member-a", 5000);
+    fake.capture("capture", i.id, 5000);
+    const automatic = fake.payout("automatic", { automatic: true });
+    const manual = fake.payout("manual", { automatic: false, amount: 1000 });
+    const carried = await listPayoutBalanceTransactions(automatic.id);
+    expect(carried.listable && carried.transactions.map((txn) => txn.type)).toEqual(["payout", "charge"]);
+    expect(await listPayoutBalanceTransactions(manual.id)).toEqual({ listable: false, reason: expect.stringMatching(/not manual/) });
+    expect((await listPayoutsSince(new Date(0))).map((payout) => payout.id)).toEqual([manual.id, automatic.id]);
+    fake.settlePayout(automatic.id, "paid");
+    expect(await retrievePayout(automatic.id)).toMatchObject({ status: "paid", automatic: true, reconciliation_status: "completed" });
+    await expect(retrievePayout("payout-missing")).rejects.toBeInstanceOf(Stripe.errors.StripeInvalidRequestError);
   });
 
   it("refuses overrides outside tests and refuses retained overrides after an environment change", async () => {

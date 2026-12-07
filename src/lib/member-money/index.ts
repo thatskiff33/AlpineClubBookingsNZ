@@ -52,3 +52,5 @@ export { HAND_BACK_CENSUS_CLASSES, type HandBackCensusClass } from "./internal/r
 export { classifyHandBacks, heldCaptureReturnOwedCents, heldHandBackOwedCents, readBookingHandBackJournal, type BookingHandBackJournal } from "./internal/hand-back-census";
 // M4c: the one test for a refused card refund reservation, for the senders' callers (runner, webhook holds).
 export { isCardRefundReservationRefusal } from "./internal/refund-refusal";
+// M8 PR 1b (#5069): every Stripe clearing leg with its event, for the read-only clearing report.
+export { journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "./internal/stripe-clearing-read";
