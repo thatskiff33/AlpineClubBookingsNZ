@@ -24,6 +24,7 @@ import { runCreditReleaseAskSweep } from "@/lib/credit-release-ask-sweep";
 import { drainOwedNewCaptureAlerts } from "@/lib/duplicate-capture-kept-alert-drain";
 import { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "@/lib/member-money/doors";
 import { sweepOnceEverAlerts, type OnceEverAlertSweepResult } from "@/lib/admin-alert-once-sweep";
+import { syncStripeBalanceEvidence, type StripeBalanceEvidenceSweepResult } from "@/lib/stripe-balance-evidence-sync";
 import { runRecordedCronTask } from "@/lib/cron-recorded-task";
 import {
   PAYMENTS_CRON_JOB_NAMES,
@@ -51,6 +52,8 @@ export interface PaymentsCronCycleResult {
   duplicateCaptureKeptAlert: Awaited<ReturnType<typeof drainOwedNewCaptureAlerts>> | null;
   /** #4525 review: the sweep that releases a combined group invoice's cover once its VOID ended it. */
   combinedInvoiceCoverRelease: CombinedCoverSweepResult | null;
+  /** #5069: Stripe's balance transactions and payouts, stored as evidence. */
+  stripeBalanceEvidence: StripeBalanceEvidenceSweepResult | null;
 }
 
 export interface PaymentsCronFailure {
@@ -153,6 +156,20 @@ function onceEverAlertSweepSummary(sweep: OnceEverAlertSweepResult) {
     : sweep;
 }
 
+/**
+ * #5069: a restricted key without read access to balance transactions or payouts, or a transaction Stripe sent that
+ * does not add up, is a warning on Background Jobs: the operator grants the access, and nothing is stored meanwhile.
+ */
+function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
+  if (sweep.outcome === "permission-denied") {
+    return { ...sweep, warning: "The Stripe key cannot read balance transactions or payouts. Grant the restricted key read access to both (see DEPLOYMENT.md); no evidence is stored until then." };
+  }
+  if (sweep.outcome === "swept" && sweep.refused.length > 0) {
+    return { ...sweep, refused: sweep.refused.slice(0, 20), warning: `${sweep.refused.length} Stripe balance transaction(s) or payout(s) were refused and not stored; see the refused list.` };
+  }
+  return sweep;
+}
+
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
   const result: PaymentsCronCycleResult = {
     onceEverAlertSweep: null,
@@ -163,6 +180,7 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     creditReleaseAsks: null,
     duplicateCaptureKeptAlert: null,
     combinedInvoiceCoverRelease: null,
+    stripeBalanceEvidence: null,
   } satisfies Record<PaymentsCronTask, null>;
   const failures: PaymentsCronFailure[] = [];
 
@@ -210,6 +228,13 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     failureMessage: "Failed to sweep the combined group invoices' cover on void invoices",
     work: () => sweepVoidedCombinedGroupInvoiceCover(),
     summaryFor: combinedCoverSweepSummary,
+  });
+  // #5069: last, and only reads Stripe and inserts evidence; it changes nothing the tasks above read.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeBalanceEvidence",
+    failureMessage: "Failed to sweep Stripe balance evidence",
+    work: () => syncStripeBalanceEvidence(),
+    summaryFor: stripeBalanceEvidenceSummary,
   });
 
   if (failures.length > 0) {

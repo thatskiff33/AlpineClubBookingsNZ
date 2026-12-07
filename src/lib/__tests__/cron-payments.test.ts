@@ -12,6 +12,7 @@ const {
   mockDrainOwedNewCaptureAlerts,
   mockSweepVoidedCombinedGroupInvoiceCover,
   mockSweepOnceEverAlerts,
+  mockSyncStripeBalanceEvidence,
   mockCronJobRunCreate,
   mockReportCronError,
 } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const {
   mockDrainOwedNewCaptureAlerts: vi.fn(),
   mockSweepVoidedCombinedGroupInvoiceCover: vi.fn(),
   mockSweepOnceEverAlerts: vi.fn(),
+  mockSyncStripeBalanceEvidence: vi.fn(),
   mockCronJobRunCreate: vi.fn(),
   mockReportCronError: vi.fn(),
 }));
@@ -85,6 +87,11 @@ vi.mock("@/lib/admin-alert-once-sweep", () => ({
   sweepOnceEverAlerts: (...args: unknown[]) => mockSweepOnceEverAlerts(...args),
 }));
 
+// #5069: the Stripe balance evidence sweep.
+vi.mock("@/lib/stripe-balance-evidence-sync", () => ({
+  syncStripeBalanceEvidence: (...args: unknown[]) => mockSyncStripeBalanceEvidence(...args),
+}));
+
 vi.mock("@/lib/logger", () => ({
   default: {
     info: vi.fn(),
@@ -129,6 +136,7 @@ describe("POST /api/cron/payments", () => {
     mockDrainOwedNewCaptureAlerts.mockResolvedValue({ checked: 0, sent: 0 });
     mockSweepVoidedCombinedGroupInvoiceCover.mockResolvedValue({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0, primaryConflictFailures: 0 });
     mockSweepOnceEverAlerts.mockResolvedValue({ spooled: 0, released: 0, resent: 0, settled: 0, dropped: 0, failed: 0 });
+    mockSyncStripeBalanceEvidence.mockResolvedValue({ outcome: "skipped", reason: "stripe-not-configured" });
     mockReapStaleWaitingPaymentXeroOutboxOperations.mockResolvedValue({
       reaped: 0,
       released: 0,
@@ -172,6 +180,7 @@ describe("POST /api/cron/payments", () => {
     expect(mockDrainOwedNewCaptureAlerts).toHaveBeenCalledOnce();
     expect(mockSweepVoidedCombinedGroupInvoiceCover).toHaveBeenCalledOnce();
     expect(mockSweepOnceEverAlerts).toHaveBeenCalledOnce();
+    expect(mockSyncStripeBalanceEvidence).toHaveBeenCalledOnce();
     expect(data.internetBankingHoldRelease).toMatchObject({ released: 0, failed: 0 });
     expect(data.xeroOutboxReap).toMatchObject({ reaped: 0 });
     expect(recordedRuns()).toEqual([
@@ -183,6 +192,7 @@ describe("POST /api/cron/payments", () => {
       expect.objectContaining({ jobName: "credit-release-asks", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "duplicate-capture-kept-alert", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "combined-invoice-cover-release", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-balance-evidence", status: "SUCCESS" }),
     ]);
     // A task added to the names module but never run fails here (#5256).
     expect(recordedRuns().map((run) => run.jobName)).toEqual(Object.values(PAYMENTS_CRON_JOB_NAMES));
@@ -203,6 +213,22 @@ describe("POST /api/cron/payments", () => {
     const run = mockCronJobRunCreate.mock.calls
       .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data)
       .find((recorded) => recorded.jobName === "combined-invoice-cover-release");
+    expect(run?.status).toBe("SUCCESS");
+    expect(run?.resultSummary.warning).toMatch(warning);
+  });
+
+  it.each([
+    [{ outcome: "permission-denied", since: "2026-06-24T00:00:00.000Z", message: "The provided key does not have the required permissions" }, /cannot read balance transactions or payouts/],
+    [{ outcome: "swept", since: "2026-06-24T00:00:00.000Z", transactionsRead: 2, transactionsInserted: 1, payoutsRead: 0, payoutsInserted: 0, payoutStatusesMoved: 0, payoutStatusClaimsLost: 0,
+      refused: [{ id: "txn-1", problem: "amount 1 less fee 0 is not net 2" }] }, /^1 Stripe balance transaction/],
+  ])("records a Stripe key without read access, or a refused transaction, as a warning, not a failure (#5069)", async (sweep, warning) => {
+    mockSyncStripeBalanceEvidence.mockResolvedValueOnce(sweep);
+    const { POST } = await import("@/app/api/cron/payments/route");
+    const response = await POST(authorisedRequest("http://localhost/api/cron/payments?task=recovery"));
+    expect(response.status).toBe(200);
+    const run = mockCronJobRunCreate.mock.calls
+      .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data)
+      .find((recorded) => recorded.jobName === "stripe-balance-evidence");
     expect(run?.status).toBe("SUCCESS");
     expect(run?.resultSummary.warning).toMatch(warning);
   });
@@ -252,6 +278,7 @@ describe("POST /api/cron/payments", () => {
     ["credit-release-asks", mockRunCreditReleaseAskSweep, "creditReleaseAsks"],
     ["duplicate-capture-kept-alert", mockDrainOwedNewCaptureAlerts, "duplicateCaptureKeptAlert"],
     ["combined-invoice-cover-release", mockSweepVoidedCombinedGroupInvoiceCover, "combinedInvoiceCoverRelease"],
+    ["stripe-balance-evidence", mockSyncStripeBalanceEvidence, "stripeBalanceEvidence"],
   ] as const)(
     "keeps running the other tasks when %s fails, and reports it as failed",
     async (failingJob, failingMock, resultKey) => {
@@ -276,7 +303,7 @@ describe("POST /api/cron/payments", () => {
         expect.objectContaining({ tag: failingJob })
       );
       const runs = recordedRuns();
-      expect(runs).toHaveLength(8);
+      expect(runs).toHaveLength(9);
       for (const run of runs) {
         expect(run.status).toBe(run.jobName === failingJob ? "FAILURE" : "SUCCESS");
       }
