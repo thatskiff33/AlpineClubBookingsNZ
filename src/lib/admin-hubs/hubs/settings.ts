@@ -47,7 +47,7 @@ export const SETTINGS_HUB = defineHub({
       label: "Modules",
       oldPath: "/admin/modules",
       area: "support",
-      moved: false,
+      moved: true,
     },
     {
       // Login & Security (epic #2030, #2033): system configuration, like Modules.
@@ -56,7 +56,7 @@ export const SETTINGS_HUB = defineHub({
       oldPath: "/admin/security",
       area: "support",
       keywords: ["password", "2fa", "two-factor", "sign-in", "magic link"],
-      moved: false,
+      moved: true,
     },
     {
       id: "access-roles",
@@ -65,7 +65,7 @@ export const SETTINGS_HUB = defineHub({
       area: "support",
       fullAdminOnly: true,
       keywords: ["permissions", "rbac", "staff roles", "admin roles"],
-      moved: false,
+      moved: true,
     },
     {
       id: "privacy-retention",
@@ -73,7 +73,7 @@ export const SETTINGS_HUB = defineHub({
       oldPath: "/admin/privacy-retention",
       area: "support",
       keywords: ["privacy", "retention", "anonymise", "replay", "pruning"],
-      moved: false,
+      moved: true,
     },
     {
       id: "club-time",
@@ -85,7 +85,7 @@ export const SETTINGS_HUB = defineHub({
         "timezone", "time zone", "clock", "daylight saving", "dst", "iana",
         "utc offset", "nzst", "nzdt",
       ],
-      moved: false,
+      moved: true,
     },
     {
       id: "club-format",
@@ -97,7 +97,7 @@ export const SETTINGS_HUB = defineHub({
         "currency", "dollars", "nzd", "money format", "locale", "language tag",
         "number format", "date format",
       ],
-      moved: false,
+      moved: true,
     },
     {
       id: "environment",
@@ -109,7 +109,7 @@ export const SETTINGS_HUB = defineHub({
         "production", "non-production", "staging", "test site", "copy", "live site",
         "environment", "safe mode",
       ],
-      moved: false,
+      moved: true,
     },
     {
       id: "config-transfer",
@@ -118,7 +118,7 @@ export const SETTINGS_HUB = defineHub({
       area: "support",
       fullAdminOnly: true,
       keywords: ["configuration export & import", "backup", "migration", "config transfer", "restore"],
-      moved: false,
+      moved: true,
     },
     {
       id: "integrations",
@@ -131,7 +131,7 @@ export const SETTINGS_HUB = defineHub({
         "api", "connections", "third-party", "webhooks", "google analytics",
         "analytics", "ga4",
       ],
-      moved: false,
+      moved: true,
     },
     {
       id: "stripe-setup",

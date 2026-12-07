@@ -16,6 +16,7 @@ import {
   DIAGNOSTICS_STILL_WORKING_AFTER_MS,
   type UseDiagnosticsChat,
 } from "./use-diagnostics-chat";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * THE DIAGNOSTICS SURFACE INSIDE THE HELP BUBBLE (AID-7, #2378; owner decisions D8-D10,
@@ -196,7 +197,7 @@ export function DiagnosticsView({
             this panel is on screen. The contract review (13 Aug 2026) caught the
             first cut linking there — the panel's only call to action was a dead
             end. The budget card already links here for the same reason. */}
-        <Link className="underline" href="/admin/modules">
+        <Link className="underline" href={adminHref("modules")}>
           Open Feature modules
         </Link>
       </div>

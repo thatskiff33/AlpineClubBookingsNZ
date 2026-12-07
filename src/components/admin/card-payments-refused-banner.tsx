@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import type { ClubFormat } from "@/lib/club-format";
 import { NO_STORED_CURRENCY } from "@/lib/club-currency-minor-unit";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * The admin-wide warning while card payments are REFUSED (#3567 re-review, D3
@@ -32,7 +33,7 @@ export function CardPaymentsRefusedBanner({ format }: { format: ClubFormat }) {
           {`Card payments are switched off. ${why} Members see amounts in ${format.currencyCode} until it is fixed, but no card can be charged. A Full Administrator must set the club's currency again.`}
         </p>
         <Link
-          href="/admin/club-format"
+          href={adminHref("club-format")}
           className="rounded-md border border-danger-7 px-3 py-2 text-sm font-semibold"
         >
           Open Club Currency &amp; Locale
