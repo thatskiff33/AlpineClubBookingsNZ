@@ -109,8 +109,11 @@ let rejection: Error;
 /** What the screen says when the account route saved and the item-code route then failed. */
 const itemCodesNotSaved = (reason: string) =>
   `The account mappings and credit-note items were saved, but the hut-fee and joining-fee items were not. ${reason}`;
-/** A 403 as `fetchJson` throws it: the route's "Forbidden" body. */
-const forbidden = () => new XeroRequestError("Forbidden", { error: "Forbidden" });
+/** A refused reply as `fetchJson` throws it: the status, and the route's sentence as its body's `error`. */
+const refused = (status: number, sentence: string, extra: Record<string, unknown> = {}) =>
+  new XeroRequestError(sentence, status, { error: sentence, ...extra });
+/** A plain permission refusal: the guard's bare word. */
+const forbidden = () => refused(403, "Forbidden");
 
 function mountPanel() {
   mockFetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -375,6 +378,49 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     expect(screen.queryByRole("button", { name: "Edit Mappings" })).toBeNull();
   });
 
+  // The refusal is read by the shared rule from the reply's status and body
+  // (`saveRefusalFromBody`), never from its wording (#5752).
+  it("a worded 403 keeps its own sentence, alone and as the reason after the account save", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    rejectNextPut = ACCOUNTS_URL;
+    rejection = refused(403, "Two-factor verification required");
+
+    fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toBe("Two-factor verification required");
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+
+    rejectNextPut = ITEM_CODE_URL;
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(itemCodesNotSaved("Two-factor verification required")),
+    );
+  });
+
+  it("a refusal that only mentions 403 or forbidden is shown as written, not as a permission refusal", async () => {
+    const sentence = "Account 403 is forbidden for this mapping. No account mapping was saved.";
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    rejectNextPut = ACCOUNTS_URL;
+    rejection = refused(400, sentence);
+
+    fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+  });
+
+  it("the account route's worded 503 keeps its sentence, at the top and on the row it names", async () => {
+    const sentence = "Xero could not be asked about that account just now. No account mapping was saved. Try again shortly.";
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    rejectNextPut = ACCOUNTS_URL;
+    rejection = refused(503, sentence, { key: "goodwillWriteOffs" });
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    for (const alert of screen.getAllByRole("alert")) expect(alert.textContent).toBe(sentence);
+  });
+
   it("Cancel returns the form to unchanged, so editing again cannot save", async () => {
     await startEditing();
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
@@ -383,5 +429,63 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
     expect(saveButton().disabled).toBe(true);
+  });
+});
+
+describe("MappingsPanel — Refresh Xero reference data (#5752)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storedAccounts = { goodwillWriteOffs: { code: null, itemCode: null } };
+    storedHutFees = {};
+    storedJoiningFees = {};
+    rejectNextPut = null;
+    buttonMock.ignoreDisabled = false;
+  });
+
+  /** The URLs requested for the cached Xero reference data, in order. */
+  const referenceReads = () =>
+    mockFetchJson.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => /\/(chart-of-accounts|items)(\?|$)/.test(url));
+
+  it("asks Xero for fresh accounts and items, which the opening load does not", async () => {
+    mountPanel();
+    const refresh = await screen.findByRole("button", { name: "Refresh Xero reference data" });
+    expect(referenceReads()).toEqual(["/api/admin/xero/chart-of-accounts", "/api/admin/xero/items"]);
+
+    fireEvent.click(refresh);
+    await waitFor(() =>
+      expect(referenceReads().slice(2)).toEqual([
+        "/api/admin/xero/chart-of-accounts?refresh=1",
+        "/api/admin/xero/items?refresh=1",
+      ]),
+    );
+    await screen.findByRole("button", { name: "Edit Mappings" });
+  });
+
+  // The baseline #5753 starts from: the shared hook's reload closes the editor
+  // and clears both messages, and the re-read values replace the draft.
+  it("pressed while editing, closes the editor, discards the unsaved edits and clears the saved message", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.click(saveButton());
+    await screen.findByText("Account mappings saved.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mappings" }));
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    expect(saveButton().disabled).toBe(false);
+    expect(screen.getByText("Account mappings saved.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Xero reference data" }));
+    const edit = await screen.findByRole("button", { name: "Edit Mappings" });
+    expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
+    expect(screen.queryByText("Account mappings saved.")).toBeNull();
+
+    // The saved account stands; the unsaved joining-fee choice is gone.
+    fireEvent.click(edit);
+    expect(accountPicker("Goodwill & Write-Offs").value).toBe("429");
+    expect((joiningFee() as HTMLSelectElement).value).toBe("__none__");
+    expect(saveButton().disabled).toBe(true);
+    expect(puts(ITEM_CODE_URL)).toBe(0);
   });
 });

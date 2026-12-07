@@ -1,9 +1,11 @@
 "use client"
 
+import { useClubFormat } from "@/components/club-format-provider"
 import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Textarea } from "@/components/ui/textarea"
 import type { UseXeroEntranceFeeDecisionResult } from "@/lib/admin-xero-entrance-fee"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import {
   JoiningFeePreviewHint,
   useJoiningFeePrefill,
@@ -25,6 +27,7 @@ export function MemberXeroEntranceFeeFields({
   onClearError,
   memberId,
 }: MemberXeroEntranceFeeFieldsProps) {
+  const format = useClubFormat()
   const previewState = useJoiningFeePreview({
     pathId: memberId ?? null,
     enabled: Boolean(memberId) && decision.xeroCreateEntranceFeeInvoice,
@@ -64,7 +67,7 @@ export function MemberXeroEntranceFeeFields({
         <div className="space-y-2">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label htmlFor={`${idPrefix}-amount`}>Invoice amount override</Label>
+              <Label htmlFor={`${idPrefix}-amount`}>{amountFieldLabel("Invoice amount override", format)}</Label>
               <MoneyInput
                 id={`${idPrefix}-amount`}
                 placeholder="Use configured amount"

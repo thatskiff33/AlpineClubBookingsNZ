@@ -75,7 +75,7 @@ describe("the GST-override pause API (#5208)", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.invoices).toEqual([expect.objectContaining({ id: "m1", invoiceNumber: "INV-1", lines: [{ index: 0, sentCents: 1044, xeroCents: 1043 }] })]);
-    expect(body.problem).toMatch(/^Xero changed the GST on 1 invoice after the app sent it/);
+    expect(body.problem).toMatch(/^Xero changed the GST on 1 invoice or credit note after the app sent it/);
   });
 
   it("refuses a finance viewer the clear, and anyone without finance the list", async () => {

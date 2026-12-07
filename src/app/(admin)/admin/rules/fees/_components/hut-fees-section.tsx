@@ -4,6 +4,7 @@ import type { AgeTier } from "@prisma/client";
 import { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { adminHref } from "@/lib/admin-hubs";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useConfirm } from "@/components/confirm-dialog";
 import { seasonDeleteConfirmation } from "../../../_lib/season-delete-confirmation";
 import { Button } from "@/components/ui/button";
@@ -123,10 +124,6 @@ function rateErrorId(key: string): string {
   return `rate-error-${key}`;
 }
 
-/** What every refused amount box on this form says (#2685). */
-const AMOUNT_FIELD_ERROR =
-  "Enter an amount in dollars and cents, for example 45.00.";
-
 function withoutKey(
   errors: Record<string, string>,
   key: string,
@@ -147,7 +144,8 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
     New Zealand dollars was shown NZD here whatever it had configured.
   */
   const format = useClubFormat();
-  const { currencyCode } = format;
+  /** What every refused amount box on this form says (#2685). */
+  const amountFieldError = invalidAmountMessage(format, { exampleCents: 4_500 });
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [ageTiers, setAgeTiers] = useState<AgeTierSetting[]>(FALLBACK_TIERS);
   const [rateTypes, setRateTypes] = useState<RateType[]>([]);
@@ -687,7 +685,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
 
     const cents = parseDecimalDollarsToCents(value);
     if (cents === null) {
-      setRateErrors((prev) => ({ ...prev, [key]: AMOUNT_FIELD_ERROR }));
+      setRateErrors((prev) => ({ ...prev, [key]: amountFieldError }));
       return;
     }
 
@@ -712,7 +710,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
     // back to per-guest whole-lodge pricing. It now complains instead.
     const cents = parseDecimalDollarsToCents(value);
     if (cents === null) {
-      setFlatWholeLodgeError(AMOUNT_FIELD_ERROR);
+      setFlatWholeLodgeError(amountFieldError);
       return;
     }
 
@@ -1045,7 +1043,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
                     </div>
 
                     <div className="space-y-4">
-                      <Label className="text-base font-semibold">Nightly Rates ({currencyCode})</Label>
+                      <Label className="text-base font-semibold">{amountFieldLabel("Nightly Rates", format)}</Label>
                       <p className="text-sm text-muted-foreground">
                         Set the price per night for each membership type. Types with age
                         groups get a rate per age tier; flat types get a single rate.
@@ -1067,28 +1065,24 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
                                     return (
                                       <div key={key} className="space-y-1">
                                         <Label htmlFor={`rate-${key}`} className="text-sm">{t.label}</Label>
-                                        <div className="relative">
-                                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
-                                          <MoneyInput
-                                            id={`rate-${key}`}
-                                            className="pl-7"
-                                            value={amountFieldValue(rateDrafts[key], rates[key])}
-                                            onValueChange={(value) => handleRateChange(key, value)}
-                                            aria-invalid={rateErrors[key] ? true : undefined}
-                                            /*
-                                              #2685: the error id FIRST, then the
-                                              hint — both, always. Pointing only
-                                              at the error dropped "Example:
-                                              45.00" for a screen-reader user at
-                                              exactly the moment the example is
-                                              what they need.
-                                            */
-                                            aria-describedby={describedByFieldHint(
-                                              rateHintId(rt.id),
-                                              rateErrors[key] ? rateErrorId(key) : undefined,
-                                            )}
-                                          />
-                                        </div>
+                                        <MoneyInput
+                                          id={`rate-${key}`}
+                                          value={amountFieldValue(rateDrafts[key], rates[key])}
+                                          onValueChange={(value) => handleRateChange(key, value)}
+                                          aria-invalid={rateErrors[key] ? true : undefined}
+                                          /*
+                                            #2685: the error id FIRST, then the
+                                            hint — both, always. Pointing only
+                                            at the error dropped "Example:
+                                            45.00" for a screen-reader user at
+                                            exactly the moment the example is
+                                            what they need.
+                                          */
+                                          aria-describedby={describedByFieldHint(
+                                            rateHintId(rt.id),
+                                            rateErrors[key] ? rateErrorId(key) : undefined,
+                                          )}
+                                        />
                                         {rateErrors[key] && (
                                           <p
                                             id={rateErrorId(key)}
@@ -1105,25 +1099,21 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
                               ) : (
                                 <div className="max-w-xs space-y-1">
                                   <Label htmlFor={`rate-${rateKey(rt.id, FLAT_KEY)}`} className="text-sm">Flat rate (all ages)</Label>
-                                  <div className="relative">
-                                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
-                                    <MoneyInput
-                                      id={`rate-${rateKey(rt.id, FLAT_KEY)}`}
-                                      className="pl-7"
-                                      value={amountFieldValue(
-                                        rateDrafts[rateKey(rt.id, FLAT_KEY)],
-                                        rates[rateKey(rt.id, FLAT_KEY)],
-                                      )}
-                                      onValueChange={(value) => handleRateChange(rateKey(rt.id, FLAT_KEY), value)}
-                                      aria-invalid={rateErrors[rateKey(rt.id, FLAT_KEY)] ? true : undefined}
-                                      aria-describedby={describedByFieldHint(
-                                        rateHintId(rt.id),
-                                        rateErrors[rateKey(rt.id, FLAT_KEY)]
-                                          ? rateErrorId(rateKey(rt.id, FLAT_KEY))
-                                          : undefined,
-                                      )}
-                                    />
-                                  </div>
+                                  <MoneyInput
+                                    id={`rate-${rateKey(rt.id, FLAT_KEY)}`}
+                                    value={amountFieldValue(
+                                      rateDrafts[rateKey(rt.id, FLAT_KEY)],
+                                      rates[rateKey(rt.id, FLAT_KEY)],
+                                    )}
+                                    onValueChange={(value) => handleRateChange(rateKey(rt.id, FLAT_KEY), value)}
+                                    aria-invalid={rateErrors[rateKey(rt.id, FLAT_KEY)] ? true : undefined}
+                                    aria-describedby={describedByFieldHint(
+                                      rateHintId(rt.id),
+                                      rateErrors[rateKey(rt.id, FLAT_KEY)]
+                                        ? rateErrorId(rateKey(rt.id, FLAT_KEY))
+                                        : undefined,
+                                    )}
+                                  />
                                   {rateErrors[rateKey(rt.id, FLAT_KEY)] && (
                                     <p
                                       id={rateErrorId(rateKey(rt.id, FLAT_KEY))}
@@ -1153,7 +1143,7 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
                     */}
                     <div className="space-y-2">
                       <Label htmlFor="flat-whole-lodge-rate" className="text-base font-semibold">
-                        Flat whole-lodge night rate ({currencyCode}, optional)
+                        {amountFieldLabel("Flat whole-lodge night rate", format, "optional")}
                       </Label>
                       <p className="text-sm text-muted-foreground">
                         A single price per night for the whole building, regardless of how many
@@ -1162,11 +1152,9 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
                         approve a member&apos;s whole-lodge request, and the booking is charged this
                         rate per night instead of per guest.
                       </p>
-                      <div className="relative max-w-xs">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                      <div className="max-w-xs">
                         <MoneyInput
                           id="flat-whole-lodge-rate"
-                          className="pl-7"
                           // The same absence-versus-zero display rule the rate
                           // boxes above use, from its one home: a draft wins,
                           // absent cents render as an EMPTY box, and a stored

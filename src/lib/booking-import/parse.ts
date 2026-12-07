@@ -4,7 +4,7 @@
  *
  * One CSV row per guest; rows sharing a Booking Ref are one booking. Dates are
  * club calendar dates read by the member import's normaliser in the format the
- * officer picks, amounts are dollars and cents read by
+ * officer picks, amounts are plain two-decimal numbers read by
  * `parseDecimalDollarsToCents`, and members are named by the member import's
  * identity key (`INV-SSOT`). Nothing here decides whether a booking imports —
  * a booking that cannot be read carries its reasons in `refusals` and the
@@ -370,7 +370,7 @@ function readAmounts(
   );
   if (malformed) {
     refuse(
-      `Amount Paid on line ${malformed.lineNumber} is not a dollar amount like 540.00`,
+      `Amount Paid on line ${malformed.lineNumber} is not an amount like 540.00`,
     );
     return null;
   }

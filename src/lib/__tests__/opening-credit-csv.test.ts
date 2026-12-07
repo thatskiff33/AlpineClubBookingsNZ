@@ -66,7 +66,7 @@ describe("parseOpeningCreditCsv (#4988)", () => {
     const { rows } = parsed("Email,Amount\na@b.nz,-5\nc@d.nz,abc\ne@f.nz,\ng@h.nz,7\n");
     expect(rows.map((row) => row.amountCents)).toEqual([null, null, null, 700]);
     expect(rows[0]?.errors[0]).toMatch(/negative/);
-    expect(rows[1]?.errors[0]).toMatch(/not an amount in dollars/);
+    expect(rows[1]?.errors[0]).toMatch(/is not an amount, such as 25 or 25\.50/);
     expect(rows[2]?.errors).toEqual(["has no amount"]);
     expect(rows[3]?.errors).toEqual([]);
   });

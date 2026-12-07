@@ -113,6 +113,11 @@ function sessionGuard(overrides?: {
   method?: "TOTP" | "EMAIL" | null;
   /** A required officer whose app or passkey satisfies the rule (ALP-810). */
   officerChallenge?: boolean;
+  /**
+   * A required officer whose factor does not yet satisfy the rule (an emailed
+   * code, or none): required, with no officer challenge of their own.
+   */
+  officerRequiredOnly?: boolean;
 }) {
   const officer = overrides?.officerChallenge === true;
   return {
@@ -122,7 +127,7 @@ function sessionGuard(overrides?: {
         id: "member-1",
         twoFactorRequired: overrides?.required ?? true,
         twoFactorVerified: overrides?.verified ?? false,
-        officerTwoFactorRequired: officer,
+        officerTwoFactorRequired: officer || overrides?.officerRequiredOnly === true,
         twoFactorSatisfiesOfficer: officer,
         officerSignInChallenge: officer,
       },
@@ -676,11 +681,14 @@ describe("an officer's sign-in challenge", () => {
 // passkey-only member; the shared rule refuses them. A member with no factor
 // still enrols, which is how they get one.
 describe("enrolment while a member's sign-in challenge is open", () => {
+  const appEnrolmentCalls = [
+    ["set up an authenticator app", () => setupTotp()],
+    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }))],
+  ] as const;
   const enrolmentCalls = [
     ["send an emailed code", () => sendEmailCode(request("/api/auth/2fa/email/send"))],
     ["enrol an emailed code", () => enrollEmail(request("/api/auth/2fa/enroll/email", { code: "123456" }))],
-    ["set up an authenticator app", () => setupTotp()],
-    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }))],
+    ...appEnrolmentCalls,
   ] as const;
 
   beforeEach(() => {
@@ -765,4 +773,53 @@ describe("enrolment while a member's sign-in challenge is open", () => {
       expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
     },
   );
+
+  // A required officer may replace an emailed code with an app, so the app
+  // routes' own checks let them through. Only the shared rule holds that
+  // back until the emailed code has answered the challenge.
+  it.each(appEnrolmentCalls)(
+    "asks a required officer with an emailed code to finish signing in before they %s",
+    async (_name, call) => {
+      mocks.memberHasStoredPasskey.mockResolvedValue(false);
+      mocks.requireTwoFactorApiSession.mockResolvedValue(
+        sessionGuard({
+          required: true,
+          verified: false,
+          enrolled: true,
+          method: "EMAIL",
+          officerRequiredOnly: true,
+        }),
+      );
+
+      const response = await call();
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: "Finish signing in before changing your authenticator.",
+      });
+      expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+      expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
+      expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets that officer enrol an authenticator app once the challenge is passed", async () => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(false);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({
+        required: true,
+        verified: true,
+        enrolled: true,
+        method: "EMAIL",
+        officerRequiredOnly: true,
+      }),
+    );
+
+    const response = await enrollTotp(
+      request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.enrollTwoFactor).toHaveBeenCalled();
+  });
 });

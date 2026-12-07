@@ -24,6 +24,8 @@ import {
 } from "@/lib/other-lodges";
 import { FEES_FILL_PROBLEM_TEXT, syncOwnOtherLodgesFromFees } from "@/lib/other-lodge-fees-sync";
 import { seasonDatesProblem } from "@/lib/other-lodge-seasons";
+import { clubFormatValues } from "@/lib/club-format-server";
+import { FEES_FILL_NOT_NZD_TEXT, feesFillAvailable } from "@/lib/servernz-rate";
 import { prisma } from "@/lib/prisma";
 import { loadServerNzSettings } from "@/lib/servernz-settings";
 import { uploadOtherClubsAfterSave } from "@/lib/servernz-upload-after-save";
@@ -108,6 +110,13 @@ export async function PATCH(
   // While the switch is on (triyder/AlpineClubBookingsNZ#77) the Fees page owns the rates and dates, so the
   // ones the form sends (shown read-only) are dropped, not saved over them.
   const { ratesFromFees, ...input } = parsed.data;
+  // The fill copies the Fees page with no conversion, so it is not offered to a
+  // club whose currency is not the central server's (ALP-877). Only turning it
+  // ON is refused: a save that leaves an already-stored switch on is still
+  // allowed (the fill itself refuses to run), and turning it off always is.
+  if (ratesFromFees === true && !existing.ratesFromFees && !feesFillAvailable(await clubFormatValues())) {
+    return NextResponse.json({ error: FEES_FILL_NOT_NZD_TEXT }, { status: 400 });
+  }
   const fromFees = ratesFromFees ?? existing.ratesFromFees;
   if (fromFees) {
     for (const field of [...OTHER_LODGE_RATE_FIELDS, ...OTHER_LODGE_DATE_FIELDS]) delete input[field];

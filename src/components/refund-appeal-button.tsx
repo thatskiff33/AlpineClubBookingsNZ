@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Badge } from "@/components/ui/badge"
 import { useClubTime } from "@/components/club-time-provider";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
@@ -105,7 +106,7 @@ export function RefundAppealButton({
         */
         const cents = parseDecimalDollarsToCents(requestedAmount)
         if (cents === null) {
-          setError("Enter an amount in dollars and cents, for example 45.00.")
+          setError(invalidAmountMessage(format, { exampleCents: 4_500 }))
           return
         }
         /*
@@ -235,17 +236,14 @@ export function RefundAppealButton({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="amount">Requested amount (optional)</Label>
-              <div className="flex items-center gap-2">
-                <span className="text-sm">$</span>
-                <MoneyInput
-                  id="amount"
-                  value={requestedAmount}
-                  onValueChange={setRequestedAmount}
-                  className="w-32"
-                  {...amountHint.fieldProps}
-                />
-              </div>
+              <Label htmlFor="amount">{amountFieldLabel("Requested amount", format, "optional")}</Label>
+              <MoneyInput
+                id="amount"
+                value={requestedAmount}
+                onValueChange={setRequestedAmount}
+                className="w-32"
+                {...amountHint.fieldProps}
+              />
               <FieldHint {...amountHint.hintProps}>
                 Example: 0.00 — maximum {formatCents(maxRefundableCents, format)}
               </FieldHint>
