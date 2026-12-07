@@ -72,6 +72,9 @@ const RELATION_READ_KEYS = new Set(["select", "include", "where", "orderBy", "ta
  * they decide.
  */
 const UNORDERED_ROW_SETS: Record<string, string> = {
+  // #4380: the refunded captures among those the credit-release sweep recorded.
+  "src/lib/credit-release-xero-payment.ts > followUpRecordedLateCaptures":
+    "the intents of refunded captures, filtered to the late ones as a set; each gets the idempotent follow-up, whatever the order.",
   // #4516 (Ledger M4b): receipt selections are sets of row ids, and the hook walks settlement lines, not rows.
   "src/lib/credit-release-ask-close.ts > creditReleaseReceiptRowIds":
     "a set of W8 row ids, read before and after the close's own write; the difference is what it collects, whatever the order.",
