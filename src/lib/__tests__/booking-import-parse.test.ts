@@ -125,7 +125,7 @@ describe("parseBookingImportCsv", () => {
 
   it.each(["1,2", "$100", "10.001", "-1"])("refuses malformed dollars %s through the shared money reader", (amount) => {
     const [booking] = parseBookings([row({ amount: `"${amount}"` })]);
-    expect(booking?.refusals.join(" ")).toContain("not a dollar amount");
+    expect(booking?.refusals.join(" ")).toContain("not an amount like 540.00");
   });
 
   it("splits a first-row booking total across guest-nights", () => {
@@ -164,7 +164,7 @@ describe("parseBookingImportCsv", () => {
     expect(blank?.refusals).toEqual(["Amount Paid is missing on line 2"]);
 
     const [malformed] = parseBookings([row({ amount: "ten" })]);
-    expect(malformed?.refusals[0]).toMatch(/not a dollar amount/);
+    expect(malformed?.refusals[0]).toMatch(/not an amount like 540\.00/);
   });
 
   it("reads dates in the chosen format and cross-checks Nights", () => {

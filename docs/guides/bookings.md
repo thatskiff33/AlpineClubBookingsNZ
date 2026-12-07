@@ -11,7 +11,7 @@ given night, spots bookings that still need review, and opens any booking to
 manage it. Find it at **Admin → Bookings & Beds → Bookings**
 (`/admin/bookings`).
 
-Money is shown in dollars but stored as integer cents; every date is an NZ
+Money is shown in the club's currency but stored as integer cents; every date is an NZ
 date-only lodge night (no times), matching the rules in
 [`money.md`](../invariants/money.md) and
 [`booking-dates-and-capacity.md`](../invariants/booking-dates-and-capacity.md).

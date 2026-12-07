@@ -42,6 +42,7 @@ import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice"
 import { getCancellationSettlementBreakdown, type CancellationCreditEntry } from "@/lib/payment-status-display"
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path"
 import { adminHref, getAdminPage } from "@/lib/admin-hubs"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import { useClubTime } from "@/components/club-time-provider"
 import { parseInstant, type BoundClubTime, formatStayDateOrNull } from "@/lib/club-time"
 import { MoneyInput } from "@/components/ui/money-input"
@@ -698,7 +699,7 @@ export default function RefundRequestsPage() {
                       {isReviewing && (
                         <div className="border-t pt-4 mt-3 space-y-3">
                           <div className="space-y-2">
-                            <Label htmlFor="approvedAmount">Refund Amount ($)</Label>
+                            <Label htmlFor="approvedAmount">{amountFieldLabel("Refund Amount", format)}</Label>
                             <MoneyInput
                               id="approvedAmount"
                               value={approvedAmount}

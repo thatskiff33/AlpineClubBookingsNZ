@@ -26,7 +26,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let xeroSync: typeof import("@/lib/xero-sync");
 
 const KEY = { localModel: "Payment", localId: `${PREFIX}payment`, xeroObjectType: "PAYMENT", xeroObjectId: `${PREFIX}xero-payment`, role: "INVOICE_PAYMENT" };
-const REPLAYED = { ...KEY, metadata: { invoiceId: `${PREFIX}invoice`, amount: 180 }, createOnly: true };
+const REPLAYED = { ...KEY, metadata: { invoiceId: `${PREFIX}invoice`, amountCents: 18_000 }, createOnly: true };
 const INBOUND = { invoiceId: `${PREFIX}invoice`, amountCents: 18_000, status: "AUTHORISED", paymentType: "ACCRECPAYMENT" };
 
 const stored = () => prisma.xeroObjectLink.findMany({ where: { localId: KEY.localId }, select: { active: true, metadata: true, xeroObjectUrl: true } });

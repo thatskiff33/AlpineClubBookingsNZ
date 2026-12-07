@@ -5750,8 +5750,10 @@ and, against real PostgreSQL, `xero-cash-credit-allocation.realdb.test.ts`.
 
 ### GST-override pause (#5208)
 
-New primary invoices carry the journal's GST on each line while the overrides
-are ON. The state is derived, never stored as a flag: the overrides are PAUSED
+New primary invoices, supplementary invoices and edit credit notes (#5473)
+carry the journal's GST on each line while the overrides are ON. A row names
+the document's kind (`documentRole`; null on a row from before #5473, read as
+the primary invoice), and any open row pauses all three. The state is derived, never stored as a flag: the overrides are PAUSED
 while any `XeroTaxOverrideMismatch` row has `clearedAt IS NULL`.
 
 ```mermaid
@@ -5770,11 +5772,21 @@ stateDiagram-v2
   `clearedByMemberId` and `clearNote`; a lost claim writes no audit row. A
   cleared row never reopens.
 - The pause is read outside any transaction when each outbox run builds a
-  primary invoice's lines (`INV-LOCK-004`); a run already past that read still
-  sends with overrides. Clearing re-sends nothing.
+  document's lines (`INV-LOCK-004`); a run already past that read still sends
+  with overrides. Clearing re-sends nothing.
+- A create Xero may have answered with an earlier attempt's document records
+  no row. For a primary invoice that is any earlier attempt under the key that
+  stored other line tax. For a supplementary invoice or an edit credit note it
+  is one that billed the same total, sent other line tax, is not proved
+  refused, and whose lines and tax the reply holds (`readEarlierXeroAttempts`,
+  `earlierAttemptsExplainingReply`): a lost reply or an attempt still in
+  flight counts, a validation refusal or a 429 does not and the resend is
+  compared as a first send.
 
-Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`
-and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts`.
+Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
+`xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`
+and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts` and
+`xero-slice-document-journal-tax.realdb.test.ts`.
 
 ## Cron And Recovery Lifecycle
 

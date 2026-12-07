@@ -29,6 +29,9 @@ import { BASELINE_XERO_TAX_RENDERING as BASELINE, xeroLineTax, type XeroTaxRende
 import { giveBackNoteScope, UNPAID_ASK_BILLED_OFFSET_NOTE_SCOPE } from "@/lib/xero-review-task-key";
 import type { PostedRevenueLeg } from "@/lib/member-money/internal/components";
 import { primaryInvoicePayloadHash } from "@/lib/member-money/internal/primary-invoice-plan";
+import { clubTaxCode } from "@/lib/club-tax-settings";
+import { splitTaxInclusiveGross } from "@/lib/member-money";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
   planModificationCreditNote,
   type ModificationCreditNotePlanInput,
@@ -68,6 +71,8 @@ function input(overrides: Partial<ModificationCreditNotePlanInput> = {}): Modifi
     taxRendering: BASELINE,
     priceLines: { source: "STORED", shareCount: 0 },
     sliceEvent: reduction(EVENT, 14000, 9500),
+    // The suites before #5473 hold the builders' own lines; the journal's tax has its own below.
+    taxOverrides: null,
     ...overrides,
   };
 }
@@ -210,21 +215,129 @@ describe("planModificationCreditNote (ALP-753)", () => {
   });
 });
 
+/**
+ * #5473: the journal's GST on an edit's credit note. The stay stood at 240.00
+ * (31.30 of journal tax); an edit cut it to 150.00 (19.57). The note returns
+ * 90.00 carrying 11.73, where a 90.00 line's own GST at the rate is 11.74.
+ */
+describe("the journal's GST on an edit's credit note (#5473)", () => {
+  const treatment = { registered: true as const, rateBasisPoints: 1500, taxCode: clubTaxCode(1500), xeroTaxType: "OUTPUT2" };
+  const taxedLeg = (grossCents: number): PostedRevenueLeg => {
+    const split = splitTaxInclusiveGross(Math.abs(grossCents), treatment)!;
+    return leg("BOOKING_REVENUE", STAY, grossCents, { amountCents: split.netCents, netCents: split.netCents, taxCents: split.taxCents, taxCode: split.taxCode });
+  };
+  const taxedReduction = (eventKey: string, fromCents: number, toCents: number) => ({ eventKey, reversed: false, legs: [taxedLeg(-fromCents), taxedLeg(toCents)] });
+  const taxedLine = (cents: number): LineItem => ({ ...noteLine(cents), taxType: "OUTPUT2" });
+  const taxed = (over: Partial<ModificationCreditNotePlanInput> = {}) =>
+    input({ lines: [taxedLine(9000)], sliceEvent: taxedReduction(EVENT, 24_000, 15_000), taxOverrides: "ON", ...over });
+  const lineTax = (lines: LineItem[]) => lines.map((line) => providerAmountToCents(line.taxAmount));
+
+  it("returns the slice's journal tax, positive as the note's lines are", () => {
+    const plan = planModificationCreditNote(taxed());
+    expect(plan.outcome).toBe("COVERED");
+    expect(splitTaxInclusiveGross(9000, treatment)!.taxCents).toBe(1174); // the line's own GST at the rate
+    expect(lineTax(plan.lines)).toEqual([1173]);
+    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [1173] });
+    expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
+    // 26.09 on the primary invoice, + 5.21 on the supplementary, − 11.73 here: the journal's live stay tax.
+    expect(2609 + 521 - 1173).toBe(splitTaxInclusiveGross(15_000, treatment)!.taxCents);
+  });
+
+  it("taxes a review share's note from its closure", () => {
+    const plan = planModificationCreditNote(taxed({
+      anchor: { kind: "REVIEW_SHARE", modificationId: MOD, taskId: "task-t" },
+      lines: [taxedLine(1000)],
+      sliceEvent: taxedReduction(CLOSE_T, 15_000, 14_000),
+    }));
+    expect(lineTax(plan.lines)).toEqual([splitTaxInclusiveGross(15_000, treatment)!.taxCents - splitTaxInclusiveGross(14_000, treatment)!.taxCents]);
+  });
+
+  it("gives each line of a note that swaps nights its own GST, the one cent of journal tax on the line rounded furthest down (#5473 review)", () => {
+    // 200.07 to 200.06 returned as 50.01 and −50.00: the journal moved 0.01 of GST,
+    // which a share in proportion to the net would have put as 50.01 and −50.00.
+    const plan = planModificationCreditNote(taxed({ lines: [taxedLine(5001), taxedLine(-5000)], sliceEvent: taxedReduction(EVENT, 20_007, 20_006) }));
+    expect(plan.outcome).toBe("COVERED");
+    expect(lineTax(plan.lines)).toEqual([653, -652]);
+    expect(splitTaxInclusiveGross(20_007, treatment)!.taxCents - splitTaxInclusiveGross(20_006, treatment)!.taxCents).toBe(1);
+  });
+
+  /**
+   * #5473 delta review: the supplementary invoice's "fee beside nights swapped at
+   * one price" shape, as a note. A note never carries a fee it covers (a fee line
+   * nets against the reduction: REDUCTION_NETTED, below), so the shape here is
+   * the swap beside what the note does return: the swapped lines take their own
+   * GST and net to nothing, and the journal's tax is the returned night's.
+   */
+  describe("a note whose edit swaps nights at one price", () => {
+    const swapLines = [taxedLine(5000), taxedLine(-5000), taxedLine(2000)];
+
+    it("gives every line its own GST when the edit also returns a night: 6.52, −6.52 and 2.61", () => {
+      // 200.00 to 180.00: the journal returned 26.09 − 23.48 = 2.61 of GST.
+      const plan = planModificationCreditNote(taxed({ lines: swapLines, sliceEvent: taxedReduction(EVENT, 20_000, 18_000) }));
+      expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ sliceKey: EVENT, coveredCents: 2000 }] });
+      expect(lineTax(plan.lines)).toEqual([652, -652, 261]);
+      expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [652, -652, 261] });
+    });
+
+    it("gives every line its own GST when the edit's own event moved nothing and a settled review share returned the night", () => {
+      // The edit's event covers no slice (it moved the stay by nothing); the share's closure covers the 20.00.
+      const plan = planModificationCreditNote(taxed({
+        lines: swapLines,
+        sliceEvent: taxedReduction(EVENT, 20_000, 20_000),
+        shareEvents: [taxedReduction(CLOSE_T, 20_000, 18_000)],
+      }));
+      expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ sliceKey: CLOSE_T, coveredCents: 2000 }] });
+      expect(lineTax(plan.lines)).toEqual([652, -652, 261]);
+    });
+
+    it("stays the stated conflict, with the builders' lines, when the swap sits beside a fee", () => {
+      const lines = [taxedLine(5000), taxedLine(-5000), changeFeeLineItem(-2000, mapping, BASELINE)];
+      const plan = planModificationCreditNote(taxed({ lines, sliceEvent: { ...taxedReduction(EVENT, 20_000, 20_000) } }));
+      expect(plan).toMatchObject({ outcome: "CONFLICT", reason: "REDUCTION_NETTED" });
+      expect(plan.lines).toEqual(lines);
+    });
+  });
+
+  it("keeps Xero's own tax on a give-back note, a netted note, while paused and when unregistered", () => {
+    const giveBack = planModificationCreditNote(taxed({ anchor: { kind: "OTHER_SCOPE", modificationId: MOD, scope: giveBackNoteScope("task-t") } }));
+    expect(giveBack.lines).toEqual(taxed().lines);
+    const netted = planModificationCreditNote(taxed({ lines: [taxedLine(9000), changeFeeLineItem(-2000, mapping, BASELINE)] }));
+    expect(netted).toMatchObject({ outcome: "CONFLICT", reason: "REDUCTION_NETTED" });
+    expect(netted.lines.every((line) => line.taxAmount === undefined)).toBe(true);
+    const paused = planModificationCreditNote(taxed({ taxOverrides: "PAUSED" }));
+    expect(paused).toMatchObject({ outcome: "COVERED", lines: taxed().lines, frozenMapping: { taxAllocation: "PAUSED" } });
+    const unregistered = planModificationCreditNote(taxed({ taxRendering: { lineAmountTypes: LineAmountTypes.NoTax }, lines: [noteLine(9000)] }));
+    expect(unregistered).toMatchObject({ outcome: "COVERED", lines: [noteLine(9000)] });
+    expect(unregistered.frozenMapping).not.toHaveProperty("taxAllocation");
+  });
+});
+
 describe("recordModificationCreditNoteManifest (ALP-753)", () => {
   const journals = [
-    { event: { eventKey: EVENT }, reversedBy: null, lines: reduction(EVENT, 14000, 9500).legs },
+    // At 15%: 140.00 carries 18.26 of GST and 95.00 12.39, so the 45.00 note returns 5.87.
+    { event: { eventKey: EVENT }, reversedBy: null, lines: [
+      leg("BOOKING_REVENUE", STAY, -14000, { netCents: 12174, taxCents: 1826 }), leg("BOOKING_REVENUE", STAY, 9500, { netCents: 8261, taxCents: 1239 }),
+    ] },
   ];
-  const record = (overrides: Partial<Parameters<typeof recordModificationCreditNoteManifest>[0]> = {}) => recordModificationCreditNoteManifest({
-    bookingId: BOOKING,
-    modificationId: MOD,
-    legacyKey: `booking-mod:${MOD}:mod-credit-note:4500:v1`,
-    lines: [noteLine(4500)],
-    taxRendering: BASELINE,
-    priceLines: { source: "STORED", shareCount: 0 },
-    itemisedShareTaskIds: [],
-    providerCreditNoteId: "credit-1",
-    ...overrides,
-  });
+  const record = (overrides: Partial<Parameters<typeof recordModificationCreditNoteManifest>[0]> = {}) => {
+    // Sent as built and returned as sent, unless a case says otherwise.
+    const lines = overrides.lines ?? [noteLine(4500)];
+    return recordModificationCreditNoteManifest({
+      bookingId: BOOKING,
+      modificationId: MOD,
+      legacyKey: `booking-mod:${MOD}:mod-credit-note:4500:v1`,
+      lines,
+      taxRendering: BASELINE,
+      priceLines: { source: "STORED", shareCount: 0 },
+      itemisedShareTaskIds: [],
+      providerCreditNoteId: "credit-1",
+      taxOverrides: null,
+      sentLines: lines,
+      billedLines: lines,
+      earlierAttempts: [],
+      ...overrides,
+    });
+  };
   const written = () => mocks.writeExportManifest.mock.calls.at(-1)?.[1];
   const p2002 = () => new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" });
 
@@ -257,6 +370,17 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
         manifest: { release: { is: null }, NOT: { legacyKey: `booking-mod:${MOD}:mod-credit-note:4500:v1` } },
       }),
     }));
+  });
+
+  it("records the journal's tax the note was sent with, and a Xero change to it as TAX_CENTS with no coverage (#5473)", async () => {
+    const sent = [{ ...noteLine(4500), taxAmount: 5.87 }];
+    await record({ taxOverrides: "ON", sentLines: sent, billedLines: sent });
+    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [587] } } });
+
+    await record({ taxOverrides: "ON", sentLines: sent, billedLines: [{ ...noteLine(4500), taxAmount: 5.88 }] });
+    expect(written()).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", coverage: [] });
+    // The conflict covers nothing, so it is never retried for a slice race.
+    expect(mocks.coverageFindFirst).toHaveBeenCalledTimes(1);
   });
 
   it("records a second note on a slice another note still covers as ALREADY_COVERED, with no coverage", async () => {

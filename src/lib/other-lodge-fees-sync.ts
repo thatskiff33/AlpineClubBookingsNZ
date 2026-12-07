@@ -1,7 +1,9 @@
 import "server-only";
 import type { AgeTier } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
+import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveLocalLodgeForCentralId } from "@/lib/central-lodge-link";
+import type { ClubFormat } from "@/lib/club-format";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { formatDateOnly } from "@/lib/date-only";
 import logger from "@/lib/logger";
@@ -23,6 +25,7 @@ import {
   type OwnedOtherLodges,
 } from "@/lib/other-lodges";
 import { prisma } from "@/lib/prisma";
+import { FEES_FILL_NOT_NZD_TEXT, feesFillAvailable, SERVER_RATE_CURRENCY } from "@/lib/servernz-rate";
 import { loadServerNzSettings } from "@/lib/servernz-settings";
 import { formatCentsPlain } from "@/lib/utils";
 
@@ -45,6 +48,11 @@ import { formatCentsPlain } from "@/lib/utils";
  *    (triyder/AlpineClubBookingsNZ#62), and only those whose "from the Fees page" switch is on. A lodge
  *    the Fees page gives no Non-Member rate at all is left as it is, rather
  *    than cleared (`no-rates`).
+ *  - WHICH CLUBS: only a club whose currency is the central server's
+ *    (`feesFillAvailable`). The Fees page's rates are copied as they are, with
+ *    no conversion, so another currency's figures would be shown and sent as
+ *    NZ dollars. Such a club's lodge is never filled, even with the switch
+ *    stored on, and reports `currency-not-nzd` (ALP-877).
  *  - WHEN: after a season is added, changed or removed (Fees and Seasons
  *    pages), on every save of the lodge while the switch is on, and at the
  *    start of every Other lodges upload (a season ending, or a configuration
@@ -63,15 +71,26 @@ export interface FeesSeason {
 export type FeesDerivedData = Record<OtherLodgeRateField, number | null> & Record<OtherLodgeDateField, Date | null>;
 
 /** Why a lodge whose switch is on was not filled. */
-export type FeesFillProblem = "no-local-lodge" | "no-non-member-type" | "no-rates" | "rate-too-high" | "failed";
+export type FeesFillProblem =
+  | "currency-not-nzd"
+  | "no-local-lodge"
+  | "no-non-member-type"
+  | "no-rates"
+  | "rate-too-high"
+  | "failed";
 
 export const FEES_FILL_PROBLEM_TEXT: Record<FeesFillProblem, string> = {
+  // The Fees page's rates are copied with no conversion, so only a club whose
+  // currency is the central server's gets the fill (`feesFillAvailable`; ALP-877).
+  "currency-not-nzd": FEES_FILL_NOT_NZD_TEXT,
   "no-local-lodge":
     "Not filled: this lodge is not linked to one of this site's lodges yet, so there is no Fees page to fill it from. Set its Central lodge link on the lodge's settings, or turn this off.",
   "no-non-member-type": "Not filled: this site has no Non-Member membership type, so the Fees page has no non-member rates.",
   "no-rates":
     "Not filled: the Fees page has no Non-Member rates for this lodge's seasons yet, so the rates and dates below are the last ones saved.",
-  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over $${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}, more than the central server takes.`,
+  // The central server's limit, in its own NZ dollars (`SERVER_RATE_CURRENCY`;
+  // #5748), not the club's currency.
+  "rate-too-high": `Not filled: a Non-Member rate on the Fees page is over ${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)} ${SERVER_RATE_CURRENCY}, more than the central server takes.`,
   failed: "Not filled: the last attempt failed. It is tried again on the next save and before the next upload.",
 };
 
@@ -154,6 +173,12 @@ function same(a: FieldValue, b: FieldValue): boolean {
   return a === b;
 }
 
+/**
+ * A field's value in the STORED audit record. Its shape ("$1200.00") is kept
+ * exactly as it was before #5748, which changed wording only: stored audit
+ * text must not change shape, so this is the one place a "$" is glued to a
+ * plain number on purpose (line-pinned in `amount-field-wording-census`).
+ */
 function shown(value: FieldValue): string {
   if (value === null) return "blank";
   return value instanceof Date ? formatDateOnly(value) : `$${formatCentsPlain(value)}`;
@@ -168,7 +193,15 @@ function fieldLabel(field: (typeof FIELDS)[number]): string {
 type FillPlan = { problem: FeesFillProblem } | { problem: null; data: FeesDerivedData };
 
 /** What the Fees page gives one owned central lodge, or why it gives nothing. */
-async function planFill(centralId: string, owned: OwnedOtherLodges, nonMemberTypeId: string | null, today: Date): Promise<FillPlan> {
+async function planFill(
+  centralId: string,
+  owned: OwnedOtherLodges,
+  nonMemberTypeId: string | null,
+  today: Date,
+  format: ClubFormat,
+): Promise<FillPlan> {
+  // First, so a club in another currency is never filled, whatever its switch says.
+  if (!feesFillAvailable(format)) return { problem: "currency-not-nzd" };
   if (!nonMemberTypeId) return { problem: "no-non-member-type" };
   const lodgeId = await resolveLocalLodgeForCentralId(centralId, owned);
   if (!lodgeId) return { problem: "no-local-lodge" };
@@ -213,6 +246,7 @@ export async function syncOwnOtherLodgesFromFees(trigger: string, actorMemberId?
     if (!owned || owned.length === 0) return [];
     const typeId = await nonMemberTypeId();
     const today = await clubTodayDateOnlyInstant();
+    const format = await clubFormatValues();
     for (const central of owned) {
       const row = await prisma.otherLodge.findUnique({
         where: { centralId: central.id },
@@ -220,7 +254,7 @@ export async function syncOwnOtherLodgesFromFees(trigger: string, actorMemberId?
       });
       if (!row || row.hiddenAt || !row.ratesFromFees) continue;
       try {
-        const plan = await planFill(central.id, owned, typeId, today);
+        const plan = await planFill(central.id, owned, typeId, today, format);
         if (plan.problem) {
           results.push({ otherLodgeId: row.id, name: row.name, problem: plan.problem, changed: false });
           continue;
@@ -273,7 +307,13 @@ export async function otherLodgeFeesProblem(
 ): Promise<string | null> {
   if (!lodge.ratesFromFees || !lodge.centralId || !owned) return null;
   try {
-    const plan = await planFill(lodge.centralId, owned, await nonMemberTypeId(), await clubTodayDateOnlyInstant());
+    const plan = await planFill(
+      lodge.centralId,
+      owned,
+      await nonMemberTypeId(),
+      await clubTodayDateOnlyInstant(),
+      await clubFormatValues(),
+    );
     return plan.problem ? FEES_FILL_PROBLEM_TEXT[plan.problem] : null;
   } catch {
     return FEES_FILL_PROBLEM_TEXT.failed;

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mappingsSaveRequests, saveBodyChanged } from "../mappings-form-changes";
+import {
+  mappingsFormChanged,
+  mappingsFormRequests,
+  mappingsSaveRequests,
+  saveBodyChanged,
+  type MappingsForm,
+} from "../mappings-form-changes";
 import type { AccountMappings, HutFeeMap } from "../types";
 
 // What the Account Mappings form counts as a change (#5735): the gate on its
@@ -131,5 +137,39 @@ describe("mappingsSaveRequests", () => {
       accounts: null,
       itemCodes: { hutFees, entranceFees: cleared },
     });
+  });
+});
+
+// INV-SSOT (#5752): the Save gate is read off the bodies the save sends, so a
+// field added to an account mapping or a joining-fee row later reaches the
+// request and enables Save together, without either naming it.
+describe("mappingsFormChanged — the Save gate is what the save sends", () => {
+  const saved: MappingsForm = {
+    accounts: { goodwillWriteOffs: { code: "429", itemCode: null } } as unknown as AccountMappings,
+    hutFees: { [WINTER]: { itemCode: "HUT-A" } },
+    joiningFees: { ADULT: { itemCode: "J" } },
+  };
+
+  it("is false for the saved form", () => {
+    expect(mappingsFormChanged(saved, structuredClone(saved))).toBe(false);
+  });
+
+  it("a new field on an account mapping is in the account body and enables Save", () => {
+    const current = {
+      ...saved,
+      accounts: { goodwillWriteOffs: { code: "429", itemCode: null, trackingOption: "North" } } as unknown as AccountMappings,
+    };
+    const requests = mappingsFormRequests(saved, current);
+    expect(requests.accounts).toEqual(current.accounts);
+    expect(requests.itemCodes).toBeNull();
+    expect(mappingsFormChanged(saved, current)).toBe(true);
+  });
+
+  it("a new field on a joining-fee row is in the item-code body and enables Save", () => {
+    const current = { ...saved, joiningFees: { ADULT: { itemCode: "J", taxType: "NONE" } } };
+    const requests = mappingsFormRequests(saved, current);
+    expect(requests.itemCodes?.entranceFees).toEqual(current.joiningFees);
+    expect(requests.accounts).toBeNull();
+    expect(mappingsFormChanged(saved, current)).toBe(true);
   });
 });

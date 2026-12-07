@@ -104,7 +104,7 @@ import {
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
-import { readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { readEarlierXeroAttempts, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -244,31 +244,6 @@ async function readStoredPrimaryInvoiceLines(
   } catch (error) {
     logger.error({ err: error, syncOperationId }, "Could not read the stored primary invoice lines");
     return { storedLines: null, storedLineAmountTypes: null };
-  }
-}
-
-/**
- * #5208: the lines every earlier attempt under a primary invoice's idempotency
- * key stored, read before this attempt stores its own. An operation that failed
- * after its request reached Xero leaves its key to the next, and Xero answers a
- * replay with the invoice the first request raised. A read failure is "unknown":
- * one entry no request matches, so the reply is not compared.
- */
-async function readEarlierPrimaryInvoiceRequests(idempotencyKey: string): Promise<LineItem[][]> {
-  try {
-    const operations = await prisma.xeroSyncOperation.findMany({
-      where: { idempotencyKey },
-      select: { requestPayload: true },
-      orderBy: { createdAt: "desc" },
-      take: 20,
-    });
-    return operations.flatMap(({ requestPayload }) => {
-      const { storedLines } = storedInvoiceRequestLines(requestPayload);
-      return storedLines ? [storedLines] : [];
-    });
-  } catch (error) {
-    logger.error({ err: error, idempotencyKey }, "Could not read the earlier primary invoice requests");
-    return [[]];
   }
 }
 
@@ -601,7 +576,7 @@ export async function createXeroInvoiceForBooking(
   };
 
   // #5208: what earlier attempts under this key sent; Xero may answer this one with that attempt's invoice.
-  const earlierSentLines = await readEarlierPrimaryInvoiceRequests(invoiceIdempotencyKey);
+  const earlierAttempts = await readEarlierXeroAttempts(invoiceIdempotencyKey);
   if (operationId) {
     await prisma.xeroSyncOperation.update({
       where: { id: operationId },
@@ -723,8 +698,8 @@ export async function createXeroInvoiceForBooking(
       throw new Error("Failed to create Xero invoice");
     }
     // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, providerInvoiceId: createdInvoice.invoiceID,
-      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierSent: earlierSentLines });
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
+      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
 
     // Record payment against the invoice in Xero when real funds moved.
     // Xero already marks zero-total invoices as PAID and rejects $0 payments.
@@ -1599,7 +1574,7 @@ export async function updateXeroBookingInvoiceForBooking(
       providerTotal: updated?.total ?? currentInvoice.total,
     });
     // #5208: the copied lines carry Xero's own stored tax; it must come back unchanged. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId, bookingId, providerInvoiceId: updated?.invoiceID ?? invoiceId,
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: updated?.invoiceID ?? invoiceId,
       invoiceNumber: updated?.invoiceNumber ?? currentInvoice.invoiceNumber ?? null, documentKind: "UPDATE", sent: updatedInvoice.lineItems ?? [], returned: updated?.lineItems ?? [] });
 
     return updated?.invoiceID ?? invoiceId;

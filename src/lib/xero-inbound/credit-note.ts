@@ -6,6 +6,7 @@ import { creditNoteMirrorEvidenceFrom, mirrorCreditNoteOutsideSpend } from "@/li
 import { creditNoteSpendEvidenceMetadata, withCreditNoteSpendEvidence } from "@/lib/xero-credit-note-spend-evidence";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { buildCreditNoteAllocationTargets, buildSyntheticAllocationLinkId, buildXeroPaymentDisplayNumber, getCreditNoteAmountCents } from "./amounts";
 import { creditNoteAllocationSnapshotStamp, readStoredCreditNoteSnapshots } from "./retire-unlisted-credit-note-allocations";
@@ -329,13 +330,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
               xeroObjectNumber: buildXeroPaymentDisplayNumber(payment),
               role: "REFUND_PAYMENT",
               active: !isDeletedXeroPaymentStatus(payment.status), // #4531: never re-adopted
-              metadata: {
-                creditNoteId: creditNote.creditNoteID,
-                amount: payment.amount ?? null,
-                date: payment.date ?? null,
-                paymentType: payment.paymentType ?? null,
-                status: payment.status ?? null,
-              },
+              // #5749: cents, the shape the inbound payment sync stores on the same link.
+              metadata: invoicePaymentLinkMetadataFromXero(payment, { invoiceId: null, creditNoteId: creditNote.creditNoteID }),
             }) satisfies XeroObjectLinkInput
         );
     })

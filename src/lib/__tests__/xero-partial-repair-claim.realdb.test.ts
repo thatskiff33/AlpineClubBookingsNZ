@@ -30,6 +30,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { realElapsedMs } from "./helpers/clock";
@@ -451,7 +452,11 @@ let retry: typeof import("@/lib/xero-operation-retry");
         "The first run never reached its close.",
       );
       hang.mockRestore();
-      expect(await prisma.xeroObjectLink.count({ where: { localId: PAYMENT_ID, xeroObjectType: "PAYMENT" } })).toBe(1);
+      const links = await prisma.xeroObjectLink.findMany({ where: { localId: PAYMENT_ID, xeroObjectType: "PAYMENT" }, select: { metadata: true } });
+      expect(links).toHaveLength(1);
+      // #5749: stored in integer cents, the shape every reader of the amount takes.
+      expect(links[0]!.metadata).toEqual({ invoiceId: INVOICE_ID, amountCents: 4567 });
+      expect(readPaymentLinkAmountCents(links[0]!.metadata)).toBe(4567);
       await claimThenStrand();
       const stale = await import("@/lib/xero-stale-operations");
       expect(await stale.markStaleRunningXeroOperationFailed(OPERATION_ID, async () => {})).toMatchObject({

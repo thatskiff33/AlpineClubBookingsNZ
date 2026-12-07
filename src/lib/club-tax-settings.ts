@@ -114,6 +114,17 @@ export function clubTaxCode(rateBasisPoints: number): string {
   return `GST_INCLUSIVE_${requireTaxRate(rateBasisPoints)}BP`;
 }
 
+/**
+ * The rate a frozen code records: `clubTaxCode`'s inverse, so a document planned
+ * from the journal (#5473) takes each line's own GST at the rate the journal
+ * charged, not a rate read again from the settings. Null for a code it did not mint.
+ */
+export function clubTaxRateOfCode(code: string): number | null {
+  const match = /^GST_INCLUSIVE_(\d{1,5})BP$/.exec(code);
+  const rate = match ? Number(match[1]) : Number.NaN;
+  return Number.isSafeInteger(rate) && rate <= MAX_TAX_RATE_BASIS_POINTS && clubTaxCode(rate) === code ? rate : null;
+}
+
 /** A period's shape as the schema's CHECKs hold it: a registered period names a Xero code, an unregistered one none. */
 function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   requireTaxRate(period.taxRateBasisPoints);

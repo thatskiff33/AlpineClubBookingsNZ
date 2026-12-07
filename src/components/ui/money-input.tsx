@@ -33,11 +33,11 @@ export interface MoneyInputProps extends NativeMoneyInputProps {
   allowNegative?: boolean;
   /** Reuses a caller's existing accepted draft syntax before exact parsing. */
   normalizeDraft?: (value: string) => string;
-  /** Inclusive cents bounds used by the whole-dollar controls. */
+  /** Inclusive cents bounds used by the step controls. */
   minCents?: number;
   maxCents?: number;
   /**
-   * Whether to offer the whole-dollar step controls: the up/down buttons and
+   * Whether to offer the whole-unit step controls: the up/down buttons and
    * ArrowUp/ArrowDown stepping. Default true. Pass false where a person only
    * types the amount (the food-order price, fork triyder/AlpineClubBookingsNZ#121); the box then renders alone,
    * with no space reserved for the buttons.
@@ -51,16 +51,19 @@ function hasThirdFractionalDigit(value: string): boolean {
   return /^[+-]?\d*\.\d{3,}$/.test(value.trim());
 }
 
+/** What one press of a step control, or ArrowUp/ArrowDown, adds or takes away. */
+const STEP_CENTS = 100;
+
 function validBound(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value);
 }
 
 /**
- * Controlled dollars-and-cents text input for every person-entered money field.
+ * Controlled two-decimal amount text input for every person-entered money field.
  *
  * The existing parsers remain the authority for validation and cents conversion;
  * this component only protects the two-decimal editing affordance and provides
- * accessible whole-dollar controls (INV-MONEY-001, INV-MONEY-003).
+ * accessible whole-unit step controls (INV-MONEY-001, INV-MONEY-003).
  */
 export function MoneyInput({
   value,
@@ -106,7 +109,7 @@ export function MoneyInput({
     if (controlsDisabled) return null;
     const parsed = parser(normalizeDraft ? normalizeDraft(value) : value);
     if (parsed === null) return null;
-    const next = parsed + direction * 100;
+    const next = parsed + direction * STEP_CENTS;
     if (!Number.isSafeInteger(next)) return null;
     if (!allowNegative && next < 0) return null;
     if (validBound(minCents) && next < minCents) return null;
@@ -126,6 +129,9 @@ export function MoneyInput({
     if (next !== null) onValueChange(next);
   };
 
+  // The step is said as the plain number the box takes ("1.00"), never as a
+  // currency's name: a club chooses its currency (#5748; `INV-CONFIG-006`).
+  const stepText = formatCentsPlain(STEP_CENTS);
   const increaseDisabled = nextStepValue(1) === null;
   const decreaseDisabled = nextStepValue(-1) === null;
 
@@ -158,7 +164,7 @@ export function MoneyInput({
         <div className="flex flex-col gap-1">
           <button
             type="button"
-            aria-label={`Increase ${fieldName} by one dollar`}
+            aria-label={`Increase ${fieldName} by ${stepText}`}
             className={cn(
               "flex h-6 w-8 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
             )}
@@ -169,7 +175,7 @@ export function MoneyInput({
           </button>
           <button
             type="button"
-            aria-label={`Decrease ${fieldName} by one dollar`}
+            aria-label={`Decrease ${fieldName} by ${stepText}`}
             className={cn(
               "flex h-6 w-8 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50",
             )}

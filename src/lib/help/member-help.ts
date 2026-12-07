@@ -8,7 +8,7 @@ import type { HelpPageContent, HelpPageEntry } from "./types";
  * Member-facing help corpus, hand-distilled from the seven member guides in
  * docs/user-guide/*. These are short answers a member reads in-app, not the
  * long-form guides — each entry names its source guide so the two stay in sync.
- * Money is always shown in dollars (the club stores integer cents); dates are NZ
+ * Money is always shown in the club's currency (the club stores integer cents); dates are NZ
  * date-only lodge nights. No club proper nouns — always "the club".
  *
  * This module is server/test-only by convention: no "use client", and it is only
@@ -42,7 +42,7 @@ const BOOK_STEP_PAY = "pay";
 const bookHelp: HelpPageContent = {
   title: "Book a Stay",
   summary:
-    "The booking wizard where you choose your lodge nights, add everyone in your party, review the quote in dollars, and confirm. It runs in four steps: Select Dates, Add Guests, Review & Confirm, and Pay (or Admin Review when a booking needs committee sign-off).",
+    "The booking wizard where you choose your lodge nights, add everyone in your party, review the quote, and confirm. It runs in four steps: Select Dates, Add Guests, Review & Confirm, and Pay (or Admin Review when a booking needs committee sign-off).",
   actions: [
     "Pick your check-in and check-out dates on the calendar — a stay is counted in NZ lodge nights and the check-out date is your departure morning, so 7 Sept to 9 Sept is two nights.",
     "Add each guest; you are in the party by default and can remove yourself if you are only booking for others.",
@@ -68,7 +68,7 @@ const bookHelp: HelpPageContent = {
     {
       title: "3. Review & Confirm",
       details: [
-        "See your nights, party, and quote in dollars before you commit.",
+        "See your nights, party, and quote before you commit.",
         "The Cancellation and refunds box above the Confirm button shows the club's current cancellation schedule for your lodge and check-in: how much of what you pay comes back if you later cancel.",
         "If your stay is far enough out under a Members First hold, your member places are booked and charged now while non-member guests are held provisionally — no bed is reserved for them yet, and their portion is auto-charged around the hold deadline if beds remain.",
         "The 'Only book if my guests can come' choice lets you avoid a member-only place if your guests might be bumped.",
@@ -397,7 +397,7 @@ export const memberFallbackHelp: HelpPageContent = {
   questions: [
     {
       q: "How do I book a stay?",
-      a: "Sign in and click Book in the top navigation, then pick your nights, add guests, review the quote in dollars, and pay. Member rates need your subscription paid up.",
+      a: "Sign in and click Book in the top navigation, then pick your nights, add guests, review the quote, and pay. Member rates need your subscription paid up.",
     },
     {
       q: "Where do I manage my account or family?",
