@@ -407,6 +407,14 @@ describe("member money journal writer and reader boundaries (#4513, #4627)", () 
     expect('reserveMemberMoneyRefund(tx, plan)').toMatch(command);
   }, CENSUS_TIMEOUT_MS);
 
+  it("keeps the M5a credit plans inert: no production file but their own names one (#4517)", () => {
+    const builder = /\bplanCredit(?:Grant|Application|GiveBack|Restore|OutsideSpend)\b/;
+    const callers = productionSourceFiles(ROOT).filter((file) => file !== `${BOUNDARY}internal/credit-plan.ts`
+      && builder.test(stripComments(readFileSync(join(ROOT, file), "utf8"))));
+    expect(callers, "a door posts member credit; M5b and M5c name their doors here when they wire one").toEqual([]);
+    expect("await postMemberMoneyEvent(tx, context, planCreditRestore(input));").toMatch(builder);
+  }, CENSUS_TIMEOUT_MS);
+
   it("admits exactly the M3b and M3c doors as posting callers (#4627, #4628)", () => {
     const callers = found.filter((file) => !file.startsWith(BOUNDARY)
       && DOOR_COMMAND.test(stripComments(readFileSync(join(ROOT, file), "utf8"))));

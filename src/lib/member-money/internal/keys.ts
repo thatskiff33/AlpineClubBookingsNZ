@@ -28,6 +28,9 @@ function revision(value: number): string {
 /** What every closure key of one review task starts with (`memberMoneyEventKeys.reviewClose`): its closures, found by prefix. */
 export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(taskId, "task id")}:`;
 
+/** What every `memberMoneyEventKeys.credit` key starts with, so the verifier can join a restore link to its application. */
+export const CREDIT_EVENT_KEY_PREFIX = "credit:";
+
 export const memberMoneyEventKeys = {
   /** R01: once per booking, as the legacy confirmation posts once (`INV-MONEY-033`). */
   bookingCharge: (bookingId: string) => key(`booking-charge:${part(bookingId, "booking id")}`),
@@ -60,6 +63,16 @@ export const memberMoneyEventKeys = {
   /** D4: one transfer per merge of two members. */
   merge: (fromMemberId: string, toMemberId: string) =>
     key(`merge:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
+  /**
+   * #4517 (M5a): R09, R10 and R11 post once per legacy `MemberCredit` row (a grant, an application or a give-back),
+   * so the row names its event. A restore is a row too, but takes its own prefix (`creditRestore`).
+   */
+  credit: (memberCreditId: string) => key(`${CREDIT_EVENT_KEY_PREFIX}${part(memberCreditId, "member credit id")}`),
+  /** R10 restore: one per restore row, the new lot a cancellation hands back (`restoreCreditFromBooking`). */
+  creditRestore: (restoreRowId: string) => key(`credit-restore:${part(restoreRowId, "restore row id")}`),
+  /** D4 for credit: one transfer of the merged-away member's lots per merge of two members. */
+  mergeCredit: (fromMemberId: string, toMemberId: string) =>
+    key(`merge-credit:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),
   receipt: (transactionId: string, settlementLineId: string) => key(`receipt:${part(transactionId, "transaction")}:${part(settlementLineId, "settlement line")}`),
   collect: (receipt: MemberMoneyEventKey) => key(`collect|${receipt}`),

@@ -79,3 +79,19 @@ describe("population-wide M4a verification", () => {
     ]);
   });
 });
+
+describe("member-credit verification (#4517, M5a)", () => {
+  it("reports the credit findings alongside the rest, and asks for them with the restore link's version", async () => {
+    const query = vi.fn<(sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }>>(async (sql) => {
+      if (sql.includes("credit_lot_overdrawn")) return { rows: [{ identity: "member:lot", problem: "credit_lot_overdrawn" }, { identity: "journal", problem: "restore_without_application" }] };
+      if (sql.includes("member_money_application_state")) return { rows: [{ state: { sources: [], obligations: [], applications: [], reservations: [] } }] };
+      if (sql.includes("AS exempt")) return { rows: [{ exempt: true }] };
+      return { rows: [] };
+    });
+    const { findings } = await verifyMemberMoneyJournal({ query } as unknown as Client, "app");
+    expect(findings.filter((f) => f.problem === "credit_lot_overdrawn" || f.problem === "restore_without_application")).toEqual([
+      { identity: "member:lot", problem: "credit_lot_overdrawn" }, { identity: "journal", problem: "restore_without_application" },
+    ]);
+    expect(query.mock.calls.find(([sql]) => String(sql).includes("credit_lot_overdrawn"))?.[1]).toEqual(["restore", "credit:"]);
+  });
+});
