@@ -4858,20 +4858,20 @@ edit's by-hand refund).
 - **A by-hand refund on a card payment with no card to refund closes by Mark
   paid back, and shows once in each record** (#5290, owner decision of 22 Nov
   2026): an edit's or a cancellation's hand-back, and a guest removal's, date
-  change's or batch edit's account credit. `bookingHasCardToRefund` alone says
-  there is no card.
+  change's or batch edit's account credit. `bookingHasCardToRefund` alone
+  decides there is no card.
 - **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
   succeeded card payment with no captured rows as one captured intentless row,
   under the Payment lock. An edit hand-back's raise calls it, so a later
-  card capture counts beside it; the close takes the refund off non-card rows
+  capture counts beside it; the close takes the refund off non-card rows
   first. An allocation given a journal context (every hand-back close passes
   one) calls it for older tasks, an edit taken as account credit and a
-  cancellation's part to check, whose dismissal records no money; a caller
-  passing none is refused.
+  cancellation's part to check, whose dismissal records no money; without one
+  it refuses.
 - **The journal.** Its receipt posts with it, keyed by the row, in Stripe
-  clearing for matching. Its first poster collects what the charge still owes;
-  R14 is funded from the rest. An allocation catches receipts up only where
-  such a row exists.
+  clearing; none before the charge is journalled. Its first poster collects
+  what the charge still owes; R14 is funded from the rest. An allocation
+  catches receipts up only on such a payment.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line where
   the raise recorded no card (`readNoCardRefundAtRaise`), whatever was
   captured since. A dispute-held hand-back recorded a card: none. Older tasks
