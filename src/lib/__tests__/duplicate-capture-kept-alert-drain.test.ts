@@ -57,7 +57,7 @@ const mocks = vi.hoisted(() => ({
   /** #4516: a close record by its id - the row it closed - for a still-owed rest keyed by it. */
   recordsById: {} as Record<string, string>,
   /** A card refund shortfall's hand-back tasks (`cancel-card-shortfall:`). */
-  shortfallTasks: [] as Array<{ kind: string; occurrenceKey: string; status: string }>,
+  shortfallTasks: [] as Array<{ kind: string; occurrenceKey: string; status: string; dismissalOutcome?: string | null }>,
   /** The group's combined card settlement, for an organiser-settled child. */
   settlement: null as { id: string; stripePaymentIntentId: string; amountCents: number; status: string; refundPlan: null } | null,
   /** The card refunds recorded against the capture (`PaymentRefund`), summed. */
@@ -179,8 +179,13 @@ vi.mock("@/lib/prisma", () => {
         const entry = Object.entries(mocks.closeRecordFor).find(([id]) => where.occurrenceKey.in.some((key) => key.includes(id)));
         return entry?.[1] ?? null;
       },
-      findMany: async ({ where }: { where: { occurrenceKey: { startsWith: string } } }) =>
-        mocks.shortfallTasks.filter((task) => task.occurrenceKey.startsWith(where.occurrenceKey.startsWith)),
+      // #5355: the read asks for the booking's shortfall tasks OR its four-way dismissals; a row answers either arm.
+      findMany: async ({ where }: { where: { OR: [{ occurrenceKey: { startsWith: string } }, { status: "DISMISSED"; dismissalOutcome: { not: null } }] } }) =>
+        mocks.shortfallTasks.filter(
+          (task) =>
+            task.occurrenceKey.startsWith(where.OR[0].occurrenceKey.startsWith) ||
+            (task.status === where.OR[1].status && (task.dismissalOutcome ?? null) !== where.OR[1].dismissalOutcome.not),
+        ),
       // #4516: a still-owed rest's close record, naming the row it closed.
       findUnique: async ({ where }: { where: { id: string } }) => {
         const closed = mocks.recordsById[where.id];

@@ -20,7 +20,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 
 import { ManualRefundTaskQueue } from "@/components/admin/manual-refund-task-queue";
 import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-refund-task-queue-loaded";
-import { DISPUTED_HAND_BACK_LOST_DISMISS_DESCRIPTION, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, disputedHandBackDismissRefusal, JOURNAL_HAND_BACK_DISMISS_REFUSAL, RETIRED_EDIT_REVIEW_REFUSAL } from "@/lib/manual-refund-task-copy";
+import { DISPUTED_HAND_BACK_LOST_DISMISS_DESCRIPTION, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, disputedHandBackDismissRefusal, RETIRED_EDIT_REVIEW_REFUSAL } from "@/lib/manual-refund-task-copy";
 
 /**
  * The finance queue's "Money to settle" card: what it says about each kind of
@@ -292,13 +292,49 @@ describe("a group organiser's Internet Banking hand-back has its own sentence (#
   });
 });
 
-describe("a real bank or cash hand-back offers no Dismiss for now (#4516, owner decisions 14 and 15 Nov 2026)", () => {
-  it("prints the server's refusal where the Dismiss button would be, and keeps Mark paid back", async () => {
-    await renderQueue({ tasks: [{ ...HAND_BACK_TASK, journalHandBackDismissRefusal: JOURNAL_HAND_BACK_DISMISS_REFUSAL }], viewerCanViewBookings: true });
+describe("a real bank or cash hand-back's Dismiss asks why (#5355, owner decisions 14 and 15 Nov 2026)", () => {
+  const FOUR_WAY = ["paid-another-way", "club-keeps", "raised-in-error", "not-now"];
 
-    expect(screen.queryByRole("button", { name: /^dismiss$/i })).not.toBeInTheDocument();
-    expect(screen.getByTestId("manual-refund-task-dismiss-unavailable").textContent).toBe(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
+  it("lists only the reasons the server offers, each with what it records, and keeps Mark paid back", async () => {
+    await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: ["paid-another-way", "raised-in-error", "not-now"] }], viewerCanViewBookings: true });
+
     expect(screen.getByRole("button", { name: /paid back/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    const reasons = await screen.findByTestId("manual-refund-task-dismiss-reasons");
+    expect(within(reasons).getAllByRole("radio")).toHaveLength(3);
+    expect(within(reasons).queryByLabelText(/the club keeps it/i)).not.toBeInTheDocument();
+    expect(within(reasons).getByText(/if the member was never owed it, don't use this: correct the cancellation instead/i)).toBeInTheDocument();
+  });
+
+  it("member declined: needs a note, then posts the reason with the note and no way it went back", async () => {
+    const fetchMock = await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: FOUR_WAY }], viewerCanViewBookings: true }).then(() => vi.mocked(fetch));
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    fireEvent.click(await screen.findByLabelText(/the member declined it, so the club keeps it/i));
+    const confirm = screen.getByRole("button", { name: "The club keeps it" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/note \(required\)/i), { target: { value: "Member said keep it" } });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(postCount(fetchMock)).toBe(1));
+    expect(postBody(fetchMock)).toEqual({ resolution: "dismissed", confirmed: true, note: "Member said keep it", dismissReason: "club-keeps" });
+  });
+
+  it("paid another way: asks bank or cash before it can be recorded", async () => {
+    const fetchMock = await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: FOUR_WAY }], viewerCanViewBookings: true }).then(() => vi.mocked(fetch));
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    fireEvent.click(await screen.findByLabelText(/already paid another way/i));
+    fireEvent.change(screen.getByLabelText(/note \(required\)/i), { target: { value: "Paid at the lodge" } });
+    expect(screen.getByRole("button", { name: "Record as paid back" })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("In cash"));
+    fireEvent.click(screen.getByRole("button", { name: "Record as paid back" }));
+
+    await waitFor(() => expect(postCount(fetchMock)).toBe(1));
+    expect(postBody(fetchMock)).toMatchObject({ dismissReason: "paid-another-way", handedBackInCash: true, note: "Paid at the lodge" });
+  });
+
+  it("shows a set-aside task's date, who and why", async () => {
+    await renderQueue({ tasks: [{ ...HAND_BACK_TASK, dismissReasons: FOUR_WAY, setAside: { at: "2026-06-25T00:00:00Z", byName: "Tess Treasurer", note: "Waiting on the member's bank details" } }], viewerCanViewBookings: true });
+    expect(screen.getByTestId("manual-refund-task-set-aside").textContent).toMatch(/^Set aside .+ by Tess Treasurer: Waiting on the member's bank details$/);
   });
 
   it("CONTROL: a row whose dismissal is not refused keeps its Dismiss and prints no refusal", async () => {
@@ -332,7 +368,7 @@ describe("a real bank or cash hand-back offers no Dismiss for now (#4516, owner 
   });
 
   it("CONTROL: with no reduction offered there is no reduce button", async () => {
-    await renderQueue({ tasks: [{ ...HAND_BACK_TASK, journalHandBackDismissRefusal: JOURNAL_HAND_BACK_DISMISS_REFUSAL, disputeReduction: null }], viewerCanViewBookings: true });
+    await renderQueue({ tasks: [{ ...HAND_BACK_TASK, journalHandBackDismissRefusal: disputedHandBackDismissRefusal("OPEN"), disputeReduction: null }], viewerCanViewBookings: true });
     expect(screen.queryByRole("button", { name: /reduce by lost dispute/i })).not.toBeInTheDocument();
   });
 
