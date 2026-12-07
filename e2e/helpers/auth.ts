@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import * as OTPAuth from "otpauth";
 import { adminHref, adminUrlPattern } from "./admin-url";
-import { DEMO_PASSWORD, type Persona } from "./personas";
+import { E2E_ADMIN, ROLE_PERSONAS } from "./fixtures";
+import { DEMO_PASSWORD, personas, type Persona } from "./personas";
 
 // Matches the app's TOTP parameters (src/lib/two-factor.ts): SHA1, 6 digits,
 // 30-second period.
@@ -321,4 +322,133 @@ export async function signIn(page: Page, persona: Persona): Promise<void> {
   // needs a completed sign-in, so asserting her deterministic landing keeps it
   // a real gate.
   await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+}
+
+// --- "Confirm it's you" (#4619, #4620) -------------------------------------
+//
+// Officer sign-in is on, so a listed destructive admin route refuses a session
+// whose last proof is more than five minutes old, and the page asks "Confirm
+// it's you" before it sends the request again. A stored admin sign-in from
+// auth.setup.ts is older than that for nearly every spec. Two opt-in helpers
+// answer for it with the stored authenticator code; neither is ever installed
+// for a member. Specs that test the dialog itself drive it by hand.
+
+/**
+ * The officer sign-ins these helpers may answer for. Closed on purpose: a
+ * member never sees "Confirm it's you", and officer-sign-in.spec.ts asserts
+ * that, so adding a member here would hide exactly the regression it guards.
+ * Each enrols an authenticator app at its first sign-in (the club-wide module
+ * is on in the E2E stack), and `loginPersona` stores the secret.
+ */
+const CONFIRM_ITS_YOU_OFFICERS: ReadonlySet<string> = new Set([
+  E2E_ADMIN.email,
+  // Alice is a Finance Manager (prisma/demo-seed.ts): an officer as well as
+  // the booking persona.
+  personas.booker.email,
+  // The seeded Membership Officer edits a member in admin-member-detail.spec.ts.
+  // Its fresh sign-in is a proof only when it verified an app it already had:
+  // a first sign-in that enrols one proves nothing (INV-AUTH-008).
+  ROLE_PERSONAS.ADMIN_MEMBERSHIP.email,
+]);
+
+function storedOfficerSecret(email: string): string {
+  if (!CONFIRM_ITS_YOU_OFFICERS.has(email)) {
+    throw new Error(
+      `${email} is not an officer persona: "Confirm it's you" is only ever answered for an admin sign-in.`,
+    );
+  }
+  const stored = readStoredTwoFactor(email);
+  if (!stored) {
+    throw new Error(
+      `No authenticator secret is stored for ${email} under e2e/.auth; run the setup project first.`,
+    );
+  }
+  return stored.secret;
+}
+
+/**
+ * A private client-IP bucket for one test attempt's proofs. The reauth route
+ * shares the two-factor limiter (10 per 10 minutes per client IP), so every
+ * proof in a run from one address would exhaust it. The worker index changes
+ * on every retry and the test id differs per test, so no two attempts share a
+ * bucket. Outside syntheticClientIp's 10.99.0.0/16 and the booking-create
+ * buckets (10.240.0.0/16). Only inside a running test or hook: a script
+ * outside the test runner passes its own `clientIp`.
+ */
+function reauthClientIp(): string {
+  const info = test.info();
+  let hash = 0;
+  for (const ch of info.testId) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return `10.241.${hash & 0xff}.${(info.workerIndex % 250) + 1}`;
+}
+
+/**
+ * When each request context last proved itself through `proveRecentAuth`. A
+ * proof lasts five minutes on the server. One younger than a minute is reused,
+ * so calls in quick succession (a cleanup loop, a module toggle and the reset
+ * after it) spend one authenticator step and one limiter slot, and at least
+ * four minutes of the window remain whenever the helper returns. A browser
+ * page and its `page.request` share one context.
+ */
+const REUSE_PROOF_FOR_MS = 60_000;
+const lastProofAt = new WeakMap<APIRequestContext, number>();
+
+/**
+ * Proves this officer session again, as the dialog would, so the next listed
+ * request (a browser action, `page.request` or a standalone request context)
+ * passes the five-minute check. Uses the stored authenticator code and POST
+ * /api/auth/reauth; the response's session cookie lands in the context that
+ * sent it. Pass a page or a request context signed in as `email`. At least
+ * four minutes of proof remain on return, so a test (or hook) that runs longer
+ * calls it again before its later listed requests.
+ */
+export async function proveRecentAuth(
+  target: Page | APIRequestContext,
+  email: string,
+  options: { clientIp?: string } = {},
+): Promise<void> {
+  // Refuses a non-officer before anything else, a reused proof included.
+  const secret = storedOfficerSecret(email);
+  const request = "request" in target ? target.request : target;
+  const provedAt = lastProofAt.get(request);
+  if (provedAt !== undefined && Date.now() - provedAt < REUSE_PROOF_FOR_MS) return;
+  const response = await request.post("/api/auth/reauth", {
+    headers: { "x-forwarded-for": options.clientIp ?? reauthClientIp() },
+    data: { factor: "TOTP", code: await acceptableTotpCode(secret) },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  lastProofAt.set(request, Date.now());
+}
+
+/**
+ * Sends this page's "Confirm it's you" requests (GET and POST
+ * /api/auth/reauth) from this test attempt's private client-IP bucket, and
+ * changes nothing else on the page. For a spec that answers the dialog by
+ * hand; `answerConfirmItsYou` does it for itself.
+ */
+export async function routeReauthPrivately(page: Page): Promise<void> {
+  const clientIp = reauthClientIp();
+  await page.route("**/api/auth/reauth", async (route) => {
+    await route.continue({
+      headers: { ...route.request().headers(), "x-forwarded-for": clientIp },
+    });
+  });
+}
+
+/**
+ * Answers "Confirm it's you" with the stored authenticator code whenever the
+ * dialog opens on this page, for the rest of the test. Opt in per admin page;
+ * only an officer persona is accepted. The dialog's own POST is routed through
+ * this attempt's private IP bucket, and nothing else on the page is changed.
+ */
+export async function answerConfirmItsYou(page: Page, email: string): Promise<void> {
+  const secret = storedOfficerSecret(email);
+  await routeReauthPrivately(page);
+  const dialog = page.getByRole("dialog", { name: "Confirm it's you" });
+  await page.addLocatorHandler(dialog, async () => {
+    const code = dialog.getByLabel("Authenticator code");
+    await code.fill(await acceptableTotpCode(secret));
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect(dialog).toBeHidden();
+  });
 }

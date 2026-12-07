@@ -130,6 +130,10 @@ function sessionGuard(overrides?: {
         officerTwoFactorRequired: officer || overrides?.officerRequiredOnly === true,
         twoFactorSatisfiesOfficer: officer,
         officerSignInChallenge: officer,
+        // Adding a factor asks for a recent proof (#4620, INV-AUTH-008);
+        // enrolment-step-up.test.ts owns that rule, so every session here
+        // proved a factor just now and the routes reach their own checks.
+        lastFactorProvedAt: Date.now(),
       },
     },
     member: {

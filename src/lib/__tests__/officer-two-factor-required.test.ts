@@ -51,8 +51,18 @@ function seeded(systemRole: string): OfficerTwoFactorAssignment {
 }
 
 describe("isOfficerTwoFactorRequired (#4618)", () => {
-  it("pins the release constant off until #4620", () => {
-    expect(OFFICER_SIGN_IN_ENFORCED).toBe(false);
+  it("covers a Full Admin on a club that never saved the policy (#4620)", () => {
+    // The release switch and the stored policy's defaults together decide
+    // whether an upgrade covers officers with no settings change.
+    const { policyEnabled } = normalizeOfficerTwoFactorPolicy(null);
+    expect(
+      isOfficerTwoFactorRequired({
+        releaseEnabled: OFFICER_SIGN_IN_ENFORCED,
+        policyEnabled,
+        kiosk: false,
+        assignments: [assignment("ADMIN", false, "NONE", "NONE")],
+      }),
+    ).toBe(true);
   });
 
   it("requires a Full Admin whenever the policy and the release are on", () => {

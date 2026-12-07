@@ -158,6 +158,58 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### Officers must hold an authenticator app or a passkey (#4620)
+
+**Before the deploy: tell your officers.** This release switches officer
+sign-in on. There is no migration and no setting to change; the code turns it
+on for every installation.
+
+Who it covers: every Full Admin, and every officer whose role can edit Finance
+or Support & System. A role editor can add or drop a custom role under
+**Access roles → Two-factor**; Full Admin always stays covered. A Full Admin
+can turn the whole rule off for the club, or change its grace period, on the
+**Officer two-factor** card under **Admin → Login & Security**.
+
+What officers see after the deploy:
+
+- **A grace period, 14 days by default (0 to 60).** It starts the first time
+  each covered officer's session refreshes after the deploy, and a banner names
+  the last day. After it, an officer who has not set up an authenticator app or
+  a passkey can reach only the set-up pages, their profile's security card,
+  "Confirm it's you" and sign-out. An emailed code does not count.
+- **Their app or passkey at every sign-in,** even where the club-wide
+  two-factor module is off. An officer who already holds one is asked for it on
+  their next request after the deploy, and an AI app connection they approved
+  earlier must be approved again.
+- **"Confirm it's you" before destructive admin actions** (restores,
+  credentials, roles, erasure, refunds, the member export and the others listed
+  in [Confirm it's you](SECURITY.md#confirm-its-you-4616)) when their last
+  sign-in or confirmation is more than five minutes old. Every member, officer
+  or not, confirms the same way before adding or removing a sign-in factor.
+
+**After the deploy: check who is not set up.** A Full Admin sees, on the
+**Officer two-factor** card, which covered officers have not set up an app or
+a passkey yet.
+
+**A lost factor.** Another Full Admin opens the member under **Members**,
+chooses **Reset two-factor** and confirms it's them. A club with a single Full
+Admin who loses theirs runs, on the server:
+
+```bash
+pnpm run auth:reset-factors -- --member <email>
+```
+
+Make sure whoever runs your server knows this command before the deploy. A
+reset never starts a new grace period.
+
+**Rollback.** Set `OFFICER_SIGN_IN_ENFORCED` to `false` in
+`src/lib/officer-sign-in-switch.ts` and deploy. Everything above stops at
+once, except the lost-factor reset where the club-wide module is on. No data
+needs changing either way; grace periods already started are kept for a later
+switch-on.
+
+See [Officer two-factor](SECURITY.md#officer-two-factor-4618).
+
 ### An authenticator code is accepted once (#5610)
 
 Nothing to do: the usual migration step adds one nullable column,

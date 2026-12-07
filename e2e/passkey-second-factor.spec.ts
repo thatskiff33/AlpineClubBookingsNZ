@@ -1,10 +1,26 @@
-import { expect, test } from "./helpers/accessibility";
-import { loginPersona, submitLoginForm } from "./helpers/auth";
+import { expect, test, type BrowserContext, type Page } from "./helpers/accessibility";
+import {
+  acceptableTotpCode,
+  loginPersona,
+  readStoredTwoFactor,
+  storageStatePath,
+  submitLoginForm,
+} from "./helpers/auth";
 import { completeMemberDetailsGateIfShown } from "./helpers/booking";
+import { E2E_ADMIN } from "./helpers/fixtures";
+import { overrideModules, setModuleSettings, type ModuleSettings } from "./helpers/modules";
+import {
+  createDedicatedAccount,
+  daysAgo,
+  dedicatedAccount,
+  deleteDedicatedAccount,
+  readFactorState,
+} from "./helpers/officer-fixtures";
 import { DEMO_PASSWORD, personas } from "./helpers/personas";
 
 // #4617: enrol a passkey on the profile, sign out, sign in with the password
-// and that passkey, then use the same passkey in the confirm dialog.
+// and that passkey, then use the same passkey in the confirm dialog. Reads
+// the database through E2E_DATABASE_URL (e2e/helpers/officer-fixtures.ts).
 // The virtual authenticator is attached before registration. A private client
 // IP keeps this journey out of the shared login-rate bucket. Pip, not Bob
 // (#5160): two-factor-login.spec.ts asserts Bob has never enrolled, and both
@@ -13,13 +29,24 @@ test.describe.configure({ timeout: 180_000 });
 
 const enrollee = personas.passkeyEnrollee;
 const clientIp = "10.50.61.17";
+const CONFIRM_DIALOG = "Confirm it's you";
 
-test("password then passkey, then the confirm dialog", async ({ page }) => {
+/** Opens the confirm dialog from the page, as a refused listed request would. */
+function openConfirmDialog(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    const slot = (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } })
+      .__PW_CONFIRM__;
+    if (!slot?.open) throw new Error("confirm dialog is not mounted");
+    return slot.open();
+  });
+}
+
+/** The test hook the confirm host fills in, and a virtual passkey authenticator. */
+async function preparePasskeyPage(page: Page): Promise<void> {
   await page.addInitScript(() => {
     (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } }).__PW_CONFIRM__ =
       {};
   });
-
   const client = await page.context().newCDPSession(page);
   await client.send("WebAuthn.enable");
   await client.send("WebAuthn.addVirtualAuthenticator", {
@@ -32,13 +59,49 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
       automaticPresenceSimulation: true,
     },
   });
+}
 
+/** Counts the passkey-registration options requests the page sends. */
+function countRegistrationStarts(page: Page): () => number {
+  let starts = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/auth/2fa/webauthn/register/options"
+    ) {
+      starts += 1;
+    }
+  });
+  return () => starts;
+}
+
+test("password then passkey, then the confirm dialog", async ({ page }) => {
+  await preparePasskeyPage(page);
+  const registrationStarts = countRegistrationStarts(page);
+
+  // Adding a factor needs a recent proof with a factor Pip already holds
+  // (#4620, INV-AUTH-008). A sign-in that verifies the authenticator app is
+  // one; the first sign-in on a fresh database ENROLS the app instead, which
+  // proves nothing, so then "Confirm it's you" asks for the app's code.
+  const enrolsAtSignIn = !(await readFactorState(enrollee)).twoFactorEnabled;
   await loginPersona(page, enrollee.email, clientIp);
   await completeMemberDetailsGateIfShown(page);
 
   await page.goto("/profile");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  const confirm = page.getByRole("dialog", { name: CONFIRM_DIALOG });
+  if (enrolsAtSignIn) {
+    await expect(confirm).toBeVisible();
+    const stored = readStoredTwoFactor(enrollee.email);
+    expect(stored, "loginPersona stores the secret it enrolled").toBeTruthy();
+    await confirm.getByLabel("Authenticator code").fill(await acceptableTotpCode(stored!.secret));
+    await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(confirm).toBeHidden();
+  }
   await expect(page.getByText("Passkey", { exact: true }).first()).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  // The refused start and one replay after the proof, or the one start.
+  expect(registrationStarts()).toBe(enrolsAtSignIn ? 2 : 1);
 
   await page.getByRole("button", { name: enrollee.firstName }).click();
   await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -50,14 +113,70 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   await completeMemberDetailsGateIfShown(page);
 
-  const proved = page.evaluate(async () => {
-    const slot = (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } })
-      .__PW_CONFIRM__;
-    if (!slot?.open) throw new Error("confirm dialog is not mounted");
-    return slot.open();
-  });
-  const dialog = page.getByRole("dialog", { name: "Confirm it's you" });
+  const proved = openConfirmDialog(page);
+  const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Use your passkey" }).click();
   await expect(proved).resolves.toBe(true);
+});
+
+// #4620: an officer whose ONLY factor is a passkey. The club-wide module (on
+// in this stack) makes every member enrol an app or an emailed code at sign-in
+// and nothing removes one, so this case turns the module off for its own run,
+// as a club without it would be, and restores it after. A required officer in
+// grace signs in with the password alone, adds a passkey, is then challenged
+// for that passkey at every sign-in, and "Confirm it's you" offers only it.
+test("a passkey-only officer is challenged for the passkey and confirms with it", async ({
+  browser,
+  page,
+}) => {
+  const officer = dedicatedAccount("passkey", "Piper");
+  const officerIp = `10.243.4.${test.info().retry + 1}`;
+  let adminContext: BrowserContext | undefined;
+  let previousModules: ModuleSettings | undefined;
+  try {
+    adminContext = await browser.newContext({ storageState: storageStatePath(E2E_ADMIN.email) });
+    previousModules = await overrideModules(adminContext.request, { twoFactor: false });
+    // A Treasurer one day into grace: required, but not locked out yet.
+    await createDedicatedAccount(officer, { officer: true, graceStartedAt: daysAgo(1) });
+
+    await preparePasskeyPage(page);
+    await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
+    await page.goto("/profile");
+    await completeMemberDetailsGateIfShown(page);
+    // No factor held: a sign-in from the last five minutes is the proof, so
+    // no dialog. Adding it can send this session to finish the challenge the
+    // new passkey now owes, so the database says when it is saved.
+    await page.getByRole("button", { name: "Add passkey" }).click();
+    await expect
+      .poll(async () => (await readFactorState(officer))._count.webAuthnCredentials)
+      .toBe(1);
+    const factors = await readFactorState(officer);
+    expect(factors.twoFactorEnabled).toBe(false);
+
+    // ── Sign-in: the password, then the passkey (no app, no emailed code) ──
+    await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
+    await expect(page).toHaveURL(/\/login\/verify/);
+    await expect(page.getByText("Use your passkey to continue.")).toBeVisible();
+    await expect(page.locator("#two-factor-code")).toHaveCount(0);
+    await page.getByRole("button", { name: "Use your passkey" }).click();
+    await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+
+    // ── "Confirm it's you" offers the passkey and nothing else ──
+    const proved = openConfirmDialog(page);
+    const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
+    await expect(dialog).toBeVisible();
+    const usePasskey = dialog.getByRole("button", { name: "Use your passkey" });
+    await expect(usePasskey).toHaveCount(1);
+    await expect(dialog.getByLabel("Authenticator code")).toHaveCount(0);
+    await expect(dialog.getByLabel("Password")).toHaveCount(0);
+    await usePasskey.click();
+    await expect(proved).resolves.toBe(true);
+  } finally {
+    await deleteDedicatedAccount(officer);
+    if (adminContext && previousModules) {
+      await setModuleSettings(adminContext.request, previousModules);
+    }
+    await adminContext?.close();
+  }
 });

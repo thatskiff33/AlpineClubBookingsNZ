@@ -12,7 +12,8 @@ the demo seed (`prisma/demo-seed.ts`).
 | --- | --- | --- |
 | `e2e/booking-create-rate-isolation.spec.ts` | Booking-create retry isolation (#2599, Medium) | Provider-independent real-route proof: unauthenticated attempt/retry probes stop at the auth boundary only after the production `bookingCreate` limiter runs, and read-only snapshots prove each exact synthetic-IP key advanced in the shared PostgreSQL `RateLimitCounter` store rather than the in-process fallback. Run before the waitlist and whole-lodge specs on the same prepared isolated stack. |
 | `e2e/shared-network-sign-out.spec.ts` | Shared-network sign-in budget (#4917) | From a private synthetic address, a signed-in member spends the address sign-in budget with credential POSTs until one answers 429 with `ADDRESS_THROTTLED` and `Retry-After`. Log out still ends the session, and a password sign-in from that address shows the network wait. A retry takes a fresh address |
-| `e2e/passkey-second-factor.spec.ts` | Passkey as a second sign-in step (#4617) | Profile saves a passkey through a virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`, ctap2, internal transport, user verification, resident key, automatic presence). Sign out, then password and "Use your passkey", then the confirm-it's-you dialog uses the same passkey. The authenticator is attached before registration |
+| `e2e/passkey-second-factor.spec.ts` | Passkey as a second sign-in step (#4617); officer sign-in (#4620) | Profile saves a passkey through a virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`, ctap2, internal transport, user verification, resident key, automatic presence). On a fresh database Pip's sign-in enrols the authenticator app, which proves nothing, so **Add passkey** opens "Confirm it's you" and the spec answers it by hand with Pip's app code: exactly one replay of the registration start. Sign out, then password and "Use your passkey", then the confirm dialog uses the same passkey. A second test turns the club-wide `twoFactor` module off for its own run (restored in `finally`): a dedicated Treasurer in grace adds a passkey with a password sign-in, is then challenged for that passkey alone at sign-in, and "Confirm it's you" offers the passkey and no code or password field. The authenticator is attached before registration |
+| `e2e/officer-sign-in.spec.ts` | Officer sign-in (#4620, Critical) | A member signs in and opens the dashboard, bookings and profile with no "Confirm it's you" dialog and no request to `/api/auth/reauth`, and a listed admin route answers them by role. A stale stored E2E_ADMIN sign-in resets a dedicated officer's factors: the dialog opens, **Cancel** leaves the refused first attempt as the only request, and answering by hand sends one proof and exactly one replay; the officer's old session has ended and their next sign-in goes to set-up with the app or a passkey only. A dedicated member on an emailed code is made a Treasurer one day into grace and sees the grace banner and the profile security card; with grace over every page sends them to set-up, and after a fresh emailed-code sign-in they add the app and reach the admin dashboard. Dedicated accounts are created and deleted per attempt (`e2e/helpers/officer-fixtures.ts`, `E2E_DATABASE_URL`) |
 | `e2e/two-factor-login.spec.ts` | Global two-factor enforcement (Critical) | Forced TOTP enrollment on first login, recovery codes, protected-route gating for unverified sessions, wrong-code rejection, TOTP re-login, single-use recovery codes; successful product actions must render the Payments heading or the protected **Confirm member details** dialog with its **Save and continue** or **Confirm details are correct** control (#4246) |
 | `e2e/two-factor-email.spec.ts` | Global two-factor enforcement — email method (Critical) | Forced **email-code** enrollment on first login (send → capture the emailed code from the mailpit SMTP capture → enroll → recovery codes), then an email-code re-login that rejects a wrong code and accepts the emailed one. The code is read back over mailpit's HTTP API (`e2e/helpers/mailpit.ts`); no live mail provider is used. Enrollment Continue and accepted verification must render the member dashboard |
 | `e2e/two-factor-navigation.spec.ts` | Two-factor completion navigation (#4060, High) | Dedicated `USER` + `LODGE` and actual `LODGE`-only accounts drive enrollment Continue and valid TOTP verification in a fresh context directly. Assert the protected member dashboard or lodge kiosk without corrective navigation, fixed sleeps or URL-only completion. Each attempt recreates and finally removes its own synthetic accounts through the explicit `E2E_DATABASE_URL` isolated-stack contract; shared personas are untouched |
@@ -1193,6 +1194,59 @@ an accepted code. The record is safe without a lock only because one sign-in
 runs at a time (`workers: 1`); raising the worker count needs a cross-process
 lock around it. The cost is real time: a persona signed in three times within
 half a minute waits for the third.
+
+### 11. A stored admin sign-in is stale, and only an officer confirms it (issue #4620)
+
+Officer sign-in is on. Every route in `STEP_UP_ROUTES`
+(`src/lib/step-up-routes.ts`) refuses a session whose last proof is more than
+five minutes old with a typed 403, and a page that calls it through
+`fetchWithRecentAuth` opens "Confirm it's you" and sends the request once more
+after the proof. The admin sign-in `auth.setup.ts` stores is older than that
+for nearly every spec. Adding or removing a sign-in factor asks the same of
+every member who already holds an app or a passkey.
+
+- **A browser flow** that clicks into a listed route opts in with
+  `answerConfirmItsYou(page, email)` from `e2e/helpers/auth.ts`, right after
+  the admin page is created. It answers the dialog with the stored
+  authenticator code whenever it opens, for the rest of the test, and does
+  nothing if it never opens.
+- **A direct request** (`page.request`, a context's `request`, or
+  `playwright.request.newContext`) calls `proveRecentAuth(target, email)` just
+  before the listed call. It accepts a page or a request context, so the module
+  helper (`setModuleSettings`, `overrideModules`) and `resetXeroSetupWizard`
+  prove for themselves. A proof made in the last minute is reused, so at least
+  four minutes remain when it returns; a test that runs longer calls it again.
+  A spec that waits for the listed request's response proves first, so the
+  response it waits for is not the refusal.
+- **Officers only.** Both helpers refuse any email outside the closed
+  `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN, Alice, the Membership Officer).
+  Never install one for a member: a member never sees the dialog, and
+  `officer-sign-in.spec.ts` asserts that on the member's own pages (no dialog,
+  no request to `/api/auth/reauth`). A helper on a member page would hide that
+  regression.
+- **Private address buckets.** `/api/auth/reauth` shares the two-factor
+  limiter (10 a client address in 10 minutes). Both helpers send the proof from
+  a private address for this test attempt (`10.241.0.0/16`, from the test id
+  and worker index, so a retry gets a fresh one). A spec that answers the
+  dialog by hand calls `routeReauthPrivately(page)`, which routes only the
+  dialog's requests; the booking-create isolation census refuses a blanket
+  `setExtraHTTPHeaders` outside `submitLoginForm`.
+- **A first sign-in proves nothing for a factor change.** A sign-in that
+  enrols the app writes no proof time, and a password writes one only when no
+  stronger factor is owed. A spec that relies on a fresh sign-in being a proof
+  checks how it signed in (the passkey spec reads `twoFactorEnabled` before
+  signing Pip in) rather than assuming.
+- **Testing the dialog itself** is done by hand, without the helpers. The
+  stored admin sign-in can still be inside its five minutes when a spec runs
+  soon after the setup project, so `officer-sign-in.spec.ts` waits until the
+  session's `lastAuthenticatedAt` (from `/api/auth/session`) is past the window
+  before it acts. It usually returns at once.
+- **Officer states on their own accounts.** Grace, expired grace, a reset and
+  a passkey-only officer are reached on accounts the spec creates per attempt
+  and deletes (`e2e/helpers/officer-fixtures.ts`), never on a seeded persona
+  another spec signs in. Only the account, its roles and its grace stamp are
+  written to the database; factors come through the product's own screens,
+  because the two-factor secret census pins every writer of those columns.
 
 ### What is deliberately NOT the fix
 

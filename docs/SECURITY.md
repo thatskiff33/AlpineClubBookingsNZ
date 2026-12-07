@@ -620,10 +620,9 @@ Audience: Operator, Developer.
 five minutes or five days after sign-in. Nothing could ask "is this still you?"
 before a destructive action.
 
-**What an officer sees.** The listed routes call the check. Nothing changes
-for officers until #4620 turns it on: the dialog stays off, and the five
-minutes is still not a setting. When it is on, a confirmation older than five
-minutes gets a small dialog. They enter the code from their authenticator
+**What an officer sees.** The listed routes call the check, which is on
+(#4620; `OFFICER_SIGN_IN_ENFORCED` is the one-line rollback). The five minutes
+is not a setting. A confirmation older than five minutes gets a small dialog. They enter the code from their authenticator
 app, their passkey, or their password if they have neither an app nor a
 passkey. An emailed code is never accepted, and nor is a recovery code. The
 dialog then sends the original request once more, with the same body.
@@ -652,8 +651,8 @@ free guessing oracle.
 
 **Stated limits.**
 
-- **The routes that ask are listed in `step-up-routes.ts` (#4619).** Until
-  #4620 turns the check on, none of them asks.
+- **Only the routes listed in `step-up-routes.ts` ask (#4619).** Everything
+  else an officer does needs no fresh proof.
 - **Changing a factor asks for a fresh proof first (#4620 review).** Adding an
   authenticator app, a passkey or an emailed-code factor, removing a passkey,
   or regenerating recovery codes needs a proof from the last five minutes,
@@ -770,10 +769,10 @@ password plus a compromised mailbox is the whole account.
 **The rule (`INV-AUTH-012`).** Full Admins, and officers whose role can edit
 Finance or Support & System, must hold an authenticator app or a passkey. A
 role editor's **Two-factor** choice can add a role (**Required**) or drop it
-(**Not required**); Full Admin stays required whatever a role says. Nothing
-changes until #4620 sets `OFFICER_SIGN_IN_ENFORCED`. Until then the card, the
-report and the policy route are absent or answer 404. The lost-factor reset
-below does not wait for it where the club-wide module is on.
+(**Not required**); Full Admin stays required whatever a role says. The rule
+is on (#4620). Rolling back `OFFICER_SIGN_IN_ENFORCED` hides the card and the
+report and makes the policy route answer 404; the lost-factor reset below
+stays open wherever the club-wide module is on.
 
 **Grace.** The first refresh that finds an officer required without an app or
 passkey stamps `twoFactorGraceStartedAt` once, with the database clock. Grace
@@ -792,15 +791,15 @@ answers 404 and the command writes nothing. The module alone makes every
 member enrol, and a member cannot add a factor while a sign-in still owes
 one, so a member who holds only a passkey and loses it is restored this way.
 Another Full Admin opens the member and resets it after
-confirming it is them (step-up, `INV-AUTH-010`, asked for here even while
-officer sign-in is off). They cannot reset
+confirming it is them (step-up, `INV-AUTH-010`, asked for here even after a
+rollback). They cannot reset
 themselves. One transaction clears the authenticator, recovery and emailed
 codes and every passkey, ends the member's sessions and stamps
 `factorsResetAt`; the audit row names the admin. The member is emailed after
 commit. Resetting a required officer never starts a new grace period (the
 reset writes a missing grace stamp with its own time); a member reset before
 the rule reached them still gets their first grace period, and that is
-everyone reset while officer sign-in is off. An enrolment from a
+everyone reset before the switch-on or after a rollback. An enrolment from a
 session older than the reset is refused with 409. A club whose only Full
 Admin lost their factor runs, on the server,
 `pnpm run auth:reset-factors -- --member <email>`, under the same rule; its
@@ -817,8 +816,8 @@ finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
 While it is open, no emailed code is sent to that session
 (`officerSignInChallengePending`).
 An officer with only an emailed code is not challenged while the module is
-off: they see the grace reminder, then the enrolment gate. Once the switch is
-on, an officer's open session is sent to verify on its next request, and an
+off: they see the grace reminder, then the enrolment gate. At the switch-on
+deploy an officer's open session is sent to verify on its next request, and an
 AI app connection they approved earlier is refused until they approve it
 again after passing the challenge (`INV-MCP-005`).
 
@@ -930,11 +929,9 @@ rules are `INV-MCP-001` … `INV-MCP-009`
   the system (app revocation, reuse, replacement, the approving sign-in
   ending, an approval never collected). `McpGrant.endedReason` and
   `lastUsedAt` are the record.
-- **The fresh-proof prompt is not shown yet.** `requireRecentAuth` does not read
-  the session while `OFFICER_SIGN_IN_ENFORCED` is false (#4620; the lost-factor
-  reset is the one caller that asks regardless), so the policy
-  save goes through without a confirmation today. Connections still cannot
-  reach fresh-proof routes, because those are permanent exclusions.
+- **The policy save asks for a fresh proof on the website.** It is a listed
+  route (`INV-AUTH-010`). Connections cannot reach fresh-proof routes at all,
+  because those are permanent exclusions.
 - **Loopback is assumed.** Actions go to `127.0.0.1:$PORT`; a server not
   listening on loopback answers no action.
 - **No scheduled job sweeps MCP codes or tokens.** A connection's expired

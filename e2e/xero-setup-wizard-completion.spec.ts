@@ -1,6 +1,6 @@
 import { type BrowserContext, expect, test } from "./helpers/accessibility";
 import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { overrideModules, setModuleSettings, type ModuleSettings } from "./helpers/modules";
 import { resetXeroSetupWizard } from "./helpers/reset";
@@ -56,6 +56,9 @@ test.afterAll(async () => {
 
 test("operator completes the whole Xero wizard including verified webhooks", async () => {
   const page = await adminContext.newPage();
+  // Saving credentials is a listed step-up write (src/lib/step-up-routes.ts):
+  // the stored admin sign-in is stale, so answer "Confirm it's you".
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/xero/setup");
 
   // Step 1 — create-app instructions.

@@ -32,6 +32,8 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: {
         findUnique: honourSelect(mockFindUnique, "Member"),
         findFirst: mockFindFirst,

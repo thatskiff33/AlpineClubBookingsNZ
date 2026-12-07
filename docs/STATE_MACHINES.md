@@ -6543,8 +6543,10 @@ without a later helper navigation (#4060).
 
 A session carries `lastAuthenticatedAt`, separate from `sessionIssuedAt`.
 `requireRecentAuth` (`INV-AUTH-008`) is the one check. Listed routes call it
-(`INV-AUTH-010`). Enforcement stays off until #4620 sets
-`OFFICER_SIGN_IN_ENFORCED`.
+(`INV-AUTH-010`). Enforcement is on (#4620); setting
+`OFFICER_SIGN_IN_ENFORCED` back to false is the one-line rollback, under which
+`requireRecentAuth` and `requireEnrolmentProof` pass without reading the
+session (the lost-factor reset still asks).
 
 ```text
 password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = now
@@ -6599,10 +6601,10 @@ challenge claims, and one of two counter updates).
 ## Officer two-factor (#4618)
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
-requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
-the club-wide module is on (`factorResetAvailable`), for any member, and
-stamps no grace until the switch is on.
+requirement is recomputed on every session refresh. It runs while
+`OFFICER_SIGN_IN_ENFORCED` is true, as it is since #4620. Rolled back, nothing
+here runs except the reset: it also runs while the club-wide module is on
+(`factorResetAvailable`), for any member, and then stamps no grace.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
