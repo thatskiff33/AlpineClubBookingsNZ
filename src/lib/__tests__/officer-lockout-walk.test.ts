@@ -242,21 +242,30 @@ describe("officer lock-out walk (#4620)", () => {
 
         it("may enrol an authenticator app whenever it does not yet satisfy the rule", () => {
           if (claims.twoFactorSatisfiesOfficer) return;
-          const block = authenticatorEnrolmentBlock({
-            twoFactorRequired: sessionUser.twoFactorRequired,
-            twoFactorVerified: sessionUser.twoFactorVerified,
-            officerTwoFactorRequired: claims.officerTwoFactorRequired,
-            twoFactorSatisfiesOfficer: claims.twoFactorSatisfiesOfficer,
-            twoFactorEnabled: state.twoFactorEnabled,
-            twoFactorMethod: state.twoFactorMethod,
-          });
-          if (block === null) return;
           // The only refusal is "finish signing in first", and the gate sends
           // that session to the verify page, which is reachable.
-          expect(block.status).toBe(403);
+          if (
+            enrolmentWaitsForSignInChallenge({
+              ...sessionUser,
+              twoFactorEnabled: state.twoFactorEnabled,
+              hasPasskey: state.hasPasskey,
+            })
+          ) {
+            expect(
+              factorGateRedirect({ sessionUser, member, pathname: "/profile", now: NOW }),
+            ).toMatch(/^\/login\/verify\?/);
+            return;
+          }
           expect(
-            factorGateRedirect({ sessionUser, member, pathname: "/profile", now: NOW }),
-          ).toMatch(/^\/login\/verify\?/);
+            authenticatorEnrolmentBlock({
+              twoFactorRequired: sessionUser.twoFactorRequired,
+              twoFactorVerified: sessionUser.twoFactorVerified,
+              officerTwoFactorRequired: claims.officerTwoFactorRequired,
+              twoFactorSatisfiesOfficer: claims.twoFactorSatisfiesOfficer,
+              twoFactorEnabled: state.twoFactorEnabled,
+              twoFactorMethod: state.twoFactorMethod,
+            }),
+          ).toBeNull();
         });
 
         it("can still change a forced password, which enrolment requires first", () => {
