@@ -24,11 +24,17 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  *   kept twice, it posts the second close-out under the chain's next key.
  * - Netting (`INV-PAY-117`): a paid cancel nets a set-aside edit refund, and nets a duplicate dismissed as raised in
  *   error only once.
- * - A hand-back the journal holds no debt for (review MEDIUM 1): kept with R01 and no R05, an unapplied close-out;
- *   without R01, nothing. A reopen an older server left unfinished is finished by the next door (review MEDIUM 2).
+ * - A hand-back the journal holds no debt for (review MEDIUM 1), on a cancel made before M4d (R04 posted, no R05, the
+ *   refund a credit on the member's receivable): kept, an unapplied close-out takes the receivable to 0 and revenue to
+ *   the retained part plus the hand-back; reopened, it is owed as the cancel left it; marked paid, it ends where a
+ *   straight Mark paid does. The census finds nothing at any step. Without R01, nothing posts.
+ * - A reopen an older server left unfinished is finished by the next door (review MEDIUM 2).
  * - A second keep repeats the first close-out's tax split, whatever the club's rate is by then (review LOW 6).
  * - Races (`INV-LOCK-001`..`003`): every pair has one winner; the loser writes no batch and no audit row, and the
- *   batches and balances are the winner's alone.
+ *   batches and balances are the winner's alone. A Dismiss and a reopen never contend for one claim: a Dismiss claims
+ *   an OPEN task and a reopen a DISMISSED one, so on either status one of them fails its status guard at once. Raced
+ *   on a dismissed task, the only outcomes are the two serial orders (the reopen alone, or the reopen then the new
+ *   answer), which the last race checks.
  *
  * DATABASE_URL must point at the race database before any import builds the Prisma client.
  */
@@ -106,6 +112,8 @@ async function preM4dCashCancel(): Promise<{ id: string; taskId: string }> {
   }
   const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id }, select: { id: true, amountCents: true } });
   expect(task.amountCents).toBe(10_000);
+  // Raised before the journal's first hand-back event, as every such task was: the census reads the era from that.
+  await db.manualRefundTask.update({ where: { id: task.id }, data: { createdAt: BEFORE_HAND_BACK_ERA } });
   expect(await eventOf(memberMoneyEventKeys.cancellation(id, 0))).not.toBeNull();
   expect(await eventOf(memberMoneyEventKeys.refundObligation("hand-back", task.id))).toBeNull();
   expect(await owedAndKept(id)).toEqual({ receivable: -RETAINED_CENTS, revenue: RETAINED_CENTS });
@@ -144,13 +152,20 @@ async function balances(bookingId: string): Promise<Record<string, number>> {
   return Object.fromEntries(Object.entries(out).filter(([, cents]) => cents !== 0).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** A day before any hand-back event in this database: when a cancel made before M4d raised its task. */
+const BEFORE_HAND_BACK_ERA = new Date("2026-01-01T00:00:00.000Z");
+
 /** What a $200.00 booking's cancel retains under the fixture's policy: the other $100.00 is the hand-back. */
 const RETAINED_CENTS = 10_000;
 
-/** The member's receivable on the booking (a credit, negative, is money the club owes them) and the revenue it has earned. */
+/**
+ * The member's receivable on the booking (a credit, negative, is money the club owes them) and the revenue it has
+ * earned, GST included (a revenue line's amount is net of its tax, which sits on the tax account).
+ */
 async function owedAndKept(bookingId: string): Promise<{ receivable: number; revenue: number }> {
-  const signed = await balances(bookingId);
-  return { receivable: signed.MEMBER_RECEIVABLE ?? 0, revenue: -(signed.BOOKING_REVENUE ?? 0) };
+  const revenueLines = await db.memberMoneyLine.findMany({ where: { bookingId, account: "BOOKING_REVENUE" }, select: { side: true, amountCents: true, grossCents: true } });
+  const revenue = revenueLines.reduce((sum, line) => sum + (line.side === "CREDIT" ? 1 : -1) * (line.grossCents ?? line.amountCents), 0);
+  return { receivable: (await balances(bookingId)).MEMBER_RECEIVABLE ?? 0, revenue };
 }
 
 /**
@@ -312,18 +327,13 @@ async function cleanup() {
   });
 
   describe("a hand-back the journal holds no debt for (review MEDIUM 1)", () => {
-    /** A cash hand-back raised before M4d: the task row alone, no R05, on a booking whose R01 may or may not be posted. */
+    /** A cash hand-back's task row alone, no R05, on a booking whose R01 is not in the journal. */
     const bareTask = async (id: string) => (await db.manualRefundTask.create({ data: {
       bookingId: id, paymentId: `${id}-payment`, amountCents: 10_000, raisedAmountCents: 10_000, kind: "CANCELLED_BOOKING_HAND_BACK",
       reason: `Booking ${id} cancelled, refund by hand.` } })).id;
-    const journalsBalance = async (bookingId: string) => {
-      const journals = await db.memberMoneyJournal.findMany({ where: { lines: { some: { bookingId } } }, select: { lines: { select: { side: true, amountCents: true } } } });
-      for (const journal of journals) expect(journal.lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0)).toBe(0);
-    };
 
-    it("member declined, R01 posted and no R05: an unapplied close-out, Dr the owner's receivable / Cr booking revenue", async () => {
-      const id = await settledBankBooking();
-      const taskId = await bareTask(id);
+    it("member declined on a cancel made before M4d (R04, no R05): an unapplied close-out, the receivable back to 0, revenue the retained part plus $100.00", async () => {
+      const { id, taskId } = await preM4dCashCancel();
       const before = await balances(id);
 
       await answer(taskId, "club-keeps");
@@ -334,37 +344,62 @@ async function cleanup() {
       expect(lines.filter((l) => l.account === "MEMBER_RECEIVABLE").map((l) => `${l.side} ${l.amountCents}`)).toEqual(["DEBIT 10000"]);
       expect(lines.filter((l) => l.account === "BOOKING_REVENUE").map((l) => `${l.side} ${l.grossCents ?? l.amountCents}`)).toEqual(["CREDIT 10000"]);
       expect(lines.some((l) => l.account === "REFUND_PAYABLE" || l.account === "BANK" || l.account === "CASH")).toBe(false);
+      // The credit the cancel left on the member's receivable is what the club kept: nothing is owed either way, and
+      // revenue holds what the cancel retained plus the hand-back the member declined.
+      expect(await owedAndKept(id)).toEqual({ receivable: 0, revenue: RETAINED_CENTS + 10_000 });
       const after = await balances(id);
       expect([after.BANK, after.CASH]).toEqual([before.BANK, before.CASH]);
-      await journalsBalance(id);
+      expect((await db.payment.findUniqueOrThrow({ where: { bookingId: id } })).refundedAmountCents).toBe(0);
+      await expectConsistent(id);
     });
 
-    it("kept, reopened, then marked paid ends where a straight Mark paid of the same task does (its R14 unapplied)", async () => {
-      const straightId = await settledBankBooking();
-      await markPaid(await bareTask(straightId));
-      const expected = await balances(straightId);
+    it("before M4d: kept, reopened, then marked paid ends where a straight Mark paid of such a cancel does, the books consistent at each step", async () => {
+      const straight = await preM4dCashCancel();
+      await markPaid(straight.taskId);
+      // Paid by bank with no debt to answer: R14 posts unapplied against the receivable's credit, which it clears.
+      expect(await owedAndKept(straight.id)).toEqual({ receivable: 0, revenue: RETAINED_CENTS });
+      expect((await db.payment.findUniqueOrThrow({ where: { bookingId: straight.id } })).refundedAmountCents).toBe(10_000);
+      await expectConsistent(straight.id);
+      const expected = await balances(straight.id);
 
-      const id = await settledBankBooking();
-      const taskId = await bareTask(id);
+      const { id, taskId } = await preM4dCashCancel();
+      const cancelled = await balances(id);
       await answer(taskId, "club-keeps");
-      await reopen(taskId);
-      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).not.toBeNull();
-      await markPaid(taskId);
+      expect(await owedAndKept(id)).toEqual({ receivable: 0, revenue: RETAINED_CENTS + 10_000 });
+      await expectConsistent(id);
 
+      await reopen(taskId);
+      // MUTATION: skipping the close-out reversal on reopen leaves the club keeping money the queue says it owes.
+      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).toBeTruthy();
+      expect(await taskRow(taskId)).toMatchObject({ status: "OPEN", dismissalOutcome: null });
+      // Owed again exactly as the cancel left it, and no R05 invented for a debt the journal never held.
+      expect(await balances(id)).toEqual(cancelled);
+      expect(await owedAndKept(id)).toEqual({ receivable: -10_000, revenue: RETAINED_CENTS });
+      expect(await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId))).toBeNull();
+      await expectConsistent(id);
+
+      await markPaid(taskId);
       expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
+      expect(await owedAndKept(id)).toEqual({ receivable: 0, revenue: RETAINED_CENTS });
       expect(await balances(id)).toEqual(expected);
-      await journalsBalance(id);
+      await expectConsistent(id);
     });
 
-    it("raised in error with no R05 posts nothing: there is no debt to withdraw", async () => {
-      const id = await settledBankBooking();
-      const taskId = await bareTask(id);
+    it("before M4d: raised in error posts nothing (there is no debt to withdraw), and put back it is owed as before", async () => {
+      const { id, taskId } = await preM4dCashCancel();
+      const cancelled = await balances(id);
       const batchesBefore = await batches(id);
 
       await answer(taskId, "raised-in-error");
 
       expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" });
       expect(await batches(id)).toBe(batchesBefore);
+      await expectConsistent(id);
+
+      await reopen(taskId);
+      expect(await batches(id)).toBe(batchesBefore);
+      expect(await balances(id)).toEqual(cancelled);
+      await expectConsistent(id);
     });
 
     it("no R01 (the journal is not active for the booking): member declined posts nothing", async () => {
@@ -558,6 +593,35 @@ async function cleanup() {
       const setAsideAudits = await db.auditLog.count({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.set-aside" } });
       expect(setAsideAudits).toBe(settled[0]!.status === "fulfilled" ? 1 : 0);
       if (settled[0]!.status === "rejected") expect(settled[0]!.reason).toMatchObject({ status: 409 });
+      await expectConsistent(id);
+    });
+
+    it("a new answer against a reopen of a kept hand-back: the reopen always lands, and the books are one of the two serial orders", async () => {
+      // What each serial order leaves: put back and still owed (the cancel's own state), or put back then raised in error.
+      const errorAlone = await cashCancel();
+      await answer(errorAlone.taskId, "raised-in-error");
+      const reopenedThenError = await balances(errorAlone.id);
+      const { id, taskId } = await cashCancel();
+      const reopenedOnly = await balances(id);
+      await answer(taskId, "club-keeps");
+
+      const { settled } = await race(taskId, id, () => reopen(taskId), () => answer(taskId, "raised-in-error"));
+
+      // A reopen claims DISMISSED and a Dismiss claims OPEN: the reopen cannot lose, and the answer lands only after it.
+      expect(settled[0]!.status).toBe("fulfilled");
+      const row = await taskRow(taskId);
+      expect((await eventOf(memberMoneyEventKeys.refundCloseOut(taskId)))?.journal?.reversedBy).toBeTruthy();
+      const withdrawn = Boolean((await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId)))?.journal?.reversedBy);
+      if (settled[1]!.status === "rejected") {
+        expect(settled[1]!.reason).toMatchObject({ status: 409 });
+        expect(row).toMatchObject({ status: "OPEN", dismissalOutcome: null });
+        expect(withdrawn).toBe(false);
+        expect(await balances(id)).toEqual(reopenedOnly);
+      } else {
+        expect(row).toMatchObject({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" });
+        expect(withdrawn).toBe(true);
+        expect(await balances(id)).toEqual(reopenedThenError);
+      }
       await expectConsistent(id);
     });
   });
