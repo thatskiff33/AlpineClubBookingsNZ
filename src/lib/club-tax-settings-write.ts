@@ -219,6 +219,9 @@ function dateRefusal(ranges: readonly ClubTaxChangedRange[], zone: ClubTimeZone)
   return coversToday ? { refused: "not-future", earliest } : null;
 }
 
+/** The outbox queue types whose documents anchor on their own operation (`xero-tax-anchors.ts`, `kind: "xero-operation"`). */
+const OPERATION_ANCHORED_QUEUE_TYPES = [XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE] as const;
+
 /**
  * The charges whose anchor falls in a past range (`xero-tax-anchors.ts`): a
  * booking by its own or its organiser's moment, and a subscription by its
@@ -227,9 +230,6 @@ function dateRefusal(ranges: readonly ClubTaxChangedRange[], zone: ClubTimeZone)
  * grant) by its queued Xero operation's `createdAt`, a retry of which renders
  * under that anchor. A club that never ran Xero has no such operations.
  */
-/** The outbox queue types whose documents anchor on their own operation (`xero-tax-anchors.ts`, `kind: "xero-operation"`). */
-const OPERATION_ANCHORED_QUEUE_TYPES = [XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE] as const;
-
 async function anchoredChargeRefusal(
   tx: Prisma.TransactionClient,
   ranges: readonly ClubTaxChangedRange[],
