@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * #3635 round-3 R1 (`INV-PAY-110`): the cash a refund credit note may answer is
  * the payment's cash refund evidence LESS the refunds of late captures the app
- * never recorded in Xero - the one figure the enqueue, the executor, the
+ * never recorded in Xero, and (#4322) the refunds of captures the booking's
+ * invoice never received - the one figure the enqueue, the executor, the
  * self-heal's gap reader and the hardening report all read.
  */
 const state = vi.hoisted(() => ({
@@ -20,6 +21,17 @@ const state = vi.hoisted(() => ({
   /** #4383: the capture's gross, and its own receipt's stored plan and payment link. */
   captureCents: 24000,
   ownReceipt: null as null | { legs: number[]; capturedCents: number; linked: boolean },
+  /** #4322: the captures the one classifier names, and what each call asked it about. */
+  neverReceived: [] as string[],
+  askedOfClassifier: [] as string[][],
+}));
+
+// The classifier has its own suite (`captures-xero-never-received.test.ts`) and the real-PostgreSQL proof.
+vi.mock("@/lib/captures-xero-never-received", () => ({
+  findCapturesXeroNeverReceived: async (_payment: unknown, paymentIntentIds: readonly string[]) => {
+    state.askedOfClassifier.push([...paymentIntentIds]);
+    return new Map(paymentIntentIds.filter((intent) => state.neverReceived.includes(intent)).map((intent) => [intent, "not-on-invoice"]));
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -134,6 +146,8 @@ beforeEach(() => {
   state.bookingStatus = "CANCELLED";
   state.captureCents = 24000;
   state.ownReceipt = null;
+  state.neverReceived = [];
+  state.askedOfClassifier = [];
 });
 
 describe("resolveRefundNoteEligibleCash", () => {
@@ -204,6 +218,57 @@ describe("resolveRefundNoteEligibleCash", () => {
     await expect(
       resolveRefundNoteEligibleCash({ ...PAYMENT, refundedAmountCents: 10000 }),
     ).resolves.toMatchObject({ eligibleCashCents: 10000, lateCaptureExcludedCents: 0 });
+  });
+
+  describe("#4322: a capture the booking's invoice never received", () => {
+    it("leaves its refund out, and names the capture for the readers that must", async () => {
+      state.neverReceived = ["pi_ordinary"];
+      await expect(resolveRefundNoteEligibleCash(PAYMENT)).resolves.toMatchObject({
+        eligibleCashCents: 24000,
+        lateCaptureExcludedCents: 0,
+        neverReceivedExcludedCents: 10000,
+        neverReceivedPaymentIntentIds: ["pi_ordinary"],
+      });
+    });
+
+    it("answers nothing left out where the classifier names none", async () => {
+      await expect(resolveRefundNoteEligibleCash(PAYMENT)).resolves.toMatchObject({
+        eligibleCashCents: 34000,
+        neverReceivedExcludedCents: 0,
+        neverReceivedPaymentIntentIds: [],
+      });
+      expect(state.askedOfClassifier).toEqual([["pi_ordinary", "pi_late"]]);
+    });
+
+    it("does not ask at all for a payment with no cash refund", async () => {
+      state.refunds = [];
+      await expect(resolveRefundNoteEligibleCash({ ...PAYMENT, refundedAmountCents: 0 })).resolves.toMatchObject({
+        eligibleCashCents: 0,
+        neverReceivedExcludedCents: 0,
+        neverReceivedPaymentIntentIds: [],
+      });
+      expect(state.askedOfClassifier).toEqual([]);
+    });
+
+    it("MUTATION: a late capture is never asked of the classifier, so a refund is left out once - $100 late refund with $40 recorded, plus a $30 duplicate", async () => {
+      state.refunds = [
+        { paymentId: "payment_1", stripePaymentIntentId: "pi_late", amountCents: 10000, status: "succeeded" },
+        { paymentId: "payment_1", stripePaymentIntentId: "pi_duplicate", amountCents: 3000, status: "succeeded" },
+      ];
+      state.tasks = [{ id: "task_late", lateCaptureApprovalIntentId: "pi_late", reason: null }];
+      state.captureCents = 10000;
+      state.ownReceipt = { legs: [4000], capturedCents: 10000, linked: true };
+      // The late capture is absent from the invoice's list too: asked about, it would be named.
+      state.neverReceived = ["pi_late", "pi_duplicate"];
+
+      await expect(resolveRefundNoteEligibleCash({ ...PAYMENT, refundedAmountCents: 13000 })).resolves.toMatchObject({
+        eligibleCashCents: 4000,
+        lateCaptureExcludedCents: 6000,
+        neverReceivedExcludedCents: 3000,
+        neverReceivedPaymentIntentIds: ["pi_duplicate"],
+      });
+      expect(state.askedOfClassifier).toEqual([["pi_duplicate"]]);
+    });
   });
 
   describe("#4383: a receipt capped at its invoice's room", () => {
