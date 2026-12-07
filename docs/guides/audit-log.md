@@ -806,8 +806,9 @@ one entry in the **Booking** category: `booking.invoice.downloaded`,
   `booking.statement.downloaded`, summarised "Booking statement generated and
   downloaded", with `source` `APP` (made from the app's records, with no call
   to Xero), the Xero invoice number it sits beside (`xeroInvoiceNumber`), the
-  document's date (`documentDate`), the total and balance in cents
-  (`totalCents`, `balanceCents`), when the balance falls due (`balanceWhen`:
+  document's date (`documentDate`), its booking total, change fees and
+  balance in cents as printed (`totalCents`, `changeFeeCents`,
+  `balanceCents`), when the balance falls due (`balanceWhen`:
   `NOW`, `AFTER_REVIEW` or `AFTER_CONFIRMATION`) and how many credit notes it
   listed (`creditNoteCount`). It is not stored either.
 

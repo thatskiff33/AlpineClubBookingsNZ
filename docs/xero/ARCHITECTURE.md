@@ -4252,13 +4252,13 @@ Payment routes retain their final guards. No settlement, reconciliation, new loc
 key, schema change, historical operation or ledger reader cutover is introduced
 (`INV-INT-003`, `INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 
-## Booking-page invoice and credit-note downloads (#5066)
+## Booking-page invoice, credit-note and statement downloads (#5066, #5292)
 
 With the Xero module on, the booking page offers Xero's own PDF of the
 booking's primary invoice and of each credit note raised against it
 (`booking-invoice-download.ts`; owner decisions on #5066, 15 Nov 2026, and on
 PR #5201, 17 Nov 2026). One offer (`resolveBookingInvoiceOffer`) drives the
-page and both routes, so neither can serve what the page does not offer.
+page and all three routes, so none can serve what the page does not offer.
 
 - **Which credit notes** (`readBookingCreditNotes`): only notes whose Xero id
   the app holds — active CREDIT_NOTE links on the booking, its payment or its

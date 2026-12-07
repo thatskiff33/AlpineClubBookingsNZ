@@ -18,13 +18,14 @@
  * Pure: everything the PDF prints, in integer cents.
  */
 import { BOOKING_CREDIT_NOTE_KIND_LABEL } from "@/lib/booking-credit-note-labels";
+import type { DocumentStay } from "@/lib/booking-document-pdf";
+import { bookingDocumentStay } from "@/lib/booking-invoice";
 import type { BookingCreditNote } from "@/lib/booking-invoice-access";
 import type { BookingInvoiceSummary } from "@/lib/booking-invoice-summary";
 import { bookingInvoiceSummaryRows, type BookingInvoiceSummaryRow } from "@/lib/booking-invoice-summary-rows";
 import { formatBookingReference } from "@/lib/booking-reference";
 import type { ClubInvoiceSupplier } from "@/lib/club-invoice-supplier";
-import { calendarDateOfDateOnlyInstant, formatClubLongWeekdayDate, type ClubDateFormat } from "@/lib/club-time";
-import { getStayNights } from "@/lib/policies/pricing";
+import type { ClubDateFormat } from "@/lib/club-time";
 
 export const BOOKING_STATEMENT_TITLE = "Statement";
 
@@ -69,7 +70,7 @@ export interface BookingStatementData {
   invoiceNumber: string | null;
   billTo: string;
   placeOfStay: string;
-  stay: { checkIn: string; checkOut: string; nights: number; guests: number };
+  stay: DocumentStay;
   /** The card's rows, in its order and words. */
   rows: BookingInvoiceSummaryRow[];
   creditNotes: BookingStatementCreditNote[];
@@ -86,12 +87,7 @@ export function buildBookingStatementData(input: BookingStatementInput): Booking
     invoiceNumber: input.invoiceNumber,
     billTo: input.billToName,
     placeOfStay: input.lodgeName,
-    stay: {
-      checkIn: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkIn), input.format),
-      checkOut: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkOut), input.format),
-      nights: getStayNights(input.checkIn, input.checkOut).length,
-      guests: input.guestCount,
-    },
+    stay: bookingDocumentStay(input),
     rows: bookingInvoiceSummaryRows(input.summary),
     creditNotes: input.creditNotes.map((note) => ({
       number: note.creditNoteNumber,

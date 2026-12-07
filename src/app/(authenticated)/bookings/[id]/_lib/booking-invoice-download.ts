@@ -341,13 +341,14 @@ async function fetchServedDocument(
     return {
       kind: "BODY",
       body: statement.body,
-      // What the club issued, as the generated invoice records it: the
-      // document's date and its figures.
+      // What the club issued: the document's date and the figures it
+      // printed, each as its own row shows it.
       metadata: {
         source: "APP",
         xeroInvoiceNumber: served.invoiceNumber,
         documentDate: statement.data.documentDate,
-        totalCents: statement.summary.totalCents + statement.summary.changeFeeCents,
+        totalCents: statement.summary.totalCents,
+        changeFeeCents: statement.summary.changeFeeCents,
         balanceCents: statement.summary.balanceCents,
         balanceWhen: statement.summary.balanceWhen,
         creditNoteCount: served.creditNotes.length,
