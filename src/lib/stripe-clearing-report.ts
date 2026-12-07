@@ -28,7 +28,7 @@
  */
 import { Prisma, type PrismaClient, type StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
-import { readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import {
   classifyStripeBalanceTransaction,
@@ -282,8 +282,7 @@ export async function readStripeClearingReport(
       from, to, transactions, legs,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
       context: {
-        journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)),
-        reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))),
+        ...journalKeysOfStripeClearingLegs(legs),
         unrecognisedPaymentIds: new Set(unrecognised.flatMap((row) => [row.stripePaymentIntentId, row.stripeChargeId].filter((id): id is string => Boolean(id)))),
         disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
       },

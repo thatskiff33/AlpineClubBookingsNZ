@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StripeClearingLeg } from "@/lib/member-money";
+import { journalKeysOfStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { buildStripeClearingReport, type ClearingTransaction, type StripeClearingReportInput } from "@/lib/stripe-clearing-report";
 
 // The report's arithmetic over hand-built evidence and journal legs (#5069); the snapshot read is proven on
@@ -43,8 +43,7 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
     from: FROM, to: TO, transactions, legs,
     coverage: { earliest: at(5), newest: at(20) },
     context: {
-      journalledEventKeys: new Set(legs.filter((l) => !l.reversesEventKey).map((l) => l.eventKey)),
-      reversedEventKeys: new Set(["refund:refund-2"]),
+      ...journalKeysOfStripeClearingLegs(legs),
       unrecognisedPaymentIds: new Set(["intent-link"]),
       disputeIds: new Set(),
     },
