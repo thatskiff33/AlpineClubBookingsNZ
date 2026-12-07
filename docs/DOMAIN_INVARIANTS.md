@@ -1007,8 +1007,9 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 | `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
 | `INV-INT-048` | A mailbox bounce acts only for an email sent to that address |
-| `INV-INT-049` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
-| `INV-INT-050` | Both axes plan from one read; no mapping changes nothing written |
+| `INV-INT-049` | Stripe balance evidence is read first, stored once, matched by id |
+| `INV-INT-050` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
+| `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
 
 ## Operations
 

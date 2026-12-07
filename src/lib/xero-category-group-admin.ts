@@ -1,6 +1,6 @@
 /**
  * Officer edits to the subscription-category grouping axis (#5476,
- * INV-INT-049): map a category to an existing Xero group, or clear its
+ * INV-INT-050): map a category to an existing Xero group, or clear its
  * mapping. Neither touches Xero: members move on their next sync or the bulk
  * re-sync. One Xero group serves one axis, so a group a type or age rule
  * names is refused here and the rule routes refuse the reverse.

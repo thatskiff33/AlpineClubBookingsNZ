@@ -197,7 +197,7 @@ async function isDuplicateRuleShape(
   return Boolean(existing);
 }
 
-// One Xero group serves one axis (#5476, INV-INT-049).
+// One Xero group serves one axis (#5476, INV-INT-050).
 const categoryGroupConflict = () =>
   NextResponse.json({ error: RULE_GROUP_IS_CATEGORY_GROUP }, { status: 409 });
 

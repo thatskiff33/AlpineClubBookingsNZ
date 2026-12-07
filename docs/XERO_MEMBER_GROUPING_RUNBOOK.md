@@ -131,7 +131,7 @@ scheduled maintenance window.
 
 ## Turning on grouping by subscription category (#5476)
 
-Category grouping is a second axis beside the mode and rules (`INV-INT-049`).
+Category grouping is a second axis beside the mode and rules (`INV-INT-050`).
 It is off until a category is mapped, and it works under any mode, `None`
 included.
 

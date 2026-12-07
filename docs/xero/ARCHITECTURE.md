@@ -903,7 +903,7 @@ Two design rules shape everything below:
   limits included), ledgers one `XeroSyncOperation` per member, and is repaired
   by the dry run and bulk re-sync rather than an outbox retry. Both grouping
   axes, membership type and age and subscription category, share it
-  (`INV-INT-049`, `INV-INT-050`).
+  (`INV-INT-050`, `INV-INT-051`).
 
 ## Module map
 
@@ -1005,7 +1005,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-contact-cache` | `XeroContactCache` + per-contact group-membership cache primitives (no dependency on CRUD/bulk flows). |
 | `xero-contact-groups` | Contact-group cache refresh, cache-backed reads, managed group sync on both grouping axes. |
 | `xero-contact-group-writes` | The adds then removes of one member's managed group sync, each through `callXeroApi`; a remove-404 is already-absent success (`INV-INT-014`). |
-| `xero-category-grouping` | The subscription-category axis (#5476): mappings, the pure resolver and the current-season category reads (`INV-INT-049`). |
+| `xero-category-grouping` | The subscription-category axis (#5476): mappings, the pure resolver and the current-season category reads (`INV-INT-050`). |
 | `xero-category-group-admin` | An officer mapping or clearing a category's group, with the one-axis-per-group refusal and its audit. |
 | `xero-bulk-contact-sync` | Cursor-driven incremental contact refresh from Xero (`syncContactsFromXero`). |
 | `xero-member-import` | Creates local members from cached contacts in mapped groups. |

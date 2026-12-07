@@ -647,7 +647,7 @@ export async function syncManagedXeroContactGroupForMember(
   });
 
   try {
-    // Add before remove, one add per axis (INV-INT-014, INV-INT-050).
+    // Add before remove, one add per axis (INV-INT-014, INV-INT-051).
     const { addedGroupIds, removedGroupIds, alreadyAbsentGroupIds } =
       await applyManagedContactGroupWrites({
         xero,

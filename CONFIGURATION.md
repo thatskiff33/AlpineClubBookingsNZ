@@ -1561,7 +1561,7 @@ group fields and the membership-type Xero rules.
   Mapping changes never re-group anyone; the bulk category save and a
   current-season category change re-sync the members they change. Mappings are
   not carried by Export & Import (group ids belong to one Xero organisation).
-  Invariants: `INV-INT-049`, `INV-INT-050`.
+  Invariants: `INV-INT-050`, `INV-INT-051`.
 - Existing age-configured installs migrate to `Membership Type + Age` with
   tier-only rules, preserving behaviour identically (a correctly-grouped member
   produces zero diff). The legacy `AgeTierSetting` Xero group columns and the

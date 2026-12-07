@@ -58,14 +58,14 @@ only the ID heading lines were added.
   (`XeroGroupingSettings` singleton). Its rules live in one table,
   `XeroContactGroupRule` (`MANAGED` = the group the sync adds; `ACCEPTED` =
   tolerated, never removed). Subscription category is a second, independent
-  axis with its own table (`INV-INT-049`).
+  axis with its own table (`INV-INT-050`).
 
 ### INV-INT-007
 
 - The system NEVER creates, renames or deletes a Xero contact group. It only
   adds/removes a contact's *membership* of groups in the "managed universe" =
   groupIds referenced by ACTIVE rules that are applicable under the current
-  mode, plus every group a subscription category is mapped to (`INV-INT-049`).
+  mode, plus every group a subscription category is mapped to (`INV-INT-050`).
   Xero groups outside that universe are never touched.
 
 ### INV-INT-008
@@ -1263,9 +1263,43 @@ Pinned by `delivery-status-notification.test.ts`,
 `mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
 one on PostgreSQL.
 
+### INV-INT-049
+
+Stripe's balance transactions and payouts are evidence the app reads and
+stores; it never changes them, and never infers one from another fact.
+
+- **One sweep.** The payments cron's `stripe-balance-evidence` job
+  (`stripe-balance-evidence-sync.ts`) and its `--since` back-fill read
+  Stripe through read-only wrappers (`stripe-balance-read.ts`). A pull, not
+  webhooks. A club with Stripe unconfigured runs nothing.
+- **Read first.** Every Stripe call comes before the first write, and no
+  transaction is open while Stripe is called.
+- **Stored once.** A balance transaction is one insert-only row keyed by
+  Stripe's id; a repeat or racing sweep stores nothing more. A payout head's
+  status moves only forward, claimed on the status read.
+- **As Stripe sent it.** Integer cents, `amount - fee = net`, `fee_details`
+  summing to `fee`, currency as sent. A row that breaks a rule, or a payout
+  status the app does not know, is refused and counted, never stored. The
+  intent, refund and payout ids come only from the transaction's own source.
+- **Matched by id.** `classifyStripeBalanceTransaction` is the one
+  classification: R06 and R12 by event key, a payment the app did not create
+  by its intent or charge, a dispute by category or id. Never by amount or
+  time.
+- **Never guessed.** The clearing report attributes a payout only from
+  Stripe's own listing of it; a manual, unreconciled or unlistable payout is
+  reported as unattributable, with the reason.
+- **A refused read, or one past its time budget,** is a warning on Background
+  Jobs, not a failure, and writes nothing. A report that cannot vouch for its
+  range says `INCOMPLETE`, never balanced.
+
+Pinned by `stripe-balance-evidence.test.ts`,
+`stripe-balance-classification.test.ts`, `stripe-clearing-report.test.ts`,
+`stripe-balance-evidence-sync.test.ts` and the two `realdb` suites of those
+names on PostgreSQL.
+
 ## Xero grouping by subscription category (#5476)
 
-### INV-INT-049
+### INV-INT-050
 
 A club may put members in existing Xero contact groups by their
 subscription category, beside the type and age axis.
@@ -1283,7 +1317,7 @@ subscription category, beside the type and age axis.
 - **One axis per group.** A group a `XeroContactGroupRule` names is refused as
   a category group (409), and the reverse. The check takes no lock, so two
   officers saving one group to both axes at once can both succeed; the merge
-  (`INV-INT-050`) still never removes a group either axis keeps.
+  (`INV-INT-051`) still never removes a group either axis keeps.
 - **Leaving members behind.** Clearing a mapping, re-pointing it, or deleting
   the category (its mapping cascades; the delete audit names it) takes that
   group out of the universe: nobody is removed from it, now or later.
@@ -1298,7 +1332,7 @@ subscription category, beside the type and age axis.
 Pinned by `xero-member-grouping.test.ts`, `xero-member-grouping-loaders.test.ts`,
 `xero-category-groups-sync.test.ts` and the member-grouping `route.test.ts`.
 
-### INV-INT-050
+### INV-INT-051
 
 Both grouping axes are planned against one read of the contact and merged,
 and a club that maps no category writes exactly what it wrote before.
