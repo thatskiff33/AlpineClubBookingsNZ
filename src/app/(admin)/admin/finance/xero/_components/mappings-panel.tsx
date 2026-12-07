@@ -27,6 +27,7 @@ import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-k
 import { useClubTime } from "@/components/club-time-provider"
 import { ACCOUNT_MAPPING_KEYS } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
+import { fieldsNotInXeroLists } from "./mapping-code-lists"
 import { CreditItemRow, ItemCodeCell } from "./item-code-fields"
 import { mappingsFormChanged, mappingsFormRequests, type MappingsForm } from "./mappings-form-changes"
 import {
@@ -105,7 +106,6 @@ function bookableAgeTierColumns(settings: AgeTierSettingsResponse["settings"]): 
 }
 
 const LOAD_FALLBACK = "Failed to load account mappings"
-const REFRESH_FALLBACK = "Failed to refresh the Xero reference data"
 const SAVE_FALLBACK = "Failed to save mappings"
 
 /**
@@ -115,6 +115,38 @@ const SAVE_FALLBACK = "Failed to save mappings"
  */
 function xeroRefusal(err: unknown, fallback: string): ApiRefusalError {
   return new ApiRefusalError(err instanceof Error ? err.message : fallback)
+}
+
+/**
+ * An edit-mode refresh (#5753): Xero's fresh accounts and items, read without
+ * touching the form. Its failure is its own message, kept apart from the
+ * section's error, so a refresh never replaces or clears a message it did not
+ * raise, such as a partial save's. `announcement` is read out, through a
+ * permanently mounted status region (#2160 pattern), when the fresh lists newly
+ * leave a chosen code unlisted; each such field also says so itself.
+ */
+async function refreshListsKeepingEdits(input: {
+  form: MappingsForm
+  accounts: XeroAccount[]
+  items: XeroItem[]
+  hutFeeCellKeys: string[]
+}): Promise<{ referenceData: XeroReferenceData | null; announcement: string; error: string }> {
+  const { form, hutFeeCellKeys } = input
+  try {
+    const referenceData = await readXeroReferenceData(true)
+    const before = fieldsNotInXeroLists(form, input.accounts, input.items, hutFeeCellKeys)
+    const after = fieldsNotInXeroLists(form, referenceData.accounts.accounts ?? [], referenceData.items.items ?? [], hutFeeCellKeys)
+    const newlyUnlisted = [...after].some((field) => !before.has(field))
+    return {
+      referenceData,
+      announcement: newlyUnlisted ? "Some codes chosen here are not in the refreshed Xero lists. Each is marked beside its field." : "",
+      error: "",
+    }
+  } catch (err) {
+    // `fetchJson` words the failure itself; this says what it means here.
+    const reason = err instanceof Error ? ` ${err.message}` : ""
+    return { referenceData: null, announcement: "", error: `The Xero accounts and items were not refreshed, and your unsaved changes are kept.${reason}` }
+  }
 }
 
 /**
@@ -174,6 +206,9 @@ export function MappingsPanel({
   const [accountCacheMeta, setAccountCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
   const [itemCacheMeta, setItemCacheMeta] = useState<XeroReferenceCacheMeta | null>(null)
   const [refreshingReferenceData, setRefreshingReferenceData] = useState(false)
+  // An edit-mode refresh's own failure and announcement (`refreshListsKeepingEdits`).
+  const [refreshError, setRefreshError] = useState("")
+  const [refreshAnnouncement, setRefreshAnnouncement] = useState("")
   // #5235 review: a refused save about one mapping is shown on that row too.
   // It stands while the row still holds the code that was refused.
   const [rowRefusal, setRowRefusal] = useState<{ key: string; code: string | null; message: string } | null>(null)
@@ -306,26 +341,27 @@ export function MappingsPanel({
 
   // Refresh asks Xero for its accounts and items again. With the editor closed
   // it re-reads the saved parts beside them. With it open it renews those two
-  // lists and nothing else (#5753): the officer's unsaved edits, and the saved
-  // copy they are compared with, stay exactly as they are. A choice the new
-  // lists no longer hold stays chosen, and its own field says so. An editor
-  // opened on nothing, after a failed load, has no edits to keep: Refresh is
-  // then still the retry that reads the saved parts (#5203).
+  // lists and nothing else (#5753, `refreshListsKeepingEdits`). An editor opened
+  // on nothing, after a failed load, has no edits to keep: Refresh is then
+  // still the retry that reads the saved parts (#5203).
   const refreshReferenceData = async () => {
     setRefreshingReferenceData(true)
+    setRefreshError("")
+    setRefreshAnnouncement("")
     try {
       if (!section.editing || !form) {
         await section.reload(() => loadMappings({ forceRefresh: true }))
         return
       }
-      // Both messages are cleared first, as `reload` clears them.
-      section.setError("")
-      section.setSuccess("")
-      try {
-        showXeroReferenceData(await readXeroReferenceData(true))
-      } catch (err) {
-        section.setError(xeroRefusal(err, REFRESH_FALLBACK).message)
-      }
+      const outcome = await refreshListsKeepingEdits({
+        form,
+        accounts: chartOfAccounts,
+        items: xeroItems,
+        hutFeeCellKeys: allHutFeeCellKeys(rateTypes, ageTiers.map((t) => t.tier)),
+      })
+      if (outcome.referenceData) showXeroReferenceData(outcome.referenceData)
+      setRefreshAnnouncement(outcome.announcement)
+      setRefreshError(outcome.error)
     } finally {
       setRefreshingReferenceData(false)
     }
@@ -366,6 +402,7 @@ export function MappingsPanel({
   return (
     <div>
       {viewOnlyBanner}
+      <div role="status" className="sr-only">{refreshAnnouncement}</div>
     <SectionCard
       id={xeroSectionId("mappings")}
       title="Account Mappings"
@@ -399,6 +436,7 @@ export function MappingsPanel({
               {refreshingReferenceData ? "Refreshing..." : "Refresh Xero reference data"}
             </Button>
           </div>
+          {refreshError ? <p role="alert" className="text-sm text-danger">{refreshError}</p> : null}
           <h3 className="text-sm font-semibold text-foreground">Account Code Mappings</h3>
           {form ? ACCOUNT_MAPPING_KEYS.map((key) => (
             <AccountMappingRow

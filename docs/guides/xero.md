@@ -317,7 +317,9 @@ lists do not hold, such as an account archived or an item deleted in Xero,
 stays chosen and its own field says so, whether or not you are editing. The
 item list holds the items Xero has marked as sold, so an item no longer sold
 is flagged too. Choose another code, or refresh again if the account or item
-is new in Xero.
+is new in Xero. A refresh while editing leaves any message already on screen,
+such as a save that was only partly made, in place; if the refresh itself
+fails, it says so beside the Refresh button.
 
 Each account mapping offers only the kind of Xero account it can use: a bank
 mapping lists bank accounts, an income mapping lists revenue accounts, and so

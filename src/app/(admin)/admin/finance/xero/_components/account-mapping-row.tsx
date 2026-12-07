@@ -1,5 +1,6 @@
 "use client"
 
+import { useId } from "react"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   ACCOUNT_MAPPING_DEFAULTS,
@@ -9,13 +10,13 @@ import {
   groupAccountsForMappingKey,
   isCodeExplicitlyConfigured,
   mappingCodeClassViolation,
-  mappingCodeMissingFromChart,
   MAPPING_DESCRIPTIONS,
   MAPPING_LABELS,
   resolveAccountMappingSource,
   withIndefiniteArticle,
   type AccountMappingKey,
 } from "@/lib/xero-account-mapping-keys"
+import { codeNotInXeroList, NO_MAPPING_CODE } from "./mapping-code-lists"
 import type { AccountMappings, XeroAccount } from "./types"
 
 /** One account mapping on the Account Mapping screen: its label, its picker and its notices. */
@@ -52,7 +53,13 @@ export function AccountMappingRow({
   // #5235 review: the chart lists active accounts only, so a code it does not
   // list is archived, deleted, or newer than the chart. An empty chart (Xero
   // not connected, or nothing read yet) says nothing.
-  const unlisted = accounts.length > 0 && mappingCodeMissingFromChart(currentCode, accounts)
+  const unlisted = codeNotInXeroList(currentCode, accounts)
+  // Each notice shown is tied to the picker by `aria-describedby` (#5753), so
+  // a screen reader reads it with the field and not only in passing.
+  const noticeId = useId()
+  const wrongKindId = `${noticeId}-wrong-kind`
+  const unlistedId = `${noticeId}-unlisted`
+  const describedBy = [wrongKind ? wrongKindId : null, unlisted ? unlistedId : null].filter(Boolean).join(" ") || undefined
   const currentIsOutsideFilter =
     currentCode != null &&
     currentCode !== "" &&
@@ -90,10 +97,10 @@ export function AccountMappingRow({
       </div>
       <div className="col-span-2">
         {isEditingMappings ? (
-          <Select value={currentCode ?? "__none__"} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], code: value === "__none__" ? null : value } }))}>
-            <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} account`}><SelectValue placeholder="Select account..." /></SelectTrigger>
+          <Select value={currentCode ?? NO_MAPPING_CODE} onValueChange={(value) => setMappings((prev) => ({ ...prev, [mappingKey]: { ...prev[mappingKey], code: value === NO_MAPPING_CODE ? null : value } }))}>
+            <SelectTrigger aria-label={`${MAPPING_LABELS[mappingKey]} account`} aria-describedby={describedBy}><SelectValue placeholder="Select account..." /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="__none__"><span className="text-muted-foreground">Not configured (use default)</span></SelectItem>
+              <SelectItem value={NO_MAPPING_CODE}><span className="text-muted-foreground">Not configured (use default)</span></SelectItem>
               {groups.map((group) =>
                 group.heading ? (
                   <SelectGroup key={group.accountClass}>
@@ -116,7 +123,7 @@ export function AccountMappingRow({
           <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{matchedAccount ? `${matchedAccount.code} - ${matchedAccount.name}` : currentCode || <span className="text-muted-foreground">{ACCOUNT_MAPPING_DEFAULTS[mappingKey] ? "Not configured (using default)" : "Not configured"}</span>}</p>
         )}
         {wrongKind ? (
-          <p className="mt-1 text-xs text-warning-11">
+          <p id={wrongKindId} className="mt-1 text-xs text-warning-11">
             This code is not {withIndefiniteArticle(accountNoun)} account in the connected Xero
             organisation. Entries keep posting to it until you choose another account here, so
             choose {withIndefiniteArticle(accountNoun)} account, or refresh the chart of
@@ -124,7 +131,7 @@ export function AccountMappingRow({
           </p>
         ) : null}
         {unlisted ? (
-          <p className="mt-1 text-xs text-warning-11">
+          <p id={unlistedId} className="mt-1 text-xs text-warning-11">
             This code is not an active account in the connected Xero organisation: it may have been
             archived or deleted. Choose an active account here, or refresh the chart of accounts if
             the account is new.

@@ -57,12 +57,13 @@ vi.mock("@/components/ui/select", () => {
     children?: React.ReactNode;
   }) => {
     const trigger = React.Children.toArray(children).find(
-      (child): child is React.ReactElement<{ "aria-label"?: string }> =>
+      (child): child is React.ReactElement<{ "aria-label"?: string; "aria-describedby"?: string }> =>
         React.isValidElement(child) && child.type === SelectTrigger,
     );
     return (
       <select
         aria-label={trigger?.props["aria-label"]}
+        aria-describedby={trigger?.props["aria-describedby"]}
         value={value}
         onChange={(event) => onValueChange?.(event.target.value)}
       >
@@ -488,7 +489,16 @@ describe("MappingsPanel — Refresh Xero reference data (#5752, #5753)", () => {
 
   const ACCOUNT_NOT_LISTED = /This code is not an active account in the connected Xero organisation/;
   const ITEM_NOT_LISTED = /This code is not in the list of items read from the connected Xero organisation/;
-  const CELL_ITEM_NOT_LISTED = "Not in the Xero item list.";
+  const CELL_ITEM_NOT_LISTED = "Not in the Xero item list. Choose another item, or refresh.";
+  /** The text of the notices a picker names with `aria-describedby`, in order. */
+  const describedBy = (select: HTMLElement) =>
+    (select.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? `missing #${id}`);
+  /** The permanently mounted live region an edit-mode refresh announces through. */
+  const refreshStatus = () => document.querySelector('[role="status"].sr-only') as HTMLElement;
+  const NEWLY_NOT_LISTED = "Some codes chosen here are not in the refreshed Xero lists. Each is marked beside its field.";
 
   it("asks Xero for fresh accounts and items, which the opening load does not", async () => {
     mountPanel();
@@ -642,7 +652,9 @@ describe("MappingsPanel — Refresh Xero reference data (#5752, #5753)", () => {
     rejectNextRefresh = new Error("Failed to fetch Xero accounts");
 
     fireEvent.click(refreshButton());
-    expect((await screen.findByRole("alert")).textContent).toBe("Failed to fetch Xero accounts");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The Xero accounts and items were not refreshed, and your unsaved changes are kept. Failed to fetch Xero accounts",
+    );
     expect((joiningFee() as HTMLSelectElement).value).toBe("HUT-A");
     expect(saveButton().disabled).toBe(false);
 
@@ -650,5 +662,74 @@ describe("MappingsPanel — Refresh Xero reference data (#5752, #5753)", () => {
     await refreshWhileEditing();
     expect(screen.queryByRole("alert")).toBeNull();
     expect((joiningFee() as HTMLSelectElement).value).toBe("HUT-A");
+  });
+
+  it("a partial save's message survives a refresh while editing, and a retry still sends only the unsaved half", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    rejectNextPut = ITEM_CODE_URL;
+    rejection = new Error("Xero is unreachable");
+    fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toBe(itemCodesNotSaved("Xero is unreachable"));
+
+    await refreshWhileEditing();
+    expect(screen.getByRole("alert").textContent).toBe(itemCodesNotSaved("Xero is unreachable"));
+    expect((joiningFee() as HTMLSelectElement).value).toBe("HUT-A");
+
+    // A refresh that fails adds its own message and still leaves the partial save's.
+    rejectNextRefresh = new Error("Failed to fetch Xero accounts");
+    fireEvent.click(refreshButton());
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getAllByRole("alert")[0].textContent).toBe(itemCodesNotSaved("Xero is unreachable"));
+
+    fireEvent.click(saveButton());
+    await screen.findByText("Account mappings saved.");
+    expect(puts(ACCOUNTS_URL)).toBe(1);
+    expect(puts(ITEM_CODE_URL)).toBe(2);
+  });
+
+  it("each not-listed notice is tied to its picker by aria-describedby, only while it is shown", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.change(creditItemPicker(), { target: { value: "HUT-B" } });
+    fireEvent.change(joiningFee(), { target: { value: "HUT-B" } });
+    for (const picker of [accountPicker("Goodwill & Write-Offs"), creditItemPicker(), joiningFee()]) {
+      expect(picker.hasAttribute("aria-describedby")).toBe(false);
+    }
+
+    xeroChart = CHART.filter((account) => account.code !== "429");
+    xeroItems = ITEMS.filter((item) => item.code !== "HUT-B");
+    await refreshWhileEditing();
+
+    expect(describedBy(accountPicker("Goodwill & Write-Offs"))).toEqual([expect.stringMatching(ACCOUNT_NOT_LISTED)]);
+    expect(describedBy(creditItemPicker())).toEqual([expect.stringMatching(ITEM_NOT_LISTED)]);
+    expect(describedBy(joiningFee())).toEqual([CELL_ITEM_NOT_LISTED]);
+    // A picker whose code Xero still lists points at nothing.
+    expect(hutFeeCell("Winter").hasAttribute("aria-describedby")).toBe(false);
+
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    expect(joiningFee().hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("announces a notice a refresh newly raises through a status region that was mounted before it", async () => {
+    await startEditing();
+    const status = refreshStatus();
+    expect(status.textContent).toBe("");
+    fireEvent.change(joiningFee(), { target: { value: "HUT-B" } });
+
+    // A refresh that raises no new notice says nothing.
+    await refreshWhileEditing();
+    expect(refreshStatus()).toBe(status);
+    expect(status.textContent).toBe("");
+
+    xeroItems = ITEMS.filter((item) => item.code !== "HUT-B");
+    await refreshWhileEditing();
+    expect(refreshStatus()).toBe(status);
+    expect(status.textContent).toBe(NEWLY_NOT_LISTED);
+
+    // The same notice again is not news.
+    await refreshWhileEditing();
+    expect(status.textContent).toBe("");
   });
 });
