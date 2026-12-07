@@ -20,7 +20,7 @@
  */
 import { CARD_REFUND_SHORTFALL_ALERT_BODY, CARD_REFUND_SHORTFALL_ALERT_LEAD } from "@/lib/cancel-card-refund-shortfall-copy";
 import { JOINER_CANCEL_ORGANISER_ALERT_BODY, JOINER_CANCEL_ORGANISER_ALERT_LEAD } from "@/lib/joiner-cancel-organiser-alert-copy";
-import { JOURNAL_HAND_BACK_DISMISS_REFUSAL } from "@/lib/manual-refund-task-copy";
+import { HAND_BACK_DISMISS_GUIDANCE } from "@/lib/manual-refund-task-copy";
 
 /**
  * #2268 — compose an OPTIONAL line of an admin-editable plain-text email body.
@@ -329,11 +329,11 @@ export const DISPUTED_CANCELLATION_ALERT_BODY =
   "While the dispute is open, or if the club wins it, the club may still owe this refund: once the dispute is decided for the club, pay it by bank transfer and mark the task paid back. If the dispute is lost for at least the refund due, the cardholder already has the money back through their bank: dismiss the task with a note. It cannot be dismissed before then; if the dispute was lost for less, reduce the task by the lost amount and pay the rest.";
 
 /**
- * The cash situation's next step, shared by the HTML and the note. #4516 (owner decision, 14 Nov 2026): the task
- * is a bank or cash hand-back whose dismissal is refused for now, in the refusal's own words (`INV-SSOT`).
+ * The cash situation's next step, shared by the HTML and the note. #5355 (owner decisions, 14 and 15 Nov 2026): the
+ * task is a bank or cash hand-back whose Dismiss asks why, in the words every such alert uses (`INV-SSOT`).
  */
 export const CASH_HAND_BACK_ALERT_NEXT_STEP =
-  `Pay the member back, then mark the task complete on the payments board so the ledger records the refund. ${JOURNAL_HAND_BACK_DISMISS_REFUSAL}`;
+  `Pay the member back, then mark the task complete on the payments board so the ledger records the refund. ${HAND_BACK_DISMISS_GUIDANCE}`;
 
 /** A non-cash situation's lead and paragraph: the HTML's warning box and paragraph, and the note's (#4042, #4097, #3949). */
 export const manualRefundTaskAlertLeadAndBody = (situation: ManualRefundTaskAlertSituation): readonly [string, string] | null =>

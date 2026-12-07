@@ -24,6 +24,7 @@ import type { BookingNarrative, NarrativeEvent } from "@/lib/booking-narrative";
 import { formatCents } from "@/lib/utils";
 import type { CardRefundState, CardShortfallTaskStatuses } from "@/lib/manual-refund-task-settlement-rules";
 import { cardRefundClause, withClubFollowUp } from "@/lib/booking-card-refund-copy";
+import { declinedRefundKeptClause, raisedInErrorClosedClause } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CAPACITY_RACE_REFUND_EVENT_REASON, isCancelCardRefundEvent, isMadeBeforePaidAnotherWayEvent } from "@/lib/cancel-card-refund-event-reason";
 
 const STALLED_CARD_REFUND = "the card refund";
@@ -258,7 +259,9 @@ function cardShortfallClause(
       status === "COMPLETED"
         ? `${money(parts.bankCents)} was refunded to you by bank transfer`
         : status === "DISMISSED"
-          ? `the club has recorded the ${money(parts.bankCents)} as settled`
+          // #5355 (Q1): a bank part the member declined says so; (review LOW 5) one raised in error says it was closed.
+          ? statuses.declined?.bankPart ? declinedRefundKeptClause(money(parts.bankCents))
+            : statuses.raisedInError?.bankPart ? raisedInErrorClosedClause(money(parts.bankCents)) : `the club has recorded the ${money(parts.bankCents)} as settled`
           : `${money(parts.bankCents)} is being refunded to you by bank transfer`,
     );
   }
@@ -417,6 +420,18 @@ export function buildCancelledPostPaymentNarrative(
     settlementClause = joinClauses(clauses, "");
     accountedCents = keptCents + told.saidCents;
     if (told.stalled) followUps.push(STALLED_CARD_REFUND);
+  } else if (snapshot?.refundMethod === "manual" && settledAmountCents > 0 && (cardShortfallStatuses.declined?.handBackCents ?? 0) + (cardShortfallStatuses.raisedInError?.handBackCents ?? 0) > 0) {
+    // #5355 (Q1): the member declined the hand-back, so the club kept it; (review LOW 5) one raised in error was checked
+    // and closed, never "being refunded"; only a part neither covers is still being refunded.
+    const keptCents = Math.min(cardShortfallStatuses.declined?.handBackCents ?? 0, settledAmountCents);
+    const closedCents = Math.min(cardShortfallStatuses.raisedInError?.handBackCents ?? 0, settledAmountCents - keptCents);
+    const clauses = [
+      ...(keptCents > 0 ? [declinedRefundKeptClause(formatCents(keptCents, format))] : []),
+      ...(closedCents > 0 ? [raisedInErrorClosedClause(formatCents(closedCents, format))] : []),
+    ];
+    if (settledAmountCents > keptCents + closedCents) clauses.push(`${formatCents(settledAmountCents - keptCents - closedCents, format)} is being refunded to you by the club directly`);
+    if (retainedAmountCents > 0) clauses.push(`${formatCents(retainedAmountCents, format)} was retained`);
+    settlementClause = joinClauses(clauses, "");
   } else if (snapshot?.refundMethod === "manual" && settledAmountCents > 0) {
     // B5 (#2262): a cash / off-Xero settlement is handed back by a person, so
     // there is no settlement event YET — one is written when the club marks the

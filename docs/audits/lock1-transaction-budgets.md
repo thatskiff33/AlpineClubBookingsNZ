@@ -263,7 +263,7 @@ the opener's callback.
 | `lib/hut-leader-assignment-service.ts` | \$transaction | `applyHutLeaderAssignmentEditUnderLocks#1` | direct | defaults | budget |
 | `lib/internet-banking-payment-cron.ts` | \$transaction | `releaseOneHold#1` | direct | timeout 15 s only | budget |
 | `lib/late-capture-refund-hold.ts` | \$transaction | `holdLateCaptureForTreasurerIfRequired#1` | direct | defaults | budget |
-| `lib/manual-refund-task-dispute-reduction.ts` | \$transaction | `reduceDisputedHandBack#1` | direct | defaults (#4998) | budget |
+| `lib/manual-refund-task-dispute-reduction.ts` | \$transaction | `reduceDisputedHandBackOnce#1` | direct | defaults (#4998) | budget |
 | `lib/manual-refund-task-reopen.ts` | \$transaction | `reopenManualRefundTask#1` | direct | defaults | budget |
 | `lib/manual-refund-task-resolution.ts` | \$transaction | `resolveManualRefundTask#1` | direct | defaults | budget |
 | `lib/member-guest-consent-service.ts` | \$transaction | `respondToMemberGuestConsent#1` | direct | defaults | budget |
