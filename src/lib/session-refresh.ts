@@ -217,6 +217,7 @@ export async function refreshSessionToken(
           passedChallengeStillStands({
             officerSignInChallenge: officerClaims.officerSignInChallenge,
             twoFactorChallengeKind: token.twoFactorChallengeKind,
+            officerChallengeAnswered: token.officerChallengeAnswered,
           });
         token.twoFactorVerified = verifiedByChallenge;
         token.twoFactorVerifiedByChallenge = verifiedByChallenge;

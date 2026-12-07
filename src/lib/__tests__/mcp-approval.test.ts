@@ -166,7 +166,11 @@ describe("mcpAuthorizeParamsFromQuery", () => {
 
 describe("mcpApprovingSignIn", () => {
   it("carries when the approving sign-in happened", () => {
-    expect(mcpApprovingSignIn(memberUser)).toEqual({ sessionIssuedAt, twoFactorVerified: false });
+    expect(mcpApprovingSignIn(memberUser)).toEqual({
+      sessionIssuedAt,
+      twoFactorVerified: false,
+      officerChallengeAnswered: false,
+    });
   });
 
   it("counts two-factor only when the sign-in both needed and passed it", () => {
@@ -187,6 +191,24 @@ describe("mcpApprovingSignIn", () => {
     expect(
       mcpApprovingSignIn(user({ twoFactorRequired: false, officerSignInChallenge: true, twoFactorVerified: false }))
         ?.twoFactorVerified,
+    ).toBe(false);
+  });
+
+  // #4620: the approving session's refresh has already refused an emailed
+  // pass for a required officer, so only a verified officer session records it.
+  it("records that the officer challenge was answered only for a verified officer session", () => {
+    const user = (extra: object) => ({ ...(memberUser as object), ...extra }) as never;
+    expect(
+      mcpApprovingSignIn(user({ officerSignInChallenge: true, twoFactorVerified: true }))
+        ?.officerChallengeAnswered,
+    ).toBe(true);
+    expect(
+      mcpApprovingSignIn(user({ officerSignInChallenge: true, twoFactorVerified: false }))
+        ?.officerChallengeAnswered,
+    ).toBe(false);
+    expect(
+      mcpApprovingSignIn(user({ twoFactorRequired: true, twoFactorVerified: true }))
+        ?.officerChallengeAnswered,
     ).toBe(false);
   });
 

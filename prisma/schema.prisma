@@ -10456,6 +10456,12 @@ model McpGrant {
   sessionIssuedAt   DateTime
   /// Whether that browser session had passed its two-factor challenge.
   twoFactorVerified Boolean        @default(false)
+  /// Whether that pass also answered a required officer's challenge: an app,
+  /// a passkey or a recovery code, never an emailed code (#4620,
+  /// INV-AUTH-012). False on every connection approved before the column, so
+  /// a required officer's older connection is refused until they connect it
+  /// again.
+  officerChallengeAnswered Boolean @default(false)
   /// When an officer approved this connection on the screen that says the
   /// app can also act as an officer (ALP-719, owner decision #5305 item 1).
   /// Null for a member's approval and for any approval given before that

@@ -171,12 +171,16 @@ const OFFICER_CHALLENGE_KINDS = [
  * session that passed only the module's challenge with an emailed code, or
  * before the session recorded which challenge it passed, has not answered
  * it, so the refresh asks again rather than carrying the old pass forward.
+ * An AI app connection has no kind: it carries `officerChallengeAnswered`,
+ * recorded from the approving session (`McpGrant`).
  */
 export function passedChallengeStillStands(input: {
   officerSignInChallenge?: boolean | null;
   twoFactorChallengeKind?: unknown;
+  officerChallengeAnswered?: unknown;
 }): boolean {
   if (input.officerSignInChallenge !== true) return true;
+  if (input.officerChallengeAnswered === true) return true;
   return (OFFICER_CHALLENGE_KINDS as readonly unknown[]).includes(input.twoFactorChallengeKind);
 }
 

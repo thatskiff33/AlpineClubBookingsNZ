@@ -161,8 +161,9 @@ as a red flag and check the release notes before deploying.
 ### Officers must hold an authenticator app or a passkey (#4620)
 
 **Before the deploy: tell your officers.** This release switches officer
-sign-in on. There is no migration and no setting to change; the code turns it
-on for every installation.
+sign-in on. There is no setting to change; the code turns it on for every
+installation. The usual migration step adds one column with a default (whether
+an AI app connection's approval answered the officer challenge).
 
 Who it covers: every Full Admin, and every officer whose role can edit Finance
 or Support & System. A role editor can add or drop a custom role under
@@ -180,7 +181,7 @@ What officers see after the deploy:
 - **Their app or passkey at every sign-in,** even where the club-wide
   two-factor module is off. An officer who already holds one is asked for it on
   their next request after the deploy, and an AI app connection they approved
-  earlier must be approved again.
+  earlier must be approved again, after that app or passkey check.
 - **"Confirm it's you" before destructive admin actions** (restores,
   credentials, roles, erasure, refunds, the member export and the others listed
   in [Confirm it's you](SECURITY.md#confirm-its-you-4616)) when their last
