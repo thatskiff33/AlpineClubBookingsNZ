@@ -32,6 +32,7 @@ vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info:
 vi.mock("@/lib/manual-refund-task-hand-back-journal", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/manual-refund-task-hand-back-journal")),
   withdrawCreditedHandBackDebt: vi.fn(async () => { h.order.push("withdraw debt"); }),
+  restoreReopenedHandBackDebt: vi.fn(async () => { h.order.push("undo dismissal"); }),
 }));
 vi.mock("@/lib/member-credit", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-credit")),
@@ -63,7 +64,7 @@ import { giveImportedRefundAsCredit, IMPORTED_REFUND_CREDIT_STALE } from "@/lib/
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
 import { createCancellationCredit } from "@/lib/member-credit";
 import { applyLocalRefundAllocation } from "@/lib/payment-transactions";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
@@ -199,5 +200,33 @@ describe("giveImportedRefundAsCredit", () => {
     await expect(give()).resolves.toMatchObject({ memberEmailed: false });
     vi.mocked(sendImportedRefundCreditedEmail).mockResolvedValueOnce({ status: "queued" } as never);
     await expect(give()).resolves.toMatchObject({ memberEmailed: true });
+  });
+
+  // #5355 (review MEDIUM 2): a reopen an older server left unfinished (OPEN, still carrying its dismissal's outcome)
+  // is found after the task re-read and BEFORE anything this door locks further or claims, so its first run rolls
+  // back having written nothing; the reopen is finished in its own transaction, then the credit runs once more.
+  // MUTATION: dropping `assertNoUnfinishedReopen` from the door completes the task on the first run and fails this.
+  it("#5355: finishes an older server's unfinished reopen before its own claim, then gives the credit once", async () => {
+    const unfinished = importedTask({ dismissalOutcome: "RAISED_IN_ERROR", note: null, completedAt: null, completedByMemberId: null });
+    // The door's first re-read and the finish's re-read find it unfinished; the door's second run finds it finished.
+    h.tx.manualRefundTask.findUniqueOrThrow.mockResolvedValueOnce(unfinished).mockResolvedValueOnce(unfinished);
+
+    await expect(give()).resolves.toMatchObject({ taskId: "task-1", memberCreditId: "credit-1" });
+
+    expect(h.order).toEqual([
+      "lock(1)", "booking row",
+      "lock(1)", "booking row", "claim task", "undo dismissal", "audit", "commit",
+      "lock(1)", "booking row", "member credit", "payment row", "claim task", "allocate refund", "credit",
+      "withdraw debt", "xero note", "audit", "commit", "email",
+    ]);
+    expect(h.tx.manualRefundTask.updateMany.mock.calls[0]![0]).toEqual({
+      where: { id: "task-1", status: ManualRefundTaskStatus.OPEN, dismissalOutcome: "RAISED_IN_ERROR" },
+      data: { dismissalOutcome: null, setAsideAt: null, setAsideNote: null, setAsideByMemberId: null },
+    });
+    expect(restoreReopenedHandBackDebt).toHaveBeenCalledExactlyOnceWith(h.tx, { on: true }, expect.objectContaining({ origin: "OFFICER", actorMemberId: "officer-1" }));
+    expect(createCancellationCredit).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createAuditLog).mock.calls.map((call) => call[0].action)).toEqual([
+      "booking-payment.manual-refund-task.reopen", "booking-payment.manual-refund-task.give-as-credit",
+    ]);
   });
 });

@@ -21,6 +21,8 @@ import {
   writeWithLiveCharge,
 } from "./refund-family";
 import { postRefundObligation, refundDebtor } from "./refund-obligations";
+import { closeOutRevenue, postCloseOut } from "./refund-closes";
+import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 
 /**
  * BANK AND CASH HAND-BACKS, AND A KEPT LATE CAPTURE (#4516, Ledger M4d). The officer resolutions M4c left open.
@@ -237,6 +239,85 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
     reason: input.account === "CASH" ? "Hand-back paid in cash" : "Hand-back paid by bank transfer", legs, applications,
   }, { liveChargeCents: liveCharge });
   return posted + 1;
+}
+
+/**
+ * #5355 (`INV-PAY-175`, owner decisions of 14 Nov 2026 on #4516, Q4): a hand-back the member declined, so the club
+ * keeps it. Its live debt is closed out (`postCloseOut`, the part close's own rule): Dr refund payable for what is
+ * still open, Cr booking revenue for `amountCents` gross, taxed as the booking was (its tax anchor date), and
+ * collected from the receipts on the task's payment, oldest first, as far as they still hold money. Keyed by the
+ * chain tip of `refund-close-out:<task>`, so a hand-back kept, put back on the queue (`reverseHandBackCloseOut`) and
+ * kept again posts again, while a replay posts nothing. A second keep repeats the first's tax split
+ * (`closeOutRevenue`).
+ *
+ * A task raised before M4d on a booking whose R01 is in the journal has no R05 (review MEDIUM 1): the kept money is
+ * still the club's revenue, so it closes out unapplied, as `postUnappliedClose` posts a paid-another-way close whose
+ * debt the journal does not hold: Dr the owner's receivable (`evidence.unapplied`), Cr booking revenue, at the
+ * task's amount, under the same chain key, so a reopen reverses it and Mark paid then posts its R14 unapplied, as it
+ * would have without the keep. Posting nothing is right only when the journal is not active for the booking: an
+ * inactive journal, or no R01. Called after the dismissal's status claim, under its `lock(1)`,
+ * booking row and Payment row; a refusal rolls the dismissal back. A debt whose open cents differ from the task's
+ * amount (census-flagged drift) is not closed out at either figure: `"debt-differs"`, which the door refuses.
+ */
+export async function postHandBackCloseOut(tx: Db, context: BookingJournalContext, input: {
+  bookingId: string;
+  taskId: string;
+  paymentId: string | null;
+  amountCents: number;
+  actorMemberId: string;
+}): Promise<"posted" | "nothing" | "debt-differs"> {
+  if (isBookingJournalInactive(context) || input.amountCents <= 0) return "nothing";
+  if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return "nothing";
+  await lockMemberMoneyPayment(tx, input.bookingId);
+  const live = (await refundObligationChain(tx, "hand-back", input.taskId)).live;
+  const eventKey = await memberMoneyChainTip(tx, memberMoneyEventKeys.refundCloseOut(input.taskId));
+  if (await eventPosted(tx, eventKey)) return "nothing";
+  const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
+  const booking = { bookingId: input.bookingId, lodgeId };
+  const debtor = await refundDebtor(tx, input.bookingId, "booking-row");
+  const reason = "Hand-back declined by the member: the club keeps it";
+  if (!live) {
+    await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, reason,
+      source: { kind: "OFFICER_FACT", id: input.taskId, version: eventKey }, legs: [
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: input.amountCents, debtor, booking, evidence: { unapplied: true, recordId: input.taskId } },
+        await closeOutRevenue(tx, context, booking, input.taskId, input.amountCents),
+      ] }, { liveChargeCents: await readBookingLiveChargeCents(tx, input.bookingId) + input.amountCents });
+    return "posted";
+  }
+  if (refundFamilyOpenCents(await readMemberMoneyApplicationState(tx, input.bookingId), live) !== input.amountCents) return "debt-differs";
+  const tip = await refundFamilyTip(tx, context, booking, live, debtor);
+  if (!tip) throw new MemberMoneyPlanError([`hand-back ${input.taskId} names a refund debt with no live tip, so the club cannot keep it`]);
+  const rows = input.paymentId === null ? [] : await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId, amountCents: { gt: 0 } },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
+  const receipts = (await Promise.all(rows.map(async ({ id }) => {
+    const found = await receiptOfTransaction(tx, id);
+    return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
+  }))).flat();
+  return (await postCloseOut(tx, context, { booking, rootKey: live, tip, receipts, recordId: input.taskId, restCents: input.amountCents, eventKey,
+    actorMemberId: input.actorMemberId, reason })) > 0 ? "posted" : "nothing";
+}
+
+/**
+ * #5355: a kept hand-back put back on the queue owes the member again. Its live close-out is reversed exactly (the
+ * same copy-what-was-posted rule a restored debt follows, #5480), which reverses its application too, so the R05 it
+ * paid is open again for what it carried and nothing is decided again from the task. With the reopen's status claim
+ * and under its locks. No live close-out (a dismissal before #5355, or one whose journal posted nothing): nothing.
+ */
+export async function reverseHandBackCloseOut(tx: Db, context: BookingJournalContext, input: {
+  bookingId: string;
+  taskId: string;
+  actorMemberId: string | null;
+}): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(input.bookingId)))) return false;
+  await lockMemberMoneyPayment(tx, input.bookingId);
+  const eventKey = await memberMoneyChainTip(tx, memberMoneyEventKeys.refundCloseOut(input.taskId));
+  const kept = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true } } } });
+  if (!kept?.journal) return false;
+  await reverseMemberMoneyJournal(tx, context, { reversesJournalId: kept.journal.id, origin: "OFFICER", actorMemberId: input.actorMemberId,
+    source: { kind: "BOOKING", id: input.bookingId, version: memberMoneyEventKeys.reversal(kept.journal.id) },
+    reason: "Declined hand-back put back on the queue: the club no longer keeps it" });
+  return true;
 }
 
 /** The kept capture's chain tip, so a reversed keep can be posted again when the treasurer keeps it a second time. */

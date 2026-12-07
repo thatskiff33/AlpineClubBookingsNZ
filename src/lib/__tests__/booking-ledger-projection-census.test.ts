@@ -2283,6 +2283,21 @@ describe("#4120: a paid refund appeal on a cancelled booking is REFUND_APPEAL_PA
     expect(disagreements({ ...dismissed, lines: [...dismissed.lines, ...lined.lines.map((line) => ({ ...line, id: `stray-${line.id}` }))] })).toContain("PRICE");
   });
 
+  it("#5355: a hand-back dismissed as raised in error is never counted twice beside the refund it duplicated; a declined one always counts", () => {
+    const beside = (subject: BookingLedgerCensusRow, dismissalOutcome: "CLUB_KEEPS" | "RAISED_IN_ERROR") =>
+      ({ ...subject, tasks: [...subject.tasks, { ...subject.tasks[0]!, id: "task-dup", status: "DISMISSED" as const, dismissalOutcome }] });
+    // Alone, it is still the reason the ledger shows money not sent back.
+    const alone = cashCancelled("DISMISSED");
+    expect(identity({ ...alone, tasks: alone.tasks.map((task) => ({ ...task, dismissalOutcome: "RAISED_IN_ERROR" as const })) }, "PRICE"))
+      .toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "D2_DISMISSED_HAND_BACK", cents: 9_500 }] });
+    // A duplicate of a refund still owed: the open task explains the whole residual.
+    expect(identity(beside(cashCancelled("OPEN"), "RAISED_IN_ERROR"), "PRICE")).toMatchObject({ status: "CLASSIFIED", explainedBy: [{ name: "IN_FLIGHT_HAND_BACK", cents: 9_500 }] });
+    // A duplicate of a refund since paid back: nothing is left to explain.
+    expect(identity(beside(cashCancelled("COMPLETED"), "RAISED_IN_ERROR"), "PRICE").status).toBe("AGREE");
+    // MUTATION: money the club kept is never dropped to make a residual fit.
+    expect(identity(beside(cashCancelled("OPEN"), "CLUB_KEEPS"), "PRICE").status).toBe("DISAGREE");
+  });
+
   it("an appeal not yet paid back moves nothing: the ledger and the census agree", () => {
     expect(identity(bankAppeal("OPEN", 0), "PRICE").status).toBe("AGREE");
     expect(identity(cardAppeal(0, false), "PRICE").status).toBe("AGREE");

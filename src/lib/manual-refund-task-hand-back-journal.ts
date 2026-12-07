@@ -1,26 +1,34 @@
-import { ManualRefundTaskKind, type Prisma, type StripeDisputeStatus } from "@prisma/client";
+import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
-import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
-import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { isCancellationOwnHandBack, isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
-import { postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
+import {
+  postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut, withdrawRefundObligation,
+  type BookingJournalContext,
+} from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
   DISPUTED_HAND_BACK_FULLY_LOST_REDUCTION_REFUSAL, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_NOTHING_TO_REDUCE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL,
   DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND, DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND_REDUCTION,
   DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, DISPUTED_HAND_BACK_REDUCED_REFUSAL, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE,
-  disputedHandBackDismissRefusal, disputedHandBackReductionRefusal, JOURNAL_HAND_BACK_DISMISS_REFUSAL, NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
+  disputedHandBackDismissRefusal, disputedHandBackReductionRefusal, NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
 } from "@/lib/manual-refund-task-copy";
+import {
+  HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
+  type ClubKeepsExclusion, type HandBackDismissalReason, type HandBackDismissReason,
+} from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { disputeHoldsCapture, disputeIsLost } from "@/lib/stripe-dispute-note";
 
 /**
  * #4516 (Ledger M4d): WHICH MANUAL REFUND TASKS THE MEMBER-MONEY JOURNAL RECORDS AS A HAND-BACK DEBT, and the
  * journal steps `resolveManualRefundTask` takes for them. The raise posts the debt (R05, scope `hand-back`); a
- * completion pays it (R14). Dismissing a real bank or cash hand-back is refused for now (owner decision, 14 Nov
- * 2026), so its debt stays open until the task is paid. A card shortfall's part to check keeps its dismissal, and a
+ * completion pays it (R14). Dismissing a real bank or cash hand-back asks why (#5355, owner decisions, 14 and 15 Nov
+ * 2026: `handBackDismissReasons`), and each answer is recorded as what it is. A card shortfall's part to check keeps its dismissal, and a
  * disputed card payment's hand-back, a cancellation's or a dispute-held edit's, is dismissed once lost disputes cover
  * it (owner decisions, 15 Nov and 18 Nov 2026), lost cents counted once across the payment's tasks; either dismissal
  * withdraws its debt exactly. Which tasks those are is `manual-refund-task-hand-back-population.ts`. Split out of
@@ -39,11 +47,6 @@ export function isDismissibleCheckPart(task: HandBackFacts): boolean {
 
 /** The card disputes recorded on the task's booking (#5061, `readDisputesByBookingId`): id, status, cents and payment. */
 export type HandBackDisputes = readonly { stripeDisputeId: string; status: StripeDisputeStatus; amountCents: number; paymentId: string | null }[];
-
-/** A cancellation's own journal hand-back: not a card shortfall part, nor an edit's or an appeal's hand-back. */
-export function isCancellationOwnHandBack(task: HandBackFacts): boolean {
-  return isJournalHandBackTask(task) && !isNonCancellationHandBackTask(task) && cancelCardShortfallPart(task) === null;
-}
 
 /**
  * The disputes on this task's own payment. A group organiser's settlement dispute (no payment, filed against the
@@ -66,6 +69,8 @@ export function isDisputeLossHandBack(task: HandBackFacts): boolean {
 /** A task on the same payment, as the once-only allocation reads it: any status, its amounts and its age. */
 export type PaymentHandBackTask = HandBackFacts & {
   id: string; paymentId: string | null; status: string; createdAt: Date; amountCents: number | null; raisedAmountCents: number | null;
+  /** #5355: what a four-way dismissal recorded; absent or null on every other row. */
+  dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
 };
 
 /** What the dispute rules read for one task: the disputes on its booking and every task on its payment. */
@@ -75,11 +80,17 @@ export const NO_HAND_BACK_DISPUTES: HandBackDisputeContext = { disputes: [], pay
 /**
  * Lost cents one task has already taken off what the club owes: a dismissed one all it was raised for (the documented
  * step after a lost dispute was always to dismiss it, #5061), any other its reductions (raised less still owed, the
- * only change these tasks' amounts take).
+ * only change these tasks' amounts take). #5355: a four-way dismissal (`dismissalOutcome` set: the member declined it,
+ * or it was raised in error) was never a lost dispute's, so it took only its reductions.
  */
-export function lossAppliedByTask(task: Pick<PaymentHandBackTask, "status" | "amountCents" | "raisedAmountCents">): number {
+export function lossAppliedByTask(task: Pick<PaymentHandBackTask, "status" | "amountCents" | "raisedAmountCents" | "dismissalOutcome">): number {
   const raised = handBackRaisedCents(task);
-  return task.status === "DISMISSED" ? raised : Math.max(0, raised - (task.amountCents ?? 0));
+  return isLostDisputeDismissal(task) ? raised : Math.max(0, raised - (task.amountCents ?? 0));
+}
+
+/** A dismissal that applied lost cents, as the allocation and #5197's late win both read it (`INV-SSOT`): never a four-way one. */
+export function isLostDisputeDismissal(task: Pick<PaymentHandBackTask, "status" | "dismissalOutcome">): boolean {
+  return task.status === "DISMISSED" && !task.dismissalOutcome;
 }
 
 /** What a task was raised for: a legacy row with no `raisedAmountCents` was never reduced, so its amount. */
@@ -120,7 +131,8 @@ export async function readPaymentHandBackTasks(db: Pick<Prisma.TransactionClient
   if (paymentIds.length === 0) return [];
   return db.manualRefundTask.findMany({
     where: { paymentId: { in: [...paymentIds] } },
-    select: { id: true, paymentId: true, status: true, createdAt: true, amountCents: true, raisedAmountCents: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true },
+    select: { id: true, paymentId: true, status: true, createdAt: true, amountCents: true, raisedAmountCents: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
+      dismissalOutcome: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }
@@ -133,6 +145,13 @@ export async function readPaymentHandBackTasks(db: Pick<Prisma.TransactionClient
  */
 export type JournalHandBackDismissal = {
   refusal: string | null; withdraws: boolean; disputeLost: boolean;
+  /**
+   * #5355: a real bank or cash hand-back, whose Dismiss asks why (`handBackDismissReasons`): neither a card
+   * shortfall's part to check nor a disputed card payment's hand-back with a dispute on its payment (`INV-PAY-157`).
+   */
+  asksReason: boolean;
+  /** What the officer's reason records on the task (`dismissalOutcome`), or null: decided by the door, never the rule. */
+  outcome: ManualRefundTaskDismissalOutcome | null;
   reduction: { cents: number; lostDisputeIds: string[] } | null;
   /** Why the reduction is refused, in the officer's words, or null when `reduction` is offered. */
   reductionRefusal: string | null;
@@ -146,7 +165,7 @@ export type JournalHandBackDismissal = {
   markPaidRefusal: string | null;
 };
 const notThisRules: JournalHandBackDismissal = {
-  refusal: null, withdraws: false, disputeLost: false, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
+  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
   unappliedLostCents: 0, markPaidRefusal: null,
 };
 
@@ -159,7 +178,8 @@ const notThisRules: JournalHandBackDismissal = {
  *   refused and the officer may reduce it by exactly those cents instead, the rest still owed. An open dispute, or none
  *   lost, refuses Dismiss and Reduce; Mark paid refuses while this task may take lost cents, even beside an open
  *   dispute. A won dispute leaves it payable.
- * - Every other journal hand-back is refused until the four-way dismissal ships (owner decision, 14 Nov 2026, Q6).
+ * - Every other journal hand-back, a real bank or cash one, asks why (#5355, `handBackDismissReasons`); a disputed
+ *   card payment's with no amount recorded is refused, as the dispute rules have nothing to set a loss against.
  * An allowed dismissal withdraws the task's refund debt exactly. Any other task is not this rule's.
  */
 export function journalHandBackDismissal(task: PaymentHandBackTask, context: HandBackDisputeContext): JournalHandBackDismissal {
@@ -167,7 +187,8 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
   if (isDismissibleCheckPart(task)) return { ...notThisRules, withdraws: true };
   const refused = (refusal: string, reductionRefusal: string = NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL) => ({ ...notThisRules, refusal, reductionRefusal });
   const disputes = disputesOnTaskPayment(task, context.disputes);
-  if (!isDisputeLossHandBack(task) || disputes.length === 0 || task.amountCents === null) return refused(JOURNAL_HAND_BACK_DISMISS_REFUSAL);
+  if (!isDisputeLossHandBack(task) || disputes.length === 0) return { ...notThisRules, asksReason: true };
+  if (task.amountCents === null) return refused(HAND_BACK_DISMISS_NO_AMOUNT);
   const lost = disputes.filter((dispute) => disputeIsLost(dispute.status));
   // Counted before the open check (#4516 review): a dispute lost on one charge beside one still open on another.
   const share = disputeLossAvailableToTask(task, context);
@@ -191,6 +212,49 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
 }
 
 /**
+ * THE FOUR-WAY DISMISS RULE (#5355, `INV-PAY-175`, `INV-SSOT`): the reasons a real bank or cash hand-back's Dismiss
+ * offers (`asksReason`), in the dialog's order; none for any other task. The queue payload and the doors both ask it.
+ * - "Paid another way" and "not now", always.
+ * - "The member declined, so the club keeps it": on any such hand-back with an amount to keep (a cancellation's own,
+ *   a card shortfall's bank part) except an edit's refund (owner decision, 14 Nov 2026, Q3) and an approved appeal's
+ *   bank part (a lane decision, #5355; the owner's question is #5740): `clubKeepsExclusion`.
+ * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
+ *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
+ */
+export function handBackDismissReasons(task: PaymentHandBackTask, context: HandBackDisputeContext, bookingCancelled: boolean): HandBackDismissReason[] {
+  return dismissReasonsOf(task, journalHandBackDismissal(task, context), bookingCancelled);
+}
+
+/** The same rule over a dismissal already decided (`decideJournalHandBackDismissal`), as the doors hold it. */
+function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, dismissal: JournalHandBackDismissal, bookingCancelled: boolean): HandBackDismissReason[] {
+  if (!dismissal.asksReason) return [];
+  return HAND_BACK_DISMISS_REASONS.filter((reason) => {
+    if (reason === "club-keeps") return clubKeepsExclusion(task) === null;
+    if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled);
+    return true;
+  });
+}
+
+/**
+ * Why "the club keeps it" is not offered on a task, or null where it is: the one rule the dialog's list and the door's
+ * refusal both read (`INV-SSOT`, review LOW 4), each exclusion with its own message (`HAND_BACK_CLUB_KEEPS_NOT_OFFERED`).
+ */
+function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
+  if (isEditRefundHandBackTask(task)) return "edit";
+  if (isRefundRequestHandBackTask(task)) return "appeal";
+  // Defensive: no such task asks a reason today (neither is a journal hand-back), so nothing reaches this line.
+  if (isNonCancellationHandBackTask(task)) return "other-refund";
+  return (task.amountCents ?? 0) > 0 ? null : "no-amount";
+}
+
+/** The disputes on the task's booking, and every task on its payment when one is disputed: what the rule reads. */
+export async function readHandBackDisputeContext(tx: Prisma.TransactionClient, task: { bookingId: string; paymentId: string | null }): Promise<HandBackDisputeContext> {
+  const disputes = (await readDisputesByBookingId(tx, [task.bookingId])).get(task.bookingId) ?? [];
+  const onPayment = disputesOnTaskPayment(task, disputes).length > 0;
+  return { disputes, paymentTasks: onPayment && task.paymentId !== null ? await readPaymentHandBackTasks(tx, [task.paymentId]) : [] };
+}
+
+/**
  * The rule, asked by the dismissal door and the reduction door under their claim's locks, and by a completion,
  * which it refuses while this task may take lost cents (it would pay the lost part again). `lock(1)` and the booking
  * row are held; every door that applies lost cents (dismissal, reduction) holds `lock(1)`, so two officers on two
@@ -206,21 +270,49 @@ export async function decideJournalHandBackDismissal(tx: Prisma.TransactionClien
   task: PaymentHandBackTask & { bookingId: string },
   resolution: "completed" | "dismissed"): Promise<JournalHandBackDismissal> {
   if (!isJournalHandBackTask(task)) return notThisRules;
-  const readContext = async (): Promise<HandBackDisputeContext> => {
-    const disputes = (await readDisputesByBookingId(tx, [task.bookingId])).get(task.bookingId) ?? [];
-    const onPayment = disputesOnTaskPayment(task, disputes).length > 0;
-    return { disputes, paymentTasks: onPayment && task.paymentId !== null ? await readPaymentHandBackTasks(tx, [task.paymentId]) : [] };
-  };
+  const readContext = () => readHandBackDisputeContext(tx, task);
   if (resolution === "completed") {
     // #4516 review: Mark paid would pay again what the cardholder already has back. Read without the Payment row,
     // which a completion takes later (a cancellation's after its member-credit lock, `lockCancellationHandBackBeforeClaim`,
     // INV-LOCK-002; an edit's with its allocation); `lock(1)` already excludes every door that applies lost cents.
-    if (!isDisputeLossHandBack(task)) return notThisRules;
-    return { ...notThisRules, refusal: journalHandBackDismissal(task, await readContext()).markPaidRefusal };
+    // #5355: whether its Dismiss asks why, for "paid another way" (`withDismissReason`).
+    const dismissal = journalHandBackDismissal(task, isDisputeLossHandBack(task) ? await readContext() : NO_HAND_BACK_DISPUTES);
+    return { ...notThisRules, refusal: dismissal.markPaidRefusal, asksReason: dismissal.asksReason };
   }
-  if ((!isNonCancellationHandBackTask(task) || isDisputeLossHandBack(task)) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+  // #5355: every journal hand-back's dismissal takes its Payment row here, before the claim (completion's order).
+  if (task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
   return journalHandBackDismissal(task, isDisputeLossHandBack(task) ? await readContext() : NO_HAND_BACK_DISPUTES);
 }
+
+/**
+ * #5355 (`INV-PAY-175`): the officer's reason, checked against that decision under the same locks. A bank or cash
+ * hand-back (`asksReason`) is dismissed only with a reason that records something: "the member declined, so the club
+ * keeps it" where `dismissReasonsOf` offers it, or "raised in error". "Paid another way" is its completion, and
+ * "not now" never reaches a claim (`manual-refund-task-dismiss-reason.ts`). A reason on any other task, or a missing
+ * one here, is refused (400) before the claim. "Raised in error" on a cancelled booking's edit refund falls to the
+ * door's own after-cancel refusal (`INV-PAY-117`), which `dismissReasonsOf` mirrors.
+ */
+export function withDismissReason(task: HandBackFacts & { amountCents: number | null; booking: { status: string } }, dismissal: JournalHandBackDismissal,
+  resolution: "completed" | "dismissed", reason: HandBackDismissReason | null): JournalHandBackDismissal {
+  if (resolution === "completed") {
+    if (reason !== null && (reason !== "paid-another-way" || !dismissal.asksReason)) throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, 400);
+    return dismissal;
+  }
+  if (!dismissal.asksReason) {
+    if (reason !== null) throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, 400);
+    return dismissal;
+  }
+  if (reason !== "club-keeps" && reason !== "raised-in-error") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
+  const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
+  if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
+  return { ...dismissal, withdraws: reason === "raised-in-error", outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
+}
+
+/** #5355: what each reason that closes a task as DISMISSED writes in its `dismissalOutcome`. */
+const DISMISSAL_OUTCOME_OF_REASON: Readonly<Record<HandBackDismissalReason, ManualRefundTaskDismissalOutcome>> = {
+  "club-keeps": "CLUB_KEEPS",
+  "raised-in-error": "RAISED_IN_ERROR",
+};
 
 /** Whether the completion takes `lock(1)` and the booking row first: a late-capture approval or a journal hand-back. */
 export function takesHandBackJournalLocksFirst(head: HandBackFacts & { lateCaptureApprovalIntentId: string | null }): boolean {
@@ -246,25 +338,36 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
 }
 
 /**
- * An allowed dismissal of a journal hand-back (a part to check, or a disputed card payment's once its dispute is
- * lost): the member already has that money another way, so the debt the raise posted is withdrawn exactly, as the
- * 14 Nov 2026 decisions treat a refund debt raised for money that already went back ("raised in error or a
- * duplicate": cancelled exactly). Raised then dismissed, the journal is left as it was before the raise. With the
- * claim, so a lost claim leaves the debt; a journal refusal rolls the dismissal back. Every other dismissal posts
- * nothing.
+ * What an allowed dismissal of a journal hand-back records in the journal. With the claim, so a lost claim posts
+ * nothing; a journal refusal rolls the dismissal back. Every other dismissal posts nothing.
+ * - A part to check, or a disputed card payment's hand-back once its dispute is lost: the member already has that
+ *   money another way, so the debt the raise posted is withdrawn exactly, as the 14 Nov 2026 decisions treat a refund
+ *   debt raised for money that already went back ("raised in error or a duplicate": cancelled exactly). Raised then
+ *   dismissed, the journal is left as it was before the raise.
+ * - #5355 "raised in error" (`RAISED_IN_ERROR`): the same exact withdrawal, under the same key.
+ * - #5355 "the member declined, so the club keeps it" (`CLUB_KEEPS`): the debt is closed out to booking revenue
+ *   (`postHandBackCloseOut`), at the task's amount; refused (409, rolling the claim back) when the open debt differs.
  */
-export async function withdrawDismissedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
-  task: { id: string; bookingId: string };
+export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
+  task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
   dismissal: JournalHandBackDismissal;
   actingMemberId: string;
 }): Promise<void> {
-  const { task } = input;
-  if (!input.dismissal.withdraws) return;
+  const { task, dismissal } = input;
+  if (dismissal.outcome === "CLUB_KEEPS") {
+    const kept = await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,
+      actorMemberId: input.actingMemberId });
+    if (kept === "debt-differs") throw new ManualBookingPaymentError(HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, 409);
+    return;
+  }
+  if (!dismissal.withdraws) return;
   await withdrawRefundObligation(tx, journal, {
     bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId,
-    reason: input.dismissal.disputeLost
-      ? "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money"
-      : "Card refund shortfall part to check dismissed: the officer confirmed the member already has it",
+    reason: dismissal.outcome === "RAISED_IN_ERROR"
+      ? "Hand-back dismissed as raised in error: a duplicate, or a refund recorded elsewhere"
+      : dismissal.disputeLost
+        ? "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money"
+        : "Card refund shortfall part to check dismissed: the officer confirmed the member already has it",
     senderKeyPrefix: `hand-back-dismiss:${task.id}`,
     // A debt a lost dispute already reduced is no longer whole: its open rest is withdrawn instead of a reversal.
     part: { eventKey: memberMoneyEventKeys.handBackRestWithdrawn(task.id), amountCents: "open", debtorRead: "booking-row" },
@@ -319,15 +422,19 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
  * approved appeal's debt, which no dismissal withdraws today, would post again with the legs its reversed R05
  * carried (its concession against goodwill), never decided again from the task. With the reopen's status claim
  * and under its locks (`lock(1)`, the booking row, then any Payment row), as the dismissal took them. A task the
- * journal holds no hand-back debt for posts nothing, as before.
+ * journal holds no hand-back debt for posts nothing, as before. #5355: a hand-back the club kept because the member
+ * declined it (`CLUB_KEEPS`) has its close-out reversed first (`reverseHandBackCloseOut`), which leaves its R05 live
+ * and open again, so the restore then finds nothing withdrawn and posts nothing more; one dismissed as raised in error
+ * had its R05 withdrawn like any other dismissal, and is restored the same way.
  */
 export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
-  task: HandBackFacts & { id: string; bookingId: string; amountCents: number | null };
+  task: HandBackFacts & { id: string; bookingId: string; amountCents: number | null; dismissalOutcome: ManualRefundTaskDismissalOutcome | null };
   origin: "OFFICER" | "STRIPE";
   actorMemberId: string | null;
 }): Promise<void> {
   const { task } = input;
   if (!isJournalHandBackTask(task) || task.amountCents === null) return;
+  if (task.dismissalOutcome === "CLUB_KEEPS") await reverseHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, actorMemberId: input.actorMemberId });
   await restoreHandBackObligation(tx, journal, {
     bookingId: task.bookingId, taskId: task.id, amountCents: task.amountCents, origin: input.origin, actorMemberId: input.actorMemberId,
     reason: input.origin === "STRIPE"
