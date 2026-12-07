@@ -102,7 +102,7 @@ export type BookingInvoiceDownload =
   /** The club's module settings or tax schedule could not be read, so which document is the invoice is unknown. */
   | { kind: "SETTINGS_UNAVAILABLE" };
 
-/** Which of the booking's Xero documents a download asks for. */
+/** Which of the booking's documents a download asks for: the invoice, one credit note, or the statement (#5292). */
 export type BookingInvoiceDocument =
   | { kind: "INVOICE" }
   | { kind: "CREDIT_NOTE"; creditNoteId: string }
