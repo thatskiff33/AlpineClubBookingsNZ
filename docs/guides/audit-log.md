@@ -968,6 +968,28 @@ nightly check sends it. No Xero credit note is raised for it, because
 Xero never received that payment; record it by hand only if it was recorded
 there. A refund the app's own repair tool made is not one of these.
 
+**A refund of card money the booking's Xero invoice never received (#4322).**
+Some card payments never reach the booking's Xero invoice: a second payment
+for a booking that was already paid (refunded automatically, or kept for an
+officer to check), a card payment replaced by a bank transfer, or a payment
+the app never recorded as paid. When Stripe tells the app such a payment was
+refunded, the app records the refund and writes one
+`booking.payment.unreceived_capture_refunded` entry, category `payment`,
+severity `important`. It raises no Xero refund credit note, then or overnight,
+because a note would take out of Xero's Stripe account money that never went
+in. No email is sent.
+
+| Field | What it means |
+| --- | --- |
+| `paymentIntentId` | The card payment that was refunded |
+| `refundIds`, `refundedCents` | The Stripe refunds this entry records, and their total |
+| `reason` | Why the invoice never received the payment: `duplicate-refund` (a duplicate payment the app refunds itself), `superseded-on-bank-transfer` (a card payment replaced by a bank transfer) or `not-on-invoice` (a payment the invoice's own payment in Xero does not include) |
+| `creditNoteQueued` | Always `false` |
+
+If the payment was recorded in Xero by hand, record its refund there by hand
+too. A credit note raised for such a refund before this version is not
+removed: see [Maintenance](../MAINTENANCE.md) for what to check.
+
 ### Issue-report screenshot entries (#2703)
 
 A screenshot taken by somebody who had admin access is shown only to a Full
