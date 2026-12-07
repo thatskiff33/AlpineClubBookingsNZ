@@ -103,6 +103,8 @@ function fakeXero() {
       await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
       // #4705: the inbound reconcile's audit rows, its mirror's re-check slots, and its recount of the payment.
       await prisma.auditLog.deleteMany({ where: { targetId: PAYMENT_ID } });
+      // #3911: the officer's record of a paid status the recount could not confirm.
+      await prisma.auditLog.deleteMany({ where: { entityId: PAYMENT_ID, action: "xero.payment.paid-status-unconfirmed" } });
       await prisma.xeroSyncCursor.deleteMany({ where: { scope: { contains: P } } });
       await prisma.payment.updateMany({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 0, status: "SUCCEEDED" } });
     }
@@ -386,8 +388,12 @@ function fakeXero() {
         needsAttention: [],
       });
       expect(await accountNoteLinks()).toEqual([{ xeroObjectId: APPLIED_NOTE, active: false }]);
+      // #3911 (`INV-PAY-126`): this bank transfer has no payment record showing capture, so the recount takes the refund off
+      // but never guesses it paid: the status stays, and an officer is told once, with a durable audit row.
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { refundedAmountCents: true, status: true } }))
-        .toEqual({ refundedAmountCents: 0, status: "SUCCEEDED" });
+        .toEqual({ refundedAmountCents: 0, status: "PARTIALLY_REFUNDED" });
+      expect(await prisma.auditLog.findMany({ where: { entityId: PAYMENT_ID, action: "xero.payment.paid-status-unconfirmed" }, select: { severity: true, metadata: true } }))
+        .toEqual([{ severity: "critical", metadata: expect.objectContaining({ reason: "no-payment-records", statusLeft: "PARTIALLY_REFUNDED" }) }]);
       // A second apply finds nothing left to retire.
       await expect(repair.applyStaleAppliedCreditAccountNoteLinkRepair([PAYMENT_ID])).resolves.toMatchObject({ retired: [], notStale: [{ paymentId: PAYMENT_ID, reason: expect.any(String) }] });
 
