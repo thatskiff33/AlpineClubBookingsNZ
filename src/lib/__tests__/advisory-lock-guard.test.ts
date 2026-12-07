@@ -2326,7 +2326,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "prisma.$transaction(",
       "lockPaymentForRefundedTotal(tx, payment.id)",
       "writeLockedAllocation(tx, link, readingAt)",
-      "decideBankTransferRefundedColumns(tx, payment, written)",
+      "decideBankTransferRefundedTotal(tx, payment, written)",
       "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS",
     ]);
     expect(write).not.toMatch(/sendBankTransferFloorAlert|sendFloorAlerts|getClubFormat|notifyXeroSyncError/);
@@ -2352,7 +2352,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
     const afterTheWrites = ["writeCurrentCreditNoteAllocation(", "holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts)", "sendFloorAlerts(floorAlerts)"];
-    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "writeCurrentCreditNoteAllocation(link, decidedPaymentOf(link, byInvoiceId))", ...afterTheWrites.slice(1)]);
+    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)]);
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
     inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites]);
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
@@ -2361,7 +2361,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const tail = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note-reading-recount.ts")?.text ?? "");
     inOrder(tail, [
       "return withHeldFloorAlerts(async (held) => {",
-      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts })",
+      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts })",
       "const removal = await retireUnlistedCreditNoteAllocations({",
       "heldFloorAlerts: held.alerts,",
       "removal.decidedPaymentIds",
@@ -2371,7 +2371,8 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     ]);
     for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
       const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
-      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts,"]);
+      // #3911: the status writes' unproven payments are handed to the same recount.
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts,\n", "statusUnprovenPaymentIds,\n"]);
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.

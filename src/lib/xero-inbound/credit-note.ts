@@ -102,7 +102,9 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   });
   // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
   const statusFloorAlerts: BankTransferFloorAlert[] = [];
-  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts);
+  // #3911: and the payments a status write left with no proof of capture, for the recount to decide.
+  const statusUnprovenPaymentIds: string[] = [];
+  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts, statusUnprovenPaymentIds);
   // #4347: whether the note's account-credit rows, as the writes above left
   // them, still take this reading. One they refused (a stored void, a newer
   // snapshot) neither stamps a member's credit nor mirrors outside spend.
@@ -214,7 +216,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     })),
   ]);
 
-  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);
+  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts, statusUnprovenPaymentIds);
 
   // #4288: a LIVE reading's allocations and refund payments are as old as its
   // status, so neither is written for a payment whose refund-note row (either
@@ -280,6 +282,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     allocationLinks,
     linkedPaymentIds: [...paymentCandidates, ...accountCreditPayments].map((payment) => payment.id),
     statusFloorAlerts,
+    statusUnprovenPaymentIds,
   });
   const matchedPaymentIds = new Set(paymentCandidates.map((payment) => payment.id));
   // Audit-only entries naming the payments only the voided-mirror lookup found,

@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.writeCurrent.mockResolvedValue(undefined);
   // #5562: the removal also names a card payment its allocations reached, which only the recount decides.
-  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"], cardPaymentIds: ["payment-card"] });
+  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"], cardPaymentIds: ["payment-card"], unprovenPaymentIds: [] });
   h.mirrors.mockResolvedValue(["payment-mirror"]);
   h.modificationRefunds.mockResolvedValue(new Map([["payment-modified", 1_500]]));
   h.repair.mockResolvedValue({ matchedPayments: 4, updatedPayments: 2 });
@@ -94,5 +94,16 @@ describe("recountAfterCreditNoteReading (#5233)", () => {
       isModificationNote: true, allocationTargets: [], allocationLinks: [], linkedPaymentIds: ["payment-linked"], statusFloorAlerts: [],
     });
     expect(h.repair.mock.calls[0][0].directPaymentIds).toEqual(["payment-linked", "payment-removed"]);
+  });
+
+  it("#3911: and those a status write or an allocation write left with no proof of capture", async () => {
+    h.modificationRefunds.mockResolvedValue(new Map());
+    h.retireUnlisted.mockResolvedValue({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] });
+    h.writeCurrent.mockImplementation(async (_links: unknown, input: { unprovenPaymentIds?: string[] }) => void input.unprovenPaymentIds?.push("payment-allocated"));
+    await recountAfterCreditNoteReading({
+      creditNoteId: NOTE, creditNote: { status: CreditNote.StatusEnum.AUTHORISED, total: 50 }, readingMetadata: { status: "AUTHORISED" }, priorSnapshots: [],
+      isModificationNote: true, allocationTargets: [], allocationLinks: [], linkedPaymentIds: [], statusFloorAlerts: [], statusUnprovenPaymentIds: ["payment-status"],
+    });
+    expect(h.repair.mock.calls[0][0].directPaymentIds).toEqual(["payment-status", "payment-allocated"]);
   });
 });

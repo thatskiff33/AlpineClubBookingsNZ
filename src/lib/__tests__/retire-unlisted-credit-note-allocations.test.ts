@@ -365,6 +365,18 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     expect(mocks.sendFloorAlert).toHaveBeenCalledWith(alert, expect.anything());
   });
 
+  it("MUTATION (#3911): a write that left its payment with no proof of capture hands it to the sync's recount; one that decided a status does not", async () => {
+    mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
+    mocks.refundedTotalStatus.mockResolvedValueOnce({ status: null, unprovenUnrefund: "no-payment-records" });
+    const unproven: string[] = [];
+    await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, unprovenPaymentIds: unproven });
+    expect(unproven).toEqual(["pay-1"]);
+
+    const proven: string[] = [];
+    await writeCurrentCreditNoteAllocations([link], { isModificationNote: true, unprovenPaymentIds: proven });
+    expect(proven).toEqual([]);
+  });
+
   it("MUTATION (#4449 verify 3): a sync that throws still sends its held alerts, and the send never masks the error", async () => {
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 5_000 };
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));

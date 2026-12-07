@@ -45,7 +45,7 @@ import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status"
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
-import { type DecidedPayment, decideBankTransferRefundedTotal } from "./retire-unlisted-credit-note-allocations";
+import { type DecidedPayment, decideBankTransferRefundedTotal, type UnprovenPaymentIds } from "./retire-unlisted-credit-note-allocations";
 
 /** How often the write runs again when a newly committed allocation names a payment it did not hold. */
 const STATUS_WRITE_ATTEMPTS = 3;
@@ -97,12 +97,15 @@ const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
  * fixed order; the floor alerts its decisions return are pushed into
  * `heldFloorAlerts` after the commit, for the sync to send
  * (`withHeldFloorAlerts`). A sync that fails before then decides, and is
- * alerted, again on its retry.
+ * alerted, again on its retry. #3911: a payment a decision left with no proof
+ * of capture goes in `unprovenPaymentIds`, after the commit, for the sync's
+ * recount to decide its status.
  */
 export async function writeCreditNoteLinks(
   creditNoteId: string,
   links: readonly XeroObjectLinkInput[],
   heldFloorAlerts: BankTransferFloorAlert[],
+  unprovenPaymentIds?: UnprovenPaymentIds,
 ): Promise<void> {
   const noteLinks = links.filter((link) => link.role === MODIFICATION_CREDIT_NOTE_ROLE).sort(linkOrder);
   for (const link of links) {
@@ -119,19 +122,19 @@ export async function writeCreditNoteLinks(
     const payments = await paymentsCountingNote(creditNoteId);
     const paymentIds = [...new Set(payments.map((payment) => payment.id))].sort();
     try {
-      const floorAlerts = await prisma.$transaction(async (tx) => {
+      const decisions = await prisma.$transaction(async (tx) => {
         for (const paymentId of paymentIds) await lockPaymentForRefundedTotal(tx, paymentId);
         for (const link of noteLinks) await upsertXeroObjectLink(link, { store: tx });
         const namedNow = await paymentsCountingNote(creditNoteId, tx);
         if (namedNow.some((payment) => !paymentIds.includes(payment.id))) throw new PaymentNotHeldError();
-        const alerts: BankTransferFloorAlert[] = [];
-        for (const payment of payments) {
-          const alert = await decideBankTransferRefundedTotal(tx, payment, true);
-          if (alert) alerts.push(alert);
-        }
-        return alerts;
+        const decided: Array<{ paymentId: string; floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> = [];
+        for (const payment of payments) decided.push({ paymentId: payment.id, ...(await decideBankTransferRefundedTotal(tx, payment, true)) });
+        return decided;
       }, paymentIds.length > 0 ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
-      heldFloorAlerts.push(...floorAlerts);
+      for (const { paymentId, floorAlert, leftUnproven } of decisions) {
+        if (floorAlert) heldFloorAlerts.push(floorAlert);
+        if (leftUnproven) unprovenPaymentIds?.push(paymentId);
+      }
       return;
     } catch (err) {
       if (!(err instanceof PaymentNotHeldError)) throw err;

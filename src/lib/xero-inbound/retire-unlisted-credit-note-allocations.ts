@@ -98,7 +98,7 @@ export async function writeCurrentCreditNoteAllocation(
   return prisma.$transaction(async (tx) => {
     if (payment) await lockPaymentForRefundedTotal(tx, payment.id);
     const written = await writeLockedAllocation(tx, link, readingAt);
-    const decided = payment ? await decideBankTransferRefundedColumns(tx, payment, written) : { floorAlert: null, leftUnproven: false };
+    const decided = payment ? await decideBankTransferRefundedTotal(tx, payment, written) : { floorAlert: null, leftUnproven: false };
     return { written, ...decided };
   }, payment ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
 }
@@ -147,6 +147,16 @@ async function writeLockedAllocation(tx: Prisma.TransactionClient, link: XeroObj
   return true;
 }
 
+/** What deciding one bank-transfer payment's total returns: its floor alert, and whether it left an unproven status (#3911). */
+export type BankTransferRefundedDecision = { floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean };
+
+/**
+ * #3911: where a writer that holds only Payment rows collects the payments it
+ * left with no proof of capture, for the recount after its commit to decide
+ * (`directRecountPaymentIds`, `recountUnprovenPayments`).
+ */
+export type UnprovenPaymentIds = string[];
+
 /**
  * #4449: the bank-transfer payment's refunded total as its links now record
  * it, under the Payment row lock this transaction holds, through the step
@@ -170,27 +180,19 @@ async function writeLockedAllocation(tx: Prisma.TransactionClient, link: XeroObj
  * (`withHeldFloorAlerts`), so each payment is alerted once per sync attempt.
  * #5289 B: the outbound completion of a note's own allocation decides through
  * this too, under the Payment row it took first (`completeUnderPaymentRows`).
+ *
+ * #3911: `leftUnproven` says it wrote the figure and left the status because a
+ * total falling to nothing had no proof of capture (`unrefundedStatus`). Only
+ * the recount decides that status, under `lock(1)`, which this transaction
+ * cannot take after the Payment row, so every caller hands such a payment to a
+ * recount after its commit (`UnprovenPaymentIds`).
  */
 export async function decideBankTransferRefundedTotal(
   tx: Prisma.TransactionClient,
   target: DecidedPayment,
   linkWritten: boolean,
-): Promise<BankTransferFloorAlert | null> {
-  return (await decideBankTransferRefundedColumns(tx, target, linkWritten)).floorAlert;
-}
-
-/**
- * `decideBankTransferRefundedTotal`, also saying whether it left the status
- * because a total falling to nothing had no proof of capture (#3911,
- * `unrefundedStatus`): only the recount decides that status, under `lock(1)`,
- * which this transaction cannot take after the Payment row.
- */
-async function decideBankTransferRefundedColumns(
-  tx: Prisma.TransactionClient,
-  target: DecidedPayment,
-  linkWritten: boolean,
-): Promise<{ floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> {
-  const decidedNothing = { floorAlert: null, leftUnproven: false };
+): Promise<BankTransferRefundedDecision> {
+  const decidedNothing: BankTransferRefundedDecision = { floorAlert: null, leftUnproven: false };
   const payment = await tx.payment.findUnique({
     where: { id: target.id },
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, updatedAt: true, booking: { select: { organiserSettled: true } } },
@@ -316,16 +318,19 @@ function holdOrCollect(alert: BankTransferFloorAlert | null, held: BankTransferF
  * note's write names the payment `bankTransferPaymentIdsByInvoiceId` finds,
  * whose refunded total that write decides; its floor alert is held for the
  * sync (`withHeldFloorAlerts`) as soon as it returns or, with no holder, sent after the loop.
+ * #3911: a payment a write left with no proof of capture goes in `unprovenPaymentIds`.
  */
 export async function writeCurrentCreditNoteAllocations(
   links: readonly XeroObjectLinkInput[],
-  input: { isModificationNote: boolean; heldFloorAlerts?: BankTransferFloorAlert[] },
+  input: { isModificationNote: boolean; heldFloorAlerts?: BankTransferFloorAlert[]; unprovenPaymentIds?: UnprovenPaymentIds },
 ): Promise<void> {
   const byInvoiceId = await bankTransferPaymentIdsByInvoiceId(links, input.isModificationNote);
   const floorAlerts: BankTransferFloorAlert[] = [];
   for (const link of links) {
-    const { floorAlert } = await writeCurrentCreditNoteAllocation(link, decidedPaymentOf(link, byInvoiceId));
+    const target = decidedPaymentOf(link, byInvoiceId);
+    const { floorAlert, leftUnproven } = await writeCurrentCreditNoteAllocation(link, target);
     holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts);
+    if (target.payment && leftUnproven) input.unprovenPaymentIds?.push(target.payment.id);
   }
   await sendFloorAlerts(floorAlerts);
 }
