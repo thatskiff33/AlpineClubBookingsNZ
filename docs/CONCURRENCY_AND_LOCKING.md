@@ -6195,8 +6195,8 @@ commits, and a `Payment` write they made first fails the claim. The allocation
 write and the card-refund writer take the `Payment` row without `lock(1)`;
 they queue behind this transaction or move `updatedAt` first, which the claim
 sees. No provider call, formatting or alert send runs inside: the alert
-(`bank-transfer-paid-status-unconfirmed`) is returned and sent after the
-whole recount, and a lost claim returns none. No new key. The site is
+(`bank-transfer-paid-status-unconfirmed`, with its audit row) is returned and
+recorded and sent after the whole recount, and a lost claim returns none. No new key. The site is
 registered as `decideUnprovenUnrefund#1` (`advisory-lock-guard.test.ts`,
 `INV-LOCK-003`), which also pins the order above. Proved, with a settlement
 handed back or settled and a receipt recorded while the decision waits on

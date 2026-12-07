@@ -179,6 +179,13 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       });
     }
 
+    /** The durable record an officer can always find, whatever the hourly email window did. */
+    const unconfirmedRecords = () =>
+      prisma.auditLog.findMany({
+        where: { action: "xero.payment.paid-status-unconfirmed", entityId: PAYMENT_ID },
+        select: { category: true, severity: true, targetId: true, subjectMemberId: true, metadata: true },
+      });
+
     const payment = () => prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { refundedAmountCents: true, status: true } });
 
     /**
@@ -213,6 +220,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await syncVoided();
       expect(await payment()).toEqual({ refundedAmountCents: 0, status: "SUCCEEDED" });
       expect(unconfirmedAlerts()).toEqual([]);
+      expect(await unconfirmedRecords()).toEqual([]);
     });
 
     it.each(["PENDING", "REFUNDED"] as const)("MUTATION (unpaid joiner): under a combined settlement recorded %s, the void takes the refund off, leaves the status, and alerts an officer once", async (joinerUnder) => {
@@ -226,6 +234,9 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(alert!.errorMessage).toContain("credit note CN-3911");
       expect(alert!.errorMessage).toContain("left as PARTIALLY_REFUNDED");
       expect(alert!.errorMessage).toContain("the group organiser's transfer");
+      expect(await unconfirmedRecords()).toEqual([
+        { category: "xero", severity: "critical", targetId: BOOKING_ID, subjectMemberId: null, metadata: expect.objectContaining({ xeroCreditNoteId: NOTE_ID, reason: "organiser-settled-child", statusLeft: "PARTIALLY_REFUNDED" }) },
+      ]);
     });
 
     it("a joiner billed on the group's combined invoice follows the combined payment the same way: paid, SUCCEEDED; not paid, left with one alert", async () => {
@@ -255,6 +266,8 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       await syncVoided();
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).toEqual(before);
       expect(unconfirmedAlerts()).toHaveLength(1);
+      // The durable record is kept once per payment, note and reason: the replay adds none.
+      expect(await unconfirmedRecords()).toEqual([expect.objectContaining({ category: "xero", severity: "critical", metadata: expect.objectContaining({ reason: "no-payment-records" }) })]);
     });
 
     it("a payment whose own receipt shows the money arrived still returns to SUCCEEDED, with no alert", async () => {

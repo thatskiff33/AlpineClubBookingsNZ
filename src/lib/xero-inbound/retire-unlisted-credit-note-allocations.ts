@@ -92,14 +92,14 @@ function storedAllocationStampIsNewer(storedMetadata: unknown, readingAt: Date |
 export async function writeCurrentCreditNoteAllocation(
   link: XeroObjectLinkInput,
   options: { payment?: DecidedPayment } = {},
-): Promise<{ written: boolean; floorAlert: BankTransferFloorAlert | null }> {
+): Promise<{ written: boolean; floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> {
   const readingAt = readRefundNoteSnapshotAt(link.metadata);
   const { payment } = options;
   return prisma.$transaction(async (tx) => {
     if (payment) await lockPaymentForRefundedTotal(tx, payment.id);
     const written = await writeLockedAllocation(tx, link, readingAt);
-    const floorAlert = payment ? await decideBankTransferRefundedTotal(tx, payment, written) : null;
-    return { written, floorAlert };
+    const decided = payment ? await decideBankTransferRefundedColumns(tx, payment, written) : { floorAlert: null, leftUnproven: false };
+    return { written, ...decided };
   }, payment ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
 }
 
@@ -176,12 +176,27 @@ export async function decideBankTransferRefundedTotal(
   target: DecidedPayment,
   linkWritten: boolean,
 ): Promise<BankTransferFloorAlert | null> {
+  return (await decideBankTransferRefundedColumns(tx, target, linkWritten)).floorAlert;
+}
+
+/**
+ * `decideBankTransferRefundedTotal`, also saying whether it left the status
+ * because a total falling to nothing had no proof of capture (#3911,
+ * `unrefundedStatus`): only the recount decides that status, under `lock(1)`,
+ * which this transaction cannot take after the Payment row.
+ */
+async function decideBankTransferRefundedColumns(
+  tx: Prisma.TransactionClient,
+  target: DecidedPayment,
+  linkWritten: boolean,
+): Promise<{ floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> {
+  const decidedNothing = { floorAlert: null, leftUnproven: false };
   const payment = await tx.payment.findUnique({
     where: { id: target.id },
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, updatedAt: true, booking: { select: { organiserSettled: true } } },
   });
-  if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return null;
-  if ((await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return null;
+  if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return decidedNothing;
+  if ((await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return decidedNothing;
   const linked = await decideLinkedRefundedTotalCents(tx, [payment]);
   const decided = await decideXeroRefundedColumns(tx, {
     payment,
@@ -189,12 +204,12 @@ export async function decideBankTransferRefundedTotal(
     correctionCents: linked.get(payment.id)?.correctionCents ?? 0,
     creditNoteId: target.creditNoteId,
   });
-  const floorAlert = decided.floorAlert;
+  const result = { floorAlert: decided.floorAlert, leftUnproven: decided.unprovenUnrefund !== null };
   const changes = {
     ...(decided.refundedAmountCents !== payment.refundedAmountCents ? { refundedAmountCents: decided.refundedAmountCents } : {}),
     ...(decided.status && decided.status !== payment.status ? { status: decided.status } : {}),
   };
-  if (Object.keys(changes).length === 0 && !linkWritten) return floorAlert;
+  if (Object.keys(changes).length === 0 && !linkWritten) return result;
   // A claim on the row as re-read under its lock (`INV-LOCK-002`). The lock
   // means nothing can move it in between, so a lost claim is a broken
   // invariant: thrown, it rolls back the allocation write with it, and the
@@ -206,7 +221,7 @@ export async function decideBankTransferRefundedTotal(
     data: { ...changes, updatedAt },
   });
   if (claimed.count !== 1) throw new Error(`Refunded-total claim lost under the Payment row lock (#4449): ${payment.id}`);
-  return floorAlert;
+  return result;
 }
 
 /**
@@ -320,9 +335,9 @@ export async function writeCurrentCreditNoteAllocations(
  * whose totals it decided, and (#5562) for a cancelled reading the card
  * payments its allocations reached, whose totals only the recount decides.
  */
-export type RetiredAllocations = { retired: number; decidedPaymentIds: string[]; cardPaymentIds: string[] };
+export type RetiredAllocations = { retired: number; decidedPaymentIds: string[]; cardPaymentIds: string[]; unprovenPaymentIds: string[] };
 
-const retiredNothing = (): RetiredAllocations => ({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [] });
+const retiredNothing = (): RetiredAllocations => ({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] });
 
 /**
  * The payments a note's sync hands its recount by id
@@ -330,16 +345,19 @@ const retiredNothing = (): RetiredAllocations => ({ retired: 0, decidedPaymentId
  * mirror its void turned off (#4291), and, #5289 A, for a cancelled reading
  * the payments its removal decided or the card payments its allocations
  * reached (#5562), which
- * nothing else finds once their links are off. Each once.
+ * nothing else finds once their links are off; and, #3911, whatever the
+ * reading, the payments a removal left in a refunded status with no proof of
+ * capture, whose status only the recount decides (and alerts on). Each once.
  */
 export function directRecountPaymentIds(input: {
   linkedPaymentIds: readonly string[];
   voidedMirrorPaymentIds: readonly string[];
   status: unknown;
   removedPaymentIds: readonly string[];
+  unprovenPaymentIds?: readonly string[];
 }): string[] {
   const removed = isIncludedRefundCreditNoteStatus(input.status) ? [] : input.removedPaymentIds;
-  return [...new Set([...input.linkedPaymentIds, ...input.voidedMirrorPaymentIds, ...removed])];
+  return [...new Set([...input.linkedPaymentIds, ...input.voidedMirrorPaymentIds, ...removed, ...(input.unprovenPaymentIds ?? [])])];
 }
 
 /**
@@ -398,11 +416,12 @@ export async function retireUnlistedCreditNoteAllocations(input: {
   const readingAt = readRefundNoteSnapshotAt(input.readingMetadata);
   let retired = 0;
   const decidedPaymentIds = new Set<string>();
+  const unprovenPaymentIds = new Set<string>();
   const floorAlerts: BankTransferFloorAlert[] = [];
   for (const { link, invoiceId, paymentId } of unlisted) {
     // A removal's own write carries only its snapshot stamp, so its alert is told the note here.
     const payment = input.isModificationNote && paymentId ? { id: paymentId, invoiceId, creditNoteId: input.creditNoteId } : undefined;
-    const { written: turnedOff, floorAlert } = await writeCurrentCreditNoteAllocation(
+    const { written: turnedOff, floorAlert, leftUnproven } = await writeCurrentCreditNoteAllocation(
       {
         ...link,
         active: false,
@@ -413,9 +432,10 @@ export async function retireUnlistedCreditNoteAllocations(input: {
     );
     if (turnedOff) retired += 1;
     if (payment) decidedPaymentIds.add(payment.id);
+    if (payment && leftUnproven) unprovenPaymentIds.add(payment.id);
     holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts);
   }
   await sendFloorAlerts(floorAlerts);
   const cardPaymentIds = cancelled ? await readCardPaymentsCountingNoteAllocations(input.creditNoteId, prisma) : [];
-  return { retired, decidedPaymentIds: [...decidedPaymentIds], cardPaymentIds };
+  return { retired, decidedPaymentIds: [...decidedPaymentIds], cardPaymentIds, unprovenPaymentIds: [...unprovenPaymentIds] };
 }

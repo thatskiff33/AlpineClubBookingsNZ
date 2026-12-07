@@ -2485,14 +2485,18 @@ such record, and the recount decides them in one short transaction under
 
 Otherwise the refunded figure still follows Xero (within the bank-transfer
 floor, `INV-ADDPAY-021`), the status is left as it is, and an officer gets one
-alert per payment per recount, sent after the commit:
+alert per payment per recount, sent after the commit. The email shares the
+one-an-hour limit of every Xero alert, so a critical `xero` audit row
+(`xero.payment.paid-status-unconfirmed`, one per payment, note and reason)
+is written first as the record an officer can always find:
 
 | Alert type | When | What the officer does |
 | --- | --- | --- |
 | `bank-transfer-paid-status-unconfirmed` | A voided note took the last refund off a joiner whose combined payment is not paid, or off a payment with no records. The message names the payment, the booking and the note. | Check the bank for the transfer (the organiser's, for a joiner) before treating the booking as paid, and correct the payment by hand. |
 
 The allocation write holds the `Payment` row without `lock(1)`, so it writes
-the figure and leaves the status for the recount. A
+the figure and leaves the status for the recount; a removal that leaves a
+payment this way hands it to the recount even on a live reading. A
 card payment is never un-refunded here (F5). Pinned by
 `xero-credit-note-repairs.test.ts`, `xero-refunded-columns.test.ts`,
 `retire-unlisted-credit-note-allocations.test.ts` and

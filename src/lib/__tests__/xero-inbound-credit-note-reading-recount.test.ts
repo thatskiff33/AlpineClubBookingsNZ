@@ -85,4 +85,14 @@ describe("recountAfterCreditNoteReading (#5233)", () => {
     expect(h.repair.mock.calls[0][0].directPaymentIds).toEqual(["payment-linked"]);
     expect(h.sendAlert).not.toHaveBeenCalled();
   });
+
+  it("#3911: still recounts, for a live reading, a removed payment its removal left with no proof of capture, so its status is decided and alerted", async () => {
+    h.modificationRefunds.mockResolvedValue(new Map());
+    h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed", "payment-proven"], cardPaymentIds: [], unprovenPaymentIds: ["payment-removed"] });
+    await recountAfterCreditNoteReading({
+      creditNoteId: NOTE, creditNote: { status: CreditNote.StatusEnum.AUTHORISED, total: 50 }, readingMetadata: { status: "AUTHORISED" }, priorSnapshots: [],
+      isModificationNote: true, allocationTargets: [], allocationLinks: [], linkedPaymentIds: ["payment-linked"], statusFloorAlerts: [],
+    });
+    expect(h.repair.mock.calls[0][0].directPaymentIds).toEqual(["payment-linked", "payment-removed"]);
+  });
 });

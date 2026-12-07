@@ -57,10 +57,10 @@ export async function recountAfterCreditNoteReading(input: {
     const voidedMirrorPaymentIds = isIncludedRefundCreditNoteStatus(creditNote.status) ? [] : await findPaymentIdsWithCancelledRefundNoteMirror(creditNoteId);
 
     // #5289 A: a cancelled reading's removed payments are found nowhere else; the recount decides them again,
-    // #5562: and the card payments its allocations reached.
+    // #5562: and the card payments its allocations reached; #3911: and, live or not, those left with no proof of capture.
     const directPaymentIds = directRecountPaymentIds({
       linkedPaymentIds: input.linkedPaymentIds, voidedMirrorPaymentIds, status: creditNote.status,
-      removedPaymentIds: [...removal.decidedPaymentIds, ...removal.cardPaymentIds],
+      removedPaymentIds: [...removal.decidedPaymentIds, ...removal.cardPaymentIds], unprovenPaymentIds: removal.unprovenPaymentIds,
     });
     held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()]);
     const refundedPaymentRepair = await repairRefundedPaymentBusinessState({

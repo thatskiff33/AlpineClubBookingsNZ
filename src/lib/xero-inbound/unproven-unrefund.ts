@@ -29,7 +29,9 @@
  * alert is sent after the whole recount (`sendLastDecisionFloorAlerts`).
  */
 import { PaymentStatus, type Prisma } from "@prisma/client";
+import { createAuditLog } from "@/lib/audit";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import logger from "@/lib/logger";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -38,6 +40,8 @@ import { type UnprovenUnrefund, unrefundedStatus } from "./modification-note-ref
 
 /** The alert type of a refunded status left in place because nothing proves the payment was received. */
 export const PAID_STATUS_UNCONFIRMED_ERROR_TYPE = "bank-transfer-paid-status-unconfirmed";
+/** Its durable record's audit action (`recordPaidStatusUnconfirmed`). */
+const PAID_STATUS_UNCONFIRMED_AUDIT_ACTION = "xero.payment.paid-status-unconfirmed";
 
 /** A status left unconfirmed, held until the recount's transactions have committed (`sendPaidStatusUnconfirmedAlert`). */
 export type PaidStatusUnconfirmedAlert = {
@@ -126,11 +130,59 @@ export function paidStatusUnconfirmedMessage(alert: PaidStatusUnconfirmedAlert):
   return `Bank-transfer payment ${alert.paymentId} on booking ${alert.bookingId}: the refunds Xero accounts for on it fell to nothing${found}. ${why} The payment was left as ${alert.statusLeft} with nothing refunded; it was not marked paid or unpaid. ${check}`;
 }
 
-/** Sent outside any transaction; one alert an hour across every Xero sync error (`notifyXeroSyncError`), which never throws. */
+/**
+ * The durable record, as #3792's refused allocation change keeps one: the email
+ * is limited to one an hour across every Xero error type (`notifyXeroSyncError`),
+ * so an unrelated alert can suppress it, and this critical `xero` audit row is
+ * what an officer can always find (the audit log, filtered to `xero`). One row
+ * per payment, note and reason, so a replayed sync adds none. Best-effort: a
+ * failed write is logged and never undoes the decision.
+ */
+async function recordPaidStatusUnconfirmed(alert: PaidStatusUnconfirmedAlert, errorMessage: string): Promise<void> {
+  try {
+    const recorded = await prisma.auditLog.findFirst({
+      where: {
+        action: PAID_STATUS_UNCONFIRMED_AUDIT_ACTION,
+        entityId: alert.paymentId,
+        AND: [
+          { metadata: { path: ["xeroCreditNoteId"], equals: alert.creditNoteId ?? "" } },
+          { metadata: { path: ["reason"], equals: alert.reason } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (recorded) return;
+    await createAuditLog({
+      action: PAID_STATUS_UNCONFIRMED_AUDIT_ACTION,
+      targetId: alert.bookingId,
+      // No subject member: the row is for officers, and a subject would put
+      // its summary on the member's own timeline (INV-PRIV-018).
+      entityType: "Payment",
+      entityId: alert.paymentId,
+      category: "xero",
+      severity: "critical",
+      outcome: "failure",
+      summary: "Bank-transfer payment's paid status left unconfirmed after a Xero credit note change",
+      details: errorMessage,
+      metadata: {
+        source: "xero-inbound-credit-note",
+        xeroCreditNoteId: alert.creditNoteId ?? "",
+        reason: alert.reason,
+        statusLeft: alert.statusLeft,
+      },
+    });
+  } catch (err) {
+    logger.error({ err, paymentId: alert.paymentId, creditNoteId: alert.creditNoteId }, "Failed to record a bank-transfer paid status left unconfirmed (#3911)");
+  }
+}
+
+/** Recorded, then sent, outside any transaction; the email is one an hour across every Xero sync error (`notifyXeroSyncError`), which never throws. */
 export async function sendPaidStatusUnconfirmedAlert(alert: PaidStatusUnconfirmedAlert): Promise<void> {
+  const errorMessage = paidStatusUnconfirmedMessage(alert);
+  await recordPaidStatusUnconfirmed(alert, errorMessage);
   await notifyXeroSyncError({
     errorType: PAID_STATUS_UNCONFIRMED_ERROR_TYPE,
     operation: `inbound-credit-note-repair:${alert.creditNoteId ?? `recount:${alert.paymentId}`}`,
-    errorMessage: paidStatusUnconfirmedMessage(alert),
+    errorMessage,
   });
 }

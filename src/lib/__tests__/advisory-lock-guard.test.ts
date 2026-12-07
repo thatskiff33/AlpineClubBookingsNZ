@@ -2314,7 +2314,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "prisma.$transaction(",
       "lockPaymentForRefundedTotal(tx, payment.id)",
       "writeLockedAllocation(tx, link, readingAt)",
-      "decideBankTransferRefundedTotal(tx, payment, written)",
+      "decideBankTransferRefundedColumns(tx, payment, written)",
       "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS",
     ]);
     expect(write).not.toMatch(/sendBankTransferFloorAlert|sendFloorAlerts|getClubFormat|notifyXeroSyncError/);

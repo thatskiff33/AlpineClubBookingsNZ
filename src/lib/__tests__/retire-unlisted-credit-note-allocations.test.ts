@@ -225,7 +225,7 @@ describe("writeCurrentCreditNoteAllocation (#4447)", () => {
         ...removed,
         metadata: { ...removed.metadata, providerUpdatedAt: EARLY },
       }),
-    ).resolves.toEqual({ written: false, floorAlert: null });
+    ).resolves.toEqual({ written: false, floorAlert: null, leftUnproven: false });
     expect(mocks.createMany).toHaveBeenCalledTimes(1);
     expect(mocks.lock).toHaveBeenCalledTimes(1);
     expect(mocks.upsert).not.toHaveBeenCalled();
@@ -237,7 +237,7 @@ describe("writeCurrentCreditNoteAllocation (#4447)", () => {
       metadata: { ...removed.metadata, providerUpdatedAt: EARLY },
     });
     const link = { ...removed, metadata: { ...removed.metadata, providerUpdatedAt: LATE } };
-    await expect(writeCurrentCreditNoteAllocation(link)).resolves.toEqual({ written: true, floorAlert: null });
+    await expect(writeCurrentCreditNoteAllocation(link)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: false });
     expect(mocks.upsert).toHaveBeenCalledWith(link, { store: expect.anything() });
   });
 });
@@ -302,7 +302,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
   });
 
   it("MUTATION (INV-LOCK-002): locks the Payment row before the allocation row, and decides the total after the write", async () => {
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: null });
+    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: false });
     expect(steps).toEqual(["lock Payment", "reserve allocation", "lock allocation", "write allocation", "decide"]);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ maxWait: expect.any(Number) }));
   });
@@ -325,14 +325,14 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 5_000, correctionCents: 0 }]]));
     // A newer stamp already on the row: this reading writes no link.
     mocks.findUnique.mockResolvedValue({ active: true, metadata: snapshot("AUTHORISED", "2099-01-01T00:00:00.000Z") });
-    await expect(writeCurrentCreditNoteAllocation({ ...link, metadata: { ...link.metadata, ...snapshot("AUTHORISED", EARLY) } }, target)).resolves.toEqual({ written: false, floorAlert: null });
+    await expect(writeCurrentCreditNoteAllocation({ ...link, metadata: { ...link.metadata, ...snapshot("AUTHORISED", EARLY) } }, target)).resolves.toEqual({ written: false, floorAlert: null, leftUnproven: false });
     expect(paymentUpdate).not.toHaveBeenCalled();
   });
 
   it("returns the floor's alert for the caller to send after the commit (INV-ADDPAY-021)", async () => {
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 15_000, floorCents: 20_000 };
     mocks.floor.mockResolvedValue({ cents: 20_000, alert });
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert });
+    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
     expect(mocks.floor).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ creditNoteId: NOTE, xeroDerivedCents: 15_000 }));
     expect(mocks.sendFloorAlert).not.toHaveBeenCalled();
   });
@@ -342,7 +342,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 5_000 };
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     mocks.floor.mockResolvedValue({ cents: 5_000, alert });
-    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert });
+    await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: alert, leftUnproven: false });
   });
 
   it("the sync's writes hold their alerts for after its recount, which sends only those for payments it did not decide", async () => {
@@ -410,6 +410,12 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     expect(directRecountPaymentIds({ linkedPaymentIds: [], voidedMirrorPaymentIds: [], removedPaymentIds: ["pay-removed"], status: "VOIDED" })).toEqual(["pay-removed"]);
   });
 
+  it("MUTATION (#3911): a removal that left a payment with no proof of capture hands it to the recount, live reading or not", () => {
+    const input = { linkedPaymentIds: ["pay-linked"], voidedMirrorPaymentIds: [], removedPaymentIds: ["pay-removed"], unprovenPaymentIds: ["pay-removed"] };
+    expect(directRecountPaymentIds({ ...input, status: "AUTHORISED" })).toEqual(["pay-linked", "pay-removed"]);
+    expect(directRecountPaymentIds({ ...input, status: "VOIDED" })).toEqual(["pay-linked", "pay-removed"]);
+  });
+
   it("with no holder, a write held at the floor sends its alert itself, once", async () => {
     const alert = { paymentId: "pay-1", bookingId: "booking-1", creditNoteId: NOTE, creditNoteNumber: null, xeroDerivedCents: 0, floorCents: 2_000 };
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
@@ -433,7 +439,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     async (unprovenUnrefund) => {
       mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
       mocks.refundedTotalStatus.mockResolvedValue({ status: null, unprovenUnrefund });
-      await writeCurrentCreditNoteAllocation(link, target);
+      await expect(writeCurrentCreditNoteAllocation(link, target)).resolves.toEqual({ written: true, floorAlert: null, leftUnproven: true });
       expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, updatedAt: expect.any(Date) } });
     },
   );
@@ -518,7 +524,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
 
     it("MUTATION: a modification note's removal takes the Payment row first and decides the total, as its write does", async () => {
       mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
-      await expect(retireRemoved(true)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: [] });
+      await expect(retireRemoved(true)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: [], unprovenPaymentIds: [] });
       expect(steps).toEqual(["lock Payment", "lock allocation", "write allocation"]);
       expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, status: "SUCCEEDED", updatedAt: expect.any(Date) } });
       // A live reading hands the recount no allocated payment: the note still counts where it is allocated.
@@ -536,8 +542,15 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
       expect(mocks.sendFloorAlert).toHaveBeenCalledWith(expect.objectContaining({ creditNoteId: NOTE }), expect.anything());
     });
 
+    it("MUTATION (#3911): a live reading's removal that left its payment with no proof of capture returns it for the recount to decide", async () => {
+      mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
+      mocks.refundedTotalStatus.mockResolvedValue({ status: null, unprovenUnrefund: "organiser-settled-child" });
+      await expect(retireRemoved(true)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: [], unprovenPaymentIds: ["pay-1"] });
+      expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, updatedAt: expect.any(Date) } });
+    });
+
     it("any other note's removal takes the allocation row only", async () => {
-      await expect(retireRemoved(false)).resolves.toEqual({ retired: 1, decidedPaymentIds: [], cardPaymentIds: [] });
+      await expect(retireRemoved(false)).resolves.toEqual({ retired: 1, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] });
       expect(steps).toEqual(["lock allocation", "write allocation"]);
       expect(paymentUpdate).not.toHaveBeenCalled();
     });
@@ -550,7 +563,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
         return ["pay-card"];
       });
       // Even an invoice the cancelled reading still named stays listed for nothing.
-      await expect(retireRemoved(true, status)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: ["pay-card"] });
+      await expect(retireRemoved(true, status)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: ["pay-card"], unprovenPaymentIds: [] });
       expect(mocks.cardPayments).toHaveBeenCalledWith(NOTE, expect.anything());
       expect(steps).toEqual(["lock Payment", "lock allocation", "write allocation", "read card payments"]);
       expect(mocks.upsert).toHaveBeenCalledWith(
@@ -561,7 +574,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     });
 
     it("MUTATION (#5289 A): a reading with no status is not a cancelled one: it turns nothing off and decides no total", async () => {
-      await expect(retireRemoved(true, null)).resolves.toEqual({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [] });
+      await expect(retireRemoved(true, null)).resolves.toEqual({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] });
       expect(mocks.findMany).not.toHaveBeenCalled();
       expect(steps).toEqual([]);
       expect(mocks.upsert).not.toHaveBeenCalled();
