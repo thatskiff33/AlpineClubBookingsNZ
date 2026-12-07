@@ -786,7 +786,7 @@ describe("a refund debt reversed after its owner merged away (#5191)", () => {
   const releaseClaim = async (t: T) => [await t.withdraw("refund-request", "appeal", "appeal"), await t.withdraw("hand-back", "appeal-task", "appeal")];
   /** A card refund shortfall's part to check (no concession): Dr AR, Cr RP on the owner. */
   const checkPart = (t: T) => postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "check-task", amountCents: 700, origin: "APP", debtorRead: "booking-row" });
-  /** Its dismissal, as `withdrawDismissedHandBackDebt` asks: nothing paid, so the whole R05 is reversed. */
+  /** Its dismissal, as `recordHandBackDismissal` asks: nothing paid, so the whole R05 is reversed. */
   const dismiss = (t: T) => withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "check-task", reason: "dismissed",
     senderKeyPrefix: "hand-back-dismiss:check-task", part: { eventKey: keys.handBackRestWithdrawn("check-task"), amountCents: "open", debtorRead: "booking-row" } });
 

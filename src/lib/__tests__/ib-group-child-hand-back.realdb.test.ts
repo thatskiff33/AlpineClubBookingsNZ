@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-census-report";
 import { HAND_BACK_CENSUS_CLASSES, memberMoneyEventKeys } from "@/lib/member-money";
+import { HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { cleanHistories, historyNames, postHistoryEdit, seedHistoryFixtures } from "@/lib/__tests__/support/booking-ledger-history";
 import {
   cancelGroupHistory,
@@ -156,14 +157,15 @@ const complete = (taskId: string) =>
     { taskId, resolution: "completed", note: null, actingMemberId: NAMES.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
     CLUB_FORMAT_TEST,
   );
-const dismiss = (taskId: string) =>
-  resolution.resolveManualRefundTask({ taskId, resolution: "dismissed", note: "settled another way", actingMemberId: NAMES.officerId, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+const dismiss = (taskId: string, dismissReason: "raised-in-error" | null = null) =>
+  resolution.resolveManualRefundTask({ taskId, resolution: "dismissed", note: "settled another way", actingMemberId: NAMES.officerId, recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
 /**
- * #4516 (owner decision, 14 Nov 2026): an officer's dismissal of a journal hand-back is refused for now. The reopen
- * cases below start from a row an earlier release (or the old colour mid-deploy) dismissed, so it is written as that.
+ * #4516, #5355 (owner decisions, 14 and 15 Nov 2026): an officer's dismissal of a journal hand-back needs its reason.
+ * The reopen cases below start from a row an earlier release (or the old colour mid-deploy) dismissed with none, so it
+ * is written as that.
  */
 const dismissedBeforeRefusal = async (taskId: string) => {
-  await expect(dismiss(taskId)).rejects.toMatchObject({ status: 409, message: copy.JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+  await expect(dismiss(taskId)).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
   expect((await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).status).toBe("OPEN");
   await prisma.manualRefundTask.update({ where: { id: taskId }, data: { status: "DISMISSED", note: "settled another way", completedAt: new Date(), completedByMemberId: NAMES.officerId } });
 };
@@ -287,7 +289,7 @@ const money = async (bookingId: string) =>
     // The plan halves each child's refundable base, the edited one net of the $15 still promised.
     const plan = (await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } })).refundPlan;
     expect(plan).toEqual({ [edited!]: (GROUP_CHILD_CENTS - EDIT_CENTS) / 2, [other!]: GROUP_CHILD_CENTS / 2 });
-    await expect(dismiss(live)).rejects.toMatchObject({ status: 409, message: copy.editRefundHandBackDismissAfterCancelMessage(GROUP_PAID) });
+    await expect(dismiss(live, "raised-in-error")).rejects.toMatchObject({ status: 409, message: copy.editRefundHandBackDismissAfterCancelMessage(GROUP_PAID) });
     // Until it is paid, the census holds it as money the cancel counted as going back.
     expect(about(await census(), edited!)).toEqual({ ...NOTHING, classes: ["IN_FLIGHT_HAND_BACK:PRICE"] });
 

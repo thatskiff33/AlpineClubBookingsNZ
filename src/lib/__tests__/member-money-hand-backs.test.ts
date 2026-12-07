@@ -1,13 +1,14 @@
 /**
  * Unit witnesses for M4d's hand-back engine (#4516): R05 for a hand-back task, R14 when it is marked paid (applied to
- * its R05, unapplied without one, the excess on the receivable), the late-capture keep and its reversal. The real plan
+ * its R05, unapplied without one, the excess on the receivable), the late-capture keep and its reversal, and (#5355)
+ * a declined hand-back's close-out and its reversal. The real plan
  * builder, store and engine run against the in-memory journal (`support/member-money-memory-db.ts`);
  * `member-money-hand-backs.realdb.test.ts` proves the completion door, and its refused dismissal, against PostgreSQL.
  */
 import { describe, expect, it, vi } from "vitest";
 import logger from "@/lib/logger";
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
-import { postBookingReceipts, postHandBackObligation, postHandBackPayment, postKeptCapture, restoreHandBackObligation, reverseKeptCapture, withdrawRefundObligation } from "@/lib/member-money/doors";
+import { postBookingReceipts, postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, restoreHandBackObligation, reverseHandBackCloseOut, reverseKeptCapture, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
@@ -333,5 +334,116 @@ describe("part of a hand-back's debt withdrawn (#4516, owner decision 15 Nov 202
     expect(t.applied(keys.handBackPaid(TASK))).toBe(5_000);
     expect(open(t)).toBe(0);
     expect(t.caps()).toEqual([]);
+  });
+});
+
+describe("a hand-back the member declined, so the club keeps it (#5355, INV-PAY-175)", () => {
+  type T = Awaited<ReturnType<typeof setup>>;
+  const CLOSE_OUT = keys.refundCloseOut(TASK);
+  const keepIt = (t: T, amountCents = 8_000, ctx: Parameters<typeof postHandBackCloseOut>[1] = context) =>
+    postHandBackCloseOut(t.db.tx, ctx, { bookingId: t.id, taskId: TASK, paymentId: `${t.id}-payment`, amountCents, actorMemberId: OFFICER });
+  const putBack = (t: T, ctx: Parameters<typeof reverseHandBackCloseOut>[1] = context) =>
+    reverseHandBackCloseOut(t.db.tx, ctx, { bookingId: t.id, taskId: TASK, actorMemberId: OFFICER });
+  const closeOuts = (t: T) => t.db.rows("memberMoneyEvent").map((e) => String(e.eventKey)).filter((key) => key.startsWith(CLOSE_OUT));
+  /** What the member is owed (negative) or owes on the receivable, over every journal line. */
+  const receivable = (t: T) => t.db.rows("memberMoneyLine", { account: "MEMBER_RECEIVABLE" })
+    .reduce((sum, line) => sum + (line.side === "DEBIT" ? 1 : -1) * Number(line.amountCents), 0);
+  /** Not registered for GST on any date, so a fresh charge under it is untaxed whatever its tax anchor date. */
+  const UNTAXED = memberMoneyTestContext({
+    taxSchedule: [{ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2000-01-01") }],
+  });
+  /** A paid booking cancelled keeping 2000 before M4d: no R05, so the 8000 owed back is a credit on the receivable. */
+  const owedBackBeforeM4d = async () => {
+    const t = await setup();
+    await t.capture(10_000);
+    await t.cancel(2_000);
+    return t;
+  };
+
+  it("closes its live debt out to booking revenue, taxed as the booking, once", async () => {
+    const t = await owedBack();
+    expect(await keepIt(t)).toBe("posted");
+    // round(8000 x 0.15 / 1.15) = 1043 GST; 6957 net revenue.
+    expect(t.linesOf(CLOSE_OUT)).toEqual(["CREDIT BOOKING_REVENUE 6957", "CREDIT GST_PAYABLE 1043", "DEBIT REFUND_PAYABLE 8000"]);
+    expect(t.applied(CLOSE_OUT)).toBe(8_000);
+    expect(t.family(t.root)).toMatchObject({ paid: 8_000 });
+    expect(await keepIt(t)).toBe("nothing"); // a replay posts nothing
+    expect(closeOuts(t)).toEqual([CLOSE_OUT]);
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("MUTATION: a debt whose open cents differ from the task's amount is closed out at neither figure", async () => {
+    const t = await owedBack();
+    expect(await keepIt(t, 7_000)).toBe("debt-differs");
+    expect(closeOuts(t)).toEqual([]);
+    expect(t.family(t.root)).toMatchObject({ paid: 0 });
+  });
+
+  it("MUTATION: with no R05 in the journal (a task raised before M4d) it closes out unapplied, and the member is owed nothing", async () => {
+    const t = await owedBackBeforeM4d();
+    expect(receivable(t)).toBe(-8_000);
+    expect(await keepIt(t)).toBe("posted");
+    expect(t.linesOf(CLOSE_OUT)).toEqual(["CREDIT BOOKING_REVENUE 6957", "CREDIT GST_PAYABLE 1043", "DEBIT MEMBER_RECEIVABLE 8000"]);
+    expect(t.applied(CLOSE_OUT)).toBe(0);
+    expect(receivable(t)).toBe(0);
+    expect(await keepIt(t)).toBe("nothing");
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("posts nothing for an inactive journal, no money, or a booking whose R01 is not in the journal", async () => {
+    const t = await owedBack();
+    expect(await keepIt(t, 8_000, INACTIVE)).toBe("nothing");
+    expect(await keepIt(t, 0)).toBe("nothing");
+    const db = new MemberMoneyMemoryDb();
+    db.seed("booking", { id: "legacy", lodgeId: LODGE, createdAt: new Date(FROZEN_TEST_CLOCK_BASE_ISO), memberId: A, organisationId: null });
+    expect(await postHandBackCloseOut(db.tx, context, { bookingId: "legacy", taskId: TASK, paymentId: null, amountCents: 8_000, actorMemberId: OFFICER })).toBe("nothing");
+    expect(await reverseHandBackCloseOut(db.tx, context, { bookingId: "legacy", taskId: TASK, actorMemberId: OFFICER })).toBe(false);
+    expect(db.rows("memberMoneyEvent")).toEqual([]);
+    expect(closeOuts(t)).toEqual([]);
+  });
+
+  it("put back on the queue, the close-out is reversed exactly once and the debt is open again", async () => {
+    const t = await owedBack();
+    await keepIt(t);
+    expect(await putBack(t, INACTIVE)).toBe(false);
+    expect(await putBack(t)).toBe(true);
+    expect(t.db.rows("memberMoneyJournal", { reversesJournalId: t.journalOf(CLOSE_OUT)!.id })).toHaveLength(1);
+    expect(t.family(t.root)).toMatchObject({ paid: 0 });
+    expect(await putBack(t)).toBe(false); // nothing live is left to reverse
+    expect(t.caps()).toEqual([]);
+    // Owed again, it can be paid back like any other hand-back.
+    expect(await t.pay(8_000, [t.row.id])).toBeGreaterThan(0);
+    expect(t.applied(keys.handBackPaid(TASK))).toBe(8_000);
+  });
+
+  it("reverses nothing where nothing was kept", async () => {
+    const t = await owedBack();
+    expect(await putBack(t)).toBe(false);
+    expect(t.db.rows("memberMoneyJournal").filter((journal) => journal.reversesJournalId)).toEqual([]);
+  });
+
+  it("MUTATION: kept again after a reopen, it posts under the chain's next key with the first close-out's tax split", async () => {
+    const t = await owedBack();
+    await keepIt(t);
+    await putBack(t);
+    // The second keep runs where a fresh charge would be untaxed: the copy, not the setting, decides its split.
+    expect(await keepIt(t, 8_000, UNTAXED)).toBe("posted");
+    const [first, second, ...rest] = closeOuts(t);
+    expect([first, rest]).toEqual([CLOSE_OUT, []]);
+    expect(second).not.toBe(CLOSE_OUT);
+    expect(t.linesOf(second!)).toEqual(["CREDIT BOOKING_REVENUE 6957", "CREDIT GST_PAYABLE 1043", "DEBIT REFUND_PAYABLE 8000"]);
+    expect(t.family(t.root)).toMatchObject({ paid: 8_000 });
+    expect(await keepIt(t, 8_000, UNTAXED)).toBe("nothing");
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("CONTROL: a different amount kept after a reopen is a fresh charge, split under the context it is posted in", async () => {
+    const t = await owedBackBeforeM4d();
+    await keepIt(t);
+    await putBack(t);
+    expect(receivable(t)).toBe(-8_000);
+    expect(await keepIt(t, 5_000, UNTAXED)).toBe("posted");
+    expect(t.linesOf(closeOuts(t)[1]!)).toEqual(["CREDIT BOOKING_REVENUE 5000", "DEBIT MEMBER_RECEIVABLE 5000"]);
+    expect(receivable(t)).toBe(-3_000);
   });
 });

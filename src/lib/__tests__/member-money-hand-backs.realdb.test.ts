@@ -7,7 +7,7 @@ import { HAND_BACK_CENSUS_CLASSES, memberMoneyEventKeys, postMemberMoneyEvent, r
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
-import { JOURNAL_HAND_BACK_DISMISS_REFUSAL } from "@/lib/manual-refund-task-copy";
+import { HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
@@ -15,9 +15,9 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 
 /**
- * #4516 (Ledger M4d, owner decision 14 Nov 2026, Q6): a real bank or cash hand-back the journal holds as a debt cannot
- * be dismissed until the four-way dismissal ships. Proved on PostgreSQL through the real `resolveManualRefundTask`: the
- * refused dismissal leaves the task OPEN and its R05 open, writes no journal batch and no audit row, and a later
+ * #4516 (Ledger M4d), #5355 (owner decisions 14 and 15 Nov 2026): a real bank or cash hand-back the journal holds as a
+ * debt is dismissed only with a reason (`hand-back-dismiss-reasons.realdb.test.ts` proves each). Proved on PostgreSQL
+ * through the real `resolveManualRefundTask`: a dismissal with no reason is refused, leaves the task OPEN and its R05 open, writes no journal batch and no audit row, and a later
  * "Mark paid" posts R14 applied to that same R05. A card shortfall's part to check keeps its dismissal (owner decision,
  * 15 Nov 2026), which withdraws its R05 exactly, so raising and dismissing it leaves the journal as it was.
  *
@@ -149,7 +149,7 @@ async function cleanup() {
   await db.member.deleteMany({ where: { id: { startsWith: MERGE_MEMBERS } } });
 }
 
-(RUN ? describe : describe.skip)("M4d bank and cash hand-backs on PostgreSQL: dismissal refused for now (#4516)", { timeout: 60_000 }, () => {
+(RUN ? describe : describe.skip)("M4d bank and cash hand-backs on PostgreSQL: a dismissal needs its reason (#4516, #5355)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     assertSafeRaceDbUrl(url, "M4d hand-backs");
@@ -174,8 +174,8 @@ async function cleanup() {
     expect(await family(id, r05)).toMatchObject({ paid: 0 });
     const batchesBefore = await db.memberMoneyEvent.count({ where: { sourceIdentity: { in: [id, taskId] } } });
 
-    // MUTATION: deleting the refusal in `resolveManualRefundTask` fails here: the claim writes DISMISSED.
-    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    // MUTATION: deleting the reason check (`withDismissReason`) fails here: the claim writes DISMISSED.
+    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
     expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "OPEN", note: null, completedAt: null, completedByMemberId: null });
     expect((await eventOf(r05))?.journal?.reversedBy).toBeNull();
@@ -258,8 +258,8 @@ async function cleanup() {
     expect(await balance(id, "MEMBER_RECEIVABLE")).toBe(receivableBefore + 6_000);
     expect(await db.auditLog.count({ where: { targetId: id, action: "booking-payment.manual-refund-task.dismiss" } })).toBe(1);
 
-    // MUTATION: deleting the refusal fails here: the bank part would be DISMISSED.
-    await expect(resolve(bank.taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    // MUTATION: deleting the reason check fails here: the bank part would be DISMISSED.
+    await expect(resolve(bank.taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
     expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: bank.taskId } })).toMatchObject({ status: "OPEN", completedAt: null });
     expect((await eventOf(bankR05))?.journal?.reversedBy).toBeNull();
     expect(await db.auditLog.count({ where: { targetId: id, action: "booking-payment.manual-refund-task.dismiss" } })).toBe(1);
@@ -338,7 +338,7 @@ async function cleanup() {
     raceSession.current = { user: { id: ADMIN, role: "ADMIN" } };
     try {
       const { GET } = await import("@/app/api/admin/payments/manual-refund-tasks/route");
-      const body = await (await GET(new NextRequest("http://localhost/api/admin/payments/manual-refund-tasks"))).json() as { tasks: Array<{ id: string; journalHandBackDismissRefusal: string | null; disputedHandBackLost: boolean }> };
+      const body = await (await GET(new NextRequest("http://localhost/api/admin/payments/manual-refund-tasks"))).json() as { tasks: Array<{ id: string; journalHandBackDismissRefusal: string | null; disputedHandBackLost: boolean; dismissReasons: string[] }> };
       return body.tasks.find((t) => t.id === taskId);
     } finally {
       raceSession.current = null;
@@ -409,9 +409,10 @@ async function cleanup() {
       stripeEventId: `evt_${id}_settlement` } });
 
     // MUTATION: counting every dispute on the booking (not only the task's payment's) fails here: it would dismiss.
-    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
     expect((await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId)))?.journal?.reversedBy).toBeNull();
-    expect(await queuePreview(taskId)).toMatchObject({ journalHandBackDismissRefusal: JOURNAL_HAND_BACK_DISMISS_REFUSAL, disputedHandBackLost: false });
+    // #5355: so it asks the four-way reasons, as any bank or cash hand-back does.
+    expect(await queuePreview(taskId)).toMatchObject({ journalHandBackDismissRefusal: null, disputedHandBackLost: false, dismissReasons: ["paid-another-way", "club-keeps", "raised-in-error", "not-now"] });
   });
 
   describe("a dispute lost for part of the hand-back (owner decision, 15 Nov 2026, comment 6893252570)", () => {

@@ -14,6 +14,7 @@ import {
   manualRefundTaskKindAllowsSettlement,
 } from "@/lib/manual-refund-task-settlement-rules";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
+import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import type { SettlementDirectionValue } from "@/lib/stored-night-price-repair";
 
 /**
@@ -45,6 +46,7 @@ export async function recordManualRefundTaskClosureAudit({
   settlementRoute,
   settlementDirection,
   bankRefundVoidAnswer = null,
+  dismissReason = null,
   store,
 }: {
   task: {
@@ -71,6 +73,8 @@ export async function recordManualRefundTaskClosureAudit({
   settlementDirection: SettlementDirectionValue;
   /** #4162: a re-confirmed bank refund's answer, recorded with its closure. */
   bankRefundVoidAnswer?: ResolvedBankRefundVoidAnswer | null;
+  /** #5355: the four-way Dismiss's reason on a bank or cash hand-back, recorded with its closure. */
+  dismissReason?: HandBackDismissReason | null;
   store: Prisma.TransactionClient;
 }): Promise<void> {
   await createAuditLog(
@@ -111,6 +115,10 @@ export async function recordManualRefundTaskClosureAudit({
       summary:
         resolution === "completed"
           ? completionSummary(completionSettlementShape(settlementRoute))
+          : dismissReason === "club-keeps"
+            ? "Bank or cash refund closed: the member declined it, so the club keeps it"
+          : dismissReason === "raised-in-error"
+            ? "Bank or cash refund cancelled as raised in error"
           : isPartPaymentReviewTask(task)
             ? "Part payment settled in Xero closed as dealt with, no money moved here"
             : manualRefundTaskKindAllowsSettlement(task.kind, false)
@@ -122,6 +130,8 @@ export async function recordManualRefundTaskClosureAudit({
         bookingId: task.bookingId,
         paymentId: task.paymentId,
         bookingStatusAtClosure: task.booking.status ?? null,
+        // #5355: why a bank or cash hand-back was dismissed (or completed as "paid another way"), when it was asked.
+        ...(dismissReason ? { dismissReason } : {}),
         ...(bankRefundVoidAnswer
           ? {
               bankRefundVoidAnswer: bankRefundVoidAnswer.answer,

@@ -642,7 +642,10 @@ reads it (`readApprovedAppealOutcomes`, `approvedAppealRefundedCents`), by
 card (its own, or the group organiser's, #3956) or by its own completed
 hand-back, and never from the lines. An appeal's hand-back is never the
 cancel's in-flight or dismissed one, nor is its card refund still retrying the
-cancel's in-flight refund, because the cancel never netted either. An unpaid,
+cancel's in-flight refund, because the cancel never netted either. A hand-back
+dismissed as raised in error (#5355) may duplicate one another task or line
+already accounts for, so the residual is tried with it counted and then
+without; one the member declined always counts. An unpaid,
 dismissed or declined appeal explains nothing, nor does one paid for a
 different amount than the ledger shows. The class checks a booking's total
 against its appeals' outcomes, not which ledger lines are the appeal's. An
