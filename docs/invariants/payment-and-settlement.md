@@ -4067,11 +4067,11 @@ _Split from `INV-PAY-057` (#3220)._
   #5289); the edit's payment is decided later,
   [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Recounts are
   a retried backstop (#4095).
-- **The refunded-total repair writes through a claim** on the row it read
-  (status, totals, `updatedAt`, which every settle transition touches),
-  re-running once from scratch when lost, and never un-refunds a payment whose
-  PRIMARY rows show nothing captured to SUCCEEDED; with no rows, or for an
-  organiser-settled child, today's answer stands.
+- **The refunded-total repair claims the row it read** (status, totals,
+  `updatedAt`), re-running once when lost. A total reaching nothing becomes
+  SUCCEEDED only on capture proof (`unrefundedStatus`): a captured row, or
+  a child's organiser settlement paid under `lock(1)` (#3911). Uncaptured
+  PRIMARY rows give their status; else it stays, alerting officers.
 - The Xero repair tool leaves notes that moved no cash out of its known
   modification refunds.
 - Pinned by the [Xero guide](../xero/ARCHITECTURE.md#card-recount-stripe-cap)'s
