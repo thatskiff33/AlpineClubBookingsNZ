@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PaymentSource, PaymentStatus, PaymentTransactionKind } from "@prisma/client";
+import { PaymentSource, PaymentStatus, PaymentTransactionKind, type Prisma } from "@prisma/client";
 import { storedShortBookingId } from "@/lib/booking-reference";
 
 import {
@@ -391,10 +391,14 @@ async function recordOne({
  * #4493 (`INV-ADDPAY-046`): the booking invoice a credit-release capture was
  * recorded against. The newest active `CREDIT_RELEASE_PAYMENT` link the sweep
  * wrote for this intent, the same link {@link gapPaymentOverlapsCreditRelease}
- * reads. Null when the sweep has not recorded the capture. Reads only.
+ * reads. Null when the sweep has not recorded the capture. Reads only, on the
+ * caller's client where it passes one (#4322).
  */
-export async function readCreditReleaseReceiptInvoiceId(paymentIntentId: string): Promise<string | null> {
-  const link = await prisma.xeroObjectLink.findFirst({
+export async function readCreditReleaseReceiptInvoiceId(
+  paymentIntentId: string,
+  db: Pick<Prisma.TransactionClient, "xeroObjectLink"> = prisma,
+): Promise<string | null> {
+  const link = await db.xeroObjectLink.findFirst({
     where: {
       role: CREDIT_RELEASE_PAYMENT_ROLE,
       active: true,
