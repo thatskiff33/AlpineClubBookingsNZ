@@ -157,6 +157,9 @@ const SUCCESSOR = "|for|";
 export const memberMoneyApplicationKeys = {
   application: (event: MemberMoneyEventKey, sourceIdentity: string, obligationKey: string) =>
     `${event}|${nestedPart(sourceIdentity)}|${obligationKey}`,
+  /** #4517 (M5a): what a partial credit give-back keeps applied, collected again once per application it releases. */
+  creditKeep: (event: MemberMoneyEventKey, releasedApplicationId: string, obligationKey: string) =>
+    memberMoneyApplicationKeys.application(event, `${releasedApplicationId}:keep`, obligationKey),
   successor: (obligationKey: string, debtorKind: "MEMBER" | "ORGANISATION", id: string) =>
     `${obligationKey}${SUCCESSOR}${debtorKind}|${nestedPart(id)}`,
   /** Whether `candidate` is a successor `successor` built from `obligationKey`, at any depth of its chain. */

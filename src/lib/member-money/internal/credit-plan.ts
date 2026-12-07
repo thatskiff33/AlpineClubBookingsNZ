@@ -234,7 +234,7 @@ export function planCreditGiveBack(input: CreditCommon & {
       creditLotId: release.creditLotId, booking: input.booking, evidence: { ...evidence, keeps: release.applicationId } });
     legs.push({ type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: release.keepCents, debtor,
       creditLotId: release.creditLotId, booking: input.booking, evidence: { ...evidence, keeps: release.applicationId } });
-    applications.push({ key: memberMoneyApplicationKeys.application(eventKey, `${release.applicationId}:keep`, release.obligationKey),
+    applications.push({ key: memberMoneyApplicationKeys.creditKeep(eventKey, release.applicationId, release.obligationKey),
       source: { leg: legs.length - 1 }, obligationKey: release.obligationKey, amountCents: release.keepCents });
   }
   return { kind: "CREDIT_APPLICATION", eventKey, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId ?? null,
@@ -246,7 +246,9 @@ export function planCreditGiveBack(input: CreditCommon & {
  * share of what the booking's applied rows spent. Dr the booking's receivable (or the refund debt it moved to),
  * Cr MEMBER_CREDIT on the restore row's own lot. It is a CREDIT_RESTORE whatever its date, never a newly issued
  * credit, and links each applied row it restores (`CREDIT_RESTORE_LINK_VERSION`), so the journal refuses a second
- * restore of any of them. A partial restore is not a reversal: the applications stay posted.
+ * restore of any of them. A partial restore is not a reversal: the applications stay posted. The link records where
+ * the credit came from, not how much is left on it: a linked application may since have been reversed by a partial
+ * give-back and collected again, and the per-booking cap (`INV-MONEY-055`) is what bounds the amount.
  */
 export function planCreditRestore(input: CreditCommon & {
   /** The `CANCELLATION_REFUND` row: the new lot. */

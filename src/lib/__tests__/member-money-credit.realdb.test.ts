@@ -9,7 +9,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { lockMemberCreditLedger, MemberCreditLedgerLockNotHeldError } from "@/lib/member-credit-ledger-lock";
-import { memberMoneyEventKeys as keys, postMemberMoneyEvent, verifyMemberMoneyJournal, type MemberMoneyPlan } from "@/lib/member-money";
+import { memberMoneyEventKeys as keys, postMemberMoneyEvent, reverseMemberMoneyJournal, verifyMemberMoneyJournal, type MemberMoneyPlan } from "@/lib/member-money";
+import { MEMBER_CREDIT_FINDING } from "@/lib/member-money/internal/credit-caps";
 import {
   CREDIT_RESTORE_LINK_VERSION,
   planCreditApplication,
@@ -71,7 +72,7 @@ async function creditFindings() {
   await app.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
     const { findings } = await verifyMemberMoneyJournal(app, scratch.roles.app);
-    return findings.filter((f) => f.problem === "credit_lot_overdrawn" || f.problem === "restore_without_application");
+    return findings.filter((f) => (Object.values(MEMBER_CREDIT_FINDING) as string[]).includes(f.problem));
   } finally { await app.query("ROLLBACK"); }
 }
 
@@ -98,6 +99,26 @@ async function creditFindings() {
     expect(await prisma.memberMoneyEvent.count({ where: { eventKey: keys.credit("lot-unlocked") } })).toBe(0);
     await post(goodwill("lot-unlocked", 100));
     expect(await lotCents("lot-unlocked")).toBe(100);
+  });
+
+  it("refuses a credit batch whose member's key another connection holds: only this transaction's own lock counts", async () => {
+    let locked!: () => void;
+    let release!: () => void;
+    const holding = new Promise<void>((resolve) => { locked = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const holder = prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await lockMemberCreditLedger(MEMBER, tx);
+      locked();
+      await released;
+    }, { timeout: 30_000 });
+    try {
+      await holding;
+      await expect(post(goodwill("lot-held-elsewhere", 100), { lockAs: null })).rejects.toBeInstanceOf(MemberCreditLedgerLockNotHeldError);
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await prisma.memberMoneyEvent.count({ where: { eventKey: keys.credit("lot-held-elsewhere") } })).toBe(0);
   });
 
   it("refuses an application that would take a lot below zero (C5)", async () => {
@@ -151,6 +172,41 @@ async function creditFindings() {
       .rejects.toThrow(/C5_credit_lot_cap: booking b-give/);
   });
 
+  it("refuses a give-back whose credit leg names no booking, so a later restore cannot return the same credit twice (INV-MONEY-055)", async () => {
+    await chargedBooking("b-twice", 100);
+    await post(goodwill("lot-twice", 100));
+    const applied = await post(apply("apply-twice", "b-twice", [{ creditLotId: "lot-twice", cents: 100 }]));
+    const application = await prisma.memberMoneyApplication.findFirstOrThrow({ where: { journalId: applied.journalId }, select: { id: true, sourceLineId: true } });
+    const giveBack = planCreditGiveBack({ ...common, memberCreditId: "give-twice", booking: bookingOf("b-twice"), releases: [{ applicationId: application.id,
+      sourceLineId: application.sourceLineId, obligationKey: chargeKey("b-twice"), creditLotId: "lot-twice", applicationCents: 100, keepCents: 0 }] });
+    if (giveBack.kind === "ZERO") throw new Error("unexpected");
+    const unbooked = { ...giveBack, legs: giveBack.legs.map((leg) => (leg.type === "amount" && leg.account === "MEMBER_CREDIT" ? { ...leg, booking: undefined } : leg)) };
+    await expect(post(unbooked)).rejects.toThrow(/every member-credit line of a credit application, a restore or a batch reversing an application names its booking/);
+    expect(await lotCents("lot-twice")).toBe(0);
+    await post(restore("restore-twice", "b-twice", ["apply-twice"], 100));
+    expect(await lotCents("restore-twice")).toBe(100);
+  });
+
+  it("a REVERSAL of an application, and of a partial give-back, posts and leaves each lot where it was", async () => {
+    await chargedBooking("b-undo", 400);
+    await post(goodwill("lot-undo", 400));
+    const given = await post(apply("apply-undo-1", "b-undo", [{ creditLotId: "lot-undo", cents: 200 }]));
+    const kept = await post(apply("apply-undo-2", "b-undo", [{ creditLotId: "lot-undo", cents: 200 }]));
+    const application = await prisma.memberMoneyApplication.findFirstOrThrow({ where: { journalId: given.journalId }, select: { id: true, sourceLineId: true } });
+    const gaveBack = await post(planCreditGiveBack({ ...common, memberCreditId: "give-undo", booking: bookingOf("b-undo"), releases: [{ applicationId: application.id,
+      sourceLineId: application.sourceLineId, obligationKey: chargeKey("b-undo"), creditLotId: "lot-undo", applicationCents: 200, keepCents: 50 }] }));
+    expect(await lotCents("lot-undo")).toBe(150);
+    const undo = (journalId: string, id: string) => prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await lockMemberCreditLedger(MEMBER, tx);
+      return reverseMemberMoneyJournal(tx, context, { reversesJournalId: journalId, origin: "APP", reason: "test", source: { kind: "OFFICER_FACT", id, version: "1" } });
+    });
+    // Undoing the give-back re-collects what it released (a reversal of a reversal) and releases what it kept.
+    await undo(gaveBack.journalId, "undo-give");
+    expect(await lotCents("lot-undo")).toBe(0);
+    await undo(kept.journalId, "undo-apply");
+    expect(await lotCents("lot-undo")).toBe(200);
+  });
+
   describe("restores", () => {
     const BOOKING = "b-restore";
     beforeAll(async () => {
@@ -200,8 +256,9 @@ async function creditFindings() {
   it("the verifier finds nothing in what the engine posted, and flags a seeded overdrawn lot and an unlinked restore", async () => {
     expect(await creditFindings()).toEqual([]);
     const { rows: [{ effectiveAt, effectiveDate }] } = await scratch.owner.query(`SELECT "effectiveAt", "effectiveDate" FROM "MemberMoneyEvent" LIMIT 1`);
-    // Seeded past the store as raw rows: the database's own batch checks accept both, so only the verifier sees them.
-    const seed = async (id: string, kind: string, legs: [string, string, string | null][]) => {
+    // Seeded past the store as raw rows: the database's own batch checks accept each, so only the verifier sees them.
+    type Leg = { account: string; side: string; lot?: string; booking?: string; member?: string };
+    const seed = async (id: string, kind: string, legs: Leg[], restoreLinks: string[] = []) => {
       await app.query("BEGIN");
       try {
         await app.query(`INSERT INTO "MemberMoneyEvent" (id,"eventKey",kind,origin,"sourceKind","sourceIdentity","sourceVersion","payloadHash",reason,"effectiveAt","effectiveDate")
@@ -209,18 +266,41 @@ async function creditFindings() {
         await app.query(`INSERT INTO "MemberMoneyJournal" (id,"eventId",currency,"policyVersion","codingVersion","expectedLineCount","expectedObligationCount","expectedApplicationCount")
           VALUES ($1,$1,'NZD','p','c',$2,0,0)`, [id, legs.length]);
         await app.query(`INSERT INTO "MemberMoneySourceLink" (id,"journalId","sourceKind","sourceId","sourceVersion") VALUES ($1,$1,'CREDIT',$1,'1')`, [id]);
-        for (const [index, [account, side, lot]] of legs.entries()) {
-          await app.query(`INSERT INTO "MemberMoneyLine" (id,"journalId","sourceLinkId",account,side,"amountCents","debtorKind","memberId","creditLotId",evidence)
-            VALUES ($1,$2,$2,$3,$4,50,$5,$6,$7,'{}')`, [`${id}-${index}`, id, account, side, lot ? "MEMBER" : null, lot ? MEMBER : null, lot]);
+        for (const appliedId of restoreLinks) {
+          await app.query(`INSERT INTO "MemberMoneySourceLink" (id,"journalId","sourceKind","sourceId","sourceVersion") VALUES ($1,$2,'CREDIT',$3,$4)`,
+            [`${id}-link-${appliedId}`, id, appliedId, CREDIT_RESTORE_LINK_VERSION]);
+        }
+        for (const [index, { account, side, lot = null, booking = null, member = MEMBER }] of legs.entries()) {
+          const debtor = lot ? member : null;
+          await app.query(`INSERT INTO "MemberMoneyLine" (id,"journalId","sourceLinkId",account,side,"amountCents","debtorKind","memberId","creditLotId","bookingId","lodgeId",evidence)
+            VALUES ($1,$2,$2,$3,$4,50,$5,$6,$7,$8,$9,'{}')`, [`${id}-${index}`, id, account, side, debtor ? "MEMBER" : null, debtor, lot, booking, booking ? LODGE : null]);
         }
         await app.query("COMMIT");
       } catch (error) { await app.query("ROLLBACK"); throw error; }
     };
-    await seed("seed-overdraw", "ADJUSTMENT", [["MEMBER_CREDIT", "DEBIT", "lot-seeded"], ["EXTERNAL_CONTROL", "CREDIT", null]]);
-    await seed("seed-restore", "CREDIT_RESTORE", [["EXTERNAL_CONTROL", "DEBIT", null], ["MEMBER_CREDIT", "CREDIT", "lot-seeded-restore"]]);
+    const external = (side: string): Leg => ({ account: "EXTERNAL_CONTROL", side });
+    await seed("seed-overdraw", "ADJUSTMENT", [{ account: "MEMBER_CREDIT", side: "DEBIT", lot: "lot-seeded" }, external("CREDIT")]);
+    await seed("seed-restore", "CREDIT_RESTORE", [external("DEBIT"), { account: "MEMBER_CREDIT", side: "CREDIT", lot: "lot-seeded-restore" }]);
+    await seed("seed-unbooked", "CREDIT_APPLICATION", [external("DEBIT"), { account: "MEMBER_CREDIT", side: "CREDIT", lot: "lot-seeded-unbooked" }]);
+    // Another member's forward application on b-restore, keyed as the store keys an applied row.
+    await post(planCreditGrant({ ...common, memberId: OTHER, origin: "OFFICER", rule: "R11", memberCreditId: "lot-other", cents: 100,
+      approval: { requestId: "req-lot-other", requesterId: "officer", approverId: "treasurer", reason: "goodwill" }, funding: { kind: "GOODWILL" } }), { lockAs: OTHER });
+    await seed(keys.credit("other-applied"), "CREDIT_APPLICATION", [
+      { account: "MEMBER_CREDIT", side: "DEBIT", lot: "lot-other", booking: "b-restore", member: OTHER }, external("CREDIT")]);
+    // The store's restore check matches the member, not just the booking.
+    await expect(post(restore("restore-cross", "b-restore", ["other-applied"], 50))).rejects.toThrow(/applied credit other-applied is not a posted application on booking b-restore/);
+    // Restore links the store would refuse: to a give-back, and to another member's application on the same booking.
+    await seed("seed-restore-give", "CREDIT_RESTORE", [external("DEBIT"),
+      { account: "MEMBER_CREDIT", side: "CREDIT", lot: "lot-seeded-give", booking: "b-give" }], ["give-1"]);
+    await seed("seed-restore-cross", "CREDIT_RESTORE", [external("DEBIT"),
+      { account: "MEMBER_CREDIT", side: "CREDIT", lot: "lot-seeded-cross", booking: "b-restore" }], ["other-applied"]);
     expect(await creditFindings()).toEqual([
       { identity: `${MEMBER}:lot-seeded`, problem: "credit_lot_overdrawn" },
+      { identity: "seed-restore", problem: "credit_batch_shape" },
       { identity: "seed-restore", problem: "restore_without_application" },
+      { identity: "seed-unbooked", problem: "credit_batch_shape" },
+      { identity: "seed-restore-cross:other-applied", problem: "restore_without_application" },
+      { identity: "seed-restore-give:give-1", problem: "restore_without_application" },
     ]);
   });
 });

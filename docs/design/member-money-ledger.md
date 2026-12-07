@@ -1450,10 +1450,16 @@ application's receivable leg names the lot that paid it, so a give-back can be
 held to returning credit to that lot, and a grant or restore must credit a lot
 with no posted line. A grant's credit leg names no booking; an application, a give-back and a restore
 name theirs, so a booking's credit legs net to what is still applied to it and
-a give-back or restore can never return more. A restore is a `CREDIT_RESTORE`
-on a new lot, linked to each applying row it restores, never a give-back row
-(`INV-MONEY-055`);
-reversing it leaves those links, so the rows cannot be restored again.
+a give-back or restore can never return more. The store refuses a credit leg
+with no booking in an application, a restore or any batch reversing an
+application, and credit put on a lot by any kind but a grant, an application,
+a restore or a reversal (M5c's merge adds `TRANSFER`). A restore is a
+`CREDIT_RESTORE` on a new lot, linked to each applying row it restores, never a
+give-back row (`INV-MONEY-055`); the link records where the credit came from,
+and the booking cap bounds the amount. Reversing a restore leaves those links,
+so the rows cannot be restored again. The verifier reads the journal into the
+same facts and decides them with the store's rules, adding the finding
+`credit_batch_shape`.
 
 What backs a lot stays outside the journal, where #5527 put it:
 `MemberCredit.xeroCreditNoteId` (a credit note),
@@ -1480,7 +1486,7 @@ than opening a competing implementation lane.
 | M2 — Retain ledger history across booking deletion | Deliver chosen #4482 solution for old booking lines and new financial parents; update archive/erase flows, retained identity and adopter notes. Prove every parent DELETE/UPDATE route. | M1, D1, approved retention compatibility | High: lifecycle/schema |
 | M3 — Post payable booking charges and edits once | R01–R04/R21 with existing line/source bridge, draft/quote boundary, bank-transfer-before-settle charges, fees and promotion evidence; organisation debtors for organisation-owned bookings; D4's member-merge transfer for the balances it posts; comparison report, no reader change. | M1, D4 (decided) | High: prices/lifecycle |
 | M4 — Post captures, refund obligations and exact cash answers | R05–R08/R12–R14/R24, provider-status reversals, durable attempts and application caps; preserve #4361 holds/answers/keys and markers; D4's member-merge transfer for the refunds owed (M4) it posts. Keep old decision projections. | M1, M3; reconcile current #4361 children; D4 (decided) | Critical: payout/double-pay |
-| M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn` and `restore_without_application`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
+| M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
 | M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; credit census and catch-up; #4362 through `settleFullyCreditCoveredBooking`. | M5a; #3879/#4347 | High: credit/money |
 | M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |

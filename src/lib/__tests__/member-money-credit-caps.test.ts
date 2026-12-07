@@ -8,7 +8,7 @@ import type { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { assertMemberCreditLedgerLockHeld, lockMemberCreditLedger, MemberCreditLedgerLockNotHeldError } from "@/lib/member-credit-ledger-lock";
 import { memberMoneyEventKeys, MemberMoneyPlanError, type MemberMoneyPlan } from "@/lib/member-money";
-import { checkMemberCreditBatch, memberCreditFindings } from "@/lib/member-money/internal/credit-caps";
+import { checkMemberCreditBatch, creditBatchShapeProblems, memberCreditFindings, type CreditBatchShape } from "@/lib/member-money/internal/credit-caps";
 import {
   CREDIT_RESTORE_LINK_VERSION,
   planCreditApplication,
@@ -39,6 +39,8 @@ interface Journal {
   restored?: string[];
   /** Applied credit row ids posted as forward applications on the restore's booking. */
   applied?: string[];
+  /** Applied credit row ids posted as give-backs on the restore's booking. */
+  giveBacks?: string[];
 }
 
 /** A transaction that answers the store's reads from `journal`, and refuses any write. */
@@ -65,7 +67,12 @@ function fakeDb(journal: Journal = {}) {
         (journal.restored ?? []).filter((id) => where.sourceId.in.includes(id)).map((sourceId) => ({ sourceId }))),
     },
     memberMoneyEvent: {
-      findMany: vi.fn(async () => (journal.applied ?? []).map((id) => ({ eventKey: memberMoneyEventKeys.credit(id) }))),
+      findMany: vi.fn(async () => [
+        ...(journal.applied ?? []).map((id) => ({ eventKey: memberMoneyEventKeys.credit(id), kind: "CREDIT_APPLICATION",
+          journal: { applications: [], lines: [{ id: `${id}-line` }] } })),
+        ...(journal.giveBacks ?? []).map((id) => ({ eventKey: memberMoneyEventKeys.credit(id), kind: "CREDIT_APPLICATION",
+          journal: { applications: [{ id: `${id}-reversal` }], lines: [{ id: `${id}-line` }] } })),
+      ]),
     },
   };
   return { db: db as unknown as Prisma.TransactionClient, groupBy };
@@ -80,6 +87,9 @@ async function problems(plan: MemberMoneyPlan, journal: Journal = {}): Promise<r
   }
   return [];
 }
+
+const UNBOOKED = "every member-credit line of a credit application, a restore or a batch reversing an application names its booking";
+const RAISING = "only a credit grant, a credit application's give-back, a restore or a reversal puts credit on a lot";
 
 const goodwill = (lot: string, cents = 500) => planCreditGrant({ ...common, origin: "OFFICER", rule: "R11", memberCreditId: lot, cents,
   approval: { requestId: "r", requesterId: "officer", approverId: "treasurer", reason: "goodwill" }, funding: { kind: "GOODWILL" } });
@@ -149,6 +159,8 @@ describe("checkMemberCreditBatch", () => {
       "applied credit a2 is already restored",
       "applied credit a1 is not a posted application on booking b1",
     ]);
+    expect(await problems(restore(["g1"]), { giveBacks: ["g1"], posted: { b1: -300 } }))
+      .toEqual(["applied credit g1 is not a posted application on booking b1"]);
   });
 
   it("refuses a restore with no link or no single booking, and a restore link on any other batch", async () => {
@@ -157,18 +169,122 @@ describe("checkMemberCreditBatch", () => {
     expect(await problems({ ...plan, additionalSources: [] }, { posted: { b1: -300 } }))
       .toEqual(["a credit restore links the applied credit rows it restores"]);
     const unbooked = { ...plan, legs: plan.legs.map((leg) => ({ ...leg, booking: undefined })) };
-    expect(await problems(unbooked)).toEqual(["a credit restore returns one member's credit on one booking"]);
+    expect(await problems(unbooked)).toEqual([UNBOOKED, "a credit restore returns one member's credit on one booking"]);
     const spend = planCreditOutsideSpend({ ...common, memberCreditId: "s1", slices: [{ creditLotId: "lot-a", cents: 1 }] });
     expect(await problems({ ...spend, additionalSources: [{ kind: "CREDIT", id: "a1", version: CREDIT_RESTORE_LINK_VERSION }] }, { posted: { "lot-a": 1 } }))
       .toEqual(["only a credit restore links applied credit as restored"]);
   });
 });
 
+describe("checkMemberCreditBatch: every credit leg that a booking's cap counts names its booking (INV-MONEY-055)", () => {
+  const unbookCredit = (plan: MemberMoneyPlan): MemberMoneyPlan => {
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    return { ...plan, legs: plan.legs.map((leg) => (leg.type === "amount" && leg.account === "MEMBER_CREDIT" ? { ...leg, booking: undefined } : leg)) };
+  };
+  const lots = { lineLots: { "line-1": "lot-a" } };
+
+  it("refuses a give-back whose credit leg names no booking, so it cannot return the credit and leave the booking's sum behind", async () => {
+    expect(await problems(unbookCredit(giveBack()), { ...lots, posted: { b1: -300 } })).toEqual([UNBOOKED]);
+    expect(await problems(giveBack(), { ...lots, posted: { b1: -300 } })).toEqual([]);
+  });
+
+  it("refuses an application whose credit leg names no booking", async () => {
+    expect(await problems(unbookCredit(apply(200)), { posted: { "lot-a": 200 } })).toEqual([UNBOOKED]);
+  });
+
+  it("refuses any other kind that reverses an application while a credit leg names no booking", async () => {
+    const plan = unbookCredit(giveBack());
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    expect(await problems({ ...plan, kind: "ADJUSTMENT" }, { ...lots, posted: { b1: -300 } })).toContain(UNBOOKED);
+  });
+});
+
+describe("checkMemberCreditBatch: kind rules for every batch that moves credit", () => {
+  const lots = { lineLots: { "line-1": "lot-a" } };
+
+  it("refuses an ADJUSTMENT that tops up an existing lot from goodwill", async () => {
+    const plan = goodwill("lot-a");
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    expect(await problems({ ...plan, kind: "ADJUSTMENT" }, { existingLots: ["lot-a"] })).toEqual([RAISING]);
+  });
+
+  it("refuses an ADJUSTMENT carrying a give-back's reversal back to another lot, on both the kind and the lot rule", async () => {
+    const plan = giveBack(0, "lot-b");
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    expect(await problems({ ...plan, kind: "ADJUSTMENT" }, { ...lots, posted: { b1: -300 } })).toEqual([
+      RAISING,
+      "a credit give-back returns credit only to the lot that paid each application it releases",
+    ]);
+  });
+
+  it("refuses a CREDIT_APPLICATION, grant or restore with no member-credit leg", async () => {
+    const plan = apply(200);
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    const bare: MemberMoneyPlan = { ...plan, legs: plan.legs.map((leg) => (leg.type === "amount" && leg.account === "MEMBER_CREDIT"
+      ? { ...leg, account: "GOODWILL", debtor: undefined, creditLotId: undefined, booking: undefined } : leg)) };
+    expect(await problems(bare)).toEqual(["a credit grant, application or restore moves member credit"]);
+  });
+
+  it("runs the lot agreement for any kind that has credit legs and applications", async () => {
+    const plan = apply(200);
+    if (plan.kind === "ZERO") throw new Error("unexpected");
+    const mislabelled = { ...plan, kind: "ADJUSTMENT" as const,
+      legs: plan.legs.map((leg) => (leg.type === "amount" && leg.account === "MEMBER_RECEIVABLE" ? { ...leg, creditLotId: "lot-z" } : leg)) };
+    expect(await problems(mislabelled, { posted: { "lot-a": 200 } }))
+      .toEqual(["a credit application's lot debits must equal what each lot's collections apply"]);
+  });
+});
+
+describe("creditBatchShapeProblems", () => {
+  const shape: CreditBatchShape = { kind: "REVERSAL", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
+    creditBookings: 0, applicationReversals: 0, restoreLinks: 0 };
+
+  it("lets a REVERSAL put credit back on a lot (an undone outside spend), but not while it reverses an application unbooked", () => {
+    expect(creditBatchShapeProblems(shape)).toEqual([]);
+    expect(creditBatchShapeProblems({ ...shape, applicationReversals: 1 }).map((p) => p.message)).toEqual([UNBOOKED]);
+  });
+
+  it("tags each problem with the finding the verifier reports", () => {
+    expect(creditBatchShapeProblems({ ...shape, kind: "CREDIT_RESTORE", creditBookings: 1, unbookedCreditLines: 0 }))
+      .toEqual([{ finding: "restore_without_application", message: "a credit restore links the applied credit rows it restores" }]);
+    expect(creditBatchShapeProblems({ ...shape, kind: "ADJUSTMENT" })).toEqual([{ finding: "credit_batch_shape", message: RAISING }]);
+  });
+});
+
 describe("memberCreditFindings", () => {
-  it("returns the verifier's credit findings as rows, asking with the restore link's version and the credit key prefix", async () => {
-    const query = vi.fn<(sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }>>(async () => ({ rows: [{ identity: "m1:lot-a", problem: "credit_lot_overdrawn" }] }));
-    expect(await memberCreditFindings({ query } as unknown as Client)).toEqual([{ identity: "m1:lot-a", problem: "credit_lot_overdrawn" }]);
-    expect(query.mock.calls[0]?.[1]).toEqual([CREDIT_RESTORE_LINK_VERSION, "credit:"]);
+  it("decides the verifier's findings with the store's rules from the facts SQL reads", async () => {
+    const query = vi.fn<(sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }>>(async (sql) => {
+      if (sql.includes("'lot' AS per")) {
+        return { rows: [
+          { per: "lot", memberId: "m1", key: "lot-a", side: "CREDIT", cents: "100" }, { per: "lot", memberId: "m1", key: "lot-a", side: "DEBIT", cents: "150" },
+          { per: "lot", memberId: "m1", key: "lot-b", side: "CREDIT", cents: "100" },
+          { per: "booking", memberId: "m1", key: "b1", side: "DEBIT", cents: "100" }, { per: "booking", memberId: "m1", key: "b1", side: "CREDIT", cents: "200" },
+        ] };
+      }
+      if (sql.includes('AS "creditLines"')) {
+        return { rows: [{ journalId: "j-adj", kind: "ADJUSTMENT", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
+          creditBookings: 0, applicationReversals: 1, restoreLinks: 0 }] };
+      }
+      if (sql.includes('AS "onRestoreBooking"')) {
+        return { rows: [
+          { journalId: "j-r", appliedId: "a1", kind: "CREDIT_APPLICATION", giveBack: false, onRestoreBooking: true },
+          { journalId: "j-r", appliedId: "g1", kind: "CREDIT_APPLICATION", giveBack: true, onRestoreBooking: true },
+          { journalId: "j-r", appliedId: "x1", kind: "CREDIT_APPLICATION", giveBack: false, onRestoreBooking: false },
+          { journalId: "j-r", appliedId: "n1", kind: null, giveBack: false, onRestoreBooking: false },
+        ] };
+      }
+      return { rows: [] };
+    });
+    expect(await memberCreditFindings({ query } as unknown as Client)).toEqual([
+      { identity: "m1:lot-a", problem: "credit_lot_overdrawn" },
+      { identity: "m1:b1", problem: "restore_without_application" },
+      { identity: "j-adj", problem: "credit_batch_shape" },
+      { identity: "j-r:g1", problem: "restore_without_application" },
+      { identity: "j-r:x1", problem: "restore_without_application" },
+      { identity: "j-r:n1", problem: "restore_without_application" },
+    ]);
+    expect(query.mock.calls.map(([, params]) => params)).toEqual([undefined,
+      [CREDIT_RESTORE_LINK_VERSION, ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE"]], [CREDIT_RESTORE_LINK_VERSION, "credit:"]]);
   });
 });
 
