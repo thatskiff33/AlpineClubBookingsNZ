@@ -2372,7 +2372,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
       const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
       // #3911: the status writes' unproven payments are handed to the same recount.
-      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts,\n", "statusUnprovenPaymentIds,\n"]);
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts, statusUnprovenPaymentIds,"]);
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.

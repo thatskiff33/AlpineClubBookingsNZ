@@ -100,10 +100,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     logger.warn({ err, creditNoteId: creditNote.creditNoteID }, "Could not refresh a credit note's spend reading; its links keep the previous one until the note's next event");
     return {};
   });
-  // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
-  const statusFloorAlerts: BankTransferFloorAlert[] = [];
-  // #3911: and the payments a status write left with no proof of capture, for the recount to decide.
-  const statusUnprovenPaymentIds: string[] = [];
+  // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again (#3911: unproven ones recounted).
+  const statusFloorAlerts: BankTransferFloorAlert[] = [], statusUnprovenPaymentIds: string[] = [];
   await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts, statusUnprovenPaymentIds);
   // #4347: whether the note's account-credit rows, as the writes above left
   // them, still take this reading. One they refused (a stored void, a newer
@@ -281,8 +279,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     allocationTargets,
     allocationLinks,
     linkedPaymentIds: [...paymentCandidates, ...accountCreditPayments].map((payment) => payment.id),
-    statusFloorAlerts,
-    statusUnprovenPaymentIds,
+    statusFloorAlerts, statusUnprovenPaymentIds,
   });
   const matchedPaymentIds = new Set(paymentCandidates.map((payment) => payment.id));
   // Audit-only entries naming the payments only the voided-mirror lookup found,

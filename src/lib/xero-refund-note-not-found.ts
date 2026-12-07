@@ -235,8 +235,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
       allocationLinks: [],
       // The void's own rule: the payments its refund-note links name, and any still pointing at it.
       linkedPaymentIds: refundPayments.map((row) => row.id),
-      statusFloorAlerts,
-      statusUnprovenPaymentIds,
+      statusFloorAlerts, statusUnprovenPaymentIds,
     });
     if (refundedPaymentRepair.unsettledPaymentIds?.length) throw new XeroSyncNowError("The link is retired, but its refunded total could not be recounted. Retry Retire to finish.", 409);
     await markRecounted(input.creditNoteId, retired);
