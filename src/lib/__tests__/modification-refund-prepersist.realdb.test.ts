@@ -746,6 +746,8 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       // MUTATION: allocating the credit with no journal context refuses here (`RefundAllocationExceedsCapturedError`).
       const result = await remove("credit");
       expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+      // The refunded total the credit wrote, and the same after a recount from the payment's rows (as `paidBackOnce`).
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
       await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
       expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
       expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { stripePaymentIntentId: true, amountCents: true, refundedAmountCents: true } }))
@@ -767,6 +769,10 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       // PR #5650 review (N4): the journal's own conservation check, as the hand-back cases' `journalCleared` runs it.
       const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
       expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
+      // ALP-857 review: the receipt collects exactly the live $100 charge left after the guest's removal, not the $200
+      // it carries (the census above only brackets it). The edit's own entries post before the credit, so the receipt
+      // posts after them; no production writer journals the member credit itself.
+      expect(applicationState.memberMoneyApplicationTotals(state).collected).toBe(10_000);
     });
 
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {
