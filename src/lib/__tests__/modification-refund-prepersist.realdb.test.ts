@@ -794,7 +794,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       // PR #5650 review (N4): the journal's own conservation check, as the hand-back cases' `journalCleared` runs it.
       const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
       expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
-      // ALP-857 review: the receipt collects exactly the live $100 charge left after the guest's removal, not the $200
+      // ALP-857 review: the receipt collects exactly the live $100 charge left after the edit, not the $200
       // it carries (the census above only brackets it). The edit's own entries post before the credit, so the receipt
       // posts after them; no production writer journals the member credit itself.
       expect(applicationState.memberMoneyApplicationTotals(state).collected).toBe(10_000);
