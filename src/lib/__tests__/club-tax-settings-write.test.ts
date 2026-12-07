@@ -53,7 +53,7 @@ const h = vi.hoisted(() => {
     booking: { count: vi.fn(async () => 0) },
     membershipSubscriptionCharge: { count: vi.fn(async () => 0) },
     memberSubscription: { count: vi.fn(async () => 0) },
-    xeroSyncOperation: { count: vi.fn(async () => 0) },
+    xeroSyncOperation: { count: vi.fn(async (_args?: { where: unknown }) => 0) },
     auditLog: { create: vi.fn() },
   };
   return {
