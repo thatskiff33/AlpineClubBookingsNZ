@@ -285,6 +285,18 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(unconfirmedAlerts()).toEqual([]);
     });
 
+    it("RACE, MUTATION (claim): a joiner's payment a lock(1) holder marks FAILED while the restore waits is never written SUCCEEDED over it", async () => {
+      await seed({ joinerUnder: "SUCCEEDED" });
+      // The holder takes lock(1) then the Payment row, as a cancel does, and fails the payment.
+      await syncVoidedBehindLock1Holder(async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "id" = ${PAYMENT_ID} FOR NO KEY UPDATE`;
+        await tx.payment.update({ where: { id: PAYMENT_ID }, data: { status: "FAILED" } });
+      });
+      // The decision made on the PARTIALLY_REFUNDED row lost its claim; the re-run read FAILED, which nothing un-refunds.
+      expect(await payment()).toEqual({ refundedAmountCents: 0, status: "FAILED" });
+      expect(unconfirmedAlerts()).toEqual([]);
+    });
+
     it("RACE, MUTATION (claim): a lock(1) holder that then writes the Payment row is never overwritten; the restore decides again from what it left", async () => {
       await seed("no-records");
       const decision = vi.spyOn(await import("@/lib/xero-inbound/unproven-unrefund"), "decideUnprovenUnrefund");
