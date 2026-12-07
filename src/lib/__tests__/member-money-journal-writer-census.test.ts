@@ -113,6 +113,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the line tax overrides mode a supplementary invoice or edit credit note was planned and sent under (a type import)",
     importOnly: false,
   },
+  // #5069 (M8 PR 1b): Stripe balance transactions matched to the journal by event key, and the clearing report.
+  "src/lib/stripe-balance-classification.ts": {
+    reason: "classifies a Stripe balance transaction by the R06/R12 event key its ids name (the key builders; no read or write)",
+    importOnly: false,
+  },
+  "src/lib/stripe-clearing-report.ts": {
+    reason: "the read-only clearing report reads every Stripe clearing leg in its READ ONLY snapshot",
+    importOnly: true,
+  },
 };
 /**
  * M3b (#4627): THE POSTING CALLERS, exactly. Each posts through
