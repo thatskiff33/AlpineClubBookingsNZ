@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import type { requireActiveSessionUser } from "@/lib/session-guards";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
-import { hasAdminAccess, sessionAccessRoleClaim } from "@/lib/access-roles";
+import { sessionAccessRoleClaim } from "@/lib/access-roles";
 import { getAdminPermissionMatrix } from "@/lib/admin-permissions";
 import { additionalAskCause } from "@/lib/additional-ask-cause";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -18,7 +18,7 @@ import { createInvoiceObservationCursor, readInvoiceObservationCursor } from "@/
 import { getClubFormat } from "@/lib/club-format-settings";
 import { stableDigest } from "@/lib/stable-digest";
 import { loadBookingDetail } from "./load-booking-detail";
-import { bookingDetailEntitlementFilter, resolveBookingDetailViewer } from "./booking-detail-viewer";
+import { bookingDetailReadOptions, resolveBookingDetailViewer } from "./booking-detail-viewer";
 
 /** No render cache: each provider/action boundary re-reads current authority. */
 const stateDependencies = {
@@ -35,13 +35,10 @@ export async function loadBookingOutstandingState(bookingId: string, actorId: st
   if (!member) return null;
   const currentSession = { ...session, user: { ...session.user, canLogin: member.canLogin,
     accessRoles: sessionAccessRoleClaim(member), adminPermissionMatrix: getAdminPermissionMatrix(member) } };
-  // The booking page's filter is part of the read (#5459). A plain member's
-  // request for somebody else's id, and a non-admin's request for a removed
-  // booking, misses here and loads no relations — the same read as an unknown id.
-  const booking = await loadBookingDetail(bookingId, {
-    includeDeleted: hasAdminAccess(currentSession.user),
-    onlyIf: bookingDetailEntitlementFilter(currentSession.user),
-  });
+  // The booking page's read options (#5459). A plain member's request for
+  // somebody else's id, and a non-admin's request for a removed booking,
+  // misses here and loads no relations — the same read as an unknown id.
+  const booking = await loadBookingDetail(bookingId, bookingDetailReadOptions(currentSession.user));
   if (!booking) return null;
   const viewer = resolveBookingDetailViewer({ session: currentSession, booking });
   if ((!viewer.canManageBooking && !viewer.isLinkedGuestViewer && !viewer.canViewAsAdmin) || (booking.deletedAt && !viewer.isAdmin)) return null;
