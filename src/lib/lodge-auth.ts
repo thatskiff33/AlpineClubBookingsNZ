@@ -17,7 +17,12 @@ import {
   KioskLodgeUnresolvedError,
 } from "./lodge-access";
 import { requireActiveSessionUser } from "./session-guards";
+import {
+  isPreviewHonoured,
+  PREVIEW_VIEW_ONLY_MESSAGE,
+} from "./admin-preview-refusal";
 import { hasAdminAccess, hasLodgeAccess } from "@/lib/access-roles";
+import { isPreviewBlockedWrite } from "@/lib/admin-permissions";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import { prisma } from "@/lib/prisma";
 
@@ -56,6 +61,16 @@ function readPreviewAccountId(request: Request | undefined): string | null {
     return value && value.trim().length > 0 ? value : null;
   } catch {
     return null;
+  }
+}
+
+/** A read the preview may make: the same method rule `requireAdmin` applies. */
+function isSafeLodgeRead(request: Request | undefined): boolean {
+  if (!request) return false;
+  try {
+    return !isPreviewBlockedWrite(request.method, new URL(request.url).pathname);
+  } catch {
+    return false;
   }
 }
 
@@ -126,6 +141,19 @@ export async function checkLodgeAuth(
       session: null,
       tier: "none" as KioskTier,
       error: "Forbidden" as const,
+      status: 403 as const,
+    };
+  }
+
+  // An admin role preview (#4812) is view only, and so is the kiosk under
+  // it: a Full Admin reaches the "admin" tier below, so every kiosk write is
+  // refused here rather than in each route. No request means the method is
+  // unknown, which fails closed.
+  if (!isSafeLodgeRead(options.request) && (await isPreviewHonoured(member.id))) {
+    return {
+      session: null,
+      tier: "none" as KioskTier,
+      error: PREVIEW_VIEW_ONLY_MESSAGE,
       status: 403 as const,
     };
   }

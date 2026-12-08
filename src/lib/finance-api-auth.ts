@@ -1,4 +1,3 @@
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import {
@@ -11,15 +10,12 @@ import {
   previewPermissionInput,
   previewViewOnlyResponse,
   readHonouredAdminPreview,
+  readProxyStampedRequest,
 } from "@/lib/admin-preview";
 import {
   loadFinanceAccessMember,
   type FinanceAccessMember,
 } from "@/lib/finance-auth";
-import {
-  REQUEST_METHOD_HEADER,
-  REQUEST_PATH_HEADER,
-} from "@/lib/internal-return-path";
 import { factorGateRedirect } from "@/lib/two-factor-gate";
 
 type FinanceApiAuthSuccess = {
@@ -36,21 +32,6 @@ type FinanceApiAuthFailure = {
 export type FinanceApiAuthResult =
   | FinanceApiAuthSuccess
   | FinanceApiAuthFailure;
-
-async function trustedFinanceTarget(): Promise<{
-  method: string | null;
-  pathname: string | null;
-}> {
-  try {
-    const requestHeaders = await headers();
-    return {
-      method: requestHeaders.get(REQUEST_METHOD_HEADER),
-      pathname: requestHeaders.get(REQUEST_PATH_HEADER),
-    };
-  } catch {
-    return { method: null, pathname: null };
-  }
-}
 
 async function requireFinanceApiAccess(input: {
   hasRequiredAccess: (member: AdminPermissionInput) => boolean;
@@ -117,12 +98,9 @@ async function requireFinanceApiAccess(input: {
 
   const preview = await readHonouredAdminPreview(member.id);
   if (preview) {
-    const target = await trustedFinanceTarget();
-    if (
-      !target.method ||
-      !target.pathname ||
-      isPreviewBlockedWrite(target.method, target.pathname)
-    ) {
+    // Every finance API route is stamped, so an unstamped one fails closed.
+    const target = await readProxyStampedRequest();
+    if (!target || isPreviewBlockedWrite(target.method, target.pathname)) {
       return { ok: false, response: previewViewOnlyResponse() };
     }
     if (!input.hasRequiredAccess(previewPermissionInput(preview))) {

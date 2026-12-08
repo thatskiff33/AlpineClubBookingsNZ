@@ -50,8 +50,27 @@ import { readHonouredAdminPreview } from "@/lib/admin-preview";
 
 const ROOT = process.cwd();
 const API = path.join(ROOT, "src/app/api");
-const SYMBOLS =
-  /hasAdminAccess|hasAdminAreaAccess|isFullAdmin|hasAdminPortalAccess|hasFinanceViewerAccess|hasFinanceManagerAccess/;
+// Every helper that answers "is this person an admin, officer or kiosk
+// operator" (src/lib/access-roles.ts, src/lib/admin-permissions.ts,
+// src/lib/kiosk-access.ts). `hasAccessRole` counts only when it names an
+// admin-tier role; a plain USER check is ordinary membership.
+const SYMBOLS = new RegExp(
+  [
+    "hasAdminAccess",
+    "hasAdminAreaAccess",
+    "isFullAdmin",
+    "hasAdminPortalAccess",
+    "hasFinanceViewerAccess",
+    "hasFinanceManagerAccess",
+    "authorizationRoleFromAccessRoles",
+    "hasLodgeAccess",
+    "getKioskAccessTier",
+    String.raw`hasAccessRole\([^)]*"(?:ADMIN|LODGE)"`,
+  ].join("|"),
+);
+// A handler that reaches admin standing through checkLodgeAuth is covered by
+// the refusal inside it, which the test below pins.
+const REFUSING_HELPERS = /refuseWhilePreviewing\(|checkLodgeAuth\(/;
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -89,12 +108,27 @@ describe("preview write census", () => {
         if (!WRITES.has(handler.method)) continue;
         if (!SYMBOLS.test(handler.body)) continue;
         if (/requireAdmin\(/.test(handler.body)) continue;
-        if (!/refuseWhilePreviewing\(/.test(handler.body)) {
+        if (!REFUSING_HELPERS.test(handler.body)) {
           missing.push(`${relative} ${handler.method}`);
         }
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  it("refuses lodge kiosk writes inside checkLodgeAuth, before the kiosk tier is decided", () => {
+    const source = readFileSync(path.join(ROOT, "src/lib/lodge-auth.ts"), "utf8");
+    const body = source.slice(source.indexOf("export async function checkLodgeAuth("));
+    const refusal = body.indexOf("isPreviewHonoured(member.id)");
+    expect(refusal).toBeGreaterThan(0);
+    expect(refusal).toBeLessThan(body.indexOf("getKioskAccessTier("));
+    expect(refusal).toBeLessThan(body.indexOf("getActiveLodgePinSessionForRequest("));
+  });
+
+  it("treats a lodge write as a write in the census, so a route that drops checkLodgeAuth is caught", () => {
+    const source = readFileSync(path.join(API, "lodge/pin-login/route.ts"), "utf8");
+    const post = handlers(source).find((handler) => handler.method === "POST");
+    expect(post && SYMBOLS.test(post.body)).toBe(true);
   });
 
   it("refuses the induction sign-off, which does not name those helpers", () => {
@@ -131,6 +165,8 @@ describe("preview write census", () => {
       ["food-orders/[id]/received/route.ts", "POST"],
       ["members/[id]/photo/route.ts", "POST"],
       ["members/[id]/photo/route.ts", "DELETE"],
+      // Organiser settles a group: holds beds and opens a payment.
+      ["group-bookings/[code]/settle/route.ts", "POST"],
     ] as const;
     const missing: string[] = [];
     for (const [relative, method] of required) {

@@ -1,15 +1,18 @@
 /**
  * View-only role preview for a Full Admin (epic #4468, C15 #4812).
  *
- * The cookie names a role and the moment the preview started. Honouring it
- * never widens the Full Admin who set it, and it never authorises a write.
- * While admin hubs are off this module returns before it reads a cookie or
- * the database, so the control does not exist yet.
+ * The cookie names a role and the moment the preview started, signed with
+ * the Auth.js secret over the member who started it. Honouring it never
+ * widens the Full Admin who set it, and it never authorises a write. Another
+ * member on the same browser, a changed start time or a changed role is not
+ * a preview. While the preview is off this module returns before it reads a
+ * cookie or the database, so the control does not exist yet.
  *
  * Guards call `readHonouredAdminPreview`. Nothing else reads the cookie.
  */
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 
 import {
@@ -19,7 +22,8 @@ import {
   MEMBER_PRIVILEGE_CHECK_SELECT,
   type AccessRoleDefinitionRecord,
 } from "@/lib/access-role-definitions";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+import { ADMIN_PREVIEW_LIVE } from "@/lib/admin-preview-release";
+import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-refusal";
 import {
   getAdminPermissionMatrix,
   hasAnyAdminAreaFromMatrix,
@@ -28,14 +32,14 @@ import {
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import { isFullAdmin } from "@/lib/access-roles";
+import {
+  REQUEST_METHOD_HEADER,
+  REQUEST_PATH_HEADER,
+} from "@/lib/internal-return-path";
 import { prisma } from "@/lib/prisma";
+import { requireAuthSecret } from "@/lib/runtime-config";
 
-/**
- * Whether preview is switched on: it ships with admin hubs. Callers read the
- * switch here, so the hub registry gains one reviewed importer, not one per
- * preview surface.
- */
-export const ADMIN_PREVIEW_LIVE = ADMIN_HUBS_LIVE;
+export { ADMIN_PREVIEW_LIVE, PREVIEW_VIEW_ONLY_MESSAGE };
 
 /** Cookie name. HttpOnly, SameSite=Strict, Path=/, two hours. */
 export const ADMIN_PREVIEW_ROLE_COOKIE = "admin-preview-role";
@@ -49,8 +53,6 @@ const ADMIN_PREVIEW_MAX_AGE_MS = ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000;
 export function previewEndsAt(startedAtMs: number): Date {
   return new Date(startedAtMs + ADMIN_PREVIEW_MAX_AGE_MS);
 }
-
-export const PREVIEW_VIEW_ONLY_MESSAGE = "Preview is view only";
 
 export type AdminPreviewOption = {
   readonly token: string;
@@ -84,23 +86,59 @@ type CookieVerdict =
   | { readonly ok: false }
   | { readonly ok: true; readonly startedAtMs: number; readonly token: string };
 
+const MISSING_SECRET_ERROR =
+  "AUTH_SECRET or NEXTAUTH_SECRET is required for the admin role preview";
+
+function previewSignature(
+  memberId: string,
+  startedAtMs: number,
+  token: string,
+): string {
+  return createHmac("sha256", requireAuthSecret(MISSING_SECRET_ERROR))
+    .update(`admin-preview:${memberId}:${startedAtMs}:${token}`)
+    .digest("base64url");
+}
+
 /**
- * Whether the cookie can still name a preview at `now`. Absent, malformed,
- * in the future, or at least two hours old is not a preview. `now` is a
- * `Date` the caller already took; this does not read the clock.
+ * The cookie value: `<startedAtMs>.<token>.<signature>`. The signature covers
+ * the member who started the preview, so it is honoured for nobody else.
+ */
+export function signAdminPreviewCookie(
+  memberId: string,
+  startedAtMs: number,
+  token: string,
+): string {
+  return `${startedAtMs}.${token}.${previewSignature(memberId, startedAtMs, token)}`;
+}
+
+/**
+ * Whether the cookie can still name a preview for `memberId` at `now`.
+ * Absent, malformed, signed for another member or with any part changed, in
+ * the future, or at least two hours old is not a preview. `now` is a `Date`
+ * the caller already took; this does not read the clock.
  */
 export function judgePreviewCookie(
   cookie: string | null | undefined,
   now: Date,
+  memberId: string,
 ): CookieVerdict {
   if (!cookie) return { ok: false };
-  const dot = cookie.indexOf(".");
-  if (dot <= 0 || dot === cookie.length - 1) return { ok: false };
-  const startedText = cookie.slice(0, dot);
-  const token = cookie.slice(dot + 1);
+  const first = cookie.indexOf(".");
+  const last = cookie.lastIndexOf(".");
+  if (first <= 0 || last <= first + 1 || last === cookie.length - 1) {
+    return { ok: false };
+  }
+  const startedText = cookie.slice(0, first);
+  const token = cookie.slice(first + 1, last);
+  const signature = cookie.slice(last + 1);
   if (!/^\d+$/.test(startedText)) return { ok: false };
   const startedAtMs = Number(startedText);
-  if (!Number.isFinite(startedAtMs)) return { ok: false };
+  if (!Number.isSafeInteger(startedAtMs)) return { ok: false };
+  const expected = Buffer.from(previewSignature(memberId, startedAtMs, token));
+  const provided = Buffer.from(signature);
+  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+    return { ok: false };
+  }
   const nowMs = now.getTime();
   if (startedAtMs > nowMs) return { ok: false };
   if (nowMs - startedAtMs >= ADMIN_PREVIEW_MAX_AGE_MS) return { ok: false };
@@ -137,12 +175,13 @@ export function decideHonouredAdminPreview(input: {
   hubsLive: boolean;
   cookie: string | null | undefined;
   now: Date;
+  memberId: string;
   actorIsFullAdmin: boolean;
   actorMatrix: AdminPermissionMatrix;
   definitions: readonly AccessRoleDefinitionRecord[];
 }): HonouredAdminPreview | null {
   if (!input.hubsLive) return null;
-  const judged = judgePreviewCookie(input.cookie, input.now);
+  const judged = judgePreviewCookie(input.cookie, input.now, input.memberId);
   if (!judged.ok) return null;
   if (!input.actorIsFullAdmin) return null;
 
@@ -180,13 +219,13 @@ export function decideHonouredAdminPreview(input: {
  */
 export const readHonouredAdminPreview = cache(
   async (memberId: string): Promise<HonouredAdminPreview | null> => {
-    if (!ADMIN_HUBS_LIVE) return null;
+    if (!ADMIN_PREVIEW_LIVE) return null;
 
     const raw = (await cookies()).get(ADMIN_PREVIEW_ROLE_COOKIE)?.value;
     if (!raw) return null;
 
     const now = new Date();
-    if (!judgePreviewCookie(raw, now).ok) return null;
+    if (!judgePreviewCookie(raw, now, memberId).ok) return null;
 
     const member = await prisma.member.findUnique({
       where: { id: memberId },
@@ -199,6 +238,7 @@ export const readHonouredAdminPreview = cache(
       hubsLive: true,
       cookie: raw,
       now,
+      memberId,
       actorIsFullAdmin: true,
       actorMatrix: getAdminPermissionMatrix(member),
       definitions,
@@ -208,9 +248,33 @@ export const readHonouredAdminPreview = cache(
 
 /** The same list the start route accepts. Empty while hubs are off, before the database. */
 export async function loadAdminPreviewOptions(): Promise<AdminPreviewOption[]> {
-  if (!ADMIN_HUBS_LIVE) return [];
+  if (!ADMIN_PREVIEW_LIVE) return [];
   const definitions = await loadAccessRoleDefinitions(prisma);
   return adminPreviewOptions(definitions);
+}
+
+/**
+ * The method and path `src/proxy.ts` stamped on this request, or null when
+ * either is missing or the headers cannot be read. The proxy overwrites both
+ * on every route its matcher covers, so on those routes they are the
+ * framework's. Null means "not known": each caller decides how to fail
+ * closed. The finance API refuses outright (every finance route is stamped);
+ * `requireAdmin` still admits an explicit view-level read, because some admin
+ * reads live outside the matcher.
+ */
+export async function readProxyStampedRequest(): Promise<{
+  method: string;
+  pathname: string;
+} | null> {
+  try {
+    const requestHeaders = await headers();
+    const method = requestHeaders.get(REQUEST_METHOD_HEADER);
+    const pathname = requestHeaders.get(REQUEST_PATH_HEADER);
+    if (!method || !pathname) return null;
+    return { method, pathname };
+  } catch {
+    return null;
+  }
 }
 
 /** The 403 a preview returns for a change. */

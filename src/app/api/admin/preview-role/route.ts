@@ -17,6 +17,7 @@ import {
   applyAdminPreviewCookie,
   previewEndsAt,
   readHonouredAdminPreview,
+  signAdminPreviewCookie,
   type HonouredAdminPreview,
 } from "@/lib/admin-preview";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -124,7 +125,7 @@ export async function POST(request: Request) {
   const response = NextResponse.json({ ok: true });
   applyAdminPreviewCookie(
     response,
-    `${now.getTime()}.${option.token}`,
+    signAdminPreviewCookie(guard.session.user.id, now.getTime(), option.token),
     ADMIN_PREVIEW_MAX_AGE_SECONDS,
   );
   return response;

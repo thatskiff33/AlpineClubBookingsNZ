@@ -22,6 +22,7 @@ import {
   previewPermissionInput,
   previewViewOnlyResponse,
   readHonouredAdminPreview,
+  readProxyStampedRequest,
 } from "@/lib/admin-preview";
 import { getRequiredFeaturesForPath } from "@/config/feature-routes";
 import {
@@ -237,17 +238,7 @@ async function applyHonouredAdminPreview(
   const preview = await readHonouredAdminPreview(memberId);
   if (!preview) return { kind: "none" };
 
-  let method: string | null = null;
-  let pathname: string | null = null;
-  try {
-    const requestHeaders = await headers();
-    method = requestHeaders.get(REQUEST_METHOD_HEADER);
-    pathname = requestHeaders.get(REQUEST_PATH_HEADER);
-  } catch {
-    return { kind: "refuse", response: previewViewOnlyResponse() };
-  }
-
-  const stamped = Boolean(method && pathname);
+  const stamped = await readProxyStampedRequest();
   // Only the preview control, which calls requireAdmin({ permission: false }),
   // keeps its own writes. An explicit area permission never takes that
   // exemption. The proxy overwrites both headers on the routes it runs on;
@@ -256,8 +247,7 @@ async function applyHonouredAdminPreview(
   if (
     stamped &&
     options.permission === false &&
-    pathname &&
-    isPreviewControlPath(pathname)
+    isPreviewControlPath(stamped.pathname)
   ) {
     return { kind: "none" };
   }
@@ -273,7 +263,7 @@ async function applyHonouredAdminPreview(
     if (!explicitArea || requirement?.level !== "view") {
       return { kind: "refuse", response: previewViewOnlyResponse() };
     }
-  } else if (isPreviewBlockedWrite(method, pathname ?? "")) {
+  } else if (isPreviewBlockedWrite(stamped.method, stamped.pathname)) {
     return { kind: "refuse", response: previewViewOnlyResponse() };
   }
 

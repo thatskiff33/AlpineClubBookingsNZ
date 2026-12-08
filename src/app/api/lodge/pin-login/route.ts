@@ -17,6 +17,7 @@ import {
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { hasLodgeAccess } from "@/lib/access-roles";
 import { getStaffLodgeBinding } from "@/lib/lodge-access";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
@@ -52,7 +53,9 @@ async function handlePost(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse =
+    (await requireActiveSessionUser(session.user.id)) ??
+    (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }
