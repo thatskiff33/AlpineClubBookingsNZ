@@ -31,44 +31,40 @@ const enrollee = personas.passkeyEnrollee;
 const clientIp = "10.50.61.17";
 const CONFIRM_DIALOG = "Confirm it's you";
 
-/**
- * The confirm host assigns `open` in an effect, after hydration. The URL and
- * "the details dialog is absent" both pass on a streaming shell, so calling
- * the hook in that gap throws "confirm dialog is not mounted" (flake
- * invariant 12).
- */
-async function waitForConfirmHost(page: Page): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const slot = (window as unknown as { __PW_CONFIRM__?: { open?: unknown } })
-            .__PW_CONFIRM__;
-          return typeof slot?.open === "function";
-        }),
-      {
-        message: `Confirm it's you is not mounted at ${page.url()}`,
-        timeout: 15_000,
-      },
-    )
-    .toBe(true);
-}
+/** The test hook the confirm host fills in. One shape for every cast below. */
+type ConfirmHostWindow = Window & {
+  __PW_CONFIRM__?: { open?: () => Promise<boolean> };
+};
 
-/** Opens the confirm dialog from the page, as a refused listed request would. */
-function openConfirmDialog(page: Page): Promise<boolean> {
+/**
+ * Opens the confirm dialog from the page, as a refused listed request would.
+ * The host assigns `open` in an effect, after hydration. The URL and "the
+ * details dialog is absent" both pass on a streaming shell, so opening in
+ * that gap throws "confirm dialog is not mounted" (flake invariant 12).
+ * `waitForFunction` retries when a navigation destroys the page; a poll
+ * around `evaluate` fails at the first "Execution context was destroyed".
+ */
+async function openConfirmDialog(page: Page): Promise<boolean> {
+  try {
+    await page.waitForFunction(
+      () => typeof (window as ConfirmHostWindow).__PW_CONFIRM__?.open === "function",
+      undefined,
+      { timeout: 15_000 },
+    );
+  } catch (error) {
+    throw new Error(`Confirm it's you is not mounted at ${page.url()}`, { cause: error });
+  }
   return page.evaluate(async () => {
-    const slot = (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } })
-      .__PW_CONFIRM__;
-    if (!slot?.open) throw new Error("confirm dialog is not mounted");
-    return slot.open();
+    const open = (window as ConfirmHostWindow).__PW_CONFIRM__?.open;
+    if (!open) throw new Error("confirm dialog is not mounted");
+    return open();
   });
 }
 
 /** The test hook the confirm host fills in, and a virtual passkey authenticator. */
 async function preparePasskeyPage(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } }).__PW_CONFIRM__ =
-      {};
+    (window as ConfirmHostWindow).__PW_CONFIRM__ = {};
   });
   const client = await page.context().newCDPSession(page);
   await client.send("WebAuthn.enable");
@@ -136,7 +132,6 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   await completeMemberDetailsGateIfShown(page);
 
-  await waitForConfirmHost(page);
   const proved = openConfirmDialog(page);
   const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
   await expect(dialog).toBeVisible();
@@ -217,7 +212,6 @@ test.describe("a passkey-only officer", () => {
     await expect(page.getByText("Confirm member details")).toHaveCount(0);
 
     // ── "Confirm it's you" offers the passkey and nothing else ──
-    await waitForConfirmHost(page);
     const proved = openConfirmDialog(page);
     const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
     await expect(dialog).toBeVisible();

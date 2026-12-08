@@ -1253,11 +1253,20 @@ every member who already holds an app or a passkey.
 ### 12. A session refresh can restore the cookie after it was cleared
 
 `/login` redirects a visitor who still has a session. Once a passkey-only
-officer saves a passkey, the next session refresh records that the passkey is
-now owed and that the password no longer counts as the proof, and the profile's
-`router.refresh()` sends that updated cookie. That refresh is the product
-doing what it should. The harness has to be anonymous before it reads the
-sign-in form.
+officer saves a passkey, the next session read records that the passkey is
+now owed and that the password no longer counts as the proof. The read that
+sends the updated cookie is `GET /api/auth/session`: its handler runs
+`refreshSessionToken` and re-signs the session cookie onto the response.
+`SessionProvider` (`src/components/app-providers-client.tsx`) sends that GET
+when it has no client session yet, and again when the tab becomes visible.
+The profile's `router.refresh()` after the save does not send it. A
+server-component `auth()` drops `Set-Cookie`; `src/lib/session-refresh.ts`
+notes that a bare `auth()` never saves the token until the session endpoint
+re-encodes it. Passkey registration does not call `updateSession`
+(`src/lib/auth.ts`). The proxy's only `Set-Cookie` writers are the signed-in
+hint and the family-invite return address, and neither is this session. The
+refresh is the product doing what it should. The harness has to be anonymous
+before it reads the sign-in form.
 
 `submitLoginForm` used to clear cookies and then `goto("/login")`. The
 accessibility fixture scans the current page *before* `goto` navigates, and
@@ -1282,9 +1291,10 @@ is the refresh overlapping the scan.
 - **Wait until the confirm host has attached `open`.** The host is in the root
   layout and assigns the hook in an effect, after hydration. The URL and the
   absence of the details dialog both pass on a streaming shell.
-  `passkey-second-factor.spec.ts` waits for the function, then opens the dialog
-  and still asserts that confirming with the passkey is what lets the officer
-  through.
+  `passkey-second-factor.spec.ts` waits for the function with
+  `page.waitForFunction` inside the open, so a navigation that replaces the
+  page retries the wait, and still asserts that confirming with the passkey
+  is what lets the officer through.
 
 ### What is deliberately NOT the fix
 
