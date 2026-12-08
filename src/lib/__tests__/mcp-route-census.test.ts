@@ -531,6 +531,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       ["src/app/api/admin/internet-banking-settings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/fee-configuration/route.ts", "POST", "club-setup"],
       ["src/app/api/admin/club-tax/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/stripe-fee-tax/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/xero/account-mappings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/xero/item-code-mappings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/integrations/credentials/route.ts", "GET", "club-setup"],

@@ -29,6 +29,9 @@ export const ROUTE_AREA_PREFIXES: Array<{
       // The club's GST / tax treatment (#4632): the card on the Finance → GST page.
       // finance:view reads; changing it is Full Admin, enforced in the route.
       "/api/admin/club-tax",
+      // Where the GST on Stripe's fee is recorded (#4520). finance:view reads;
+      // changing it is Full Admin, enforced in the route.
+      "/api/admin/stripe-fee-tax",
       "/api/admin/payments",
       "/api/admin/internet-banking-settings",
       "/api/admin/refund-requests",
