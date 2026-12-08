@@ -11,6 +11,12 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
+/** The delegates the dashboard-answer writer uses. A transaction has them; a test builds the same shape. */
+export type DashboardAnswerClient = Pick<
+  Prisma.TransactionClient,
+  "auditLog" | "cardRefundDashboardAnswer" | "payment" | "paymentRecoveryOperation" | "paymentRefund" | "paymentTransaction" | "$executeRaw"
+>;
+
 /** A debt reopened to FAILED inside a transaction. Emailed only after that transaction commits. */
 export type DashboardAnswerExhaustionAlert = {
   operation: PaymentRecoveryOperation;
@@ -56,7 +62,7 @@ export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: s
  * an officer asks. A PROCESSING row is left as the runner holds it.
  */
 export async function releaseDashboardAnswersForFailedRefunds(
-  tx: Prisma.TransactionClient,
+  tx: DashboardAnswerClient,
   refundIds: readonly string[],
   options: { clearMark: boolean },
 ): Promise<DashboardAnswerExhaustionAlert[]> {

@@ -1307,7 +1307,7 @@ export async function markPaymentRecoveryOperationFailed({
   /** #4755: the carried ask's 3D Secure sighting (`null` clears it), in this same write. Omitted: left as they are. */
   carriedAskChallenge?: CarriedAskChallengeSighting | null;
   /** The status write joins this transaction when the caller already holds one. */
-  client?: Prisma.TransactionClient;
+  client?: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">;
   /** When set, the caller emails with alertExhaustedPaymentRecoveryOperation after its transaction commits. */
   deferAlert?: boolean;
 }): Promise<PaymentRecoveryFailureOutcome> {

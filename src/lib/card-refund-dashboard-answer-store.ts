@@ -23,6 +23,7 @@ import {
   alertDashboardAnswerExhaustion,
   dashboardAnswerDelegate,
   releaseDashboardAnswersForFailedRefunds,
+  type DashboardAnswerClient,
   type DashboardAnswerExhaustionAlert,
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
@@ -140,7 +141,7 @@ export function debtView(operation: OpenRow): DashboardDebtView {
   };
 }
 
-async function loadOpen(tx: Prisma.TransactionClient, paymentId: string): Promise<OpenRow[]> {
+async function loadOpen(tx: DashboardAnswerClient, paymentId: string): Promise<OpenRow[]> {
   const rows = await tx.paymentRecoveryOperation.findMany({
     where: { paymentId, ...OPEN_CARD_REFUND_OPERATION_WHERE },
     select: {
@@ -159,7 +160,7 @@ async function loadOpen(tx: Prisma.TransactionClient, paymentId: string): Promis
   return rows.filter((row) => isOwedCardRefundOperation(row) && isOpenCardRefundOperationStatus(row.status));
 }
 
-async function loadAnswers(tx: Prisma.TransactionClient, paymentId: string): Promise<StoredAnswer[]> {
+async function loadAnswers(tx: DashboardAnswerClient, paymentId: string): Promise<StoredAnswer[]> {
   const table = dashboardAnswerDelegate(tx);
   if (!table) return [];
   return (await table.findMany({ where: { paymentId, undoneAt: null } })) as StoredAnswer[];
@@ -173,7 +174,7 @@ export function markSlice(plan: RefundAllocationSlice[], index: number, refundId
 }
 
 async function auditAnswer(
-  tx: Prisma.TransactionClient,
+  tx: DashboardAnswerClient,
   input: { bookingId: string; paymentId: string; stripeRefundId: string; operationId: string | null; source: string; memberId?: string },
 ): Promise<void> {
   await createAuditLog(
@@ -205,8 +206,12 @@ async function auditAnswer(
  * refunds lose any answer first, so a debt closed on a refund Stripe then
  * canceled is open again.
  */
+function isDashboardAnswerClient(client: object): client is DashboardAnswerClient {
+  return dashboardAnswerDelegate(client) !== null && "paymentRecoveryOperation" in client && "paymentTransaction" in client;
+}
+
 export async function applyDashboardRefundAnswers(
-  tx: Prisma.TransactionClient,
+  tx: object,
   input: {
     paymentId: string;
     paymentTransactionId: string;
@@ -216,7 +221,7 @@ export async function applyDashboardRefundAnswers(
   },
 ): Promise<DashboardSettleResult> {
   const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), exhaustionAlerts: [] };
-  if (!dashboardAnswerDelegate(tx)) return empty;
+  if (!isDashboardAnswerClient(tx)) return empty;
   const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
   const exhaustionAlerts = await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
   const operations = await loadOpen(tx, input.paymentId);
@@ -317,13 +322,11 @@ export async function applyDashboardRefundAnswers(
  * joiner's payment, so the charge's Payment row remains the only lock.
  */
 async function appendExhaustedOrganiserChildren(
-  tx: Prisma.TransactionClient,
+  tx: DashboardAnswerClient,
   paymentTransactionId: string,
   operations: OpenRow[],
 ): Promise<void> {
-  const transactions = (tx as { paymentTransaction?: { findUnique?: (args: unknown) => Promise<{ stripePaymentIntentId: string | null } | null> } }).paymentTransaction;
-  if (!transactions?.findUnique) return;
-  const charge = await transactions.findUnique({
+  const charge = await tx.paymentTransaction.findUnique({
     where: { id: paymentTransactionId },
     select: { stripePaymentIntentId: true },
   });
@@ -353,7 +356,7 @@ async function appendExhaustedOrganiserChildren(
 }
 
 export async function writeDecisions(
-  tx: Prisma.TransactionClient,
+  tx: DashboardAnswerClient,
   input: {
     paymentId: string;
     paymentTransactionId: string;

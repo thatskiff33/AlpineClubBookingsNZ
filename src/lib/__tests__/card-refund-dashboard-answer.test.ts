@@ -187,4 +187,28 @@ describe("an adopt holds nobody", () => {
     const debts = [debt()];
     expect(dashboardRefundsHolding(rows, debts, decide(rows, debts)).size).toBe(0);
   });
+
+  it("a question does not hold a debt raised after the refund", () => {
+    const rows = [refund({ amountCents: 1_000 })];
+    const early = debt({ operationId: "op-early" });
+    const late = debt({ operationId: "op-late", raisedAtMs: (SECOND + 120) * 1000 });
+    const decisions = decide(rows, [early, late]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+    const holding = dashboardRefundsHolding(rows, [early, late], decisions);
+    expect(holding.get("op-early")).toEqual(["re_dash"]);
+    expect(holding.has("op-late")).toBe(false);
+  });
+});
+
+describe("an answered refund does not contest another", () => {
+  it("a recorded paid-none of the same amount still lets the open refund adopt the debt", () => {
+    const paidNone = refund({ id: "re_none" });
+    const open = refund({ id: "re_open" });
+    const existing: LiveDashboardAnswer[] = [{ stripeRefundId: "re_none", answered: true, operationId: null, sliceIndex: null }];
+    expect(decide([paidNone, open], [debt()], existing).get("re_open")).toEqual({
+      kind: "adopt",
+      operationId: "op-1",
+      sliceIndex: 0,
+    });
+  });
 });
