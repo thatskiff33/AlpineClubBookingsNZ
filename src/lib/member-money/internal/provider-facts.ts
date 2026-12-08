@@ -4,6 +4,7 @@ import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
 import type { StoredFeeDetail } from "../../stripe-balance-evidence";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { journalKeysOfStripeClearingLegs } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
 import { postMemberMoneyEvent } from "./post";
 import type { MemberMoneyPosting } from "./store";
@@ -70,32 +71,34 @@ const prefix = {
  */
 export async function readStripeProviderFactCandidates(
   db: Db,
-  { limit, currency, payoutsFrom }: { limit: number; currency: string; payoutsFrom: Date | null },
+  { limit, currency, payoutsFrom, excludeIds = [] }: { limit: number; currency: string; payoutsFrom: Date | null; excludeIds?: readonly string[] },
 ): Promise<StripeProviderFactCandidates> {
   const eventExists = (keyPrefix: string, id: Prisma.Sql) =>
     Prisma.sql`EXISTS (SELECT 1 FROM "MemberMoneyEvent" m WHERE m."eventKey" = ${keyPrefix}::text || ${id})`;
   const captureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.capture);
   const refundTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.refund);
   const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
+  const payoutTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payout);
   // Null means the switch was turned on without a frozen start: post no payout until one is stored.
   const payoutOnOrAfter = payoutsFrom ? Prisma.sql`e."stripeCreatedAt" >= ${payoutsFrom}` : Prisma.sql`FALSE`;
+  const notThese = excludeIds.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join([...excludeIds])})`;
   // Raw only for the anti-join Prisma cannot express; it names ids and kinds, and the rows are read typed below.
   const found = decodeRawRows(await db.$queryRaw`
     SELECT e.id,
-      CASE WHEN e.type = 'payout' THEN 'PAYOUT' WHEN e.type IN (${failureTypes}) THEN 'PAYOUT_RETURN' ELSE 'FEE' END AS kind
+      CASE WHEN e.type IN (${payoutTypes}) THEN 'PAYOUT' WHEN e.type IN (${failureTypes}) THEN 'PAYOUT_RETURN' ELSE 'FEE' END AS kind
     FROM "StripeBalanceTransactionEvidence" e
-    WHERE lower(e.currency) = lower(${currency}::text) AND (
+    WHERE lower(e.currency) = lower(${currency}::text) ${notThese} AND (
       (e."feeCents" <> 0 AND NOT ${eventExists(prefix.fee, Prisma.sql`e.id`)} AND (
         (e.type IN (${captureTypes}) AND ${eventExists(prefix.capture, Prisma.sql`e."paymentIntentId"`)})
         OR (e.type IN (${refundTypes}) AND ${eventExists(prefix.refund, Prisma.sql`e."stripeRefundId"`)})))
-      OR (e.type = 'payout'
+      OR (e.type IN (${payoutTypes})
         AND EXISTS (SELECT 1 FROM "StripePayout" p WHERE p.id = e."payoutId" AND p.status = 'PAID')
         AND NOT ${eventExists(prefix.payout, Prisma.sql`e.id`)}
         AND ${payoutOnOrAfter})
       OR (e.type IN (${failureTypes})
         AND NOT ${eventExists(prefix.payoutReturn, Prisma.sql`e.id`)}
         AND EXISTS (SELECT 1 FROM "StripeBalanceTransactionEvidence" o
-          WHERE o.type = 'payout' AND o."payoutId" = e."payoutId" AND ${eventExists(prefix.payout, Prisma.sql`o.id`)}))
+          WHERE o.type IN (${payoutTypes}) AND o."payoutId" = e."payoutId" AND ${eventExists(prefix.payout, Prisma.sql`o.id`)}))
     )
     ORDER BY e."stripeCreatedAt", e.id
     LIMIT ${limit + 1}`, CANDIDATE_ROW, "Stripe provider fact candidates");
@@ -105,19 +108,28 @@ export async function readStripeProviderFactCandidates(
   });
   const facts: StripeProviderFact[] = rows.map((row) => ({ ...row, kind: kinds.get(row.id)! }));
   const memberKeys = facts.filter((fact) => fact.kind === "FEE").flatMap((fact) => [
-    ...(fact.paymentIntentId ? [`${prefix.capture}${fact.paymentIntentId}`] : []),
-    ...(fact.stripeRefundId ? [`${prefix.refund}${fact.stripeRefundId}`] : []),
-  ]);
+    builtKey(memberMoneyEventKeys.capture, fact.paymentIntentId),
+    builtKey(memberMoneyEventKeys.refund, fact.stripeRefundId),
+  ].filter((key): key is string => key !== null));
   const events = memberKeys.length === 0 ? [] : await db.memberMoneyEvent.findMany({
     where: { eventKey: { in: [...new Set(memberKeys)] } },
     select: { eventKey: true, journal: { select: { reversedBy: { select: { id: true } } } } },
   });
-  return {
-    facts,
-    truncated: found.length > limit,
-    journalledEventKeys: new Set(events.filter((event) => event.journal).map((event) => event.eventKey)),
-    reversedEventKeys: new Set(events.filter((event) => event.journal?.reversedBy).map((event) => event.eventKey)),
-  };
+  const legs = events.flatMap((event) => {
+    if (!event.journal) return [];
+    const own = { eventKey: event.eventKey, reversesEventKey: null as string | null };
+    return event.journal.reversedBy ? [own, { eventKey: event.eventKey, reversesEventKey: event.eventKey }] : [own];
+  });
+  return { facts, truncated: found.length > limit, ...journalKeysOfStripeClearingLegs(legs) };
+}
+
+function builtKey(build: (id: string) => string, id: string | null): string | null {
+  if (!id) return null;
+  try {
+    return build(id);
+  } catch {
+    return null;
+  }
 }
 
 /** A stored `fee_details` component, as the evidence mapping froze it (`StoredFeeDetail`); anything else refuses the fee. */

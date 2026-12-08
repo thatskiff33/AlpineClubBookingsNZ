@@ -250,7 +250,8 @@ describe("POST /api/cron/payments", () => {
   it.each([
     [{ outcome: "posted", candidates: 3, truncated: false, posted: { fees: 1, payouts: 0, payoutReturns: 0 }, skipped: [],
       refused: [{ id: "txn-1", problem: "member-money posting conflict" }, { id: "txn-2", problem: "member-money posting conflict" }] }, /^2 Stripe fee or payout posting\(s\) were refused/],
-    [{ outcome: "posted", candidates: 500, truncated: true, posted: { fees: 500, payouts: 0, payoutReturns: 0 }, skipped: [], refused: [] }, /stopped at its limit of 500/],
+    [{ outcome: "posted", candidates: 500, truncated: true, skipsOrRefusalsFilledWindow: false, posted: { fees: 500, payouts: 0, payoutReturns: 0 }, skipped: [], refused: [] }, /stopped at its limit of 500/],
+    [{ outcome: "posted", candidates: 500, truncated: false, skipsOrRefusalsFilledWindow: true, posted: { fees: 0, payouts: 0, payoutReturns: 0 }, skipped: [{ id: "txn", class: "OTHER" }], refused: [] }, /filled a read window/],
   ])("records a refused or capped Stripe posting run as a warning, not a failure, and the sweep's row as its own (#4520)", async (run, warning) => {
     mockPostStripeProviderFacts.mockResolvedValueOnce(run);
     const { POST } = await import("@/app/api/cron/payments/route");

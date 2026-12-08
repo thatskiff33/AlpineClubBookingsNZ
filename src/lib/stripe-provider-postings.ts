@@ -41,8 +41,10 @@ export type StripeProviderPostingsResult =
   | {
       outcome: "posted";
       candidates: number;
-      /** More candidates than the run's limit: the rest wait for the next run. */
+      /** More candidates than this run finished: they wait for the next run. */
       truncated: boolean;
+      /** A full read window was skips or refusals. The run read past them, and the cron row warns. */
+      skipsOrRefusalsFilledWindow: boolean;
       posted: { fees: number; payouts: number; payoutReturns: number };
       /** Candidates their class says are not this run's to post (a dispute, a payment the app did not create). */
       skipped: Array<{ id: string; class: StripeBalanceClass }>;
@@ -58,36 +60,66 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
   const clock = await resolveStripeProviderFactClock();
   if (clock.inactive !== null) return { outcome: "journal-inactive", detail: clock.inactive };
 
-  const candidates = await readStripeProviderFactCandidates(prisma, {
-    limit, currency: clock.currency, payoutsFrom: postingSwitch.payoutsFrom,
-  });
-  const ids = candidates.facts.flatMap((fact) => [fact.paymentIntentId, fact.sourceId]).filter((id): id is string => Boolean(id));
-  const context = {
-    journalledEventKeys: candidates.journalledEventKeys,
-    reversedEventKeys: candidates.reversedEventKeys,
-    ...(await readStripeClassificationIds(prisma, ids)),
-  };
-
   const posted = { fees: 0, payouts: 0, payoutReturns: 0 };
   const skipped: Array<{ id: string; class: StripeBalanceClass }> = [];
   const refused: Array<{ id: string; problem: string }> = [];
-  for (const fact of candidates.facts) {
-    const { class: cls } = classifyStripeBalanceTransaction(fact, context);
-    if (!POSTS_AS[fact.kind].includes(cls)) {
-      skipped.push({ id: fact.id, class: cls });
-      continue;
+  const excluded: string[] = [];
+  let postedCount = 0;
+  let examined = 0;
+  let truncated = false;
+  let skipsOrRefusalsFilledWindow = false;
+
+  while (postedCount < limit) {
+    const page = await readStripeProviderFactCandidates(prisma, {
+      limit, currency: clock.currency, payoutsFrom: postingSwitch.payoutsFrom, excludeIds: excluded,
+    });
+    if (page.facts.length === 0) {
+      truncated = false;
+      break;
     }
-    try {
-      const at = requireInstant(fact.stripeCreatedAt);
-      await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
-    } catch (error) {
-      // Caught outside the transaction, which has rolled back: one fact's refusal never stops the others.
-      refused.push({ id: fact.id, problem: error instanceof Error ? error.message : String(error) });
-      continue;
+    const ids = page.facts.flatMap((fact) => [fact.paymentIntentId, fact.sourceId]).filter((id): id is string => Boolean(id));
+    const context = {
+      journalledEventKeys: page.journalledEventKeys,
+      reversedEventKeys: page.reversedEventKeys,
+      ...(await readStripeClassificationIds(prisma, ids)),
+    };
+    let skipsOrRefusals = 0;
+    let processed = 0;
+    for (const fact of page.facts) {
+      if (postedCount >= limit) break;
+      processed += 1;
+      examined += 1;
+      const { class: cls } = classifyStripeBalanceTransaction(fact, context);
+      if (!POSTS_AS[fact.kind].includes(cls)) {
+        skipped.push({ id: fact.id, class: cls });
+        excluded.push(fact.id);
+        skipsOrRefusals += 1;
+        continue;
+      }
+      try {
+        const at = requireInstant(fact.stripeCreatedAt);
+        await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
+      } catch (error) {
+        // Caught outside the transaction, which has rolled back: one fact's refusal never stops the others.
+        refused.push({ id: fact.id, problem: error instanceof Error ? error.message : String(error) });
+        excluded.push(fact.id);
+        skipsOrRefusals += 1;
+        continue;
+      }
+      postedCount += 1;
+      if (fact.kind === "FEE") posted.fees += 1;
+      else if (fact.kind === "PAYOUT") posted.payouts += 1;
+      else posted.payoutReturns += 1;
     }
-    if (fact.kind === "FEE") posted.fees += 1;
-    else if (fact.kind === "PAYOUT") posted.payouts += 1;
-    else posted.payoutReturns += 1;
+    if (skipsOrRefusals === page.facts.length && page.facts.length === limit) skipsOrRefusalsFilledWindow = true;
+    if (postedCount >= limit) {
+      truncated = page.truncated || processed < page.facts.length;
+      break;
+    }
+    if (!page.truncated) {
+      truncated = false;
+      break;
+    }
   }
-  return { outcome: "posted", candidates: candidates.facts.length, truncated: candidates.truncated, posted, skipped, refused };
+  return { outcome: "posted", candidates: examined, truncated, skipsOrRefusalsFilledWindow, posted, skipped, refused };
 }

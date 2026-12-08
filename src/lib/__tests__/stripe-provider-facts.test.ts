@@ -2,7 +2,9 @@
  * The payout candidate cutoff is the frozen start, not the earliest capture (#4520).
  */
 import { describe, expect, it } from "vitest";
+import { memberMoneyEventKeys } from "@/lib/member-money";
 import { readStripeProviderFactCandidates } from "@/lib/member-money/internal/provider-facts";
+import type { StripeBalanceTransactionEvidence } from "@prisma/client";
 
 function sqlText(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
@@ -30,5 +32,24 @@ describe("readStripeProviderFactCandidates payout start", () => {
     expect(seen[0]).not.toContain("min(");
     await readStripeProviderFactCandidates(db as never, { limit: 10, currency: "NZD", payoutsFrom: null });
     expect(seen[1]).toContain("FALSE");
+  });
+
+  it("builds the fee's journal keys with the shared event keys and the shared derivation", async () => {
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const row = {
+      id: "txn-1", type: "charge", reportingCategory: "charge", amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd",
+      feeDetails: [], sourceId: null, paymentIntentId: "pi_1", stripeRefundId: null, payoutId: null, stripeCreatedAt: new Date("2026-07-01T00:00:00.000Z"),
+    } satisfies StripeBalanceTransactionEvidence;
+    const db = {
+      $queryRaw: async () => [{ id: "txn-1", kind: "FEE" }],
+      stripeBalanceTransactionEvidence: { findMany: async () => [row] },
+      memberMoneyEvent: { findMany: async ({ where }: { where: { eventKey: { in: string[] } } }) => {
+        expect(where.eventKey.in).toContain(capture);
+        return [{ eventKey: capture, journal: { reversedBy: { id: "rev" } } }];
+      } },
+    };
+    const result = await readStripeProviderFactCandidates(db as never, { limit: 10, currency: "NZD", payoutsFrom: row.stripeCreatedAt });
+    expect(result.journalledEventKeys).toEqual(new Set([capture]));
+    expect(result.reversedEventKeys).toEqual(new Set([capture]));
   });
 });

@@ -182,13 +182,15 @@ function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
 
 /**
  * #4520: a posting the journal refused, or one that conflicts with what it holds, is retried every run, so it is a
- * warning on Background Jobs, not a failure. A run capped by its limit says so; the rest post next run.
+ * warning on Background Jobs, not a failure. A run that stops at its limit says later candidates
+ * wait; it does not claim they will post. Skips or refusals that fill a read window are a warning too.
  */
 function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
   if (run.outcome !== "posted") return run;
   const warnings: string[] = [];
   if (run.refused.length > 0) warnings.push(`${run.refused.length} Stripe fee or payout posting(s) were refused and will be retried next run; see the refused list and docs/MAINTENANCE.md.`);
-  if (run.truncated) warnings.push(`The run stopped at its limit of ${run.candidates} posting(s); the rest post next run.`);
+  if (run.truncated) warnings.push(`The run stopped at its limit of ${run.candidates} candidate(s); later candidates wait for the next run.`);
+  if (run.skipsOrRefusalsFilledWindow) warnings.push("Skipped or refused Stripe facts filled a read window. Later facts in this run were still read; a refusal is retried next run.");
   const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length, refused: run.refused.slice(0, 20), refusedCount: run.refused.length };
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
 }

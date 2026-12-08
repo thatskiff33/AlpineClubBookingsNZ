@@ -8,7 +8,7 @@ const mockClock = vi.hoisted(() => vi.fn());
 const mockRead = vi.hoisted(() => vi.fn());
 const mockPost = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: (fn: (tx: unknown) => unknown) => fn({}) } }));
 vi.mock("@/lib/stripe-provider-posting-settings", () => ({
   readStripeProviderPostingSwitch: (...args: unknown[]) => mockSwitch(...args),
 }));
@@ -22,7 +22,9 @@ vi.mock("@/lib/stripe-balance-classification", async () => {
   return { ...actual, readStripeClassificationIds: async () => ({ unrecognisedPaymentIds: new Set(), disputeIds: new Set() }) };
 });
 
+import { memberMoneyEventKeys } from "@/lib/member-money";
 import { postStripeProviderFacts } from "@/lib/stripe-provider-postings";
+import type { StripeProviderFact } from "@/lib/member-money/internal/provider-facts";
 
 describe("postStripeProviderFacts while the switch is off (#4520)", () => {
   beforeEach(() => {
@@ -45,5 +47,26 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     await postStripeProviderFacts();
     expect(mockRead).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ payoutsFrom, currency: "NZD" }));
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("reads past a full window of skips and says so", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const base = { amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd", feeDetails: [], sourceId: null, stripeRefundId: null, payoutId: null, stripeCreatedAt: at };
+    const skip = { ...base, id: "skip-1", type: "charge", reportingCategory: "charge", paymentIntentId: null, kind: "PAYOUT" } as StripeProviderFact;
+    const fee = { ...base, id: "fee-1", type: "charge", reportingCategory: "charge", paymentIntentId: "pi_1", kind: "FEE" } as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockImplementation(async (_db: unknown, args: { excludeIds?: string[] }) => {
+      if (args.excludeIds?.includes("skip-1")) {
+        return { facts: [fee], truncated: false, journalledEventKeys: new Set([capture]), reversedEventKeys: new Set() };
+      }
+      return { facts: [skip], truncated: true, journalledEventKeys: new Set(), reversedEventKeys: new Set() };
+    });
+    mockPost.mockResolvedValue({ replayed: false });
+    await expect(postStripeProviderFacts({ limit: 1 })).resolves.toMatchObject({
+      outcome: "posted", posted: { fees: 1 }, skipsOrRefusalsFilledWindow: true, skipped: [{ id: "skip-1" }],
+    });
   });
 });
