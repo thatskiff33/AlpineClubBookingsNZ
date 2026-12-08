@@ -603,6 +603,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/xero-admin-credit-deduction-correction.ts::completeAdminCreditDeductionCorrection#0": {"category":"payment","sink":"createAuditLog","action":"member.credit.deduction.xero_correction.complete","reviewed":["2695-member-facing"]},
   "src/lib/xero-applied-credit-spent-outside-app.ts::convergeCreditNoteSpentOutsideApp.result#0": {"category":"xero","sink":"createAuditLog","action":"xero.credit_note.spent_outside_app_converged"},
   "src/lib/xero-applied-credit-spent-outside-app.ts::convergeCreditNoteSpentOutsideApp.result.alreadyConverged#0": {"category":"xero","sink":"createAuditLog","action":"xero.credit_note.spent_outside_app_attempt_closed"},
+  "src/lib/xero-booking-repair-historical-card-refund-record.ts::recordHistoricalCardRefundNote.recorded#0": {"category":"xero","sink":"createAuditLog","action":"xero.historical_card_refund_note.recorded"},
   "src/lib/xero-bulk-contact-sync.ts::writeXeroContactSyncAudit#0": {"category":"xero","sink":"createAuditLog","action":"xero.contact.synced_to_member","reviewed":["2581-wrapper"]},
   "src/lib/xero-category-group-admin.ts::saveXeroCategoryGroup#0": {"category":"xero","sink":"logAudit","action":"XERO_CATEGORY_GROUP_CLEARED"},
   "src/lib/xero-category-group-admin.ts::saveXeroCategoryGroup#1": {"category":"xero","sink":"logAudit","action":"XERO_CATEGORY_GROUP_SET"},
