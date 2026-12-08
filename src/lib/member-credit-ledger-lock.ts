@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 
-import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
+import { type AdvisoryKey, isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
 
 /**
  * THE per-member credit-ledger key (`INV-LOCK-001`, docs/CONCURRENCY_AND_LOCKING.md,
@@ -42,7 +42,9 @@ export async function assertMemberCreditLedgerLockHeld(
   memberId: string,
   context: string,
 ): Promise<void> {
-  const key = { pair: [Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`, Prisma.sql`hashtext(${memberId})`] as const };
+  const key: AdvisoryKey = {
+    pair: [Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`, Prisma.sql`hashtext(${memberId})`],
+  };
   const held = await isAdvisoryKeyHeldBySession(tx, key, "member credit ledger lock held");
   if (!held) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
 }

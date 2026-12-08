@@ -123,4 +123,25 @@ describe.skipIf(!RUN)("caller-held advisory key checks in PostgreSQL", () => {
       await expect(subject.check(tx)).rejects.toMatchObject({ name: subject.refusal });
     });
   });
+
+  // hashtext is a signed int. About half of member ids are negative, and pg_locks
+  // stores that bit pattern as an unsigned oid. A cast that rejects the sign, or
+  // compares the signed value, would refuse a lock this transaction holds.
+  it("accepts a member credit key whose hashtext is negative", async () => {
+    const { assertMemberCreditLedgerLockHeld, lockMemberCreditLedger } = await import("@/lib/member-credit-ledger-lock");
+    const candidates = ["b", "id-1", "zz", "neg-credit", "m-neg", "lock-neg-a", "lock-neg-b", "lock-neg-c"];
+    await db.$transaction(async (tx) => {
+      let memberId: string | undefined;
+      for (const id of candidates) {
+        const [row] = await tx.$queryRaw<{ h: number }[]>`SELECT hashtext(${id}) AS h`;
+        if (Number(row?.h) < 0) {
+          memberId = id;
+          break;
+        }
+      }
+      expect(memberId, "a candidate member id must hash negative, or the unsigned oid cast is untested").toEqual(expect.any(String));
+      await lockMemberCreditLedger(memberId!, tx);
+      await expect(assertMemberCreditLedgerLockHeld(tx, memberId!, "proof")).resolves.toBeUndefined();
+    });
+  });
 });
