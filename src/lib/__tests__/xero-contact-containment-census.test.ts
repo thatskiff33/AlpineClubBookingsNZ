@@ -621,7 +621,7 @@ describe("Xero contact containment census (INV-CONFIG-005)", () => {
         "src/components/admin/environment-xero-containment.tsx",
         "The club&apos;s Xero contacts",
       ],
-      ["src/app/(admin)/admin/environment/page.tsx", "Environment Safety"],
+      ["src/app/(admin)/admin/settings/environment/page.tsx", "Environment Safety"],
     ];
     const HEDGES = [
       "Once the rest of this work lands",

@@ -12,8 +12,11 @@
  * (#4803) the Fees & booking rules pages, C7 (#4804) the Help & system pages,
  * C8 (#4805) the Messages & email pages, C9 (#4806) the Members pages, C10
  * (#4807) the Bookings pages, C11 (#4808) the Lodge pages under
- * `/admin/lodge-ops` and C12 part 1 (#4809) the setup pages and the four
- * setup wizards under `/admin/settings`: their files live under the hub,
+ * `/admin/lodge-ops` and C12 (#4809) the Club settings pages under
+ * `/admin/settings` (part 1 the setup pages and the four setup wizards; part 2
+ * `modules`, `security`, `access-roles`, `privacy-retention`, `club-time`,
+ * `club-format`, `environment`, `config-transfer` and `integrations`): their
+ * files live under the hub,
  * the old URL is served from that file by a `beforeFiles` rewrite, and the hub
  * URL redirects back. Links go through `adminHref`, which keeps returning the
  * old URL until the switch is on.
