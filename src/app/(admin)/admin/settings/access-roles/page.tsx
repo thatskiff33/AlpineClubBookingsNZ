@@ -1,12 +1,10 @@
 "use client";
 
-import { useSession } from "next-auth/react";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
 import { AccessRoleManager } from "./_components/access-role-manager";
 
 export default function AccessRolesPage() {
-  const { data: session } = useSession();
-  const actorIsFullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  const actorIsFullAdmin = useEffectiveIsFullAdmin();
 
   return (
     <div className="space-y-6">

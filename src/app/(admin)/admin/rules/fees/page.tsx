@@ -22,9 +22,9 @@ export default async function FeesPage() {
     redirect(getFirstAccessibleAdminHref(effective.input) ?? "/dashboard");
   }
 
-  const { hutFeesCanEdit, financeCanEdit } = effective.previewing
-    ? { hutFeesCanEdit: false, financeCanEdit: false }
-    : feesSectionEditAccess(effective.matrix);
+  const { hutFeesCanEdit, financeCanEdit } = feesSectionEditAccess(
+    effective.matrix,
+  );
 
   return (
     <FeesPageClient

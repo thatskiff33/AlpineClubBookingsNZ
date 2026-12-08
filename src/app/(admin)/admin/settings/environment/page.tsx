@@ -1,9 +1,9 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
 import { useSession } from "next-auth/react";
 
 import { EnvironmentSafetyPanel } from "@/components/admin/environment-safety-panel";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
 
 /**
  * Environment Safety — the Full-Admin surface for "is this installation the
@@ -37,7 +37,7 @@ import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
  */
 export default function EnvironmentSafetyPage() {
   const { data: session } = useSession();
-  const fullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  const fullAdmin = useEffectiveIsFullAdmin();
 
   if (session && !fullAdmin) {
     return (

@@ -1,9 +1,11 @@
 /**
- * The permission input a server-rendered admin page should show controls
- * for (C15 #4812). Normally the signed-in member's fresh roles; during a
- * honoured role preview, the previewed role clamped to that member. Pages
- * use this instead of `auth()` plus their own member read, so a preview
- * never shows a control or a report the previewed role lacks.
+ * What a server-rendered admin page should show controls for (C15 #4812).
+ * Normally the signed-in member's fresh roles. During a honoured role
+ * preview it is the previewed role, clamped to the member and then to view,
+ * because a preview is view only. Pages use this instead of `auth()` plus
+ * their own member read, so a preview never shows a control or a report the
+ * previewed role lacks. Client components use the hooks in
+ * `src/hooks/use-admin-area-edit-access.ts`, which follow the same rule.
  *
  * Display only. The routes still decide what is allowed, and a preview is
  * refused every write there.
@@ -13,10 +15,12 @@ import { cache } from "react";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import { isFullAdmin } from "@/lib/access-roles";
 import {
+  ADMIN_PERMISSION_AREAS,
   emptyAdminPermissionMatrix,
   getAdminPermissionMatrix,
   hasAdminAreaAccess,
-  type AdminPermissionArea,
+  intersectAdminPermissionMatrices,
+  type AdminAccessRequirement,
   type AdminPermissionInput,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
@@ -30,11 +34,21 @@ import { prisma } from "@/lib/prisma";
 export type EffectiveAdminPermission = {
   /** The signed-in member. A preview never replaces this identity. */
   readonly actorId: string;
-  /** Who the page shows controls for: the actor, or the previewed role. */
+  /**
+   * Who the page shows controls for: the actor, or during a preview the
+   * previewed role at view level. Pass this, never the session user, to the
+   * permission helpers.
+   */
   readonly input: AdminPermissionInput;
   readonly matrix: AdminPermissionMatrix;
   readonly previewing: boolean;
 };
+
+function viewOnly(matrix: AdminPermissionMatrix): AdminPermissionMatrix {
+  const ceiling = emptyAdminPermissionMatrix();
+  for (const area of ADMIN_PERMISSION_AREAS) ceiling[area.key] = "view";
+  return intersectAdminPermissionMatrices(ceiling, matrix);
+}
 
 /** Null when nobody is signed in or the member row is gone. */
 export const effectiveAdminPermission = cache(
@@ -48,14 +62,20 @@ export const effectiveAdminPermission = cache(
     });
     if (!member) return null;
     const preview = await readHonouredAdminPreview(actorId);
-    const input: AdminPermissionInput = preview
-      ? previewPermissionInput(preview)
-      : member;
+    if (!preview) {
+      return {
+        actorId,
+        input: member,
+        matrix: getAdminPermissionMatrix(member),
+        previewing: false,
+      };
+    }
+    const matrix = viewOnly(preview.matrix);
     return {
       actorId,
-      input,
-      matrix: getAdminPermissionMatrix(input),
-      previewing: preview !== null,
+      input: { ...previewPermissionInput(preview), adminPermissionMatrix: matrix },
+      matrix,
+      previewing: true,
     };
   },
 );
@@ -65,14 +85,12 @@ export async function effectiveAdminPermissionMatrix(): Promise<AdminPermissionM
   return (await effectiveAdminPermission())?.matrix ?? emptyAdminPermissionMatrix();
 }
 
-/**
- * Whether the page should offer `area` edit controls. Always false during a
- * preview, which is view only, matching `useAdminAreaEditAccess`.
- */
-export async function effectiveAdminCanEdit(area: AdminPermissionArea): Promise<boolean> {
+/** Whether the page should offer what `requirement` gates. False during a preview for any edit. */
+export async function effectiveAdminAreaAccess(
+  requirement: AdminAccessRequirement,
+): Promise<boolean> {
   const effective = await effectiveAdminPermission();
-  if (!effective || effective.previewing) return false;
-  return hasAdminAreaAccess(effective.input, { area, level: "edit" });
+  return effective !== null && hasAdminAreaAccess(effective.input, requirement);
 }
 
 /**

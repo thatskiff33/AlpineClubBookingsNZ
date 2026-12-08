@@ -2,7 +2,6 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { useState, useEffect, useCallback } from "react";
 import {
   Card,
@@ -45,8 +44,8 @@ import {
 import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
   useAdminAreaEditAccess,
+  useEffectiveIsFullAdmin,
 } from "@/hooks/use-admin-area-edit-access";
-import { isFullAdmin } from "@/lib/access-roles";
 import {
   DELETION_APPROVAL_RELEASED_DISCLOSURE,
   DELETION_APPROVAL_RELEASED_LEAD,
@@ -152,10 +151,7 @@ export default function DeletionRequestsClient({
   // to rejection, on a path where future bookings may already have been
   // cancelled. The route requires Full Admin (403 otherwise) and stays the
   // authority; hiding the control for everyone else keeps the UI honest.
-  const { data: session } = useSession();
-  const canReleaseApprovalClaim = session?.user
-    ? isFullAdmin(session.user)
-    : false;
+  const canReleaseApprovalClaim = useEffectiveIsFullAdmin();
   const [statusFilter, setStatusFilter] = useState("PENDING");
   // INV-OPS-020: each list pages through the shared hook, so a status change
   // returns both to page 1 and a slower read for a page left behind never

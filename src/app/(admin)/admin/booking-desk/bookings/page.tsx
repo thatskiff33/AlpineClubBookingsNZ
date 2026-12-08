@@ -46,7 +46,7 @@ import {
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { lodgeOrderBy } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
-import { effectiveAdminCanEdit } from "@/lib/effective-admin-permission";
+import { effectiveAdminAreaAccess } from "@/lib/effective-admin-permission";
 import { BOOKING_REQUESTS_STATUS_PARAM, buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
 import {
   BOOKING_MONEY_RECONCILIATION_COPY,
@@ -205,7 +205,7 @@ export default async function AdminBookingsPage({
   const parsedQuery = adminBookingsQuerySchema.safeParse(params);
   const query = parsedQuery.success ? parsedQuery.data : adminBookingsQuerySchema.parse({});
   // The previewed role's controls during a role preview (#4812).
-  const canEditBookings = await effectiveAdminCanEdit("bookings");
+  const canEditBookings = await effectiveAdminAreaAccess({ area: "bookings", level: "edit" });
   const effectiveModules = await loadEffectiveModuleFlags();
   const showBedAllocation = effectiveModules.bedAllocation;
   // Lodge filter and column appear only once a second active lodge exists

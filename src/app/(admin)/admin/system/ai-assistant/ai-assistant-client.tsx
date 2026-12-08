@@ -19,9 +19,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { useClubFormat } from "@/components/club-format-provider";
-import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { isFullAdmin } from "@/lib/access-roles";
 import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
@@ -138,9 +137,7 @@ function KeyCard({
   // When the key was last set is a real INSTANT (CT-4, #2870).
   const clubTime = useClubTime();
   const { data: session } = useSession();
-  const canWrite = session?.user
-    ? isFullAdmin(session.user)
-    : false;
+  const canWrite = useEffectiveIsFullAdmin();
 
   const [keyState, setKeyState] = useState<AiAssistantKeyState>(initialKeyState);
   const [setAt, setSetAt] = useState<string | null>(initialKeySetAt);
