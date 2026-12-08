@@ -121,7 +121,7 @@ type Authorizer = {
 function passkeyProvider(): Authorizer {
   const provider = authConfig.providers.find(
     (item) => (item as { id?: string }).id === "passkey",
-  ) as Authorizer;
+  ) as unknown as Authorizer;
   expect(provider?.id).toBe("passkey");
   expect((authConfig.providers[2] as { id?: string }).id).toBe("google");
   return provider;

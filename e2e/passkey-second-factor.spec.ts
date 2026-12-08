@@ -144,7 +144,9 @@ test("signs in from the passkey button with no password and no second page", asy
   await page.getByRole("menuitem", { name: "Log out" }).click();
   await page.waitForURL(/\/login/);
 
-  await page.setExtraHTTPHeaders({ "x-forwarded-for": buttonIp });
+  // loginPersona already set this page's address to buttonIp. A second
+  // setExtraHTTPHeaders would be another blanket forwarded-for, which the
+  // booking-create isolation census allows only inside submitLoginForm.
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
 });
