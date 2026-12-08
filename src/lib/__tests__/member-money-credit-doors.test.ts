@@ -270,9 +270,10 @@ describe("credit doors", () => {
     state.events.push({ eventKey: memberMoneyEventKeys.credit("handed"), kind: "CREDIT_GIVE_BACK", origin: "APP", journal: { id: "j-handed", reversedBy: null, applications: [], lines: [] } });
     lot("m1", "later-grant", 500);
     expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a-later", cents: 100, bookingId: "b-handed", reason: "apply" })).toBeNull();
-    const plan = posted.mock.calls[0]![2] as { kind: string; eventKey: string; legs: Array<{ account: string; creditLotId?: string }> };
+    const plan = posted.mock.calls[0]![2];
     expect(plan).toMatchObject({ kind: "CREDIT_APPLICATION", eventKey: "credit:a-later" });
-    expect(plan.legs.filter((leg) => leg.account === "MEMBER_CREDIT").map((leg) => leg.creditLotId)).toEqual(["later-grant"]);
+    const legs = "legs" in plan ? plan.legs : [];
+    expect(legs.filter((leg) => leg.account === "MEMBER_CREDIT").map((leg) => leg.creditLotId)).toEqual(["later-grant"]);
   });
 
   it("gives credit back onto the application it releases, oldest first, and skips a give-back the journal cannot cover", async () => {
