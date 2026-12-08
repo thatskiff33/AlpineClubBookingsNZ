@@ -73,6 +73,7 @@ import { isFeatureHrefVisible } from "@/config/feature-routes";
 import {
   ADMIN_HUBS,
   ADMIN_MENU_DESTINATIONS,
+  ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
   activeAdminHref,
   adminLink,
@@ -385,7 +386,7 @@ export function getVisibleAdminNavSections(
         .filter(
           (item) =>
             isFeatureHrefVisible(item.href, features) &&
-            (!MENU_PAGE_BY_OLD_PATH.get(adminNavPageKey(item.href))?.fullAdminOnly ||
+            (!PAGE_BY_OLD_PATH.get(adminNavPageKey(item.href))?.fullAdminOnly ||
               isFullAdmin) &&
             (!permissionMatrix ||
               (item.orAccess
@@ -396,7 +397,7 @@ export function getVisibleAdminNavSections(
           // The item keeps its own label. A queue that opens a page (Silent
           // Xero Webhook on the Xero page) must not take that page's name.
           // Hut Leaders is the one id that substitutes the club's term.
-          const page = MENU_PAGE_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
+          const page = PAGE_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
           return page
             ? { ...item, label: adminPageLabel({ id: page.id, label: item.label }, { hutLeaderLabel }) }
             : item;
@@ -418,14 +419,17 @@ export function adminPageLabel(
 }
 
 /**
- * Menu pages by old path. `canonicalAdminPathname` makes a moved page's hub
- * path and its old path the same key. Full Admin visibility looks a link up
- * with `adminNavPageKey`, which drops a query, so a deep link follows the
- * page it opens. The label lookup does not drop the query: it only needs the
- * page id, and the item's own label is what gets shown.
+ * Every registered page by its old path, menu destination or not.
+ * `canonicalAdminPathname` makes a moved page's hub path and its old path the
+ * same key. Full Admin visibility looks a link up with `adminNavPageKey`,
+ * which drops a query, so a deep link follows the page it opens. Building
+ * this from menu destinations alone would drop `fullAdminOnly` the day a
+ * flagged page stopped being one, and the link would show to everyone. The
+ * label lookup does not drop the query: it only needs the page id, and the
+ * item's own label is what gets shown.
  */
-const MENU_PAGE_BY_OLD_PATH: ReadonlyMap<string, AdminHubPage> = new Map(
-  ADMIN_MENU_DESTINATIONS.map(({ page }) => [page.oldPath, page]),
+const PAGE_BY_OLD_PATH: ReadonlyMap<string, AdminHubPage> = new Map(
+  ADMIN_PAGES.map((page) => [page.oldPath, page]),
 );
 
 /** A single searchable entry in the admin feature palette (#2092). */
