@@ -2,6 +2,7 @@ import type { CreditType, MemberMoneyDebtorKind, MemberMoneyOrigin, Prisma } fro
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -85,7 +86,7 @@ async function chargeObligationFact(db: Db, bookingId: string): Promise<ChargeFa
   const obligation = await db.memberMoneyObligation.findUnique({ where: { obligationKey }, select: { debtorKind: true, memberId: true } });
   if (!obligation) return null;
   const successor = await db.memberMoneyObligation.findFirst({
-    where: { obligationKey: { startsWith: memberMoneyApplicationKeys.successorPrefix(obligationKey) } },
+    where: { obligationKey: exactPrefix(memberMoneyApplicationKeys.successorPrefix(obligationKey)) },
     select: { id: true },
   });
   return { ...obligation, superseded: successor !== null };
