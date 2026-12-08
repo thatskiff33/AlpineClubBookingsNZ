@@ -10,6 +10,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
+import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { RESTORED_CREDIT_PREFIX, bookingAppliedCreditWhere, buildBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { createAuditLog } from "./audit";
 import { isPrismaUniqueConstraintError } from "./prisma-errors";
@@ -48,7 +49,8 @@ import {
 import { auditQueuedDeductionApproval, creditDeductedDisclosureText, reserveNotedCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 
-const MEMBER_CREDIT_LOCK_NAMESPACE = "member-credit-ledger";
+// The key is derived in its leaf module; its many importers keep reaching it here.
+export { lockMemberCreditLedger };
 
 const adminAdjustmentRequestSelect = {
   id: true,
@@ -823,25 +825,6 @@ export async function getAdminAdjustmentRequests(
     receiptWithdrawn: withdrawn.has(request.id),
     approvedCredit: request.approvedCredit ? { ...request.approvedCredit, receiptStatus: receipts.get(request.approvedCredit.id) ?? null } : null,
   })));
-}
-
-/**
- * Serialize all writers of one member's credit ledger. Take this advisory lock
- * (transaction-scoped) at the top of any transaction that reads-then-writes a
- * member's MemberCredit rows so balance validations and restores cannot
- * interleave. Exported for the orphaned-applied-credit backfill (#1547), which
- * re-checks its heal predicate under this lock to stay idempotent.
- */
-export async function lockMemberCreditLedger(
-  memberId: string,
-  tx: Prisma.TransactionClient
-) {
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(
-      hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE}),
-      hashtext(${memberId})
-    )
-  `;
 }
 
 async function validateNegativeAdjustmentBalance(
