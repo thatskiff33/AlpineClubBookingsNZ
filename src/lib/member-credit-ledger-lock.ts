@@ -1,17 +1,23 @@
-import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { Prisma } from "@prisma/client";
 
-import { decodeRawRows } from "@/lib/raw-sql-rows";
+import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
 
 /**
  * THE per-member credit-ledger key (`INV-LOCK-001`, docs/CONCURRENCY_AND_LOCKING.md,
  * "Per-member credit ledger"): `pg_advisory_xact_lock(hashtext(<namespace>), hashtext(<memberId>))`.
- * Derived only here, so the acquire and the held check below cannot drift apart.
+ * `memberCreditLedgerKey` is that expression, so the acquire and the held check cannot drift.
  * A leaf module: the member-money store asserts the key without loading `member-credit.ts`.
  */
 const MEMBER_CREDIT_LOCK_NAMESPACE = "member-credit-ledger";
 
-const MEMBER_CREDIT_HELD_ROW = z.object({ held: z.boolean() });
+function memberCreditLedgerKey(memberId: string): { pair: readonly [Prisma.Sql, Prisma.Sql] } {
+  return {
+    pair: [
+      Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`,
+      Prisma.sql`hashtext(${memberId})`,
+    ],
+  };
+}
 
 export class MemberCreditLedgerLockNotHeldError extends Error {
   constructor(readonly memberId: string, readonly context: string) {
@@ -31,34 +37,18 @@ export async function lockMemberCreditLedger(
   memberId: string,
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
 ) {
+  const key = memberCreditLedgerKey(memberId);
   await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(
-      hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE}),
-      hashtext(${memberId})
-    )
+    SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})
   `;
 }
 
-/**
- * Inspect the two-int key without acquiring it. PostgreSQL lists a two-int
- * advisory key with `objsubid = 2`, the first int as `classid` and the second
- * as `objid`, each read as an unsigned oid (so a negative hash casts as-is).
- */
+/** Inspect the member's two-int key without acquiring it. */
 export async function assertMemberCreditLedgerLockHeld(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
   memberId: string,
   context: string,
 ): Promise<void> {
-  const returned = await tx.$queryRaw`
-    SELECT EXISTS (
-      SELECT 1 FROM pg_catalog.pg_locks
-      WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND mode = 'ExclusiveLock'
-        AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
-        AND classid = hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})::oid
-        AND objid = hashtext(${memberId})::oid AND objsubid = 2
-    ) AS "held"
-  `;
-  const rows = decodeRawRows(returned, MEMBER_CREDIT_HELD_ROW, "member credit ledger lock held");
-  if (rows[0]?.held !== true) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
+  const held = await isAdvisoryKeyHeldBySession(tx, memberCreditLedgerKey(memberId), "member credit ledger lock held");
+  if (!held) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
 }
