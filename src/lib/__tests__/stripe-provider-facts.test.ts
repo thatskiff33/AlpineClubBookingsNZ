@@ -103,6 +103,29 @@ describe("postStripeProviderFact plans", () => {
     expect(event.kind).toBe("FEE");
     expect(event.legs.filter((leg) => leg.account === "STRIPE_FEES").map((leg) => leg.evidence.component)).toEqual(["stripe_fee", "tax"]);
     expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")?.amountCents).toBe(59);
+    expect(event.legs.some((leg) => leg.account === "INPUT_GST" || leg.account === "GST_PAYABLE")).toBe(false);
+  });
+
+  it("posts the tax component to input GST when the club has chosen that", async () => {
+    await postStripeProviderFact({} as never, { ...context, stripeFeeTaxTreatment: "INPUT_GST" }, fact({ kind: "FEE" }));
+    const event = mockPostEvent.mock.calls[0][2] as { legs: Array<{ account: string; amountCents: number; evidence: { component?: string } }> };
+    expect(event.legs.filter((leg) => leg.account === "STRIPE_FEES").map((leg) => [leg.evidence.component, leg.amountCents])).toEqual([["stripe_fee", 50]]);
+    expect(event.legs.filter((leg) => leg.account === "INPUT_GST").map((leg) => [leg.evidence.component, leg.amountCents])).toEqual([["tax", 9]]);
+    expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")?.amountCents).toBe(59);
+  });
+
+  it("credits input GST when Stripe returns the tax on a refunded fee", async () => {
+    await postStripeProviderFact({} as never, { ...context, stripeFeeTaxTreatment: "INPUT_GST" }, fact({
+      kind: "FEE", type: "refund", amountCents: -1_000, feeCents: -59, netCents: -941,
+      feeDetails: [
+        { type: "stripe_fee", amount: -50, currency: "nzd", description: null, application: null },
+        { type: "tax", amount: -9, currency: "nzd", description: "GST", application: null },
+      ],
+    }));
+    const event = mockPostEvent.mock.calls[0][2] as { legs: Array<{ account: string; side: string; amountCents: number; evidence: { component?: string } }> };
+    expect(event.legs.find((leg) => leg.account === "INPUT_GST")).toMatchObject({ side: "CREDIT", amountCents: 9, evidence: { component: "tax" } });
+    expect(event.legs.find((leg) => leg.account === "STRIPE_FEES")).toMatchObject({ side: "CREDIT", amountCents: 50, evidence: { component: "stripe_fee" } });
+    expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")).toMatchObject({ side: "DEBIT", amountCents: 59 });
   });
 
   it("posts a payout's amount to the bank and a return the other way", async () => {

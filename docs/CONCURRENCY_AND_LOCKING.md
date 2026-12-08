@@ -1069,8 +1069,8 @@ statement):
 
 The clearing report (`member-money:stripe-clearing`) writes nothing: it reads
 each payout's composition from Stripe first, then one `READ ONLY`
-`RepeatableRead` snapshot of the evidence, the payout heads and the journal's
-Stripe clearing legs. All proven against real PostgreSQL by
+`RepeatableRead` snapshot of the evidence, the payout heads, the journal's
+Stripe clearing legs, and whether any input-GST leg is posted. All proven against real PostgreSQL by
 `stripe-balance-evidence-sync.realdb.test.ts` and
 `stripe-clearing-report.realdb.test.ts`.
 
@@ -1091,6 +1091,17 @@ return) read committed, immutable events, so a lost race only defers a posting
 to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
 (R06), M4c #4820 (R12), M4d #4998. Proven by
 `stripe-provider-postings.realdb.test.ts`.
+
+The fee-tax treatment on the same settings row (`saveStripeFeeTaxTreatment`,
+Finance → GST) is a lock-free serializable upsert of `feeTaxTreatment` only.
+It never sets `enabled` and writes no journal line. While that row is already
+enabled, saving input GST is refused unless the request confirms the previous
+version has drained; the save re-reads `enabled` inside the transaction. The cron reads that column
+and the GST schedule once, before any fact's transaction, so a save during a
+run applies on the next run. Under input GST, a fee whose own date falls in an
+unregistered period is posted with the tax still on the fee. An unreadable GST
+schedule refuses a fee fact only; a payout and a payout return still post.
+Already-posted fees are not candidates and are not rewritten.
 
 ## The lock families
 
@@ -9649,6 +9660,26 @@ writer held inside its transaction past its check while the other is shown
 queued on the advisory lock, ending with one record of the note; and the void
 path - the inbound void of the recorded note retires its link, coverage drops to
 $0 and the nightly follow-up undoes the refund and asks once.
+
+**A historical card refund the app never noted (#5269).** The same order
+records a credit note the treasurer has already raised in Xero for a card
+refund made before the app raised one itself
+(`recordHistoricalCardRefundNote`, in
+`xero-booking-repair-historical-card-refund-record.ts`). The Xero check
+(`verifyHandMadeRefundNote`, the note's amount at most the gap still to
+record) runs before the transaction. Inside it: `lock(1)` first, then the
+Payment row (`lockPaymentForRefundedTotal`), then the gap re-read. A note
+larger than what is left, a create row or a link that already records that
+note, or this payment's own link retired because Xero did not hold it, throws
+and writes nothing. A gap that has closed, an action key whose figures have
+changed, or a refund note that can still be sent or retried, found on that
+re-read, writes nothing. The last of those says so, and names the operation
+on the next dry run. The write is a succeeded, manually resolved
+refund-note row and the link (`writeHandMadeRefundNoteLink`). A Xero lock
+date cannot block it: nothing is created in Xero. After the commit the note
+is read once more (`reconcileHandMadeNoteAfterRecording`), outside any lock.
+No new advisory key. Registered site `recordHistoricalCardRefundNote#1`,
+beside `claimResolveRecordingRefundNote#1`.
 
 **The create's own late answer (#4426).** The create whose row this resolve
 records can still be waiting on Xero: a create stalled past the stale

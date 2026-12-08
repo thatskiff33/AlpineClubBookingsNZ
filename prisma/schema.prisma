@@ -5550,15 +5550,26 @@ model StripePayout {
   updatedAt                   DateTime           @updatedAt
 }
 
+/// Where the GST Stripe charges on its fee is recorded (#4520, follow-up to
+/// #5777). Absent, and the column default, keep that tax inside the Stripe fees
+/// leg. `INPUT_GST` posts the `tax` component to the input-GST account instead.
+enum StripeFeeTaxTreatment {
+  STRIPE_FEES
+  INPUT_GST
+}
+
 /// Whether the payments cron posts Stripe fees and payouts into the member-money
 /// journal (#4520). No row means off, the same as `enabled` false. `payoutsFrom`
 /// is frozen the first time the switch is turned on and is never moved.
+/// `feeTaxTreatment` is this club's own claim about the GST on Stripe's fee,
+/// independent of the switch: saving it never turns the postings on.
 model StripeProviderPostingSettings {
-  id          String    @id @default("default")
-  enabled     Boolean   @default(false)
-  payoutsFrom DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @default(now()) @updatedAt
+  id              String                 @id @default("default")
+  enabled         Boolean                @default(false)
+  payoutsFrom     DateTime?
+  feeTaxTreatment StripeFeeTaxTreatment  @default(STRIPE_FEES)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
 }
 
 // ---------------------------------------------------------------------------
@@ -10056,6 +10067,7 @@ enum MemberMoneyAccount {
   GOODWILL
   EXTERNAL_CONTROL
   OPENING_CONTROL
+  INPUT_GST
 }
 
 enum MemberMoneySide {

@@ -92,10 +92,10 @@ describe("the sidebar's active link over a moved hub", () => {
     expect(moved.find((page) => page.id === "payments")?.hubPath).toBe(
       "/admin/finance/payments",
     );
-    // Every Finance page, so the nested Xero cases below are both moved.
+    // Every Finance page has moved. The hub root is the unmoved landing.
     expect(
       ADMIN_PAGES.filter((page) => page.hub === "finance" && !page.moved).map((page) => page.id),
-    ).toEqual([]);
+    ).toEqual(["finance-landing"]);
   });
 
   it.each([
@@ -173,10 +173,22 @@ describe("the sidebar's active link over a moved hub", () => {
   });
 
   it("leaves an unmoved page's highlight as it was", async () => {
-    // Only Home's dashboard is unmoved since C12 part 2 (#4809). It is its
-    // hub's own root, so it has one address, and the sidebar does not draw its
-    // link (the top bar has it): nothing else lights there.
-    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id)).toEqual(["dashboard"]);
+    // Home's dashboard and each other hub's landing are unmoved (C13 #4810).
+    // Today's sidebar does not draw those roots, so nothing lights there.
+    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id).sort()).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
     await expect(activeLabels("/admin/dashboard")).resolves.toEqual([]);
     // So a page that has not moved is a synthetic copy of Login & Security,
     // read by the function the sidebar calls: its old URL lights its link, and
@@ -190,7 +202,7 @@ describe("the sidebar's active link over a moved hub", () => {
     expect(activeAdminHref("/admin/settings/security", ["/admin/security"], securityUnmoved)).toBe("");
   });
 
-  it("highlights nothing at the hub's own root, which is no page yet (C13)", async () => {
+  it("highlights nothing at a hub root in today's sidebar, which does not list the landing", async () => {
     await expect(activeLabels("/admin/finance")).resolves.toEqual([]);
     await expect(activeLabels("/admin/settings")).resolves.toEqual([]);
     await expect(activeLabels("/admin/booking-desk")).resolves.toEqual([]);

@@ -331,6 +331,13 @@ that books card fees to an overhead account, such as Bank Fees, can choose it.
 Save still refuses an account that is not an expense account at all, such as a
 bank or liability account.
 
+**GST on Stripe fees** is the account for the GST Stripe adds to its fee, and
+only when Finance → GST records that tax separately from the fee. It lists
+liability accounts and current assets, which an expense mapping does not. Leave
+it unset while that tax stays inside the Stripe fees expense, and ask the
+club's adviser which account to use when it does not. See
+[GST on Stripe fees](gst.md#gst-on-stripe-fees).
+
 **Goodwill & Write-Offs**, also optional, is the expense account for account
 credit an officer grants as goodwill, so the accounts show what the club chose
 not to collect apart from its refunds. Until you choose an account, goodwill
@@ -722,6 +729,60 @@ first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
 credit the app's records show still applied in Xero with nothing left to
 return it.
 
+### Card refunds missed before each one got a credit note
+
+A card refund on a bank transfer that the app never gave a credit note can
+still leave Xero showing the money as received. The booking repair lists each
+one that has no note of its own. It leaves out a refund the app has already
+noted. While a refund credit note for that payment can still be sent or
+retried (queued, running, waiting on a payment, or failed and still
+replayable, including a requeue), or while Xero has made a note the app has
+not recorded, the refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`,
+with no action. The finding names that operation and says to retry it, or
+mark it resolved, first. When the operation is one Xero already completed and
+the app has not recorded, do not retry it: mark it resolved. It does not
+create the note.
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+```
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` is a refund with no note of its own.
+Raise a credit note in Xero for the amount it names, against the invoice it
+names. Several refunds on one payment share what is still uncovered, oldest
+first, so the amounts together do not exceed it. One that has nothing left
+says to raise the older note first and run the dry run again. When it says the
+date falls in a locked period, date the note in an open period. Then record
+the note you raised. A plain `--apply` does not do
+this, and one run records one note. Pass the booking the finding names, and
+`--actor` as the member id of the person recording it. The missing-note
+finding names any other credit notes already on the payment. A note whose
+amount cannot be read is listed to be checked, with no action.
+`--apply` also applies every other safe action on that booking and sends
+queued Xero work, so read that booking's whole dry run first. Recording the
+note creates nothing in Xero:
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
+```
+
+Run the dry run again for that booking. That refund should no longer be listed.
+If apply says a refund note on the payment can still be sent or retried,
+nothing was recorded: check Xero for the note you raised, and run the dry run
+again once that operation finishes.
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+may already cover the refund, an older refund on the payment uses what is
+still uncovered, or a refund note on the payment can still be sent or retried
+(including one Xero made that the app has not recorded). A note for money paid
+another way counts, and so does a note recorded by hand that has no link. A
+note for a bank hand-back, or for a refund request, does not. Check the notes
+it names, or retry or mark the operation it names, before raising another.
+When it says to raise the older note first, do that and run the dry run
+again. A hand-back or a refund-request note does not hide a card refund that
+still has none of its own. The owner runs this in production. An agent never
+does. The same steps are in `docs/MAINTENANCE.md` under "Reconcile booking and
+Xero records".
+
 ### Manage auto-grouping (Xero member grouping)
 
 1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the
@@ -921,7 +982,7 @@ keeps the pause on until it is checked too. How it works:
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
 | Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
-| GST (Finance → GST) | Record the club's GST periods: registration, rate, Xero tax code and GST return record | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment ([guide](gst.md)) |
+| GST (Finance → GST) | Record the club's GST periods, and where the GST on Stripe's fee is recorded | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment; fee tax already in the journal stays as posted ([guide](gst.md)) |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
 | Members with no Xero contact | Dry run over unlinked members, then create or link in small batches | Finance edit to create; needs a Contact Sync first; schools and ambiguous rows are never acted on; the batch size is shown on the button |

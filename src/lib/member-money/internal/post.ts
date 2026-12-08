@@ -3,6 +3,7 @@ import type { ClubFormat } from "../../club-format";
 import type { ClubTaxSchedule } from "../../club-tax-settings";
 import { clubCalendarDateOf, type ClubTimeZone, type Instant } from "../../club-time";
 import { clubChargeCurrencyCodeOrThrow } from "../../stripe-charge-currency";
+import { DEFAULT_STRIPE_FEE_TAX_TREATMENT, type StripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment";
 import {
   MemberMoneyPlanError,
   buildMemberMoneyBatch,
@@ -39,6 +40,8 @@ export function resolveMemberMoneyPostingContext(input: {
   codingVersion: string;
   /** The schedule as read, or why it could not be read (#4627): only a fresh split then refuses. */
   taxSchedule: ClubTaxSchedule | { unreadable: string };
+  /** Where Stripe's fee tax posts. Omitted by every door but the Stripe fact clock, and then it stays in the fee. */
+  stripeFeeTaxTreatment?: StripeFeeTaxTreatment;
 }): MemberMoneyPostingContext {
   const effectiveDate = clubCalendarDateOf(input.effectiveAt, input.zone);
   const tax: MemberMoneyTaxContext = "unreadable" in input.taxSchedule
@@ -52,6 +55,7 @@ export function resolveMemberMoneyPostingContext(input: {
     policyVersion: input.policyVersion,
     codingVersion: input.codingVersion,
     tax,
+    stripeFeeTaxTreatment: input.stripeFeeTaxTreatment ?? DEFAULT_STRIPE_FEE_TAX_TREATMENT,
   } as MemberMoneyPostingContext;
 }
 

@@ -111,7 +111,7 @@ vi.mock("@/lib/xero-refund-note-in-flight", () => ({
 }));
 vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-resolved-in-xero-fences")),
-  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, unreadableOperationIds: [], correlationKeys: [], operationIds: [] }),
+  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, unreadableOperationIds: [], correlationKeys: [], operationIds: [], countedRows: [] }),
   sumRefundCreditNoteCoverageCents: async () => state.coveredCents,
 }));
 vi.mock("@/lib/card-refund-paid-another-way-cash", async (importOriginal) => ({

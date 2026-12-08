@@ -1,13 +1,12 @@
 import { AdminPageHeader } from "@/components/admin/admin-page-header"
 
-import { ClubTaxCard } from "./_components/club-tax-card"
+import { GstPageSections } from "./_components/gst-page-sections"
 
 /**
  * Finance › GST (ALP-757): the club's GST registration history, one dated
- * period at a time. Not gated on the Xero module: the member-money journal and
- * the app's own booking invoice read the same schedule whether Xero is on or
- * off. Finance view reads; changing it is Full Admin, enforced by
- * `/api/admin/club-tax`.
+ * period at a time, and where the GST Stripe charges on its fee is recorded
+ * (#4520). Not gated on the Xero module. Finance view reads; changing either
+ * is Full Admin, enforced by `/api/admin/club-tax` and `/api/admin/stripe-fee-tax`.
  */
 export default function GstPage() {
   return (
@@ -15,9 +14,9 @@ export default function GstPage() {
       <AdminPageHeader
         eyebrow="Finance"
         title="GST"
-        description="Whether the club is GST-registered, at what rate, and how it files its GST returns, for every period since the club started taking bookings in the app."
+        description="Whether the club is GST-registered, at what rate, and how it files its GST returns, and where the GST Stripe charges on its fee is recorded."
       />
-      <ClubTaxCard />
+      <GstPageSections />
     </div>
   )
 }

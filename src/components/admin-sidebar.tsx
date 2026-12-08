@@ -86,6 +86,7 @@ import {
   isAdminMenuDestination,
   type AdminHubPage,
 } from "@/lib/admin-hubs/define";
+import { visibleLandings } from "@/lib/admin-hub-menu";
 import type { FeatureFlags } from "@/config/schema";
 import {
   canAccessConsolidatedFeesPage,
@@ -485,10 +486,12 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
 
 /**
  * The admin feature palette's index (#2092), built from the hub registry (S2
- * #4797), in three parts, each grouped under a hub:
+ * #4797), in four parts, each grouped under a hub:
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
- *   print, stub, test or retired page), linked at its `adminHref`, matched on
- *   its registry keywords and its old sidebar section name;
+ *   print, stub, test, landing or retired page), linked at its `adminHref`,
+ *   matched on its registry keywords and its old sidebar section name;
+ * - while the hubs switch is on, each landing whose root would open,
+ *   at the hub root (`visibleLandings`);
  * - every retired page (`ADMIN_RETIRED_PAGES`), under its old name, linked at
  *   the tab or section of the page that now holds it (`retiredAdminPageHref`,
  *   its redirect's own target) and offered exactly when that page is;
@@ -547,6 +550,14 @@ export function getAdminFeatureSearchIndex(
         ]
       : [];
   });
+  const landings = visibleLandings(features, permissionMatrix, isFullAdmin).map(
+    (page) => ({
+      href: page.hubPath,
+      label: page.label,
+      section: hubLabel(page),
+      keywords: [] as string[],
+    }),
+  );
   const queueViews = buildAdminQueueViews(clubToday).flatMap((view) => {
     const page = getAdminPage(view.page);
     return offers(view.href, page)
@@ -560,7 +571,7 @@ export function getAdminFeatureSearchIndex(
         ]
       : [];
   });
-  return [...pages, ...retired, ...queueViews];
+  return [...pages, ...landings, ...retired, ...queueViews];
 }
 
 type AdminNavBadgeMap = Record<string, number>;
@@ -897,7 +908,13 @@ function SidebarBody({
       )}
       <SidebarSearchButton onOpen={onNavigate} />
       {hubMenu ? (
-        <HubMenuLinks keys={menuHubKeys} onNavigate={onNavigate} />
+        <HubMenuLinks
+          keys={menuHubKeys}
+          features={features}
+          permissionMatrix={permissionMatrix}
+          isFullAdmin={isFullAdmin}
+          onNavigate={onNavigate}
+        />
       ) : (
         <SidebarLinks
           features={features}

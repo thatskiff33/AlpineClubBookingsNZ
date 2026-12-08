@@ -68,10 +68,31 @@ describe("activeAdminHref while the switch is off", () => {
     expect(new Set(moved.map((page) => page.hub))).toEqual(
       new Set(["website", "finance", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
-    expect(ADMIN_PAGES.filter((page) => page.hub === "lodge-ops" && !page.moved)).toEqual([]);
-    // C12 (#4809): all sixteen Club settings pages, so only Home's is left.
+    // The hub landing is a new root (C13 #4810), not a page that moved.
+    expect(
+      ADMIN_PAGES.filter((page) => page.hub === "lodge-ops" && !page.moved).map((page) => page.id),
+    ).toEqual(["lodge-ops-landing"]);
+    // C12 (#4809): all sixteen Club settings pages. The settings landing is
+    // unmoved, so it is not one of the sixteen.
     expect(ADMIN_PAGES.filter((page) => page.hub === "settings" && page.moved)).toHaveLength(16);
-    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id)).toEqual(["dashboard"]);
+    expect(
+      ADMIN_PAGES.filter((page) => !page.moved)
+        .map((page) => page.id)
+        .sort(),
+    ).toEqual(
+      [
+        "dashboard",
+        "bookings-landing",
+        "rules-landing",
+        "finance-landing",
+        "members-landing",
+        "lodge-ops-landing",
+        "website-landing",
+        "messages-landing",
+        "system-landing",
+        "settings-landing",
+      ].sort(),
+    );
     expect(SIDEBAR_HREFS).toContain("/admin/setup");
     for (const href of SETTINGS_PART_2.map(([oldUrl]) => oldUrl)) {
       expect(SIDEBAR_HREFS, href).toContain(href);

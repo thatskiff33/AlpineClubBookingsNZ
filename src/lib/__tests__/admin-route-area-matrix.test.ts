@@ -254,6 +254,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // than `finance:edit`; both divergences are pinned in
   // `admin-route-authorization-proof.test.ts`.
   "/api/admin/club-tax": "finance",
+  "/api/admin/stripe-fee-tax": "finance",
   // CT-1 (#2989): the club-timezone maintenance API. `support` is the area — it
   // is installation configuration, alongside /api/admin/modules and
   // /api/admin/config-transfer — but the AREA is not the gate here. Both verbs
@@ -686,6 +687,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/book": "bookings",
   "/admin/booking-approvals": "bookings",
   "/admin/booking-change-requests": "bookings",
+  "/admin/booking-desk": "overview",
   // #5005: opening the import page is a bookings read; its API also needs finance.
   "/admin/booking-import": "bookings",
   "/admin/booking-import/[id]": "bookings",
@@ -724,6 +726,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/family-groups": "membership",
   "/admin/fee-configuration": "finance",
   "/admin/fees": "bookings",
+  "/admin/finance": "overview",
   "/admin/food-orders": "lodge",
   "/admin/google/setup": "finance",
   "/admin/health": "support",
@@ -738,6 +741,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/lockers": "membership",
   "/admin/lodge": "lodge",
   "/admin/lodge-instructions": "lodge",
+  "/admin/lodge-ops": "overview",
   "/admin/lodges": "lodge",
   "/admin/lodges/[id]": "lodge",
   "/admin/lodges/[id]/central-lodge": "lodge",
@@ -750,10 +754,12 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/members": "membership",
   "/admin/members/[id]": "membership",
   "/admin/members/[id]/merge": "membership",
+  "/admin/membership": "overview",
   "/admin/membership-cancellations": "membership",
   "/admin/membership-setup": "membership",
   "/admin/membership-types": "membership",
   "/admin/message-board": "membership",
+  "/admin/messages": "overview",
   "/admin/modules": "support",
   "/admin/mountain-conditions": "content",
   "/admin/notices": "membership",
@@ -772,8 +778,10 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/rooms-beds": "lodge",
   "/admin/roster": "lodge",
   "/admin/roster/[date]/print": "lodge",
+  "/admin/rules": "overview",
   "/admin/seasons": "bookings",
   "/admin/security": "support",
+  "/admin/settings": "overview",
   "/admin/setup": "support",
   "/admin/setup/finance": "finance",
   "/admin/setup/foundations": "support",
@@ -785,9 +793,11 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/subscription-categories": "membership",
   "/admin/subscription-lockout": "membership",
   "/admin/subscriptions": "finance",
+  "/admin/system": "overview",
   "/admin/testing/route-error": "overview",
   "/admin/video-meetings/setup": "finance",
   "/admin/waitlist": "bookings",
+  "/admin/website": "overview",
   "/admin/work-parties": "lodge",
   "/admin/xero": "finance",
   "/admin/xero/member-grouping": "finance",

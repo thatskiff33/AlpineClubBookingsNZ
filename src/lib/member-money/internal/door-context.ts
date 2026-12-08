@@ -1,14 +1,17 @@
 import type { Prisma } from "@prisma/client";
-import { loadClubTaxSchedule } from "../../club-tax-settings";
-import { requireInstant, type ClubTimeZone, type Instant } from "../../club-time";
+import { ClubTaxTreatmentUnavailableError, clubTaxPeriodOn, loadClubTaxSchedule, type ClubTaxSchedule } from "../../club-tax-settings";
+import { clubCalendarDateOf, requireInstant, type ClubTimeZone, type Instant } from "../../club-time";
 import { getClubFormat } from "../../club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "../../club-time-zone-runtime";
 import { prisma } from "../../prisma";
 import { clubChargeCurrencyCodeOrThrow } from "../../stripe-charge-currency";
+import { stripeFeeTaxTreatmentOn } from "../../stripe-fee-tax-treatment";
+import { readStripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment-settings";
 import logger from "../../logger";
 import { bookingJournalInactiveReason, type BookingJournalContext } from "./journal-activity";
-import type { MemberMoneyPostingContext } from "./plan";
+import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
 import { resolveMemberMoneyPostingContext } from "./post";
+import type { StripeProviderFactKind } from "./provider-facts";
 
 /** Said once per process: a club whose currency no card can be charged in posts nothing (`journal-activity.ts`). */
 let inactiveLogged = false;
@@ -79,30 +82,70 @@ export async function resolveBookingDoorClock(): Promise<{ zone: ClubTimeZone; j
   return { zone, journal: await resolveBookingMoneyPostingContext({ zone }) };
 }
 
-/** #4520 (M8 PR 2): the rule set mapping a Stripe balance transaction to its R16 or R17 legs (`provider-facts.ts`). */
-export const STRIPE_PROVIDER_FACTS_POLICY_VERSION = "stripe-provider-facts-1";
+/**
+ * #4520 (M8 PR 2): the rule set mapping a Stripe balance transaction to its R16 or R17 legs (`provider-facts.ts`).
+ * `stripe-provider-facts-2` is the fee-tax setting: a `tax` component follows `feeTaxTreatment` instead of always
+ * posting to Stripe fees. Booking batches keep `member-money-accounts-1`.
+ */
+export const STRIPE_PROVIDER_FACTS_POLICY_VERSION = "stripe-provider-facts-2";
 
 /**
- * The Stripe fee and payout postings' clock, read once before any transaction (`INV-LOCK-004`): the club's zone and
- * format, and whether its journal is inactive (`journal-activity.ts`), as a booking door decides it. Each fact then
- * posts at its own instant, Stripe's creation time of the balance transaction, never the run's clock, so a replay
- * hashes alike. No revenue leg is ever posted, so the tax schedule is not read: a fresh split is refused outright.
+ * The Stripe fee and payout postings' clock, read once before any transaction (`INV-LOCK-004`): the club's zone,
+ * format, chosen fee-tax treatment and GST schedule, and whether its journal is inactive (`journal-activity.ts`),
+ * as a booking door decides it. The chosen treatment is read once. Under `INPUT_GST`, each fee then posts by its
+ * own date: a date in an unregistered period, or a date the schedule does not cover, keeps the tax on the fee
+ * (`stripeFeeTaxTreatmentOn`). A schedule that could not be read refuses that fee rather than guessing, because a
+ * posted fee is not rewritten. A payout and a payout return carry no tax, so the same unread schedule does not
+ * refuse them. Each fact posts at its own instant, Stripe's creation time of the balance
+ * transaction, never the run's clock, so a replay hashes alike. No revenue leg is ever posted, so the posting
+ * context still carries the schedule as unreadable and a fresh split is refused outright.
  */
 export type StripeProviderFactClock =
   | { inactive: string }
-  | { inactive: null; currency: string; contextAt: (effectiveAt: Instant) => MemberMoneyPostingContext };
+  | { inactive: null; currency: string; contextAt: (effectiveAt: Instant, kind: StripeProviderFactKind) => MemberMoneyPostingContext };
+
+type LoadedSchedule = ClubTaxSchedule | { unreadable: string };
+
+function feeDateIsGstRegistered(schedule: ClubTaxSchedule, effectiveAt: Instant, zone: ClubTimeZone): boolean {
+  try {
+    return clubTaxPeriodOn(schedule, clubCalendarDateOf(effectiveAt, zone)).gstRegistered;
+  } catch (error) {
+    if (error instanceof ClubTaxTreatmentUnavailableError) return false;
+    throw error;
+  }
+}
 
 export async function resolveStripeProviderFactClock(): Promise<StripeProviderFactClock> {
-  const [zone, format] = await Promise.all([readClubTimeZoneOutsideRequest(), getClubFormat()]);
+  const [zone, format, chosen, taxSchedule] = await Promise.all([
+    readClubTimeZoneOutsideRequest(),
+    getClubFormat(),
+    readStripeFeeTaxTreatment(),
+    loadClubTaxSchedule(prisma).then((schedule): LoadedSchedule => schedule).catch((error: unknown): LoadedSchedule => ({
+      unreadable: error instanceof Error ? error.message : String(error),
+    })),
+  ]);
   const inactive = bookingJournalInactiveReason(format);
   if (inactive !== null) return { inactive };
-  const contextAt = (effectiveAt: Instant) => resolveMemberMoneyPostingContext({
-    effectiveAt,
-    zone,
-    format,
-    policyVersion: STRIPE_PROVIDER_FACTS_POLICY_VERSION,
-    codingVersion: MEMBER_MONEY_CODING_VERSION,
-    taxSchedule: { unreadable: "Stripe fee and payout postings carry no revenue leg, so they read no tax setting" },
-  });
+  const contextAt = (effectiveAt: Instant, kind: StripeProviderFactKind) => {
+    let registered = false;
+    // Only a fee reads the schedule. A payout and its return post no tax, so an unread history must not stop them.
+    if (chosen === "INPUT_GST" && kind === "FEE") {
+      if ("unreadable" in taxSchedule) {
+        throw new MemberMoneyPlanError([
+          "Stripe fee tax is set to input GST, but the club's GST history could not be read, so this balance transaction was not posted.",
+        ]);
+      }
+      registered = feeDateIsGstRegistered(taxSchedule, effectiveAt, zone);
+    }
+    return resolveMemberMoneyPostingContext({
+      effectiveAt,
+      zone,
+      format,
+      policyVersion: STRIPE_PROVIDER_FACTS_POLICY_VERSION,
+      codingVersion: MEMBER_MONEY_CODING_VERSION,
+      taxSchedule: { unreadable: "Stripe fee and payout postings carry no revenue leg, so they read no tax setting" },
+      stripeFeeTaxTreatment: stripeFeeTaxTreatmentOn(chosen, registered),
+    });
+  };
   return { inactive: null, currency: clubChargeCurrencyCodeOrThrow(format), contextAt };
 }
