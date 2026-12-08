@@ -4276,9 +4276,9 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
 - **Paid another way** (`closeGroupCardRefundPaidAnotherWay`; finance:edit, a
   note) reads the organiser's PaymentIntent first, outside it. Unreadable, or
   moved (intent or settlement) under the lock: 409, no writes.
-  - Per-joiner: a live refund under the row's key, or its answer
+  - Per-joiner: a live refund under its key, or its answer
     (`INV-PAY-176`), is recorded by the executor's record step; nobody is
-    paid again. Another unkeyed one of its amount: 409. Else the bank payment: the child's mirror, a COMPLETED
+    paid again. Another live unkeyed one of its amount: 409. Else the bank payment: the child's mirror, a COMPLETED
     hand-back, its `BANK_REFUND` line, `REFUNDED` (not on an appeal), no
     `PaymentRefund`; refused while the group cancels.
   - Whole-group: the plan's one unkeyed refund: flip, mirrors with card
