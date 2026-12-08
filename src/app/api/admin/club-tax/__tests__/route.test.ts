@@ -289,7 +289,20 @@ describe("PUT and DELETE", () => {
     expect(response.status).toBe(409);
     const body = (await response.json()) as { error: string; stripeFeeInputGst: number };
     expect(body.stripeFeeInputGst).toBe(1);
-    expect(body.error).toMatch(/A Stripe fee in that time was recorded as input GST/);
+    expect(body.error).toBe(
+      "That would change the tax from 2020-04-01 to 2026-04-01, but a Stripe fee in that time was recorded as input GST and keeps that record. Past tax can only change where nothing was charged.",
+    );
+  });
+
+  it("names a Stripe fee as its own sentence when bookings were made in the same range", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 2);
+    h.tx.behaviour.set("memberMoneyLine.count", () => 1);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain("but 2 bookings were made in that time and keep the treatment they were made under. A Stripe fee in that time was recorded as input GST and keeps that record.");
   });
 
   it("refuse to delete the first period", async () => {

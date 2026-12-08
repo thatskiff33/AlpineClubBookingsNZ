@@ -113,15 +113,22 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
           ? plural(refusal.xeroOperations, "entrance fee or account credit Xero document", "entrance fee or account credit Xero documents")
           : null,
       ].filter((count) => count !== null));
-      const recorded = refusal.stripeFeeInputGst === 0
+      const feeClause = refusal.stripeFeeInputGst === 0
         ? null
         : refusal.stripeFeeInputGst === 1
-          ? "A Stripe fee in that time was recorded as input GST and keeps that record"
+          ? "a Stripe fee in that time was recorded as input GST and keeps that record"
           : `${refusal.stripeFeeInputGst} Stripe fees in that time were recorded as input GST and keep that record`;
-      const because = [
-        counts.length > 0 ? `${counts} were made in that time and keep the treatment they were made under` : null,
-        recorded,
-      ].filter((part) => part !== null).join(". ");
+      const chargedClause = counts.length > 0
+        ? `${counts} were made in that time and keep the treatment they were made under`
+        : null;
+      // A fee-only refusal follows "but" as one clause. When charges are named
+      // first, the fee record is its own sentence.
+      const feeSentence = feeClause === null
+        ? null
+        : chargedClause === null
+          ? feeClause
+          : `${feeClause.charAt(0).toUpperCase()}${feeClause.slice(1)}`;
+      const because = [chargedClause, feeSentence].filter((part): part is string => part !== null).join(". ");
       return NextResponse.json(
         {
           error: `That would change the tax from ${refusal.from} to ${refusal.until}, but ${because}. Past tax can only change where nothing was charged.`,
