@@ -112,8 +112,12 @@ function firstLockArgument(text: string, openParenIndex: number): string | null 
   }
 }
 
-/** `hashtext(...)` / `hashtextextended(...)` at the start of a key fragment. */
-const SCOPED_KEY_SQL = /^hashtext(?:extended)?\s*\(/;
+/**
+ * One `hashtext` / `hashtextextended` call and nothing after it. A prefix check
+ * would call `hashtextextended(${id}, 0) * 0 + 1` a scoped key.
+ */
+const EXACT_HASH_FRAGMENT =
+  /^hashtext(?:extended)?\s*\(\s*\$\{[A-Za-z_]\w*\}\s*(?:,\s*(?:0|\$\{[A-Za-z_]\w*\})\s*)?\)$/;
 
 /**
  * The `Prisma.sql` fragments in one top-level declaration. `null` when a
@@ -171,43 +175,155 @@ function regionDeclaring(name: string, fileText: string): string | null {
   return fileText.slice(found.index, end);
 }
 
-/**
- * A `?` that is a ternary (or `??`), not optional chaining (`?.`), an optional
- * type (`?:`) or the second half of a `??` already counted.
- */
-function hasChoice(region: string): boolean {
-  for (let index = 0; index < region.length; index += 1) {
-    if (region[index] !== "?") continue;
-    const next = region[index + 1];
-    if (next === "." || next === ":") continue;
-    return true;
+const BRACKET_CLOSE: Readonly<Record<string, string>> = {
+  "(": ")",
+  "{": "}",
+  "[": "]",
+  "<": ">",
+};
+
+/** The closer at `openAt`, skipping template text so `${…}` inside one is not a bracket. */
+function closingBracket(region: string, openAt: number): number | null {
+  const expected = BRACKET_CLOSE[region[openAt] ?? ""];
+  if (expected === undefined) return null;
+  const stack = [expected];
+  for (let index = openAt + 1; index < region.length; index += 1) {
+    const char = region[index]!;
+    if (char === "`") {
+      index += 1;
+      while (index < region.length && region[index] !== "`") {
+        if (region[index] === "\\") index += 1;
+        index += 1;
+      }
+      continue;
+    }
+    const nested = BRACKET_CLOSE[char];
+    if (nested !== undefined) {
+      stack.push(nested);
+      continue;
+    }
+    if (char === ")" || char === "}" || char === "]" || char === ">") {
+      if (stack.pop() !== char) return null;
+      if (stack.length === 0) return index;
+    }
   }
-  return false;
+  return null;
 }
 
 /**
- * A same-file function is a scoped-key builder only when every `Prisma.sql`
- * fragment it contains is `hashtext` / `hashtextextended`, and nothing else in
- * the function can emit a key those fragments do not show. A literal `1`, a
- * `Prisma.raw`, a `Prisma.join`, a ternary or a second `return` stays
- * unreadable: calling that scoped would hide a global key inside the per-file
- * count. A function this scan cannot find is not a builder.
+ * The `{` of a function body after a return type. The type's own `{` is not it:
+ * that brace is read before any type token has been seen, and the body's `{`
+ * is the next one once the type is closed.
+ */
+function functionBodyBrace(region: string, from: number): number | null {
+  const stack: string[] = [];
+  let started = false;
+  for (let index = from; index < region.length; index += 1) {
+    const char = region[index]!;
+    if (char === "{" && stack.length === 0 && started) return index;
+    const nested = BRACKET_CLOSE[char];
+    if (nested !== undefined) {
+      stack.push(nested);
+      started = true;
+      continue;
+    }
+    if (char === ")" || char === "}" || char === "]" || char === ">") {
+      if (stack.length === 0) {
+        if (char === ">") continue;
+        return null;
+      }
+      if (stack.pop() !== char) return null;
+      continue;
+    }
+    if (!/\s/.test(char)) started = true;
+  }
+  return null;
+}
+
+/** Inside the braces of a `function` declaration, or `null` when the shape is not one. */
+function functionBody(region: string): string | null {
+  const header = /^(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_]\w*\s*/.exec(region);
+  if (header?.[0] === undefined) return null;
+  const paramsAt = header[0].length;
+  if (region[paramsAt] !== "(") return null;
+  const paramsEnd = closingBracket(region, paramsAt);
+  if (paramsEnd === null) return null;
+  let index = paramsEnd + 1;
+  while (index < region.length && /\s/.test(region[index]!)) index += 1;
+  if (region[index] === ":") {
+    const brace = functionBodyBrace(region, index + 1);
+    if (brace === null) return null;
+    index = brace;
+  }
+  if (region[index] !== "{") return null;
+  const end = closingBracket(region, index);
+  if (end === null) return null;
+  return region.slice(index + 1, end);
+}
+
+/** `Prisma.sql` templates replaced by one marker, so the return can be matched without their text. */
+function withoutSqlTemplates(body: string): string | null {
+  let result = "";
+  let cursor = 0;
+  const marker = "Prisma.sql`";
+  while (cursor < body.length) {
+    const at = body.indexOf(marker, cursor);
+    if (at < 0) {
+      result += body.slice(cursor);
+      break;
+    }
+    result += body.slice(cursor, at);
+    result += "«SQL»";
+    let index = at + marker.length;
+    let closed = false;
+    while (index < body.length) {
+      if (body[index] === "\\") {
+        index += 2;
+        continue;
+      }
+      if (body[index] === "`") {
+        closed = true;
+        index += 1;
+        break;
+      }
+      index += 1;
+    }
+    if (!closed) return null;
+    cursor = index;
+  }
+  return result;
+}
+
+/**
+ * A same-file `function` is a scoped-key builder only when its body is a single
+ * return of `Prisma.sql` fragments and each fragment is only a `hashtext` /
+ * `hashtextextended` call. A literal `1`, another call, a second statement, or
+ * SQL after the hash stays unreadable: calling that scoped would hide a global
+ * key inside the per-file count. An arrow, a `const`, or any body this scan
+ * cannot read is not a builder.
  */
 function builderIsScopedKey(name: string, fileText: string): boolean {
   const region = regionDeclaring(name, fileText);
   if (region === null) return false;
-  const bodies = prismaSqlBodies(region);
-  if (bodies === null || bodies.length === 0) return false;
-  if (!bodies.every((body) => SCOPED_KEY_SQL.test(body))) return false;
-  if (/\bPrisma\s*\.\s*(?:raw|join)\b/.test(region)) return false;
-  if (hasChoice(region)) return false;
-  return (region.match(/\breturn\b/g)?.length ?? 0) <= 1;
+  const body = functionBody(region);
+  if (body === null) return false;
+  const fragments = prismaSqlBodies(body);
+  if (fragments === null || fragments.length === 0) return false;
+  if (!fragments.every((fragment) => EXACT_HASH_FRAGMENT.test(fragment))) return false;
+  const stripped = withoutSqlTemplates(body);
+  if (stripped === null) return false;
+  const compact = stripped.replace(/\s+/g, "");
+  if (compact === "return«SQL»;") return true;
+  const objectReturn = /^return\{([A-Za-z_]\w*):(.+)\};$/.exec(compact);
+  const value = objectReturn?.[2]?.replace(/,$/, "") ?? "";
+  return value === "«SQL»" || /^\[«SQL»(,«SQL»)*,?\]$/.test(value);
 }
 
 /**
  * `${key}` or `${key.pair[0]}`, where the enclosing declaration assigns `key`
- * exactly once, as a plain call. A ternary, a second write, or no call stays
- * unreadable.
+ * exactly once, as a plain call. A type annotation counts as that write, so
+ * `let key: T = …; key = …` is two writes. Replacing `key.pair` is a write too.
+ * A ternary or no call stays unreadable.
  */
 function calleeBoundTo(root: string, fileText: string, argumentOffset: number): string | null {
   let start = 0;
@@ -218,8 +334,10 @@ function calleeBoundTo(root: string, fileText: string, argumentOffset: number): 
     else break;
   }
   const region = fileText.slice(start, argumentOffset);
-  const writes = [...region.matchAll(new RegExp(`\\b${root}\\s*=`, "g"))];
-  if (writes.length !== 1) return null;
+  const variableWrites = region.match(new RegExp(`\\b${root}\\s*(?::[^=;]+)?=`, "g")) ?? [];
+  const propertyWrites =
+    region.match(new RegExp(`\\b${root}\\s*(?:\\.[A-Za-z_]\\w*)+\\s*(?:\\[[^\\]]*\\])?\\s*=`, "g")) ?? [];
+  if (variableWrites.length + propertyWrites.length !== 1) return null;
   const assignment = new RegExp(
     `(?:const|let)\\s+${root}\\s*(?::[^=]+)?=\\s*([A-Za-z_]\\w*)\\s*\\(`,
   ).exec(region);
@@ -259,9 +377,8 @@ function followedScopedKey(normalised: string, fileText: string, argumentOffset:
  * COUNT, which is the approval model #2722 exists to abolish, and the guard's own
  * remediation message is what tells the author to bump it. Three shapes are
  * recognised: the literal `1`, an inline `hashtext` / `hashtextextended` call,
- * and one interpolation of a same-file function whose every `Prisma.sql`
- * fragment is that call and which has no raw fragment, join, choice or second
- * return. Everything else is handed to a human.
+ * and one interpolation of a same-file `function` whose body is only a return
+ * of those calls. Everything else is handed to a human.
  */
 function classifyLockArgument(argument: string | null, fileText: string, argumentOffset: number): LockTier {
   if (argument === null) return "UNCLASSIFIED";
