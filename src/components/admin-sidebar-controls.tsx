@@ -324,6 +324,7 @@ function HubMenuLinkList({
           <Link
             key={hub.key}
             href={hub.href}
+            aria-current={active ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
               "flex items-center rounded-md px-3 py-2 text-sm font-medium transition-colors",
@@ -340,7 +341,8 @@ function HubMenuLinkList({
                   badgeClasses,
                 )}
               >
-                {hub.badge.count > 99 ? "99+" : hub.badge.count}
+                <span className="sr-only">{hub.badge.count} waiting</span>
+                <span aria-hidden="true">{hub.badge.count > 99 ? "99+" : hub.badge.count}</span>
               </span>
             ) : null}
           </Link>

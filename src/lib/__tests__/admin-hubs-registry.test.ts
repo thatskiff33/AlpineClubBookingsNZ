@@ -54,6 +54,7 @@ import {
 import {
   hubRoot,
   isAdminMenuDestination,
+  isHubRootLanding,
   type AdminHubPage,
   type AdminRetiredPage,
 } from "@/lib/admin-hubs/define";
@@ -315,7 +316,7 @@ describe("each entry's admission is what today's code gives its old path", () =>
     for (const page of ADMIN_PAGES) {
       // A landing opens when any page of its hub does, not when its own
       // overview area does. That rule is tested with the hub menu.
-      if (page.kind === "landing") continue;
+      if (isHubRootLanding(page)) continue;
       const probe = resolverPath(page);
       for (const grid of grids) {
         const actual = canOpenAdminPath(
@@ -2387,6 +2388,8 @@ describe("the registry is inert", () => {
       "#4962: pins the manual refund queue to the Payments page's adminHref",
     "src/lib/__tests__/admin-work-queue-census.test.ts":
       "#4962: resolves the dashboard's adminHref links to find a stray queue link",
+    "src/lib/__tests__/hub-landing-routes.test.ts":
+      "C13 (#4810): each landing directory is that hub's prefix",
     "src/lib/admin-hub-menu.ts":
       "C13 (#4810): the hub menu, the palette's landings and each landing page filter ADMIN_MENU_DESTINATIONS",
     "src/components/admin/hub-landing.tsx":

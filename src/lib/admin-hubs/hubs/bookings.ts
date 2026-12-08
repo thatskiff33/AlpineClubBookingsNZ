@@ -12,7 +12,7 @@ export const BOOKINGS_HUB = defineHub({
   pages: [
     {
       id: "bookings-landing",
-      label: "Bookings",
+      label: "Bookings home",
       oldPath: hubRoot("booking-desk"),
       area: "overview",
       kind: "landing",

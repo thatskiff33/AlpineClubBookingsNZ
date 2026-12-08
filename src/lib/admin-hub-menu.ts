@@ -17,7 +17,7 @@ import {
   getAdminPage,
   type AdminMenuDestination,
 } from "@/lib/admin-hubs";
-import { hubRoot, type AdminHubPage } from "@/lib/admin-hubs/define";
+import { hubRoot, isHubRootLanding, type AdminHubPage } from "@/lib/admin-hubs/define";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import {
   canOpenAdminPathWithMatrix,
@@ -59,7 +59,7 @@ export function visibleLandings(
     ),
   );
   return ADMIN_PAGES.filter(
-    (page) => page.kind === "landing" && open.has(page.hub),
+    (page) => isHubRootLanding(page) && open.has(page.hub),
   );
 }
 
@@ -134,7 +134,11 @@ export interface HubMenuRow {
 
 export interface HubMenuModel {
   readonly rows: readonly HubMenuRow[];
-  /** Home's counts failed. Other hubs simply show no number. */
+  /**
+   * The counts request failed, or a visible queue could not be counted.
+   * Shown even when this officer has no Home link. Other hubs still show
+   * no number.
+   */
   readonly homeCountsFailed: boolean;
   readonly homeCountsPartial: boolean;
 }
@@ -170,11 +174,10 @@ export function hubMenuModel(
       badge: badgeFor(queuesForHub(hub.key, queues, clubToday), counts, wholeFailed),
     });
   }
-  const homeShown = rows.some((row) => row.key === "dashboard");
   return {
     rows,
-    homeCountsFailed: homeShown && (wholeFailed || anyUnavailable),
-    homeCountsPartial: homeShown && !wholeFailed && anyUnavailable,
+    homeCountsFailed: wholeFailed || anyUnavailable,
+    homeCountsPartial: !wholeFailed && anyUnavailable,
   };
 }
 

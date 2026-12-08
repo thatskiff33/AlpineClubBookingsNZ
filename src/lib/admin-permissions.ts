@@ -13,7 +13,9 @@ import {
   ADMIN_PAGES,
   adminHref,
   isInexactAdminPagePath,
+  type AdminMenuDestination,
 } from "@/lib/admin-hubs";
+import { isHubRootLanding, pageOwnsPath } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
 } from "@/lib/admin-hubs/security-map";
@@ -530,9 +532,11 @@ export function canOpenAdminPath(
  * per-href filter, only on the two OR admissions (the fee console and Rooms &
  * Beds), which that filter does not apply.
  *
- * A hub root (C13 #4810) is the one extra case: it opens when any page of that
- * hub would open on its own href, and a path under the root that is not a page
- * stays closed. `/admin/finance/payments` keeps the payments rule.
+ * A hub root (C13 #4810) opens when a page of that hub would open on its own
+ * area. A named any-admin page, and a finance page that lives in another hub,
+ * do not open that hub (#2984): the layout guard then sends the officer to
+ * `getFirstAccessibleAdminHref`. A path under the root that no page owns stays
+ * closed. `/admin/finance/payments` keeps the payments rule.
  */
 export function canOpenAdminPathWithMatrix(
   matrix: AdminPermissionMatrix,
@@ -541,21 +545,36 @@ export function canOpenAdminPathWithMatrix(
   // Fail closed on a page reached only through another spelling of its path.
   if (isInexactAdminPagePath(pathname)) return false;
   const normalized = normalizePathname(pathname);
-  // Exact hub root only (C13 #4810). Admit when any page of that hub would
-  // open on its own href. Not a prefix, and not `any-admin`: a path beneath
-  // the root, and an officer who can open no page of the hub, stay refused.
   const landing = ADMIN_PAGES.find(
-    (page) => page.kind === "landing" && page.hubPath === normalized,
+    (page) => isHubRootLanding(page) && page.hubPath === normalized,
   );
   if (landing) {
     return ADMIN_MENU_DESTINATIONS.some(
       (destination) =>
         destination.page.hub === landing.hub &&
-        canOpenAdminPathByItsOwnRule(matrix, destination.href),
+        destinationOpensItsHubRoot(matrix, destination),
     );
   }
   if (isUnderLandingWithoutPage(normalized)) return false;
   return canOpenAdminPathByItsOwnRule(matrix, pathname);
+}
+
+/**
+ * A page opens its hub root when the officer holds that page's own area.
+ * `ANY_ADMIN_ADMISSION_PATHS` is the named list of pages an owner opened to
+ * every administrator; one of those must not open the rest of its hub.
+ * A finance page filed under another hub stays that page (#2984).
+ */
+function destinationOpensItsHubRoot(
+  matrix: AdminPermissionMatrix,
+  destination: AdminMenuDestination,
+): boolean {
+  if (isInexactAdminPagePath(destination.href)) return false;
+  if (isAnyAdminAdmissionPath(destination.href)) return false;
+  const requirement = getAdminRouteRequirement(destination.href, "GET");
+  if (!requirement) return false;
+  if (requirement.area === "finance" && destination.page.hub !== "finance") return false;
+  return LEVEL_RANK[matrix[requirement.area]] >= LEVEL_RANK[requirement.level];
 }
 
 /**
@@ -584,17 +603,6 @@ function canOpenAdminPathByItsOwnRule(
   return LEVEL_RANK[matrix[requirement.area]] >= LEVEL_RANK[requirement.level];
 }
 
-/** A path up to its first dynamic segment, so `[id]` covers a real value. */
-function staticHead(path: string): string {
-  const segments = path.split("/");
-  const dynamic = segments.findIndex((segment) => segment.startsWith("["));
-  return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
-}
-
-function pathCovers(head: string, pathname: string): boolean {
-  return pathname === head || pathname.startsWith(`${head}/`);
-}
-
 /**
  * A path under a hub landing that no page owns: not the page, not beneath its
  * static head, and not a directory above that page. `/admin/finance/x123` is
@@ -604,18 +612,14 @@ function pathCovers(head: string, pathname: string): boolean {
 function isUnderLandingWithoutPage(pathname: string): boolean {
   const underLanding = ADMIN_PAGES.some(
     (page) =>
-      page.kind === "landing" &&
+      isHubRootLanding(page) &&
       pathname !== page.hubPath &&
-      pathCovers(page.hubPath, pathname),
+      pathname.startsWith(`${page.hubPath}/`),
   );
   if (!underLanding) return false;
-  return !ADMIN_PAGES.some((page) => {
-    if (page.kind === "landing") return false;
-    return [page.oldPath, page.hubPath].some((path) => {
-      if (pathCovers(staticHead(path), pathname)) return true;
-      return path === pathname || path.startsWith(`${pathname}/`);
-    });
-  });
+  return !ADMIN_PAGES.some(
+    (page) => !isHubRootLanding(page) && pageOwnsPath(page, pathname),
+  );
 }
 
 /**

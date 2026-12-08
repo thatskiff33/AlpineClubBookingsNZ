@@ -9,6 +9,7 @@ import { requireCalendarDate } from "@/lib/club-time";
 import {
   hubMenuModel,
   pageQueueBadges,
+  visibleDestinations,
   visibleLandings,
 } from "@/lib/admin-hub-menu";
 import {
@@ -45,11 +46,40 @@ describe("a hub root's admission", () => {
     expect(canOpenAdminPathWithMatrix(finance, "/admin/finance/x123")).toBe(false);
   });
 
+  it("does not open another hub for a finance viewer", () => {
+    const finance = matrix({ finance: "view" });
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/rules")).toBe(false);
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/settings")).toBe(false);
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/system")).toBe(false);
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/fees")).toBe(true);
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/payments")).toBe(true);
+  });
+
   it("opens neither /admin/finance nor /admin/finance/x123 for overview alone", () => {
     const overview = matrix({ overview: "edit" });
     expect(canOpenAdminPathWithMatrix(overview, "/admin/finance")).toBe(false);
     expect(canOpenAdminPathWithMatrix(overview, "/admin/finance/x123")).toBe(false);
     expect(canOpenAdminPathWithMatrix(overview, "/admin/finance/payments")).toBe(false);
+  });
+});
+
+describe("which pages the hub lists", () => {
+  it("hides a Full Admin page from anyone else, and a page whose module is off", () => {
+    const support = matrix({ support: "edit" });
+    expect(visibleDestinations(allOn, support, false).map((destination) => destination.page.id)).not.toContain(
+      "access-roles",
+    );
+    expect(visibleDestinations(allOn, support, true).map((destination) => destination.page.id)).toContain(
+      "access-roles",
+    );
+    const modulesOff = { ...allOn, xeroIntegration: false, internetBankingPayments: false };
+    const finance = matrix({ finance: "view" });
+    expect(
+      visibleDestinations(modulesOff, finance, false).map((destination) => destination.page.id),
+    ).not.toContain("internet-banking");
+    expect(visibleDestinations(allOn, finance, false).map((destination) => destination.page.id)).toContain(
+      "internet-banking",
+    );
   });
 });
 
@@ -103,6 +133,21 @@ describe("the hub menu", () => {
     );
     expect(byPage.get("booking-requests")).toEqual({ count: 3, danger: false });
     expect(byPage.get("bookings")).toEqual({ count: 2, danger: false });
+  });
+
+  it("shows the counts error when Home is not in the menu", () => {
+    const model = hubMenuModel(
+      ["bookings"],
+      allOn,
+      matrix({ bookings: "edit" }),
+      false,
+      day,
+      counts({ bookingReviews: 3 }),
+      "error",
+    );
+    expect(model.rows.map((row) => row.key)).toEqual(["bookings"]);
+    expect(model.homeCountsFailed).toBe(true);
+    expect(model.rows[0]?.badge).toBeNull();
   });
 
   it("tells Home when the counts failed and shows no number on another hub", () => {

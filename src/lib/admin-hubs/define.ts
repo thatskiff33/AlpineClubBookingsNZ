@@ -139,6 +139,32 @@ export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
   return page.kind === "landing";
 }
 
+/** A path up to its first dynamic segment, so `[id]` covers a real value. */
+export function staticHead(path: string): string {
+  const segments = path.split("/");
+  const dynamic = segments.findIndex((segment) => segment.startsWith("["));
+  return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+}
+
+function pathCovers(head: string, pathname: string): boolean {
+  return pathname === head || pathname.startsWith(`${head}/`);
+}
+
+/**
+ * The page owns `pathname` when it is the page, beneath the page's static
+ * head, or a directory above the page. `/admin/settings/stripe` owns the
+ * Stripe setup page; `/admin/finance/x123` owns nothing.
+ */
+export function pageOwnsPath(
+  page: Pick<AdminHubPage, "oldPath" | "hubPath">,
+  pathname: string,
+): boolean {
+  return [page.oldPath, page.hubPath].some((path) => {
+    if (pathCovers(staticHead(path), pathname)) return true;
+    return path === pathname || path.startsWith(`${pathname}/`);
+  });
+}
+
 /**
  * Identity at runtime; `const` keeps every id and path a literal type, which is
  * what lets `adminHref` refuse an unknown id at compile time.

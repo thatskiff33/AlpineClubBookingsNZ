@@ -43,7 +43,8 @@ export function HubLandingView({
                       : "bg-warning text-warning-foreground",
                   )}
                 >
-                  {link.badge.count > 99 ? "99+" : link.badge.count}
+                  <span className="sr-only">{link.badge.count} waiting</span>
+                  <span aria-hidden="true">{link.badge.count > 99 ? "99+" : link.badge.count}</span>
                 </span>
               ) : null}
             </Link>
@@ -51,7 +52,7 @@ export function HubLandingView({
         ))}
       </ul>
       <p className="mt-4 text-sm text-muted-foreground">
-        Only pages this officer can already open. A page they cannot open is not listed.
+        Only pages you can already open. Anything else is left off this list.
       </p>
     </div>
   );

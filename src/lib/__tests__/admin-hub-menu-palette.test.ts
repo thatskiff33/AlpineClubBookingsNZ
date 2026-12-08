@@ -39,6 +39,16 @@ describe("palette landings while the hubs switch is on", () => {
     expect(hrefs).not.toContain("/admin/website");
   });
 
+  it("names the Bookings landing so the palette does not show two Bookings entries", () => {
+    const index = getAdminFeatureSearchIndex(day, allOn, matrix({ bookings: "view" }), false);
+    expect(index.find((entry) => entry.href === "/admin/booking-desk")?.label).toBe(
+      "Bookings home",
+    );
+    expect(index.some((entry) => entry.label === "Bookings" && entry.href !== "/admin/booking-desk")).toBe(
+      true,
+    );
+  });
+
   it("does not offer the Finance landing to overview alone", () => {
     const index = getAdminFeatureSearchIndex(day, allOn, matrix({ overview: "edit" }), false);
     expect(index.map((entry) => entry.href)).not.toContain("/admin/finance");

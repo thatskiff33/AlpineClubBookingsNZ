@@ -48,7 +48,7 @@
 import type { AdminPermissionArea } from "../admin-permissions";
 import type { FeatureFlagKey } from "../../config/schema";
 import { ADMIN_HUBS, ADMIN_PAGES } from "./index";
-import { hubRoot, type AdminHubPage, type AdminPageAdmission } from "./define";
+import { hubRoot, staticHead, type AdminHubPage, type AdminPageAdmission } from "./define";
 
 const ADMIN_ROOT = "/admin";
 
@@ -59,13 +59,6 @@ function nestsUnder(candidate: string, root: string): boolean {
 
 function depth(path: string): number {
   return path.split("/").length;
-}
-
-/** The page's path up to its first dynamic segment: the deepest prefix a rule can name. */
-function staticHead(path: string): string {
-  const segments = path.split("/");
-  const firstDynamic = segments.findIndex((segment) => segment.startsWith("["));
-  return firstDynamic === -1 ? path : segments.slice(0, firstDynamic).join("/");
 }
 
 /** Every directory from `/admin/<first segment>` down to `path`, shortest first. */

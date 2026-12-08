@@ -1,9 +1,10 @@
 /**
- * A hub's landing page (C13 #4810). While the hubs switch is off, and when
- * this officer can open no page of the hub, the route is not found. Otherwise
- * it lists the pages they can already open, with that page's queue badge.
+ * A hub's landing page (C13 #4810). While the hubs switch is off, or the hub
+ * is unknown, the route is not found. When the officer can open no page of
+ * the hub, they are sent to a page they can open. Otherwise the page lists
+ * those links, with that page's queue badge.
  */
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { HubLandingView } from "@/components/admin/hub-landing-view";
 import { isFullAdmin } from "@/lib/access-roles";
 import { auth } from "@/lib/auth";
@@ -18,11 +19,14 @@ import {
   emptyAdminPermissionMatrix,
   FINANCE_WORKSPACE_PATH,
   getAdminPermissionMatrix,
+  getFirstAccessibleAdminHref,
 } from "@/lib/admin-permissions";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { prisma } from "@/lib/prisma";
 
-export async function HubLandingPage({ hubKey }: { hubKey: string }) {
+export type HubKey = (typeof ADMIN_HUBS)[number]["key"];
+
+export async function HubLandingPage({ hubKey }: { hubKey: HubKey }) {
   if (!ADMIN_HUBS_LIVE) notFound();
   const hub = ADMIN_HUBS.find((candidate) => candidate.key === hubKey);
   if (!hub) notFound();
@@ -42,13 +46,18 @@ export async function HubLandingPage({ hubKey }: { hubKey: string }) {
     : emptyAdminPermissionMatrix();
   const fullAdmin = member ? isFullAdmin(member) : false;
   const features = await loadEffectiveModuleFlags();
-  const club = await clubTime();
-  const today = club.today();
-  const counts = await getAdminPendingCounts({ today: dateOnlyInstantOf(today) });
   const links = visibleDestinations(features, matrix, fullAdmin).filter(
     (destination) => destination.page.hub === hubKey,
   );
-  if (links.length === 0) notFound();
+  // The guard and this list can still disagree when every page is module-off
+  // or Full Admin only. Send the officer to a page they can open, rather than
+  // a Not Found.
+  if (links.length === 0) {
+    redirect(member ? (getFirstAccessibleAdminHref(member) ?? "/dashboard") : "/dashboard");
+  }
+  const club = await clubTime();
+  const today = club.today();
+  const counts = await getAdminPendingCounts({ today: dateOnlyInstantOf(today) });
   const badges = pageQueueBadges(today, counts, features, matrix);
 
   return (
