@@ -2545,8 +2545,14 @@ When the warning is that the range starts before the stored evidence, check
 first when the club's Stripe account took its first transaction: back-filling
 from before that adds nothing, so start the range on or after that date.
 
-**Fees and payouts in the journal (#4520).** Every payments cycle, after the
-evidence sweep, the `stripe-provider-postings` job posts each stored fee on a
+**Fees and payouts in the journal (#4520).** The `stripe-provider-postings` job
+ships turned off. While `StripeProviderPostingSettings` has no row, or
+`enabled` is false, its cron row records `disabled` and posts nothing; that is
+not a warning on Background Jobs. Leave it off until the owner-captured Stripe
+sandbox recordings exist and the owner has settled whether a payout is posted
+whole and how a Stripe fee's tax is treated. Only then run
+`pnpm run member-money:stripe-postings --enable`. Once it is on, every payments
+cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted
 payout, once (`INV-MONEY-056`). A payout created before the journal's first

@@ -1464,7 +1464,12 @@ before the postings go live.
 **M8 PR 2: Stripe fees and payouts posted (#4520).** The payments cron's
 `stripe-provider-postings` task, after the evidence sweep and recorded on its
 own row so a refused posting never marks the sweep's record, posts R16 and R17
-from the stored evidence (`stripe-provider-postings.ts`, `INV-MONEY-056`). R16
+from the stored evidence (`stripe-provider-postings.ts`, `INV-MONEY-056`). The
+job ships off: `StripeProviderPostingSettings` with no row, or `enabled` false,
+makes that cron row record `disabled` and post nothing, and that is not a
+warning. It stays off until the owner-captured sandbox recordings the M8 PR 1b
+paragraph says are still owed before the postings go live, and until the owner
+settles whether a payout is posted whole and how a Stripe fee's tax is treated. R16
 is a `FEE` batch keyed `stripe-fee:<txn>`: one Stripe fees leg per
 `fee_details` component, either side (a refund can give a fee back), against
 one Stripe clearing leg, only once the item's R06 or R12 is in the journal.

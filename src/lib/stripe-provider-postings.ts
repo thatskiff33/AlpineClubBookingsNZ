@@ -26,6 +26,7 @@ import {
   type StripeProviderFact,
 } from "@/lib/member-money/doors";
 import { classifyStripeBalanceTransaction, readStripeClassificationIds, type StripeBalanceClass } from "@/lib/stripe-balance-classification";
+import { readStripeProviderPostingSwitch } from "@/lib/stripe-provider-posting-settings";
 
 /** What each candidate kind needs its class to be before it posts. */
 const POSTS_AS: Record<StripeProviderFact["kind"], readonly StripeBalanceClass[]> = {
@@ -36,6 +37,7 @@ const POSTS_AS: Record<StripeProviderFact["kind"], readonly StripeBalanceClass[]
 
 export type StripeProviderPostingsResult =
   | { outcome: "journal-inactive"; detail: string }
+  | { outcome: "disabled" }
   | {
       outcome: "posted";
       candidates: number;
@@ -49,6 +51,10 @@ export type StripeProviderPostingsResult =
     };
 
 export async function postStripeProviderFacts({ limit = 500 }: { limit?: number } = {}): Promise<StripeProviderPostingsResult> {
+  // Off until turned on: sandbox recordings, the whole-payout question and the fee's tax treatment are still open.
+  const postingSwitch = await readStripeProviderPostingSwitch(prisma);
+  if (!postingSwitch.enabled) return { outcome: "disabled" };
+
   const clock = await resolveStripeProviderFactClock();
   if (clock.inactive !== null) return { outcome: "journal-inactive", detail: clock.inactive };
 

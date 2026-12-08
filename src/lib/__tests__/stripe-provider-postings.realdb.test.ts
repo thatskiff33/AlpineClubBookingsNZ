@@ -25,6 +25,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { StripeFake } from "@/test/providers/stripe-fake";
 import { stripeTransport } from "@/test/providers/stripe-transport";
 import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
+import { enableStripeProviderPostings } from "@/lib/stripe-provider-posting-settings";
 import { releaseMemberMoneyEventsForTeardown } from "./support/booking-financial-history-teardown";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -49,6 +50,7 @@ async function clean(): Promise<void> {
   await prisma.stripePayout.deleteMany({ where: ours });
   await prisma.unrecognisedStripePayment.deleteMany({ where: { stripePaymentIntentId: { startsWith: P } } });
   await prisma.clubFormatSettings.deleteMany({ where: { currencyCode: "JPY" } });
+  await prisma.stripeProviderPostingSettings.deleteMany({ where: { id: "default" } });
 }
 
 /** A member item's journal entry under its real key: clearing moved by `cents`, against the external control. */
@@ -87,7 +89,10 @@ function stripe(fake: StripeFake) {
     override = await import("@/lib/stripe-test-client-override");
     await clean();
   }, 60_000);
-  beforeEach(clean);
+  beforeEach(async () => {
+    await clean();
+    await enableStripeProviderPostings(prisma, NOW);
+  });
   afterEach(() => override.resetStripeClientForTests());
   afterAll(async () => {
     if (!prisma) return;
@@ -210,6 +215,18 @@ function stripe(fake: StripeFake) {
     const strangerTxn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, paymentIntentId: stranger.id } });
     for (const id of [dispute.id, strangerTxn.id, `${P}txn-aud`]) expect(await legsOf(memberMoneyEventKeys.stripeFee(id))).toBeNull();
     expect(await eventsOfOurs()).toBe(1);
+  });
+
+  it("posts nothing while the switch is off", async () => {
+    await prisma.stripeProviderPostingSettings.deleteMany({ where: { id: "default" } });
+    const fake = new StripeFake(P);
+    const intent = fake.createIntent("intent", "member-a", 5_000);
+    fake.capture("capture", intent.id, 5_000);
+    stripe(fake);
+    await sweep.syncStripeBalanceEvidence({ now: NOW });
+    await postMemberItem(memberMoneyEventKeys.capture(intent.id), 5_000);
+    expect(await postings.postStripeProviderFacts()).toEqual({ outcome: "disabled" });
+    expect(await eventsOfOurs()).toBe(0);
   });
 
   it("posts nothing while the journal is inactive", async () => {

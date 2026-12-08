@@ -5501,6 +5501,17 @@ model StripePayout {
   updatedAt                   DateTime           @updatedAt
 }
 
+/// Whether the payments cron posts Stripe fees and payouts into the member-money
+/// journal (#4520). No row means off, the same as `enabled` false. `payoutsFrom`
+/// is frozen the first time the switch is turned on and is never moved.
+model StripeProviderPostingSettings {
+  id          String    @id @default("default")
+  enabled     Boolean   @default(false)
+  payoutsFrom DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+}
+
 // ---------------------------------------------------------------------------
 // Webhook Delivery Monitoring (OBS-08)
 // ---------------------------------------------------------------------------

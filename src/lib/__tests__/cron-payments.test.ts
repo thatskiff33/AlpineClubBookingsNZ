@@ -264,6 +264,19 @@ describe("POST /api/cron/payments", () => {
     expect(runs.find((recorded) => recorded.jobName === "stripe-balance-evidence")?.resultSummary).not.toHaveProperty("warning");
   });
 
+  it("records a disabled Stripe posting run as success without a warning (#4520)", async () => {
+    mockPostStripeProviderFacts.mockResolvedValueOnce({ outcome: "disabled" });
+    const { POST } = await import("@/app/api/cron/payments/route");
+    const response = await POST(authorisedRequest("http://localhost/api/cron/payments?task=recovery"));
+    expect(response.status).toBe(200);
+    const runs = mockCronJobRunCreate.mock.calls
+      .map(([arg]) => (arg as { data: { jobName: string; status: string; resultSummary: Record<string, unknown> } }).data);
+    const postings = runs.find((recorded) => recorded.jobName === "stripe-provider-postings");
+    expect(postings?.status).toBe("SUCCESS");
+    expect(postings?.resultSummary).toMatchObject({ outcome: "disabled" });
+    expect(postings?.resultSummary).not.toHaveProperty("warning");
+  });
+
   it("records a hold release with item failures as a warning admin cron health shows (#3663)", async () => {
     mockReleaseExpiredInternetBankingHolds.mockResolvedValueOnce({
       scanned: 3,
