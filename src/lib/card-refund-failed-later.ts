@@ -55,7 +55,8 @@
  * and no close can have been recorded on it. Not owed at all, only alerted and
  * recorded in the audit log (#4104 review, CL3): a refund whose Stripe
  * metadata names no booking of this payment (made by hand in the Stripe
- * dashboard, or a legacy group refund).
+ * dashboard, or a legacy group refund), unless an answer said it paid a debt
+ * now closed (INV-PAY-176): that debt made it, and it is raised as above.
  *
  * The officers are alerted once per decision, after the commit that made it
  * (`alertFailedLaterCardRefunds`).
@@ -245,7 +246,7 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * edits of one reason send the same, and neither may fill a slice for a refund
  * made before it was raised, so `madeBy` alone can name none of them.
  */
-type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[] };
+type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; answered: boolean };
 
 /**
  * The open row that counted this refund as made, or "owed" when one already
@@ -255,6 +256,7 @@ async function findOwner(
   tx: Prisma.TransactionClient,
   payment: { id: string; status: string; amountCents: number; refundedAmountCents: number },
   refund: FailedLaterRefundInput,
+  answeredDebtIds: readonly string[],
 ): Promise<OpenOwner | "owed" | RaisedOwner> {
   const refundId = refund.id;
   // #4284: one order on a `createdAt` tie, the owed figure's (`CARD_REFUND_OPERATION_ORDER_BY`).
@@ -286,7 +288,11 @@ async function findOwner(
   // by itself, and reads its own replay as refused (#4104 review, ML2).
   if (!filled || !row || !sentByRow(row, refund)) {
     const senderIds = rows.filter((each) => sentByRow(each, refund)).map((each) => each.id);
-    return { madeBy: madeByRow(senderIds, filled), filledBy: filled?.operation.id ?? null, senderIds };
+    // INV-PAY-176: a dashboard refund an undone answer said paid a debt now
+    // closed was made for that debt, whatever its metadata says.
+    const answeredBy = rows.find((each) => answeredDebtIds.includes(each.id) && !isOpenCardRefundOperationStatus(each.status));
+    if (answeredBy) return { madeBy: answeredBy.id, filledBy: answeredBy.id, senderIds, answered: true };
+    return { madeBy: madeByRow(senderIds, filled), filledBy: filled?.operation.id ?? null, senderIds, answered: false };
   }
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null };
 }
@@ -321,9 +327,9 @@ export async function keepFailedLaterCardRefundOwed(
   if (!payment) return {};
   // A dashboard refund recorded as the answer is undone before the owner
   // search. Its mark stays, so an open debt it marked is the one re-planned
-  // below (INV-PAY-176).
-  await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
-  const owner = await findOwner(tx, payment, refund);
+  // below; a closed debt it named owes it on a row of its own (INV-PAY-176).
+  const answeredDebtIds = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
+  const owner = await findOwner(tx, payment, refund, answeredDebtIds);
   if (owner === "owed") return {};
 
   if ("row" in owner) {
@@ -378,9 +384,10 @@ export async function keepFailedLaterCardRefundOwed(
     };
   }
 
-  if (refund.metadata?.bookingId !== payment.bookingId) {
-    // Not the club's to re-send: made by hand in the Stripe dashboard, or a
-    // legacy group refund that names no booking. The officers are told once,
+  if (!owner.answered && refund.metadata?.bookingId !== payment.bookingId) {
+    // Not the club's to re-send: made by hand in the Stripe dashboard (and
+    // never answered as paying a debt here), or a legacy group refund that
+    // names no booking. The officers are told once,
     // and (#4104 review, CL3) the audit log keeps it, on this transaction.
     if (kind !== "transition") return {};
     await createAuditLog(

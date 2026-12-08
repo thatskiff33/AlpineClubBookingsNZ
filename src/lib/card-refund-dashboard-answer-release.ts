@@ -54,11 +54,12 @@ export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: s
 }
 
 /**
- * Drop the live answer for each refund. No answer closes a debt, so none is
- * reopened here: an open debt keeps its mark, and the failed-later writer
- * re-plans it from that mark; a debt an officer closed (Paid another way,
- * Nothing left owed) stays closed, and that writer owes the failure on a row
- * of its own (INV-PAY-142). `clearMark` is for a refusal that writer will not
+ * Drop the live answer for each refund, and return the debts those answers
+ * named. No answer closes a debt, so none is reopened here: an open debt keeps
+ * its mark, and the failed-later writer re-plans it from that mark; a closed
+ * debt (the runner found nothing to send, or an officer closed it) stays
+ * closed, and that writer owes the failure on a row of its own, made by the
+ * debt returned here (INV-PAY-142). `clearMark` is for a refusal that writer will not
  * re-plan (a canceled refund): the open slice can be sent again only when an
  * officer asks. A PROCESSING row is left as the runner holds it, and a mark is
  * not cleared when another row already owes that failure.
@@ -67,9 +68,10 @@ export async function releaseDashboardAnswersForFailedRefunds(
   tx: DashboardAnswerClient,
   refundIds: readonly string[],
   options: { clearMark: boolean },
-): Promise<void> {
+): Promise<string[]> {
+  const answered: string[] = [];
   const table = dashboardAnswerDelegate(tx);
-  if (!table || refundIds.length === 0) return;
+  if (!table || refundIds.length === 0) return answered;
   const live = (await table.findMany({
     where: { stripeRefundId: { in: [...refundIds] }, undoneAt: null },
   })) as LiveAnswerRow[];
@@ -83,6 +85,7 @@ export async function releaseDashboardAnswersForFailedRefunds(
       });
       if (operation) {
         bookingId = operation.bookingId;
+        answered.push(operation.id);
         const plan = parseRefundAllocationPlan(operation.allocationPlan);
         const clearable =
           options.clearMark &&
@@ -124,6 +127,7 @@ export async function releaseDashboardAnswersForFailedRefunds(
       tx,
     );
   }
+  return answered;
 }
 
 /**

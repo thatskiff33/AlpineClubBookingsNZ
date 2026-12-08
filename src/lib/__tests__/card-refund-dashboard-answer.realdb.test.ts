@@ -10,6 +10,9 @@
  * - AN ANSWER LANDED BEFORE THE CLAIM. The webhook marked the slice while the
  *   row was claimable; the runner then sends from a plan read without that
  *   mark. The real preflight holds on the stored answer and sends nothing.
+ * - THE ANSWERED REFUND FAILS AFTER ITS DEBT CLOSED. The answer is undone and
+ *   the debt stays closed, so the failure is owed on a row of its own, made
+ *   by that debt (INV-PAY-142), not dropped as a refund made elsewhere.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
@@ -57,6 +60,8 @@ let observerClient: import("@prisma/client").PrismaClient;
 let settleListedDashboardRefunds: (typeof import("@/lib/card-refund-dashboard-answer-store"))["settleListedDashboardRefunds"];
 let preflightCardRefundResend: (typeof import("@/lib/card-refund-resend-preflight"))["preflightCardRefundResend"];
 let UnattributedCardRefundBeforeResendError: (typeof import("@/lib/card-refund-resend-preflight"))["UnattributedCardRefundBeforeResendError"];
+let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transactions"))["recordStripeRefundsAgainstTransaction"];
+let recordRefusedCardRefund: (typeof import("@/lib/card-refund-status-sync"))["recordRefusedCardRefund"];
 /** After the migrations its writers read finished on this database. */
 let refundCreatedSeconds = 0;
 
@@ -91,6 +96,8 @@ let refundCreatedSeconds = 0;
       ({ settleListedDashboardRefunds } = await import("@/lib/card-refund-dashboard-answer-store"));
       ({ preflightCardRefundResend, UnattributedCardRefundBeforeResendError } = await import("@/lib/card-refund-resend-preflight"));
       ({ answerDashboardRefund } = await import("@/lib/card-refund-dashboard-answer-officer"));
+      ({ recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions"));
+      ({ recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync"));
       const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
       const separate = (name: string) => {
         const url = new URL(RACE_DB_URL);
@@ -287,6 +294,27 @@ let refundCreatedSeconds = 0;
           stripeKeyPrefix: "refund_race_5535",
         }),
       ).rejects.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+    });
+
+    it("owes a failed answered refund on a row of its own once its debt has closed, never as a refund made elsewhere", async () => {
+      await createOperation({ status: "PENDING", attempts: 1, processingStartedAt: null });
+      // The webhook records the dashboard refund, then adopts it onto the debt's only slice.
+      await recordStripeRefundsAgainstTransaction({ paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, refunds: [dashboardRefund()] });
+      const marked = await settleListedDashboardRefunds({ paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, refunds: [dashboardRefund()] });
+      expect(marked?.adoptedByOperation.get(OPERATION_ID)).toEqual([{ refundId: DASHBOARD_REFUND, sliceIndex: 0 }]);
+      // The runner finds nothing left to send and closes the debt.
+      await prisma.paymentRecoveryOperation.update({ where: { id: OPERATION_ID }, data: { status: "SUCCEEDED", succeededAt: CLAIMED_AT, nextRetryAt: null } });
+
+      await recordRefusedCardRefund({ ...dashboardRefund(), status: "failed" } as Stripe.Refund);
+
+      const answers = await prisma.cardRefundDashboardAnswer.findMany({ where: { paymentId: PAYMENT_ID } });
+      expect(answers).toHaveLength(1);
+      expect(answers[0]?.undoneAt).not.toBeNull();
+      expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } })).status).toBe("SUCCEEDED");
+      const owed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${DASHBOARD_REFUND}` } });
+      expect(owed).toMatchObject({ status: "PENDING", amountCents: REFUND_CENTS, attempts: 0 });
+      expect(owed.allocationPlan).toEqual([{ paymentTransactionId: TRANSACTION_ID, amountCents: REFUND_CENTS, madeByOperationId: OPERATION_ID }]);
+      expect(await prisma.auditLog.count({ where: { targetId: BOOKING_ID, action: "booking-payment.card-refund.failed-later-not-resent" } })).toBe(0);
     });
   },
 );
