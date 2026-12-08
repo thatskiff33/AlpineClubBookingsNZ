@@ -31,7 +31,6 @@ import {
   getAdminPermissionMatrix,
   hasAnyAdminAreaFromMatrix,
   intersectAdminPermissionMatrices,
-  type AdminPermissionInput,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import { isFullAdmin } from "@/lib/access-roles";
