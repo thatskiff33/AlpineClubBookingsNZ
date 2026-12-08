@@ -2093,6 +2093,32 @@ voided and must stay voided, leave the operation failed and take the booking to
 a developer: the member's credit note stays unallocated in Xero, and no tool
 here re-raises the invoice.
 
+### A refund of card money the invoice never received (#4322)
+
+Some card payments never reach the booking's Xero invoice: a duplicate payment
+for a booking already paid, a card payment replaced by a bank transfer, or a
+second payment the invoice's own payment does not include. The app refunds or
+records the refund of such a payment without raising a Xero refund credit note,
+and writes a `booking.payment.unreceived_capture_refunded` audit entry instead
+([Audit log](guides/audit-log.md)). Nothing needs doing for it unless you
+recorded that payment in Xero by hand; then record its refund there by hand too.
+
+A note the app raised for such a refund before this change is not removed and
+is the officer's to void in Xero. The app no longer counts it as covering cash,
+so the Xero reconciliation report may list the payment as refund coverage above
+the refunded total. The app does not read that note as a card refund that
+failed later: closing a failed refund on the payment as "Paid another way"
+queues no Stripe reversal for it, and the inbound credit-note recount takes
+nothing off for it. Where such a note names its refund, the app takes it off
+the coverage. A payment-wide note raised by this release is sized without
+such refunds and marks itself so, so it is never read as answering one: if its
+card refund fails later, it is reversed as before, and it is valid, so do not
+void it. Only an older payment-wide note, queued or completed after such a refund,
+cannot be told apart; the app then decides nothing from the payment's coverage
+until an officer checks that note in Xero and voids it if it answered the
+refund. A refund no note could have answered leaves the coverage readable, so
+a card refund that failed later is still reversed as before.
+
 ### Refund credit notes with no settlement on record (#3548)
 
 Before #3548, a refund credit note whose first attempt died between raising the

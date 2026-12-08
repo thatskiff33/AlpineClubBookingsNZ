@@ -37,7 +37,10 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
   sumRefundCreditNoteCoverageCents: (...args: unknown[]) => mocks.coveredCents(...args),
 }));
 vi.mock("@/lib/refund-note-eligible-cash", () => ({
-  resolveRefundNoteEligibleCash: async (...args: unknown[]) => ({ eligibleCashCents: await mocks.eligibleCashCents(...args) }),
+  resolveRefundNoteEligibleCash: async (...args: unknown[]) => ({
+    eligibleCashCents: await mocks.eligibleCashCents(...args),
+    neverReceivedPaymentIntentIds: [],
+  }),
 }));
 // #4383 review M1: no capped capture carries a note raised before #4383 here; the realdb proof covers one.
 vi.mock("@/lib/late-capture-card-notes-in-xero", () => ({ readLateCapturePreCapOverNoteCents: async () => 0 }));
