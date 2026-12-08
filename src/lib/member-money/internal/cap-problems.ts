@@ -8,8 +8,15 @@
 export const MEMBER_MONEY_CAP_PROBLEMS = { C1: "C1_source_cap", C3: "C3_refund_family_cap", C4: "C4_capture_cap" } as const;
 export type MemberMoneyCapProblem = (typeof MEMBER_MONEY_CAP_PROBLEMS)[keyof typeof MEMBER_MONEY_CAP_PROBLEMS];
 
+/**
+ * C5 (#4517, M5a; `INV-MONEY-054`): a member's credit lot, posted plus new credits less debits, never below zero.
+ * Not a refund cap, so `isMemberMoneyCapProblem` does not count it: a refund door never moves member credit, and a
+ * credit door's refusal is a fault of its slices, never a reservation to release.
+ */
+export const MEMBER_CREDIT_LOT_CAP = "C5_credit_lot_cap" as const;
+
 /** A problem as the store and the plan write it: the cap's code, then what broke it. */
-export function capProblem(code: MemberMoneyCapProblem, identity: string): string {
+export function capProblem(code: MemberMoneyCapProblem | typeof MEMBER_CREDIT_LOT_CAP, identity: string): string {
   return `${code}: ${identity}`;
 }
 

@@ -12,6 +12,7 @@ import type {
 import { MAX_INTEGER_CENTS } from "../../money-input";
 import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
+import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
@@ -143,6 +144,9 @@ async function postedComponents(
  * caller's transaction holds the key; the first charge of a new identity needs
  * none. If a check refuses, the key is looked up once more: a concurrent poster
  * of this same event may have committed in between, and its batch is the answer.
+ * A batch that moves member credit refuses unless the caller holds each member's
+ * credit-ledger key, and then on its lot caps (`checkMemberCreditBatch`); that key
+ * serialises same-key posters, so its refusal needs no second replay lookup.
  */
 export async function writeMemberMoneyBatch(
   db: Db,
@@ -162,6 +166,7 @@ export async function writeMemberMoneyBatch(
   })) {
     await assertGlobalLockHeld(db, "A member-money charge of a component that already has posted legs");
   }
+  await checkMemberCreditBatch(db, draft);
   let batch: BuiltBatch;
   try {
     const posted = await postedComponents(db, [...draft.corrections, ...reversed]);

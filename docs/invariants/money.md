@@ -1292,3 +1292,49 @@ Xero holds voided, deleted or not yet approved is not a paid one: the credit
 waits. A voided season charge re-billed on another, or not re-billed by the
 season's end, fails the operation for Finance. Never credit one share twice or
 refund through Stripe.
+
+## INV-MONEY-054
+
+Member credit in the member-money journal is one liability per lot and member:
+a lot is the `MemberCredit` row that created it, and every `MEMBER_CREDIT` leg
+names its lot and its member. A lot's credits less debits never go below zero,
+nor a booking's debits less credits, so a give-back or restore returns no more
+than was applied. Every credit leg of an application, a restore or a batch
+reversing an application names its booking. Only a grant, an application, a
+restore or a reversal puts credit on a lot. The store refuses either cap's
+breach as `C5_credit_lot_cap` (not a refund cap) before its first write, and
+only while the caller's transaction holds each credited member's credit-ledger
+key (`lockMemberCreditLedger`, derived only in `member-credit-ledger-lock.ts`).
+Under their own messages it refuses a grant or restore onto a lot with a
+posted line, and lots that disagree with a batch's applications: a receivable
+leg names the lot that paid it, and a give-back returns credit only there.
+The verifier reports `credit_lot_overdrawn` and `credit_batch_shape`, decided
+by the store's own rules (`credit-caps.ts`).
+The credit plans (`member-money/internal/credit-plan.ts`) take each spend's
+lot slices from the caller and never order lots: `CREDIT_LOT_USE_ORDER` stays
+the only lot order. An approved grant (R11) is Dr `GOODWILL`, or for the
+member's own money Dr `BANK` (received in the bank) or `STRIPE_CLEARING`
+(received by card), from one map keyed by the receipt account, and posts no
+revenue or GST. A cancellation or reduction credited to account (R09) debits
+the receivable or the refund debt, never both. Pins:
+`member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
+`member-money-credit.realdb.test.ts`, `member-money-store.test.ts`.
+
+## INV-MONEY-055
+
+A cancellation's credit restore is a `CREDIT_RESTORE` on its own new lot,
+whatever its date, never a newly issued credit or a reversal of the
+applications it restores: a partial restore leaves them posted. It links each
+applying credit row it restores (source kind `CREDIT`, version `restore`), and
+the store refuses a restore with no link, a link naming no posted forward
+`CREDIT_APPLICATION` of the member on the restore's booking (a give-back row is
+never linked), or a row already restored; the
+links' unique key backs the last. A link records where the credit came from,
+not how much is left: the linked application may since have been reversed by
+a partial give-back and collected again, and the per-booking cap bounds the
+amount. A reversed restore keeps its links, so its
+rows are never restored again. The verifier reports
+`restore_without_application` for an unlinked restore, a link without its
+application, or a booking whose credit returned exceeds what was applied.
+Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-plan.test.ts`,
+`member-money-credit-caps.test.ts`.
