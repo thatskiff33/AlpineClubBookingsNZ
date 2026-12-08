@@ -24,6 +24,8 @@ const { mockAuth, mockRedirect, mockReadReturnCookie, mockRetiredCodes } = vi.ho
 
 // #4456: the verify page asks whether the member's recovery codes were retired.
 vi.mock("@/lib/two-factor", () => ({
+  answersOfficerChallenge: (kind: unknown) =>
+    kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   memberHoldsRetiredRecoveryCodes: (memberId: string) => mockRetiredCodes(memberId),
 }));
 

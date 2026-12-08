@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import {
+  answersOfficerChallenge,
   claimStoredTotpCode,
   consumeRecoveryCode,
   recordTwoFactorFailure,
@@ -68,7 +69,10 @@ export async function POST(request: NextRequest) {
   const { method, code } = parsed.data;
   // ALP-810 (INV-AUTH-012): an emailed code never completes an officer's
   // challenge, module on or off. Not a failed attempt: nothing was guessed.
-  if (method === "EMAIL" && guard.session.user.officerSignInChallenge === true) {
+  if (
+    guard.session.user.officerSignInChallenge === true &&
+    !answersOfficerChallenge(method)
+  ) {
     return NextResponse.json(
       { error: "Use your authenticator app or passkey" },
       { status: 403 },

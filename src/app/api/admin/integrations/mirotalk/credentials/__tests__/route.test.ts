@@ -12,6 +12,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * win, and which a client must not be able to ask for.
  */
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({

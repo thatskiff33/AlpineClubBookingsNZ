@@ -6576,7 +6576,8 @@ challenge owed, not yet passed, no factor held -> an emailed code or an app may 
 challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
-session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
+session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true, twoFactorChallengeKind = its kind
+refresh, officer challenge now owed (switch-on, new officer role), earlier pass not an app, app enrolment, passkey or recovery code -> twoFactorVerified=false -> /login/verify (passedChallengeStillStands, #4620)
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
 enrollment accepted -> recovery codes stay visible until Continue -> replace document at server-resolved destination
@@ -6610,8 +6611,10 @@ without a later helper navigation (#4060).
 
 A session carries `lastAuthenticatedAt`, separate from `sessionIssuedAt`.
 `requireRecentAuth` (`INV-AUTH-008`) is the one check. Listed routes call it
-(`INV-AUTH-010`). Enforcement stays off until #4620 sets
-`OFFICER_SIGN_IN_ENFORCED`.
+(`INV-AUTH-010`). Enforcement is on (#4620); setting
+`OFFICER_SIGN_IN_ENFORCED` back to false is the one-line rollback, under which
+`requireRecentAuth` and `requireEnrolmentProof` pass without reading the
+session (the lost-factor reset still asks).
 
 ```text
 password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = now
@@ -6666,21 +6669,21 @@ challenge claims, and one of two counter updates).
 ## Officer two-factor (#4618)
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
-requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
-the club-wide module is on (`factorResetAvailable`), for any member, and
-stamps no grace until the switch is on.
+requirement is recomputed on every session refresh. It runs while
+`OFFICER_SIGN_IN_ENFORCED` is true, as it is since #4620. Rolled back, nothing
+here runs except the reset: it also runs while the club-wide module is on
+(`factorResetAvailable`), for any member, and then stamps no grace.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
-required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = NOW(), set once)
+required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = now, the app clock, set once)
 in grace -> gated: club midnight after (first club date + grace days); 0 days gates at once
 gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth and the enrolment APIs answer
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
-  factors cleared, sessions ended, factorsResetAt = NOW(), member emailed;
-  a required officer's missing grace stamp is set to the same NOW()
+  factors cleared, sessions ended, factorsResetAt = now (the app clock), member emailed;
+  a required officer's missing grace stamp is set to the same instant
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409

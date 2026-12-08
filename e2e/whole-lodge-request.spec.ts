@@ -4,7 +4,7 @@ import {
   expect,
   test,
 } from "./helpers/accessibility";
-import { loginPersona, storageStatePath } from "./helpers/auth";
+import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import {
   bookingCreateIsolation,
   postBookingCreate,
@@ -373,6 +373,9 @@ async function clearLeftoverOpenRequests(admin: APIRequestContext) {
   for (const row of body.data) {
     if (!row.requestedByMemberId || !row.exclusivityRequested) continue;
     if (!OPEN_STATUSES.has(row.status)) continue;
+    // Declining is a listed step-up route (src/lib/step-up-routes.ts): prove
+    // the stored admin sign-in again (reused across this loop for a minute).
+    await proveRecentAuth(admin, E2E_ADMIN.email);
     const declined = await admin.post(
       `/api/admin/booking-requests/${row.id}/decline`,
       { data: { reason: null } },

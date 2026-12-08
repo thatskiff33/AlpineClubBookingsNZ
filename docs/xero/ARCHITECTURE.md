@@ -558,19 +558,26 @@ member-money journal, which splits the same booking's charges on the same
 anchor (`resolveBookingMoneyPostingContext`,
 [`door-context.ts`](../../src/lib/member-money/internal/door-context.ts)).
 
-The schedule has one writer, `scheduleClubTaxChange`/
-`cancelScheduledClubTaxChange`
+The schedule has one writer, `saveClubTaxPeriod`/`deleteClubTaxPeriod`
 ([`club-tax-settings-write.ts`](../../src/lib/club-tax-settings-write.ts)),
-behind `PUT`/`DELETE /api/admin/club-tax`, Full Admin only. A change only ever
-adds a period starting after the club's today, so no document already rendered
-changes —
-and is refused outright when Xero's own tax-rate list does not carry the
-chosen code active, at the chosen rate, usable on revenue; the schedule and
-Xero's own codes can never disagree. The admin card on `/admin/finance/xero`
-("GST / tax treatment") shows the period in force and any change already
-scheduled; before a change saves it counts the bookings still in progress on
-the chosen date that will keep the old treatment (bookings, not documents —
-each booking's documents all follow its one anchor).
+behind `PUT`/`DELETE /api/admin/club-tax`, Full Admin only (ALP-757). A save
+adds or edits one period, the baseline included; a delete removes a later one.
+Each is judged by the dates whose treatment (registration, rate, Xero code) it
+changes: none, as when a period's GST return frequency or accounting basis is
+recorded, is allowed anywhere; a change covering today or later starts
+tomorrow at the earliest; a change starting earlier must end by today and is
+refused while any booking (by its anchor), subscription charge, subscription,
+or entrance-fee or account-credit grant outbox operation was made in its dates. So no document already rendered, and no
+charge already made, changes treatment. With the Xero module on, a period whose
+treatment changes is refused outright when Xero's own tax-rate list does not
+carry the chosen code active, at the chosen rate, usable on revenue; the
+schedule and Xero's own codes can never disagree. With it off, Xero is not
+read and a registered period keeps its code, or takes the previous registered
+period's. The page `/admin/finance/gst` shows the history; before a change to
+today's treatment saves, it counts the bookings still in progress on the chosen
+date that will keep the old treatment (bookings, not documents — each
+booking's documents all follow its one anchor). Its guide:
+[GST](../guides/gst.md).
 
 **Tax categories** (#5209, `INV-CONFIG-008`). A line that is not sales income
 names its category instead of a code: `xeroCategoryLineTax` in the same

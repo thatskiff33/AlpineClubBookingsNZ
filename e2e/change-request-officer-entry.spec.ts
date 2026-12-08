@@ -1,5 +1,5 @@
 import { type APIRequestContext, expect, test } from "./helpers/accessibility";
-import { storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import {
   CHANGE_REQUEST_FINISHED_BOOKING_ID,
   CHANGE_REQUEST_FINISHED_WINDOW,
@@ -66,6 +66,9 @@ async function readRequest(request: APIRequestContext): Promise<StoredRequest> {
 test("an officer enters the guests a free-text request described, checks the figures and approves", async ({
   page,
 }) => {
+  // "Check the figures" and "Approve and apply" are listed step-up routes
+  // (src/lib/step-up-routes.ts); the stored admin sign-in is stale.
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   const before = await readRequest(page.request);
   expect(["REQUESTED", "APPROVED"]).toContain(before.status);
 

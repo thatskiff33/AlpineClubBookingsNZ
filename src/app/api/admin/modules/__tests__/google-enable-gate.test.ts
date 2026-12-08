@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/google-config", () => ({
   getGoogleSetupState: mocks.getGoogleSetupState,

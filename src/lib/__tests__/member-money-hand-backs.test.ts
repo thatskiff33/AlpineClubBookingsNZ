@@ -250,7 +250,7 @@ describe("a late capture the treasurer keeps", () => {
     const changed = memberMoneyTestContext({
       effectiveAt: "2026-08-15T00:00:00.000Z",
       taxSchedule: [CLUB_TAX_SETTINGS_DEFAULTS,
-        { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01") }],
+        { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01"), returnFrequency: null, accountingBasis: null }],
     });
     const t = await setup();
     await t.capture(10_000);
@@ -350,7 +350,7 @@ describe("a hand-back the member declined, so the club keeps it (#5355, INV-PAY-
     .reduce((sum, line) => sum + (line.side === "DEBIT" ? 1 : -1) * Number(line.amountCents), 0);
   /** Not registered for GST on any date, so a fresh charge under it is untaxed whatever its tax anchor date. */
   const UNTAXED = memberMoneyTestContext({
-    taxSchedule: [{ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2000-01-01") }],
+    taxSchedule: [{ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2000-01-01"), returnFrequency: null, accountingBasis: null }],
   });
   /** A paid booking cancelled keeping 2000 before M4d: no R05, so the 8000 owed back is a credit on the receivable. */
   const owedBackBeforeM4d = async () => {

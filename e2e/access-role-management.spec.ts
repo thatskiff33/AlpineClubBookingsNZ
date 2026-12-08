@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/accessibility";
 import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, WAITLISTER } from "./helpers/fixtures";
 
 // High row (docs/END_TO_END_TEST_MATRIX.md): access-role *management* — the
@@ -31,6 +31,9 @@ test("a full admin creates, edits, assigns a custom access role and sees the eff
   // Generous timeout: the journey spans role create → edit → assign → verify
   // across several admin pages.
   test.setTimeout(180_000);
+  // Creating and editing a role and saving a member's access roles are listed
+  // step-up routes (src/lib/step-up-routes.ts); the stored sign-in is stale.
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
 
   // ── Create the role ──
   await page.goto("/admin/access-roles");

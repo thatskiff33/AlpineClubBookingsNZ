@@ -135,8 +135,9 @@ only the rules.
   connection that is not ACTIVE, reads as signed out and never falls back to a
   cookie.
 - **The session is built from the connection by the browser's own code.**
-  `buildMcpGrantSession` passes the approving sign-in's `sessionIssuedAt` and
-  two-factor result through `refreshSessionToken` and
+  `buildMcpGrantSession` passes the approving sign-in's `sessionIssuedAt`,
+  two-factor result and whether that answered a required officer's challenge
+  (`INV-AUTH-012`) through `refreshSessionToken` and
   `applySessionTokenToUser` in
   [`session-refresh.ts`](../../src/lib/session-refresh.ts), so a disabled
   login, a newer password, the maximum session age (`INV-AUTH-007`), role

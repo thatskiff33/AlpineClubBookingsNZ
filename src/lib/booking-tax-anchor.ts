@@ -28,3 +28,21 @@ export async function readBookingTaxAnchorInstant(
   if (!booking) throw new Error(`Booking ${bookingId} does not exist, so its charges and documents have no tax anchor.`);
   return requireInstant(booking.parentBooking?.createdAt ?? booking.createdAt);
 }
+
+/**
+ * How many bookings, in any status, anchor in `[from, until)`: the same anchor
+ * as `readBookingTaxAnchorInstant`, a group place by its organiser's moment.
+ * The club tax writer (ALP-757) refuses to change the treatment of a past range
+ * any booking anchors in, because that booking's later documents and journal
+ * legs would then disagree with those already sent and posted.
+ */
+export async function countBookingsAnchoredBetween(
+  db: Pick<Prisma.TransactionClient, "booking">,
+  from: Instant,
+  until: Instant,
+): Promise<number> {
+  const range = { gte: from, lt: until };
+  return db.booking.count({
+    where: { OR: [{ parentBookingId: null, createdAt: range }, { parentBooking: { createdAt: range } }] },
+  });
+}
