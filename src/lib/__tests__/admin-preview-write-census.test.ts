@@ -47,6 +47,7 @@ import { NextRequest } from "next/server";
 import { POST as authPost } from "@/app/api/auth/[...nextauth]/route";
 import { POST as previewPost } from "@/app/api/admin/preview-role/route";
 import { readHonouredAdminPreview } from "@/lib/admin-preview";
+import { readPreviewNotice } from "@/lib/admin-preview-refusal";
 
 const ROOT = process.cwd();
 const API = path.join(ROOT, "src/app/api");
@@ -188,6 +189,7 @@ describe("preview write census", () => {
 
   it("reads nothing while hubs are off", async () => {
     await expect(readHonouredAdminPreview("member-1")).resolves.toBeNull();
+    await expect(readPreviewNotice("member-1")).resolves.toBeNull();
     const response = await previewPost(new Request("http://localhost/api/admin/preview-role", {
       method: "POST",
       headers: { "content-type": "application/json" },

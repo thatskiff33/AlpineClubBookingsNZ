@@ -88,6 +88,7 @@ import {
 import { handlers } from "@/lib/auth";
 import { requireAdmin } from "@/lib/session-guards";
 import { checkLodgeAuth } from "@/lib/lodge-auth";
+import { readPreviewNotice } from "@/lib/admin-preview-refusal";
 import { FULL_ADMIN } from "@/lib/__tests__/helpers/admin-sweep-grids";
 
 const MAX_AGE_MS = ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000;
@@ -706,6 +707,17 @@ describe("sign-out", () => {
 });
 
 describe("lodge kiosk during a preview", () => {
+  it("gives the member and lodge layouts a notice for a honoured preview only", async () => {
+    mockFindUnique.mockResolvedValue({ ...FULL_ADMIN.member, active: true });
+    mockFindMany.mockResolvedValue(definitions);
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    await expect(readPreviewNotice("member-1")).resolves.toMatchObject({
+      label: "Finance Viewer",
+      endsAtLabel: expect.any(String),
+    });
+    await expect(readPreviewNotice("member-2")).resolves.toBeNull();
+  });
+
   beforeEach(() => {
     mockAuth.mockReset();
     mockFindUnique.mockReset();

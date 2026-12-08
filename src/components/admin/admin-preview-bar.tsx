@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 
+import { useAdminPreviewControl } from "@/components/admin/use-admin-preview-control";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -39,8 +40,7 @@ export function AdminPreviewBar({
   active: AdminPreviewBarActive | null;
 }) {
   const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { pending, error, send } = useAdminPreviewControl();
   const refreshedFor = useRef<number | null>(null);
 
   useEffect(() => {
@@ -59,32 +59,6 @@ export function AdminPreviewBar({
     }, delay);
     return () => clearTimeout(timer);
   }, [active, router]);
-
-  async function send(method: "POST" | "DELETE", token?: string) {
-    setError(null);
-    setPending(true);
-    try {
-      const response = await fetch("/api/admin/preview-role", {
-        method,
-        headers: token ? { "content-type": "application/json" } : undefined,
-        body: token ? JSON.stringify({ roleToken: token }) : undefined,
-      });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: unknown;
-        } | null;
-        setError(
-          typeof body?.error === "string" ? body.error : "Preview could not be changed.",
-        );
-        return;
-      }
-      router.refresh();
-    } catch {
-      setError("Preview could not be changed.");
-    } finally {
-      setPending(false);
-    }
-  }
 
   return (
     <div className="mb-6 space-y-3 print:hidden">

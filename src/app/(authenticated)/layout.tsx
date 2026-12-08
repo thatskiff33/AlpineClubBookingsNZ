@@ -40,6 +40,8 @@ import {
   isOfficerSessionGated,
 } from "@/lib/two-factor-gate";
 import { OfficerGraceBanner } from "@/components/officer-grace-banner";
+import { AdminPreviewNotice } from "@/components/admin/admin-preview-notice";
+import { readPreviewNotice } from "@/lib/admin-preview-refusal";
 
 export default async function AuthenticatedLayout({
   children,
@@ -207,6 +209,9 @@ export default async function AuthenticatedLayout({
     effectiveModules.aiAssistant &&
     (await getAiAssistantAvailability(effectiveModules));
 
+  // #4812: a role preview refuses writes here too; the notice says why.
+  const previewNotice = await readPreviewNotice(session.user.id);
+
   return (
     <AppProviders clubIdentity={liveClubIdentity} nonce={nonce}>
       <div
@@ -223,6 +228,12 @@ export default async function AuthenticatedLayout({
           Skip to main content
         </a>
         <SiteBanners banners={siteBanners} />
+        {previewNotice ? (
+          <AdminPreviewNotice
+            label={previewNotice.label}
+            endsAtLabel={previewNotice.endsAtLabel}
+          />
+        ) : null}
         {officerGraceReminder ? (
           <OfficerGraceBanner endsAt={session.user.officerTwoFactorGraceEndsAt ?? null} />
         ) : null}

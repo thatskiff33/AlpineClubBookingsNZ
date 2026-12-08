@@ -28,3 +28,22 @@ export async function refuseWhilePreviewing(
 export async function isPreviewHonoured(memberId: string): Promise<boolean> {
   return (await refuseWhilePreviewing(memberId)) !== null;
 }
+
+/**
+ * What the member and lodge layouts' notice shows, with the end time in the
+ * club's clock, or null when nothing is previewed. Loads the reader only
+ * while the preview is on.
+ */
+export async function readPreviewNotice(
+  memberId: string,
+): Promise<{ label: string; endsAtLabel: string } | null> {
+  if (!ADMIN_PREVIEW_LIVE) return null;
+  const { readHonouredAdminPreview } = await import("@/lib/admin-preview");
+  const preview = await readHonouredAdminPreview(memberId);
+  if (!preview) return null;
+  const { clubTime } = await import("@/lib/club-time/server");
+  return {
+    label: preview.label,
+    endsAtLabel: (await clubTime()).instantTime(preview.endsAt),
+  };
+}
