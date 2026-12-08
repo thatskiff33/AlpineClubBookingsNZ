@@ -18,7 +18,7 @@ vi.mock("@/lib/member-money/doors", () => ({
   postStripeProviderFact: (...args: unknown[]) => mockPost(...args),
 }));
 vi.mock("@/lib/stripe-balance-classification", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/stripe-balance-classification")>("@/lib/stripe-balance-classification");
+  const actual = (await vi.importActual("@/lib/stripe-balance-classification")) as typeof import("@/lib/stripe-balance-classification");
   return { ...actual, readStripeClassificationIds: async () => ({ unrecognisedPaymentIds: new Set(), disputeIds: new Set() }) };
 });
 
