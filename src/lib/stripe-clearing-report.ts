@@ -112,6 +112,8 @@ export interface StripeClearingReportInput {
   coding: StripeClearingCoding;
   /** Where the club records the GST on Stripe's fee. The report's input-GST note follows it. */
   feeTaxTreatment: StripeFeeTaxTreatment;
+  /** Whether this snapshot's journal holds any input-GST leg. The "already posted" note follows it. */
+  holdsInputGstLegs: boolean;
 }
 
 /** The journal accounts R06/R12/R16/R17 post to, whose Xero coding the report shows. */
@@ -328,7 +330,7 @@ type SnapshotClient = Parameters<Parameters<typeof withReadOnlySnapshot>[1]>[0];
  */
 function codingForFeeTax(input: StripeClearingReportInput): StripeClearingCoding {
   const current = input.coding.INPUT_GST;
-  const note = stripeFeeTaxCodingNote(input.feeTaxTreatment, current.code);
+  const note = stripeFeeTaxCodingNote(input.feeTaxTreatment, current.code, input.holdsInputGstLegs);
   const row = note === undefined
     ? { mappingKey: current.mappingKey, code: current.code }
     : { mappingKey: current.mappingKey, code: current.code, note };
@@ -407,8 +409,9 @@ export async function readStripeClearingReport(
     const legs = await readStripeClearingLegs(tx);
     const coding = await readStripeClearingCoding(tx);
     const feeTaxTreatment = await readStripeFeeTaxTreatment(tx);
+    const holdsInputGstLegs = (await tx.memberMoneyLine.count({ where: { account: "INPUT_GST" } })) > 0;
     return {
-      from, to, transactions, legs, sweep, coding, feeTaxTreatment,
+      from, to, transactions, legs, sweep, coding, feeTaxTreatment, holdsInputGstLegs,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
       context: { ...journalKeysOfStripeClearingLegs(legs), ...classificationIds },
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.

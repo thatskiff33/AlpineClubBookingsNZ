@@ -44,9 +44,8 @@ import {
  * EVERY FINANCE VIEWER SEES IT; ONLY A FULL ADMIN CHANGES IT (the #3596
  * precedent, the `ClubFormatPanel` shape): `canEdit` comes from
  * `useFullAdminEditAccess`, one `AdminViewOnlySectionBanner` sits at the top,
- * and every edit affordance is a `ViewOnlyActionButton`. The GST page renders
- * that banner once and vouches for this card, which then hides its own. The
- * server is the enforcement; this only decides
+ * and every edit affordance is a `ViewOnlyActionButton` with
+ * `describeReason={false}`. The server is the enforcement; this only decides
  * what the screen offers.
  *
  * ANY PERIOD CAN BE ADDED, EDITED OR DELETED (the first only edited), and the
@@ -80,10 +79,7 @@ function describeReturnRecord(period: PeriodValues): string {
   return `${GST_RETURN_FREQUENCY_LABELS[period.returnFrequency]}, ${GST_ACCOUNTING_BASIS_LABELS[period.accountingBasis].toLowerCase()}`
 }
 
-export function ClubTaxCard({
-  renderViewOnlyBanner = true,
-  ancestorRendersViewOnlyBanner = false,
-}: { renderViewOnlyBanner?: boolean; ancestorRendersViewOnlyBanner?: boolean } = {}) {
+export function ClubTaxCard() {
   const [state, setState] = useState<ClubTaxStateView | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [editing, setEditing] = useState<ClubTaxEditing>(null)
@@ -97,14 +93,13 @@ export function ClubTaxCard({
   const canEdit = useFullAdminEditAccess()
 
   // Hoisted and rendered first in every branch, as in `ClubFormatPanel`, so the live region exists from first paint.
-  // The GST page passes false and shows one banner for this card and the Stripe fee choice together.
-  const viewOnlyBanner = renderViewOnlyBanner ? (
+  const viewOnlyBanner = (
     <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
       Every finance admin can see the club&apos;s GST history, but changing it needs Full Admin —
       it decides the GST recorded on every new booking, invoice and journal entry. Ask a Full Admin
       if it looks wrong.
     </AdminViewOnlySectionBanner>
-  ) : null
+  )
 
   function load() {
     setLoadFailed(false)
@@ -238,7 +233,7 @@ export function ClubTaxCard({
                         <div className="flex gap-2">
                           <ViewOnlyActionButton
                             canEdit={canEdit}
-                            describeReason={!ancestorRendersViewOnlyBanner}
+                            describeReason={false}
                             readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                             variant="outline"
                             size="sm"
@@ -251,7 +246,7 @@ export function ClubTaxCard({
                           {index === 0 ? null : (
                             <ViewOnlyActionButton
                               canEdit={canEdit}
-                              describeReason={!ancestorRendersViewOnlyBanner}
+                              describeReason={false}
                               readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                               variant="outline"
                               size="sm"
@@ -294,7 +289,7 @@ export function ClubTaxCard({
               {forbiddenNotice}
               <ViewOnlyActionButton
                 canEdit={canEdit}
-                describeReason={!ancestorRendersViewOnlyBanner}
+                describeReason={false}
                 readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                 onClick={() => startEditing(null)}
               >
@@ -327,7 +322,7 @@ export function ClubTaxCard({
               <div className="flex gap-2">
                 <ViewOnlyActionButton
                   canEdit={canEdit}
-                  describeReason={!ancestorRendersViewOnlyBanner}
+                  describeReason={false}
                   readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                   onClick={() => void save()}
                   disabled={!draft.readyToSave || saving}

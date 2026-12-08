@@ -6,15 +6,22 @@
  *
  * Lock-free (`INV-LOCK-001`): one serializable read-then-write of this column
  * and its audit row, no journal write, no advisory key. A mid-run save applies
- * on the next cron run, which reads the treatment once before its facts.
+ * on the next cron run, which reads the treatment and the GST schedule once
+ * before its facts. Under input GST, each fee then follows its own date. Saving
+ * input GST while today's period is not GST-registered warns and still saves.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
+import { ClubTaxTreatmentUnavailableError, clubTaxPeriodOn, loadClubTaxSchedule } from "@/lib/club-tax-settings";
+import { clubCalendarDateOf, requireInstant } from "@/lib/club-time";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
 import { STRIPE_PROVIDER_POSTING_SETTINGS_ID } from "@/lib/stripe-provider-posting-settings";
 import {
   DEFAULT_STRIPE_FEE_TAX_TREATMENT,
   isStripeFeeTaxTreatment,
+  STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING,
+  stripeFeeTaxTreatmentOn,
   type StripeFeeTaxTreatment,
 } from "@/lib/stripe-fee-tax-treatment";
 
@@ -36,7 +43,7 @@ export const STRIPE_FEE_TAX_UNCONFIRMED_MESSAGE =
   "Tick that you have checked this with the club's adviser before saving.";
 
 export type StripeFeeTaxSaveResult =
-  | { changed: true; treatment: StripeFeeTaxTreatment }
+  | { changed: true; treatment: StripeFeeTaxTreatment; warning?: string }
   | { changed: false; refused: "unconfirmed" | "unchanged" };
 
 type TreatmentWriter = PrismaClient;
@@ -56,7 +63,30 @@ export async function saveStripeFeeTaxTreatment(
   },
 ): Promise<StripeFeeTaxSaveResult> {
   if (input.confirmed !== true) return { changed: false, refused: "unconfirmed" };
-  return db.$transaction(async (tx) => writeStripeFeeTaxTreatment(tx, input), { isolationLevel: "Serializable" });
+  const warning = input.treatment === "INPUT_GST" ? await unregisteredTodayWarning(db) : undefined;
+  const written = await db.$transaction(async (tx) => writeStripeFeeTaxTreatment(tx, input), { isolationLevel: "Serializable" });
+  if (!written.changed || warning === undefined) return written;
+  return { ...written, warning };
+}
+
+/**
+ * Read before the settings transaction (`INV-LOCK-004`). A registered period
+ * today needs no warning. A date the schedule does not cover is not a
+ * registered period. A schedule that cannot be read fails the save.
+ */
+async function unregisteredTodayWarning(db: Pick<PrismaClient, "clubTaxSettings">): Promise<string | undefined> {
+  const [zone, schedule] = await Promise.all([
+    readClubTimeZoneOutsideRequest(),
+    loadClubTaxSchedule(db),
+  ]);
+  const today = clubCalendarDateOf(requireInstant(new Date()), zone);
+  let registered = false;
+  try {
+    registered = clubTaxPeriodOn(schedule, today).gstRegistered;
+  } catch (error) {
+    if (!(error instanceof ClubTaxTreatmentUnavailableError)) throw error;
+  }
+  return stripeFeeTaxTreatmentOn("INPUT_GST", registered) === "INPUT_GST" ? undefined : STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING;
 }
 
 async function writeStripeFeeTaxTreatment(

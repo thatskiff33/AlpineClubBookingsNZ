@@ -15,7 +15,13 @@ import {
   readStripeFeeTaxTreatment,
   saveStripeFeeTaxTreatment,
 } from "@/lib/stripe-fee-tax-treatment-settings";
-import { STRIPE_FEE_TAX_TREATMENTS } from "@/lib/stripe-fee-tax-treatment";
+import {
+  STRIPE_FEE_TAX_TREATMENTS,
+  STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING,
+  STRIPE_POSTINGS_ENABLE_DRAIN_REFUSAL,
+  stripeFeeTaxTreatmentOn,
+  stripePostingsEnableRefusal,
+} from "@/lib/stripe-fee-tax-treatment";
 
 type Treatment = "STRIPE_FEES" | "INPUT_GST";
 type Row = { id: string; enabled: boolean; payoutsFrom: Date | null; feeTaxTreatment: Treatment };
@@ -24,6 +30,7 @@ const state = vi.hoisted(() => ({
   row: null as Row | null,
   audits: [] as Array<{ data: Record<string, unknown> }>,
   updates: [] as Array<Record<string, unknown>>,
+  taxRows: [] as unknown[],
 }));
 
 const tx = {
@@ -46,6 +53,7 @@ const tx = {
 
 const db = {
   stripeProviderPostingSettings: tx.stripeProviderPostingSettings,
+  clubTaxSettings: { findMany: async () => state.taxRows },
   $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
 };
 
@@ -53,9 +61,20 @@ const request = new Request("http://localhost/api/admin/stripe-fee-tax");
 
 beforeEach(() => {
   state.row = null;
+  state.taxRows = [];
   state.audits.splice(0);
   state.updates.splice(0);
 });
+
+const unregisteredToday = {
+  id: "default",
+  gstRegistered: false,
+  taxRateBasisPoints: 0,
+  xeroTaxType: null,
+  effectiveFrom: new Date("2010-10-01T00:00:00.000Z"),
+  returnFrequency: null,
+  accountingBasis: null,
+};
 
 describe("Stripe fee tax treatment", () => {
   it("names the same treatments as the database enum", () => {
@@ -110,6 +129,39 @@ describe("Stripe fee tax treatment", () => {
     expect(state.audits).toHaveLength(1);
   });
 
+  it("warns when input GST is saved and the period in force today is not registered", async () => {
+    state.taxRows = [unregisteredToday];
+    const result = await saveStripeFeeTaxTreatment(db as never, {
+      treatment: "INPUT_GST",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    });
+    expect(result).toEqual({ changed: true, treatment: "INPUT_GST", warning: STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING });
+    expect(STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING).toContain("A club not registered for GST cannot record input GST here");
+  });
+
+  it("does not warn when saving the fee treatment, or when today's period is registered", async () => {
+    state.taxRows = [unregisteredToday];
+    state.row = { id: "default", enabled: false, payoutsFrom: null, feeTaxTreatment: "INPUT_GST" };
+    const back = await saveStripeFeeTaxTreatment(db as never, {
+      treatment: "STRIPE_FEES",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    });
+    expect(back).toEqual({ changed: true, treatment: "STRIPE_FEES" });
+
+    state.taxRows = [];
+    const registered = await saveStripeFeeTaxTreatment(db as never, {
+      treatment: "INPUT_GST",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    });
+    expect(registered).toEqual({ changed: true, treatment: "INPUT_GST" });
+  });
+
   it("writes nothing until the adviser confirmation is given", async () => {
     const result = await saveStripeFeeTaxTreatment(db as never, {
       treatment: "INPUT_GST",
@@ -120,5 +172,19 @@ describe("Stripe fee tax treatment", () => {
     expect(result).toEqual({ changed: false, refused: "unconfirmed" });
     expect(state.row).toBeNull();
     expect(state.audits).toEqual([]);
+  });
+});
+
+describe("where a fee's tax posts", () => {
+  it("keeps input GST for a registered fee date and the fee leg otherwise", () => {
+    expect(stripeFeeTaxTreatmentOn("INPUT_GST", true)).toBe("INPUT_GST");
+    expect(stripeFeeTaxTreatmentOn("INPUT_GST", false)).toBe("STRIPE_FEES");
+    expect(stripeFeeTaxTreatmentOn("STRIPE_FEES", true)).toBe("STRIPE_FEES");
+  });
+
+  it("refuses member-money:stripe-postings --enable while input GST is chosen, unless the previous colour has drained", () => {
+    expect(stripePostingsEnableRefusal("INPUT_GST", false)).toBe(STRIPE_POSTINGS_ENABLE_DRAIN_REFUSAL);
+    expect(stripePostingsEnableRefusal("INPUT_GST", true)).toBeNull();
+    expect(stripePostingsEnableRefusal("STRIPE_FEES", false)).toBeNull();
   });
 });

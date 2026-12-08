@@ -68,7 +68,7 @@ export async function PUT(request: Request) {
       const error = result.refused === "unchanged" ? STRIPE_FEE_TAX_UNCHANGED_MESSAGE : STRIPE_FEE_TAX_UNCONFIRMED_MESSAGE;
       return NextResponse.json({ error }, { status: 400 });
     }
-    return NextResponse.json({ treatment: result.treatment });
+    return NextResponse.json({ treatment: result.treatment, ...(result.warning ? { warning: result.warning } : {}) });
   } catch (error) {
     if (!isSingletonUpsertContention(error)) throw error;
     logger.warn({ err: error }, "Stripe fee tax treatment save hit write contention");

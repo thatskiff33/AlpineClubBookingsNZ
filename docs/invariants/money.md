@@ -1350,8 +1350,10 @@ in the journal's currency: one leg per `fee_details` component,
 either side, against one Stripe clearing leg. Stripe's `tax` component is never
 member GST. `StripeProviderPostingSettings.feeTaxTreatment` chooses its account:
 absent or `STRIPE_FEES` keeps it a Stripe fees leg; `INPUT_GST`
-posts that component to the input-GST account and the other components to Stripe
-fees. The plan builder refuses a FEE that does not match the treatment in force.
+posts that component to the input-GST account only when the fee's own date
+falls in a GST-registered period, and otherwise keeps it a Stripe fees leg.
+A club not registered for GST cannot record input GST here. The plan builder
+refuses a FEE that does not match the treatment in force.
 The postings stay off until the owner confirms that choice and the other
 activation preconditions. R17 posts Dr Bank, Cr Stripe clearing for a payout's
 amount once its stored head is PAID, a manual payout included, and only when
@@ -1365,4 +1367,5 @@ refusal or a conflict is named in the run's result and the run goes on; any
 other error is raised after the facts already posted, and that cron row records
 a failure. Pins:
 `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
-`stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`.
+`stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`,
+`stripe-provider-fact-clock.test.ts`.

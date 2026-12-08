@@ -22,10 +22,7 @@ import {
  * Edit. Saving asks the officer to confirm they checked with the club's
  * adviser, and the server refuses a save that is not confirmed or that changes
  * nothing. `loaded` starts false so a failed load cannot save the default over
- * a choice the club has already made.
- *
- * The GST page passes `renderViewOnlyBanner={false}` and shows one banner for
- * the whole page. A standalone render keeps its own.
+ * a choice the club has already made. The card keeps its own view-only banner.
  */
 
 const API_PATH = "/api/admin/stripe-fee-tax"
@@ -39,18 +36,20 @@ type Draft = {
   loaded: boolean
   /** Whether the separate job that records Stripe fees in the journal is on. */
   recordingEnabled: boolean
+  /** Set when a save warns that today's period is not GST-registered. */
+  warning?: string
 }
 
 const CHOICES: readonly { value: StripeFeeTaxTreatment; title: string; detail: string }[] = [
   {
     value: "STRIPE_FEES",
     title: "Keep the tax in Stripe fees",
-    detail: "The GST Stripe adds to its fee stays part of the Stripe fees expense. A club that is not GST-registered usually records it this way.",
+    detail: "The GST Stripe adds to its fee stays part of the Stripe fees expense.",
   },
   {
     value: "INPUT_GST",
     title: "Post the tax as input GST",
-    detail: "That GST is recorded on its own, so a GST-registered club may be able to claim it. The fee itself stays on the Stripe fees expense.",
+    detail: "That GST is recorded on its own. The fee itself stays on the Stripe fees expense. A club not registered for GST cannot record input GST here.",
   },
 ]
 
@@ -59,10 +58,7 @@ const CURRENT: Record<StripeFeeTaxTreatment, string> = {
   INPUT_GST: "Stripe's GST on its fee is recorded as input GST, separate from the fee.",
 }
 
-export function StripeFeeTaxCard({
-  renderViewOnlyBanner = true,
-  ancestorRendersViewOnlyBanner = false,
-}: { renderViewOnlyBanner?: boolean; ancestorRendersViewOnlyBanner?: boolean } = {}) {
+export function StripeFeeTaxCard() {
   const canEdit = useFullAdminEditAccess()
   const choiceName = useId()
   const section = useSectionEditState<Draft>({
@@ -82,24 +78,25 @@ export function StripeFeeTaxCard({
         body: JSON.stringify({ treatment: draft.treatment, confirmed: true }),
       })
       if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK)
-      const payload = (await response.json()) as { treatment?: unknown }
+      const payload = (await response.json()) as { treatment?: unknown; warning?: unknown }
       if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
-      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: draft.recordingEnabled }
+      const warning = typeof payload.warning === "string" ? payload.warning : undefined
+      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: draft.recordingEnabled, warning }
     },
     isDirty: (draft, saved) => draft.loaded && saved.loaded && draft.treatment !== saved.treatment,
     isValid: (draft) => draft.acknowledged,
-    successMessage: "Stripe fee GST choice saved.",
+    successMessage: (saved) => saved.warning ? `Stripe fee GST choice saved. ${saved.warning}` : "Stripe fee GST choice saved.",
     loadErrorFallback: LOAD_FALLBACK,
     saveErrorFallback: SAVE_FALLBACK,
   })
 
   const draft = section.draft
-  const viewOnlyBanner = renderViewOnlyBanner ? (
+  const viewOnlyBanner = (
     <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
       Every finance admin can see where the GST on Stripe&apos;s fee is recorded, but changing it needs Full Admin.
       Ask a Full Admin if it looks wrong.
     </AdminViewOnlySectionBanner>
-  ) : null
+  )
 
   return (
     <div className="space-y-4">
@@ -170,7 +167,7 @@ export function StripeFeeTaxCard({
             <ViewOnlyActionButton
               type="button"
               canEdit={canEdit}
-              describeReason={!ancestorRendersViewOnlyBanner}
+              describeReason={false}
               readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
               variant="outline"
               disabled={!draft?.loaded}
@@ -184,7 +181,7 @@ export function StripeFeeTaxCard({
               <ViewOnlyActionButton
                 type="button"
                 canEdit={canEdit}
-                describeReason={!ancestorRendersViewOnlyBanner}
+                describeReason={false}
                 readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                 disabled={!section.dirty || !section.valid || section.saving}
                 onClick={() => void section.save()}

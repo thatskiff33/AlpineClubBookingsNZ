@@ -428,11 +428,17 @@ describe("the Stripe provider facts' shapes (#4520, M8 PR 2)", () => {
 
   it("builds a fee of several components, either side, against one clearing leg", () => {
     // A 320c fee with its 48c tax component, and a 20c fee returned on a refund, net 348c out of clearing.
-    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 320), leg("STRIPE_FEES", "DEBIT", 48), leg("STRIPE_FEES", "CREDIT", 20), leg("STRIPE_CLEARING", "CREDIT", 348)]))).toEqual([]);
+    expect(problems(fee([
+      leg("STRIPE_FEES", "DEBIT", 320, "stripe_fee"),
+      leg("STRIPE_FEES", "DEBIT", 48, "tax"),
+      leg("STRIPE_FEES", "CREDIT", 20, "stripe_fee"),
+      leg("STRIPE_CLEARING", "CREDIT", 348),
+    ]))).toEqual([]);
   });
 
-  it("refuses a fee with no fee leg, two clearing legs, another account, or a debtor", () => {
+  it("refuses a fee with no fee leg, two clearing legs, another account, an unlabelled leg, or a debtor", () => {
     const shape = /only Stripe fees legs against exactly one Stripe clearing leg/;
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
     expect(problems(fee([leg("BANK", "DEBIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
     expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 20), leg("STRIPE_CLEARING", "CREDIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
     expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 10), leg("MEMBER_RECEIVABLE", "CREDIT", 10)])).join("\n")).toMatch(shape);

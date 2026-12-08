@@ -89,10 +89,11 @@ in a member's price, which the periods above decide.
 On the same page, **GST on Stripe fees** says where that tax is recorded once
 the club starts recording Stripe fees in its journal. The starting choice, and
 the choice a club that has never set it has, keeps the tax inside the Stripe
-fees expense. A Full Admin can instead record it as input GST, which a
-GST-registered club may be able to claim. A club that is not registered usually
-cannot. Check the choice with the club's adviser before saving: the save asks
-for that confirmation.
+fees expense. A Full Admin can instead record it as input GST. A club not
+registered for GST cannot record input GST here: a fee whose own date falls in
+an unregistered period keeps that tax on the Stripe fees leg. Check the choice
+with the club's adviser before saving: the save asks for that confirmation, and
+warns when the period in force today is not GST-registered.
 
 Only a Full Admin can change it. Anyone with finance view can see it.
 
@@ -104,5 +105,6 @@ see [Maintenance](../MAINTENANCE.md).
 When the tax is recorded separately, set the Xero account **GST on Stripe
 fees** on the Xero account mappings screen before an export would send that
 leg. Leave it unset while the tax stays inside the fee. The Stripe clearing
-report names the account. While new fees keep the tax on the Stripe fees leg,
-it says so, and that a fee already posted to input GST still needs the code.
+report names the account. When the journal already holds an input-GST leg and
+new fees keep the tax on the Stripe fees leg, it says so, and that a fee
+already posted to input GST still needs the code.

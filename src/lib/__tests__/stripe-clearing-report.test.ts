@@ -48,7 +48,7 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
     txn("txn-9", "adjustment", -1000, 2500, { reportingCategory: "dispute", sourceId: "dispute-1", paymentIntentId: "intent-1" }),
   ];
   return {
-    from: FROM, to: TO, transactions, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES",
+    from: FROM, to: TO, transactions, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false,
     coverage: { earliest: at(-48), newest: at(20) },
     sweep: { lastGoodRunAt: at(25), refusedIds: [] },
     context: {
@@ -167,7 +167,7 @@ describe("buildStripeClearingReport (#5069)", () => {
       leg("stripe-payout:txn-p", "CREDIT", 19_680, at(5)),
     ];
     const input: StripeClearingReportInput = {
-      from: FROM, to: TO, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES",
+      from: FROM, to: TO, legs, coding: CODING, feeTaxTreatment: "STRIPE_FEES", holdsInputGstLegs: false,
       transactions: [
         txn("txn-a", "charge", 20_000, 320, { paymentIntentId: "intent-a", stripeCreatedAt: at(1) }),
         txn("txn-p", "payout", -19_680, 0, { payoutId: "po-a", stripeCreatedAt: at(5) }),
@@ -184,7 +184,7 @@ describe("buildStripeClearingReport (#5069)", () => {
     expect(nzd!.proof).toEqual({ journalMatchedCents: 0, listedCents: 0, stripeMovementCents: 0, differenceCents: 0, disagreements: [], journalOnlyCents: 0 });
     expect(report.verdict).toBe("BALANCED");
     expect(report.coding.BANK.note).toMatch(/Not a setting yet/);
-    expect(report.coding.INPUT_GST).toMatchObject({ mappingKey: "stripeFeeInputGst", code: null, note: expect.stringMatching(/from now on/) });
+    expect(report.coding.INPUT_GST).toEqual({ mappingKey: "stripeFeeInputGst", code: null });
 
     // Without the R16 the fee is listed for posting; without the R17 the payout is listed: still balanced, never matched.
     const unposted = legs.slice(0, 1);
@@ -202,10 +202,12 @@ describe("buildStripeClearingReport (#5069)", () => {
     ]);
   });
 
-  it("says new fees keep tax on Stripe fees, and that a fee already posted to input GST still needs a code", () => {
+  it("mentions a fee already posted to input GST only when the snapshot holds one", () => {
     const unused = buildStripeClearingReport(scenario());
-    expect(unused.coding.INPUT_GST.note).toMatch(/from now on/);
-    expect(unused.coding.INPUT_GST.note).toMatch(/already posted/);
+    expect(unused.coding.INPUT_GST.note).toBeUndefined();
+    const posted = buildStripeClearingReport({ ...scenario(), holdsInputGstLegs: true });
+    expect(posted.coding.INPUT_GST.note).toMatch(/from now on/);
+    expect(posted.coding.INPUT_GST.note).toMatch(/already posted/);
     expect(unused.coding.BANK.note).toMatch(/Not a setting yet/);
     const unset = buildStripeClearingReport({ ...scenario(), feeTaxTreatment: "INPUT_GST" });
     expect(unset.coding.INPUT_GST.note).toMatch(/No Xero account is set/);

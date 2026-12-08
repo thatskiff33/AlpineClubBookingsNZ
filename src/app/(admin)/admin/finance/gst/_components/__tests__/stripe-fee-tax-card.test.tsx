@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
-import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access"
 
 /**
  * The Stripe fee GST card (#4520): the choice loads read-only, Edit reveals
@@ -96,6 +95,17 @@ describe("the Stripe fee GST choice", () => {
     expect(screen.queryByText(/still turned off/)).not.toBeInTheDocument()
   })
 
+  it("shows the server's warning when today's period is not GST-registered", async () => {
+    const warning = "The period in force today is not GST-registered. A club not registered for GST cannot record input GST here, so a fee dated in an unregistered period keeps that tax on the Stripe fees leg."
+    serve("STRIPE_FEES", { status: 200, body: { treatment: "INPUT_GST", warning } })
+    render(<StripeFeeTaxCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Post the tax as input GST" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /adviser/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(screen.getByText(/Stripe fee GST choice saved/)).toHaveTextContent(/cannot record input GST here/))
+  })
+
   it("keeps Edit unavailable when the choice did not load, so the default is not saved over a real one", async () => {
     fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({ error: "nope" }) }))
     render(<StripeFeeTaxCard />)
@@ -105,28 +115,32 @@ describe("the Stripe fee GST choice", () => {
 })
 
 describe("who can change it", () => {
-  it("tells a finance viewer who opens the card on its own that the change needs Full Admin", async () => {
+  it("tells a finance viewer, in the card's own banner, that the change needs Full Admin", async () => {
     signInAs(["FINANCE_USER"])
     render(<StripeFeeTaxCard />)
-    expect(await screen.findByText(ADMIN_FULL_ADMIN_ONLY_ACTION_REASON)).toBeInTheDocument()
+    const banner = await screen.findByTestId("admin-view-only-banner")
+    expect(banner).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
+    expect(banner).toHaveTextContent(/needs Full Admin/)
     expect(screen.queryByText(/can view this area but cannot make changes/)).not.toBeInTheDocument()
   })
 
-  it("shows one explanation for a finance viewer, covering both cards, and no save", async () => {
+  it("shows each card's own explanation for a finance viewer, and no save", async () => {
     signInAs(["FINANCE_USER"])
     render(<GstPageSections />)
     const banners = await screen.findAllByTestId("admin-view-only-banner")
-    expect(banners).toHaveLength(1)
-    expect(banners[0]).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
-    expect(banners[0]).toHaveTextContent(/Stripe's fee/)
+    expect(banners).toHaveLength(2)
+    expect(banners[0]).toHaveTextContent(/GST history/)
+    expect(banners[1]).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
+    expect(banners[1]).toHaveTextContent(/Stripe's fee/)
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled()
   })
 
-  it("shows a single empty banner for a Full Admin", async () => {
+  it("shows an empty banner on each card for a Full Admin", async () => {
     render(<GstPageSections />)
     await screen.findByText(/stays inside the Stripe fees expense/)
     const banners = screen.getAllByTestId("admin-view-only-banner")
-    expect(banners).toHaveLength(1)
+    expect(banners).toHaveLength(2)
     expect(banners[0]).toBeEmptyDOMElement()
+    expect(banners[1]).toBeEmptyDOMElement()
   })
 })
