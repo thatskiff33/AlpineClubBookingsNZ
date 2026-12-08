@@ -111,13 +111,28 @@ export function resolveBookingDetailViewer({
 }
 
 /**
- * Whether this viewer reads ANY live booking on this page, read-only: the
- * bookings-area view grant (#1289). One spelling for the viewer rule above and
- * the page's read (`resolveBookingDetailEntry`), so the read never refuses a
- * viewer the page admits.
+ * Whether this viewer reads ANY live booking, read-only: the bookings-area
+ * view grant (#1289). One spelling, shared by the viewer rule above and
+ * `bookingDetailEntitlementFilter`. The page's read and the invoice download
+ * go through that filter; nothing outside this file calls this function.
  */
-export function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
+function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
   return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
+}
+
+/**
+ * The #5459 entitlement filter for `loadBookingDetail`'s `onlyIf`.
+ *
+ * Undefined for a full admin or anyone with bookings-area view, who may open
+ * any live booking. For everyone else, the owner-or-guest filter, so a booking
+ * they may not open matches nothing and loads no relations. One spelling for
+ * the booking page (`resolveBookingDetailEntry`) and the invoice download.
+ */
+export function bookingDetailEntitlementFilter(
+  user: BookingDetailSession["user"],
+): Prisma.BookingWhereInput | undefined {
+  if (hasAdminAccess(user) || canViewBookingsAsAdmin(user)) return undefined;
+  return bookingOwnerOrGuestWhere(user.id);
 }
 
 export type BookingDetailViewer = ReturnType<typeof resolveBookingDetailViewer>;
