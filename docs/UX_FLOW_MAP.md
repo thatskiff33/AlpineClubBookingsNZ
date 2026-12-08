@@ -1174,10 +1174,10 @@ Background Jobs for operations still retrying (#4959). Payment and money check
 (#4910) lists need Finance and Membership view; unnamed-guest lists, Membership
 view.
 A card refund Stripe gave up on is settled on its row, never with a new Stripe
-dashboard refund (#4368): **Paid another way**, **Record the Stripe refund**, or
-a confirmed **Try the card again**; a row a later Stripe refund covers reads
-"nothing left owed" and offers only **Nothing left owed**, whose dialog names
-it. Each is view-only without Finance edit.
+dashboard refund (#4368): **Paid another way** or a confirmed **Try the card
+again**; a row a later Stripe refund covers offers **Nothing left owed** instead,
+whose dialog names it. Either may offer **Record the Stripe refund**. Each is
+view-only without Finance edit.
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
