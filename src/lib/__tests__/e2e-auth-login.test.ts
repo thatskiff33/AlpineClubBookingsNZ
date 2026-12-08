@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   writeFileSync: vi.fn(),
   renameSync: vi.fn(),
   waitForCalls: [] as unknown[],
+  formWaitError: undefined as unknown,
 }));
 
 vi.mock("node:fs", () => ({ default: {
@@ -79,7 +80,10 @@ function mockPage(initialPath: string, destination = "/admin/payments") {
       get value() { return fills.get(name) ?? ""; },
       first: () => result,
       filter: () => result,
-      waitFor: async (options?: unknown) => { harness.waitForCalls.push(options); },
+      waitFor: async (options?: unknown) => {
+        harness.waitForCalls.push(options);
+        if (name === "#email" && harness.formWaitError) throw harness.formWaitError;
+      },
       fill: async (value: string) => { fills.set(name, value); },
       innerText: async () => SECRET,
       allInnerTexts: async () => ["recovery-code"],
@@ -131,6 +135,7 @@ function mockPage(initialPath: string, destination = "/admin/payments") {
 beforeEach(() => {
   harness.pollPending = undefined;
   harness.waitForCalls = [];
+  harness.formWaitError = undefined;
   harness.existsSync.mockReturnValue(true);
   harness.readFileSync.mockReturnValue(JSON.stringify({ secret: SECRET, recoveryCodes: [] }));
 });
@@ -296,6 +301,24 @@ describe("settled E2E persona sign-in (#4020)", () => {
     // scan page.goto runs before it navigates, and /login then has no form.
     expect(order).toEqual(["goto:about:blank", "clearCookies", "goto:/login"]);
     expect(harness.waitForCalls).toContainEqual({ state: "visible", timeout: 15_000 });
+  });
+
+  it("names a redirect only when the form wait lands off /login", async () => {
+    const browser = mockPage("/login");
+    harness.formWaitError = new Error("waiting for locator('#email')");
+    let landed = "/login/verify";
+    vi.mocked(browser.page.goto).mockImplementation(async (url: string) => {
+      if (url === "/login") browser.navigate(landed);
+      return null;
+    });
+    // MUTATION: always blaming a redirect hides a form that is still on /login.
+    await expect(submitLoginForm(browser.page, EMAIL)).rejects.toThrow(
+      "Sign-in form did not appear at http://local.test/login/verify. An authenticated visit to /login is redirected away from the form.",
+    );
+    landed = "/login";
+    await expect(submitLoginForm(browser.page, EMAIL)).rejects.toThrow(
+      /^Sign-in form did not appear at http:\/\/local\.test\/login\.$/,
+    );
   });
 });
 

@@ -206,9 +206,7 @@ test.describe("a passkey-only officer", () => {
     expect(factors.twoFactorEnabled).toBe(false);
 
     // ── Sign-in: the password, then the passkey (no app, no emailed code) ──
-    // The save above refreshes the session. submitLoginForm leaves the page
-    // before it clears cookies, so that refresh cannot restore the session
-    // and hide the sign-in form (flake invariant 12).
+    // The save above refreshes the session (flake invariant 12).
     await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
     await expect(page).toHaveURL(/\/login\/verify/);
     await expect(page.getByText("Use your passkey to continue.")).toBeVisible();

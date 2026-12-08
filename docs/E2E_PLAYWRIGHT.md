@@ -1277,7 +1277,8 @@ is the refresh overlapping the scan.
   on the way to `/login` finds a non-http URL and returns, so nothing can
   `Set-Cookie` between the clear and the login request. The hop stays on the
   same page, so a virtual authenticator attached to it remains. The email
-  wait is 15s and names the URL it landed on.
+  wait is 15s and names the URL it landed on. It says the visit was redirected
+  only when that URL is an http page other than `/login`.
 - **Wait until the confirm host has attached `open`.** The host is in the root
   layout and assigns the hook in an effect, after hydration. The URL and the
   absence of the details dialog both pass on a streaming shell.

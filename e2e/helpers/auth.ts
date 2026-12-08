@@ -156,17 +156,10 @@ export async function submitLoginForm(
   clientIp: string = syntheticClientIp(email),
 ): Promise<void> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": clientIp });
-  // /login redirects an authenticated visitor, including to the passkey
-  // challenge once a session refresh notices a newly saved passkey. Clearing
-  // cookies and then calling goto("/login") does not stay anonymous: the
-  // accessibility fixture scans the current page before goto navigates, and a
-  // refresh already in flight (the profile's router.refresh after Add passkey
-  // is one) applies Set-Cookie during that scan. The login request then
-  // carries the restored session, the form is never rendered, and an
-  // unbounded wait for #email burns the test timeout (flake invariant 12).
-  // Leave first, so that scan happens on the way out and nothing is left to
-  // refresh, then clear, then open /login. The hop stays on this page, so a
-  // virtual authenticator attached to it remains.
+  // Leave the page before clearing cookies. A session refresh still in flight
+  // can restore the cookie during the scan that runs before goto("/login"),
+  // and /login then redirects away from the form (flake invariant 12). The
+  // hop stays on this page, so a virtual authenticator attached to it remains.
   await page.goto("about:blank");
   await page.context().clearCookies();
   await page.goto("/login");
@@ -189,10 +182,20 @@ export async function submitLoginForm(
   try {
     await emailField.waitFor({ state: "visible", timeout: 15_000 });
   } catch (error) {
-    throw new Error(
-      `Sign-in form did not appear at ${page.url()}. An authenticated visit to /login is redirected away from it.`,
-      { cause: error },
-    );
+    const landed = page.url();
+    // The redirect sentence is only true when the visit left /login. A slow
+    // or broken form that is still there used to send the reader the wrong way.
+    let leftTheForm = false;
+    try {
+      const url = new URL(landed);
+      leftTheForm = (url.protocol === "http:" || url.protocol === "https:") && url.pathname !== "/login";
+    } catch {
+      leftTheForm = false;
+    }
+    const why = leftTheForm
+      ? " An authenticated visit to /login is redirected away from the form."
+      : "";
+    throw new Error(`Sign-in form did not appear at ${landed}.${why}`, { cause: error });
   }
   await expect(async () => {
     await emailField.fill(email);
