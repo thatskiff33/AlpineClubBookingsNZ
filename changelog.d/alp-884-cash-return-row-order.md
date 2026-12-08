@@ -1,0 +1,2 @@
+- **A check of a later credit give-back on a cancelled booking now reads that give-back itself.**
+  Nothing a club sees has changed. The check, added for overpayment-backed credit (#5204), used to take the second queued return. Two returns written while the test clock is frozen share one timestamp, and the database may hand them back in either order. It now finds the give-back by the credit row that queued it, and still requires that return to clear the invoice.

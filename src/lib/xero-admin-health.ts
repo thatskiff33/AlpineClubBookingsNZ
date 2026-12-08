@@ -349,12 +349,14 @@ export async function readRefundCreditNoteGap(payment: {
   unreadableResolvedOperationIds: string[];
   /** #4328: the refunded cents of late captures Xero never received, which no note may answer (`INV-PAY-110`). */
   lateCaptureExcludedCents: number;
+  /** #4322: the refunded cents of captures the booking's invoice never received, which no note may answer either (`INV-PAY-110`). */
+  neverReceivedExcludedCents: number;
 }> {
   // #2902: cash evidence first — an account-credit-only cancellation resolves
   // to zero cash and is excluded before any coverage query runs. #3635 round-3
   // R1: the cash a note may answer, so a refund of a late capture Xero never
   // received is not a gap - the self-heal must not raise it a day later.
-  const { eligibleCashCents, lateCaptureExcludedCents } = await resolveRefundNoteEligibleCash(payment);
+  const { eligibleCashCents, lateCaptureExcludedCents, neverReceivedExcludedCents } = await resolveRefundNoteEligibleCash(payment);
   if (eligibleCashCents <= 0) {
     return {
       cashRefundCents: 0,
@@ -364,6 +366,7 @@ export async function readRefundCreditNoteGap(payment: {
       paidAnotherWayUncoveredCents: 0,
       unreadableResolvedOperationIds: [],
       lateCaptureExcludedCents,
+      neverReceivedExcludedCents,
     };
   }
   const resolved = await readResolvedRefundCreditNoteCoverage(payment.id);
@@ -378,6 +381,7 @@ export async function readRefundCreditNoteGap(payment: {
       uncoveredCents > 0 ? Math.min(uncoveredCents, await readPaidAnotherWayUncoveredCents(prisma, payment.id)) : 0,
     unreadableResolvedOperationIds: resolved.unreadableOperationIds,
     lateCaptureExcludedCents,
+    neverReceivedExcludedCents,
   };
 }
 
