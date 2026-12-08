@@ -14,6 +14,7 @@ import { requireClubTimeZone } from "../src/lib/club-time";
 import { clubSeasonYear } from "../src/lib/financial-year";
 import { refreshFinancialYearConfig } from "../src/lib/financial-year-server";
 import { decideClubTimeZoneBackfill } from "../src/lib/config-self-heal-steps";
+import { adminHref } from "../src/lib/admin-hubs";
 import { slugifyLodgeName } from "../src/lib/lodges";
 import { CLUB_CONFIG_LODGE_CAPACITY } from "../src/lib/lodge-capacity";
 import { XERO_ACCOUNT_MAPPING_DEFINITIONS } from "../src/lib/xero-account-mapping-keys";
@@ -436,7 +437,7 @@ async function main() {
         `${clubTimeZoneBackfill.timeZone} BY DEFAULT: TZ / NEXT_PUBLIC_TZ is ` +
         `"${clubTimeZoneBackfill.raw}", which is not a named place such as ` +
         `Pacific/Auckland, so there was nothing to preserve. If this club is ` +
-        `somewhere else, set the club's timezone at /admin/club-time (or run ` +
+        `somewhere else, set the club's timezone at ${adminHref("club-time")} (or run ` +
         `pnpm run setup:wizard); the setup checklist reports it as a warning until ` +
         `somebody confirms it.`,
     );

@@ -372,6 +372,9 @@ const fakePrisma = vi.hoisted(() => {
   return client;
 });
 
+// #4322: no capture here is one the booking's invoice never received; the
+// classifier has its own suite and the real-PostgreSQL proof.
+vi.mock("@/lib/captures-xero-never-received", () => ({ findCapturesXeroNeverReceived: async () => new Map() }));
 vi.mock("@/lib/prisma", () => ({ prisma: fakePrisma }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },

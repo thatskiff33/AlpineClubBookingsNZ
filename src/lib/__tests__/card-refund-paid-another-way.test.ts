@@ -49,7 +49,7 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
 // #4383 review M1: no capped capture carries a note raised before #4383 here; the realdb proof covers one.
 vi.mock("@/lib/late-capture-card-notes-in-xero", () => ({ readLateCapturePreCapOverNoteCents: async () => 0 }));
 vi.mock("@/lib/refund-note-eligible-cash", () => ({
-  resolveRefundNoteEligibleCash: async () => ({ eligibleCashCents: await mocks.noteEligibleCashCents() }),
+  resolveRefundNoteEligibleCash: async () => ({ eligibleCashCents: await mocks.noteEligibleCashCents(), neverReceivedPaymentIntentIds: [] }),
 }));
 // #5017 review (money M1): the cover also reads earlier closes' unlinked notes and unlinked reversals.
 // No earlier close here, so both are nothing; `card-refund-paid-another-way-xero.test.ts` drives them.

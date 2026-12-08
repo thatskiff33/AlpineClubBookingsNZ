@@ -38,7 +38,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { AdminSidebar } from "@/components/admin-sidebar";
-import { ADMIN_PAGES } from "@/lib/admin-hubs";
+import { ADMIN_PAGES, activeAdminHref } from "@/lib/admin-hubs";
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -83,7 +83,7 @@ describe("the sidebar's active link over a moved hub", () => {
     stubPendingCounts();
   });
 
-  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members and Lodge hubs and Club settings' setup pages and wizards have moved, and nothing else has", () => {
+  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members, Lodge and Club settings hubs have moved, and nothing else has", () => {
     const moved = ADMIN_PAGES.filter((page) => page.moved);
     expect(moved.length).toBeGreaterThan(0);
     expect(new Set(moved.map((page) => page.hub))).toEqual(
@@ -148,19 +148,51 @@ describe("the sidebar's active link over a moved hub", () => {
     ["Setup's old URL", "/admin/setup", ["Setup"]],
     ["Setup's hub URL", "/admin/settings/setup", ["Setup"]],
     ["Finance Setup's hub URL", "/admin/settings/setup/finance", ["Setup"]],
+    // C12 part 2 (#4809): the other nine Club settings pages, each at the
+    // address the menu still uses and at its hub URL.
+    ["Modules' old URL", "/admin/modules", ["Modules"]],
+    ["Modules' hub URL", "/admin/settings/modules", ["Modules"]],
+    ["Login & Security's old URL", "/admin/security", ["Login & Security"]],
+    ["Login & Security's hub URL", "/admin/settings/security", ["Login & Security"]],
+    ["Access Roles' old URL", "/admin/access-roles", ["Access Roles"]],
+    ["Access Roles' hub URL", "/admin/settings/access-roles", ["Access Roles"]],
+    ["Privacy & Retention's old URL", "/admin/privacy-retention", ["Privacy & Retention"]],
+    ["Privacy & Retention's hub URL", "/admin/settings/privacy-retention", ["Privacy & Retention"]],
+    ["Club Time Zone's old URL", "/admin/club-time", ["Club Time Zone"]],
+    ["Club Time Zone's hub URL", "/admin/settings/club-time", ["Club Time Zone"]],
+    ["Club Currency & Locale's old URL", "/admin/club-format", ["Club Currency & Locale"]],
+    ["Club Currency & Locale's hub URL", "/admin/settings/club-format", ["Club Currency & Locale"]],
+    ["Environment Safety's old URL", "/admin/environment", ["Environment Safety"]],
+    ["Environment Safety's hub URL", "/admin/settings/environment", ["Environment Safety"]],
+    ["Export & Import's old URL", "/admin/config-transfer", ["Export & Import"]],
+    ["Export & Import's hub URL", "/admin/settings/config-transfer", ["Export & Import"]],
+    ["Integrations' old URL", "/admin/integrations", ["Integrations"]],
+    ["Integrations' hub URL", "/admin/settings/integrations", ["Integrations"]],
   ])("highlights the same link at %s (%s)", async (_label, pathname, expected) => {
     await expect(activeLabels(pathname)).resolves.toEqual([...expected].sort());
   });
 
   it("leaves an unmoved page's highlight as it was", async () => {
-    await expect(activeLabels("/admin/security")).resolves.toEqual(["Login & Security"]);
-    // Login & Security (a Settings page) has not moved, so its hub path is
-    // served by nothing and lights nothing.
-    await expect(activeLabels("/admin/settings/security")).resolves.toEqual([]);
+    // Only Home's dashboard is unmoved since C12 part 2 (#4809). It is its
+    // hub's own root, so it has one address, and the sidebar does not draw its
+    // link (the top bar has it): nothing else lights there.
+    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id)).toEqual(["dashboard"]);
+    await expect(activeLabels("/admin/dashboard")).resolves.toEqual([]);
+    // So a page that has not moved is a synthetic copy of Login & Security,
+    // read by the function the sidebar calls: its old URL lights its link, and
+    // its hub path is served by nothing and lights nothing.
+    const securityUnmoved = ADMIN_PAGES.map((page) =>
+      page.id === "security" ? { ...page, moved: false } : page,
+    );
+    expect(activeAdminHref("/admin/security", ["/admin/security"], securityUnmoved)).toBe(
+      "/admin/security",
+    );
+    expect(activeAdminHref("/admin/settings/security", ["/admin/security"], securityUnmoved)).toBe("");
   });
 
   it("highlights nothing at the hub's own root, which is no page yet (C13)", async () => {
     await expect(activeLabels("/admin/finance")).resolves.toEqual([]);
+    await expect(activeLabels("/admin/settings")).resolves.toEqual([]);
     await expect(activeLabels("/admin/booking-desk")).resolves.toEqual([]);
     await expect(activeLabels("/admin/membership")).resolves.toEqual([]);
   });

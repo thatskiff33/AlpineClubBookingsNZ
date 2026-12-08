@@ -303,11 +303,7 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
       { ...adminLink("health"), icon: Activity },
       { ...adminLink("email-deliverability"), icon: Mail },
       { ...adminLink("background-jobs"), icon: Clock },
-      {
-        href: "/admin/privacy-retention",
-        label: "Privacy & Retention",
-        icon: Shield,
-      },
+      { ...adminLink("privacy-retention"), icon: Shield },
       { ...adminLink("backups"), icon: DatabaseBackup },
       { ...adminLink("ai-assistant"), icon: Bot },
       {
@@ -339,43 +335,24 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
     label: "Setup & Configuration",
     items: [
       { ...adminLink("setup"), icon: ListChecks },
-      { href: "/admin/modules", label: "Modules", icon: Puzzle },
-      {
-        href: "/admin/security",
-        label: "Login & Security",
-        icon: LockKeyhole,
-      },
+      { ...adminLink("modules"), icon: Puzzle },
+      { ...adminLink("security"), icon: LockKeyhole },
       { ...adminLink("lodges"), icon: Building2 },
       { ...adminLink("membership-setup"), icon: BadgeCheck },
       { ...adminLink("appearance"), icon: Palette },
       { ...adminLink("bookings-setup"), icon: BedDouble },
-      {
-        href: "/admin/integrations",
-        label: "Integrations",
-        icon: Plug,
-      },
+      { ...adminLink("integrations"), icon: Plug },
       { ...adminLink("notifications"), icon: Bell },
       // Chores is lodge-scoped (#130, ADR-005) — reached via the lodge hub's
       // "Chores" card, not a standalone sidebar entry. The command palette
       // offers it (S2 #4797); the page picks a lodge itself.
-      {
-        href: "/admin/access-roles",
-        label: "Access Roles",
-        icon: Shield,
-        fullAdminOnly: true,
-      },
-      {
-        href: "/admin/config-transfer",
-        label: "Export & Import",
-        icon: ArrowRightLeft,
-        fullAdminOnly: true,
-      },
+      { ...adminLink("access-roles"), icon: Shield, fullAdminOnly: true },
+      { ...adminLink("config-transfer"), icon: ArrowRightLeft, fullAdminOnly: true },
       {
         // The one persisted IANA club timezone (CT-1 #2989, epic #2988). Full
         // Admin like Access Roles and Export & Import beside it, and the route
         // enforces that itself.
-        href: "/admin/club-time",
-        label: "Club Time Zone",
+        ...adminLink("club-time"),
         icon: Globe,
         fullAdminOnly: true,
       },
@@ -384,16 +361,14 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
         // neighbours, any admin sees it (#3596): all may VIEW, only a Full Admin
         // may change. It is an `ANY_ADMIN_ADMISSION_PATHS` entry, so the matrix
         // check admits every admin, not just its `support` map area.
-        href: "/admin/club-format",
-        label: "Club Currency & Locale",
+        ...adminLink("club-format"),
         icon: Coins,
       },
       {
         // Is this the club's live site or a copy (ENV-SAFETY 1 #3034, epic
         // #2986)? Full Admin like Access Roles, Export & Import and Club Time
         // Zone beside it, and the route enforces that itself.
-        href: "/admin/environment",
-        label: "Environment Safety",
+        ...adminLink("environment"),
         icon: ServerCog,
         fullAdminOnly: true,
       },
