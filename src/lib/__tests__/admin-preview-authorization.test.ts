@@ -19,6 +19,10 @@ const { mockFindUnique, mockFindMany, mockAuth, mockAudit, cookieJar, requestHea
 
 vi.mock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: true }));
 
+vi.hoisted(() => {
+  process.env.AUTH_SECRET = "admin-preview-test-secret-0123456789abcdef";
+});
+
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) =>
@@ -58,7 +62,7 @@ vi.mock("@/lib/audit", () => ({
   getAuditRequestContext: () => ({ ipAddress: null, userAgent: null }),
 }));
 
-import { POST as authPost } from "@/app/api/auth/[...nextauth]/route";
+import { GET as authGet, POST as authPost } from "@/app/api/auth/[...nextauth]/route";
 import { DELETE, POST } from "@/app/api/admin/preview-role/route";
 import { DEFAULT_ACCESS_ROLE_DEFINITIONS } from "@/lib/access-role-definitions";
 import {
@@ -68,6 +72,7 @@ import {
   judgePreviewCookie,
   PREVIEW_VIEW_ONLY_MESSAGE,
   readHonouredAdminPreview,
+  signAdminPreviewCookie,
 } from "@/lib/admin-preview";
 import {
   getAdminPermissionMatrix,
@@ -82,6 +87,7 @@ import {
 } from "@/lib/finance-api-auth";
 import { handlers } from "@/lib/auth";
 import { requireAdmin } from "@/lib/session-guards";
+import { checkLodgeAuth } from "@/lib/lodge-auth";
 import { FULL_ADMIN } from "@/lib/__tests__/helpers/admin-sweep-grids";
 
 const MAX_AGE_MS = ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000;
@@ -91,8 +97,8 @@ const definitions = DEFAULT_ACCESS_ROLE_DEFINITIONS.map((row) => ({
   requiresTwoFactor: null,
 }));
 
-function cookie(token: string, ageMs: number): string {
-  return `${new Date().getTime() - ageMs}.${token}`;
+function cookie(token: string, ageMs: number, memberId = "member-1"): string {
+  return signAdminPreviewCookie(memberId, new Date().getTime() - ageMs, token);
 }
 
 function setRequest(pathname: string, method: string) {
@@ -110,15 +116,27 @@ const fullAdminMatrix = getAdminPermissionMatrix({
 describe("judgePreviewCookie", () => {
   it("rejects a cookie that is exactly two hours old and accepts one millisecond newer", () => {
     const now = new Date();
-    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS), now).ok).toBe(false);
-    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS - 1), now).ok).toBe(true);
+    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS), now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS - 1), now, "member-1").ok).toBe(true);
+  });
+
+  it("rejects a cookie signed for another member, or with its start, role or signature changed", () => {
+    const now = new Date();
+    const good = cookie("FINANCE_USER", 1_000);
+    expect(judgePreviewCookie(good, now, "member-1").ok).toBe(true);
+    expect(judgePreviewCookie(good, now, "member-2").ok).toBe(false);
+    const [started, token, signature] = good.split(".");
+    expect(judgePreviewCookie(`${Number(started) + 1}.${token}.${signature}`, now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie(`${started}.FINANCE_ADMIN.${signature}`, now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie(`${started}.${token}.${signature}x`, now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie(`${started}.${token}`, now, "member-1").ok).toBe(false);
   });
 
   it("rejects a future, malformed, or empty cookie", () => {
     const now = new Date();
-    expect(judgePreviewCookie(cookie("FINANCE_USER", -1), now).ok).toBe(false);
-    expect(judgePreviewCookie("not-a-cookie", now).ok).toBe(false);
-    expect(judgePreviewCookie(null, now).ok).toBe(false);
+    expect(judgePreviewCookie(cookie("FINANCE_USER", -1), now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie("not-a-cookie", now, "member-1").ok).toBe(false);
+    expect(judgePreviewCookie(null, now, "member-1").ok).toBe(false);
   });
 });
 
@@ -129,6 +147,7 @@ describe("decideHonouredAdminPreview", () => {
     expect(
       decideHonouredAdminPreview({
         hubsLive: true,
+        memberId: "member-1",
         cookie: cookie("FINANCE_USER", 1_000),
         now,
         actorIsFullAdmin: false,
@@ -143,6 +162,7 @@ describe("decideHonouredAdminPreview", () => {
     expect(
       decideHonouredAdminPreview({
         hubsLive: true,
+        memberId: "member-1",
         cookie: cookie("FINANCE_USER", 1_000),
         now,
         actorIsFullAdmin: true,
@@ -155,6 +175,7 @@ describe("decideHonouredAdminPreview", () => {
   it("honours a finance viewer as view of finance and nothing else", () => {
     const preview = decideHonouredAdminPreview({
       hubsLive: true,
+      memberId: "member-1",
       cookie: cookie("FINANCE_USER", 1_000),
       now,
       actorIsFullAdmin: true,
@@ -184,6 +205,7 @@ describe("decideHonouredAdminPreview", () => {
     expect(
       decideHonouredAdminPreview({
         hubsLive: true,
+        memberId: "member-1",
         cookie: cookie("ADMIN", 1_000),
         now,
         actorIsFullAdmin: true,
@@ -194,6 +216,7 @@ describe("decideHonouredAdminPreview", () => {
     expect(
       decideHonouredAdminPreview({
         hubsLive: true,
+        memberId: "member-1",
         cookie: cookie("ardef_none", 1_000),
         now,
         actorIsFullAdmin: true,
@@ -438,6 +461,7 @@ describe("guardAdminLayout during a preview", () => {
     if (result.outcome === "redirect") {
       const preview = decideHonouredAdminPreview({
         hubsLive: true,
+        memberId: "member-1",
         cookie: cookieJar.value,
         now: new Date(),
         actorIsFullAdmin: true,
@@ -522,7 +546,10 @@ describe("preview route", () => {
       }),
     );
     const set = response.cookies.get(ADMIN_PREVIEW_ROLE_COOKIE)?.value ?? "";
-    expect(set.endsWith(".FINANCE_USER")).toBe(true);
+    // Signed for the member who started it, and honoured for them alone.
+    expect(set.split(".")[1]).toBe("FINANCE_USER");
+    expect(judgePreviewCookie(set, new Date(), "member-1").ok).toBe(true);
+    expect(judgePreviewCookie(set, new Date(), "member-2").ok).toBe(false);
   });
 
   it("records the end of the current preview when switching straight to another role", async () => {
@@ -650,5 +677,63 @@ describe("sign-out", () => {
     expect(response.ok).toBe(true);
     expect(mockAudit).not.toHaveBeenCalled();
     expect(response.headers.get("set-cookie") ?? "").toContain("admin-preview-role");
+  });
+
+  it("clears a preview left on the browser when a sign-in issues a new session", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    vi.mocked(handlers.GET).mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { "set-cookie": "authjs.session-token=new; Path=/; HttpOnly; SameSite=Lax" },
+      }),
+    );
+    const response = await authGet(
+      new NextRequest("http://localhost/api/auth/callback/google?code=x", { method: "GET" }),
+    );
+    const cookies = response.headers.getSetCookie().join("\n");
+    expect(cookies).toContain("authjs.session-token=new");
+    expect(cookies).toContain("admin-preview-role=;");
+  });
+
+  it("leaves the preview alone when a callback issues no session", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    vi.mocked(handlers.GET).mockResolvedValueOnce(new Response(null, { status: 302 }));
+    const response = await authGet(
+      new NextRequest("http://localhost/api/auth/callback/google?error=x", { method: "GET" }),
+    );
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("admin-preview-role");
+  });
+});
+
+describe("lodge kiosk during a preview", () => {
+  beforeEach(() => {
+    mockAuth.mockReset();
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    mockFindMany.mockResolvedValue(definitions);
+    mockFindUnique.mockResolvedValue({ ...FULL_ADMIN.member, active: true });
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+  });
+
+  it("refuses a kiosk write before the admin tier is decided", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    const result = await checkLodgeAuth("2026-07-01", {
+      request: new Request("http://localhost/api/lodge/roster/2026-07-01", { method: "PUT" }),
+    });
+    expect(result).toMatchObject({ status: 403, error: PREVIEW_VIEW_ONLY_MESSAGE, tier: "none" });
+  });
+
+  it("fails closed when the method is unknown", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    const result = await checkLodgeAuth("2026-07-01");
+    expect(result).toMatchObject({ status: 403, error: PREVIEW_VIEW_ONLY_MESSAGE });
+  });
+
+  it("does not refuse a write when no preview is honoured", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000, "member-2");
+    const result = await checkLodgeAuth("2026-07-01", {
+      request: new Request("http://localhost/api/lodge/roster/2026-07-01", { method: "PUT" }),
+    });
+    expect(result.error).not.toBe(PREVIEW_VIEW_ONLY_MESSAGE);
   });
 });

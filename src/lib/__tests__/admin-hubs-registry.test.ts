@@ -2457,10 +2457,8 @@ describe("the registry is inert", () => {
       "C14: the role switcher decides which hubs to list from the registry's menu destinations",
     "src/app/api/admin/menu-role/route.ts":
       "C14: the save route 404s while ADMIN_HUBS_LIVE is off, before authentication",
-    "src/lib/admin-preview.ts":
+    "src/lib/admin-preview-release.ts":
       "C15: Preview as role ships with the hubs; ADMIN_PREVIEW_LIVE re-reads the switch for every preview surface",
-    "src/lib/admin-preview-refusal.ts":
-      "C15: the inline write refusal returns before loading the preview reader while ADMIN_HUBS_LIVE is off",
     "src/lib/__tests__/admin-menu-role.test.ts":
       "C14: the seeded menu table is the registry's hub labels",
     "src/lib/__tests__/admin-nav-panels.test.tsx":
