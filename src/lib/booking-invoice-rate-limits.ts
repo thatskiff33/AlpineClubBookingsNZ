@@ -1,10 +1,11 @@
 import type { RateLimitConfig } from "@/lib/rate-limit";
 
 /**
- * The booking invoice download's own budgets (#5066), shared by the invoice and
- * its credit notes (one budget per member, one per booking, across both
- * routes). Every download is a live Xero read, so the club's Xero minute and
- * daily limits are what these protect
+ * The booking invoice download's own budgets (#5066), shared by the invoice,
+ * its credit notes and the booking statement (#5292): one budget per member, one
+ * per booking, across all three routes. An invoice or credit-note download is a
+ * live Xero read, so the club's Xero minute and daily limits are what these
+ * protect; the statement is rendered in-process and shares them unchanged
  * (`HOLD_READ_DAILY_BUDGET` is the same idea for the hold sweep's reads). Kept
  * beside the feature rather than in `rateLimiters`, which is at its size budget.
  */

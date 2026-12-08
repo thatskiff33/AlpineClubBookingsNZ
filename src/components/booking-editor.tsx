@@ -479,6 +479,7 @@ export function BookingEditor({
           bookingId={booking.id}
           creditNotes={booking.invoiceOffer.kind === "XERO_INVOICE" ? booking.invoiceOffer.creditNotes : []}
           account={booking.invoiceAccount}
+          offersStatement={booking.invoiceOffer.kind === "XERO_INVOICE"}
         />
       )}
     </div>

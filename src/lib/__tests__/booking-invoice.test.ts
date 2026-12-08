@@ -9,7 +9,8 @@ import {
   type BookingInvoiceInput,
 } from "@/lib/booking-invoice";
 import { generatedBookingInvoiceOnOffer, primaryXeroInvoiceOnOffer } from "@/lib/booking-invoice-access";
-import { pdfMoney, pdfSafeText, renderBookingInvoicePdf } from "@/lib/booking-invoice-pdf";
+import { pdfMoney, pdfSafeText } from "@/lib/booking-document-pdf";
+import { renderBookingInvoicePdf } from "@/lib/booking-invoice-pdf";
 import type { BookingInvoiceSummary } from "@/lib/booking-invoice-summary";
 import { resolveClubInvoiceSupplier } from "@/lib/club-invoice-supplier";
 import { formatClubDate, requireCalendarDate } from "@/lib/club-time";

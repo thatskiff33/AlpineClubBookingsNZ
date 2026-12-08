@@ -2,9 +2,9 @@ import type { BookingInvoiceSummary } from "@/lib/booking-invoice-summary";
 
 /**
  * The account rows of a booking's invoice summary (#5066), in words and order,
- * read by both the booking page's Invoice and credits card and the app's
- * generated invoice PDF, so the two say the same thing in the same words about
- * the same figures (`INV-SSOT`). Pure and client-safe.
+ * read by the booking page's Invoice and credits card, the app's generated
+ * invoice PDF and the booking statement PDF (#5292), so they say the same thing
+ * in the same words about the same figures (`INV-SSOT`). Pure and client-safe.
  *
  * `bookingInvoiceSummary`: paid = total + change fees - credit - due + kept.
  */
@@ -34,4 +34,13 @@ export function bookingInvoiceAccountRows(summary: BookingInvoiceSummary): Booki
       : []),
     { label: BALANCE_LABEL[summary.balanceWhen], cents: summary.balanceCents, emphasis: true },
   ];
+}
+
+/**
+ * Every row, charges then account: what the booking page's Invoice and credits
+ * card lists and the booking statement PDF prints (#5292), so the two cannot
+ * list different rows.
+ */
+export function bookingInvoiceSummaryRows(summary: BookingInvoiceSummary): BookingInvoiceSummaryRow[] {
+  return [...bookingInvoiceChargeRows(summary), ...bookingInvoiceAccountRows(summary)];
 }

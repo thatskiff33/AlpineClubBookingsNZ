@@ -4252,13 +4252,13 @@ Payment routes retain their final guards. No settlement, reconciliation, new loc
 key, schema change, historical operation or ledger reader cutover is introduced
 (`INV-INT-003`, `INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 
-## Booking-page invoice and credit-note downloads (#5066)
+## Booking-page invoice, credit-note and statement downloads (#5066, #5292)
 
 With the Xero module on, the booking page offers Xero's own PDF of the
 booking's primary invoice and of each credit note raised against it
 (`booking-invoice-download.ts`; owner decisions on #5066, 15 Nov 2026, and on
 PR #5201, 17 Nov 2026). One offer (`resolveBookingInvoiceOffer`) drives the
-page and both routes, so neither can serve what the page does not offer.
+page and all three routes, so none can serve what the page does not offer.
 
 - **Which credit notes** (`readBookingCreditNotes`): only notes whose Xero id
   the app holds — active CREDIT_NOTE links on the booking, its payment or its
@@ -4310,9 +4310,21 @@ page and both routes, so neither can serve what the page does not offer.
   a period recorded as not registered gets the document. The schedule is read
   strictly: a failed read offers nothing and the download answers 503. See
   `src/lib/booking-invoice.ts`.
-- **Later work.** A single statement PDF for a Xero club's booking (invoice,
-  credits, payments and balance in one document) is #5292; any bank details on
-  the generated document wait on #4526.
+- **The statement** (#5292, which contributor relays on PR #5201, 17 Nov 2026,
+  and #5066, 20 Nov 2026, put the statement into; what it holds is the lane's
+  choice from the ALP-758 plan, not an owner decision). Beside Xero's invoice (`XERO_INVOICE` only), the page
+  also offers one PDF titled "Statement" (`GET /api/bookings/[id]/invoice/statement`):
+  the invoice number, the summary's rows exactly as the card shows them
+  (`bookingInvoiceSummaryRows` over `resolveBookingInvoiceAccount`), each
+  credit note by number and purpose (no per-note amounts), and any "not
+  showing the latest change" line. It is rendered in-process from the app's
+  records (`booking-statement.ts`, `booking-statement-pdf.ts`, on the generated
+  invoice's PDF kit `booking-document-pdf.ts`): no Xero call, no connection
+  check, and it says the invoice and credit notes of record are in the club's
+  accounts. Payments are the summary's one net row, not an itemised history.
+  Same audience, budgets and `404` for every refusal as the invoice; its audit
+  row is `booking.statement.downloaded`.
+- **Later work.** Any bank details on the generated document wait on #4526.
 
 ## OAuth and token lifecycle (supporting flow)
 
