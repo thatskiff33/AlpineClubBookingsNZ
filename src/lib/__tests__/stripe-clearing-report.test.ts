@@ -10,12 +10,19 @@ const at = (hour: number) => new Date(FROM.getTime() + hour * 3_600_000);
 
 const leg = (eventKey: string, side: "DEBIT" | "CREDIT", amountCents: number, effectiveAt: Date, reversesEventKey: string | null = null): StripeClearingLeg => ({
   eventKey, reversesEventKey, side, amountCents, effectiveAt, currency: "NZD",
-  kind: reversesEventKey ? "OTHER" : eventKey.startsWith("capture:") ? "CAPTURE" : eventKey.startsWith("refund:") ? "REFUND" : "OTHER",
+  kind: reversesEventKey ? "OTHER" : eventKey.startsWith("capture:") ? "CAPTURE" : eventKey.startsWith("refund:") ? "REFUND"
+    : eventKey.startsWith("stripe-fee:") ? "FEE" : eventKey.startsWith("stripe-payout") ? "PAYOUT" : "OTHER",
 });
 const txn = (id: string, type: string, amountCents: number, feeCents: number, patch: Partial<ClearingTransaction> = {}): ClearingTransaction => ({
   id, type, reportingCategory: type === "payout_failure" ? "payout_reversal" : type, amountCents, feeCents, netCents: amountCents - feeCents, currency: "nzd",
   sourceId: null, paymentIntentId: null, stripeRefundId: null, payoutId: null, stripeCreatedAt: at(12), ...patch,
 });
+
+const CODING: StripeClearingReportInput["coding"] = {
+  STRIPE_CLEARING: { mappingKey: "stripeBankAccount", code: "606" },
+  STRIPE_FEES: { mappingKey: "stripeFees", code: null },
+  BANK: { mappingKey: "memberReceiptsBankAccount", code: null, note: "Not a setting yet" },
+};
 
 function scenario(captureLegCents = 5000): StripeClearingReportInput {
   const legs = [
@@ -40,7 +47,7 @@ function scenario(captureLegCents = 5000): StripeClearingReportInput {
     txn("txn-9", "adjustment", -1000, 2500, { reportingCategory: "dispute", sourceId: "dispute-1", paymentIntentId: "intent-1" }),
   ];
   return {
-    from: FROM, to: TO, transactions, legs,
+    from: FROM, to: TO, transactions, legs, coding: CODING,
     coverage: { earliest: at(-48), newest: at(20) },
     sweep: { lastGoodRunAt: at(25), refusedIds: [] },
     context: {
@@ -65,7 +72,7 @@ describe("buildStripeClearingReport (#5069)", () => {
   it("rolls journal clearing from opening to closing over the range's captures, refunds and other legs", () => {
     const [nzd] = buildStripeClearingReport(scenario()).currencies;
     expect(nzd!.currency).toBe("NZD");
-    expect(nzd!.journal).toEqual({ openingCents: 2600, capturesCents: 5000, refundsCents: -2000, otherCents: 1100, closingCents: 6700 });
+    expect(nzd!.journal).toEqual({ openingCents: 2600, capturesCents: 5000, refundsCents: -2000, feesCents: 0, payoutsCents: 0, otherCents: 1100, closingCents: 6700 });
     expect(nzd!.journal.openingCents + nzd!.journal.capturesCents + nzd!.journal.refundsCents + nzd!.journal.otherCents).toBe(nzd!.journal.closingCents);
   });
 
@@ -149,5 +156,47 @@ describe("buildStripeClearingReport (#5069)", () => {
     expect(late.warnings).toEqual(expect.arrayContaining([expect.stringContaining("after the range starts")]));
     expect(late.verdict).toBe("INCOMPLETE");
     expect(buildStripeClearingReport({ ...scenario(), coverage: { earliest: null, newest: null } }).warnings).toEqual(expect.arrayContaining([expect.stringContaining("No Stripe balance evidence")]));
+  });
+
+  it("matches a posted R16 and R17 by Stripe id: a capture less its fee, paid out, balances with nothing listed (#4520)", () => {
+    // Capture 20000, Stripe keeps 320 (278 fee, 42 tax), the 19680 rest paid out; the journal holds R06, R16 and R17.
+    const legs = [
+      leg("capture:intent-a", "DEBIT", 20_000, at(1)),
+      leg("stripe-fee:txn-a", "CREDIT", 320, at(1)),
+      leg("stripe-payout:txn-p", "CREDIT", 19_680, at(5)),
+    ];
+    const input: StripeClearingReportInput = {
+      from: FROM, to: TO, legs, coding: CODING,
+      transactions: [
+        txn("txn-a", "charge", 20_000, 320, { paymentIntentId: "intent-a", stripeCreatedAt: at(1) }),
+        txn("txn-p", "payout", -19_680, 0, { payoutId: "po-a", stripeCreatedAt: at(5) }),
+      ],
+      coverage: { earliest: at(-48), newest: at(20) },
+      sweep: { lastGoodRunAt: at(25), refusedIds: [] },
+      context: { ...journalKeysOfStripeClearingLegs(legs), unrecognisedPaymentIds: new Set(), disputeIds: new Set() },
+      payouts: [],
+    };
+    const report = buildStripeClearingReport(input);
+    const [nzd] = report.currencies;
+    expect(nzd!.journal).toEqual({ openingCents: 0, capturesCents: 20_000, refundsCents: 0, feesCents: -320, payoutsCents: -19_680, otherCents: 0, closingCents: 0 });
+    expect(nzd!.listed).toEqual([]);
+    expect(nzd!.proof).toEqual({ journalMatchedCents: 0, listedCents: 0, stripeMovementCents: 0, differenceCents: 0, disagreements: [], journalOnlyCents: 0 });
+    expect(report.verdict).toBe("BALANCED");
+    expect(report.coding.BANK.note).toMatch(/Not a setting yet/);
+
+    // Without the R16 the fee is listed for posting; without the R17 the payout is listed: still balanced, never matched.
+    const unposted = legs.slice(0, 1);
+    const before = buildStripeClearingReport({ ...input, legs: unposted, context: { ...input.context, ...journalKeysOfStripeClearingLegs(unposted) } });
+    expect(before.currencies[0]!.listed.map((item) => [item.transactionId, item.category, item.listedCents]))
+      .toEqual([["txn-a", "FEE_ON_JOURNALLED_ITEM", -320], ["txn-p", "PAYOUT_UNATTRIBUTABLE", -19_680]]);
+    expect(before.balanced).toBe(true);
+
+    // An R16 for the wrong amount disagrees by name.
+    const wrong = [legs[0]!, leg("stripe-fee:txn-a", "CREDIT", 300, at(1)), legs[2]!];
+    const disagreeing = buildStripeClearingReport({ ...input, legs: wrong, context: { ...input.context, ...journalKeysOfStripeClearingLegs(wrong) } });
+    expect(disagreeing.verdict).toBe("DIFFERENCE");
+    expect(disagreeing.currencies[0]!.proof.disagreements).toEqual([
+      { eventKey: "stripe-fee:txn-a", reversal: false, transactionIds: ["txn-a"], stripeCents: -320, journalCents: -300 },
+    ]);
   });
 });

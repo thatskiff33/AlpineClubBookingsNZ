@@ -106,11 +106,17 @@ const paymentsCycleTasks = vi.hoisted(() => ({
   sweepOnceEverAlerts: vi.fn(),
   sweepVoidedCombinedGroupInvoiceCover: vi.fn(),
   syncStripeBalanceEvidence: vi.fn(),
+  postStripeProviderFacts: vi.fn(),
 }));
 
 // #5069: the Stripe balance evidence sweep, doubled like the others.
 vi.mock("@/lib/stripe-balance-evidence-sync", () => ({
   syncStripeBalanceEvidence: paymentsCycleTasks.syncStripeBalanceEvidence,
+}));
+
+// #4520: the Stripe fee and payout postings, doubled like the others.
+vi.mock("@/lib/stripe-provider-postings", () => ({
+  postStripeProviderFacts: paymentsCycleTasks.postStripeProviderFacts,
 }));
 
 // #4525 review: the combined group invoice cover-release sweep, doubled like the others.
@@ -531,6 +537,7 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
     paymentsCycleTasks.drainOwedNewCaptureAlerts.mockResolvedValue({ checked: 0, sent: 0 });
     paymentsCycleTasks.sweepVoidedCombinedGroupInvoiceCover.mockResolvedValue({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false });
     paymentsCycleTasks.syncStripeBalanceEvidence.mockResolvedValue({ outcome: "skipped", reason: "stripe-not-configured" });
+    paymentsCycleTasks.postStripeProviderFacts.mockResolvedValue({ outcome: "journal-inactive", detail: "test" });
     paymentsCycleTasks.reapStaleWaitingPaymentXeroOutboxOperations.mockResolvedValue({
       reaped: 0,
       released: 0,
@@ -565,6 +572,7 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
       expect.objectContaining({ jobName: "duplicate-capture-kept-alert", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "combined-invoice-cover-release", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "stripe-balance-evidence", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-provider-postings", status: "SUCCESS" }),
     ]);
   });
 

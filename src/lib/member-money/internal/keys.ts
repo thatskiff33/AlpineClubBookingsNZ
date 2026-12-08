@@ -77,6 +77,15 @@ export const memberMoneyEventKeys = {
   mergeCredit: (fromMemberId: string, toMemberId: string) =>
     key(`merge-credit:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),
+  /**
+   * #4520 (M8 PR 2): R16, the fee Stripe kept on one balance transaction, all its `fee_details` components in one
+   * batch. A balance transaction is immutable and carries one fee, so once per transaction.
+   */
+  stripeFee: (balanceTransactionId: string) => key(`stripe-fee:${part(balanceTransactionId, "balance transaction")}`),
+  /** R17: a paid payout's transfer from Stripe clearing to the bank, named by the payout's own `payout` transaction. */
+  stripePayout: (balanceTransactionId: string) => key(`stripe-payout:${part(balanceTransactionId, "balance transaction")}`),
+  /** R17's opposite: the payout returned, named by its `payout_failure` or `payout_cancel` transaction. */
+  stripePayoutReturn: (balanceTransactionId: string) => key(`stripe-payout-return:${part(balanceTransactionId, "balance transaction")}`),
   receipt: (transactionId: string, settlementLineId: string) => key(`receipt:${part(transactionId, "transaction")}:${part(settlementLineId, "settlement line")}`),
   collect: (receipt: MemberMoneyEventKey) => key(`collect|${receipt}`),
   chargeOpen: (id: string) => key(`charge-open:${part(id, "booking")}`),

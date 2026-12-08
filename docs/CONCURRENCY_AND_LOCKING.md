@@ -1074,6 +1074,24 @@ Stripe clearing legs. All proven against real PostgreSQL by
 `stripe-balance-evidence-sync.realdb.test.ts` and
 `stripe-clearing-report.realdb.test.ts`.
 
+**The fee and payout postings (#4520, M8 PR 2)** are lock-free too. The
+payments cron's `stripe-provider-postings` task (`postStripeProviderFacts`)
+reads its candidates outside any transaction, then posts each R16 or R17 in its
+own short `prisma.$transaction` through `postMemberMoneyEvent`, with no Stripe
+call. `INV-LOCK-001`: the batches touch no booking, capacity, member-night or
+credit state and carry no revenue component, so no `lock(1)`, lodge or member
+key. `INV-LOCK-002`: no key, so no order. `INV-LOCK-003`: no new row-lock
+statement. The claim is the unique event key per balance transaction
+(`stripe-fee:<txn>`, `stripe-payout:<txn>`, `stripe-payout-return:<txn>`): an
+identical replay returns the posted batch with `replayed: true`. A racing run
+that loses the insert waits in `createMany` (`skipDuplicates`) and then replays
+the same way, so both runs can succeed. A run counts a fact as posted only when
+`replayed` is false, and the event still exists once. The existence checks (an R06 or R12 before a fee, an R17 before its
+return) read committed, immutable events, so a lost race only defers a posting
+to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
+(R06), M4c #4820 (R12), M4d #4998. Proven by
+`stripe-provider-postings.realdb.test.ts`.
+
 ## The lock families
 
 ### Every lock family, in one table
