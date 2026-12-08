@@ -1609,8 +1609,11 @@ creates the credit note.
 
 `HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
 invoice, the refund, the amount and the club date of a refund that has no
-note of its own, and an amount still uncovered on the payment. Raise that
-credit note in Xero yourself, against that invoice, for that amount. When the
+note of its own, and an amount still uncovered on the payment. Several refunds
+on one payment share that amount, oldest first, so the figures together do not
+exceed it. One that has nothing left says to raise the older note first and
+run the dry run again. Raise the credit note in Xero yourself, against that
+invoice, for the amount named. When the
 finding says the date falls in a locked period, date the note in an open
 period. Then record the note you raised:
 
@@ -1634,9 +1637,11 @@ longer lists a refund once its note is recorded.
 
 `HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment,
 apart from a note raised for a bank refund, already add up to at least the
-card refunds. The finding names those notes. If they already account for the
-refund, do nothing: another note would credit it twice. A note raised for a
-bank refund does not hide a card refund that still has none of its own. The
+card refunds, or an older refund on the payment uses what is still uncovered.
+The finding names those notes. If they already account for the refund, do
+nothing: another note would credit it twice. When it says to raise the older
+note first, do that and run the dry run again. A note raised for a bank refund
+does not hide a card refund that still has none of its own. The
 owner runs this command in production. An agent never does.
 
 **A supplementary invoice is only offered when the main invoice went out

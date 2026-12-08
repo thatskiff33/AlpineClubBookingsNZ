@@ -736,8 +736,11 @@ pnpm run xero:booking-repair --booking <bookingId> --dry-run
 
 `HISTORICAL_CARD_REFUND_MISSING_NOTE` is a refund with no note of its own.
 Raise a credit note in Xero for the amount it names, against the invoice it
-names. When it says the date falls in a locked period, date the note in an
-open period. Then record the note you raised. A plain `--apply` does not do
+names. Several refunds on one payment share what is still uncovered, oldest
+first, so the amounts together do not exceed it. One that has nothing left
+says to raise the older note first and run the dry run again. When it says the
+date falls in a locked period, date the note in an open period. Then record
+the note you raised. A plain `--apply` does not do
 this, and one run records one note. Pass the booking the finding names, and
 `--actor` as the member id of the person recording it. The missing-note
 finding names any other credit notes already on the payment. A note whose
@@ -752,8 +755,10 @@ pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exac
 
 Run the dry run again for that booking. That refund should no longer be listed.
 `HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment,
-apart from a note raised for a bank refund, may already cover the refund.
-Check the notes it names. If they do, do nothing. A note raised for a bank
+apart from a note raised for a bank refund, may already cover the refund, or
+an older refund on the payment uses what is still uncovered. Check the notes
+it names. If they cover the refund, do nothing. When it says to raise the
+older note first, do that and run the dry run again. A note raised for a bank
 refund does not hide a card refund that still has none of its own. The owner
 runs this in production. An agent never does. The same steps are in
 `docs/MAINTENANCE.md` under "Reconcile booking and Xero records".

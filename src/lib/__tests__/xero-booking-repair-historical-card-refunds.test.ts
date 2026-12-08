@@ -424,6 +424,57 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(found.findings[0]?.details).toMatchObject({ invoiceId: "inv-own" });
   });
 
+  it("shares one payment's uncovered cash across its refunds, oldest first", async () => {
+    payments.rows[0]!.refundedAmountCents = 9_000;
+    refunds.rows.push(blank(OPERATION_COLUMNS, {
+      id: "refund-later", paymentId: PAYMENT_ID, stripeRefundId: "re_later", stripePaymentIntentId: "pi-2",
+      amountCents: 4_000, status: "succeeded", stripeCreatedAt: new Date("2026-02-01T00:00:00.000Z"), createdAt: new Date("2026-02-01T00:00:00.000Z"),
+    }));
+    links.rows.push(blank(LINK_COLUMNS, {
+      id: "sweep-2", localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "PAYMENT", xeroObjectId: "xero-pay-2",
+      role: "CREDIT_RELEASE_PAYMENT", active: true,
+      metadata: { invoiceId: INVOICE_ID, amountCents: 4_000, paymentIntentId: "pi-2", notesRefunds: true },
+      createdAt: new Date("2026-02-02T00:00:00.000Z"),
+    }));
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-part", xeroObjectNumber: "CN-PART",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 2_000, status: "AUTHORISED" },
+    });
+    const shared = await report();
+    expect(shared.findings.map((finding) => [finding.details.stripeRefundId, finding.code, finding.details.amountCents])).toEqual([
+      [REFUND_ID, "HISTORICAL_CARD_REFUND_MISSING_NOTE", 5_000],
+      ["re_later", "HISTORICAL_CARD_REFUND_MISSING_NOTE", 2_000],
+    ]);
+    expect(shared.actions).toHaveLength(2);
+
+    links.rows[links.rows.length - 1]!.metadata = { amountCents: 7_000, status: "AUTHORISED" };
+    const waiting = await report();
+    expect(waiting.findings.map((finding) => [finding.details.stripeRefundId, finding.code, finding.details.waitingOnOlderRefund])).toEqual([
+      [REFUND_ID, "HISTORICAL_CARD_REFUND_MISSING_NOTE", false],
+      ["re_later", "HISTORICAL_CARD_REFUND_MAYBE_COVERED", true],
+    ]);
+    expect(waiting.findings[0]?.details).toMatchObject({ amountCents: 2_000 });
+    expect(waiting.findings[1]?.summary).toContain("older refund");
+    expect(waiting.findings[1]?.summary).toContain("CN-PART");
+    expect(waiting.actions).toHaveLength(1);
+
+    links.rows[links.rows.length - 1]!.metadata = { amountCents: 9_000, status: "AUTHORISED" };
+    const covered = await report();
+    expect(covered.actions).toEqual([]);
+    expect(covered.findings.every((finding) => finding.code === "HISTORICAL_CARD_REFUND_MAYBE_COVERED" && finding.details.waitingOnOlderRefund === false)).toBe(true);
+    expect(covered.findings[0]?.summary).toContain("may already be");
+  });
+
+  it("still lists a refund made before a cutover that finished after #4493, and ignores one made after that cutover", async () => {
+    harness.cutoverSeconds = Math.floor(Date.parse("2026-12-01T00:00:00.000Z") / 1000);
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-11-15T00:00:00.000Z");
+    refunds.rows[0]!.createdAt = new Date("2026-11-15T00:00:00.000Z");
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-12-02T00:00:00.000Z");
+    refunds.rows[0]!.createdAt = new Date("2026-12-02T00:00:00.000Z");
+    expect((await report()).findings).toEqual([]);
+  });
+
   it("names the other covering notes on a missing note, and sizes the ask to the smaller gap", async () => {
     addLink({
       localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-part", xeroObjectNumber: "CN-PART",

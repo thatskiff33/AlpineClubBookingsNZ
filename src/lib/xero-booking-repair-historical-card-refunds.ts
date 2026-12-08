@@ -71,10 +71,16 @@ export interface HistoricalCardRefundGap {
   refundAmountCents: number;
   /** This refund's amount less its own notes and less what a failed refund's note already answers. */
   ownGapCents: number;
-  /** Cash a refund note may answer, less notes that can cover a card refund. A bank hand-back or paid-another-way note is left out. */
+  /** Cash a refund note may answer, less notes that can cover a card refund. A bank hand-back or paid-another-way note is left out. Shared by every refund on the payment. */
   paymentGapCents: number;
-  /** What a missing-note finding asks to record: the smaller of the two gaps. For a maybe-covered finding, the own gap. */
+  /**
+   * What a missing-note finding asks to record: this refund's own gap, or the
+   * room left in the payment-wide gap after older refunds, whichever is
+   * smaller. For a maybe-covered finding, the own gap.
+   */
   amountCents: number;
+  /** An older refund on this payment uses the room a note may still answer. No note is asked for until that one is raised. */
+  waitingOnOlderRefund: boolean;
   code: typeof HISTORICAL_CARD_REFUND_MISSING_NOTE | typeof HISTORICAL_CARD_REFUND_MAYBE_COVERED;
   key: string | null;
   clubDate: string | null;
@@ -169,6 +175,9 @@ export async function readHistoricalCardRefundGaps(
   const paymentGapCents = eligibleCashCents - paymentCovered;
   const decoration = options?.decorate ? await decorateLockAndZone() : null;
 
+  // One payment has one remainder. Older refunds take it first, so the amounts
+  // named together stay within the cash a note may answer.
+  let roomCents = paymentGapCents;
   const gaps: HistoricalCardRefundGap[] = [];
   for (const refund of candidates) {
     const share = await readCardRefundNoteShare(db, scope.paymentId, refund.stripeRefundId, { skipCutover: true });
@@ -179,8 +188,11 @@ export async function readHistoricalCardRefundGaps(
       .filter((note) => !ownNoteIds.has(note.creditNoteId))
       .map(({ creditNoteId, creditNoteNumber, amountCents }) => ({ creditNoteId, creditNoteNumber, amountCents }));
     // An amount the app cannot read might already be this refund. Check it; do not raise another note.
-    const maybeCovered = unreadable || paymentGapCents <= 0;
-    const amountCents = maybeCovered ? ownGapCents : Math.min(ownGapCents, paymentGapCents);
+    // A later refund waits when an older one has already taken the room.
+    const waitingOnOlderRefund = !unreadable && paymentGapCents > 0 && roomCents <= 0;
+    const maybeCovered = unreadable || paymentGapCents <= 0 || waitingOnOlderRefund;
+    const amountCents = maybeCovered ? ownGapCents : Math.min(ownGapCents, roomCents);
+    if (!maybeCovered) roomCents -= amountCents;
     const clubDate = decoration ? clubCalendarDateOf(refund.stripeCreatedAt ?? refund.createdAt, decoration.zone) : null;
     const periodLocked = decoration?.lockDateKnown === true && decoration.lockDate !== null && clubDate !== null && clubDate <= decoration.lockDate;
     const gap: HistoricalCardRefundGap = {
@@ -194,6 +206,7 @@ export async function readHistoricalCardRefundGaps(
       paymentGapCents,
       amountCents,
       code: maybeCovered ? HISTORICAL_CARD_REFUND_MAYBE_COVERED : HISTORICAL_CARD_REFUND_MISSING_NOTE,
+      waitingOnOlderRefund,
       key: null,
       clubDate,
       periodLocked,
@@ -322,6 +335,9 @@ function gapSummary(gap: HistoricalCardRefundGap, format: ClubFormat): string {
       ? ""
       : " The Xero lock date could not be read. If this refund's date is in a locked period, date the credit note in an open period.";
   if (gap.code === HISTORICAL_CARD_REFUND_MAYBE_COVERED) {
+    if (gap.waitingOnOlderRefund) {
+      return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} has no Xero credit note of its own. An older refund on this payment uses the amount still uncovered. Raise that note first, then run the dry run again. Other credit notes on this payment: ${noteList(gap.otherCreditNotes, format)}. Nothing will be recorded from here.${lock}`;
+    }
     return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} may already be in another credit note on this payment (${noteList(gap.otherCreditNotes, format)}). Check those notes in Xero before raising another. Nothing will be recorded from here.${lock}`;
   }
   return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} has no Xero credit note of its own. Other credit notes on this payment: ${noteList(gap.otherCreditNotes, format)}. Raise a credit note for ${amount} against invoice ${invoice} in Xero, then record it with this action.${lock}`;
@@ -374,6 +390,7 @@ export async function historicalCardRefundRepair(
         invoiceNumber: gap.invoiceNumber,
         refundAmountCents: gap.refundAmountCents,
         amountCents: gap.amountCents,
+        waitingOnOlderRefund: gap.waitingOnOlderRefund,
         clubDate: gap.clubDate,
         periodLocked: gap.periodLocked,
         lockDateKnown: gap.lockDateKnown,
