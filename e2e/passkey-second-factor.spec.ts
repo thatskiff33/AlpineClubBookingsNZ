@@ -31,6 +31,29 @@ const enrollee = personas.passkeyEnrollee;
 const clientIp = "10.50.61.17";
 const CONFIRM_DIALOG = "Confirm it's you";
 
+/**
+ * The confirm host assigns `open` in an effect, after hydration. The URL and
+ * "the details dialog is absent" both pass on a streaming shell, so calling
+ * the hook in that gap throws "confirm dialog is not mounted" (flake
+ * invariant 12).
+ */
+async function waitForConfirmHost(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const slot = (window as unknown as { __PW_CONFIRM__?: { open?: unknown } })
+            .__PW_CONFIRM__;
+          return typeof slot?.open === "function";
+        }),
+      {
+        message: `Confirm it's you is not mounted at ${page.url()}`,
+        timeout: 15_000,
+      },
+    )
+    .toBe(true);
+}
+
 /** Opens the confirm dialog from the page, as a refused listed request would. */
 function openConfirmDialog(page: Page): Promise<boolean> {
   return page.evaluate(async () => {
@@ -113,6 +136,7 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   await completeMemberDetailsGateIfShown(page);
 
+  await waitForConfirmHost(page);
   const proved = openConfirmDialog(page);
   const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
   await expect(dialog).toBeVisible();
@@ -182,6 +206,9 @@ test.describe("a passkey-only officer", () => {
     expect(factors.twoFactorEnabled).toBe(false);
 
     // ── Sign-in: the password, then the passkey (no app, no emailed code) ──
+    // The save above refreshes the session. submitLoginForm leaves the page
+    // before it clears cookies, so that refresh cannot restore the session
+    // and hide the sign-in form (flake invariant 12).
     await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
     await expect(page).toHaveURL(/\/login\/verify/);
     await expect(page.getByText("Use your passkey to continue.")).toBeVisible();
@@ -192,6 +219,7 @@ test.describe("a passkey-only officer", () => {
     await expect(page.getByText("Confirm member details")).toHaveCount(0);
 
     // ── "Confirm it's you" offers the passkey and nothing else ──
+    await waitForConfirmHost(page);
     const proved = openConfirmDialog(page);
     const dialog = page.getByRole("dialog", { name: CONFIRM_DIALOG });
     await expect(dialog).toBeVisible();

@@ -156,9 +156,18 @@ export async function submitLoginForm(
   clientIp: string = syntheticClientIp(email),
 ): Promise<void> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": clientIp });
-  // /login now redirects authenticated visitors straight to their
-  // destination, so a persona re-login in a warm context would never see the
-  // form. Start every password sign-in from an anonymous state.
+  // /login redirects an authenticated visitor, including to the passkey
+  // challenge once a session refresh notices a newly saved passkey. Clearing
+  // cookies and then calling goto("/login") does not stay anonymous: the
+  // accessibility fixture scans the current page before goto navigates, and a
+  // refresh already in flight (the profile's router.refresh after Add passkey
+  // is one) applies Set-Cookie during that scan. The login request then
+  // carries the restored session, the form is never rendered, and an
+  // unbounded wait for #email burns the test timeout (flake invariant 12).
+  // Leave first, so that scan happens on the way out and nothing is left to
+  // refresh, then clear, then open /login. The hop stays on this page, so a
+  // virtual authenticator attached to it remains.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await page.goto("/login");
   // The login form transiently duplicates its inputs during hydration: #email
@@ -175,7 +184,16 @@ export async function submitLoginForm(
   // values stick, so a value dropped by a hydration swap is simply re-entered.
   const emailField = page.locator("#email").first();
   const passwordField = page.locator("#password").first();
-  await emailField.waitFor({ state: "visible" });
+  // Bounded: a redirect away from the form used to wait here until the test
+  // itself was killed (flake invariant 5). The URL is the page we landed on.
+  try {
+    await emailField.waitFor({ state: "visible", timeout: 15_000 });
+  } catch (error) {
+    throw new Error(
+      `Sign-in form did not appear at ${page.url()}. An authenticated visit to /login is redirected away from it.`,
+      { cause: error },
+    );
+  }
   await expect(async () => {
     await emailField.fill(email);
     await passwordField.fill(password);

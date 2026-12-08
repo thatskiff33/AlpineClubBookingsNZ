@@ -8,6 +8,7 @@ const harness = vi.hoisted(() => ({
   mkdirSync: vi.fn(),
   writeFileSync: vi.fn(),
   renameSync: vi.fn(),
+  waitForCalls: [] as unknown[],
 }));
 
 vi.mock("node:fs", () => ({ default: {
@@ -78,7 +79,7 @@ function mockPage(initialPath: string, destination = "/admin/payments") {
       get value() { return fills.get(name) ?? ""; },
       first: () => result,
       filter: () => result,
-      waitFor: async () => {},
+      waitFor: async (options?: unknown) => { harness.waitForCalls.push(options); },
       fill: async (value: string) => { fills.set(name, value); },
       innerText: async () => SECRET,
       allInnerTexts: async () => ["recovery-code"],
@@ -129,6 +130,7 @@ function mockPage(initialPath: string, destination = "/admin/payments") {
 
 beforeEach(() => {
   harness.pollPending = undefined;
+  harness.waitForCalls = [];
   harness.existsSync.mockReturnValue(true);
   harness.readFileSync.mockReturnValue(JSON.stringify({ secret: SECRET, recoveryCodes: [] }));
 });
@@ -196,7 +198,8 @@ describe("settled E2E persona sign-in (#4020)", () => {
       return null;
     });
     await loginPersona(browser.page, EMAIL);
-    expect(browser.page.goto).toHaveBeenNthCalledWith(2, "http://local.test/dashboard");
+    // about:blank, then /login, then this re-entry of the verified destination.
+    expect(browser.page.goto).toHaveBeenNthCalledWith(3, "http://local.test/dashboard");
     expect(browser.page.url()).toBe("http://local.test/lodge/kiosk");
     expect(browser.clicks).toEqual(["Sign in", "Verify"]);
   });
@@ -276,6 +279,23 @@ describe("settled E2E persona sign-in (#4020)", () => {
     const browser = mockPage("/change-password");
     await submitLoginForm(browser.page, EMAIL);
     expect(browser.page.url()).toBe("http://local.test/change-password");
+  });
+
+  it("leaves the page before clearing cookies, then bounds the form wait", async () => {
+    const browser = mockPage("/change-password");
+    const order: string[] = [];
+    const clearCookies = vi.fn(async () => { order.push("clearCookies"); });
+    browser.page.context = (() => ({ clearCookies })) as Page["context"];
+    vi.mocked(browser.page.goto).mockImplementation(async (url: string) => {
+      order.push(`goto:${url}`);
+      if (url !== "about:blank") browser.navigate(new URL(url, "http://local.test").pathname);
+      return null;
+    });
+    await submitLoginForm(browser.page, EMAIL);
+    // MUTATION: clearing first lets a session refresh Set-Cookie during the
+    // scan page.goto runs before it navigates, and /login then has no form.
+    expect(order).toEqual(["goto:about:blank", "clearCookies", "goto:/login"]);
+    expect(harness.waitForCalls).toContainEqual({ state: "visible", timeout: 15_000 });
   });
 });
 
