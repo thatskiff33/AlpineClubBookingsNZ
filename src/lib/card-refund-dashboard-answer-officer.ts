@@ -25,7 +25,8 @@ import {
 } from "@/lib/card-refund-dead-row";
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
-import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
@@ -151,7 +152,7 @@ export async function answerDashboardRefund(input: {
       source: "officer",
       memberId: input.actingMemberId,
     });
-  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 /**
@@ -266,6 +267,6 @@ export async function undoDashboardRefundAnswer(input: {
       },
       tx,
     );
-  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   await alertDashboardAnswerExhaustion(exhaustion);
 }
