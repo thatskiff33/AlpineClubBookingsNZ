@@ -32,24 +32,51 @@ const state = {
   /** What the notes naming each refund cover. */
   ownNoteCents: {} as Record<string, number>,
   /** The payment's refund-note creates, live ones only. */
-  noteCreates: [] as Array<{ updatedAt: Date; correlationKey: string | null; requestPayload: Record<string, unknown> }>,
+  noteCreates: [] as Array<{
+    createdAt: Date;
+    completedAt: Date | null;
+    updatedAt: Date;
+    correlationKey: string | null;
+    requestPayload: Record<string, unknown>;
+  }>,
 };
 const REFUND_RECORDED_AT = new Date("2026-06-20T00:00:00.000Z");
 const refundFindMany = vi.fn(async ({ where }: { where: { paymentId: string; stripePaymentIntentId: { in: string[] } } }) =>
   state.refunds.filter((row) => where.stripePaymentIntentId.in.includes(row.stripePaymentIntentId)),
 );
-const noteCreateFindMany = vi.fn(async ({ where }: { where: { updatedAt: { gte: Date } } }) =>
-  state.noteCreates.filter((row) => row.updatedAt >= where.updatedAt.gte),
+/** Honour the production filter, including a reverted `updatedAt` match, so that revert fails the touch test. */
+function noteMatchesSizedSince(row: (typeof state.noteCreates)[number], where: {
+  updatedAt?: { gte: Date };
+  AND?: Array<{ OR?: Array<{ createdAt?: { gte: Date }; completedAt?: { gte: Date }; updatedAt?: { gte: Date } }> }>;
+}): boolean {
+  const atOrAfter = (time: Date | null, bound: { gte: Date } | undefined) =>
+    bound !== undefined && time !== null && time.getTime() >= bound.gte.getTime();
+  if (where.updatedAt) return atOrAfter(row.updatedAt, where.updatedAt);
+  const or = where.AND?.flatMap((clause) => clause.OR ?? []) ?? [];
+  return or.some((arm) => atOrAfter(row.createdAt, arm.createdAt) || atOrAfter(row.completedAt, arm.completedAt) || atOrAfter(row.updatedAt, arm.updatedAt));
+}
+const noteCreateFindMany = vi.fn(async ({ where }: { where: Parameters<typeof noteMatchesSizedSince>[1] }) =>
+  state.noteCreates.filter((row) => noteMatchesSizedSince(row, where)),
 );
 const db = {
   paymentRefund: { findMany: refundFindMany },
   xeroSyncOperation: { findMany: noteCreateFindMany },
 } as unknown as Prisma.TransactionClient;
-/** A payment-wide refund note (it names no refund), last written at this instant; `stamped`: sized by this release. */
-const paymentWideNote = (updatedAt: Date, stamped = false) => ({
-  updatedAt,
+/**
+ * A payment-wide refund note (it names no refund), queued and completed at
+ * `at`. `touchedAt` is a later `@updatedAt` bump that did not re-size it.
+ * `stamped`: sized by this release.
+ */
+const paymentWideNote = (at: Date, stamped = false, touchedAt = at) => ({
+  createdAt: at,
+  completedAt: at,
+  updatedAt: touchedAt,
   correlationKey: "xero:refund-note:payment_1",
   requestPayload: { amountCents: 20000, ...(stamped ? { neverReceivedExcludedAtSizing: true } : {}) },
+});
+/** A note that names one refund or one close, queued and completed at `at`. */
+const namedNote = (at: Date, requestPayload: Record<string, unknown>, correlationKey: string) => ({
+  createdAt: at, completedAt: at, updatedAt: at, correlationKey, requestPayload,
 });
 
 /** The payment's notes cover this much, against this much note-eligible cash. */
@@ -121,7 +148,17 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
     });
 
-    it("is null where an unstamped payment-wide note written after that refund may be its: the excess cannot be told apart", async () => {
+    it("MUTATION: a later touch of an unstamped note sized before the refund is not that refund's; execution that finished after it may be", async () => {
+      figures(6000, 0, ["pi_duplicate"]);
+      // Queued and completed the day before. A retry's error stamp moves updatedAt only.
+      state.noteCreates = [paymentWideNote(new Date("2026-06-19T00:00:00.000Z"), false, new Date("2026-07-15T00:00:00.000Z"))];
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
+      // The handler finished after the refund, so it may have re-sized the amount to include it, even if nothing has touched the row since.
+      state.noteCreates = [{ ...paymentWideNote(new Date("2026-06-19T00:00:00.000Z")), completedAt: new Date("2026-06-21T00:00:00.000Z") }];
+      expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
+    });
+
+    it("is null where an unstamped payment-wide note queued after that refund may be its: the excess cannot be told apart", async () => {
       figures(20000, 0, ["pi_duplicate"]);
       state.noteCreates = [paymentWideNote(new Date("2026-06-21T00:00:00.000Z"))];
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
@@ -130,15 +167,15 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
     it("MUTATION: answers a later-failed card refund's 6,000 note beside a refund the routing skipped (no note could be its)", async () => {
       // The same figures as the null case above: only the unstamped payment-wide note written after the refund differs.
       figures(6000, 0, ["pi_duplicate"]);
-      state.noteCreates = [{ updatedAt: new Date("2026-06-21T00:00:00.000Z"), correlationKey: "xero:refund-note:payment_1:card-refund:re_failed:", requestPayload: { cardRefundId: "re_failed" } }];
+      state.noteCreates = [namedNote(new Date("2026-06-21T00:00:00.000Z"), { cardRefundId: "re_failed" }, "xero:refund-note:payment_1:card-refund:re_failed:")];
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
-      // A payment-wide note last written before the refund was recorded cannot be that refund's either.
+      // A payment-wide note queued and completed before the refund was recorded cannot be that refund's either.
       state.noteCreates.push(paymentWideNote(new Date("2026-06-19T00:00:00.000Z")));
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
       // Nor can a "Paid another way" close's note.
-      state.noteCreates.push({ updatedAt: new Date("2026-06-22T00:00:00.000Z"), correlationKey: "xero:refund-note:payment_1:close", requestPayload: { paidAnotherWayTaskId: "close_1" } });
+      state.noteCreates.push(namedNote(new Date("2026-06-22T00:00:00.000Z"), { paidAnotherWayTaskId: "close_1" }, "xero:refund-note:payment_1:close"));
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
-      // An unstamped payment-wide note written after it can.
+      // An unstamped payment-wide note queued at the refund can.
       state.noteCreates.push(paymentWideNote(new Date("2026-06-20T00:00:00.000Z")));
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBeNull();
     });
@@ -150,7 +187,13 @@ describe("readRefundNoteCoverageAboveCashCents", () => {
       state.noteCreates = [paymentWideNote(new Date("2026-07-15T00:00:00.000Z"), true)];
       expect(await readRefundNoteCoverageAboveCashCents(PAYMENT, db)).toBe(6000);
       expect(noteCreateFindMany).toHaveBeenLastCalledWith({
-        where: expect.objectContaining({ localId: "payment_1", status: { not: "CANCELLED" }, updatedAt: { gte: REFUND_RECORDED_AT } }),
+        where: {
+          AND: [
+            expect.objectContaining({ localId: "payment_1" }),
+            { status: { not: "CANCELLED" } },
+            { OR: [{ createdAt: { gte: REFUND_RECORDED_AT } }, { completedAt: { gte: REFUND_RECORDED_AT } }] },
+          ],
+        },
         select: { correlationKey: true, requestPayload: true },
       });
       // Control: the same note without the stamp (an older release sized it) may be the refund's.

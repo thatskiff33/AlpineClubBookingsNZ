@@ -595,10 +595,7 @@ async function recordOne({
  * reads. Null when the sweep has not recorded the capture. Reads only, on the
  * caller's client where it passes one (#4322).
  */
-export async function readCreditReleaseReceiptInvoiceId(
-  paymentIntentId: string,
-  db: Pick<Prisma.TransactionClient, "xeroObjectLink"> = prisma,
-): Promise<string | null> {
+export async function readCreditReleaseReceiptInvoiceId(paymentIntentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink"> = prisma): Promise<string | null> {
   return creditReleaseReceiptInvoiceId(await readCreditReleasePaymentLinks(paymentIntentId, db));
 }
 

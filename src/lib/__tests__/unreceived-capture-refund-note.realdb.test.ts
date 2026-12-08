@@ -582,6 +582,17 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         delete unstamped.neverReceivedExcludedAtSizing;
         await prisma.xeroSyncOperation.updateMany({ where: { localId: PAYMENT_ID, queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE }, data: { requestPayload: unstamped as never } });
         expect(await readRefundNoteCoverageAboveCashCents(payment, prisma)).toBeNull();
+
+        // MUTATION: that same note, queued and completed before the duplicate's refund, then touched so updatedAt is after it, is not the duplicate's.
+        const duplicateAt = (await prisma.paymentRefund.findFirstOrThrow({
+          where: { paymentId: PAYMENT_ID, stripePaymentIntentId: OTHER }, select: { createdAt: true },
+        })).createdAt;
+        const sizedBefore = new Date(duplicateAt.getTime() - 24 * 60 * 60 * 1000);
+        await prisma.xeroSyncOperation.updateMany({
+          where: { localId: PAYMENT_ID, queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE },
+          data: { createdAt: sizedBefore, completedAt: sizedBefore },
+        });
+        expect(await readRefundNoteCoverageAboveCashCents(payment, prisma)).toBe(6000);
       });
 
       it("(e') the automatic duplicate refunded BEFORE the invoice was built: on its list at nothing, yet the self-heal raises no note", async () => {
@@ -736,7 +747,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         await settleByCard();
         const invoiceId = (await raiseInvoice(), (await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).xeroInvoiceId!);
         await keptDuplicateArrives();
-        const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-xero-payment");
+        const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
         await prisma.xeroObjectLink.create({
           data: {
             localModel: "PaymentTransaction", localId: (await captureRow(OTHER)).id, xeroObjectType: "PAYMENT",

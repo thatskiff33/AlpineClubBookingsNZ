@@ -23,9 +23,11 @@
  * up to the refund, whatever the sign of the excess. A payment-wide note names
  * no refund (on a card payment every note is one), so where the excess is still
  * positive and such a refund is not answered in full by notes of its own, a
- * payment-wide note last written at or after it makes the answer null - unless
- * the note carries `neverReceivedExcludedAtSizing`: sized by this
+ * payment-wide note queued or completed at or after it makes the answer null -
+ * unless the note carries `neverReceivedExcludedAtSizing`: sized by this
  * release against cash that leaves those refunds out, it never answers one. A
+ * later touch of the operation row is not that: `@updatedAt` moves on a claim,
+ * an error or a settlement write without the amount being decided again. A
  * refund no note could have answered (the routing skipped it) leaves the
  * excess as it is: a later-failed card refund's note stays readable.
  *
@@ -71,10 +73,10 @@ export async function readRefundNoteCoverageAboveCashCents(
  * cash left out - what notes naming each refund cover, counted as the
  * payment's coverage counts them and never above the refund, and whether one
  * no such note answers in full may be answered by a payment-wide note: one not
- * cancelled, last written at or after the refund was recorded, and not stamped
- * as sized without never-received refunds. A refund with no such note was
- * never noted at all (the routing skipped it), so it leaves the excess
- * readable.
+ * cancelled, queued or completed at or after the refund was recorded
+ * (`refundNotesSizedSince`), and not stamped as sized without never-received
+ * refunds. A refund with no such note was never noted at all (the routing
+ * skipped it), so it leaves the excess readable.
  */
 async function readNeverReceivedRefundNotes(
   paymentId: string,
@@ -98,14 +100,30 @@ async function readNeverReceivedRefundNotes(
     if (notedCents < refundedCents) unanswered.push(refund.createdAt);
   }
   if (unanswered.length === 0) return { ownNoteCents, answerableByPaymentWideNote: false };
-  // Last written at or after the refund: a note executed after it (its `updatedAt` moves on execution) is never missed.
   const earliest = new Date(Math.min(...unanswered.map((at) => at.getTime())));
   const paymentWide = await db.xeroSyncOperation.findMany({
-    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), status: { not: "CANCELLED" }, updatedAt: { gte: earliest } },
+    where: refundNotesSizedSince(paymentId, earliest),
     select: { correlationKey: true, requestPayload: true },
   });
   const answerable = (paymentWide ?? []).some((row) => namesNoRefund(row) && !sizedWithoutNeverReceivedRefunds(asRecord(row.requestPayload)));
   return { ownNoteCents, answerableByPaymentWideNote: answerable };
+}
+
+/**
+ * #4322: refund-note creates whose amount may have been decided at or after
+ * `since`. Queued then (`createdAt`) or execution finished then (`completedAt`).
+ * Not `@updatedAt`: that moves on a claim, an error stamp or a settlement write
+ * without the amount being decided again, and a note merely touched after a
+ * skipped refund must not hide a later-failed refund's excess.
+ */
+function refundNotesSizedSince(paymentId: string, since: Date): Prisma.XeroSyncOperationWhereInput {
+  return {
+    AND: [
+      paymentRefundNoteCreateRowsWhere(paymentId),
+      { status: { not: "CANCELLED" } },
+      { OR: [{ createdAt: { gte: since } }, { completedAt: { gte: since } }] },
+    ],
+  };
 }
 
 /** A refund-note create raised for the payment as a whole: it names no card refund and no "Paid another way" close. */
