@@ -19,7 +19,8 @@ import { readLateCaptureXeroReceipt, readPaidAnotherWayLateCaptureXeroReceipt } 
 function store(task: { id: string } | null = { id: "task-1" }) {
   return {
     manualRefundTask: { findUnique: vi.fn(async () => task) },
-    xeroObjectLink: { findFirst: vi.fn(async () => null) },
+    // #4380: no credit-release sweep link either.
+    xeroObjectLink: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
     xeroSyncOperation: { findMany: vi.fn(async () => []) },
     paymentTransaction: { findUnique: vi.fn(async () => ({ amountCents: 8_000 })) },
     payment: {},
@@ -56,7 +57,7 @@ describe("the paid-another-way verdict of a change capture another writer record
     expect(await readPaidAnotherWayLateCaptureXeroReceipt("pi_late", store() as never)).toEqual({ kind: "none" });
   });
 
-  it("no approval task - none, and nothing else is read", async () => {
+  it("no approval task - none, and the other writers are not read", async () => {
     mocks.elsewhere.mockResolvedValue({ kind: "document", invoiceId: "inv-primary", recordedCents: 8_000 });
     expect(await readPaidAnotherWayLateCaptureXeroReceipt("pi_late", store(null) as never)).toEqual({ kind: "none" });
     expect(mocks.elsewhere).not.toHaveBeenCalled();

@@ -30,7 +30,7 @@ let prisma: PrismaClient;
 let worker: typeof import("@/lib/additional-capture-xero-receipt");
 let claim: typeof import("@/lib/xero-operation-claim");
 let retry: typeof import("@/lib/xero-operation-retry");
-let sweep: typeof import("@/lib/credit-release-xero-payment");
+let sweep: typeof import("@/lib/credit-release-payment-link");
 let receipt: typeof import("@/lib/additional-capture-receipt-link");
 
 type XeroPayment = { paymentID: string; reference: string; amount: number; status: string };
@@ -181,7 +181,7 @@ async function officerRetries(id: string) {
     worker = await import("@/lib/additional-capture-xero-receipt");
     claim = await import("@/lib/xero-operation-claim");
     retry = await import("@/lib/xero-operation-retry");
-    sweep = await import("@/lib/credit-release-xero-payment");
+    sweep = await import("@/lib/credit-release-payment-link");
     receipt = await import("@/lib/additional-capture-receipt-link");
     await clean();
   }, 120_000);

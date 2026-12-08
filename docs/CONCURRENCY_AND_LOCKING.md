@@ -8197,7 +8197,20 @@ The Xero payment (`credit-release-xero-payment.ts`) is a sweep that writes no
 local row except the `XeroObjectLink` the existing payment writer creates; it
 holds no lock and reads Xero outside any transaction. A repeat is harmless
 because the Xero idempotency key is stable, and the retry cap bounds the
-operation rows a failing payment can create.
+operation rows a failing payment can create. #4380: for a late capture it
+first reads the late-capture decision without a lock; a decision committed
+after that read is answered by the receipt verdict, which reads the sweep's
+link under its callers' own order, and a stand-down writes nothing, so the next
+run sees a keep, close or reopen. Once a late capture is recorded, the
+follow-up (`answerKeptLateCaptureRefunds`) runs after the Xero call returns
+and takes only the approval task's row, in its own transaction; it adds no key.
+The late-capture record is read again after recording, and each run asks the
+follow-up again of recorded late captures refunded since, so one lost to a
+crash is made up. The webhook commits a capture before it raises its task, so
+the sweep waits for a capture that landed after the cancel (its marker or the
+cancel's claim on the intent) until its record exists. Remaining window: a
+capture with neither is not yet known as late; the sweep may record it, and
+its refund then gets its note.
 
 The backlog batch (`runCreditReleaseBacklog`) is the same enqueue with a ceiling, one more
 read of two `XeroSyncCursor` rows and one audit write; it takes no lock and no claim, and a

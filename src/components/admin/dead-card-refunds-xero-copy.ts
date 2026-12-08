@@ -56,12 +56,13 @@ export function xeroRefundNotePromise(
 }
 
 /**
- * #4381: the credit-release sweep holds the late card charge. Its waiting note
- * is queued once that held credit is released, so the treasurer must not
- * record the refund by hand.
+ * #4381: the late card charge paid for released credit, which the
+ * credit-release sweep records on the booking's invoice. #4380: the sweep
+ * records it once the refund is closed, and the waiting note is queued then,
+ * so the treasurer must not record the refund by hand.
  */
 const CREDIT_RELEASE_WAIT_WORDS =
-  "No Xero refund credit note yet: this late card charge is held as released credit. One is queued automatically once that credit is released. Do not record this refund by hand in Xero, or it would be credited twice.";
+  "No Xero refund credit note yet: this late card charge paid for released credit, which the app first records as a payment on the booking's Xero invoice. The note is queued automatically once it has. Do not record this refund by hand in Xero, or it would be credited twice.";
 
 /** What the message after the close says it queued in Xero (`CardRefundPaidAnotherWayResult.xeroQueued`). */
 export function xeroQueuedMessage(xeroQueued: PaidAnotherWayXeroQueued | undefined, bankNoteWording: string): string {
