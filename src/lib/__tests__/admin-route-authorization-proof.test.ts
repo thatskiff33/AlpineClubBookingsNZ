@@ -163,7 +163,7 @@ import {
   adminPagePaths,
   allAdminPaths,
 } from "@/lib/__tests__/helpers/admin-route-enumeration";
-import { ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
 import {
   adminApiRouteGates,
   handlersWithMultipleGuards,
@@ -310,8 +310,22 @@ function satisfies(grid: Grid, gate: EffectiveGate): boolean {
  * would be a tautology. It calls each rule's own published predicate because a
  * SECOND SPELLING of the fee rule is how the two copies of it drifted apart in
  * the first place.
+ *
+ * A hub root (C13 #4810) is not the map's overview area. It opens when any
+ * menu destination of that hub would open on its own href, by the same
+ * predicates. The root's own overview area is not what admits it.
  */
 function pageAdmitsExpected(grid: Grid, pathname: string): boolean {
+  const landing = ADMIN_PAGES.find(
+    (page) => page.kind === "landing" && page.hubPath === pathname,
+  );
+  if (landing) {
+    return ADMIN_MENU_DESTINATIONS.some(
+      (destination) =>
+        destination.page.hub === landing.hub &&
+        pageAdmitsExpected(grid, destination.href),
+    );
+  }
   if (isAnyAdminAdmissionPath(pathname)) {
     return hasAdminPortalAccess(grid.member);
   }
@@ -415,9 +429,18 @@ describe("the admin route tree this proof runs over", () => {
     // makes every sweep below pass by asserting nothing.
     expect(adminPagePaths.length).toBeGreaterThan(80);
     expect(adminApiPaths.length).toBeGreaterThan(200);
-    // Every page on disk is a registry path, and every page has a hub twin.
+    // Every page on disk is a registry path. A landing's file is its only
+    // path (its old path and hub path are the same root). Every other page
+    // still has a distinct hub twin, so the registry stays about twice those
+    // pages, plus one path per landing.
+    const landingRoots = new Set(
+      ADMIN_PAGES.filter((page) => page.kind === "landing").map((page) => page.hubPath),
+    );
+    const pagesWithATwin = adminPagePaths.filter((pathname) => !landingRoots.has(pathname));
     expect(adminPagePaths.filter((pathname) => !registryPagePaths.includes(pathname))).toEqual([]);
-    expect(registryPagePaths.length).toBeGreaterThan(2 * adminPagePaths.length - 5);
+    expect(registryPagePaths.length).toBeGreaterThan(
+      2 * pagesWithATwin.length + landingRoots.size - 5,
+    );
   });
 
   it("resolves every discovered path through the real route map", () => {
@@ -1180,7 +1203,19 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
       // everything else must refuse.
       if (result.ok && !isAnyAdminAdmissionPath(pathname)) admitted.push(pathname);
     }
-    expect(admitted).toEqual([]);
+    // Hub roots are overview on the map, so they are outside this finance
+    // partition. A root still opens when this officer can already open one
+    // page of that hub (C13 #4810): Finance's own pages, the fee console
+    // (bookings or finance), the finance settings pages, and AI Diagnostics
+    // (any admitted admin, so Help & system).
+    expect(admitted.sort()).toEqual(
+      [
+        "/admin/finance",
+        "/admin/rules",
+        "/admin/settings",
+        "/admin/system",
+      ].sort(),
+    );
   }, 120_000);
 
   it("is refused EVERY admin API route outside finance, read and write, by attempt", async () => {
