@@ -524,6 +524,41 @@ export function canOpenAdminPath(
 }
 
 /**
+ * `canOpenAdminPath` for a matrix already in hand: the same rule, in one body,
+ * for a hub card or link that must be offered exactly when its screen would
+ * open (S1 #4796). It differs from `canViewAdminHrefWithMatrix`, the sidebar's
+ * per-href filter, only on the two OR admissions (the fee console and Rooms &
+ * Beds), which that filter does not apply.
+ *
+ * A hub root (C13 #4810) is the one extra case: it opens when any page of that
+ * hub would open on its own href, and a path under the root that is not a page
+ * stays closed. `/admin/finance/payments` keeps the payments rule.
+ */
+export function canOpenAdminPathWithMatrix(
+  matrix: AdminPermissionMatrix,
+  pathname: string,
+) {
+  // Fail closed on a page reached only through another spelling of its path.
+  if (isInexactAdminPagePath(pathname)) return false;
+  const normalized = normalizePathname(pathname);
+  // Exact hub root only (C13 #4810). Admit when any page of that hub would
+  // open on its own href. Not a prefix, and not `any-admin`: a path beneath
+  // the root, and an officer who can open no page of the hub, stay refused.
+  const landing = ADMIN_PAGES.find(
+    (page) => page.kind === "landing" && page.hubPath === normalized,
+  );
+  if (landing) {
+    return ADMIN_MENU_DESTINATIONS.some(
+      (destination) =>
+        destination.page.hub === landing.hub &&
+        canOpenAdminPathByItsOwnRule(matrix, destination.href),
+    );
+  }
+  if (isUnderLandingWithoutPage(normalized)) return false;
+  return canOpenAdminPathByItsOwnRule(matrix, pathname);
+}
+
+/**
  * The route map's own rule for one path: the special admissions, then the
  * area. A hub landing does not use this for itself. Calling it on a
  * destination's href cannot re-enter the landing rule, because a destination
@@ -581,41 +616,6 @@ function isUnderLandingWithoutPage(pathname: string): boolean {
       return path === pathname || path.startsWith(`${pathname}/`);
     });
   });
-}
-
-/**
- * `canOpenAdminPath` for a matrix already in hand: the same rule, in one body,
- * for a hub card or link that must be offered exactly when its screen would
- * open (S1 #4796). It differs from `canViewAdminHrefWithMatrix`, the sidebar's
- * per-href filter, only on the two OR admissions (the fee console and Rooms &
- * Beds), which that filter does not apply.
- *
- * A hub root (C13 #4810) is the one extra case: it opens when any page of that
- * hub would open on its own href, and a path under the root that is not a page
- * stays closed. `/admin/finance/payments` keeps the payments rule.
- */
-export function canOpenAdminPathWithMatrix(
-  matrix: AdminPermissionMatrix,
-  pathname: string,
-) {
-  // Fail closed on a page reached only through another spelling of its path.
-  if (isInexactAdminPagePath(pathname)) return false;
-  const normalized = normalizePathname(pathname);
-  // Exact hub root only (C13 #4810). Admit when any page of that hub would
-  // open on its own href. Not a prefix, and not `any-admin`: a path beneath
-  // the root, and an officer who can open no page of the hub, stay refused.
-  const landing = ADMIN_PAGES.find(
-    (page) => page.kind === "landing" && page.hubPath === normalized,
-  );
-  if (landing) {
-    return ADMIN_MENU_DESTINATIONS.some(
-      (destination) =>
-        destination.page.hub === landing.hub &&
-        canOpenAdminPathByItsOwnRule(matrix, destination.href),
-    );
-  }
-  if (isUnderLandingWithoutPage(normalized)) return false;
-  return canOpenAdminPathByItsOwnRule(matrix, pathname);
 }
 
 /**

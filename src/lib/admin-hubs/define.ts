@@ -129,6 +129,17 @@ export function isAdminMenuDestination(page: AdminHubPage): boolean {
 }
 
 /**
+ * A hub root other than Home (C13 #4810). Born at the hub path, so `moved`
+ * stays false and `buildAdminUrlRules` adds no redirect (`oldPath ===
+ * hubPath`). A premise that every page of a hub has moved counts the pages
+ * that had a directory to move, and leaves this out. Home's dashboard is
+ * `landing: true` with kind `page`, so it is not one of these.
+ */
+export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
+  return page.kind === "landing";
+}
+
+/**
  * Identity at runtime; `const` keeps every id and path a literal type, which is
  * what lets `adminHref` refuse an unknown id at compile time.
  */

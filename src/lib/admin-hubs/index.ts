@@ -50,6 +50,7 @@ import { SYSTEM_HUB } from "./hubs/system";
 import { SETTINGS_HUB } from "./hubs/settings";
 
 export { ADMIN_RETIRED_PAGES };
+export { isHubRootLanding } from "./define";
 
 /** The hubs, in menu order: the order the owner approved on #4468. */
 export const ADMIN_HUBS = [
@@ -574,7 +575,7 @@ export function retiredAdminPageHref(
  * - On: the old URL redirects (307) to the hub URL; no rewrites.
  *
  * Next passes the request's query through both. A page whose hub path is its
- * old path (Home's dashboard) has nothing to redirect.
+ * old path (Home's dashboard, and each hub-root landing) has nothing to redirect.
  *
  * The order is fixed, static paths before dynamic ones, as defence in depth
  * only: a hub path keeps its page's relative path, so even if `/notices/:id`
