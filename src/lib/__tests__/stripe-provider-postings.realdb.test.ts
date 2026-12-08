@@ -217,6 +217,20 @@ function stripe(fake: StripeFake) {
     expect(await eventsOfOurs()).toBe(1);
   });
 
+  it("counts one insert when two runs post the same fee together", async () => {
+    const fake = new StripeFake(P);
+    const intent = fake.createIntent("intent", "member-a", 8_000);
+    fake.capture("capture", intent.id, 8_000);
+    stripe(fake);
+    await sweep.syncStripeBalanceEvidence({ now: NOW });
+    await postMemberItem(memberMoneyEventKeys.capture(intent.id), 8_000);
+    const [first, second] = await Promise.all([postings.postStripeProviderFacts(), postings.postStripeProviderFacts()]);
+    expect(first.outcome).toBe("posted");
+    expect(second.outcome).toBe("posted");
+    if (first.outcome === "posted" && second.outcome === "posted") expect(first.posted.fees + second.posted.fees).toBe(1);
+    expect(await eventsOfOurs()).toBe(1);
+  });
+
   it("posts nothing while the switch is off", async () => {
     await prisma.stripeProviderPostingSettings.deleteMany({ where: { id: "default" } });
     const fake = new StripeFake(P);

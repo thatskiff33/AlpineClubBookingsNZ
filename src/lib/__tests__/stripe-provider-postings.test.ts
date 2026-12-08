@@ -70,6 +70,18 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     });
   });
 
+  it("does not count a replay as a new posting", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const fact = { id: "fee-1", type: "charge", reportingCategory: "charge", amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd", feeDetails: [], sourceId: null, paymentIntentId: "pi_1", stripeRefundId: null, payoutId: null, stripeCreatedAt: at, kind: "FEE" } as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockResolvedValue({ facts: [fact], truncated: false, journalledEventKeys: new Set([capture]), reversedEventKeys: new Set() });
+    mockPost.mockResolvedValue({ replayed: true });
+    await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { fees: 0, payouts: 0, payoutReturns: 0 } });
+  });
+
   it("names a plan refusal and still posts the next fact", async () => {
     const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
     const at = new Date("2026-07-01T00:00:00.000Z");

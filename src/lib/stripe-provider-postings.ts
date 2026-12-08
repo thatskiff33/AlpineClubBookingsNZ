@@ -101,7 +101,11 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
       }
       try {
         const at = requireInstant(fact.stripeCreatedAt);
-        await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
+        const posting = await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
+        if (posting.replayed) {
+          excluded.push(fact.id);
+          continue;
+        }
       } catch (error) {
         // A plan refusal or a conflict rolls back that fact and the run goes on. Anything else
         // (a timeout, a deadlock, a bug) is raised after this loop so the cron row is a failure.
