@@ -370,6 +370,7 @@ export async function POST(request: NextRequest) {
     const creditElection = await consumeStoredCreditElection(tx, {
       format,
       bookingId: locked.id,
+      journal,
     });
 
     // Recompute the payment mirror under the full lock set so a pre-lock

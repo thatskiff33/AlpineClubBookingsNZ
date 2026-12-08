@@ -2755,6 +2755,7 @@ export async function approveMemberWholeLodgeRequest(input: {
               booking.id,
               tx,
               format,
+              { journal },
             );
           }
         }

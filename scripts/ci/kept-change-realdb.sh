@@ -112,6 +112,8 @@ files=(
   src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts
   # #4517 (M5a): the member-credit engine's lot caps, member key and linked restores.
   src/lib/__tests__/member-money-credit.realdb.test.ts
+  # #4517 (M5b): the app's credit writers post through the engine, or leave the row and name why.
+  src/lib/__tests__/member-money-credit-writers.realdb.test.ts
   # #5069: the Stripe balance evidence sweep stores once under a race; the clearing report reads one snapshot and writes nothing.
   src/lib/__tests__/stripe-balance-evidence-sync.realdb.test.ts
   src/lib/__tests__/stripe-clearing-report.realdb.test.ts

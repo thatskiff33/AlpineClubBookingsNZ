@@ -132,6 +132,7 @@ export async function consumeStoredCreditElection(
   {
     bookingId,
     format,
+    journal,
   }: {
     bookingId: string;
     /**
@@ -139,6 +140,8 @@ export async function consumeStoredCreditElection(
      * so the caller resolved it before opening that transaction.
      */
     format: ClubFormat;
+    /** Resolved before the caller's transaction. The apply posts only once a charge exists; the charge's poster posts it otherwise. */
+    journal?: BookingJournalContext;
   },
 ): Promise<StoredCreditElectionOutcome | null> {
   // Pre-lock read: the lock key (memberId) plus the cheap "is there anything to
@@ -279,6 +282,7 @@ export async function consumeStoredCreditElection(
       format,
       {
         description: buildElectionAppliedCreditDescription(bookingId, moneyBuildUpSelection),
+        journal,
       },
     );
   }

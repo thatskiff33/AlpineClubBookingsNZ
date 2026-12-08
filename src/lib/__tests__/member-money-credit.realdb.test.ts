@@ -1,8 +1,9 @@
 /**
  * The member-credit engine against real PostgreSQL (#4517, Ledger M5a), as the INSERT/SELECT-only application role:
  * the store's lot caps (C5, `INV-MONEY-054`), its member credit-ledger key assert (`INV-LOCK-001`), restores linked
- * to their applications (`INV-MONEY-055`) and the verifier's credit findings. No door posts credit yet, so the
- * plans are posted directly, under the key a door will hold. Ordinary Vitest runs skip the file; CI's
+ * to their applications (`INV-MONEY-055`) and the verifier's credit findings. M5b's doors post these plans;
+ * this file still posts them directly, under the key a door holds, because the scratch database has no
+ * member-credit rows. Ordinary Vitest runs skip the file; CI's
  * real-PostgreSQL jobs run it in a scratch database of its own.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";

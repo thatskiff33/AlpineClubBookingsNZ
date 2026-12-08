@@ -75,6 +75,22 @@ describe("R09 and R11 grants", () => {
     }
   });
 
+  it("accepts an R11 grant a system approved, with no person on it, and refuses a blank reason", () => {
+    const granted = planCreditGrant({
+      ...common, rule: "R11", memberCreditId: "c-age", cents: 400,
+      approval: { system: true, requestId: "adj-1", reason: "age-up credit" },
+      funding: { kind: "GOODWILL" }, evidence: { classification: "age-up" },
+    });
+    expect(granted.actorMemberId).toBeNull();
+    expect(buildMemberMoneyBatch(context, granted).lines[0]!.evidence).toMatchObject({
+      classification: "age-up", approval: { system: true, requestId: "adj-1", reason: "age-up credit" },
+    });
+    expect(refusal(() => planCreditGrant({
+      ...common, rule: "R11", memberCreditId: "c-blank", cents: 100,
+      approval: { system: true, requestId: "adj-1", reason: " " }, funding: { kind: "GOODWILL" },
+    }))).toEqual(["an R11 grant a system approved needs its request and the reason"]);
+  });
+
   it("refuses an R11 grant without its approval or with an unknown receipt account", () => {
     expect(refusal(() => planCreditGrant({ ...common, rule: "R11", memberCreditId: "c5", cents: 100,
       approval: { ...approval, approverId: " " }, funding: { kind: "GOODWILL" } }))).toEqual([

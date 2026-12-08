@@ -1009,7 +1009,7 @@ async function settleBookingPaymentInTransaction(
       // which is an `INV-LOCK` hazard that shows up only under concurrency.
       // #3792: the same id the member key above was taken on, never a re-read.
       if (settleCreditLedgerMemberId) {
-        await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx);
+        await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal);
       }
       // #3611: the whole charge goes back, so nothing is kept; a booking already
       // confirmed on the ledger (a mark-paid since reversed) has its stay taken
@@ -1280,6 +1280,7 @@ async function settleBookingPaymentInTransaction(
               appliedCreditCents - mirrorCreditAppliedCents,
             description: `Applied credit returned: booking ${storedShortBookingId(booking.id)} was paid in full by card`,
             format: settlement.format,
+            journal,
           },
           tx
         ));

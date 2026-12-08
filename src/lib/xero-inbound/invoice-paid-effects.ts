@@ -46,7 +46,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
-import { postBookingReceipts, postHandBackObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { postBookingReceipts, postHandBackObligation, postMemberCreditGrant, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { internetBankingLateCashCreditDescription, sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
@@ -920,6 +920,13 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               sourceBookingId: settlementPayment.bookingId,
             },
           });
+          if (journal) {
+            await postMemberCreditGrant(tx, journal, {
+              rule: "R09", memberId: creditMemberId, memberCreditId: mintedCredit.id, cents: actionableCents,
+              bookingId: settlementPayment.bookingId,
+              reason: internetBankingLateCashCreditDescription(settlementPayment.bookingId, { bookingCancelled: true }),
+            });
+          }
           await syncBookingLedgerCredits({ bookingId: settlementPayment.bookingId, store: tx });
           // Real cash arrived, so the hold-expiry release's still-pending
           // invoice-clearing refund credit note (which would post a fictional
@@ -1216,6 +1223,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
                 sourceBookingId: fresh.bookingId,
               },
             }) : null;
+          if (mintedCredit && journal) {
+            await postMemberCreditGrant(tx, journal, {
+              rule: "R09", memberId: lateCapacityCreditMemberId!, memberCreditId: mintedCredit.id, cents: mintableCents,
+              bookingId: fresh.bookingId, reason: creditDescription,
+            });
+          }
           if (mintedCredit) await syncBookingLedgerCredits({ bookingId: fresh.bookingId, store: tx });
 
           // Enqueue the offsetting Xero account-credit note inside this same

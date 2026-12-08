@@ -386,6 +386,7 @@ export async function POST(request: NextRequest) {
             const creditElection = await consumeStoredCreditElection(tx, {
               format,
               bookingId,
+              journal: journal ?? undefined,
             });
 
             // Nothing left to pay? Settle here, in the same transaction that

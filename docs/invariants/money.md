@@ -1316,9 +1316,12 @@ the only lot order. An approved grant (R11) is Dr `GOODWILL`, or for the
 member's own money Dr `BANK` (received in the bank) or `STRIPE_CLEARING`
 (received by card), from one map keyed by the receipt account, and posts no
 revenue or GST. A cancellation or reduction credited to account (R09) debits
-the receivable or the refund debt, never both. Pins:
+the receivable or the refund debt, never both. A row the door cannot take whole
+posts no event, so its `credit:<id>` or `credit-restore:<id>` key stays unused
+for the later back-post. Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
-`member-money-credit.realdb.test.ts`, `member-money-store.test.ts`.
+`member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
+`member-money-store.test.ts`.
 
 ## INV-MONEY-055
 
@@ -1336,5 +1339,5 @@ amount. A reversed restore keeps its links, so its
 rows are never restored again. The verifier reports
 `restore_without_application` for an unlinked restore, a link without its
 application, or a booking whose credit returned exceeds what was applied.
-Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-plan.test.ts`,
-`member-money-credit-caps.test.ts`.
+Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
+`member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`.

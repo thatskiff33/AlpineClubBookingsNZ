@@ -52,7 +52,7 @@ import {
   type BookingLedgerPosting,
 } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { postBookingLedgerJournal, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postBookingLedgerJournal, postUnjournaledBookingCreditApplications, type BookingJournalContext } from "@/lib/member-money/doors";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 import {
   groupSettlementChildWorthCents,
@@ -169,6 +169,7 @@ export async function postGroupSettlementLedgerLines({
   const written = await writeBookingLedgerRows(store, rows);
   for (const confirmation of confirmations.values()) {
     await postBookingLedgerJournal(store, journal, { ...confirmation, event: { kind: "confirmation" } });
+    await postUnjournaledBookingCreditApplications(store, journal, confirmation.bookingId);
   }
   return written;
 }

@@ -509,6 +509,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
                   clubZone,
                   format,
                   store: tx,
+                  journal,
                 });
               } catch (error) {
                 throw settlementWriteRefusal(error);

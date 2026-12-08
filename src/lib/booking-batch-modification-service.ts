@@ -1495,6 +1495,7 @@ export async function modifyBookingBatch({
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
       ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
+      journal: preparation.journal,
     }));
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
@@ -1515,6 +1516,7 @@ export async function modifyBookingBatch({
       // Include this edit's recorded fee: the payment snapshot predates settlement.
       feeRecordedByThisEditCents: feeAddedToAmountOwed ? changeFeeCents : payments.feeRecordedHereCents,
       format,
+      journal: preparation.journal,
       guestsForPricing: guestPlan.guestsForPricing,
       skipBookingLifecycleRules: dates.skipBookingLifecycleRules,
       reviewUpdate: guestPlan.reviewUpdate,

@@ -12,8 +12,9 @@ import {
 
 /**
  * THE MEMBER-CREDIT POSTING PLANS (#4517, Ledger M5a; design rows R09, R10, R11, R22). Pure builders: each turns
- * one legacy credit fact into a `MemberMoneyPlan` that `postMemberMoneyEvent` posts. No door calls them yet (M5b
- * and M5c do), and `member-money-journal-writer-census.test.ts` holds that nothing outside the boundary names one.
+ * one legacy credit fact into a `MemberMoneyPlan` that `postMemberMoneyEvent` posts. M5b's door
+ * (`credit-posting.ts`) is the only production caller of the four app plans; `planCreditOutsideSpend` stays
+ * uncalled until M5c. The builders still do not order lots.
  *
  * Every builder that spends or returns credit takes its lot slices from its caller, `{creditLotId, cents}`, in the
  * caller's order, and never orders lots itself: `CREDIT_LOT_USE_ORDER` (`xero-applied-credit-plan.ts`) stays the
@@ -65,11 +66,37 @@ interface CreditCommon {
 /** Where an R09 give-back comes from: the booking's receivable, or the R05 refund debt it already moved to. Never both. */
 export type CreditGrantFrom = { account: "MEMBER_RECEIVABLE" } | { account: "REFUND_PAYABLE"; obligationKey: string };
 
-export interface CreditApproval {
+/** An officer approved it: the request, who asked, who agreed and why. */
+export interface CreditOfficerApproval {
   requestId: string;
   requesterId: string;
   approverId: string;
   reason: string;
+}
+
+/**
+ * No person approved it. Opening credit still uses {@link CreditOfficerApproval} (the posting admin is both
+ * sides). An age-up uses this: the billing run's confirm is the approval, and `requestId` is the adjustment.
+ */
+export interface CreditSystemApproval {
+  system: true;
+  requestId: string;
+  reason: string;
+}
+
+export type CreditApproval = CreditOfficerApproval | CreditSystemApproval;
+
+export const isCreditSystemApproval = (approval: CreditApproval): approval is CreditSystemApproval =>
+  "system" in approval && approval.system === true;
+
+function approvalProblems(approval: CreditApproval | undefined): string | null {
+  if (!approval) return "an R11 grant needs its approval: the request, its requester, its approver and the reason";
+  if (isCreditSystemApproval(approval)) {
+    return blank(approval.requestId) || blank(approval.reason)
+      ? "an R11 grant a system approved needs its request and the reason" : null;
+  }
+  return [approval.requestId, approval.requesterId, approval.approverId, approval.reason].some(blank)
+    ? "an R11 grant needs its approval: the request, its requester, its approver and the reason" : null;
 }
 
 export type CreditGrantFunding = { kind: "GOODWILL" } | { kind: "OWN_MONEY"; receiptAccount: OwnMoneyReceiptAccount };
@@ -123,21 +150,21 @@ export function planCreditGrant(input: CreditGrantInput): MemberMoneyPlan {
       : { account: "MEMBER_RECEIVABLE", debtor, booking };
   } else {
     const { approval, funding } = input;
-    if (!approval || [approval.requestId, approval.requesterId, approval.approverId, approval.reason].some(blank)) {
-      problems.push("an R11 grant needs its approval: the request, its requester, its approver and the reason");
-    }
+    const approvalProblem = approvalProblems(approval);
+    if (approvalProblem) problems.push(approvalProblem);
     const account = funding?.kind === "GOODWILL" ? "GOODWILL"
       : funding?.kind === "OWN_MONEY" ? OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT[funding.receiptAccount] : undefined;
     if (!account) problems.push("an R11 grant is funded by goodwill or by the member's own money, in a known receipt account");
     refuse(problems);
     debit = { account: account! };
-    evidence = { ...evidence, approval: { ...approval } };
+    evidence = { ...evidence, approval: { ...approval! } };
   }
   refuse(problems);
   const eventKey = memberMoneyEventKeys.credit(input.memberCreditId);
+  const approverId = input.rule === "R11" && !isCreditSystemApproval(input.approval) ? input.approval.approverId : null;
   return {
     kind: "CREDIT_GRANT", eventKey, origin: input.origin, reason: input.reason,
-    actorMemberId: input.actorMemberId ?? (input.rule === "R11" ? input.approval.approverId : null),
+    actorMemberId: input.actorMemberId ?? approverId,
     source: creditSource(input.memberCreditId, eventKey),
     legs: [
       { ...debit, type: "amount", side: "DEBIT", amountCents: input.cents, evidence },

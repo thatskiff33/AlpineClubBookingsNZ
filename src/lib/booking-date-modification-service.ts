@@ -762,6 +762,7 @@ export async function modifyBookingDates({
       settlementMethod,
       todayAtClub,
       format,
+      journal,
     }));
     const {
       refundAmountCents,
@@ -827,6 +828,7 @@ export async function modifyBookingDates({
             changeFeeCents: recordedChangeFeeCents,
           }),
           format,
+          journal,
         },
         tx,
       );

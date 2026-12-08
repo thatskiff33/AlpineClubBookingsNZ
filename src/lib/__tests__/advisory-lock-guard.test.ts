@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
@@ -2709,5 +2710,44 @@ describe("the masking rule (#3196, INV-SSOT-004)", () => {
     const sites = collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]);
     expect(sites).toHaveLength(1);
     expect(sites[0]?.line).toBe(source.split("\n").findIndex((line) => line.includes("pg_advisory")) + 1);
+  });
+});
+
+describe("member credit-ledger key on the reduction mint and the charge hook (#4517)", () => {
+  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const between = (text: string, start: string, end: string) => {
+    const from = text.indexOf(start);
+    const to = end ? text.indexOf(end, from + start.length) : -1;
+    return text.slice(from, to === -1 ? undefined : to);
+  };
+
+  it("takes the key at the start of a reduction mint, after the caller's lock(1) and lodge key where that path has one", () => {
+    const mint = between(source("src/lib/member-credit.ts"), "export async function createBookingModificationCredit", "async function postReductionGrant");
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeLessThan(mint.indexOf("memberCredit.create"));
+
+    for (const file of [
+      "src/lib/booking-date-modification-service.ts",
+      "src/lib/booking-guest-removal-service.ts",
+      "src/lib/booking-batch-modification-service.ts",
+    ]) {
+      const door = between(source(file), "export async function", "export async function adminShiftBookingDates");
+      const body = file.endsWith("booking-date-modification-service.ts") ? door : source(file);
+      const mintAt = body.indexOf("await createBookingModificationCredit(");
+      expect(mintAt, file).toBeGreaterThan(body.indexOf("SELECT pg_advisory_xact_lock(1)"));
+      expect(mintAt, file).toBeGreaterThan(body.indexOf("await acquireLodgeCapacityLock("));
+    }
+
+    const review = source("src/lib/manual-refund-task-resolution.ts");
+    expect(review.indexOf("writeEditReviewAccountCredit(")).toBeGreaterThan(review.indexOf("pg_advisory_xact_lock(1)"));
+    expect(review).not.toContain("acquireLodgeCapacityLock");
+    const shift = source("src/lib/booking-date-modification-service.ts").slice(
+      source("src/lib/booking-date-modification-service.ts").indexOf("export async function adminShiftBookingDates"),
+    );
+    expect(shift).not.toContain("createBookingModificationCredit(");
+
+    const hook = source("src/lib/member-money/internal/credit-posting.ts");
+    const applications = between(hook, "export async function postUnjournaledBookingCreditApplications", "export async function listUnjournaledCreditRows");
+    expect(applications.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
   });
 });

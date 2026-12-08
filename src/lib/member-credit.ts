@@ -15,7 +15,15 @@ import { RESTORED_CREDIT_PREFIX, bookingAppliedCreditWhere, buildBookingAppliedC
 import { createAuditLog } from "./audit";
 import { isPrismaUniqueConstraintError } from "./prisma-errors";
 import { withStoreTransaction } from "@/lib/db-transaction";
-import type { BookingJournalContext } from "@/lib/member-money/doors";
+import {
+  postMemberCreditApplication,
+  postMemberCreditGiveBack,
+  postMemberCreditGrant,
+  postMemberCreditGrantReversal,
+  postMemberCreditRestore,
+  type BookingJournalContext,
+} from "@/lib/member-money/doors";
+export type { BookingJournalContext };
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "./payment-transactions";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import logger from "@/lib/logger";
@@ -161,7 +169,9 @@ export async function createCancellationCredit(
   memberId: string,
   amountCents: number,
   bookingId: string,
-  xeroCreditNoteId?: string
+  xeroCreditNoteId?: string,
+  /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no grant. */
+  journal?: BookingJournalContext,
 ): Promise<string> {
   const { id } = await db.memberCredit.create({
     data: {
@@ -185,6 +195,12 @@ export async function createCancellationCredit(
       reason: "Cancellation refund held as account credit.",
     },
   });
+  if (journal) {
+    await postMemberCreditGrant(db, journal, {
+      rule: "R09", memberId, memberCreditId: id, cents: amountCents, bookingId,
+      reason: "Cancellation refund held as account credit.",
+    });
+  }
   return id;
 }
 
@@ -258,6 +274,8 @@ export async function createBookingModificationCredit(
   // A root-client caller gets its own transaction; a caller that already holds one
   // keeps it. The Payment row comes after the member-ledger writes (`INV-LOCK-002`).
   await withStoreTransaction(tx ?? prisma, async (db) => {
+    // After the caller's lock(1) and lodge key, where that path has one (INV-LOCK-002). Re-enters.
+    await lockMemberCreditLedger(memberId, db);
     const existingCredit = await findBookingModificationCredit(
       db,
       bookingModificationId
@@ -270,11 +288,13 @@ export async function createBookingModificationCredit(
         bookingModificationId,
         xeroCreditNoteId,
       });
+      await postReductionGrant(db, journal, existingCredit);
       return;
     }
 
+    let createdId: string;
     try {
-      await db.memberCredit.create({
+      const created = await db.memberCredit.create({
         data: {
           memberId,
           amountCents,
@@ -285,6 +305,7 @@ export async function createBookingModificationCredit(
           xeroCreditNoteId: xeroCreditNoteId ?? null,
         },
       });
+      createdId = created.id;
     } catch (error) {
       if (!isPrismaUniqueConstraintError(error)) {
         throw error;
@@ -304,10 +325,12 @@ export async function createBookingModificationCredit(
         bookingModificationId,
         xeroCreditNoteId,
       });
+      await postReductionGrant(db, journal, replayedCredit);
       // Replay: the allocation happened atomically with the original credit.
       return;
     }
     await syncBookingLedgerCredits({ bookingId, store: db });
+    await postReductionGrant(db, journal, { id: createdId, memberId, amountCents, sourceBookingId: bookingId });
 
     if (paymentId) {
       await lockPaymentForRefundedTotal(db, paymentId);
@@ -319,6 +342,20 @@ export async function createBookingModificationCredit(
         heldBackByTransaction: heldBack.byTransaction, journal,
       });
     }
+  });
+}
+
+/** R09 for a reduction credit, only when the caller resolved a journal. A replay posts the same grant again, which the journal treats as the same event. */
+async function postReductionGrant(
+  db: Prisma.TransactionClient,
+  journal: BookingJournalContext | undefined,
+  credit: { id: string; memberId: string; amountCents: number; sourceBookingId: string | null },
+): Promise<void> {
+  if (!journal || !credit.sourceBookingId || credit.amountCents <= 0) return;
+  await postMemberCreditGrant(db, journal, {
+    rule: "R09", memberId: credit.memberId, memberCreditId: credit.id, cents: credit.amountCents,
+    bookingId: credit.sourceBookingId,
+    reason: `Booking reduction credit for booking ${storedShortBookingId(credit.sourceBookingId)}`,
   });
 }
 
@@ -438,6 +475,7 @@ export async function clampAppliedCreditToBookingPrice(
     bookingId,
     newWorthCents,
     format,
+    journal,
   }: {
     /** The booking OWNER, or null when it is owned by an Organisation (#3369). */
     memberId: string | null;
@@ -451,6 +489,8 @@ export async function clampAppliedCreditToBookingPrice(
     newWorthCents: number;
     /** Club format resolved before the caller's transaction or ledger lock. */
     format: ClubFormat;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
+    journal?: BookingJournalContext;
   },
   tx: Prisma.TransactionClient
 ): Promise<{ appliedCreditCents: number; refundedExcessCents: number }> {
@@ -467,6 +507,7 @@ export async function clampAppliedCreditToBookingPrice(
     giveBackCentsOf: (applied) => applied - Math.max(0, newWorthCents),
     description: `Applied credit returned after booking ${storedShortBookingId(bookingId)} reprice`,
     format,
+    journal,
   }, tx);
 
   return {
@@ -498,7 +539,7 @@ export async function clampAppliedCreditToBookingPrice(
  * `Payment.creditAppliedCents` mirror stays the caller's.
  */
 export async function giveBackAppliedCredit(
-  { memberId, bookingId, giveBackCentsOf, description, format, sourceBookingId }: {
+  { memberId, bookingId, giveBackCentsOf, description, format, sourceBookingId, journal }: {
     memberId: string;
     bookingId: string;
     /**
@@ -514,6 +555,8 @@ export async function giveBackAppliedCredit(
     description: string;
     /** Club format resolved before the caller's transaction or ledger lock. */
     format: ClubFormat;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
+    journal?: BookingJournalContext;
   },
   tx: Prisma.TransactionClient,
 ): Promise<{ appliedCreditCents: number; givenBackCents: number; payment: AppliedCreditGiveBackPayment | null }> {
@@ -539,6 +582,11 @@ export async function giveBackAppliedCredit(
       ...(sourceBookingId ? { sourceBookingId } : {}),
     },
   });
+  if (journal) {
+    await postMemberCreditGiveBack(tx, journal, {
+      memberId, memberCreditId: givenBack.id, cents: givenBackCents, bookingId, reason: description,
+    });
+  }
   await syncBookingLedgerCredits({ bookingId, store: tx });
   await markCashSlicesReturning(tx, { bookingId, cents: givenBackCents, creditRowId: givenBack.id, cause: "give-back" }); // #5204
 
@@ -598,7 +646,7 @@ export async function applyCreditToBooking(
    * (#3565).
    */
   format: ClubFormat,
-  options?: { description?: string },
+  options?: { description?: string; journal?: BookingJournalContext },
 ): Promise<void> {
   validateCreditApplicationAmount(amountCents);
 
@@ -607,7 +655,7 @@ export async function applyCreditToBooking(
   const balance = await getMemberCreditBalance(memberId, tx);
   validateCreditApplicationAgainstBalance(amountCents, balance, format);
 
-  await tx.memberCredit.create({
+  const applied = await tx.memberCredit.create({
     data: {
       memberId,
       amountCents: calculateAppliedCreditAmount(amountCents),
@@ -616,6 +664,12 @@ export async function applyCreditToBooking(
       appliedToBookingId: bookingId,
     },
   });
+  if (options?.journal) {
+    await postMemberCreditApplication(tx, options.journal, {
+      memberId, memberCreditId: applied.id, cents: amountCents, bookingId,
+      reason: options.description ?? buildBookingAppliedCreditDescription(bookingId),
+    });
+  }
   await syncBookingLedgerCredits({ bookingId, store: tx });
 }
 
@@ -657,6 +711,8 @@ export async function restoreCreditFromBooking(
   tx?: Prisma.TransactionClient,
   restoreAmountCentsOverride?: number,
   cashReturn?: CashReturnClearing,
+  /** Resolved before the caller's transaction. A restore posts only when `tx` was passed as well. */
+  journal?: BookingJournalContext,
 ): Promise<number> {
   const db = tx || prisma;
   // #3792: the member ledger lock, before the read, so the inbound Xero
@@ -718,6 +774,18 @@ export async function restoreCreditFromBooking(
   // written and no credit was restored on THIS call.
   if (inserted.count === 0) {
     return 0;
+  }
+  if (tx && journal) {
+    const restored = await db.memberCredit.findUnique({
+      where: { restoredFromBookingId: bookingId },
+      select: { id: true },
+    });
+    if (restored) {
+      await postMemberCreditRestore(db, journal, {
+        memberId, restoreRowId: restored.id, cents: amount, bookingId,
+        reason: "Restored applied credit from cancellation",
+      });
+    }
   }
   await handBackRestoredCashCredit(tx, bookingId, amount, cashReturn); // #5204: overpayment cents go back with it, same tx
   return amount;
@@ -854,7 +922,7 @@ export const OPENING_CREDIT_REVERSED_DESCRIPTION = "Opening credit reversed";
 
 export async function postOpeningCreditRows(
   tx: Prisma.TransactionClient,
-  input: { batchId: string; approvedById: string; credits: readonly OpeningCreditRowInput[] },
+  input: { batchId: string; approvedById: string; credits: readonly OpeningCreditRowInput[]; journal?: BookingJournalContext },
 ) {
   for (const credit of input.credits) {
     if (!Number.isSafeInteger(credit.amountCents) || credit.amountCents <= 0) {
@@ -871,6 +939,18 @@ export async function postOpeningCreditRows(
       openingCreditBatchId: input.batchId,
     })),
   });
+  if (!input.journal) return;
+  const granted = await tx.memberCredit.findMany({
+    where: { openingCreditBatchId: input.batchId, amountCents: { gt: 0 } },
+    select: { id: true, memberId: true, amountCents: true, description: true },
+  });
+  for (const row of granted) {
+    await postMemberCreditGrant(tx, input.journal, {
+      rule: "R11", memberId: row.memberId, memberCreditId: row.id, cents: row.amountCents,
+      reason: row.description, classification: "opening",
+      approval: { requestId: input.batchId, requesterId: input.approvedById, approverId: input.approvedById, reason: row.description },
+    });
+  }
 }
 
 /**
@@ -884,8 +964,11 @@ export async function reverseOpeningCreditRows(
   input: {
     batchId: string;
     approvedById: string;
-    credits: readonly { memberId: string; amountCents: number }[];
+    credits: readonly { id?: string; memberId: string; amountCents: number }[];
     format: ClubFormat;
+    /** Resolved before the caller's transaction. A grant the journal never recorded is left unused. */
+    journal?: BookingJournalContext;
+    reason?: string;
   },
 ) {
   for (const credit of input.credits) {
@@ -901,6 +984,13 @@ export async function reverseOpeningCreditRows(
       openingCreditBatchId: input.batchId,
     })),
   });
+  if (!input.journal) return;
+  for (const credit of input.credits) {
+    if (!credit.id) continue;
+    await postMemberCreditGrantReversal(tx, input.journal, {
+      memberCreditId: credit.id, reason: input.reason ?? OPENING_CREDIT_REVERSED_DESCRIPTION, actorMemberId: input.approvedById,
+    });
+  }
 }
 
 async function findAdminAdjustmentRequestByIdempotencyKey(

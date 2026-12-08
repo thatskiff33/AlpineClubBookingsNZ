@@ -30,6 +30,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { giveBackPaidReductionCredit } from "@/lib/booking-modify-credit-give-back";
+import type { BookingJournalContext } from "@/lib/member-credit";
 import type { PaidReductionCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { NO_FOLDED_WAITING_ASKS, type FoldedWaitingAsks } from "@/lib/unpaid-ask-offset-marker";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -189,6 +190,7 @@ export async function applyPaymentAdjustments(
     settlementMethod,
     todayAtClub,
     format,
+    journal,
     appliedCreditReturnedByCaller = false,
     reductionUntiered = false,
     changeFeeRecordedByCaller = false,
@@ -205,6 +207,8 @@ export async function applyPaymentAdjustments(
     todayAtClub: CalendarDate;
     /** #3809: resolved before the transaction, for the give-back's ledger lock. */
     format: ClubFormat;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
+    journal?: BookingJournalContext;
     /**
      * #3827 (owner decision D-3813-5): the caller returns the applied credit
      * itself, in full and untiered - a guest's acceptance re-price, which is not
@@ -282,6 +286,7 @@ export async function applyPaymentAdjustments(
           todayAtClub,
           format,
           untiered: reductionUntiered,
+          journal,
         })
       : null;
   const xeroRefundAmountCents =
@@ -474,6 +479,7 @@ export async function applyLifecycleTransitions(
     newFinalPriceCents,
     feeRecordedByThisEditCents,
     format,
+    journal,
     guestsForPricing,
     skipBookingLifecycleRules,
     reviewUpdate,
@@ -491,6 +497,8 @@ export async function applyLifecycleTransitions(
      */
     feeRecordedByThisEditCents: number;
     format: ClubFormat;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
+    journal?: BookingJournalContext;
     guestsForPricing: Array<{ isMember: boolean }>;
     skipBookingLifecycleRules: boolean;
     reviewUpdate?: GuestPlan["reviewUpdate"];
@@ -605,7 +613,7 @@ export async function applyLifecycleTransitions(
     );
     if (appliedBeforeClamp > 0) {
       const clamp = await clampAppliedCreditToBookingPrice(
-        { memberId: bookingOwner(booking).memberId, bookingId, newWorthCents, format },
+        { memberId: bookingOwner(booking).memberId, bookingId, newWorthCents, format, journal },
         tx,
       );
       appliedCreditCents = clamp.appliedCreditCents;

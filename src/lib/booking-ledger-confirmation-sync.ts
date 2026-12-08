@@ -6,7 +6,7 @@ import { loadFeesAddedToAmountOwed } from "@/lib/booking-finished-stay-correctio
 import { bookingHasConfirmationLines } from "@/lib/booking-ledger-read";
 import { buildBookingLedgerRows, writeBookingLedgerRows, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { postBookingLedgerJournal, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postBookingLedgerJournal, postUnjournaledBookingCreditApplications, type BookingJournalContext } from "@/lib/member-money/doors";
 
 /**
  * One charge poster after a successful PAID claim (INV-PAY-047). The caller
@@ -50,6 +50,8 @@ export async function postBookingConfirmationLedgerLines(
       event: { kind: "confirmation" },
       postingKeys: ledgerRows.flatMap((row) => (row.postingKey ? [row.postingKey] : [])),
     });
+    // An apply that ran before this charge left its row unjournaled. Same row, one event.
+    await postUnjournaledBookingCreditApplications(tx, journal, booking.id);
   }
 }
 
