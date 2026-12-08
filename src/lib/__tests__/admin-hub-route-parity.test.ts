@@ -497,10 +497,25 @@ describe("the census covers what it says", () => {
 
   it("probes every registry page, and nearly every one has a hub path of its own", () => {
     expect(ADMIN_PAGES.length).toBeGreaterThan(100);
-    // Only Home's dashboard is its hub's root, so its hub path is its old path.
-    expect(ADMIN_PAGES.filter((page) => page.hubPath === page.oldPath).map((page) => page.id)).toEqual([
-      "dashboard",
-    ]);
+    // Home's dashboard and each other hub's landing share one path: the hub root.
+    expect(
+      ADMIN_PAGES.filter((page) => page.hubPath === page.oldPath)
+        .map((page) => page.id)
+        .sort(),
+    ).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
   });
 
   it("has an oracle that refuses and admits, rather than one answer for everyone", () => {
@@ -514,7 +529,9 @@ describe("the census covers what it says", () => {
 
 describe("every page's OLD path answers exactly as main's hand-written map did", () => {
   it("for the page, a child, its trailing slash and every directory above it", () => {
-    const drift = ADMIN_PAGES.flatMap((page) =>
+    // Landings are new roots. Their admission is the exact-path rule, which
+    // main's hand-written map did not have, so they are not part of this oracle.
+    const drift = ADMIN_PAGES.filter((page) => page.kind !== "landing").flatMap((page) =>
       [concrete(page.oldPath), ...probesFor(concrete(page.oldPath))].flatMap((probe) =>
         differences(pageLabel(page, probe), actualAnswer(probe), oracleAnswer(probe)),
       ),
@@ -552,7 +569,7 @@ describe("every page's OLD path answers exactly as main's hand-written map did",
 
 describe("every page's HUB path answers exactly as its old path did on main", () => {
   it("for the page, a child, its trailing slash and every directory above it", () => {
-    const drift = ADMIN_PAGES.flatMap((page) =>
+    const drift = ADMIN_PAGES.filter((page) => page.kind !== "landing").flatMap((page) =>
       twinProbes(page).flatMap(([oldProbe, hubProbe]) =>
         differences(
           `${pageLabel(page, hubProbe)} (twin of ${oldProbe})`,
@@ -631,6 +648,21 @@ describe("the route map's order", () => {
     );
   });
 
+  it("keeps each hub landing from being the first match for a page beneath it", () => {
+    const landings = ADMIN_PAGES.filter((page) => page.kind === "landing");
+    expect(landings).toHaveLength(9);
+    const captured = ADMIN_PAGES.filter((page) => page.kind !== "landing").flatMap((page) =>
+      [page.oldPath, page.hubPath].map(concrete).flatMap((pathname) => {
+        const root = landings.find(
+          (landing) => landing.hub === page.hub && nestsUnder(pathname, landing.hubPath),
+        );
+        if (!root || pathname === root.hubPath) return [];
+        return firstMatch(pathname)?.prefix === root.hubPath ? [pathname] : [];
+      }),
+    );
+    expect(captured).toEqual([]);
+  });
+
   it("catches a shorter prefix moved ahead", () => {
     const setup = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/setup")!;
     const reordered = [setup, ...ADMIN_ROUTE_MAP.filter((entry) => entry !== setup)];
@@ -643,12 +675,26 @@ describe("the route map's order", () => {
 /**
  * The C2 transition, stated structurally as well as behaviourally: the OLD half
  * the generator emits IS main's hand-written page half, entry for entry, plus an
- * explicit `overview` entry for each of the three directories that used to rely
- * on the catch-all (which answers `overview` too). Set equality plus the
+ * explicit `overview` entry for the three directories that used to rely on the
+ * catch-all (which answers `overview` too) and for each hub landing root. Set
+ * equality plus the
  * ordering census means every old path resolves as it did, not just the probes.
  */
 describe("the generated old half is main's hand-written page half", () => {
-  const EXPLICIT_OVERVIEW = ["/admin/ai-diagnostics", "/admin/dashboard", "/admin/testing"];
+  const EXPLICIT_OVERVIEW = [
+    "/admin/ai-diagnostics",
+    "/admin/booking-desk",
+    "/admin/dashboard",
+    "/admin/finance",
+    "/admin/lodge-ops",
+    "/admin/membership",
+    "/admin/messages",
+    "/admin/rules",
+    "/admin/settings",
+    "/admin/system",
+    "/admin/testing",
+    "/admin/website",
+  ];
 
   it("leaves out of the comparison only prefixes of retired pages", () => {
     const retired: readonly string[] = ADMIN_RETIRED_PAGES.map((page) => page.oldPath);
@@ -870,16 +916,11 @@ describe("the Messages & email hub keeps each page's own admission (C8 #4805)", 
   });
 
   it("names every page of the hub, each moved, on its own area's ordinary admission", () => {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "messages" && page.kind !== "landing");
     expect(
-      ADMIN_PAGES.filter((page) => page.hub === "messages").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.area,
-        page.flags,
-      ]),
+      pages.map((page) => [page.id, page.oldPath, page.hubPath, page.area, page.flags]),
     ).toEqual(MESSAGES);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "messages")) {
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
     }
@@ -899,9 +940,10 @@ describe("the Messages & email hub keeps each page's own admission (C8 #4805)", 
     }
   });
 
-  it("gives the hub's root no rule, so each hub path resolves through its own page's", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/messages");
-    expect(firstMatch("/admin/messages")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, so each page beneath keeps its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/messages");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/messages")?.prefix).toBe("/admin/messages");
     expect(getRequiredFeaturesForPath("/admin/messages")).toEqual([]);
     for (const [id, oldPath, hubPath, area] of MESSAGES) {
       const entry = firstMatch(concrete(hubPath));
@@ -973,15 +1015,9 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
   });
 
   it("names every page of the hub, each moved, on the bookings area's ordinary admission", () => {
-    expect(
-      ADMIN_PAGES.filter((page) => page.hub === "bookings").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.flags,
-      ]),
-    ).toEqual(BOOKINGS);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "bookings")) {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "bookings" && page.kind !== "landing");
+    expect(pages.map((page) => [page.id, page.oldPath, page.hubPath, page.flags])).toEqual(BOOKINGS);
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
       expect(page.area, page.id).toBe("bookings");
@@ -1008,9 +1044,10 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
     }
   });
 
-  it("gives the hub's root no rule, and matching stops at a segment boundary", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/booking-desk");
-    expect(firstMatch("/admin/booking-desk")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, and matching stops at a segment boundary", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/booking-desk");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/booking-desk")?.prefix).toBe("/admin/booking-desk");
     expect(getRequiredFeaturesForPath("/admin/booking-desk")).toEqual([]);
     expect(firstMatch("/admin/book")?.prefix).toBe("/admin/book");
     expect(firstMatch("/admin/bookings")?.prefix).toBe("/admin/bookings");
@@ -1181,7 +1218,7 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     admission === "rooms-beds-or" ? ["lodge", "bookings"] : [area];
 
   it("names every page of the hub, each moved, with its own area and admission", () => {
-    const lodge = ADMIN_PAGES.filter((page) => page.hub === "lodge-ops");
+    const lodge = ADMIN_PAGES.filter((page) => page.hub === "lodge-ops" && page.kind !== "landing");
     expect(
       lodge.map((page) => [page.id, page.oldPath, page.hubPath, page.area, page.admission, page.flags]),
     ).toEqual(LODGE);
@@ -1248,9 +1285,10 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     }
   });
 
-  it("gives the hub's root no rule, so each hub path resolves through its own page's", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/lodge-ops");
-    expect(firstMatch("/admin/lodge-ops")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, so each page beneath keeps its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/lodge-ops");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/lodge-ops")?.prefix).toBe("/admin/lodge-ops");
     expect(getRequiredFeaturesForPath("/admin/lodge-ops")).toEqual([]);
     for (const [id, oldPath, hubPath, area] of LODGE) {
       const entry = firstMatch(concrete(hubPath));
@@ -1399,7 +1437,7 @@ describe("the Club settings hub keeps each moved page's own admission (C12 #4809
     expect(mismatches(ADMIN_PAGES)).toEqual([]);
     expect(admissionDrift(ADMIN_PAGES)).toEqual([]);
     expect(
-      ADMIN_PAGES.filter((page) => page.hub === "settings").map((page) => page.id),
+      ADMIN_PAGES.filter((page) => page.hub === "settings" && page.kind !== "landing").map((page) => page.id),
     ).toEqual(SETTINGS.map(([id]) => id));
   });
 
@@ -1513,7 +1551,8 @@ describe("the Club settings hub keeps each moved page's own admission (C12 #4809
     }
     // Nor does the hub root, or a path that only shares the page's spelling.
     expect(canOpenAdminPath(only("finance", "edit"), "/admin/settings/club-format-x")).toBe(false);
-    expect(canOpenAdminPath(only("finance", "edit"), "/admin/settings")).toBe(false);
+    // Integrations is a finance page of this hub, so the landing opens.
+    expect(canOpenAdminPath(only("finance", "edit"), "/admin/settings")).toBe(true);
   });
 
   it("matches Finance Setup ahead of Setup, at both paths", () => {
@@ -1523,9 +1562,10 @@ describe("the Club settings hub keeps each moved page's own admission (C12 #4809
     expect(firstMatch("/admin/settings/setup/foundations")?.area).toBe("support");
   });
 
-  it("gives the hub's root no rule, so it grants nothing of its own", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/settings");
-    expect(firstMatch("/admin/settings")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, which grants nothing of its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/settings");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/settings")?.prefix).toBe("/admin/settings");
     expect(getRequiredFeaturesForPath("/admin/settings")).toEqual([]);
   });
 
@@ -1621,16 +1661,10 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
   });
 
   it("names every page of the hub, each moved, on ordinary membership admission", () => {
-    expect(ADMIN_PAGES.filter((page) => page.hub === "members")).toHaveLength(16);
-    expect(
-      ADMIN_PAGES.filter((page) => page.hub === "members").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.flags,
-      ]),
-    ).toEqual(MEMBERS);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "members")) {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "members" && page.kind !== "landing");
+    expect(pages).toHaveLength(16);
+    expect(pages.map((page) => [page.id, page.oldPath, page.hubPath, page.flags])).toEqual(MEMBERS);
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
       expect(page.area, page.id).toBe("membership");
@@ -1658,9 +1692,10 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
     }
   });
 
-  it("gives the hub's root no rule, and keeps the induction gate on induction alone", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/membership");
-    expect(firstMatch("/admin/membership")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, and keeps the induction gate on induction alone", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/membership");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/membership")?.prefix).toBe("/admin/membership");
     expect(getRequiredFeaturesForPath("/admin/membership")).toEqual([]);
     expect(getRequiredFeaturesForPath("/admin/membership/induction")).toEqual(["induction"]);
     expect(getRequiredFeaturesForPath("/admin/membership/members")).toEqual([]);

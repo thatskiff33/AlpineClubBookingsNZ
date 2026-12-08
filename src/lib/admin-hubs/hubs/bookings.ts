@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
  * Bookings. The prefix is not `bookings`: `/admin/bookings` is already the
@@ -10,6 +10,15 @@ export const BOOKINGS_HUB = defineHub({
   label: "Bookings",
   prefix: "booking-desk",
   pages: [
+    {
+      id: "bookings-landing",
+      label: "Bookings",
+      oldPath: hubRoot("booking-desk"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "bookings",
       label: "Bookings",

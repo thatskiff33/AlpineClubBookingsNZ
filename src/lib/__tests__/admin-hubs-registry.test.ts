@@ -313,6 +313,9 @@ describe("each entry's admission is what today's code gives its old path", () =>
 
     const drift: string[] = [];
     for (const page of ADMIN_PAGES) {
+      // A landing opens when any page of its hub does, not when its own
+      // overview area does. That rule is tested with the hub menu.
+      if (page.kind === "landing") continue;
       const probe = resolverPath(page);
       for (const grid of grids) {
         const actual = canOpenAdminPath(
@@ -525,6 +528,7 @@ describe("the hub prefix census", () => {
   it("lets a hub own the pages that have moved under it, and no others", () => {
     // C5 (#4802) moved every Finance page, so their files sit under the hub.
     const financeHubPaths = [
+      "/admin/finance",
       "/admin/finance/payments",
       "/admin/finance/internet-banking",
       "/admin/finance/refund-requests",
@@ -542,7 +546,9 @@ describe("the hub prefix census", () => {
     const pages = ADMIN_PAGES.map((page) =>
       page.id === "payments" ? { ...page, moved: false } : page,
     );
-    expect(ownedPagePaths("finance", pages)).toEqual(financeHubPaths.slice(1));
+    expect(ownedPagePaths("finance", pages)).toEqual(
+      financeHubPaths.filter((path) => path !== "/admin/finance/payments"),
+    );
     expect(hubPrefixCollisions("finance", ownedBy("finance", pages))).toEqual([
       "the existing page /admin/finance/payments sits under it",
     ]);
@@ -553,6 +559,7 @@ describe("the hub prefix census", () => {
     // console's bookings-OR-finance rule followed it there, generated from its
     // entry, so it is the hub's own rule and no collision.
     expect(ownedPagePaths("rules")).toEqual([
+      "/admin/rules",
       "/admin/rules/fees",
       "/admin/rules/fee-configuration",
       "/admin/rules/seasons",
@@ -580,6 +587,7 @@ describe("the hub prefix census", () => {
     // any-admin admission and the AI pages' module gates followed them there,
     // generated from their entries, so they are the hub's own rules.
     expect(ownedPagePaths("system")).toEqual([
+      "/admin/system",
       "/admin/system/health",
       "/admin/system/issue-reports",
       "/admin/system/stuck-states",
@@ -608,6 +616,7 @@ describe("the hub prefix census", () => {
     // root: each page's area, and the Communications, Member Notices and
     // Message Board module gates, followed it there as a rule of its own.
     expect(ownedPagePaths("messages")).toEqual([
+      "/admin/messages",
       "/admin/messages/notifications",
       "/admin/messages/communications",
       "/admin/messages/notices",
@@ -619,8 +628,9 @@ describe("the hub prefix census", () => {
       "/admin/messages/notification-rules",
       "/admin/messages/notification-recipients",
     ]);
-    expect(adminHubOwnedPaths("messages")).not.toContain("/admin/messages");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/messages");
+    expect(adminHubOwnedPaths("messages")).toContain("/admin/messages");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/messages");
+    expect(getAdminRouteRequirement("/admin/messages", "GET")?.area).toBe("overview");
     expect(hubPrefixCollisions("messages", ownedBy("messages"))).toEqual([]);
     // Owning nothing, the moved pages and the rules generated for them are reported.
     const unowned = hubPrefixCollisions("messages").join("\n");
@@ -635,6 +645,7 @@ describe("the hub prefix census", () => {
     // permission area, so no rule is generated AT its root. The induction
     // module gate followed the three induction pages there as a rule of its own.
     expect(ownedPagePaths("members")).toEqual([
+      "/admin/membership",
       "/admin/membership/members",
       "/admin/membership/members/[id]",
       "/admin/membership/members/[id]/merge",
@@ -652,8 +663,9 @@ describe("the hub prefix census", () => {
       "/admin/membership/subscription-lockout",
       "/admin/membership/subscription-categories",
     ]);
-    expect(adminHubOwnedPaths("members")).not.toContain("/admin/membership");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/membership");
+    expect(adminHubOwnedPaths("members")).toContain("/admin/membership");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/membership");
+    expect(getAdminRouteRequirement("/admin/membership", "GET")?.area).toBe("overview");
     // The hub's key is `members`; the prefix the census probes is `membership`.
     expect(hubPrefixCollisions("membership", ownedBy("members"))).toEqual([]);
     // Owning nothing, the moved pages and the rules generated for them are reported.
@@ -669,6 +681,7 @@ describe("the hub prefix census", () => {
     // stays the overview catch-all. The bed-allocation and waitlist module
     // gates followed their pages and are owned with them.
     expect(ownedPagePaths("bookings")).toEqual([
+      "/admin/booking-desk",
       "/admin/booking-desk/bookings",
       "/admin/booking-desk/booking-requests",
       "/admin/booking-desk/booking-approvals",
@@ -680,8 +693,8 @@ describe("the hub prefix census", () => {
       "/admin/booking-desk/waitlist",
     ]);
     expect(getAdminRouteRequirement("/admin/booking-desk", "GET")?.area).toBe("overview");
-    expect(adminHubOwnedPaths("bookings")).not.toContain("/admin/booking-desk");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/booking-desk");
+    expect(adminHubOwnedPaths("bookings")).toContain("/admin/booking-desk");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/booking-desk");
     expect(hubPrefixCollisions("booking-desk", ownedBy("bookings"))).toEqual([]);
     const unowned = hubPrefixCollisions("booking-desk").join("\n");
     expect(unowned).toMatch(/\/admin\/booking-desk\/bed-allocation \(bedAllocation prefix\) sits under it/);
@@ -697,6 +710,7 @@ describe("the hub prefix census", () => {
     // catch-all. Each page's module gate followed it and is owned with it.
     const owned = ownedPagePaths("lodge-ops");
     expect(owned).toEqual([
+      "/admin/lodge-ops",
       "/admin/lodge-ops/lodges",
       "/admin/lodge-ops/lodges/[id]",
       "/admin/lodge-ops/lodges/[id]/central-lodge",
@@ -725,12 +739,14 @@ describe("the hub prefix census", () => {
       "/admin/lodge-ops/lockers",
       "/admin/lodge-ops/calendar",
     ]);
-    expect(owned).not.toContain("/admin/lodge-ops");
-    expect(ADMIN_PAGES.filter((entry) => entry.hub === "lodge-ops" && !entry.moved)).toEqual([]);
+    expect(owned).toContain("/admin/lodge-ops");
+    expect(
+      ADMIN_PAGES.filter((entry) => entry.hub === "lodge-ops" && !entry.moved).map((entry) => entry.id),
+    ).toEqual(["lodge-ops-landing"]);
     expect(getAdminRouteRequirement("/admin/lodge-ops", "GET")?.area).toBe("overview");
     expect(hubPrefixCollisions("lodge-ops", ownedBy("lodge-ops"))).toEqual([]);
-    expect(adminHubOwnedPaths("lodge-ops")).not.toContain("/admin/lodge-ops");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/lodge-ops");
+    expect(adminHubOwnedPaths("lodge-ops")).toContain("/admin/lodge-ops");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/lodge-ops");
     const unowned = hubPrefixCollisions("lodge-ops").join("\n");
     expect(unowned).toMatch(/the existing page \/admin\/lodge-ops\/display sits under it/);
     expect(unowned).toMatch(/the existing page \/admin\/lodge-ops\/lodge sits under it/);
@@ -761,9 +777,12 @@ describe("the hub prefix census", () => {
       "alpine-server-setup",
       "video-meetings-setup",
     ]);
-    expect(settings.filter((entry) => !entry.moved)).toEqual([]);
+    expect(settings.filter((entry) => !entry.moved).map((entry) => entry.id)).toEqual([
+      "settings-landing",
+    ]);
     const owned = ownedPagePaths("settings");
     expect(owned).toEqual([
+      "/admin/settings",
       "/admin/settings/setup",
       "/admin/settings/setup/finance",
       "/admin/settings/setup/foundations",
@@ -781,9 +800,10 @@ describe("the hub prefix census", () => {
       "/admin/settings/alpine-server/setup",
       "/admin/settings/video-meetings/setup",
     ]);
-    // The hub root is no page and no rule: it grants nothing of its own.
-    expect(owned).not.toContain("/admin/settings");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/settings");
+    // The hub root is the landing: overview on the map, and owned with the hub.
+    expect(owned).toContain("/admin/settings");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/settings");
+    expect(getAdminRouteRequirement("/admin/settings", "GET")?.area).toBe("overview");
     expect(hubPrefixCollisions("settings", ownedBy("settings"))).toEqual([]);
     // Unmoved in the registry, so the file under the hub is not the hub's.
     const pages = ADMIN_PAGES.map((page) =>
@@ -844,11 +864,24 @@ describe("the entries' shape", () => {
     expect(drift).toEqual([]);
   });
 
-  it("lets only Home's dashboard be a hub root; every other root is left for C13's landing page", () => {
+  it("lets Home's dashboard and each other hub's landing be that hub's root", () => {
     const roots = ADMIN_PAGES.filter((page) =>
       ADMIN_HUBS.some((hub) => page.hubPath === hubRoot(hub.prefix)),
     ).map((page) => page.id);
-    expect(roots).toEqual(["dashboard"]);
+    expect(roots.sort()).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
   });
 
   it("has moved the Website, Finance, Fees & booking rules, Help & system, Messages & email, Bookings, Members, Lodge and Club settings hubs, and nothing else (C4 #4801, C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807, C11 #4808, C12 #4809)", () => {
@@ -984,11 +1017,24 @@ describe("the entries' shape", () => {
     );
     // Each of those hubs moved whole: no page of theirs was left behind. Club
     // settings moved in two parts (C12 #4809), the setup pages and the four
-    // wizards first and its other nine pages second. The only unmoved pages are
-    // Home's.
+    // wizards first and its other nine pages second. What remains unmoved is
+    // Home's dashboard and each other hub's landing (C13 #4810).
     expect(
       new Set(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.hub)),
-    ).toEqual(new Set(["dashboard"]));
+    ).toEqual(
+      new Set([
+        "dashboard",
+        "bookings",
+        "rules",
+        "finance",
+        "members",
+        "lodge-ops",
+        "website",
+        "messages",
+        "system",
+        "settings",
+      ]),
+    );
   });
 
   /**
@@ -1095,15 +1141,20 @@ describe("which pages are menu and palette destinations", () => {
 
   it("classifies every page from its path and its file", () => {
     const drift = ADMIN_PAGES.flatMap((page) => {
-      const expected = page.oldPath.startsWith("/admin/testing/")
-        ? "test"
-        : isRedirectStub(page)
-          ? "stub"
-          : page.oldPath.endsWith("/print")
-            ? "print"
-            : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
-              ? "detail"
-              : "page";
+      const hub = ADMIN_HUBS.find((candidate) => candidate.key === page.hub);
+      const landingRoot =
+        hub !== undefined && hub.key !== "dashboard" && page.oldPath === hubRoot(hub.prefix);
+      const expected = landingRoot
+        ? "landing"
+        : page.oldPath.startsWith("/admin/testing/")
+          ? "test"
+          : isRedirectStub(page)
+            ? "stub"
+            : page.oldPath.endsWith("/print")
+              ? "print"
+              : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
+                ? "detail"
+                : "page";
       return expected === page.kind ? [] : [`${page.id}: registry ${page.kind}, expected ${expected}`];
     });
     expect(drift).toEqual([]);
@@ -1124,7 +1175,7 @@ describe("which pages are menu and palette destinations", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.kind === "test").map((page) => page.id),
     ).toEqual(["testing-route-error"]);
-    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(18);
+    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(27);
   });
 });
 
@@ -2295,8 +2346,10 @@ describe("the registry is inert", () => {
       "#4962: pins the manual refund queue to the Payments page's adminHref",
     "src/lib/__tests__/admin-work-queue-census.test.ts":
       "#4962: resolves the dashboard's adminHref links to find a stray queue link",
-    "src/components/admin-sidebar-controls.tsx":
-      "C14: the role menu lists one link per hub, in registry order, at the hub root",
+    "src/lib/admin-hub-menu.ts":
+      "C13 (#4810): the hub menu, the palette's landings and each landing page filter ADMIN_MENU_DESTINATIONS",
+    "src/components/admin/hub-landing.tsx":
+      "C13 (#4810): a hub landing lists the pages of that hub this officer can already open",
     "src/lib/admin-page-revalidation.ts": "C3: revalidateAdminPage revalidates a page's file path",
     "src/components/help-widget/help-widget-admin.tsx":
       "C3: admin help reads the pathname through canonicalAdminPathname",

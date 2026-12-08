@@ -141,8 +141,8 @@ export interface AdminMenuDestination {
 /**
  * Every menu destination (`isAdminMenuDestination`), in hub order, linked as
  * `adminHref` links it under today's switch. The command palette's index is
- * built from it (S2 #4797), and C13's hub menu will be: neither keeps a page
- * list of its own.
+ * built from it (S2 #4797). C13's hub menu (`src/lib/admin-hub-menu.ts`)
+ * filters this same list and is not imported here.
  */
 export const ADMIN_MENU_DESTINATIONS: readonly AdminMenuDestination[] = ADMIN_PAGES.filter(
   isAdminMenuDestination,

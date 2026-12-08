@@ -19,9 +19,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { ADMIN_HUBS } from "@/lib/admin-hubs";
-import { hubRoot } from "@/lib/admin-hubs/define";
 import { openAdminCommandPalette } from "@/lib/admin-command-palette-events";
+import { hubMenuModel } from "@/lib/admin-hub-menu";
+import type { FeatureFlags } from "@/config/schema";
+import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { useClubTime } from "@/components/club-time-provider";
 import { useAdminQueueRefresh } from "@/hooks/use-admin-queue-refresh";
 import {
   ZERO_ADMIN_PENDING_COUNTS,
@@ -252,27 +254,76 @@ export function MenuRoleSwitcher({
 }
 
 /**
- * One link per hub the role menu kept, in registry order (C14 #4811). The hub
- * list C13 would render is not in this tree, so this is that list.
+ * One link per hub the role menu kept that still has a page this officer can
+ * open, in registry order (C14 #4811, C13 #4810). A hub with nothing visible
+ * is left out. The highlight is the hub that owns the path.
  */
 export function HubMenuLinks({
   keys,
+  features,
+  permissionMatrix,
+  isFullAdmin,
   onNavigate,
 }: {
   keys: readonly string[];
+  features: FeatureFlags;
+  permissionMatrix?: AdminPermissionMatrix;
+  isFullAdmin?: boolean;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const hubs = ADMIN_HUBS.filter((hub) => keys.includes(hub.key));
+  const clubToday = useClubTime().today();
+  const { counts, status, retry } = usePendingCounts();
+  const menu = hubMenuModel(
+    keys,
+    features,
+    permissionMatrix,
+    isFullAdmin,
+    clubToday,
+    counts,
+    status,
+  );
+  return (
+    <HubMenuLinkList
+      rows={menu.rows}
+      pathname={pathname}
+      homeCountsFailed={menu.homeCountsFailed}
+      homeCountsPartial={menu.homeCountsPartial}
+      onRetry={retry}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+export function HubMenuLinkList({
+  rows,
+  pathname,
+  homeCountsFailed,
+  homeCountsPartial,
+  onRetry,
+  onNavigate,
+}: {
+  rows: ReturnType<typeof hubMenuModel>["rows"];
+  pathname: string;
+  homeCountsFailed: boolean;
+  homeCountsPartial: boolean;
+  onRetry: () => void;
+  onNavigate?: () => void;
+}) {
   return (
     <nav aria-label="Admin sections" className="flex flex-col gap-0.5">
-      {hubs.map((hub) => {
-        const href = hubRoot(hub.prefix);
-        const active = pathname === href || pathname.startsWith(`${href}/`);
+      {homeCountsFailed ? (
+        <PendingCountsError retry={onRetry} partial={homeCountsPartial} />
+      ) : null}
+      {rows.map((hub) => {
+        const active = pathname === hub.href || pathname.startsWith(`${hub.href}/`);
+        const badgeClasses = hub.badge?.danger
+          ? "bg-danger text-danger-foreground"
+          : "bg-warning text-warning-foreground";
         return (
           <Link
             key={hub.key}
-            href={href}
+            href={hub.href}
             onClick={onNavigate}
             className={cn(
               "flex items-center rounded-md px-3 py-2 text-sm font-medium transition-colors",
@@ -281,7 +332,17 @@ export function HubMenuLinks({
                 : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
             )}
           >
-            {hub.label}
+            <span className="flex-1">{hub.label}</span>
+            {hub.badge ? (
+              <span
+                className={cn(
+                  "ml-auto inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-xs font-semibold",
+                  badgeClasses,
+                )}
+              >
+                {hub.badge.count > 99 ? "99+" : hub.badge.count}
+              </span>
+            ) : null}
           </Link>
         );
       })}

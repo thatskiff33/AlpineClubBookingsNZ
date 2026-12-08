@@ -31,6 +31,8 @@ export type AdminPageAdmission =
  * reached from one, or not at all.
  *
  * - `page`: a screen an officer opens on purpose.
+ * - `landing`: the hub's own root (C13 #4810). The hub menu links the hub here.
+ *   It is not a page inside itself: `isAdminMenuDestination` stays `kind === "page"`.
  * - `detail`: one record's screen, reached from its list: any `[param]` path,
  *   and a static path that names its record in the query and cannot open
  *   without it (`display/preview`, S2 #4797).
@@ -38,7 +40,7 @@ export type AdminPageAdmission =
  * - `stub`: a `page.tsx` that only redirects, kept so old links still work.
  * - `test`: a test-only probe that 404s in production.
  */
-export type AdminPageKind = "page" | "detail" | "print" | "stub" | "test";
+export type AdminPageKind = "page" | "landing" | "detail" | "print" | "stub" | "test";
 
 /** One page as a hub fragment writes it. Omitted fields take the defaults below. */
 export interface AdminHubPageInput {
@@ -86,8 +88,8 @@ export interface AdminHubPageInput {
   readonly anchors?: readonly string[];
   /**
    * The page IS its hub's root URL, instead of keeping its directory under the
-   * hub prefix. Only Home's dashboard does this; every other hub root is left
-   * for C13's hub landing page.
+   * hub prefix. Home's dashboard does this, and so does every other hub's
+   * landing (C13 #4810).
    */
   readonly landing?: true;
   /** Whether C4–C12 has moved the page's directory under its hub yet. */
@@ -135,7 +137,7 @@ export function defineHub<const H extends AdminHubInput>(hub: H): H {
 }
 
 /** `/admin/<prefix>`, the root every one of the hub's paths sits under. */
-export function hubRoot(prefix: string): string {
+export function hubRoot(prefix: string): `/admin/${string}` {
   return `/admin/${prefix}`;
 }
 

@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /** Finance. */
 export const FINANCE_HUB = defineHub({
@@ -6,6 +6,15 @@ export const FINANCE_HUB = defineHub({
   label: "Finance",
   prefix: "finance",
   pages: [
+    {
+      id: "finance-landing",
+      label: "Finance",
+      oldPath: hubRoot("finance"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "payments",
       label: "Payments",

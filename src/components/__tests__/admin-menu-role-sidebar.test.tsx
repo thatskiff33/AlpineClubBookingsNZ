@@ -74,6 +74,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  nav.pathname = "/admin/dashboard";
   nav.refresh.mockReset();
   vi.stubGlobal(
     "fetch",
@@ -142,6 +143,83 @@ describe("the sidebar role switcher", () => {
         body: JSON.stringify({ role: "FINANCE_ADMIN" }),
       }),
     );
+  });
+
+  it("drops a hub this officer cannot open, and highlights the hub that owns the path", () => {
+    const overviewOnly: AdminPermissionMatrix = {
+      ...fullMatrix,
+      finance: "none",
+      content: "none",
+      bookings: "none",
+      membership: "none",
+      lodge: "none",
+      support: "none",
+    };
+    const { unmount } = renderSidebar({
+      menuHubKeys: ["dashboard", "finance", "website"],
+      permissionMatrix: overviewOnly,
+    });
+    expect(screen.getAllByRole("link", { name: "Home" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: "Finance" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Website" })).toBeNull();
+    unmount();
+
+    nav.pathname = "/admin/finance";
+    renderSidebar({
+      menuHubKeys: ["dashboard", "finance"],
+      permissionMatrix: fullMatrix,
+    });
+    const [finance] = screen.getAllByRole("link", { name: "Finance" });
+    expect(finance.className).toContain("app-nav-link-active");
+    const [home] = screen.getAllByRole("link", { name: "Home" });
+    expect(home.className).not.toContain("app-nav-link-active");
+    nav.pathname = "/admin/dashboard";
+  });
+
+  it("sums the Bookings badge from booking requests and unpaid stays, and Home from every queue", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("pending-counts")) {
+          return {
+            ok: true,
+            json: async () => ({
+              bookingReviews: 3,
+              unpaidFinishedStays: 2,
+              unavailable: [],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      }),
+    );
+    renderSidebar({
+      menuHubKeys: ["dashboard", "bookings"],
+      permissionMatrix: fullMatrix,
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("link", { name: /^Bookings\s*5$/ }).length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByRole("link", { name: /^Home\s*5$/ }).length).toBeGreaterThan(0);
+  });
+
+  it("tells Home when the counts failed and leaves the other hub without a number", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    );
+    renderSidebar({
+      menuHubKeys: ["dashboard", "bookings"],
+      permissionMatrix: fullMatrix,
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText("Couldn't load counts").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Bookings" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: "Bookings 0" })).toBeNull();
   });
 
   it("does not refresh when the save is refused", async () => {
