@@ -68,7 +68,7 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
+import { releaseDashboardAnswersForFailedRefunds, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
@@ -136,7 +136,12 @@ export type FailedLaterCardRefundDebt = {
 };
 
 /** What the ledger writer does next: the decisions to alert, and the refunds its caller must read as refused. */
-export type FailedLaterDecisions = { debts: FailedLaterCardRefundDebt[]; readAsRefused: string[] };
+export type FailedLaterDecisions = {
+  debts: FailedLaterCardRefundDebt[];
+  readAsRefused: string[];
+  /** Reopened by a dashboard answer inside this transaction. Email after commit. */
+  dashboardExhaustionAlerts?: DashboardAnswerExhaustionAlert[];
+};
 
 /** A row someone may be writing owns this refund; the caller rolls back and is retried. */
 export class FailedLaterRefundHeldError extends Error {
@@ -316,7 +321,7 @@ export async function keepFailedLaterCardRefundOwed(
     paymentIntentId: string | null;
     cutoffSeconds: number | null;
   },
-): Promise<{ debt?: FailedLaterCardRefundDebt; readAsRefused?: true }> {
+): Promise<{ debt?: FailedLaterCardRefundDebt; readAsRefused?: true; dashboardExhaustionAlerts?: DashboardAnswerExhaustionAlert[] }> {
   const payment = await tx.payment.findUnique({
     where: { id: paymentId },
     select: { id: true, bookingId: true, status: true, amountCents: true, refundedAmountCents: true },
@@ -325,9 +330,11 @@ export async function keepFailedLaterCardRefundOwed(
   // A dashboard refund recorded as the answer has to be undone, and a debt it
   // closed reopened, before the owner search: a SUCCEEDED row is not open, so
   // the mark would otherwise be invisible (INV-PAY-176).
-  await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
+  const dashboardExhaustionAlerts = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
+  const withAlerts = <T extends object>(body: T) =>
+    dashboardExhaustionAlerts.length > 0 ? { ...body, dashboardExhaustionAlerts } : body;
   const owner = await findOwner(tx, payment, refund);
-  if (owner === "owed") return {};
+  if (owner === "owed") return withAlerts({});
 
   if ("row" in owner) {
     const { row, sliceIndex } = owner;
@@ -336,11 +343,11 @@ export async function keepFailedLaterCardRefundOwed(
       // charge still holds, which the failure just raised. Its own replay - the
       // one writer that reads this refund back as counted - is told it failed,
       // so the row moves its key and asks again rather than closing on it.
-      return kind === "replayed" ? { readAsRefused: true } : {};
+      return withAlerts(kind === "replayed" ? { readAsRefused: true } : {});
     }
     const held = row.status === PaymentRecoveryOperationStatus.PROCESSING || isUntouchedPrePersistedRow(row);
     if (held) {
-      if (kind === "replayed") return { readAsRefused: true };
+      if (kind === "replayed") return withAlerts({ readAsRefused: true });
       throw new FailedLaterRefundHeldError(refund.id, row.id);
     }
     const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
@@ -369,7 +376,7 @@ export async function keepFailedLaterCardRefundOwed(
       data: { allocationPlan: replanned as unknown as Prisma.InputJsonValue, lastError: failedLaterLastError(refund.id, outcome) },
     });
     if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
-    return {
+    return withAlerts({
       debt: {
         outcome,
         operationId: row.id,
@@ -378,14 +385,14 @@ export async function keepFailedLaterCardRefundOwed(
         amountCents: plan[sliceIndex]?.amountCents ?? refund.amount,
         stripeRefundId: refund.id,
       },
-    };
+    });
   }
 
   if (refund.metadata?.bookingId !== payment.bookingId) {
     // Not the club's to re-send: made by hand in the Stripe dashboard, or a
     // legacy group refund that names no booking. The officers are told once,
     // and (#4104 review, CL3) the audit log keeps it, on this transaction.
-    if (kind !== "transition") return {};
+    if (kind !== "transition") return withAlerts({});
     await createAuditLog(
       {
         action: "booking-payment.card-refund.failed-later-not-resent",
@@ -400,7 +407,7 @@ export async function keepFailedLaterCardRefundOwed(
       },
       tx,
     );
-    return {
+    return withAlerts({
       debt: {
         outcome: "not-resent",
         operationId: null,
@@ -409,7 +416,7 @@ export async function keepFailedLaterCardRefundOwed(
         amountCents: refund.amount,
         stripeRefundId: refund.id,
       },
-    };
+    });
   }
   const intentId =
     paymentIntentId ??
@@ -418,7 +425,7 @@ export async function keepFailedLaterCardRefundOwed(
     null;
   if (!intentId) {
     logger.error({ stripeRefundId: refund.id, paymentTransactionId }, "A card refund that failed later names no card payment to refund again (#4104)");
-    return {};
+    return withAlerts({});
   }
   // #4210 (`INV-PAY-142`): a refund a "Paid another way" close may already have paid back is held first -
   // a close on any row that may have made it (review F1: every sender, not only the one `madeBy` names,
@@ -454,9 +461,9 @@ export async function keepFailedLaterCardRefundOwed(
     ],
     skipDuplicates: true,
   });
-  if (inserted.count !== 1) return {};
+  if (inserted.count !== 1) return withAlerts({});
   const row = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
-  return {
+  return withAlerts({
     debt: {
       outcome,
       operationId: row.id,
@@ -465,7 +472,7 @@ export async function keepFailedLaterCardRefundOwed(
       amountCents: refund.amount,
       stripeRefundId: refund.id,
     },
-  };
+  });
 }
 
 /** Each refund the ledger writer saw fail later, decided in its transaction, in the order it saw them. */
@@ -486,12 +493,15 @@ export async function keepFailedLaterCardRefundsOwed(
   const decisions: FailedLaterDecisions = { debts: [], readAsRefused: [] };
   if (seen.length === 0) return decisions;
   const cutoffSeconds = await cardRefundFailedLaterCutoffSeconds(tx);
+  const dashboardExhaustionAlerts: DashboardAnswerExhaustionAlert[] = [];
   for (const { refund, kind } of seen) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds });
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
+    if (decided.dashboardExhaustionAlerts) dashboardExhaustionAlerts.push(...decided.dashboardExhaustionAlerts);
   }
+  if (dashboardExhaustionAlerts.length > 0) decisions.dashboardExhaustionAlerts = dashboardExhaustionAlerts;
   return decisions;
 }
 

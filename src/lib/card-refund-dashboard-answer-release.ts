@@ -3,12 +3,20 @@
  * (INV-PAY-176). Runs inside the refund recorder's transaction, which already
  * holds the Payment row. No new lock.
  */
-import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+
+/** A debt reopened to FAILED inside a transaction. Emailed only after that transaction commits. */
+export type DashboardAnswerExhaustionAlert = {
+  operation: PaymentRecoveryOperation;
+  message: string;
+  format: ClubFormat;
+};
 
 type AnswerTable = {
   findMany: (args: unknown) => Promise<unknown[]>;
@@ -33,7 +41,7 @@ export function dashboardAnswerDelegate(client: object | null | undefined): Answ
   return table as AnswerTable;
 }
 
-function withoutMark(slice: RefundAllocationSlice, refundId: string): RefundAllocationSlice {
+export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: string): RefundAllocationSlice {
   if (slice.madeRefundId !== refundId) return slice;
   const rest = { ...slice };
   delete rest.madeRefundId;
@@ -51,9 +59,10 @@ export async function releaseDashboardAnswersForFailedRefunds(
   tx: Prisma.TransactionClient,
   refundIds: readonly string[],
   options: { clearMark: boolean },
-): Promise<void> {
+): Promise<DashboardAnswerExhaustionAlert[]> {
   const table = dashboardAnswerDelegate(tx);
-  if (!table || refundIds.length === 0) return;
+  if (!table || refundIds.length === 0) return [];
+  const alerts: DashboardAnswerExhaustionAlert[] = [];
   const { CLAIMABLE_PAYMENT_RECOVERY_STATUSES, markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
   const live = (await table.findMany({
     where: { stripeRefundId: { in: [...refundIds] }, undoneAt: null },
@@ -71,21 +80,25 @@ export async function releaseDashboardAnswersForFailedRefunds(
         if (operation.status === "SUCCEEDED") {
           const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
           if (full) {
-            await markPaymentRecoveryOperationFailed({
+            const message = `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`;
+            const format = await getClubFormat();
+            const outcome = await markPaymentRecoveryOperationFailed({
               operation: full,
-              message: `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`,
+              message,
               terminal: true,
               nextRetryAt: full.nextRetryAt ?? new Date(0),
               fromStatuses: [PaymentRecoveryOperationStatus.SUCCEEDED],
-              format: await getClubFormat(),
+              format,
               client: tx,
+              deferAlert: true,
             });
+            if (outcome === "failed") alerts.push({ operation: full, message, format });
           }
         }
         if (options.clearMark && operation.status !== "PROCESSING") {
           const plan = parseRefundAllocationPlan(operation.allocationPlan);
           if (plan?.some((slice) => slice.madeRefundId === answer.stripeRefundId)) {
-            const cleared = plan.map((slice) => withoutMark(slice, answer.stripeRefundId));
+            const cleared = plan.map((slice) => refundSliceWithoutMark(slice, answer.stripeRefundId));
             const status = operation.status === "SUCCEEDED" ? { in: [...CLAIMABLE_PAYMENT_RECOVERY_STATUSES] } : operation.status;
             await tx.paymentRecoveryOperation.updateMany({
               where: { id: operation.id, status },
@@ -118,5 +131,15 @@ export async function releaseDashboardAnswersForFailedRefunds(
       },
       tx,
     );
+  }
+  return alerts;
+}
+
+/** The exhaustion emails for alerts collected inside a transaction, after it commits. */
+export async function alertDashboardAnswerExhaustion(alerts: readonly DashboardAnswerExhaustionAlert[]): Promise<void> {
+  if (alerts.length === 0) return;
+  const { alertExhaustedPaymentRecoveryOperation } = await import("@/lib/payment-recovery");
+  for (const alert of alerts) {
+    await alertExhaustedPaymentRecoveryOperation(alert.operation, alert.message, alert.format);
   }
 }

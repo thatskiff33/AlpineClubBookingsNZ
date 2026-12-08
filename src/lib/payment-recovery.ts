@@ -1211,6 +1211,20 @@ async function alertPaymentRecoveryFailure(operation: PaymentRecoveryOperation, 
   }, format);
 }
 
+/** The exhaustion email. Callers that mark a row inside a transaction send this after commit. */
+export async function alertExhaustedPaymentRecoveryOperation(
+  operation: PaymentRecoveryOperation,
+  message: string,
+  format: ClubFormat,
+): Promise<void> {
+  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) =>
+    logger.error(
+      { err: alertError, operationId: operation.id },
+      "Failed to send payment recovery failure alert",
+    ),
+  );
+}
+
 /**
  * THE ONE PLACE A `PaymentRecoveryOperation` BECOMES `FAILED` (#3220,
  * `INV-PAY-056`, `INV-SSOT`).
@@ -1255,6 +1269,7 @@ export async function markPaymentRecoveryOperationFailed({
   handBackAttempt = false,
   carriedAskChallenge,
   client,
+  deferAlert = false,
 }: {
   operation: PaymentRecoveryOperation;
   /** Recorded verbatim on `lastError`, and quoted in the exhaustion alert. */
@@ -1305,6 +1320,12 @@ export async function markPaymentRecoveryOperationFailed({
   carriedAskChallenge?: CarriedAskChallengeSighting | null;
   /** The status write joins this transaction when the caller already holds one. */
   client?: Prisma.TransactionClient;
+  /**
+   * Skip the officer email in this call. The caller sends
+   * `alertExhaustedPaymentRecoveryOperation` after its transaction commits, so
+   * a rolled-back claim does not email and the owed figure is the committed one.
+   */
+  deferAlert?: boolean;
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
@@ -1339,12 +1360,7 @@ export async function markPaymentRecoveryOperationFailed({
     return "retry";
   }
 
-  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) =>
-    logger.error(
-      { err: alertError, operationId: operation.id },
-      "Failed to send payment recovery failure alert"
-    )
-  );
+  if (!deferAlert) await alertExhaustedPaymentRecoveryOperation(operation, message, format);
 
   // AFTER the status write, and unable to prevent it. See this function's own
   // docblock and `cancelStrandedAdditionalIntentForDeadRecovery`.

@@ -95,13 +95,21 @@ export async function preflightCardRefundResend({
     if (!recorded.payment) throw new Error("Refund preflight could not reconcile the payment (INV-PAY-145)");
     // Exact answers (INV-PAY-176) commit before the slice-key mark and the
     // note, so a dashboard refund that paid this slice is already on the plan.
-    const settled = await settleListedDashboardRefunds({
-      paymentId: operation.paymentId,
-      paymentTransactionId: charge.id,
-      refunds: onCharge,
-      readAsRefused: recorded.readAsRefused,
-      inFlightOperationId: operation.id,
-    });
+    // A failure here leaves the old hold in place and still queues the note:
+    // the ledger write already committed, and skipping the note would drop it
+    // on the webhook retry (nothing new is counted the second time).
+    let settled: Awaited<ReturnType<typeof settleListedDashboardRefunds>> = null;
+    try {
+      settled = await settleListedDashboardRefunds({
+        paymentId: operation.paymentId,
+        paymentTransactionId: charge.id,
+        refunds: onCharge,
+        readAsRefused: recorded.readAsRefused,
+        inFlightOperationId: operation.id,
+      });
+    } catch (error) {
+      logger.error({ err: error, paymentId: operation.paymentId, paymentTransactionId: charge.id }, "Dashboard refund answer could not be recorded; the re-send hold still applies (INV-PAY-176)");
+    }
     if (settled) {
       const answeredPlan = settled.plans.get(operation.id);
       if (answeredPlan) {

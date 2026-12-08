@@ -3,11 +3,13 @@
  *
  * Pure. A refund made outside the app carries no `reason`, so the re-send
  * hold (INV-PAY-145) cannot tell it from a debt by metadata. This rule gives
- * each such refund one answer: the single unmarked slice (or, where the debt
- * has no slice on that charge, the single whole debt) of the same amount,
+ * each such refund one answer: the single unmarked slice of the same amount,
  * raised at or before the refund's whole second, and not also the only match
- * for another unanswered refund of that amount. Anything else is a question
- * an officer answers once. Time and id never choose among several.
+ * for another unanswered refund of that amount. A debt whose slices are on
+ * other charges is a question, unless it is an organiser-child refund (that
+ * runner does not send the plan) and no other debt has a slice on this charge.
+ * Anything else is a question an officer answers once. Time and id never
+ * choose among several.
  *
  * An answer already recorded is kept. This function never says a refund paid
  * nothing: only an officer does that.
@@ -36,6 +38,11 @@ export type DashboardDebtView = {
   raisedAtMs: number;
   amountCents: number;
   slices: readonly DashboardDebtSlice[];
+  /**
+   * The ordinary runner does not send this plan (an organiser-child refund).
+   * It may match as a whole when no slice names this charge.
+   */
+  offChargeWhole?: boolean;
 };
 
 /** A live row: `answered` false is the open question; true is the debt, or none. */
@@ -92,9 +99,10 @@ export function dashboardRefundCandidates(
       }
       continue;
     }
-    // A plan that names other charges (an organiser child key) can match as a
-    // whole. A plan with no slices at all is not guessed: it stays a question.
-    if (debt.slices.length > 0 && debt.amountCents === refund.amountCents) {
+    // An organiser-child plan names the joiner, not this charge, and its runner
+    // does not send those slices. Any other plan with no slice here is not
+    // guessed: recording it would clear the hold while the slices are still sent.
+    if (debt.offChargeWhole && debt.slices.length > 0 && debt.amountCents === refund.amountCents) {
       found.push({ operationId: debt.operationId, sliceIndex: null });
     }
   }
@@ -146,7 +154,20 @@ export function decideDashboardRefunds(input: {
           return (candidates.get(other.id) ?? []).some((candidate) => sameCandidate(candidate, unique));
         })
       : false;
-    if (unique && !contested) {
+    // A whole-debt match while another debt has a slice on this charge would
+    // record the refund against the wrong debt and lift the hold on the one
+    // the refund is actually on. That stays a question.
+    let sharesCharge = false;
+    if (unique && unique.sliceIndex === null) {
+      const whole = unique;
+      sharesCharge = input.debts.some(
+        (debt) =>
+          debt.operationId !== whole.operationId &&
+          dashboardDebtRaisedSecond(debt.raisedAtMs) <= refund.createdSeconds &&
+          debt.slices.some((slice) => slice.paymentTransactionId === input.chargeId),
+      );
+    }
+    if (unique && !contested && !sharesCharge) {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }
