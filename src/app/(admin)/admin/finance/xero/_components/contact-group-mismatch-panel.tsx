@@ -140,7 +140,7 @@ export function ContactGroupMismatchPanel({
     <SectionCard
       id={xeroSectionId("contactGroupMismatches")}
       title="Contact Group Mismatches"
-      description="Audit linked members against the active Xero member-grouping rules under the current mode."
+      description="Audit linked members against the active Xero member-grouping rules under the current mode, and the Xero groups mapped to subscription categories."
       open={open}
       onToggle={(nextOpen) => onToggle("contactGroupMismatches", nextOpen)}
       actions={<Button variant="outline" size="sm" onClick={() => void onRefresh()} disabled={loading || resyncing} title="Re-fetches the flagged contacts from Xero, then recomputes this audit.">{resyncing ? "Re-syncing from Xero..." : loading ? "Loading..." : "Refresh"}</Button>}

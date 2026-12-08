@@ -1311,6 +1311,8 @@ subscription category, beside the type and age axis.
 - **Which category.** The member's current-season
   `SeasonalMembershipAssignment.subscriptionCategoryId`, at the same season as
   the type axis. Null, or no assignment, is Individual, which may be mapped.
+  Until the new season's category is set, a sync groups the member as
+  Individual, as the type axis falls back to the default type.
 - **Placement.** A member is added to their category's group and removed from
   every other mapped group. A member whose category has no group is removed
   from all of them and added to none.

@@ -3,7 +3,9 @@
  * INV-INT-050): map a category to an existing Xero group, or clear its
  * mapping. Neither touches Xero: members move on their next sync or the bulk
  * re-sync. One Xero group serves one axis, so a group a type or age rule
- * names is refused here and the rule routes refuse the reverse.
+ * names is refused here and the rule routes refuse the reverse. A group the
+ * contact-group cache does not list as ACTIVE is refused too: mapping a group
+ * deleted in Xero would make every sync of its members fail on the add.
  */
 
 import { logAudit } from "@/lib/audit";
@@ -11,6 +13,8 @@ import { prisma } from "@/lib/prisma";
 
 export const RULE_GROUP_IS_CATEGORY_GROUP =
   "That Xero group is already used for a subscription category. Choose a different group, or clear the category's group first.";
+const CATEGORY_GROUP_NOT_IN_XERO =
+  "That Xero group is not in the club's Xero group list. Refresh from Xero, then choose a group Xero still has.";
 const CATEGORY_GROUP_IS_RULE_GROUP =
   "That Xero group is already used by a membership type or age rule. Choose a different group, or remove the rule first.";
 
@@ -65,7 +69,18 @@ export async function saveXeroCategoryGroup(
     select: { id: true },
   });
   if (ruleUsesGroup) return { ok: false, status: 409, error: CATEGORY_GROUP_IS_RULE_GROUP };
-  const groupName = edit.groupName?.trim() || null;
+  // Only a group Xero still has, as the last cache refresh saw it; its cached
+  // name wins over the name the client sent.
+  const cachedGroup = await prisma.xeroContactGroupCache.findFirst({
+    where: { contactGroupId: groupId, status: "ACTIVE" },
+    select: { name: true },
+  });
+  if (!cachedGroup) return { ok: false, status: 409, error: CATEGORY_GROUP_NOT_IN_XERO };
+  const groupName = cachedGroup.name.trim() || edit.groupName?.trim() || null;
+  const previous = await prisma.xeroSubscriptionCategoryGroup.findUnique({
+    where: { subscriptionCategoryId: category.id },
+    select: { groupId: true },
+  });
   await prisma.xeroSubscriptionCategoryGroup.upsert({
     where: { subscriptionCategoryId: category.id },
     create: { subscriptionCategoryId: category.id, groupId, groupName },
@@ -77,7 +92,12 @@ export async function saveXeroCategoryGroup(
     memberId: actorMemberId,
     entityType: "SubscriptionCategory",
     entityId: category.id,
-    details: JSON.stringify({ subscriptionCategoryId: category.id, groupId, groupName }),
+    details: JSON.stringify({
+      subscriptionCategoryId: category.id,
+      groupId,
+      groupName,
+      previousGroupId: previous?.groupId ?? null,
+    }),
   });
   return { ok: true };
 }

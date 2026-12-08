@@ -555,7 +555,7 @@ export default function XeroMemberGroupingPage() {
         </CardContent>
       </Card>
 
-      <CategoryGroupsCard config={config} canEdit={canEdit === true} busy={busy} onAction={(body) => void run(body)} />
+      <CategoryGroupsCard config={config} canEdit={canEdit} busy={busy} onConfig={(next) => setConfig(next as Config)} ancestorRendersViewOnlyBanner />
 
       <Card>
         <CardHeader>

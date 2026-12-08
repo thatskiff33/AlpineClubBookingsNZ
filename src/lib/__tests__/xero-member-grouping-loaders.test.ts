@@ -244,7 +244,7 @@ describe("xero-member-grouping DB loaders", () => {
     });
 
     it("places a member by their current-season category, read at the grouping season", async () => {
-      mocks.assignmentFindUnique.mockResolvedValue({ subscriptionCategoryId: "cat-couple" });
+      mocks.assignmentFindMany.mockResolvedValue([{ memberId: "m1", subscriptionCategoryId: "cat-couple" }]);
       const res = await resolveCategoryGroupingForMember({
         memberId: "m1",
         context: active,
@@ -252,13 +252,13 @@ describe("xero-member-grouping DB loaders", () => {
       });
       expect(res.managedGroup).toEqual({ id: "g-couple", name: "Couples" });
       // A 31 March year-end puts 15 June 2026 in the 2026 season.
-      expect(mocks.assignmentFindUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { memberId_seasonYear: { memberId: "m1", seasonYear: 2026 } } }),
+      expect(mocks.assignmentFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { memberId: { in: ["m1"] }, seasonYear: 2026 } }),
       );
     });
 
     it("treats no current-season assignment, and an assignment with no category, as Individual", async () => {
-      mocks.assignmentFindUnique.mockResolvedValue(null);
+      mocks.assignmentFindMany.mockResolvedValueOnce([]);
       expect((await resolveCategoryGroupingForMember({ memberId: "m1", context: active })).managedGroup?.id).toBe("g-single");
       mocks.assignmentFindMany.mockResolvedValue([
         { memberId: "m1", subscriptionCategoryId: "cat-couple" },
@@ -270,7 +270,7 @@ describe("xero-member-grouping DB loaders", () => {
         ["m2", "g-single"],
         ["m3", "g-single"],
       ]);
-      expect(mocks.assignmentFindMany).toHaveBeenCalledTimes(1);
+      expect(mocks.assignmentFindMany).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -118,45 +118,22 @@ export async function groupingSeasonYear(yearEndMonth: number, now?: Date): Prom
 }
 
 /**
- * A member's current-season subscription category id (#5476), or null for
- * Individual, which includes a member with no current-season assignment. The
- * same season as the type axis: grouping resolves at "now".
- */
-export async function resolveCurrentSubscriptionCategoryId(
-  memberId: string,
-  yearEndMonth: number,
-  now: Date = new Date(),
-): Promise<string | null> {
-  const assignment = await prisma.seasonalMembershipAssignment.findUnique({
-    where: {
-      memberId_seasonYear: { memberId, seasonYear: await groupingSeasonYear(yearEndMonth, now) },
-    },
-    select: { subscriptionCategoryId: true },
-  });
-  return assignment?.subscriptionCategoryId ?? null;
-}
-
-/**
- * The category axis for one member using pre-loaded context (#5476). Reads
- * the member's assignment only when a category is mapped.
+ * The category axis for one member using pre-loaded context (#5476): the
+ * batch reader with one id, so one member and many resolve through the same
+ * season and the same assignment read (INV-SSOT). Reads the member's
+ * assignment only when a category is mapped.
  */
 export async function resolveCategoryGroupingForMember(params: {
   memberId: string;
   context: CategoryGroupingInputs;
   now?: Date;
 }): Promise<CategoryGroupingResolution> {
-  const { context } = params;
-  if (context.yearEndMonth === null || context.categoryMappings.length === 0) {
-    return resolveCategoryGrouping({ subscriptionCategoryId: null, mappings: [] });
-  }
-  return resolveCategoryGrouping({
-    subscriptionCategoryId: await resolveCurrentSubscriptionCategoryId(
-      params.memberId,
-      context.yearEndMonth,
-      params.now,
-    ),
-    mappings: context.categoryMappings,
+  const batch = await resolveCategoryGroupingsForMembers({
+    memberIds: [params.memberId],
+    context: params.context,
+    now: params.now,
   });
+  return batch.get(params.memberId)!;
 }
 
 /**

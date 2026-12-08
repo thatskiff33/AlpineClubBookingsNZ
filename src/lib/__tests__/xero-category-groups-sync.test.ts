@@ -27,10 +27,11 @@ const mocks = vi.hoisted(() => {
     xeroSubscriptionCategoryGroup: { findMany: vi.fn(async () => state.mappingRows) },
     member: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => state.members.get(where.id) ?? null) },
     seasonalMembershipAssignment: {
-      findUnique: vi.fn(async ({ where }: { where: { memberId_seasonYear: { memberId: string } } }) => {
-        const { memberId } = where.memberId_seasonYear;
-        return state.categories.has(memberId) ? { subscriptionCategoryId: state.categories.get(memberId) ?? null } : null;
-      }),
+      findMany: vi.fn(async ({ where }: { where: { memberId: { in: string[] } } }) =>
+        where.memberId.in
+          .filter((memberId) => state.categories.has(memberId))
+          .map((memberId) => ({ memberId, subscriptionCategoryId: state.categories.get(memberId) ?? null })),
+      ),
     },
   };
   return { state, prisma };

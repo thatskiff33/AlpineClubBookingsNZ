@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 const migrationSql = readFileSync(
   join(
     process.cwd(),
-    "prisma/migrations/20270112010000_xero_subscription_category_group/migration.sql",
+    "prisma/migrations/20270112030000_xero_subscription_category_group/migration.sql",
   ),
   "utf8",
 );

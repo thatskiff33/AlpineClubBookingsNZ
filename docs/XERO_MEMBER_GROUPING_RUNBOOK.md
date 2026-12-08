@@ -139,10 +139,13 @@ included.
    never creates, renames or deletes a Xero group.
 2. **Refresh from Xero** on the grouping surface so the new groups appear in
    the picker.
-3. **Map the categories** under **Groups by subscription category**. Leave a
-   category on **No group** to keep its members out of every mapped group. A
-   group already used by a type or age rule is not offered, and the server
-   refuses it (409).
+3. **Map the categories** under **Groups by subscription category**: **Edit**,
+   pick the groups, then **Save**. Leave a category on **No group** to keep
+   its members out of every mapped group. A group already used by a type or
+   age rule is not offered, and the server refuses it (409), as it does a
+   group the club's Xero group list no longer has. A mapped group deleted in
+   Xero shows **Group no longer in Xero**: its members' syncs fail until you
+   choose another group or **No group**.
 4. **Dry run.** Each member line shows a **category add** beside the type add;
    the call estimate counts both adds. A mapping change moves the grouping
    fingerprint, so any earlier dry run is refused (`rules_changed`).
@@ -155,7 +158,12 @@ under **Xero → Operations**; the next dry run and bulk re-sync repair it.
 
 - **Season change.** Grouping follows the current season. Nothing re-syncs
   when the season turns: once members' new-season categories are set, run the
-  dry run and bulk re-sync.
+  dry run and bulk re-sync. Until a member's new-season category is set, any
+  sync of that member (a type, age or detail change) treats them as
+  Individual: they move to Individual's group, or out of every mapped group if
+  Individual has none. The type and age groups behave the same way, falling
+  back to the default membership type. Set the new season's categories early
+  to keep this window short.
 - **Clearing a mapping, re-pointing it, or deleting a category** leaves its
   members in the old group: that group is no longer one the app manages.
   Remove them in Xero if you need to.
