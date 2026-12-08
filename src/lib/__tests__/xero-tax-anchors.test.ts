@@ -25,7 +25,7 @@ vi.mock("@/lib/prisma", () => ({
     clubTaxSettings: {
       findMany: vi.fn(async () => [
         { id: "default", ...CLUB_TAX_SETTINGS_DEFAULTS, effectiveFrom: new Date("2010-10-01T00:00:00.000Z") },
-        { id: "deregistered", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2027-04-01T00:00:00.000Z") },
+        { id: "deregistered", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2027-04-01T00:00:00.000Z"), returnFrequency: null, accountingBasis: null },
       ]),
     },
   },
@@ -86,7 +86,7 @@ describe("resolveXeroTaxRendering (#4632)", () => {
     expect(before.treatment).toMatchObject({ registered: true, xeroTaxType: "OUTPUT2" });
     const after = await resolveAnchoredClubTax({ kind: "instant", at: requireInstant(AFTER) });
     expect(after).toEqual({
-      period: { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2027-04-01" },
+      period: { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2027-04-01", returnFrequency: null, accountingBasis: null },
       treatment: { registered: false },
     });
   });

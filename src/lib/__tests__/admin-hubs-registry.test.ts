@@ -363,6 +363,44 @@ describe("each entry's admission is what today's code gives its old path", () =>
         .sort(),
     ).toEqual(fullAdminOnly.sort());
   });
+
+  it("does not hand-set fullAdminOnly on a sidebar link", () => {
+    // The visibility test above still passes if a second flag is written beside
+    // `adminLink` and then ignored. The sidebar may name `fullAdminOnly` only
+    // as a property read off the registry (`page.fullAdminOnly`,
+    // `?.fullAdminOnly`). A field (`fullAdminOnly:` / `fullAdminOnly?:`), a
+    // shorthand property, an assignment, or a computed key (`["fullAdminOnly"]`)
+    // is a second definition. So is a quoted list of the flagged pages' paths
+    // (`FULL_ADMIN_HREFS`), which never has to say the flag's name. The lookup
+    // map is every registered page: menu destinations alone would drop the
+    // flag the day a flagged page stopped being one.
+    const source = stripComments(
+      fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8"),
+    );
+    const mentions = [...source.matchAll(/\bfullAdminOnly\b/g)];
+    expect(mentions.length).toBeGreaterThan(0);
+    const handSet = mentions.flatMap((match) => {
+      const at = match.index ?? 0;
+      const propertyRead = source[at - 1] === ".";
+      const defined = /^\s*[=:]/.test(source.slice(at + match[0].length));
+      return propertyRead && !defined
+        ? []
+        : [source.slice(Math.max(0, at - 24), at + match[0].length + 16).replace(/\s+/g, " ")];
+    });
+    expect(handSet).toEqual([]);
+
+    const flaggedHrefs = ADMIN_PAGES.filter((page) => page.fullAdminOnly).flatMap((page) => [
+      page.oldPath,
+      page.hubPath,
+    ]);
+    const listed = flaggedHrefs.filter(
+      (href) =>
+        source.includes(`"${href}"`) || source.includes(`'${href}'`) || source.includes("`" + href + "`"),
+    );
+    expect(listed).toEqual([]);
+    expect(source).toMatch(/ADMIN_PAGES\.map\(\(page\) => \[page\.oldPath, page\]\)/);
+    expect(source).not.toMatch(/ADMIN_MENU_DESTINATIONS\.map\(\(\{ page \}\) => \[page\.oldPath, page\]\)/);
+  });
 });
 
 interface PrefixCensusSources {
@@ -530,6 +568,7 @@ describe("the hub prefix census", () => {
       "/admin/finance/refund-requests",
       "/admin/finance/subscriptions",
       "/admin/finance/reports",
+      "/admin/finance/gst",
       "/admin/finance/xero",
       "/admin/finance/xero/member-grouping",
       "/admin/finance/xero/unallocated-payments",
@@ -911,6 +950,7 @@ describe("the entries' shape", () => {
       "fees",
       "food-orders",
       "google-setup",
+      "gst",
       "health",
       "hut-leaders",
       "image-manager",
@@ -1989,6 +2029,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/fees", "/admin/rules/fees"],
       ["/admin/food-orders", "/admin/lodge-ops/food-orders"],
       ["/admin/google/setup", "/admin/settings/google/setup"],
+      ["/admin/gst", "/admin/finance/gst"],
       ["/admin/health", "/admin/system/health"],
       ["/admin/hut-leaders", "/admin/lodge-ops/hut-leaders"],
       ["/admin/image-manager", "/admin/website/image-manager"],

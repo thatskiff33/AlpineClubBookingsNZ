@@ -127,8 +127,9 @@ delivered D3's setting and split; [#4632](https://github.com/thatskiff33/AlpineC
 made every fresh revenue leg resolve it the same way Xero's own documents do.
 `ClubTaxSettings` is a schedule of dated periods — GST registration, the rate
 in basis points and the Xero tax type each applies from — with one writer
-behind Full Admin (`club-tax-settings-write.ts`) and append-only history: a
-change only ever adds a period starting in the future. With no row beyond the
+behind Full Admin (`club-tax-settings-write.ts`) that never changes a charge's
+treatment: a change to today's treatment starts in the future, and a past one
+covers only dates no charge anchors in (ALP-757). With no row beyond the
 baseline, the club is registered at 1500 basis points from 1 October 2010,
 which is the GST-inclusive 15% treatment the Xero documents already render.
 `splitTaxInclusiveGross` derives tax = round-half-up(gross × rate ÷ (10000 +
@@ -1198,9 +1199,9 @@ closed the gap this section originally flagged: Xero's own renders now read
 the same schedule, through the same reader and renderer as the journal
 (`docs/xero/ARCHITECTURE.md#tax-treatment`, `INV-CONFIG-007`), so the two can
 no longer disagree, and `club-tax-settings-write.ts` is the one writer a Full
-Admin reaches to schedule a future change (`club-tax-settings-one-writer-census.test.ts`
+Admin reaches to record a period (`club-tax-settings-one-writer-census.test.ts`
 holds every other path to reads). A club that is not GST-registered can now
-have that recorded from the admin card on `/admin/finance/xero`.
+have that recorded on `/admin/finance/gst`.
 
 **Which GST is of record when the two round differently** (#5208, owner
 decision 18 Nov 2026, Option A): the journal's. It splits a component once;

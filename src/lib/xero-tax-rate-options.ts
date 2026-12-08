@@ -3,7 +3,7 @@ import type { ClubTaxPeriod } from "@/lib/club-tax-settings";
 /**
  * What a Xero tax rate may carry (#4632): the one test of whether a club tax
  * period's Xero code can be used, and the picker's list of usable rates. Pure,
- * with no Xero client, so the "GST / tax treatment" card filters its picker by
+ * with no Xero client, so the "GST / tax treatment" card (Finance → GST) filters its picker by
  * the same rule the writer refuses by. The read is `xero-tax-rates.ts`.
  */
 export interface XeroTaxRateOption {

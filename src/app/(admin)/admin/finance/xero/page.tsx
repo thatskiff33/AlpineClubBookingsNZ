@@ -8,7 +8,6 @@ import { adminHref, servedAdminPathname } from "@/lib/admin-hubs"
 import { useClubIdentity } from "@/components/club-identity-provider"
 import { buildPathWithSearch } from "@/lib/internal-return-path"
 import {
-  ClubTaxCard,
   ConnectionStatusPanel,
   ContactSyncPanel,
   ErasedMemberContactsPanel,
@@ -130,8 +129,17 @@ export default function XeroPage() {
 
       <ConnectionStatusPanel status={status} onConnect={handleConnect} onDisconnect={handleDisconnect} />
 
-      {/* Shown connected or not: the club's tax treatment is read without Xero, and a change checks its code against Xero (#4632). */}
-      <ClubTaxCard />
+      {/* The club's GST history moved to its own Finance page (ALP-757); Xero renders from it. */}
+      <p className="mb-6 text-sm">
+        The club&apos;s GST registration, rate and Xero tax code for each period are on the{" "}
+        <Link
+          href={adminHref("gst")}
+          className="font-medium text-foreground underline decoration-brand-gold/70 decoration-2 underline-offset-4"
+        >
+          GST
+        </Link>{" "}
+        page.
+      </p>
       {/* #5208: read from local state, so shown connected or not, beside the treatment it carries. */}
       <XeroTaxOverridePauseCard />
 
