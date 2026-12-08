@@ -561,9 +561,7 @@ export function canOpenAdminPathWithMatrix(
 
 /**
  * A page opens its hub root when the officer holds that page's own area.
- * `ANY_ADMIN_ADMISSION_PATHS` is the named list of pages an owner opened to
- * every administrator; one of those must not open the rest of its hub.
- * A finance page filed under another hub stays that page (#2984).
+ * `ANY_ADMIN_ADMISSION_PATHS` must not open the rest of its hub.
  */
 function destinationOpensItsHubRoot(
   matrix: AdminPermissionMatrix,
@@ -572,6 +570,8 @@ function destinationOpensItsHubRoot(
   if (isAnyAdminAdmissionPath(destination.href)) return false;
   const requirement = getAdminRouteRequirement(destination.href, "GET");
   if (!requirement) return false;
+  // #2984 finance-only exclusion: the two "finance" literals. A finance-area
+  // page filed under any hub but Finance does not open that hub.
   if (requirement.area === "finance" && destination.page.hub !== "finance") return false;
   return LEVEL_RANK[matrix[requirement.area]] >= LEVEL_RANK[requirement.level];
 }

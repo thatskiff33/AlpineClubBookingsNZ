@@ -146,7 +146,8 @@ export function staticHead(path: string): string {
   return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
 }
 
-function pathCovers(head: string, pathname: string): boolean {
+/** `pathname` equals `head`, or sits beneath it. The slash keeps a lookalike prefix out. */
+export function pathCovers(head: string, pathname: string): boolean {
   return pathname === head || pathname.startsWith(`${head}/`);
 }
 

@@ -55,6 +55,7 @@ import {
   hubRoot,
   isAdminMenuDestination,
   isHubRootLanding,
+  pathCovers,
   type AdminHubPage,
   type AdminRetiredPage,
 } from "@/lib/admin-hubs/define";
@@ -142,13 +143,8 @@ function diskCensus(
   return [...missing, ...duplicated, ...stale];
 }
 
-/** `path` equals `root` or sits beneath it, `/`-anchored as every resolver matches. */
-function nestsUnder(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
 function nestsEitherWay(a: string, b: string): boolean {
-  return nestsUnder(a, b) || nestsUnder(b, a);
+  return pathCovers(a, b) || pathCovers(b, a);
 }
 
 const APPROVED_HUBS = [
@@ -314,8 +310,10 @@ describe("each entry's admission is what today's code gives its old path", () =>
 
     const drift: string[] = [];
     for (const page of ADMIN_PAGES) {
-      // A landing opens when any page of its hub does, not when its own
-      // overview area does. That rule is tested with the hub menu.
+      // A hub root admits when a page of that hub would open on its own
+      // area. Any-admin pages, finance pages filed under another hub, and
+      // the fee console or Rooms & Beds OR admission do not open it. The
+      // hub menu tests that rule.
       if (isHubRootLanding(page)) continue;
       const probe = resolverPath(page);
       for (const grid of grids) {
@@ -494,7 +492,7 @@ function hubPrefixCollisions(
     if (flags.length > 0) reasons.push(`${probe} needs the module(s) ${flags.join(", ")}`);
   }
 
-  const foreign = (path: string) => nestsUnder(path, root) && !owned.rules.includes(path);
+  const foreign = (path: string) => pathCovers(root, path) && !owned.rules.includes(path);
   for (const mapPrefix of sources.routeMapPrefixes) {
     if (foreign(mapPrefix)) reasons.push(`the route-map prefix ${mapPrefix} sits under it`);
   }
@@ -505,7 +503,7 @@ function hubPrefixCollisions(
     if (foreign(special)) reasons.push(`the special path ${special} sits under it`);
   }
   for (const page of sources.pagePaths) {
-    if (nestsUnder(page, root) && !owned.pages.includes(page)) {
+    if (pathCovers(root, page) && !owned.pages.includes(page)) {
       reasons.push(`the existing page ${page} sits under it`);
     }
   }
@@ -533,7 +531,7 @@ describe("the hub prefix census", () => {
     for (const hub of ADMIN_HUBS) {
       const rules = adminHubOwnedPaths(hub.key);
       expect(rules.length, hub.key).toBeGreaterThan(0);
-      expect(rules.filter((rule) => !nestsUnder(rule, hubRoot(hub.prefix))), hub.key).toEqual([]);
+      expect(rules.filter((rule) => !pathCovers(hubRoot(hub.prefix), rule)), hub.key).toEqual([]);
     }
     expect(hubPrefixCollisions("finance").join("\n")).toMatch(
       /the route-map prefix \/admin\/finance\/payments sits under it/,
@@ -896,7 +894,7 @@ describe("the entries' shape", () => {
           page.hubPath === root
             ? root
             : `${root}${page.oldPath.slice("/admin".length)}`;
-        return nestsUnder(page.hubPath, root) && page.hubPath === expected
+        return pathCovers(root, page.hubPath) && page.hubPath === expected
           ? []
           : [`${page.id}: ${page.hubPath}`];
       }),
@@ -1092,7 +1090,7 @@ describe("the entries' shape", () => {
             (other) =>
               !other.moved &&
               other.oldPath !== page.oldPath &&
-              nestsUnder(other.oldPath, page.oldPath),
+              pathCovers(page.oldPath, other.oldPath),
           )
           .map((other) => `${page.id} is moved but ${other.id} beneath it is not`),
       );
@@ -1592,7 +1590,7 @@ describe("retired pages", () => {
 
   it("have no page left on disk, at or beneath their old path", () => {
     const left = ADMIN_RETIRED_PAGES.flatMap((retired) =>
-      ON_DISK_PAGE_PATHS.filter((page) => nestsUnder(page, retired.oldPath)).map(
+      ON_DISK_PAGE_PATHS.filter((page) => pathCovers(retired.oldPath, page)).map(
         (page) => `${retired.oldPath}: ${page}`,
       ),
     );
@@ -1611,7 +1609,7 @@ describe("retired pages", () => {
           ? []
           : [`${retired.oldPath}: ${target.id} has no anchor ${retired.anchor}`]),
         ...ADMIN_PAGES.filter((page) =>
-          [page.oldPath, page.hubPath].some((p) => nestsUnder(p, retired.oldPath)),
+          [page.oldPath, page.hubPath].some((p) => pathCovers(retired.oldPath, p)),
         ).map((page) => `${retired.oldPath}: still ${page.id}'s path`),
       ];
     });
@@ -2360,6 +2358,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/admin-hubs-registry.test.ts": "this suite",
     "src/lib/__tests__/admin-hub-route-parity.test.ts":
       "C2's census: each page's old and hub path answer as main's hand-written map did",
+    "src/lib/__tests__/admin-hub-menu-palette.test.ts":
+      "C13 (#4810): a sidebar row and a palette landing exist exactly when that root admits a sweep grid",
     "src/lib/__tests__/admin-route-area-matrix.test.ts":
       "the reviewed page -> area pin, one row per registered page",
     "src/lib/__tests__/admin-route-authorization-proof.test.ts":

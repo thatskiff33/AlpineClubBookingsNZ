@@ -22,7 +22,7 @@ import {
 } from "@/config/feature-routes";
 import type { FeatureFlagKey } from "@/config/schema";
 import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs";
-import { hubRoot, isHubRootLanding, type AdminHubPage } from "@/lib/admin-hubs/define";
+import { hubRoot, isHubRootLanding, pathCovers, type AdminHubPage } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
   ADMIN_PAGE_MODULE_GATES,
@@ -475,21 +475,16 @@ function twinProbes(page: AdminHubPage): Array<[old: string, hub: string]> {
   return [oldPath, ...probesFor(oldPath)].map((probe) => [probe, twin(probe)]);
 }
 
-/** `candidate` is `root` or sits beneath it, `/`-anchored as every resolver matches. */
-function nestsUnder(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
 const HUB_ROOTS = ADMIN_HUBS.map((hub) => hubRoot(hub.prefix));
 
 /** A generated path that sits beneath a hub's root rather than at an old path. */
 function isHubHalf(path: string): boolean {
-  return HUB_ROOTS.some((root) => path !== root && nestsUnder(path, root));
+  return HUB_ROOTS.some((root) => path !== root && pathCovers(root, path));
 }
 
 /** The route-map entry the resolver takes for a path: the FIRST that matches. */
 function firstMatch(pathname: string) {
-  return ADMIN_ROUTE_MAP.find(({ prefix }) => nestsUnder(oracleNormalize(pathname), prefix));
+  return ADMIN_ROUTE_MAP.find(({ prefix }) => pathCovers(prefix, oracleNormalize(pathname)));
 }
 
 describe("the census covers what it says", () => {
@@ -624,7 +619,7 @@ describe("the route map's order", () => {
         .filter(
           (later) =>
             later.prefix !== earlier.prefix &&
-            nestsUnder(later.prefix, earlier.prefix) &&
+            pathCovers(earlier.prefix, later.prefix) &&
             later.area !== earlier.area,
         )
         .map((later) => `${earlier.prefix} (${earlier.area}) precedes ${later.prefix} (${later.area})`),
@@ -643,7 +638,7 @@ describe("the route map's order", () => {
           inner.prefix !== outer.prefix &&
           outer.prefix !== "/admin" &&
           outer.prefix !== "/api/admin" &&
-          nestsUnder(inner.prefix, outer.prefix) &&
+          pathCovers(outer.prefix, inner.prefix) &&
           inner.area !== outer.area,
       ).map((inner) => inner.prefix),
     );
@@ -658,7 +653,7 @@ describe("the route map's order", () => {
     const captured = ADMIN_PAGES.filter((page) => !isHubRootLanding(page)).flatMap((page) =>
       [page.oldPath, page.hubPath].map(concrete).flatMap((pathname) => {
         const root = landings.find(
-          (landing) => landing.hub === page.hub && nestsUnder(pathname, landing.hubPath),
+          (landing) => landing.hub === page.hub && pathCovers(landing.hubPath, pathname),
         );
         if (!root || pathname === root.hubPath) return [];
         return firstMatch(pathname)?.prefix === root.hubPath ? [pathname] : [];
@@ -951,7 +946,7 @@ describe("the Messages & email hub keeps each page's own admission (C8 #4805)", 
     expect(getRequiredFeaturesForPath("/admin/messages")).toEqual([]);
     for (const [id, oldPath, hubPath, area] of MESSAGES) {
       const entry = firstMatch(concrete(hubPath));
-      expect(entry && nestsUnder(entry.prefix, "/admin/messages") && entry.prefix !== "/admin/messages", id).toBe(true);
+      expect(entry && pathCovers("/admin/messages", entry.prefix) && entry.prefix !== "/admin/messages", id).toBe(true);
       expect(entry?.area, id).toBe(area);
       expect(entry?.prefix, id).toBe(firstMatch(concrete(oldPath))!.prefix.replace(/^\/admin/, "/admin/messages"));
     }
@@ -1059,7 +1054,7 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
     for (const [id, oldPath, hubPath] of BOOKINGS) {
       const entry = firstMatch(concrete(hubPath));
       expect(
-        entry && nestsUnder(entry.prefix, "/admin/booking-desk") && entry.prefix !== "/admin/booking-desk",
+        entry && pathCovers("/admin/booking-desk", entry.prefix) && entry.prefix !== "/admin/booking-desk",
         id,
       ).toBe(true);
       expect(entry?.area, id).toBe("bookings");
@@ -1297,7 +1292,7 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     for (const [id, oldPath, hubPath, area] of LODGE) {
       const entry = firstMatch(concrete(hubPath));
       expect(
-        entry && nestsUnder(entry.prefix, "/admin/lodge-ops") && entry.prefix !== "/admin/lodge-ops",
+        entry && pathCovers("/admin/lodge-ops", entry.prefix) && entry.prefix !== "/admin/lodge-ops",
         id,
       ).toBe(true);
       expect(entry?.area, id).toBe(area);
@@ -1715,7 +1710,7 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
     }
     for (const [id, oldPath, hubPath] of MEMBERS) {
       const entry = firstMatch(concrete(hubPath));
-      expect(entry && nestsUnder(entry.prefix, "/admin/membership") && entry.prefix !== "/admin/membership", id).toBe(
+      expect(entry && pathCovers("/admin/membership", entry.prefix) && entry.prefix !== "/admin/membership", id).toBe(
         true,
       );
       expect(entry?.area, id).toBe("membership");

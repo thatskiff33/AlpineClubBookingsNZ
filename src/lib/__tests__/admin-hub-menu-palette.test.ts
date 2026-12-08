@@ -17,7 +17,13 @@ vi.mock("@/lib/admin-hubs/release", () => ({
 }));
 
 import { getAdminFeatureSearchIndex } from "@/components/admin-sidebar";
-import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
+import { isFullAdmin } from "@/lib/access-roles";
+import { SWEEP_GRIDS } from "@/lib/__tests__/helpers/admin-sweep-grids";
+import { hubMenuModel } from "@/lib/admin-hub-menu";
+import { ADMIN_HUBS, ADMIN_PAGES } from "@/lib/admin-hubs";
+import { isHubRootLanding } from "@/lib/admin-hubs/define";
+import { canOpenAdminPath, emptyAdminPermissionMatrix, getAdminPermissionMatrix } from "@/lib/admin-permissions";
+import { ZERO_ADMIN_PENDING_COUNTS } from "@/lib/admin-work-queues";
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -56,5 +62,37 @@ describe("palette landings while the hubs switch is on", () => {
   it("does not offer the Finance landing to overview alone", () => {
     const index = getAdminFeatureSearchIndex(day, allOn, matrix({ overview: "edit" }), false);
     expect(index.map((entry) => entry.href)).not.toContain("/admin/finance");
+  });
+
+  it("shows a sidebar row and a palette landing exactly when that root admits the sweep grid", () => {
+    const landings = ADMIN_PAGES.filter(isHubRootLanding);
+    expect(landings).toHaveLength(9);
+    const keys = ADMIN_HUBS.map((hub) => hub.key);
+    const mismatches: string[] = [];
+    for (const grid of SWEEP_GRIDS) {
+      const permissionMatrix = getAdminPermissionMatrix(grid.member);
+      const fullAdmin = isFullAdmin(grid.member);
+      const rows = hubMenuModel(
+        keys,
+        allOn,
+        permissionMatrix,
+        fullAdmin,
+        day,
+        ZERO_ADMIN_PENDING_COUNTS,
+        "ok",
+      ).rows;
+      const palette = getAdminFeatureSearchIndex(day, allOn, permissionMatrix, fullAdmin);
+      for (const landing of landings) {
+        const admitted = canOpenAdminPath(grid.member, landing.hubPath);
+        const inMenu = rows.some((row) => row.href === landing.hubPath);
+        const inPalette = palette.some((entry) => entry.href === landing.hubPath);
+        if (inMenu !== admitted || inPalette !== admitted) {
+          mismatches.push(
+            `${grid.label} ${landing.hubPath}: admitted ${admitted}, menu ${inMenu}, palette ${inPalette}`,
+          );
+        }
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 });

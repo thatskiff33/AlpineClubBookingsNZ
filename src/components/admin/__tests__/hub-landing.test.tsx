@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 /**
  * Hub landing routes (C13 #4810). While the hubs switch is off, or the hub
  * is unknown, the route is not found. An officer who can open nothing in the
  * hub is sent to a page they can open, and the pending counts are not fetched.
  */
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const hubs = vi.hoisted(() => ({ live: false }));
@@ -19,6 +21,7 @@ const counts = vi.hoisted(() => ({
 }));
 const menu = vi.hoisted(() => ({
   links: [] as { page: { id: string; hub: string; label: string }; href: string }[],
+  badges: new Map<string, { count: number; danger: boolean }>(),
 }));
 
 vi.mock("@/lib/admin-hubs/release", () => ({
@@ -39,7 +42,7 @@ vi.mock("@/lib/module-settings", () => ({
 }));
 vi.mock("@/lib/admin-hub-menu", () => ({
   visibleDestinations: () => menu.links,
-  pageQueueBadges: () => new Map(),
+  pageQueueBadges: () => menu.badges,
 }));
 vi.mock("@/lib/admin-pending-counts", () => ({
   getAdminPendingCounts: counts.fetched,
@@ -54,6 +57,7 @@ describe("HubLandingPage", () => {
   beforeEach(() => {
     hubs.live = false;
     menu.links = [];
+    menu.badges = new Map();
     nav.notFound.mockClear();
     nav.redirect.mockClear();
     counts.fetched.mockClear();
@@ -76,6 +80,30 @@ describe("HubLandingPage", () => {
     hubs.live = true;
     await expect(HubLandingPage({ hubKey: "finance" })).rejects.toThrow("redirect:/dashboard");
     expect(counts.fetched).not.toHaveBeenCalled();
+  });
+
+  it("lists the pages this officer can open, with a waiting count and the finance note", async () => {
+    hubs.live = true;
+    menu.links = [
+      { page: { id: "payments", hub: "finance", label: "Payments" }, href: "/admin/payments" },
+      { page: { id: "reports", hub: "finance", label: "Reports" }, href: "/admin/reports" },
+    ];
+    menu.badges = new Map([["payments", { count: 4, danger: false }]]);
+    render(await HubLandingPage({ hubKey: "finance" }));
+    expect(screen.getByRole("heading", { name: "Finance" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The Finance link in the top bar opens the separate finance workspace (/finance).",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Payments/ }).getAttribute("href")).toBe(
+      "/admin/payments",
+    );
+    expect(screen.getByRole("link", { name: "Reports" }).getAttribute("href")).toBe(
+      "/admin/reports",
+    );
+    expect(screen.getByText("4 waiting")).toBeTruthy();
+    expect(counts.fetched).toHaveBeenCalledOnce();
   });
 
   it("redirects when the open pages belong to another hub", async () => {
