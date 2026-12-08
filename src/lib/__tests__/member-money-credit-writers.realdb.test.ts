@@ -110,7 +110,11 @@ async function clean(): Promise<void> {
   await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
   await releaseMemberJournals();
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
-  await prisma.memberCredit.deleteMany({ where: { OR: [{ memberId: { in: [MEMBER_ID, WINNER_ID] } }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] } });
+  const credits: Prisma.MemberCreditWhereInput = { OR: [{ memberId: { in: [MEMBER_ID, WINNER_ID] } }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] };
+  // #4234: the age-up grant queues its Xero credit note; a later suite's outbox processor refuses a leaked row.
+  const creditIds = (await prisma.memberCredit.findMany({ where: credits, select: { id: true } })).map((row) => row.id);
+  await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: creditIds } } });
+  await prisma.memberCredit.deleteMany({ where: credits });
   await prisma.booking.updateMany({ where: { id: BOOKING_ID }, data: { memberId: MEMBER_ID } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING_ID } });
