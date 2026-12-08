@@ -124,14 +124,16 @@ export async function stampOfficerGraceStart(
 }
 
 /**
- * Move grace to `at` when it is still null or earlier. Used only for a reset
- * that is still ahead of the app clock, so the reset stays before grace once
- * real time catches up. No lock: the same set-if-earlier shape as the stamp
- * above, and both writers store one instant.
+ * Move grace to `at` when it is still null or earlier, and the stored reset
+ * is still the ahead one this refresh read. A reset that commits in between
+ * changes `factorsResetAt` and this update matches nothing, so it cannot
+ * move grace past a reset that has actually happened. No lock: the same
+ * set-if-earlier shape as the stamp above, and both writers store one instant.
  */
 async function advanceOfficerGraceStart(
   memberId: string,
   at: Date,
+  factorsResetAt: Date,
 ): Promise<{
   graceStartedAt: Date | null;
   factorsResetAt: Date | null;
@@ -141,6 +143,7 @@ async function advanceOfficerGraceStart(
     SET "twoFactorGraceStartedAt" = ${at}
     WHERE "id" = ${memberId}
       AND ("twoFactorGraceStartedAt" IS NULL OR "twoFactorGraceStartedAt" < ${at})
+      AND "factorsResetAt" = ${factorsResetAt}
   `;
   return readOfficerGraceStamps(memberId);
 }
@@ -185,27 +188,35 @@ export async function resolveOfficerTwoFactorClaims(input: {
   };
   const graceStartedAt = input.member.twoFactorGraceStartedAt ?? null;
   const factorsResetAt = input.member.factorsResetAt ?? null;
-  // A reset still ahead of this clock has not happened. Place grace just
-  // after it before the ordinary stamp, so a later refresh does not treat
-  // the catch-up as a reset that closed the period.
+  const preview = buildOfficerTwoFactorClaims({
+    ...shared,
+    graceStartedAt,
+    factorsResetAt,
+  });
+  // A reset still ahead of this clock has not happened. For a required
+  // officer who does not yet satisfy, place grace just after it, so a later
+  // refresh does not treat the catch-up as a reset that closed the period.
+  // Anyone the rule does not require keeps a null stamp and still gets their
+  // first period when the rule reaches them (INV-AUTH-012).
   const ahead = officerGraceStartAfterAheadReset({
     now: input.now,
     graceStartedAt,
     factorsResetAt,
   });
-  if (ahead && input.releaseEnabled) {
-    const stamped = await advanceOfficerGraceStart(input.member.id, ahead);
+  if (
+    ahead &&
+    factorsResetAt instanceof Date &&
+    input.releaseEnabled &&
+    preview.officerTwoFactorRequired &&
+    !preview.twoFactorSatisfiesOfficer
+  ) {
+    const stamped = await advanceOfficerGraceStart(input.member.id, ahead, factorsResetAt);
     return buildOfficerTwoFactorClaims({
       ...shared,
       graceStartedAt: stamped.graceStartedAt,
       factorsResetAt: stamped.factorsResetAt ?? factorsResetAt,
     });
   }
-  const preview = buildOfficerTwoFactorClaims({
-    ...shared,
-    graceStartedAt,
-    factorsResetAt,
-  });
   if (!preview.shouldStampGrace || !input.releaseEnabled) return preview;
   const stamped = await stampOfficerGraceStart(input.member.id, input.now);
   return buildOfficerTwoFactorClaims({

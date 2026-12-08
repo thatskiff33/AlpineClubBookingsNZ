@@ -139,10 +139,13 @@ export async function clearMemberSecondFactors(params: {
     await tx.webAuthnChallenge.deleteMany({ where: { memberId: params.memberId } });
     // "A reset never starts a new grace period" is about officers. A required
     // officer whose grace never started gets the stamp now, with the same
-    // instant as the reset, so grace is closed. Anyone else keeps a null stamp
-    // and gets their first grace period when the rule first reaches them.
-    // While officer sign-in is off the rule has reached nobody, so a reset
-    // made under the club-wide module stamps no grace (INV-AUTH-012).
+    // instant as the reset, so grace is closed. A stamp that sits after the
+    // reset — grace moved past a reset that was still ahead of the clock — is
+    // pulled back to this reset, so a reset that has happened still closes
+    // grace. Anyone else keeps their stamp and gets their first grace period
+    // when the rule first reaches them. While officer sign-in is off the rule
+    // has reached nobody, so a reset made under the club-wide module stamps
+    // no grace (INV-AUTH-012).
     const officerRequired =
       officerRuleLive &&
       (await isMemberOfficerTwoFactorRequired(params.memberId, tx));
@@ -156,7 +159,7 @@ export async function clearMemberSecondFactors(params: {
       SET "factorsResetAt" = ${resetAt},
           "sessionsRevokedAt" = ${resetAt},
           "twoFactorGraceStartedAt" = CASE
-            WHEN ${officerRequired} THEN COALESCE("twoFactorGraceStartedAt", ${resetAt})
+            WHEN ${officerRequired} THEN LEAST(COALESCE("twoFactorGraceStartedAt", ${resetAt}), ${resetAt})
             ELSE "twoFactorGraceStartedAt"
           END
       WHERE "id" = ${params.memberId}

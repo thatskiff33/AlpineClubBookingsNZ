@@ -557,8 +557,9 @@ model Member {
   // it treats passwordChangedAt, so re-enabling login never revives one.
   sessionsRevokedAt       DateTime?
   // #4618: the first time the officer requirement reached this member. Null
-  // until then. A reset does not clear it; a later factorsResetAt means grace
-  // is already over and is not started again.
+  // until then. A reset of a required officer writes it when it is null, and
+  // pulls a stamp that sits after the reset back to that reset, so grace is
+  // closed and is not started again. Anyone else keeps their stamp.
   twoFactorGraceStartedAt DateTime?
   // #4618: when an administrator or the operator cleared this member's factors.
   factorsResetAt          DateTime?

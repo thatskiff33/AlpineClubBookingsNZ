@@ -270,6 +270,32 @@ let twoFactor: typeof import("@/lib/two-factor");
       expect(officerGrace.officerGraceClosedByReset({ ...stamped, now: new Date() })).toBe(false);
     });
 
+    it("pulls a grace stamp that sits after the reset back to the reset", async () => {
+      await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
+      const ahead = new Date(Date.now() + 13 * 60 * 60 * 1000);
+      await prisma.member.update({
+        where: { id: MEMBER },
+        data: { twoFactorGraceStartedAt: new Date(ahead.getTime() + 1) },
+      });
+      await reset.clearMemberSecondFactors({
+        memberId: MEMBER,
+        actor: { kind: "admin", memberId: ADMIN },
+        officerRuleLive: true,
+      });
+      const row = await prisma.member.findUnique({
+        where: { id: MEMBER },
+        select: { factorsResetAt: true, twoFactorGraceStartedAt: true },
+      });
+      expect(row?.twoFactorGraceStartedAt?.getTime()).toBe(row?.factorsResetAt?.getTime());
+      expect(
+        officerGrace.officerGraceClosedByReset({
+          graceStartedAt: row?.twoFactorGraceStartedAt ?? null,
+          factorsResetAt: row?.factorsResetAt ?? null,
+          now: new Date(),
+        }),
+      ).toBe(true);
+    });
+
     it("keeps an earlier grace stamp when a required officer is reset", async () => {
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
       const first = await officer.stampOfficerGraceStart(MEMBER);

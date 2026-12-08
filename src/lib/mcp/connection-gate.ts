@@ -14,6 +14,7 @@ import type { McpGrantScope } from "@prisma/client";
 import type { Session } from "next-auth";
 
 import { prisma } from "@/lib/prisma";
+import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 
 import { buildMcpGrantSession, type McpGrantForSession } from "./grant-session";
@@ -51,7 +52,7 @@ async function grantBlockedMessage(
   blocked: Response,
   user: Session["user"],
 ): Promise<string> {
-  if (user.officerSignInChallenge !== true || user.twoFactorVerified === true) {
+  if (!officerSignInChallengePending(user)) {
     return ACCOUNT_NEEDS_ATTENTION_MESSAGE;
   }
   const body = (await blocked.clone().json().catch(() => null)) as { error?: unknown } | null;
