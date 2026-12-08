@@ -1348,7 +1348,8 @@ so each posts once however often it is read. R16 posts the fee Stripe kept on
 a member capture or refund only once that item's R06 or R12 is in the journal,
 in the journal's currency: one Stripe fees leg per `fee_details` component,
 either side, against one Stripe clearing leg. Stripe's `tax` component is a fee
-leg, never member GST. R17 posts Dr Bank, Cr Stripe clearing for a payout's
+leg, never member GST, and the postings stay off until that fee-GST treatment
+is confirmed. A different treatment is not a setting yet. R17 posts Dr Bank, Cr Stripe clearing for a payout's
 amount once its stored head is PAID, a manual payout included, and only when
 the payout was created on or after the instant frozen the first time these
 postings were turned on (that instant does not move), and its return the opposite only after

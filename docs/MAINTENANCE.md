@@ -2550,7 +2550,7 @@ ships turned off. While `StripeProviderPostingSettings` has no row, or
 `enabled` is false, its cron row records `disabled` and posts nothing; that is
 not a warning on Background Jobs. Leave it off until the owner-captured Stripe
 sandbox recordings exist and the owner has settled whether a payout is posted
-whole and how a Stripe fee's tax is treated. Only then run
+whole and the fee-GST treatment is confirmed. Stripe's `tax` component stays on the fee leg either way. Only then run
 `pnpm run member-money:stripe-postings --enable`. Once it is on, every payments
 cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout

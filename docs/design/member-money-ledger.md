@@ -1469,7 +1469,7 @@ job ships off: `StripeProviderPostingSettings` with no row, or `enabled` false,
 makes that cron row record `disabled` and post nothing, and that is not a
 warning. It stays off until the owner-captured sandbox recordings the M8 PR 1b
 paragraph says are still owed before the postings go live, and until the owner
-settles whether a payout is posted whole and how a Stripe fee's tax is treated. R16
+settles whether a payout is posted whole and the fee-GST treatment is confirmed. Stripe's `tax` component stays on the fee leg until that confirmation; a setting for a different treatment is not in this change. R16
 is a `FEE` batch keyed `stripe-fee:<txn>`: one Stripe fees leg per
 `fee_details` component, either side (a refund can give a fee back), against
 one Stripe clearing leg, only once the item's R06 or R12 is in the journal.
