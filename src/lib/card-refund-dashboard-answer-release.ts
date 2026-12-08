@@ -7,8 +7,7 @@ import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation }
 
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
-import { getClubFormat } from "@/lib/club-format-settings";
-import { CARD_REFUND_OPERATION_WHERE, cardRefundFailureAlreadyOwed, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, cardRefundFailureAlreadyOwed, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /** The delegates the dashboard-answer writer uses. A transaction has them; a test builds the same shape. */
@@ -17,7 +16,7 @@ export type DashboardAnswerClient = Pick<
   "auditLog" | "cardRefundDashboardAnswer" | "payment" | "paymentRecoveryOperation" | "paymentRefund" | "paymentTransaction" | "$executeRaw"
 >;
 
-/** A debt reopened to FAILED inside a transaction. Emailed only after that transaction commits. */
+/** A debt an officer's undo put back on hold inside a transaction. Emailed only after that transaction commits. */
 export type DashboardAnswerExhaustionAlert = {
   operation: PaymentRecoveryOperation;
   message: string;
@@ -54,29 +53,23 @@ export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: s
   return rest;
 }
 
-/** The `lastError` of a debt an answer closed. Only such a row is reopened when that refund fails. */
-export const CLOSED_BY_ANSWER = "A Stripe refund made outside the app paid this debt.";
-
 /**
- * Drop the live answer for each refund. A debt closed because of that answer
- * (`CLOSED_BY_ANSWER`) is reopened to FAILED with its attempts spent, so the
- * failed-later writer can see the mark and re-plan it. A debt closed any other
- * way (Paid another way, Nothing left owed) is left closed with its mark: the
- * failure is the failed-later writer's, on a row of its own (INV-PAY-142).
- * Neither is done when another row already owes that failure.
- * `clearMark` is for a refusal that writer will not re-plan (a canceled
- * refund): the slice can be sent again only when an officer asks. A
- * PROCESSING row is left as the runner holds it.
+ * Drop the live answer for each refund. No answer closes a debt, so none is
+ * reopened here: an open debt keeps its mark, and the failed-later writer
+ * re-plans it from that mark; a debt an officer closed (Paid another way,
+ * Nothing left owed) stays closed, and that writer owes the failure on a row
+ * of its own (INV-PAY-142). `clearMark` is for a refusal that writer will not
+ * re-plan (a canceled refund): the open slice can be sent again only when an
+ * officer asks. A PROCESSING row is left as the runner holds it, and a mark is
+ * not cleared when another row already owes that failure.
  */
 export async function releaseDashboardAnswersForFailedRefunds(
   tx: DashboardAnswerClient,
   refundIds: readonly string[],
   options: { clearMark: boolean },
-): Promise<DashboardAnswerExhaustionAlert[]> {
+): Promise<void> {
   const table = dashboardAnswerDelegate(tx);
-  if (!table || refundIds.length === 0) return [];
-  const alerts: DashboardAnswerExhaustionAlert[] = [];
-  const { CLAIMABLE_PAYMENT_RECOVERY_STATUSES, markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
+  if (!table || refundIds.length === 0) return;
   const live = (await table.findMany({
     where: { stripeRefundId: { in: [...refundIds] }, undoneAt: null },
   })) as LiveAnswerRow[];
@@ -86,46 +79,24 @@ export async function releaseDashboardAnswersForFailedRefunds(
     if (answer.paymentRecoveryOperationId) {
       const operation = await tx.paymentRecoveryOperation.findUnique({
         where: { id: answer.paymentRecoveryOperationId },
-        select: { id: true, status: true, allocationPlan: true, bookingId: true, lastError: true, paymentId: true },
+        select: { id: true, status: true, allocationPlan: true, bookingId: true, paymentId: true },
       });
       if (operation) {
         bookingId = operation.bookingId;
+        const plan = parseRefundAllocationPlan(operation.allocationPlan);
+        const clearable =
+          options.clearMark &&
+          isOpenCardRefundOperationStatus(operation.status) &&
+          operation.status !== "PROCESSING" &&
+          Boolean(plan?.some((slice) => slice.madeRefundId === answer.stripeRefundId));
         // A draining release's recorder may already owe this failure on a row
-        // of its own; reopening or clearing here too would owe it twice.
-        const others = await tx.paymentRecoveryOperation.findMany({
-          where: { paymentId: operation.paymentId, id: { not: operation.id }, ...CARD_REFUND_OPERATION_WHERE },
-          select: { idempotencyKey: true, status: true, allocationPlan: true },
-        });
-        const owedElsewhere = cardRefundFailureAlreadyOwed(others, answer.stripeRefundId);
-        const closedElsewhere = owedElsewhere || (operation.status === "SUCCEEDED" && operation.lastError !== CLOSED_BY_ANSWER);
-        if (operation.status === "SUCCEEDED" && !closedElsewhere) {
-          const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
-          if (full) {
-            const message = `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`;
-            const format = await getClubFormat();
-            const outcome = await markPaymentRecoveryOperationFailed({
-              operation: full,
-              message,
-              terminal: true,
-              nextRetryAt: full.nextRetryAt ?? new Date(0),
-              fromStatuses: [PaymentRecoveryOperationStatus.SUCCEEDED],
-              format,
-              client: tx,
-              deferAlert: true,
-            });
-            if (outcome === "failed") alerts.push({ operation: full, message, format });
-          }
-        }
-        if (options.clearMark && operation.status !== "PROCESSING" && !closedElsewhere) {
-          const plan = parseRefundAllocationPlan(operation.allocationPlan);
-          if (plan?.some((slice) => slice.madeRefundId === answer.stripeRefundId)) {
-            const cleared = plan.map((slice) => refundSliceWithoutMark(slice, answer.stripeRefundId));
-            const status = operation.status === "SUCCEEDED" ? { in: [...CLAIMABLE_PAYMENT_RECOVERY_STATUSES] } : operation.status;
-            await tx.paymentRecoveryOperation.updateMany({
-              where: { id: operation.id, status },
-              data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },
-            });
-          }
+        // of its own; clearing here too would owe it twice.
+        if (clearable && plan && !(await failureOwedByAnotherRow(tx, operation, answer.stripeRefundId))) {
+          const cleared = plan.map((slice) => refundSliceWithoutMark(slice, answer.stripeRefundId));
+          await tx.paymentRecoveryOperation.updateMany({
+            where: { id: operation.id, status: operation.status as PaymentRecoveryOperationStatus },
+            data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },
+          });
         }
       }
     }
@@ -153,7 +124,19 @@ export async function releaseDashboardAnswersForFailedRefunds(
       tx,
     );
   }
-  return alerts;
+}
+
+/** The failed-later owner search's "already owed" rule, over the debt's other rows. */
+async function failureOwedByAnotherRow(
+  tx: DashboardAnswerClient,
+  operation: { id: string; paymentId: string },
+  refundId: string,
+): Promise<boolean> {
+  const others = await tx.paymentRecoveryOperation.findMany({
+    where: { paymentId: operation.paymentId, id: { not: operation.id }, ...CARD_REFUND_OPERATION_WHERE },
+    select: { idempotencyKey: true, status: true, allocationPlan: true },
+  });
+  return cardRefundFailureAlreadyOwed(others, refundId);
 }
 
 /** The exhaustion emails for alerts collected inside a transaction, after it commits. */

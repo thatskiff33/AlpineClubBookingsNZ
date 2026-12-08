@@ -8,7 +8,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
-import { alertDashboardAnswerExhaustion, CLOSED_BY_ANSWER, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
+import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
   markSlice,
@@ -22,7 +22,6 @@ import {
   deadCardRefundStillOwed,
 } from "@/lib/card-refund-dead-row";
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -135,8 +134,6 @@ export async function answerDashboardRefund(input: {
       const plan = parseRefundAllocationPlan(operation.allocationPlan);
       const next = plan ? markSlice(plan, sliceIndex, prior.stripeRefundId) : null;
       if (!next) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-      const allMarked = next.every((slice) => Boolean(slice.madeRefundId));
-      const succeed = allMarked && isPaymentRecoveryOperationExhausted(operation);
       const written = await tx.paymentRecoveryOperation.updateMany({
         where: {
           id: operation.id,
@@ -144,10 +141,7 @@ export async function answerDashboardRefund(input: {
           attempts: operation.attempts,
           ...onPlanWhere(operation.allocationPlan),
         },
-        data: {
-          allocationPlan: next as unknown as Prisma.InputJsonValue,
-          ...(succeed ? { status: "SUCCEEDED", succeededAt: new Date(), nextRetryAt: null, lastError: CLOSED_BY_ANSWER } : {}),
-        },
+        data: { allocationPlan: next as unknown as Prisma.InputJsonValue },
       });
       if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     }

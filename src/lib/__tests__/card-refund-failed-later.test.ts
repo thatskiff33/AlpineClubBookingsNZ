@@ -12,7 +12,6 @@ vi.mock("@/lib/club-format-server", async () => ({
 }));
 
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
-import { CLOSED_BY_ANSWER } from "@/lib/card-refund-dashboard-answer-release";
 import {
   alertFailedLaterCardRefunds,
   FailedLaterRefundHeldError,
@@ -167,31 +166,21 @@ describe("with no row that counted it, one new row owes it", () => {
     expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
   });
 
-  it("a closed row recorded as this dashboard refund's answer is reopened and re-planned, mark kept until the re-plan", async () => {
-    const closed = row({
-      status: "SUCCEEDED",
+  it("an open dead row recorded as this dashboard refund's answer is re-planned from its mark, and the answer undone", async () => {
+    const dead = row({
+      status: "FAILED",
       attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
-      succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+      nextRetryAt: null,
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
-      lastError: CLOSED_BY_ANSWER,
     });
-    const rows = [closed];
+    const rows = [dead];
     const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
-    const updateMany = vi.fn(async (args: { where: { status?: string | { in?: string[] } }; data: Record<string, unknown> }) => {
-      const from = args.where.status;
-      const reopening = (typeof from === "string" ? from === "SUCCEEDED" : from?.in?.includes("SUCCEEDED")) && args.data.status === "FAILED";
-      if (reopening) {
-        closed.status = "FAILED";
-        closed.attempts = args.data.attempts as number;
-        closed.succeededAt = null;
-      }
-      return { count: 1 };
-    });
+    const updateMany = vi.fn(async (_args: { where: { status?: unknown }; data: Record<string, unknown> }) => ({ count: 1 }));
     const tx = {
       ...fakeTx({ rows }),
       paymentRecoveryOperation: {
         findMany: vi.fn(async () => rows),
-        findUnique: vi.fn(async () => closed),
+        findUnique: vi.fn(async () => dead),
         createMany: vi.fn(async () => ({ count: 1 })),
         updateMany,
         findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
@@ -206,10 +195,9 @@ describe("with no row that counted it, one new row owes it", () => {
       },
     };
     expect(await keep(tx as never)).toMatchObject({ debt: { outcome: "re-planned-dead", operationId: "op-open", stripeRefundId: "re_1" } });
-    expect(closed.status).toBe("FAILED");
     expect(answers[0].undoneAt).toBeInstanceOf(Date);
-    const replanCall = updateMany.mock.calls.map((call) => call[0]).find((args) => args.where.status === "FAILED");
-    const plan = (replanCall?.data.allocationPlan as Array<Record<string, unknown>>) ?? [];
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const plan = (updateMany.mock.calls[0]?.[0].data.allocationPlan as Array<Record<string, unknown>>) ?? [];
     expect(plan[0]).toMatchObject({ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_1"] });
     expect(plan[0].madeRefundId).toBeUndefined();
   });
@@ -247,46 +235,7 @@ describe("with no row that counted it, one new row owes it", () => {
     expect(closed.status).toBe("SUCCEEDED");
     expect(updateMany).not.toHaveBeenCalled();
     expect(answers[0].undoneAt).toBeInstanceOf(Date);
-    expect(decided.dashboardExhaustionAlerts).toBeUndefined();
     expect(decided.debt?.operationId).not.toBe("op-open");
-  });
-
-  it("does not reopen an answer-closed row when a draining release already owes the failure on a row of its own (blue-green)", async () => {
-    const closed = row({
-      status: "SUCCEEDED",
-      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
-      succeededAt: new Date("2026-06-20T00:00:10.000Z"),
-      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
-      lastError: CLOSED_BY_ANSWER,
-    });
-    const ownRow = row({ id: "op-own", status: "PENDING", idempotencyKey: "card_refund_failed_later_re_1" });
-    const rows = [closed, ownRow];
-    const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
-    const updateMany = vi.fn(async () => ({ count: 1 }));
-    const tx = {
-      ...fakeTx({ rows }),
-      paymentRecoveryOperation: {
-        findMany: vi.fn(async (args: { where?: { id?: { not?: string } } }) => rows.filter((each) => each.id !== args?.where?.id?.not)),
-        findUnique: vi.fn(async () => closed),
-        createMany: vi.fn(async () => ({ count: 1 })),
-        updateMany,
-        findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
-      },
-      cardRefundDashboardAnswer: {
-        findMany: vi.fn(async () => answers.filter((answer) => answer.undoneAt === null)),
-        create: vi.fn(async () => ({})),
-        updateMany: vi.fn(async (args: { data: { undoneAt?: Date } }) => {
-          if (args.data.undoneAt) answers[0].undoneAt = args.data.undoneAt;
-          return { count: 1 };
-        }),
-      },
-    };
-    const decided = await keep(tx as never);
-    expect(updateMany).not.toHaveBeenCalled();
-    expect(closed.status).toBe("SUCCEEDED");
-    expect(answers[0].undoneAt).toBeInstanceOf(Date);
-    expect(decided.debt).toBeUndefined();
-    expect(tx.paymentRecoveryOperation.createMany).not.toHaveBeenCalled();
   });
 
   it("takes the charge's own intent when the refund names none, and raises nothing for a charge with none", async () => {

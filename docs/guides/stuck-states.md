@@ -87,9 +87,10 @@ Never a new dashboard refund. A charge-backed row offers:
 - **Record the Stripe refund** - shown when a refund made in the Stripe
   dashboard could have paid this debt and the app will not guess which one
   (INV-PAY-176). Record that it paid this debt, or that it paid none of these
-  debts. Undo stays available until the row is closed. Neither choice sends
-  money or puts the row back in the queue. Use **Try the card again** when the
-  member is still owed.
+  debts. Recording it never closes the row: once nothing is left owed, close it
+  with **Nothing left owed**. Undo stays available until the row is closed.
+  Neither choice sends money or puts the row back in the queue. Use **Try the
+  card again** when the member is still owed.
 
 **Before you pay the member another way, check Stripe.** Open the payment in the
 Stripe dashboard and compare its refunds with this refund's amount. A row that

@@ -416,12 +416,6 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     after: [OWN_COMMIT],
     reason: CARD_REFUND_ALERTS,
   },
-  "src/lib/stripe-webhook-service.ts#handleChargeRefunded#settleListedDashboardRefunds": {
-    calls: 1,
-    after: [OWN_COMMIT],
-    reason:
-      "to trace under #5433: the officers' exhaustion email after a dashboard refund answer commits. It follows that Payment-row transaction so a rolled-back claim does not send, the same shape as the card-refund alerts.",
-  },
   "src/lib/stripe-webhook-service.ts#processStripeWebhookEvent#recordStripeDispute": {
     calls: 1,
     after: [OWN_COMMIT],

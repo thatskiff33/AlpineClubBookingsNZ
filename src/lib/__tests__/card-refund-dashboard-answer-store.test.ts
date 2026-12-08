@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
-import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
+import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import {
   applyDashboardRefundAnswers,
   dashboardRefundChoicesByOperation,
@@ -83,7 +83,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
 }
 
 describe("applyDashboardRefundAnswers", () => {
-  it("marks the one matching slice and closes an exhausted row", async () => {
+  it("marks the one matching slice and leaves an exhausted row for Nothing left owed (INV-PAY-149)", async () => {
     const { tx, created, updates, audits } = txFor([operation()]);
     const result = await applyDashboardRefundAnswers(tx, {
       paymentId: "pay-1",
@@ -92,7 +92,10 @@ describe("applyDashboardRefundAnswers", () => {
     });
     expect(result.plans.get("op-1")).toMatchObject([{ madeRefundId: "re_dash" }]);
     expect(result.holdingByOperation.size).toBe(0);
-    expect(updates[0]).toMatchObject({ data: { status: "SUCCEEDED", lastError: "A Stripe refund made outside the app paid this debt." } });
+    expect(updates[0]).toEqual({
+      where: expect.objectContaining({ id: "op-1", status: "FAILED", attempts: 5 }),
+      data: { allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] },
+    });
     expect(created[0]).toMatchObject({ stripeRefundId: "re_dash", answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 });
     expect(audits).toHaveLength(1);
   });
@@ -390,7 +393,10 @@ describe("an officer's answer", () => {
       expectedOwedCents: 4_000,
       paysNone: false,
     });
-    expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ madeRefundId: "re_dash" }], status: "SUCCEEDED" } });
+    expect(updates[0]).toEqual({
+      where: expect.objectContaining({ id: "op-1" }),
+      data: { allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] },
+    });
     expect(audits[0]).toMatchObject({ data: { action: "booking-payment.card-refund.dashboard-answer", actorMemberId: "member-1" } });
     // lock(1) first, then the Payment row (INV-LOCK-002).
     const locks = (tx.$executeRaw as unknown as { mock: { calls: Array<[TemplateStringsArray]> } }).mock.calls.map((call) => call[0].join("?"));
@@ -548,7 +554,8 @@ describe("an officer's answer", () => {
       expectedOwedCents: 4_000,
       paysNone: false,
     });
-    expect(updates[0]).toMatchObject({ data: { status: "SUCCEEDED" } });
+    expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ madeRefundId: "re_dash" }] } });
+    expect(JSON.stringify(updates[0])).not.toContain("SUCCEEDED");
     spy.mockRestore();
   });
 
@@ -768,6 +775,30 @@ describe("a refused dashboard refund", () => {
     expect(cleared.data.allocationPlan.map((slice) => slice.madeRefundId ?? null)).toEqual([null, "re_other"]);
   });
 
+  it("does not clear the mark when another row already owes that refund's failure (blue-green drain)", async () => {
+    const op = operation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] });
+    const ownRow = operation({ id: "op-own", status: "PENDING", attempts: 0, idempotencyKey: "card_refund_failed_later_re_dash" });
+    const answer = {
+      id: "ans-1",
+      stripeRefundId: "re_dash",
+      amountCents: 4_000,
+      answered: true,
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      paymentRecoveryOperationId: "op-1",
+      sliceIndex: 0,
+    };
+    const { tx, updates, findUnique } = txFor([op, ownRow], [answer]);
+    findUnique.mockResolvedValue({ ...op, paymentId: "pay-1" });
+    await applyDashboardRefundAnswers(tx, {
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      refunds: [{ ...refund(), status: "canceled" }],
+    });
+    expect(updates.some((update) => JSON.stringify(update).includes("allocationPlan"))).toBe(false);
+    expect(tx.cardRefundDashboardAnswer.updateMany).toHaveBeenCalledWith({ where: { id: "ans-1", undoneAt: null }, data: { undoneAt: expect.any(Date) } });
+  });
+
   it("does not audit a refused answer when the payment's booking is gone", async () => {
     const answer = {
       id: "ans-1",
@@ -936,10 +967,9 @@ describe("marks and listed answers", () => {
     expect(await liveAnsweredRefundId({ cardRefundDashboardAnswer: table }, "op-1")).toBeNull();
     expect(await liveAnsweredRefundId({}, "op-1")).toBeNull();
     expect(dashboardAnswerDelegate({ cardRefundDashboardAnswer: {} })).toBeNull();
-    await alertDashboardAnswerExhaustion([]);
   });
 
-  it("settles inside the payment-row transaction and only then considers the exhaustion email", async () => {
+  it("settles inside the payment-row transaction", async () => {
     const { tx, created } = txFor([operation()]);
     const spy = vi.spyOn(prisma, "$transaction").mockImplementation(((fn: (client: object) => Promise<unknown>) => fn(tx)) as never);
     try {

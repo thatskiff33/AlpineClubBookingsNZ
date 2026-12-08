@@ -20,12 +20,9 @@ import {
   type LiveDashboardAnswer,
 } from "@/lib/card-refund-dashboard-answer";
 import {
-  alertDashboardAnswerExhaustion,
-  CLOSED_BY_ANSWER,
   dashboardAnswerDelegate,
   releaseDashboardAnswersForFailedRefunds,
   type DashboardAnswerClient,
-  type DashboardAnswerExhaustionAlert,
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
@@ -63,8 +60,6 @@ export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;
   adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number | null }[]>;
-  /** Terminal failures written in this settle. The caller emails after commit. */
-  exhaustionAlerts: readonly DashboardAnswerExhaustionAlert[];
 };
 
 type OpenRow = {
@@ -220,10 +215,10 @@ export async function applyDashboardRefundAnswers(
     inFlightOperationId?: string;
   },
 ): Promise<DashboardSettleResult> {
-  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), exhaustionAlerts: [] };
+  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map() };
   if (!isDashboardAnswerClient(tx)) return empty;
   const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
-  const exhaustionAlerts = await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
+  await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
   const operations = await loadOpen(tx, input.paymentId);
   await appendExhaustedOrganiserChildren(tx, input.paymentTransactionId, operations);
   const existing = await loadAnswers(tx, input.paymentId);
@@ -275,8 +270,8 @@ export async function applyDashboardRefundAnswers(
   for (const [operationId, plan] of plans) {
     const operation = operations.find((row) => row.id === operationId);
     if (!operation) continue;
-    const allMarked = plan.length > 0 && plan.every((slice) => Boolean(slice.madeRefundId));
-    const succeed = allMarked && isPaymentRecoveryOperationExhausted(operation);
+    // No answer closes a row (INV-PAY-149): an exhausted row whose every
+    // slice is marked is closed with Nothing left owed, under lock(1).
     const written = await tx.paymentRecoveryOperation.updateMany({
       where: {
         id: operation.id,
@@ -284,12 +279,7 @@ export async function applyDashboardRefundAnswers(
         attempts: operation.attempts,
         ...onPlanWhere(operation.allocationPlan),
       },
-      data: {
-        allocationPlan: plan as unknown as Prisma.InputJsonValue,
-        ...(succeed
-          ? { status: "SUCCEEDED", succeededAt: new Date(), nextRetryAt: null, lastError: CLOSED_BY_ANSWER }
-          : {}),
-      },
+      data: { allocationPlan: plan as unknown as Prisma.InputJsonValue },
     });
     if (written.count !== 1) throw new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)");
   }
@@ -306,7 +296,6 @@ export async function applyDashboardRefundAnswers(
     plans,
     holdingByOperation: dashboardRefundsHolding(views, debts, decisions),
     adoptedByOperation: adopted,
-    exhaustionAlerts,
   };
 }
 
@@ -437,12 +426,10 @@ export async function settleListedDashboardRefunds(input: {
   inFlightOperationId?: string;
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
-  const settled = await prisma.$transaction(
+  return prisma.$transaction(
     (tx) => lockPaymentForRefundedTotal(tx, input.paymentId).then(() => applyDashboardRefundAnswers(tx, input)),
     PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
   );
-  await alertDashboardAnswerExhaustion(settled.exhaustionAlerts);
-  return settled;
 }
 
 export async function liveAnsweredRefundId(client: object, operationId: string): Promise<string | null> {

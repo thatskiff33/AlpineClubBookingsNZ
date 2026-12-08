@@ -1326,7 +1326,7 @@ export async function markPaymentRecoveryOperationFailed({
       lastError: message,
       processingStartedAt: null,
       ...(terminal
-        ? { nextRetryAt: null, attempts: Math.max(operation.attempts, MAX_PAYMENT_RECOVERY_ATTEMPTS), ...(fromStatuses.includes(PaymentRecoveryOperationStatus.SUCCEEDED) ? { succeededAt: null } : {}) }
+        ? { nextRetryAt: null, attempts: Math.max(operation.attempts, MAX_PAYMENT_RECOVERY_ATTEMPTS) }
         : { nextRetryAt, ...(handBackAttempt ? { attempts: Math.max(operation.attempts - 1, 0) } : {}) }),
       ...(carriedAskChallenge === undefined ? {} : carriedAskChallengeColumns(carriedAskChallenge)),
     },

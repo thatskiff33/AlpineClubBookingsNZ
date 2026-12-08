@@ -5031,28 +5031,27 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 One live answer per Stripe dashboard refund. Never by time and amount.
 
 - One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
-  null). A second live row is refused by the partial unique index.
-- Automatic only when exactly one candidate matches the refund's amount and no
-  other unanswered outside-app refund of that amount also has that candidate.
-  A candidate is an unmarked slice on this charge whose debt was raised at or
-  before the refund's whole second. An exhausted organiser-child debt matches
-  as a whole only when no other debt has a slice here. Any other off-charge
-  plan, and a plan with no slices, is not guessed.
-  Two debts, two refunds, or two equal slices: one open question, never ordered
-  by id, time or amount. A refund created before every open debt is ignored.
-  An unanswered row stays a question; an answered row is kept.
-- An officer may name the debt or "pays none" on an existing question. Neither
-  re-queues the row. Undo is refused once the row is SUCCEEDED or while it is
-  PROCESSING. Undo clears the mark, leaves a question, and restores a
-  re-queued row's hold.
-- A later failure undoes the answer. A SUCCEEDED row reopens to FAILED at the
-  attempt cap, mark kept, before the failed-later owner is found. One that
-  will not be re-planned only undoes the answer.
-- The automatic writer takes only the Payment row
-  (`lockPaymentForRefundedTotal`). An officer's answer and undo take `lock(1)`,
-  then the Payment row, as a dead-row settlement does. No new advisory key. A
-  lost plan claim writes nothing.
-- The hold on re-sending (INV-PAY-145) clears for a refund this answer adopts.
-  The runner's own attempt, and a debt that re-sends a refund Stripe already
-  failed, stay a question.
-- Pinned by `card-refund-dashboard-answer.test.ts`.
+  null), enforced by a partial unique index.
+- Automatic only when exactly one candidate matches and no other unanswered
+  outside-app refund of that amount has it. A candidate is an unmarked slice
+  of the refund's amount on this charge, its debt raised at or before the
+  refund's whole second. An exhausted organiser-child debt matches whole only
+  when no other debt has a slice here. Other off-charge plans and empty plans
+  are not guessed. Anything else is one open question, never ordered by id,
+  time or amount. A refund older than every open debt is ignored.
+- A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
+  question. The runner also holds on a live answer whose mark is not on the
+  plan it would send.
+- An officer may name the debt or "pays none" on a question. Neither re-queues
+  the row. No answer closes a row: Nothing left owed does (INV-PAY-149). Undo
+  is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
+  question, and restores a re-queued row's hold.
+- A later failure undoes the answer. An open debt keeps its mark for the
+  failed-later re-plan; a closed one is owed on a row of its own (INV-PAY-142).
+  A canceled refund's mark is cleared unless another row already owes it.
+- The automatic writer takes only the Payment row. An officer's answer and
+  undo take `lock(1)`, then the Payment row. No new advisory key. A lost plan
+  claim writes nothing.
+- The re-send hold (INV-PAY-145) clears for an adopted refund.
+- Pinned by `card-refund-dashboard-answer.test.ts` and
+  `card-refund-dashboard-answer.realdb.test.ts`.

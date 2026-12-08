@@ -20,7 +20,6 @@ import {
   type FailedLaterCardRefundDebt,
   type FailedLaterKind,
 } from "@/lib/card-refund-failed-later";
-import type { DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";
 import logger from "@/lib/logger";
@@ -1011,7 +1010,7 @@ export async function recordStripeRefundsAgainstTransaction({
     if (journal) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys, firstRecorded });
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
-    const { debts: failedLaterDebts, readAsRefused, dashboardExhaustionAlerts } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
+    const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
 
     return {
       payment,
@@ -1026,16 +1025,10 @@ export async function recordStripeRefundsAgainstTransaction({
       readAsRefused,
       /** #4159 review round 2 (F2): refund money the charge's total could not hold, or null. */
       capOverflow,
-      /** INV-PAY-176: a dashboard answer reopened a debt. Emailed after this commit. */
-      dashboardExhaustionAlerts: dashboardExhaustionAlerts ?? [],
     };
   });
   // Alerted once its commit is ours; joined to a caller's transaction, returned for the caller to alert after its commit.
   if (isRootPrismaClient(store)) await alertFailedLaterCardRefunds(recorded.failedLaterDebts);
-  if (isRootPrismaClient(store) && recorded.dashboardExhaustionAlerts.length > 0) {
-    const { alertDashboardAnswerExhaustion } = await import("@/lib/card-refund-dashboard-answer-release");
-    await alertDashboardAnswerExhaustion(recorded.dashboardExhaustionAlerts);
-  }
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);
   return recorded;
 }
@@ -1689,7 +1682,6 @@ export async function refundPaymentTransactions({
   let completedRefundCents = 0;
   const failedLaterDebts: FailedLaterCardRefundDebt[] = [];
   const capOverflows: CardRefundCapOverflow[] = [];
-  const dashboardExhaustionAlerts: DashboardAnswerExhaustionAlert[] = [];
 
   for (const { transaction, amountCents: refundAmountForTransaction, stripeKeySuffix } of slices) {
     const slice: RefundAllocationSlice = { paymentTransactionId: transaction.id, amountCents: refundAmountForTransaction, ...(stripeKeySuffix ? { stripeKeySuffix } : {}) };
@@ -1757,7 +1749,6 @@ export async function refundPaymentTransactions({
         ...(idempotencyKey ? { attemptKeys: new Map([[refund.id, idempotencyKey]]) } : {}),
       });
       failedLaterDebts.push(...recorded.failedLaterDebts);
-      if (recorded.dashboardExhaustionAlerts?.length) dashboardExhaustionAlerts.push(...recorded.dashboardExhaustionAlerts);
       if (recorded.capOverflow) capOverflows.push(recorded.capOverflow);
       readAsRefused = recorded.readAsRefused.includes(refund.id);
     } catch (err) {
@@ -1792,9 +1783,6 @@ export async function refundPaymentTransactions({
 
   if (failedLaterDebts.length > 0 && !isRootPrismaClient(store)) {
     logger.warn({ paymentId, failedLaterDebts }, "Card refunds that failed later were kept owed in the caller's transaction; the caller alerts after its commit (#4104)");
-  }
-  if (dashboardExhaustionAlerts.length > 0 && !isRootPrismaClient(store)) {
-    logger.warn({ paymentId, operations: dashboardExhaustionAlerts.map((alert) => alert.operation.id) }, "A dashboard refund answer reopened a debt in the caller's transaction; the caller alerts after its commit (INV-PAY-176)");
   }
   return {
     refunds,
