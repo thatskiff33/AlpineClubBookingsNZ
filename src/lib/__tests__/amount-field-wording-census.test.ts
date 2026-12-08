@@ -109,16 +109,6 @@ const WORDING_EXEMPTIONS = new Map<string, readonly WordingExemption[]>([
       },
     ],
   ],
-  [
-    "src/lib/booking-invoice-pdf.ts",
-    [
-      {
-        line: "[`Total (${format.currencyCode})`, p.money(data.totalCents), true],",
-        reason:
-          "The total line of a printed invoice, not an amount box: it already takes the code from the club's format, and the helper's contract is a field label or column heading.",
-      },
-    ],
-  ],
 ]);
 
 interface WordingHit {

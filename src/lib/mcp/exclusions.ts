@@ -234,9 +234,10 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       // The maintenance form opened from the lodge's QR code.
       "GET /api/lodge-maintenance/[token]",
       "POST /api/lodge-maintenance/[token]",
-      // Files: the invoice and credit note PDFs, and the booking's calendar entry.
+      // Files: the invoice, credit note and statement PDFs, and the booking's calendar entry.
       "GET /api/bookings/[id]/invoice",
       "GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]",
+      "GET /api/bookings/[id]/invoice/statement",
       "GET /api/booking-calendar/[id]",
       // A school confirms its attendees through the link emailed to it.
       "POST /api/school-bookings/confirm-attendees",
