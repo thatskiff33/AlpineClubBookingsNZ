@@ -4006,13 +4006,13 @@ model CardRefundDashboardAnswer {
   paymentRecoveryOperationId String?
   sliceIndex                 Int?
   answered                   Boolean   @default(false)
-  source                     String
+  source                     CardRefundDashboardAnswerSource
   answeredByMemberId         String?
   undoneAt                   DateTime?
   createdAt                  DateTime  @default(now())
 
-  payment            Payment                   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  paymentTransaction PaymentTransaction        @relation(fields: [paymentTransactionId], references: [id], onDelete: Cascade)
+  payment            Payment                   @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paymentTransaction PaymentTransaction        @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   operation          PaymentRecoveryOperation? @relation(fields: [paymentRecoveryOperationId], references: [id], onDelete: Cascade)
   answeredBy         Member?                   @relation("CardRefundDashboardAnswerBy", fields: [answeredByMemberId], references: [id], onDelete: SetNull)
 
@@ -4020,6 +4020,14 @@ model CardRefundDashboardAnswer {
   @@index([paymentTransactionId])
   @@index([paymentRecoveryOperationId])
   @@index([answeredByMemberId])
+}
+
+/// Who recorded a dashboard-refund answer (#5535, INV-PAY-176). An open
+/// question is "automatic" or, after an officer's undo, "undo".
+enum CardRefundDashboardAnswerSource {
+  automatic
+  officer
+  undo
 }
 
 // ---------------------------------------------------------------------------

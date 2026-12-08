@@ -152,6 +152,20 @@ let refundCreatedSeconds = 0;
       });
     }
 
+    it("refuses a question that names a debt, and a payment delete while an answer names it", async () => {
+      await createOperation({ status: "PENDING", attempts: 1, processingStartedAt: null });
+      await expect(
+        prisma.cardRefundDashboardAnswer.create({
+          data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic", paymentRecoveryOperationId: OPERATION_ID },
+        }),
+      ).rejects.toThrow();
+      await prisma.cardRefundDashboardAnswer.create({
+        data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic" },
+      });
+      await expect(prisma.paymentTransaction.delete({ where: { id: TRANSACTION_ID } })).rejects.toThrow();
+      await expect(prisma.payment.delete({ where: { id: PAYMENT_ID } })).rejects.toThrow();
+    });
+
     it("leaves a claimed debt unmarked and records the refund as a question when the webhook settles", async () => {
       await createOperation({ status: "PROCESSING", attempts: 2, processingStartedAt: CLAIMED_AT });
 
