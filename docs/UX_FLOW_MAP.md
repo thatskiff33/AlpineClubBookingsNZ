@@ -748,9 +748,9 @@ Journey: Open the linked calendar event and join or manage its video meeting.
 
 Screen: `/admin/gst`.
 
-Shows: The club's GST periods and their GST return records, and where the GST on Stripe's fee is recorded.
+Shows: The club's GST periods and their GST return records.
 
-Journey: A Full Admin adds, edits or deletes a period, and chooses whether Stripe's fee tax stays in the fee or posts as input GST.
+Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
 
 [Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

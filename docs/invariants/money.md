@@ -1349,7 +1349,7 @@ a member capture or refund only once that item's R06 or R12 is in the journal,
 in the journal's currency: one leg per `fee_details` component,
 either side, against one Stripe clearing leg. Stripe's `tax` component is never
 member GST. `StripeProviderPostingSettings.feeTaxTreatment` chooses its account:
-absent or `STRIPE_FEES` (the default) keeps it a Stripe fees leg; `INPUT_GST`
+absent or `STRIPE_FEES` keeps it a Stripe fees leg; `INPUT_GST`
 posts that component to the input-GST account and the other components to Stripe
 fees. The plan builder refuses a FEE that does not match the treatment in force.
 The postings stay off until the owner confirms that choice and the other
