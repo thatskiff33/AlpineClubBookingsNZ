@@ -1516,8 +1516,8 @@ What backs a lot stays outside the journal, where #5527 put it:
 `MemberCredit.xeroCreditNoteId` (a credit note),
 `XeroCashCredit.appReceiptMemberCreditId` (the overpayment the app creates for
 an own-money grant) and `MemberCredit.xeroCashCreditId` (a converted Xero
-overpayment or prepayment). An own-money grant debits `BANK` or
-`STRIPE_CLEARING` by the receipt account the officer chose. `BANK` maps to
+overpayment or prepayment). An own-money grant debits `BANK` (received in the bank) or
+`STRIPE_CLEARING` (received by card) from one map keyed by the receipt account the officer chose. `BANK` maps to
 `memberReceiptsBankAccount` while #5527's receipt uses
 `memberOwnMoneyReceiptAccount`; the export milestones settle which the leg
 reads, and adopt the app's overpayment rather than render a second document.

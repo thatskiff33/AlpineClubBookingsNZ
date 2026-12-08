@@ -311,7 +311,7 @@ describe("bed allocation lock topology", () => {
       "if (!capacity.available && !lockedHasOverride)",
       "findUnconvergedAppliedCreditDeallocation(fresh.id, tx)",
       "clearStaleCreditElection(tx, locked.booking)",
-      "restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx)",
+      "restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal ?? undefined)",
     ]);
   });
 
@@ -332,7 +332,7 @@ describe("bed allocation lock topology", () => {
       "const settleCreditLedgerMemberId = bookingOwner(booking).memberId",
       "lockMemberCreditLedger(settleCreditLedgerMemberId, tx)",
       "tx.payment.upsert(",
-      "restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx)",
+      "restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal)",
     ]);
     const restores = settle.split("restoreCreditFromBooking(").length - 1;
     expect(restores, "the settle has exactly one restore, keyed on the locked id").toBe(1);

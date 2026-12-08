@@ -13,9 +13,13 @@ const mocks = vi.hoisted(() => ({
   createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
   findFirst: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "share-line" })),
   postBookingLedgerJournal: vi.fn(async () => null),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
 }));
 // #4627: the journal half runs on PostgreSQL (`booking-ledger-journal.realdb.test.ts`), not on these fake stores.
-vi.mock("@/lib/member-money/doors", () => ({ postBookingLedgerJournal: mocks.postBookingLedgerJournal }));
+vi.mock("@/lib/member-money/doors", () => ({
+  postBookingLedgerJournal: mocks.postBookingLedgerJournal,
+  postUnjournaledBookingCreditApplications: mocks.postUnjournaledBookingCreditApplications,
+}));
 vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.openNonCancellationHandBackCents }));
 vi.mock("@/lib/booking-ledger-cancellation-sync", () => ({ postCancellationLedgerLines: mocks.postCancellationLedgerLines }));
 vi.mock("@/lib/organiser-child-refund", async (importOriginal) => ({
@@ -149,6 +153,9 @@ describe("postGroupSettlementLedgerLines", () => {
     expect(mocks.postBookingLedgerJournal).toHaveBeenCalledWith(store, journal, expect.objectContaining({
       bookingId: "bad", event: { kind: "confirmation" }, postingKeys: [],
     }));
+    expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledTimes(2);
+    expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "good");
+    expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "bad");
     expect(logger.error).toHaveBeenCalledWith(
       { settlementId: "gs1", failedBookingIds: ["bad"] },
       expect.stringContaining("posted no lines for these children"),

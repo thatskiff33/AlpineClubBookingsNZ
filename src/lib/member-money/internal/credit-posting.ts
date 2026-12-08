@@ -1,6 +1,7 @@
 import type { CreditType, MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -212,7 +213,7 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
     const rowId = kept ? rowOfApplication.get(kept) ?? application.rowId : application.rowId;
     return rowIndex.get(rowId) ?? rows.length;
   };
-  return open.sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return open.sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
 }
 
 /** Release oldest open applications until `cents` is covered. The last, partial slice sets `keepCents`. */
@@ -282,10 +283,10 @@ function emptyReadCache(): ReadCache {
   return { lots: new Map(), giveBack: new Map(), charge: new Map(), collected: new Map(), live: new Map(), open: new Map(), links: new Map() };
 }
 
-function remember<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
+function cachedCreditRead<K, V>(map: Map<K, Promise<V>>, key: K, read: () => Promise<V>): Promise<V> {
   let pending = map.get(key);
   if (!pending) {
-    pending = load();
+    pending = read();
     map.set(key, pending);
   }
   return pending;
@@ -311,13 +312,13 @@ async function collectedOnBooking(db: Db, bookingId: string): Promise<number> {
 
 /** Lots, then the two checks that must skip instead of refusing the caller's transaction. */
 async function drawApplication(db: Db, memberId: string, bookingId: string, cents: number, cache: ReadCache): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
-  if (!(await remember(cache.charge, bookingId, () => chargeObligationExists(db, bookingId)))) return { skip: "no charge obligation" };
-  const drawn = slicesFromLots(await remember(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
+  if (!(await cachedCreditRead(cache.charge, bookingId, () => chargeObligationExists(db, bookingId)))) return { skip: "no charge obligation" };
+  const drawn = slicesFromLots(await cachedCreditRead(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
   if ("skip" in drawn) return drawn;
   const block = applicationCollectionSkip({
-    unjournaledGiveBack: await remember(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId)),
-    collectedCents: await remember(cache.collected, bookingId, () => collectedOnBooking(db, bookingId)),
-    liveChargeCents: await remember(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId)),
+    unjournaledGiveBack: await cachedCreditRead(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId)),
+    collectedCents: await cachedCreditRead(cache.collected, bookingId, () => collectedOnBooking(db, bookingId)),
+    liveChargeCents: await cachedCreditRead(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId)),
     applicationCents: cents,
   });
   return block ? { skip: block } : drawn;
@@ -457,7 +458,7 @@ export async function postUnjournaledBookingCreditApplications(
   const have = new Set(posted.map((event) => event.eventKey));
   const pending = rows.filter((row) => !have.has(memberMoneyEventKeys.credit(row.id)));
   if (pending.length === 0) return;
-  for (const memberId of [...new Set(pending.map((row) => row.memberId))].sort()) {
+  for (const memberId of [...new Set(pending.map((row) => row.memberId))].sort(compareOrdinal)) {
     await lockMemberCreditLedger(memberId, db);
   }
   for (const row of pending) {
@@ -533,7 +534,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
 
 async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache): Promise<CreditSkipReason> {
   if (creditClass === "grant" && row.sourceBookingId) {
-    return (await remember(cache.charge, row.sourceBookingId, () => chargeObligationExists(db, row.sourceBookingId!)))
+    return (await cachedCreditRead(cache.charge, row.sourceBookingId, () => chargeObligationExists(db, row.sourceBookingId!)))
       ? "unposted grant" : "no charge obligation";
   }
   if (creditClass === "application" && row.appliedToBookingId) {
@@ -543,14 +544,14 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
   if (creditClass === "give-back" && row.appliedToBookingId) {
     const key = `${row.memberId}\0${row.appliedToBookingId}`;
     const drawn = releasesForGiveBack(
-      await remember(cache.open, key, () => openApplications(db, row.memberId, row.appliedToBookingId!)),
+      await cachedCreditRead(cache.open, key, () => openApplications(db, row.memberId, row.appliedToBookingId!)),
       row.amountCents,
     );
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "restore" && row.restoredFromBookingId) {
     const key = `${row.memberId}\0${row.restoredFromBookingId}`;
-    const linked = restoreLinkIds(await remember(cache.links, key, () => appliedRowLinks(db, row.memberId, row.restoredFromBookingId!)));
+    const linked = restoreLinkIds(await cachedCreditRead(cache.links, key, () => appliedRowLinks(db, row.memberId, row.restoredFromBookingId!)));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
   return "unposted grant";

@@ -6,7 +6,11 @@ import { memberMoneyTestContext } from "./support/member-money-fixtures";
 
 // #4627: the journal half is proven on PostgreSQL (`booking-ledger-journal.realdb.test.ts`); here, that it is called.
 const journalPost = vi.hoisted(() => vi.fn(async () => null));
-vi.mock("@/lib/member-money/doors", () => ({ postBookingLedgerJournal: journalPost }));
+const postUnjournaled = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/member-money/doors", () => ({
+  postBookingLedgerJournal: journalPost,
+  postUnjournaledBookingCreditApplications: postUnjournaled,
+}));
 const journal = memberMoneyTestContext();
 
 const booking: ConfirmationPostingBooking = {
@@ -33,13 +37,17 @@ describe("the shared PAID confirmation poster (INV-PAY-047)", () => {
       bookingId: booking.id, lodgeId: booking.lodgeId, event: { kind: "confirmation" },
       postingKeys: ["confirmation:confirmation-sync-booking:night:confirmation-sync-guest:2026-09-01"],
     });
+    // An apply that ran before this charge is posted once, in the same transaction.
+    expect(postUnjournaled).toHaveBeenCalledWith(db.tx, journal, booking.id);
   });
   it("keeps the existing per-booking fence even if guest/night ids change", async () => {
     const db = store(true);
     journalPost.mockClear();
+    postUnjournaled.mockClear();
     await postBookingConfirmationLedgerLines(db.tx, booking, journal);
     expect(db.createMany).not.toHaveBeenCalled();
     expect(journalPost).not.toHaveBeenCalled();
+    expect(postUnjournaled).not.toHaveBeenCalled();
   });
   it("propagates a database write failure so the caller's PAID transaction rolls back", async () => {
     const db = store();

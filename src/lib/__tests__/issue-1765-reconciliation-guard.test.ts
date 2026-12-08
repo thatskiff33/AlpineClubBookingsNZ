@@ -46,6 +46,8 @@ const mocks = vi.hoisted(() => ({
 // #4627: the journal half runs on PostgreSQL (`booking-ledger-journal.realdb.test.ts`), not on this fake store.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditRestore: vi.fn(async () => null),
   postBookingLedgerJournal: vi.fn(async () => null),
   // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
   postBookingReceipts: vi.fn(async () => 0),
