@@ -108,7 +108,7 @@ vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({ r
 vi.mock("@/lib/xero-inbound/credit-note-reading-recount", () => ({ recountAfterCreditNoteReading: h.recount }));
 vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
   readResolvedRefundCreditNoteCoverage: async (paymentId: string) => ({
-    coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: h.db.unreadable.has(paymentId) ? ["operation-unreadable"] : [],
+    coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: h.db.unreadable.has(paymentId) ? ["operation-unreadable"] : [], countedRows: [],
   }),
   sumRefundCreditNoteCoverageCents: async (paymentId: string) => h.db.coverage.get(paymentId) ?? 0,
 }));

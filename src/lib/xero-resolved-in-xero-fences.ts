@@ -110,11 +110,43 @@ export function paymentRefundNoteCreateRowsWhere(paymentId: string) {
   } as const satisfies Prisma.XeroSyncOperationWhereInput;
 }
 
+/**
+ * A resolved refund row whose amount was added to `coveredCents`, or whose
+ * amount could not be read. A hand-back or a refund request is named when its
+ * cash was counted, so a caller leaves that cash out of this figure without
+ * reading the rows again. A row whose note already has an active link is
+ * absent: the link sum counts that note.
+ */
+export interface CountedResolvedRefundCreditNote {
+  operationId: string;
+  xeroObjectId: string | null;
+  xeroObjectNumber: string | null;
+  /** Null when the amount could not be read. */
+  amountCents: number | null;
+  handBackTaskId: string | null;
+  refundRequestId: string | null;
+}
+
 export interface ResolvedRefundCreditNoteCoverage {
   coveredCents: number;
   correlationKeys: string[];
   operationIds: string[];
   unreadableOperationIds: string[];
+  countedRows: CountedResolvedRefundCreditNote[];
+}
+
+function countedRow(
+  row: { id: string; xeroObjectId: string | null; xeroObjectNumber: string | null },
+  recorded: { amountCents: number; handBackTaskId?: string; refundRequestId?: string } | null,
+): CountedResolvedRefundCreditNote {
+  return {
+    operationId: row.id,
+    xeroObjectId: row.xeroObjectId,
+    xeroObjectNumber: row.xeroObjectNumber ?? null,
+    amountCents: recorded?.amountCents ?? null,
+    handBackTaskId: recorded?.handBackTaskId ?? null,
+    refundRequestId: recorded?.refundRequestId ?? null,
+  };
 }
 
 export async function readResolvedRefundCreditNoteCoverage(
@@ -130,7 +162,15 @@ export async function readResolvedRefundCreditNoteCoverage(
       ...(rowsWhere ? { AND: [rowsWhere] } : {}),
     },
     orderBy: { createdAt: "asc" },
-    select: { id: true, correlationKey: true, idempotencyKey: true, requestPayload: true, responsePayload: true, xeroObjectId: true },
+    select: {
+      id: true,
+      correlationKey: true,
+      idempotencyKey: true,
+      requestPayload: true,
+      responsePayload: true,
+      xeroObjectId: true,
+      xeroObjectNumber: true,
+    },
   });
   const noteIds = [...new Set((rows ?? []).flatMap((row) => (row.xeroObjectId ? [row.xeroObjectId] : [])))];
   // #4250 review (concurrency F1): which notes are live and which Xero voided,
@@ -141,6 +181,7 @@ export async function readResolvedRefundCreditNoteCoverage(
     correlationKeys: [],
     operationIds: [],
     unreadableOperationIds: [],
+    countedRows: [],
   };
   // `operationIds[i]` is the row of `correlationKeys[i]`; rows with no key reported follow.
   const unkeyedOperationIds: string[] = [];
@@ -168,11 +209,13 @@ export async function readResolvedRefundCreditNoteCoverage(
     }
     if (!recorded) {
       coverage.unreadableOperationIds.push(row.id);
+      coverage.countedRows.push(countedRow(row, null));
       continue;
     }
     if (recorded.kind !== "refund") continue;
     if (!row.xeroObjectId || !links?.active.has(row.xeroObjectId)) {
       coverage.coveredCents += recorded.amountCents;
+      coverage.countedRows.push(countedRow(row, recorded));
     }
     report(row);
   }

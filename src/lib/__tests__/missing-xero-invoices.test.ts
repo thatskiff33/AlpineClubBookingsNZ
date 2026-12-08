@@ -48,6 +48,7 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
     correlationKeys: [],
     operationIds: [],
     unreadableOperationIds: [],
+    countedRows: [],
   }),
 }));
 
