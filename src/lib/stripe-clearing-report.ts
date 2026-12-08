@@ -42,7 +42,7 @@
  */
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
-import { journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { isProposedMemberMoneyMappingKey, resolveMappingCode } from "@/lib/xero-account-mapping-keys";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
@@ -409,7 +409,7 @@ export async function readStripeClearingReport(
     const legs = await readStripeClearingLegs(tx);
     const coding = await readStripeClearingCoding(tx);
     const feeTaxTreatment = await readStripeFeeTaxTreatment(tx);
-    const holdsInputGstLegs = (await tx.memberMoneyLine.count({ where: { account: "INPUT_GST" } })) > 0;
+    const holdsInputGstLegs = await journalHoldsInputGstLegs(tx);
     return {
       from, to, transactions, legs, sweep, coding, feeTaxTreatment, holdsInputGstLegs,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },

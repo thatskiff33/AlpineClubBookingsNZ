@@ -1069,8 +1069,8 @@ statement):
 
 The clearing report (`member-money:stripe-clearing`) writes nothing: it reads
 each payout's composition from Stripe first, then one `READ ONLY`
-`RepeatableRead` snapshot of the evidence, the payout heads and the journal's
-Stripe clearing legs. All proven against real PostgreSQL by
+`RepeatableRead` snapshot of the evidence, the payout heads, the journal's
+Stripe clearing legs, and whether any input-GST leg is posted. All proven against real PostgreSQL by
 `stripe-balance-evidence-sync.realdb.test.ts` and
 `stripe-clearing-report.realdb.test.ts`.
 

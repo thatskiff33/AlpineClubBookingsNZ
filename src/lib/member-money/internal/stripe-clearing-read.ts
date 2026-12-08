@@ -45,6 +45,15 @@ export function journalKeysOfStripeClearingLegs(legs: readonly { eventKey: strin
   };
 }
 
+/**
+ * Whether the journal holds any input-GST leg. The clearing report names an
+ * already-posted fee on that account only then. A read only, in the same
+ * snapshot as the clearing legs.
+ */
+export async function journalHoldsInputGstLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<boolean> {
+  return (await db.memberMoneyLine.count({ where: { account: "INPUT_GST" } })) > 0;
+}
+
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
   const lines = await db.memberMoneyLine.findMany({
     where: { account: "STRIPE_CLEARING" },
