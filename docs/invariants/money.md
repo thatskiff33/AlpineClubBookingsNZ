@@ -1346,10 +1346,14 @@ balance evidence, by the balance transaction's own id: `stripe-fee:<txn>`,
 `stripe-payout:<txn>`, `stripe-payout-return:<txn>`, never an amount or a time,
 so each posts once however often it is read. R16 posts the fee Stripe kept on
 a member capture or refund only once that item's R06 or R12 is in the journal,
-in the journal's currency: one Stripe fees leg per `fee_details` component,
-either side, against one Stripe clearing leg. Stripe's `tax` component is a fee
-leg, never member GST, and the postings stay off until that fee-GST treatment
-is confirmed. A different treatment is not a setting yet. R17 posts Dr Bank, Cr Stripe clearing for a payout's
+in the journal's currency: one leg per `fee_details` component,
+either side, against one Stripe clearing leg. Stripe's `tax` component is never
+member GST. `StripeProviderPostingSettings.feeTaxTreatment` chooses its account:
+absent or `STRIPE_FEES` (the default) keeps it a Stripe fees leg; `INPUT_GST`
+posts that component to the input-GST account and the other components to Stripe
+fees. The plan builder refuses a FEE that does not match the treatment in force.
+The postings stay off until the owner confirms that choice and the other
+activation preconditions. R17 posts Dr Bank, Cr Stripe clearing for a payout's
 amount once its stored head is PAID, a manual payout included, and only when
 the payout was created on or after the instant frozen the first time these
 postings were turned on (that instant does not move), and its return the opposite only after
@@ -1361,4 +1365,4 @@ refusal or a conflict is named in the run's result and the run goes on; any
 other error is raised after the facts already posted, and that cron row records
 a failure. Pins:
 `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
-`stripe-clearing-report.test.ts`.
+`stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`.

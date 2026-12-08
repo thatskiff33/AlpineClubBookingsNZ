@@ -5,8 +5,8 @@
  * Stripe call is made.
  *
  *  1. A fee posts once, two runs or not, and only once its capture's R06 is in
- *     the journal; a refund's returned fee posts the other way; Stripe's tax
- *     component stays a fee leg.
+ *     the journal; a refund's returned fee posts the other way. Stripe's tax
+ *     component stays a fee leg unless the club has chosen input GST.
  *  2. A payout posts its R17 only once Stripe says PAID (a manual one too), and
  *     its return only after that R17.
  *  3. A dispute, a payment the app did not create, another currency and an
@@ -133,11 +133,32 @@ function stripe(fake: StripeFake) {
     expect(await legsOf(feeKey)).toEqual([["STRIPE_CLEARING", "CREDIT", 656], ["STRIPE_FEES", "DEBIT", 570], ["STRIPE_FEES", "DEBIT", 86]].sort());
     const event = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: feeKey } });
     expect(event).toMatchObject({ kind: "FEE", origin: "STRIPE", sourceKind: "PROVIDER_FACT", sourceIdentity: txn.id, effectiveAt: txn.stripeCreatedAt });
-    // No member GST: the fee's tax is part of what Stripe kept.
-    expect((await legsOf(feeKey))!.some(([account]) => account === "GST_PAYABLE")).toBe(false);
+    // No member GST, and the default treatment does not open an input-GST leg.
+    expect((await legsOf(feeKey))!.some(([account]) => account === "GST_PAYABLE" || account === "INPUT_GST")).toBe(false);
 
     await postings.postStripeProviderFacts();
     expect(await eventsOfOurs()).toBe(1);
+  });
+
+  it("posts Stripe's tax component to input GST when the club has chosen that", async () => {
+    await prisma.stripeProviderPostingSettings.update({
+      where: { id: "default" },
+      data: { feeTaxTreatment: "INPUT_GST" },
+    });
+    const fake = new StripeFake(P);
+    const intent = fake.createIntent("intent", "member-a", 20_000);
+    fake.capture("capture", intent.id, 20_000);
+    stripe(fake);
+    await sweep.syncStripeBalanceEvidence({ now: NOW });
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    await postMemberItem(memberMoneyEventKeys.capture(intent.id), 20_000);
+    expect(await postings.postStripeProviderFacts()).toMatchObject({ outcome: "posted", refused: [] });
+    expect(await legsOf(memberMoneyEventKeys.stripeFee(txn.id))).toEqual([
+      ["INPUT_GST", "DEBIT", 86],
+      ["STRIPE_CLEARING", "CREDIT", 656],
+      ["STRIPE_FEES", "DEBIT", 570],
+    ]);
+    expect((await legsOf(memberMoneyEventKeys.stripeFee(txn.id)))!.some(([account]) => account === "GST_PAYABLE")).toBe(false);
   });
 
   it("posts a refund's returned fee the other way, against its R12", async () => {
@@ -290,5 +311,6 @@ function stripe(fake: StripeFake) {
     expect(nzd.proof.disagreements.filter((d) => d.transactionIds.some((id) => id.startsWith(P)))).toEqual([]);
     expect(nzd.journalOnlyLegs.filter((leg) => leg.eventKey.includes(P))).toEqual([]);
     expect(result.coding.STRIPE_FEES.mappingKey).toBe("stripeFees");
+    expect(result.coding.INPUT_GST).toMatchObject({ mappingKey: "stripeFeeInputGst", note: expect.stringMatching(/not used/) });
   });
 });

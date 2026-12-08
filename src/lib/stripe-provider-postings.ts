@@ -56,7 +56,7 @@ export type StripeProviderPostingsResult =
     };
 
 export async function postStripeProviderFacts({ limit = 500 }: { limit?: number } = {}): Promise<StripeProviderPostingsResult> {
-  // Off until turned on: sandbox recordings, the whole-payout question and the fee's tax treatment are still open.
+  // Off until the owner turns it on. Fee tax is a setting and defaults to staying in the fee. The switch still waits on the sandbox recordings, the whole-payout question, and the owner confirming that choice.
   const postingSwitch = await readStripeProviderPostingSwitch(prisma);
   if (!postingSwitch.enabled) return { outcome: "disabled" };
 

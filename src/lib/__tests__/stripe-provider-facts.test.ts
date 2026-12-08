@@ -103,6 +103,15 @@ describe("postStripeProviderFact plans", () => {
     expect(event.kind).toBe("FEE");
     expect(event.legs.filter((leg) => leg.account === "STRIPE_FEES").map((leg) => leg.evidence.component)).toEqual(["stripe_fee", "tax"]);
     expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")?.amountCents).toBe(59);
+    expect(event.legs.some((leg) => leg.account === "INPUT_GST" || leg.account === "GST_PAYABLE")).toBe(false);
+  });
+
+  it("posts the tax component to input GST when the club has chosen that", async () => {
+    await postStripeProviderFact({} as never, { ...context, stripeFeeTaxTreatment: "INPUT_GST" }, fact({ kind: "FEE" }));
+    const event = mockPostEvent.mock.calls[0][2] as { legs: Array<{ account: string; amountCents: number; evidence: { component?: string } }> };
+    expect(event.legs.filter((leg) => leg.account === "STRIPE_FEES").map((leg) => [leg.evidence.component, leg.amountCents])).toEqual([["stripe_fee", 50]]);
+    expect(event.legs.filter((leg) => leg.account === "INPUT_GST").map((leg) => [leg.evidence.component, leg.amountCents])).toEqual([["tax", 9]]);
+    expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")?.amountCents).toBe(59);
   });
 
   it("posts a payout's amount to the bank and a return the other way", async () => {

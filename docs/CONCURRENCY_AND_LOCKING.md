@@ -1092,6 +1092,12 @@ to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
 (R06), M4c #4820 (R12), M4d #4998. Proven by
 `stripe-provider-postings.realdb.test.ts`.
 
+The fee-tax treatment on the same settings row (`saveStripeFeeTaxTreatment`,
+Finance → GST) is a lock-free serializable upsert of `feeTaxTreatment` only.
+It never sets `enabled` and writes no journal line. The cron reads that column
+once, before any fact's transaction, so a save during a run applies on the
+next run. Already-posted fees are not candidates and are not rewritten.
+
 ## The lock families
 
 ### Every lock family, in one table

@@ -521,6 +521,12 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     why: "STRICTER than the map, same reason as the PUT above: cancelling a scheduled change is the same decision undone.",
   },
   {
+    pathname: "/api/admin/stripe-fee-tax",
+    method: "PUT",
+    gate: "Full Admin only",
+    why: "STRICTER than the map's finance:edit (#4520, follow-up to #5777, INV-CONFIG-001). Choosing whether the GST Stripe charges on its fee stays in the fee or posts as input GST changes every fee the journal records after the choice, so it is Full Admin, the #3596 precedent for how a club's money is recorded. The read stays finance:view.",
+  },
+  {
     pathname: "/api/admin/xero/tax-categories",
     method: "PUT",
     gate: "Full Admin only",

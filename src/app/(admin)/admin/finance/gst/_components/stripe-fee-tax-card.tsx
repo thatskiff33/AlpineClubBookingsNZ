@@ -1,0 +1,193 @@
+"use client"
+
+import { useId } from "react"
+
+import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback"
+import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import { Radio } from "@/components/ui/radio"
+import { useFullAdminEditAccess } from "@/hooks/use-admin-area-edit-access"
+import { loadRefusalFromResponse, saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
+import {
+  DEFAULT_STRIPE_FEE_TAX_TREATMENT,
+  isStripeFeeTaxTreatment,
+  type StripeFeeTaxTreatment,
+} from "@/lib/stripe-fee-tax-treatment"
+
+/**
+ * Where the GST Stripe charges on its fee is recorded (#4520). Read-only until
+ * Edit. Saving asks the officer to confirm they checked with the club's
+ * adviser, and the server refuses a save that is not confirmed or that changes
+ * nothing. `loaded` starts false so a failed load cannot save the default over
+ * a choice the club has already made.
+ *
+ * The GST page passes `renderViewOnlyBanner={false}` and shows one banner for
+ * the whole page. A standalone render keeps its own.
+ */
+
+const API_PATH = "/api/admin/stripe-fee-tax"
+const LOAD_FALLBACK = "Could not load the Stripe fee GST choice."
+const SAVE_FALLBACK = "Could not save the Stripe fee GST choice."
+const VIEW_FORBIDDEN = "You need finance access to see where the GST on Stripe's fee is recorded."
+
+type Draft = {
+  treatment: StripeFeeTaxTreatment
+  acknowledged: boolean
+  loaded: boolean
+}
+
+const CHOICES: readonly { value: StripeFeeTaxTreatment; title: string; detail: string }[] = [
+  {
+    value: "STRIPE_FEES",
+    title: "Keep the tax in Stripe fees",
+    detail: "The GST Stripe adds to its fee stays part of the Stripe fees expense. A club that is not GST-registered usually records it this way.",
+  },
+  {
+    value: "INPUT_GST",
+    title: "Post the tax as input GST",
+    detail: "That GST is recorded on its own, so a GST-registered club can claim it. The fee itself stays on the Stripe fees expense.",
+  },
+]
+
+const CURRENT: Record<StripeFeeTaxTreatment, string> = {
+  STRIPE_FEES: "Stripe's GST on its fee stays inside the Stripe fees expense.",
+  INPUT_GST: "Stripe's GST on its fee is recorded as input GST, separate from the fee.",
+}
+
+export function StripeFeeTaxCard({
+  renderViewOnlyBanner = true,
+  ancestorRendersViewOnlyBanner = false,
+}: { renderViewOnlyBanner?: boolean; ancestorRendersViewOnlyBanner?: boolean } = {}) {
+  const canEdit = useFullAdminEditAccess()
+  const choiceName = useId()
+  const section = useSectionEditState<Draft>({
+    initial: { treatment: DEFAULT_STRIPE_FEE_TAX_TREATMENT, acknowledged: false, loaded: false },
+    load: async (signal) => {
+      const response = await fetch(API_PATH, { signal })
+      if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN)
+      const payload = (await response.json()) as { treatment?: unknown }
+      if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(LOAD_FALLBACK)
+      return { treatment: payload.treatment, acknowledged: false, loaded: true }
+    },
+    save: async (draft) => {
+      const response = await fetch(API_PATH, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ treatment: draft.treatment, confirmed: true }),
+      })
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK)
+      const payload = (await response.json()) as { treatment?: unknown }
+      if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
+      return { treatment: payload.treatment, acknowledged: false, loaded: true }
+    },
+    isDirty: (draft, saved) => draft.loaded && saved.loaded && draft.treatment !== saved.treatment,
+    isValid: (draft) => draft.acknowledged,
+    successMessage: "Stripe fee GST choice saved.",
+    loadErrorFallback: LOAD_FALLBACK,
+    saveErrorFallback: SAVE_FALLBACK,
+  })
+
+  const draft = section.draft
+  const viewOnlyBanner = renderViewOnlyBanner ? (
+    <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
+      Every finance admin can see where the GST on Stripe&apos;s fee is recorded, but changing it needs Full Admin.
+      Ask a Full Admin if it looks wrong.
+    </AdminViewOnlySectionBanner>
+  ) : null
+
+  return (
+    <div className="space-y-4">
+      {viewOnlyBanner}
+      <PolicyFeedback
+        error={section.error}
+        success={section.success}
+        onClearError={() => section.setError("")}
+        onClearSuccess={() => section.setSuccess("")}
+      />
+      <Card {...section.sectionRegionProps}>
+        <CardHeader>
+          <CardTitle {...section.titleProps}>GST on Stripe fees</CardTitle>
+          <CardDescription>
+            Where the GST Stripe charges on its fee is recorded, once fee postings are turned on. Check the choice
+            with the club&apos;s adviser. Fees already in the journal stay as they were posted. Recording those fees
+            is still turned off. The Xero account, when you post the tax separately, is &quot;GST on Stripe fees&quot;
+            on the Xero account mappings screen.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {section.loading || !draft?.loaded ? (
+            <p>{section.loading ? "Loading the Stripe fee GST choice." : null}</p>
+          ) : !section.editing ? (
+            <p>{CURRENT[draft.treatment]}</p>
+          ) : (
+            <fieldset className="space-y-3">
+              <legend className="sr-only">Where the GST on Stripe&apos;s fee is recorded</legend>
+              {CHOICES.map((choice) => {
+                const id = `${choiceName}-${choice.value}`
+                const detailId = `${id}-detail`
+                return (
+                  <div key={choice.value} className="flex gap-2">
+                    <Radio
+                      id={id}
+                      name={choiceName}
+                      className="mt-0.5"
+                      checked={draft.treatment === choice.value}
+                      disabled={section.saving}
+                      aria-describedby={detailId}
+                      onChange={() => section.setDraft({ treatment: choice.value, acknowledged: false })}
+                    />
+                    <div>
+                      <Label htmlFor={id}>{choice.title}</Label>
+                      <p id={detailId} className="text-sm text-muted-foreground">{choice.detail}</p>
+                    </div>
+                  </div>
+                )
+              })}
+              <div className="flex gap-2 pt-1">
+                <Checkbox
+                  id={`${choiceName}-ack`}
+                  className="mt-0.5"
+                  checked={draft.acknowledged}
+                  disabled={section.saving}
+                  onCheckedChange={(checked) => section.setDraft({ acknowledged: checked })}
+                />
+                <Label htmlFor={`${choiceName}-ack`}>I have checked this choice with the club&apos;s adviser.</Label>
+              </div>
+            </fieldset>
+          )}
+          {!section.editing ? (
+            <ViewOnlyActionButton
+              type="button"
+              canEdit={canEdit}
+              describeReason={!ancestorRendersViewOnlyBanner}
+              variant="outline"
+              disabled={!draft?.loaded}
+              onClick={section.startEditing}
+              {...section.editTriggerProps}
+            >
+              Edit
+            </ViewOnlyActionButton>
+          ) : (
+            <div className="flex gap-2">
+              <ViewOnlyActionButton
+                type="button"
+                canEdit={canEdit}
+                describeReason={!ancestorRendersViewOnlyBanner}
+                disabled={!section.dirty || !section.valid || section.saving}
+                onClick={() => void section.save()}
+              >
+                Save
+              </ViewOnlyActionButton>
+              <Button type="button" variant="outline" disabled={section.saving} onClick={section.cancelEditing}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

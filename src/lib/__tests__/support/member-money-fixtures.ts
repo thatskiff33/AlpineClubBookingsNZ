@@ -42,7 +42,12 @@ export const MEMBER_MONEY_TEST_TAX_ANCHOR: CalendarDate = clubCalendarDateOf(req
  * gives a whole schedule instead (#4632).
  */
 export function memberMoneyTestContext(
-  overrides: { taxSettings?: Partial<ClubTaxPeriod>; taxSchedule?: ClubTaxSchedule; effectiveAt?: string } = {},
+  overrides: {
+    taxSettings?: Partial<ClubTaxPeriod>;
+    taxSchedule?: ClubTaxSchedule;
+    effectiveAt?: string;
+    stripeFeeTaxTreatment?: MemberMoneyPostingContext["stripeFeeTaxTreatment"];
+  } = {},
 ): MemberMoneyPostingContext {
   return resolveMemberMoneyPostingContext({
     effectiveAt: requireInstant(overrides.effectiveAt ?? FROZEN_TEST_CLOCK_BASE_ISO),
@@ -50,6 +55,7 @@ export function memberMoneyTestContext(
     format: CLUB_FORMAT_TEST,
     policyVersion: "policy-test-1",
     codingVersion: "coding-test-1",
+    stripeFeeTaxTreatment: overrides.stripeFeeTaxTreatment,
     taxSchedule: overrides.taxSchedule ?? [{
       ...CLUB_TAX_SETTINGS_DEFAULTS,
       // An unregistered period names no Xero code (the schema's CHECK).

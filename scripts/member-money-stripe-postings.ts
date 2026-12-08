@@ -7,9 +7,10 @@
  * `--from` must be on or after the journal's first card capture.
  * `pnpm run member-money:stripe-postings --disable` turns them off and leaves
  * that start where it is.
- * Leave this off until the owner-captured Stripe sandbox recordings exist and
- * the whole-payout question and the fee's tax treatment are settled
- * (`docs/MAINTENANCE.md`).
+ * Leave this off until the owner-captured Stripe sandbox recordings exist, the
+ * whole-payout question is settled, and the owner has confirmed the fee-tax
+ * treatment. That treatment is a setting on Finance → GST and defaults to
+ * keeping the tax inside the fee (`docs/MAINTENANCE.md`).
  */
 import { requireInstant } from "../src/lib/club-time";
 import { prisma } from "../src/lib/prisma";

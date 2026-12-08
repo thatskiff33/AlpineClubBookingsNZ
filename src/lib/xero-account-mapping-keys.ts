@@ -212,6 +212,20 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     defaultCode: null,
   },
   {
+    // #4520 (follow-up to #5777): the GST Stripe adds to its fee, when the club
+    // posts that tax separately from the fee. Optional, and not asked for while
+    // unset: the default treatment never posts to it, and the clearing report
+    // says so. A club that does post it separately picks the GST account its
+    // adviser names, which charts type as a current liability or, less often,
+    // a current asset. Not the bank.
+    key: "stripeFeeInputGst",
+    label: "GST on Stripe fees",
+    description:
+      "The GST account for the tax Stripe adds to its fee, when the club records that tax separately from the fee. Ask the club's adviser which account. Leave it unset while that tax stays inside the Stripe fees expense.",
+    accepts: [{ accountClass: "LIABILITY" }, { accountClass: "ASSET", accountTypes: ["CURRENT"] }],
+    defaultCode: null,
+  },
+  {
     key: "subscriptionIncome",
     label: "Subscription Income",
     description: "Account code used to detect Annual Membership Fee invoices",

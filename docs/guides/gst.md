@@ -80,3 +80,28 @@ page. See [Xero](xero.md#change-the-clubs-gst-treatment). The app does not read
 or compare Xero's own GST basis or return period settings.
 
 How it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
+
+## GST on Stripe fees
+
+Stripe adds GST to the fee it charges the club. This is separate from the GST
+in a member's price, which the periods above decide.
+
+On the same page, **GST on Stripe fees** says where that tax is recorded once
+the club starts recording Stripe fees in its journal. The starting choice, and
+the choice a club that has never set it has, keeps the tax inside the Stripe
+fees expense. A Full Admin can instead record it as input GST, which a
+GST-registered club may be able to claim. A club that is not registered usually
+cannot. Check the choice with the club's adviser before saving: the save asks
+for that confirmation.
+
+Only a Full Admin can change it. Anyone with finance view can see it.
+
+Fees already in the journal stay as they were posted. Changing the choice
+affects fees recorded after the change. Recording Stripe fees in the journal
+is still turned off until the club is ready; see
+[Maintenance](../MAINTENANCE.md).
+
+When the tax is recorded separately, set the Xero account **GST on Stripe
+fees** on the Xero account mappings screen before an export would send that
+leg. Leave it unset while the tax stays inside the fee. The Stripe clearing
+report names the account, and says when it is not in use.

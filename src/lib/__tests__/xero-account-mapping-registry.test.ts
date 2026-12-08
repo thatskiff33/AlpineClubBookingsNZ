@@ -269,6 +269,23 @@ describe("stripeFees: the whole expense class (#5567, owner decision 29 Nov 2026
   });
 });
 
+describe("stripeFeeInputGst: a GST account, not the bank (#4520)", () => {
+  const chart = [
+    { code: "606", name: "Business Bank Account", type: "BANK", class: "ASSET" },
+    { code: "610", name: "GST paid", type: "CURRENT", class: "ASSET" },
+    { code: "800", name: "GST", type: "CURRLIAB", class: "LIABILITY" },
+    { code: "404", name: "Bank Fees", type: "OVERHEADS", class: "EXPENSE" },
+  ];
+
+  it("accepts a liability and a current asset, and refuses the bank and an expense", () => {
+    expect(mappingCodeClassViolation("stripeFeeInputGst", "800", chart)).toBeNull();
+    expect(mappingCodeClassViolation("stripeFeeInputGst", "610", chart)).toBeNull();
+    expect(mappingCodeClassViolation("stripeFeeInputGst", "606", chart)).toContain("type BANK");
+    expect(mappingCodeClassViolation("stripeFeeInputGst", "404", chart)).toContain("expense account");
+    expect(ACCOUNT_MAPPING_DEFAULTS.stripeFeeInputGst).toBeNull();
+  });
+});
+
 describe("hutFeeRefunds: revenue or expense, the club's choice (#5235)", () => {
   it("accepts revenue-type accounts and the whole expense class, and keeps its default", () => {
     expect(MAPPING_ACCOUNT_FILTERS.hutFeeRefunds).toEqual([

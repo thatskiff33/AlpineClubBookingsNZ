@@ -454,6 +454,12 @@ home for that explanation and is not repeated here.
   `club-tax-settings-one-writer-census.test.ts` holds every other path to reads.
 - **It is instance-local:** a legal fact about this club, excluded from config
   transfer.
+- **The GST Stripe charges on its fee is a separate setting, not a period on
+  this schedule.** `StripeProviderPostingSettings.feeTaxTreatment`
+  (`INV-MONEY-056`): absent or `STRIPE_FEES` keeps that tax on the Stripe fees
+  leg; `INPUT_GST` posts the `tax` component to input GST. A Full Admin sets it
+  through `PUT /api/admin/stripe-fee-tax`. It does not change the GST on a
+  member's price. The row is instance-local with the posting switch.
 
 ## INV-CONFIG-008
 

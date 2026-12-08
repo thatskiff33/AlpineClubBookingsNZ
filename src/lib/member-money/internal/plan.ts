@@ -11,6 +11,7 @@ import { ClubTaxTreatmentUnavailableError, clubTaxTreatmentOn, type ClubTaxSched
 import { isCalendarDate, type CalendarDate, type Instant, type ClubTimeZone } from "../../club-time";
 import { MAX_INTEGER_CENTS } from "../../money-input";
 import { stableDigest, stableStringify } from "../../stable-digest";
+import { stripeFeeBatchShapeProblem, type StripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment";
 import { formatCentsPlain } from "../../utils";
 import { DEBTOR_ACCOUNTS, isTaxedRevenue, MEMBER_MONEY_ACCOUNTS, type TaxedRevenueAccount } from "./accounts";
 import { capProblem, MEMBER_MONEY_CAP_PROBLEMS } from "./cap-problems";
@@ -82,6 +83,11 @@ export interface MemberMoneyPostingContext {
   readonly policyVersion: string;
   readonly codingVersion: string;
   readonly tax: MemberMoneyTaxContext;
+  /**
+   * Where Stripe's fee tax posts (INV-MONEY-056). The resolver defaults it to
+   * Stripe fees, so a booking door that never sets it is unchanged.
+   */
+  readonly stripeFeeTaxTreatment: StripeFeeTaxTreatment;
 }
 
 interface LegDimensions {
@@ -374,20 +380,20 @@ function seal(batch: Omit<BuiltBatch, "event"> & { event: Omit<BuiltBatch["event
 
 /**
  * #4520 (M8 PR 2): the two Stripe balance facts the journal records have one shape each, so neither can move member
- * money. A FEE (R16) is Stripe fees legs, either side, against exactly one Stripe clearing leg; a TRANSFER whose own
- * source is a provider fact (R17) is exactly one bank leg and one Stripe clearing leg. Neither names a debtor or
- * carries an obligation or application. Every other TRANSFER (a booking's, a refund's, a merge's) is unchanged.
+ * money. A FEE (R16) follows the club's fee-tax treatment: Stripe fees legs, or Stripe's tax component on input GST
+ * and the rest on Stripe fees, either side, against exactly one Stripe clearing leg. A TRANSFER whose own source is
+ * a provider fact (R17) is exactly one bank leg and one Stripe clearing leg. Neither names a debtor or carries an
+ * obligation or application. Every other TRANSFER (a booking's, a refund's, a merge's) is unchanged.
  */
-function providerFactShapeProblems(plan: MemberMoneyPlan, problems: string[]) {
+function providerFactShapeProblems(context: MemberMoneyPostingContext, plan: MemberMoneyPlan, problems: string[]) {
   if (plan.kind === "ZERO") return;
   const isFee = plan.kind === "FEE";
   if (!isFee && !(plan.kind === "TRANSFER" && plan.source.kind === "PROVIDER_FACT")) return;
   const label = isFee ? "a FEE batch" : "a provider-fact TRANSFER";
   const count = (account: MemberMoneyAccount) => plan.legs.filter((leg) => leg.account === account).length;
   if (isFee) {
-    if (count("STRIPE_FEES") < 1 || count("STRIPE_CLEARING") !== 1 || count("STRIPE_FEES") + 1 !== plan.legs.length) {
-      problems.push(`${label} posts only Stripe fees legs against exactly one Stripe clearing leg`);
-    }
+    const shape = stripeFeeBatchShapeProblem(context.stripeFeeTaxTreatment ?? "STRIPE_FEES", plan.legs);
+    if (shape) problems.push(shape);
   } else if (plan.legs.length !== 2 || count("BANK") !== 1 || count("STRIPE_CLEARING") !== 1) {
     problems.push(`${label} posts exactly one bank leg and one Stripe clearing leg`);
   }
@@ -403,7 +409,7 @@ export function buildMemberMoneyBatch(context: MemberMoneyPostingContext, plan: 
   checkCommon(plan, problems);
   if (!/^[A-Z]{3}$/.test(context.currency)) problems.push("currency is not an ISO 4217 code");
   if (blank(context.policyVersion) || blank(context.codingVersion)) problems.push("policy and coding versions are required");
-  providerFactShapeProblems(plan, problems);
+  providerFactShapeProblems(context, plan, problems);
 
   const sources: BuiltSource[] = [];
   const sourceIndex = new Map<string, number>();

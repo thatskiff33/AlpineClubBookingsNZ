@@ -5,6 +5,7 @@ import { getClubFormat } from "../../club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "../../club-time-zone-runtime";
 import { prisma } from "../../prisma";
 import { clubChargeCurrencyCodeOrThrow } from "../../stripe-charge-currency";
+import { readStripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment-settings";
 import logger from "../../logger";
 import { bookingJournalInactiveReason, type BookingJournalContext } from "./journal-activity";
 import type { MemberMoneyPostingContext } from "./plan";
@@ -79,21 +80,30 @@ export async function resolveBookingDoorClock(): Promise<{ zone: ClubTimeZone; j
   return { zone, journal: await resolveBookingMoneyPostingContext({ zone }) };
 }
 
-/** #4520 (M8 PR 2): the rule set mapping a Stripe balance transaction to its R16 or R17 legs (`provider-facts.ts`). */
-export const STRIPE_PROVIDER_FACTS_POLICY_VERSION = "stripe-provider-facts-1";
+/**
+ * #4520 (M8 PR 2): the rule set mapping a Stripe balance transaction to its R16 or R17 legs (`provider-facts.ts`).
+ * `stripe-provider-facts-2` is the fee-tax setting: a `tax` component follows `feeTaxTreatment` instead of always
+ * posting to Stripe fees. Booking batches keep `member-money-accounts-1`.
+ */
+export const STRIPE_PROVIDER_FACTS_POLICY_VERSION = "stripe-provider-facts-2";
 
 /**
- * The Stripe fee and payout postings' clock, read once before any transaction (`INV-LOCK-004`): the club's zone and
- * format, and whether its journal is inactive (`journal-activity.ts`), as a booking door decides it. Each fact then
- * posts at its own instant, Stripe's creation time of the balance transaction, never the run's clock, so a replay
- * hashes alike. No revenue leg is ever posted, so the tax schedule is not read: a fresh split is refused outright.
+ * The Stripe fee and payout postings' clock, read once before any transaction (`INV-LOCK-004`): the club's zone,
+ * format and fee-tax treatment, and whether its journal is inactive (`journal-activity.ts`), as a booking door
+ * decides it. One run uses one treatment. Each fact then posts at its own instant, Stripe's creation time of the
+ * balance transaction, never the run's clock, so a replay hashes alike. No revenue leg is ever posted, so the
+ * member tax schedule is not read: a fresh split is refused outright.
  */
 export type StripeProviderFactClock =
   | { inactive: string }
   | { inactive: null; currency: string; contextAt: (effectiveAt: Instant) => MemberMoneyPostingContext };
 
 export async function resolveStripeProviderFactClock(): Promise<StripeProviderFactClock> {
-  const [zone, format] = await Promise.all([readClubTimeZoneOutsideRequest(), getClubFormat()]);
+  const [zone, format, stripeFeeTaxTreatment] = await Promise.all([
+    readClubTimeZoneOutsideRequest(),
+    getClubFormat(),
+    readStripeFeeTaxTreatment(),
+  ]);
   const inactive = bookingJournalInactiveReason(format);
   if (inactive !== null) return { inactive };
   const contextAt = (effectiveAt: Instant) => resolveMemberMoneyPostingContext({
@@ -103,6 +113,7 @@ export async function resolveStripeProviderFactClock(): Promise<StripeProviderFa
     policyVersion: STRIPE_PROVIDER_FACTS_POLICY_VERSION,
     codingVersion: MEMBER_MONEY_CODING_VERSION,
     taxSchedule: { unreadable: "Stripe fee and payout postings carry no revenue leg, so they read no tax setting" },
+    stripeFeeTaxTreatment,
   });
   return { inactive: null, currency: clubChargeCurrencyCodeOrThrow(format), contextAt };
 }
