@@ -34,6 +34,8 @@ import {
   type TwoFactorSessionUser,
 } from "@/lib/two-factor-gate";
 
+export { refuseWhilePreviewing } from "@/lib/admin-preview";
+
 type SessionUser = {
   id: string;
   role: string;

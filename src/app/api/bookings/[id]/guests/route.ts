@@ -81,8 +81,7 @@ import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
-import { refuseWhilePreviewing } from "@/lib/admin-preview";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
 import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
@@ -181,12 +180,10 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
   const isAdmin = hasAdminAccess(session.user);
   const actorRole = authorizationRoleFromAccessRoles(session.user);
 

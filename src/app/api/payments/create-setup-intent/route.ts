@@ -11,8 +11,7 @@ import { markBookingSetupIntentSucceeded } from "@/lib/payment-reconciliation";
 import { CreateSetupIntentSchema } from "@/types/payments";
 import { auth } from "@/lib/auth";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing } from "@/lib/admin-preview";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
 import { requiresSavedPaymentMethod } from "@/lib/booking-payment-flow";
 import { hasAdminAccess } from "@/lib/access-roles";
 
@@ -23,12 +22,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
     }
 
-    const inactiveResponse = await requireActiveSessionUser(session.user.id);
+    const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
     if (inactiveResponse) {
       return inactiveResponse;
     }
-    const previewRefusal = await refuseWhilePreviewing(session.user.id);
-    if (previewRefusal) return previewRefusal;
 
     const jsonBody = await parseJsonRequestBody(request);
     if (!jsonBody.ok) return jsonBody.response;

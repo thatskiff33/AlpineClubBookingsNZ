@@ -3,8 +3,7 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { refuseWhilePreviewing } from "@/lib/admin-preview";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { isMemberCancellableBookingStatus } from "@/lib/booking-cancel-eligibility";
@@ -26,12 +25,10 @@ export async function PUT(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
   const user = memberOnlySessionUser(req, session.user);
   const isAdmin = hasAdminAccess(user);
 

@@ -9,8 +9,7 @@ import { getPaymentIntent } from "@/lib/stripe";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing } from "@/lib/admin-preview";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
 import { z } from "zod";
 import {
   findPaymentTransactionByIntentId,
@@ -41,12 +40,10 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
   const isAdmin = hasAdminAccess(session.user);
 
   const { id: bookingId } = await params;

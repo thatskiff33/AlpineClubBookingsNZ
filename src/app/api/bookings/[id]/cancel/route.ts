@@ -12,8 +12,7 @@ import { cancelBooking } from "@/lib/booking-cancel";
 import { cancelBookingMutationSchema, bookingIdParamsSchema } from "@/lib/booking-cancel-schema";
 import { getClientIp } from "@/lib/rate-limit";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing } from "@/lib/admin-preview";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
 import { authorizationRoleFromAccessRoles } from "@/lib/access-roles";
 import {
   bookingManagementAuthorizationRole,
@@ -45,12 +44,10 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
     }
 
-    const inactiveResponse = await requireActiveSessionUser(session.user.id);
+    const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
     if (inactiveResponse) {
       return inactiveResponse;
     }
-    const previewRefusal = await refuseWhilePreviewing(session.user.id);
-    if (previewRefusal) return previewRefusal;
 
     const json = await parseJsonRequestBody(request);
     if (!json.ok) return json.response;
