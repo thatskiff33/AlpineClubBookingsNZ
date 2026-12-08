@@ -24,7 +24,6 @@
 import "server-only";
 
 import type Stripe from "stripe";
-import { flooredUnixSeconds } from "@/lib/open-card-refund-owed";
 import { boundedStripeRequest, getStripe } from "@/lib/stripe";
 import { isStripeInvalidRequestError, readStripeErrorFields } from "@/lib/stripe-errors";
 import { getOperationalStripeSecretKey } from "@/lib/stripe-config";
@@ -60,7 +59,7 @@ async function readAllPages<T extends { id: string }>(
 
 /** Unix seconds, as Stripe's `created` filter takes them, rounded down so the bound never skips the first second. */
 export function stripeUnixSeconds(at: Date): number {
-  return flooredUnixSeconds(at);
+  return Math.floor(at.getTime() / 1000);
 }
 
 /**

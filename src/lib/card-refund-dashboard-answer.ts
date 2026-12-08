@@ -59,23 +59,11 @@ export type DashboardRefundDecision =
   | { kind: "adopt"; operationId: string; sliceIndex: number | null }
   | { kind: "ask" };
 
-import { exactAmountOnSameCharge, operationWindowTakes } from "@/lib/open-card-refund-owed";
-
 export type DashboardRefundCandidate = { operationId: string; sliceIndex: number | null };
 
-/** Raised at or before the refund's whole second, the owed figure's window. */
-function raisedAtOrBefore(raisedAtMs: number, createdSeconds: number): boolean {
-  return operationWindowTakes(
-    { createdAt: new Date(raisedAtMs), status: "PENDING", succeededAt: null },
-    { createdAt: new Date(createdSeconds * 1000), stripeCreatedAt: new Date(createdSeconds * 1000) },
-  );
-}
-
-/** Unmarked, this charge, this amount, raised in time. The owed figure's exact-slice rule. */
-function sliceIsCandidate(raisedAtMs: number, slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
-  if (slice.markedRefundId) return false;
-  if (!exactAmountOnSameCharge(slice, { paymentTransactionId: chargeId, amountCents: refund.amountCents })) return false;
-  return raisedAtOrBefore(raisedAtMs, refund.createdSeconds);
+/** The debt's raise, in the whole seconds the hold already compares (INV-PAY-145). */
+export function dashboardDebtRaisedSecond(raisedAtMs: number): number {
+  return Math.floor(raisedAtMs / 1000);
 }
 
 function sameCandidate(left: DashboardRefundCandidate, right: DashboardRefundCandidate): boolean {
@@ -101,11 +89,12 @@ export function dashboardRefundCandidates(
 ): DashboardRefundCandidate[] {
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
-    if (!raisedAtOrBefore(debt.raisedAtMs, refund.createdSeconds)) continue;
+    if (dashboardDebtRaisedSecond(debt.raisedAtMs) > refund.createdSeconds) continue;
     const onCharge = debt.slices.filter((slice) => slice.paymentTransactionId === chargeId);
     if (onCharge.length > 0) {
       for (const slice of onCharge) {
-        if (!sliceIsCandidate(debt.raisedAtMs, slice, refund, chargeId)) continue;
+        if (slice.markedRefundId) continue;
+        if (slice.amountCents !== refund.amountCents) continue;
         found.push({ operationId: debt.operationId, sliceIndex: slice.index });
       }
       continue;
@@ -174,7 +163,7 @@ export function decideDashboardRefunds(input: {
       sharesCharge = input.debts.some(
         (debt) =>
           debt.operationId !== whole.operationId &&
-          raisedAtOrBefore(debt.raisedAtMs, refund.createdSeconds) &&
+          dashboardDebtRaisedSecond(debt.raisedAtMs) <= refund.createdSeconds &&
           debt.slices.some((slice) => slice.paymentTransactionId === input.chargeId),
       );
     }
@@ -182,7 +171,7 @@ export function decideDashboardRefunds(input: {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }
-    const debtInWindow = input.debts.some((debt) => raisedAtOrBefore(debt.raisedAtMs, refund.createdSeconds));
+    const debtInWindow = input.debts.some((debt) => dashboardDebtRaisedSecond(debt.raisedAtMs) <= refund.createdSeconds);
     decisions.set(refund.id, own.length > 0 || debtInWindow ? { kind: "ask" } : { kind: "ignore" });
   }
   return decisions;
@@ -202,7 +191,7 @@ export function dashboardRefundsHolding(
   for (const refund of refunds) {
     if (decisions.get(refund.id)?.kind !== "ask") continue;
     for (const debt of debts) {
-      if (!raisedAtOrBefore(debt.raisedAtMs, refund.createdSeconds)) continue;
+      if (dashboardDebtRaisedSecond(debt.raisedAtMs) > refund.createdSeconds) continue;
       const ids = holding.get(debt.operationId) ?? [];
       if (!ids.includes(refund.id)) ids.push(refund.id);
       holding.set(debt.operationId, ids);
