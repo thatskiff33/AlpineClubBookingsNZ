@@ -54,12 +54,18 @@ export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: s
   return rest;
 }
 
+/** The `lastError` of a debt an answer closed. Only such a row is reopened when that refund fails. */
+export const CLOSED_BY_ANSWER = "A Stripe refund made outside the app paid this debt.";
+
 /**
  * Drop the live answer for each refund. A debt closed because of that answer
- * is reopened to FAILED with its attempts spent, so the failed-later writer
- * can see the mark and re-plan it. `clearMark` is for a refusal that writer
- * will not re-plan (a canceled refund): the slice can be sent again only when
- * an officer asks. A PROCESSING row is left as the runner holds it.
+ * (`CLOSED_BY_ANSWER`) is reopened to FAILED with its attempts spent, so the
+ * failed-later writer can see the mark and re-plan it. A debt closed any other
+ * way (Paid another way, Nothing left owed) is left closed with its mark: the
+ * failure is the failed-later writer's, on a row of its own (INV-PAY-142).
+ * `clearMark` is for a refusal that writer will not re-plan (a canceled
+ * refund): the slice can be sent again only when an officer asks. A
+ * PROCESSING row is left as the runner holds it.
  */
 export async function releaseDashboardAnswersForFailedRefunds(
   tx: DashboardAnswerClient,
@@ -79,11 +85,12 @@ export async function releaseDashboardAnswersForFailedRefunds(
     if (answer.paymentRecoveryOperationId) {
       const operation = await tx.paymentRecoveryOperation.findUnique({
         where: { id: answer.paymentRecoveryOperationId },
-        select: { id: true, status: true, allocationPlan: true, bookingId: true },
+        select: { id: true, status: true, allocationPlan: true, bookingId: true, lastError: true },
       });
       if (operation) {
         bookingId = operation.bookingId;
-        if (operation.status === "SUCCEEDED") {
+        const closedElsewhere = operation.status === "SUCCEEDED" && operation.lastError !== CLOSED_BY_ANSWER;
+        if (operation.status === "SUCCEEDED" && !closedElsewhere) {
           const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
           if (full) {
             const message = `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`;
@@ -101,7 +108,7 @@ export async function releaseDashboardAnswersForFailedRefunds(
             if (outcome === "failed") alerts.push({ operation: full, message, format });
           }
         }
-        if (options.clearMark && operation.status !== "PROCESSING") {
+        if (options.clearMark && operation.status !== "PROCESSING" && !closedElsewhere) {
           const plan = parseRefundAllocationPlan(operation.allocationPlan);
           if (plan?.some((slice) => slice.madeRefundId === answer.stripeRefundId)) {
             const cleared = plan.map((slice) => refundSliceWithoutMark(slice, answer.stripeRefundId));

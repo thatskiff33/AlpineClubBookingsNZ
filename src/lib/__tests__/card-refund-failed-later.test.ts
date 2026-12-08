@@ -12,6 +12,7 @@ vi.mock("@/lib/club-format-server", async () => ({
 }));
 
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
+import { CLOSED_BY_ANSWER } from "@/lib/card-refund-dashboard-answer-release";
 import {
   alertFailedLaterCardRefunds,
   FailedLaterRefundHeldError,
@@ -47,6 +48,7 @@ type Row = {
   paymentIntentId: string;
   createdAt: Date;
   succeededAt: Date | null;
+  lastError?: string | null;
 };
 
 function row(over: Partial<Row> = {}): Row {
@@ -171,6 +173,7 @@ describe("with no row that counted it, one new row owes it", () => {
       attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
       succeededAt: new Date("2026-06-20T00:00:10.000Z"),
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
+      lastError: CLOSED_BY_ANSWER,
     });
     const rows = [closed];
     const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
@@ -209,6 +212,43 @@ describe("with no row that counted it, one new row owes it", () => {
     const plan = (replanCall?.data.allocationPlan as Array<Record<string, unknown>>) ?? [];
     expect(plan[0]).toMatchObject({ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_1"] });
     expect(plan[0].madeRefundId).toBeUndefined();
+  });
+
+  it("a row closed with Paid another way is not reopened: the answer is undone and the failure is owed the failed-later way", async () => {
+    const closed = row({
+      status: "SUCCEEDED",
+      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+      succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
+      lastError: "Paid another way by the treasurer.",
+    });
+    const rows = [closed];
+    const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const tx = {
+      ...fakeTx({ rows }),
+      paymentRecoveryOperation: {
+        findMany: vi.fn(async () => rows),
+        findUnique: vi.fn(async () => closed),
+        createMany: vi.fn(async () => ({ count: 1 })),
+        updateMany,
+        findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
+      },
+      cardRefundDashboardAnswer: {
+        findMany: vi.fn(async () => answers.filter((answer) => answer.undoneAt === null)),
+        create: vi.fn(async () => ({})),
+        updateMany: vi.fn(async (args: { data: { undoneAt?: Date } }) => {
+          if (args.data.undoneAt) answers[0].undoneAt = args.data.undoneAt;
+          return { count: 1 };
+        }),
+      },
+    };
+    const decided = await keep(tx as never);
+    expect(closed.status).toBe("SUCCEEDED");
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(answers[0].undoneAt).toBeInstanceOf(Date);
+    expect(decided.dashboardExhaustionAlerts).toBeUndefined();
+    expect(decided.debt?.operationId).not.toBe("op-open");
   });
 
   it("takes the charge's own intent when the refund names none, and raises nothing for a charge with none", async () => {

@@ -21,6 +21,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer";
 import {
   alertDashboardAnswerExhaustion,
+  CLOSED_BY_ANSWER,
   dashboardAnswerDelegate,
   releaseDashboardAnswersForFailedRefunds,
   type DashboardAnswerClient,
@@ -100,7 +101,6 @@ function liveAnswer(row: StoredAnswer): LiveDashboardAnswer {
   };
 }
 
-export const CLOSED_BY_ANSWER = "A Stripe refund made outside the app paid this debt.";
 
 function refundViews(refunds: readonly ListedDashboardRefund[], readAsRefused: ReadonlySet<string>): DashboardRefundView[] {
   const views: DashboardRefundView[] = [];
