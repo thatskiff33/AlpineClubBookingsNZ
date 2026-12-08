@@ -14,7 +14,7 @@ const harness = vi.hoisted(() => ({
   lockFail: false,
   periodLockDate: null as Date | null,
   endOfYearLockDate: null as Date | null,
-  reconcile: vi.fn(async () => ({})),
+  reconcile: vi.fn(async (_creditNoteId: string) => ({})),
   prisma: {} as Record<string, unknown>,
 }));
 
