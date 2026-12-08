@@ -370,7 +370,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       // #3835: the credit part goes back FIRST: member ledger lock before any Payment row (INV-LOCK-002).
       if ("creditBackCents" in settlementRoute && settlementRoute.creditBackCents > 0) {
         const memberId = requireMemberCreditRecipient(bookingOwner(task.booking).memberId);
-        await giveBackCancelledShareCredit({ memberId, bookingId: task.bookingId, cents: settlementRoute.creditBackCents, format, store: tx }).catch((error: unknown) => { throw settlementWriteRefusal(error); });
+        await giveBackCancelledShareCredit({ memberId, bookingId: task.bookingId, cents: settlementRoute.creditBackCents, format, store: tx, journal }).catch((error: unknown) => { throw settlementWriteRefusal(error); });
       }
       // #2797 (owner decision D2) and #3032: the money moves only NOW, after the
       // claim, so a lost claim moves nothing at all. `applyLocalRefundAllocation`

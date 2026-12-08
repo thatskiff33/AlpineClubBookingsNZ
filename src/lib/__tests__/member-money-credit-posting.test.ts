@@ -4,7 +4,7 @@
  * What PostgreSQL then stores is `member-money-credit-writers.realdb.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { releasesForGiveBack, restoreLinkIds, slicesFromLots } from "@/lib/member-money/internal/credit-posting";
+import { applicationCollectionSkip, releasesForGiveBack, restoreLinkIds, slicesFromLots } from "@/lib/member-money/internal/credit-posting";
 
 const lot = (id: string, posted: boolean, remaining: number) => ({ id, posted, remaining });
 const open = (id: string, cents: number) => ({
@@ -18,6 +18,12 @@ describe("credit door skip decisions", () => {
     expect(slicesFromLots([lot("old", false, 0), lot("next", true, 40)], 30)).toEqual({ skip: "older unposted lot" });
     expect("skip" in slicesFromLots([lot("old", true, 40), lot("later", false, 0)], 30)).toBe(false);
     expect(slicesFromLots([lot("old", true, 10)], 30)).toEqual({ skip: "over remaining" });
+  });
+
+  it("skips an application a give-back already reduced, or that would collect more than the charge", () => {
+    expect(applicationCollectionSkip({ unjournaledGiveBack: true, collectedCents: 0, liveChargeCents: 20_000, applicationCents: 1_000 })).toBe("unjournaled give-back");
+    expect(applicationCollectionSkip({ unjournaledGiveBack: false, collectedCents: 500, liveChargeCents: 1_000, applicationCents: 600 })).toBe("over the live charge");
+    expect(applicationCollectionSkip({ unjournaledGiveBack: false, collectedCents: 500, liveChargeCents: 1_000, applicationCents: 500 })).toBeNull();
   });
 
   it("releases oldest open applications and sets keepCents on a partial last slice", () => {

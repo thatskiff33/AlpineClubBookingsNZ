@@ -89,6 +89,10 @@ describe("R09 and R11 grants", () => {
       ...common, rule: "R11", memberCreditId: "c-blank", cents: 100,
       approval: { system: true, requestId: "adj-1", reason: " " }, funding: { kind: "GOODWILL" },
     }))).toEqual(["an R11 grant a system approved needs its request and the reason"]);
+    expect(refusal(() => planCreditGrant({
+      ...common, rule: "R11", memberCreditId: "c-open", cents: 100,
+      approval: { system: true, requestId: "batch-1", reason: "opening balance" }, funding: { kind: "GOODWILL" },
+    }))).toEqual(["a system-approved R11 grant is only an age-up"]);
   });
 
   it("refuses an R11 grant without its approval or with an unknown receipt account", () => {

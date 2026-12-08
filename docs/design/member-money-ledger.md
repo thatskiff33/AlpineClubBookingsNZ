@@ -1524,17 +1524,24 @@ reads, and adopt the app's overpayment rather than render a second document.
 
 M5b posts the app's credit writers through those plans. A cancellation or a
 price cut held as credit (R09) debits the booking's receivable, and only once
-that booking's charge is in the journal. Credit applied to a booking (R10)
-spends lots in `CREDIT_LOT_USE_ORDER`, each for what the journal still holds;
-an older lot the journal has never seen blocks the row rather than being
-skipped. A give-back releases the posted applications oldest first. A
-cancellation's restore links each applying row and no give-back. Opening
-credit and an age-up are both R11 goodwill, told apart by `classification`
-(`opening` or `age-up`); an age-up has no person's approval. A row the door
+that booking's charge is in the journal. A later call that finds the same
+reduction credit does not post it again. Credit applied to a booking (R10)
+spends grant lots in `CREDIT_LOT_USE_ORDER`, each for what the journal still
+holds; an older grant lot the journal has never seen blocks the row rather
+than being skipped. A give-back row is not a lot: the journal credits the lot
+the application spent. A give-back releases the posted applications oldest
+first. A cancellation's restore links each applying row and no give-back.
+The late internet-banking capacity cancel passes its journal into that
+restore, and a refund task's credit hand-back passes its journal into the
+give-back. Opening credit and an age-up are both R11 goodwill, told
+apart by `classification` (`opening` or `age-up`); an age-up has no person's
+approval, and a system approval is refused for any other grant. A row the door
 cannot take whole is left unjournaled, its `credit:<id>` or
 `credit-restore:<id>` key unused, and the booking-ledger census names why.
-Nothing already written is back-posted. Officer grants, outside spend, Xero
-repairs and member merge stay for M5c.
+An application also stays unjournaled when a give-back on that booking was
+never journaled, or when posting it would collect more than the live charge,
+so the confirmation is not refused. Nothing already written is back-posted.
+Officer grants, outside spend, Xero repairs and member merge stay for M5c.
 
 ## 11. Proposed children, in shipping order
 

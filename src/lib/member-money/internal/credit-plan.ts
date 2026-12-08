@@ -152,6 +152,9 @@ export function planCreditGrant(input: CreditGrantInput): MemberMoneyPlan {
     const { approval, funding } = input;
     const approvalProblem = approvalProblems(approval);
     if (approvalProblem) problems.push(approvalProblem);
+    else if (isCreditSystemApproval(approval) && input.evidence?.classification !== "age-up") {
+      problems.push("a system-approved R11 grant is only an age-up");
+    }
     const account = funding?.kind === "GOODWILL" ? "GOODWILL"
       : funding?.kind === "OWN_MONEY" ? OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT[funding.receiptAccount] : undefined;
     if (!account) problems.push("an R11 grant is funded by goodwill or by the member's own money, in a known receipt account");

@@ -3,7 +3,10 @@ import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
-import type { CreditApproval, CreditLotSlice, CreditRelease } from "./credit-plan";
+import { memberMoneyApplicationTotals } from "./application-state";
+import { readMemberMoneyApplicationState } from "./application-read";
+import { readBookingLiveChargeCents } from "./booking-journal-read";
+import type { CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
 import { planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys } from "./keys";
@@ -29,6 +32,8 @@ export const CREDIT_SKIP_REASONS = [
   "over give-back",
   "unrestorable link",
   "unposted grant",
+  "unjournaled give-back",
+  "over the live charge",
 ] as const;
 export type CreditSkipReason = (typeof CREDIT_SKIP_REASONS)[number];
 
@@ -83,9 +88,19 @@ interface LotFact {
   remaining: number;
 }
 
+/**
+ * Grant lots only. A positive `BOOKING_APPLIED` row gives credit back onto the
+ * lot the application spent (`planCreditGiveBack`), so the row itself never
+ * receives a `MEMBER_CREDIT` line. Treating it as a lot makes it look unposted
+ * and blocks every newer lot (`INV-MONEY-054`).
+ */
+function journalLotWhere(memberId: Prisma.MemberCreditWhereInput["memberId"]): Prisma.MemberCreditWhereInput {
+  return { ...creditLotWhere(memberId), type: { not: "BOOKING_APPLIED" } };
+}
+
 /** The member's spendable lots, oldest first, each with what the journal still holds. */
 async function lotFacts(db: Db, memberId: string): Promise<LotFact[]> {
-  const lots = await creditRowsInUseOrder(db, creditLotWhere(memberId), { id: true });
+  const lots = await creditRowsInUseOrder(db, journalLotWhere(memberId), { id: true });
   if (lots.length === 0) return [];
   const lines = await db.memberMoneyLine.groupBy({
     by: ["creditLotId", "side"],
@@ -120,6 +135,23 @@ export function slicesFromLots(lots: readonly LotFact[], cents: number): { slice
   }
   if (need > 0 || slices.length === 0) return { skip: "over remaining" };
   return { slices };
+}
+
+/**
+ * An application the lots can fund still stays unjournaled when posting it would
+ * collect the gross after a give-back the journal never took, or would collect
+ * more than the booking's live charge. Either one refuses the confirmation
+ * (`C2`) and rolls the settle back; leaving the key unused does not.
+ */
+export function applicationCollectionSkip(input: {
+  unjournaledGiveBack: boolean;
+  collectedCents: number;
+  liveChargeCents: number;
+  applicationCents: number;
+}): "unjournaled give-back" | "over the live charge" | null {
+  if (input.unjournaledGiveBack) return "unjournaled give-back";
+  if (input.collectedCents + input.applicationCents > input.liveChargeCents) return "over the live charge";
+  return null;
 }
 
 interface OpenApplication {
@@ -235,6 +267,62 @@ async function appliedRowLinks(db: Db, memberId: string, bookingId: string): Pro
   });
 }
 
+/** One census walk shares these reads. A door call passes an empty cache. */
+interface ReadCache {
+  lots: Map<string, Promise<LotFact[]>>;
+  giveBack: Map<string, Promise<boolean>>;
+  charge: Map<string, Promise<boolean>>;
+  collected: Map<string, Promise<number>>;
+  live: Map<string, Promise<number>>;
+  open: Map<string, Promise<OpenApplication[]>>;
+  links: Map<string, Promise<AppliedRowLink[]>>;
+}
+
+function emptyReadCache(): ReadCache {
+  return { lots: new Map(), giveBack: new Map(), charge: new Map(), collected: new Map(), live: new Map(), open: new Map(), links: new Map() };
+}
+
+function remember<K, V>(map: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
+  let pending = map.get(key);
+  if (!pending) {
+    pending = load();
+    map.set(key, pending);
+  }
+  return pending;
+}
+
+/** A positive applied row whose journal event was never written: the member's net is already lower. */
+async function bookingHasUnjournaledGiveBack(db: Db, bookingId: string): Promise<boolean> {
+  const rows = await db.memberCredit.findMany({
+    where: { appliedToBookingId: bookingId, type: "BOOKING_APPLIED", amountCents: { gt: 0 } },
+    select: { id: true },
+  });
+  if (rows.length === 0) return false;
+  const events = await db.memberMoneyEvent.findMany({
+    where: { eventKey: { in: rows.map((row) => memberMoneyEventKeys.credit(row.id)) } },
+    select: { eventKey: true },
+  });
+  return events.length < rows.length;
+}
+
+async function collectedOnBooking(db: Db, bookingId: string): Promise<number> {
+  return memberMoneyApplicationTotals(await readMemberMoneyApplicationState(db, bookingId)).collected;
+}
+
+/** Lots, then the two checks that must skip instead of refusing the caller's transaction. */
+async function drawApplication(db: Db, memberId: string, bookingId: string, cents: number, cache: ReadCache): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
+  if (!(await remember(cache.charge, bookingId, () => chargeObligationExists(db, bookingId)))) return { skip: "no charge obligation" };
+  const drawn = slicesFromLots(await remember(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
+  if ("skip" in drawn) return drawn;
+  const block = applicationCollectionSkip({
+    unjournaledGiveBack: await remember(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId)),
+    collectedCents: await remember(cache.collected, bookingId, () => collectedOnBooking(db, bookingId)),
+    liveChargeCents: await remember(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId)),
+    applicationCents: cents,
+  });
+  return block ? { skip: block } : drawn;
+}
+
 export async function postMemberCreditGrant(
   db: Db,
   context: BookingJournalContext,
@@ -246,7 +334,8 @@ export async function postMemberCreditGrant(
     actorMemberId?: string | null;
   } & (
     | { rule: "R09"; bookingId: string }
-    | { rule: "R11"; approval: CreditApproval; classification: "opening" | "age-up" }
+    | { rule: "R11"; classification: "opening"; approval: CreditOfficerApproval }
+    | { rule: "R11"; classification: "age-up"; approval: CreditSystemApproval }
   ),
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
@@ -278,8 +367,7 @@ export async function postMemberCreditApplication(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
-  if (!(await chargeObligationExists(db, input.bookingId))) return skipped("no charge obligation", input.memberCreditId);
-  const drawn = slicesFromLots(await lotFacts(db, input.memberId), input.cents);
+  const drawn = await drawApplication(db, input.memberId, input.bookingId, input.cents, emptyReadCache());
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditApplication({
@@ -424,36 +512,45 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
     select: { eventKey: true, journal: { select: { reversedBy: { select: { id: true } } } } },
   });
   const posted = new Map(events.map((event) => [event.eventKey, event.journal?.reversedBy != null]));
+  const openingGrantReversed = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!row.openingCreditBatchId || row.amountCents <= 0) continue;
+    const key = `${row.memberId}\0${row.openingCreditBatchId}`;
+    if (!openingGrantReversed.has(key)) openingGrantReversed.set(key, posted.get(memberMoneyEventKeys.credit(row.id)) === true);
+  }
+  const cache = emptyReadCache();
   const findings: UnjournaledCreditFinding[] = [];
   for (const row of rows) {
     if (posted.has(memberMoneyEventKeys.credit(row.id)) || posted.has(memberMoneyEventKeys.creditRestore(row.id))) continue;
     const creditClass = classOf(row);
-    if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId) {
-      const grant = rows.find((other) => other.openingCreditBatchId === row.openingCreditBatchId
-        && other.memberId === row.memberId && other.amountCents > 0);
-      if (grant && posted.get(memberMoneyEventKeys.credit(grant.id)) === true) continue;
-    }
-    const reason = await skipReasonForRow(db, row, creditClass);
+    if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
+      && openingGrantReversed.get(`${row.memberId}\0${row.openingCreditBatchId}`) === true) continue;
+    const reason = await skipReasonForRow(db, row, creditClass, cache);
     findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason });
   }
   return findings;
 }
 
-async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass): Promise<CreditSkipReason> {
+async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache): Promise<CreditSkipReason> {
   if (creditClass === "grant" && row.sourceBookingId) {
-    return (await chargeObligationExists(db, row.sourceBookingId)) ? "unposted grant" : "no charge obligation";
+    return (await remember(cache.charge, row.sourceBookingId, () => chargeObligationExists(db, row.sourceBookingId!)))
+      ? "unposted grant" : "no charge obligation";
   }
   if (creditClass === "application" && row.appliedToBookingId) {
-    if (!(await chargeObligationExists(db, row.appliedToBookingId))) return "no charge obligation";
-    const drawn = slicesFromLots(await lotFacts(db, row.memberId), -row.amountCents);
+    const drawn = await drawApplication(db, row.memberId, row.appliedToBookingId, -row.amountCents, cache);
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "give-back" && row.appliedToBookingId) {
-    const drawn = releasesForGiveBack(await openApplications(db, row.memberId, row.appliedToBookingId), row.amountCents);
+    const key = `${row.memberId}\0${row.appliedToBookingId}`;
+    const drawn = releasesForGiveBack(
+      await remember(cache.open, key, () => openApplications(db, row.memberId, row.appliedToBookingId!)),
+      row.amountCents,
+    );
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "restore" && row.restoredFromBookingId) {
-    const linked = restoreLinkIds(await appliedRowLinks(db, row.memberId, row.restoredFromBookingId));
+    const key = `${row.memberId}\0${row.restoredFromBookingId}`;
+    const linked = restoreLinkIds(await remember(cache.links, key, () => appliedRowLinks(db, row.memberId, row.restoredFromBookingId!)));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
   return "unposted grant";

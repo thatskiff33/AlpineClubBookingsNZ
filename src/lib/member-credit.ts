@@ -288,7 +288,8 @@ export async function createBookingModificationCredit(
         bookingModificationId,
         xeroCreditNoteId,
       });
-      await postReductionGrant(db, journal, existingCredit);
+      // The creating transaction posted the grant, or left its key unused. Posting
+      // again adopts an older row, and a later effectiveAt conflicts with one already posted.
       return;
     }
 
@@ -325,8 +326,7 @@ export async function createBookingModificationCredit(
         bookingModificationId,
         xeroCreditNoteId,
       });
-      await postReductionGrant(db, journal, replayedCredit);
-      // Replay: the allocation happened atomically with the original credit.
+      // Replay: the allocation, and any journal post, happened with the original credit.
       return;
     }
     await syncBookingLedgerCredits({ bookingId, store: db });
@@ -345,7 +345,7 @@ export async function createBookingModificationCredit(
   });
 }
 
-/** R09 for a reduction credit, only when the caller resolved a journal. A replay posts the same grant again, which the journal treats as the same event. */
+/** R09 for a reduction credit this call just created. A replay does not post: the original transaction did, or left the key unused. */
 async function postReductionGrant(
   db: Prisma.TransactionClient,
   journal: BookingJournalContext | undefined,

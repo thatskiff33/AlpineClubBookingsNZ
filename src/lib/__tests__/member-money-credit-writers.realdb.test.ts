@@ -150,11 +150,12 @@ async function clean(): Promise<void> {
     await prisma.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
   });
 
-  it("posts a reduction grant once, and a second call of the same credit is the same event", async () => {
+  it("posts a reduction grant once, and a later call with a new effectiveAt does not post it again", async () => {
     await postCharge(20_000);
     await prisma.bookingModification.create({ data: { id: "m5b-mod", bookingId: BOOKING_ID, memberId: OFFICER_ID, modificationType: "GUEST_REMOVE", previousData: {}, newData: {} } });
     await prisma.$transaction((tx) => credit.createBookingModificationCredit(MEMBER_ID, 1_500, BOOKING_ID, "m5b-mod", undefined, tx, undefined, journal));
-    await prisma.$transaction((tx) => credit.createBookingModificationCredit(MEMBER_ID, 1_500, BOOKING_ID, "m5b-mod", undefined, tx, undefined, journal));
+    const later = memberMoneyTestContext({ effectiveAt: "2026-07-02T00:00:00.000Z" });
+    await prisma.$transaction((tx) => credit.createBookingModificationCredit(MEMBER_ID, 1_500, BOOKING_ID, "m5b-mod", undefined, tx, undefined, later));
     const row = await prisma.memberCredit.findUniqueOrThrow({ where: { sourceBookingModificationId: "m5b-mod" }, select: { id: true } });
     const events = await creditEvents(row.id);
     expect(events).toHaveLength(1);
@@ -228,8 +229,12 @@ async function clean(): Promise<void> {
     expect(await creditEvents(posted.agedId)).toHaveLength(1);
   });
 
-  it("blocks a second connection on the member's credit key", async () => {
-    await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 2_000, type: "ADMIN_ADJUSTMENT", description: "balance" } });
+  it("blocks a second connection on the member's credit key while an application posts", async () => {
+    await postCharge(20_000);
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.createCancellationCredit(tx, MEMBER_ID, 2_000, BOOKING_ID, undefined, journal);
+    });
     let release: () => void = () => undefined;
     const hold = new Promise<void>((resolve) => { release = resolve; });
     const holder = prisma.$transaction(async (tx) => {
@@ -246,6 +251,53 @@ async function clean(): Promise<void> {
     release();
     await Promise.all([holder, waiter]);
     expect(finished).toBe(true);
+    const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
+    expect(await creditEvents(applied.id)).toHaveLength(1);
+  });
+
+  it("spends a later posted lot after a give-back, which is not itself a lot", async () => {
+    await postCharge(20_000);
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.createCancellationCredit(tx, MEMBER_ID, 1_000, BOOKING_ID, undefined, journal);
+      await credit.applyCreditToBooking(MEMBER_ID, 1_000, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal });
+    });
+    await prisma.$transaction((tx) => credit.giveBackAppliedCredit({
+      memberId: MEMBER_ID, bookingId: BOOKING_ID, format: CLUB_FORMAT_TEST, journal,
+      description: "Given back", giveBackCentsOf: () => 1_000,
+    }, tx));
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.createCancellationCredit(tx, MEMBER_ID, 1_000, BOOKING_ID, undefined, journal);
+    });
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 1_500, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    const applied = await prisma.memberCredit.findMany({
+      where: { memberId: MEMBER_ID, appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } },
+      select: { id: true },
+    });
+    expect(applied).toHaveLength(2);
+    for (const row of applied) expect(await creditEvents(row.id)).toHaveLength(1);
+  });
+
+  it("leaves an application unjournaled when a give-back already reduced it, and still commits", async () => {
+    await prisma.openingCreditBatch.create({ data: { batchKey: "m5b-opening", totalCents: 4_000, rowCount: 1, negativeCreditCountAtPost: 0, postedById: OFFICER_ID } });
+    const batch = await prisma.openingCreditBatch.findUniqueOrThrow({ where: { batchKey: "m5b-opening" }, select: { id: true } });
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.postOpeningCreditRows(tx, {
+        batchId: batch.id, approvedById: OFFICER_ID, journal,
+        credits: [{ memberId: MEMBER_ID, amountCents: 4_000, description: "Opening balance" }],
+      });
+    });
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 1_000, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    await prisma.$transaction((tx) => credit.giveBackAppliedCredit({
+      memberId: MEMBER_ID, bookingId: BOOKING_ID, format: CLUB_FORMAT_TEST, journal,
+      description: "Given back", giveBackCentsOf: () => 400,
+    }, tx));
+    await postCharge(20_000);
+    await expect(prisma.$transaction((tx) => postUnjournaledBookingCreditApplications(tx, journal, BOOKING_ID))).resolves.toBeUndefined();
+    const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
+    expect(await creditEvents(applied.id)).toHaveLength(0);
   });
 
   it("leaves a grant unjournaled when the booking has no charge", async () => {

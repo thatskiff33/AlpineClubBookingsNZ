@@ -1312,13 +1312,20 @@ The verifier reports `credit_lot_overdrawn` and `credit_batch_shape`, decided
 by the store's own rules (`credit-caps.ts`).
 The credit plans (`member-money/internal/credit-plan.ts`) take each spend's
 lot slices from the caller and never order lots: `CREDIT_LOT_USE_ORDER` stays
-the only lot order. An approved grant (R11) is Dr `GOODWILL`, or for the
-member's own money Dr `BANK` (received in the bank) or `STRIPE_CLEARING`
-(received by card), from one map keyed by the receipt account, and posts no
-revenue or GST. A cancellation or reduction credited to account (R09) debits
-the receivable or the refund debt, never both. A row the door cannot take whole
-posts no event, so its `credit:<id>` or `credit-restore:<id>` key stays unused
-for back-post. Pins:
+the only lot order. The application door walks that order over grant lots
+only. A positive `BOOKING_APPLIED` give-back is not a lot: the journal returned
+the credit onto the lot the application spent. An approved grant (R11) is Dr
+`GOODWILL`, or for the member's own money Dr `BANK` (received in the bank) or
+`STRIPE_CLEARING` (received by card), from one map keyed by the receipt
+account, and posts no revenue or GST. A system approval is allowed only when
+the grant is classified `age-up`. A cancellation or reduction credited to
+account (R09) debits the receivable or the refund debt, never both. A row the
+door cannot take whole posts no event, so its `credit:<id>` or
+`credit-restore:<id>` key stays unused for back-post. That includes an
+application the booking's live charge cannot hold, and one a give-back has
+already reduced in the member's balance: posting either would refuse the
+confirmation. A reduction credit found again is not posted a second time.
+Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
 `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
 `member-money-store.test.ts`.
