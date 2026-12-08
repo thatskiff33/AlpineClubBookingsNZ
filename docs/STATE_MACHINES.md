@@ -6224,10 +6224,19 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        slice re-sending a failed refund, or when the owed
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
-PENDING|FAILED -> same (#5535 undo of an answer, or Stripe refusing that refund:
-                       the mark is cleared, compare-and-set as above; a
-                       refusal leaves the mark when another row already owes
-                       that failure; refused while PROCESSING or once SUCCEEDED)
+PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
+                       compare-and-set as above; refused while PROCESSING or
+                       once SUCCEEDED)
+PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
+                       the answer is undone and the mark kept; the failed-later
+                       writer re-plans that slice on its next key. A debt
+                       already closed stays closed, and the failure is owed on
+                       card_refund_failed_later_<refund>, made by that debt:
+                       held if it was closed "Paid another way"; INV-PAY-142)
+PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
+                       undone and the mark cleared, guarded on status alone;
+                       left when another row already owes that failure, and on
+                       a PROCESSING row; INV-PAY-176)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after

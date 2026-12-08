@@ -5047,8 +5047,9 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
   question, and restores a re-queued row's hold.
 - A later failure undoes the answer. An open debt keeps its mark for the
-  failed-later re-plan; a closed one is owed on a row of its own (INV-PAY-142).
-  A canceled refund's mark is cleared unless another row already owes it.
+  failed-later re-plan; a closed one is owed on a row of its own, made by
+  that debt whatever the refund's metadata (INV-PAY-142). A canceled
+  refund's mark is cleared, on status alone, unless another row owes it.
 - The automatic writer takes only the Payment row. An officer's answer and
   undo take `lock(1)`, then the Payment row. No new advisory key. A lost plan
   claim writes nothing.
