@@ -21,8 +21,8 @@ import {
 import {
   ACCOUNT_MAPPING_DEFAULTS,
   isCodeExplicitlyConfigured,
-  normalizeMappingCode,
   resolveAccountMappingSource,
+  resolveMappingCode,
   type AccountMappingKey,
 } from "@/lib/xero-account-mapping-keys";
 
@@ -79,7 +79,7 @@ export async function getResolvedAccountMapping(
       // Blank is not a choice (#2717): a row stored with an empty code falls
       // back exactly as an unset one does, rather than sending an empty
       // accountCode to Xero for the outbox to retry on for ever.
-      code: normalizeMappingCode(mapping?.code) ?? ACCOUNT_MAPPING_DEFAULTS[key] ?? null,
+      code: resolveMappingCode(key, mapping?.code),
       itemCode: mapping?.itemCode ?? null,
       codeExplicitlyConfigured: isCodeExplicitlyConfigured(mapping),
     };

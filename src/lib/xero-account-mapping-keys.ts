@@ -272,6 +272,9 @@ export const PROPOSED_MEMBER_MONEY_MAPPING_KEYS = [
 
 export type ProposedMemberMoneyMappingKey =
   (typeof PROPOSED_MEMBER_MONEY_MAPPING_KEYS)[number];
+/** Whether a ledger mapping key is still only proposed, not yet a setting (#4520). */
+export const isProposedMemberMoneyMappingKey = (key: string): key is ProposedMemberMoneyMappingKey =>
+  (PROPOSED_MEMBER_MONEY_MAPPING_KEYS as readonly string[]).includes(key);
 
 /**
  * Keys on the same table that carry ONLY an item code — they select a Xero
@@ -607,6 +610,10 @@ export function normalizeMappingCode(
   const trimmed = code?.trim();
   return trimmed ? trimmed : null;
 }
+
+/** A key's code in force: stored unless blank, else its default (#2717; one rule for resolver and report, #4520). */
+export const resolveMappingCode = (key: string, stored: string | null | undefined): string | null =>
+  normalizeMappingCode(stored) ?? ACCOUNT_MAPPING_DEFAULTS[key] ?? null;
 
 /**
  * The ONE definition of "this club chose this code" (#2717, `INV-INT-021`).

@@ -314,6 +314,8 @@ describe("admin cron health", () => {
       "combined-invoice-cover-release",
       // #5069: the Stripe balance evidence sweep.
       "stripe-balance-evidence",
+      // #4520: the Stripe fee and payout postings from that evidence.
+      "stripe-provider-postings",
     ]) {
       expect(
         definitions.find((definition) => definition.jobName === jobName)

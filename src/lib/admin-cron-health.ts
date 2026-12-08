@@ -35,8 +35,8 @@ const PAYMENTS_CRON_HEALTH_LABELS: Record<PaymentsCronTask, string> = {
   duplicateCaptureKeptAlert: "Kept card payment alert",
   combinedInvoiceCoverRelease: "Combined group invoice cover release",
   stripeBalanceEvidence: "Stripe balance evidence", // #5069
-  // #4253: asks for credit released after a Xero credit note was spent, records its payment.
-  creditReleaseAsks: "Released credit payment requests",
+  stripeProviderPostings: "Stripe fee and payout postings", // #4520
+  creditReleaseAsks: "Released credit payment requests", // #4253: credit released after a Xero note was spent
 };
 
 type CronHealthStatus =
