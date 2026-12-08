@@ -89,10 +89,8 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // The per-lodge capacity try-lock reads the one boolean `pg_try_advisory_xact_lock`
   // returns. Member merge uses it where waiting would invert lodge → member
   // (#4876). The row is schema-decoded before the merge decides to refuse.
-  // #4929 (INV-LOCK-003): the second read asks `pg_locks`, a catalog view no
-  // Prisma model covers, whether this transaction holds the lodge key; its one
-  // boolean is schema-decoded before a lock-held writer proceeds.
-  "src/lib/lodge-capacity-lock.ts": 2,
+  // Its held check (#4929) asks through `advisory-key-held.ts` below.
+  "src/lib/lodge-capacity-lock.ts": 1,
   // #5265: the owner-run audit expiry backfill's refusal to apply on a
   // connection that may not change an expiry: one `has_column_privilege` call,
   // a catalog function no Prisma model exposes. Its one boolean is
@@ -150,17 +148,13 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // boolean first, also decoded, because naming the table on a `db push`
   // database that lacks it would abort the transaction.
   "src/lib/migration-finished-at.ts": 2,
-  // #4626 (INV-LOCK-001): whether this transaction holds lock(1), asked by the
-  // member-money store before a correction or reversal reads live component
-  // state. `pg_locks` is a catalog view no Prisma model covers; its one boolean
-  // is schema-decoded before the store decides.
-  "src/lib/global-lock-held.ts": 1,
-  // #4517 (M5a, INV-LOCK-001): whether this transaction holds a member's credit-
-  // ledger key, asked by the member-money store before it reads a credit lot.
-  // `pg_locks` is a catalog view no Prisma model covers; the columns it names
-  // (locktype, pid, granted, mode, database, classid, objid, objsubid) are that
-  // view's own, and its one boolean is schema-decoded before the store decides.
-  "src/lib/member-credit-ledger-lock.ts": 1,
+  // INV-LOCK-003, INV-SSOT-001: whether this session holds an advisory key,
+  // the one `pg_locks` read behind the global (#4626), per-lodge (#4929) and
+  // member credit-ledger (#4517) held checks. `pg_locks` is a catalog view no
+  // Prisma model covers; the columns it names (locktype, pid, granted, mode,
+  // database, classid, objid, objsubid) are that view's own, and its one
+  // boolean is schema-decoded before any caller decides.
+  "src/lib/advisory-key-held.ts": 1,
   // Server role attributes are not Prisma models; decoded before readiness uses them.
   "src/lib/setup-readiness-db.ts": 1,
 };

@@ -1,4 +1,10 @@
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Bound parameters of one tagged `$executeRaw` call, nested key fragments inlined. */
+function rawValues(strings: TemplateStringsArray, ...values: unknown[]): readonly unknown[] {
+  return Prisma.sql(strings, ...values).values;
+}
 
 const mocks = vi.hoisted(() => ({
   releaseBookingPromoRedemptions: vi.fn(async () => 0),
@@ -86,7 +92,7 @@ const mocks = vi.hoisted(() => ({
   enqueueOwnHostingCoverage: vi.fn(),
   settleHostingCoverage: vi.fn(),
   recordBookingEvent: vi.fn(),
-  txExecuteRaw: vi.fn(),
+  txExecuteRaw: vi.fn<(strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>>(),
   subscriptionFindMany: vi.fn(),
   groupSettlementFindFirst: vi.fn(),
   groupSettlementFindUnique: vi.fn(),
@@ -2413,8 +2419,8 @@ describe("processStoredXeroInboundEvents", () => {
 
     await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
 
-    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex(([strings, ...values]) =>
+      rawValues(strings, ...values).includes("member-credit-ledger") && rawValues(strings, ...values).includes("mem_cap"),
     );
     expect(memberLockCall).toBeGreaterThanOrEqual(0);
     expect(mocks.txExecuteRaw.mock.invocationCallOrder[memberLockCall]).toBeLessThan(
@@ -2436,8 +2442,8 @@ describe("processStoredXeroInboundEvents", () => {
     const cancelClaim = mocks.bookingUpdateMany.mock.calls.findIndex((call: unknown[]) =>
       (call[0] as { data?: { status?: string } }).data?.status === "CANCELLED",
     );
-    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex(([strings, ...values]) =>
+      rawValues(strings, ...values).includes("member-credit-ledger") && rawValues(strings, ...values).includes("mem_cap"),
     );
     const released = mocks.releaseBookingPromoRedemptions.mock.invocationCallOrder[0];
     expect(mocks.bookingUpdateMany.mock.invocationCallOrder[cancelClaim]).toBeLessThan(released);
@@ -2552,11 +2558,10 @@ describe("processStoredXeroInboundEvents", () => {
       data: { status: "CANCELLED", draftExpiresAt: null },
     });
 
-    const rawCalls = mocks.txExecuteRaw.mock.calls as unknown[][];
-    const sqlOf = (call: unknown[]) => (call[0] as string[]).join("?");
+    const sqlOf = ([strings]: readonly [TemplateStringsArray, ...unknown[]]) => strings.join("?");
     // Global webhook-sequencing lock still taken (composition preserved).
     expect(
-      rawCalls.some((c) => sqlOf(c).includes("pg_advisory_xact_lock(1)"))
+      mocks.txExecuteRaw.mock.calls.some((call) => sqlOf(call).includes("pg_advisory_xact_lock(1)"))
     ).toBe(true);
     // ...AND the per-lodge capacity lock keyed to the booking's lodge.
     expect(mocks.acquireLodgeCapacityLock).toHaveBeenCalledWith(

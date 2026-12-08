@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approveAndExecutePolicyExceptionRequest,
@@ -181,8 +182,8 @@ function makeDb(opts: {
     return { count: opts.releaseCount ?? 2 };
   });
   const tx = {
-    $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
-      const sql = strings.join("?");
+    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = Prisma.sql(strings, ...(values as Prisma.Sql[])).sql;
       // #4853: the booking-row lock (`lockBookingRowForOwnerRead`) runs through this same client.
       order.push(sql.includes("hashtextextended") ? "lodge-lock" : sql.includes('FROM "Booking"') ? "booking-row" : "global-lock");
       return 1;
@@ -864,8 +865,8 @@ function makeNewBookingDb(opts: {
     return { count: 0 };
   });
   const tx = {
-    $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
-      const sql = strings.join("?");
+    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = Prisma.sql(strings, ...(values as Prisma.Sql[])).sql;
       // #4853: the booking-row lock (`lockBookingRowForOwnerRead`) runs through this same client.
       order.push(sql.includes("hashtextextended") ? "lodge-lock" : sql.includes('FROM "Booking"') ? "booking-row" : "global-lock");
       return 1;
