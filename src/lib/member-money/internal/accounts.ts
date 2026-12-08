@@ -34,6 +34,8 @@ export const MEMBER_MONEY_ACCOUNTS = {
   FEE_REVENUE: { taxedRevenue: true, normalSide: "CREDIT", mappingKey: "memberFeesIncome", route: "ACCOUNT" },
   GST_PAYABLE: { normalSide: "CREDIT", mappingKey: "memberGstPayable", route: "DOCUMENT_CONTROL" },
   STRIPE_FEES: { normalSide: "DEBIT", mappingKey: "stripeFees", route: "ACCOUNT" },
+  // The GST Stripe adds to its fee, only when the club posts that tax separately. Never member GST.
+  INPUT_GST: { normalSide: "DEBIT", mappingKey: "stripeFeeInputGst", route: "ACCOUNT" },
   GOODWILL: { normalSide: "DEBIT", mappingKey: "goodwillWriteOffs", route: "ACCOUNT" },
   EXTERNAL_CONTROL: { normalSide: "EITHER", mappingKey: "memberExternalControl", route: "ACCOUNT" },
   OPENING_CONTROL: { normalSide: "EITHER", mappingKey: "memberOpeningControl", route: "ACCOUNT" },

@@ -1,4 +1,5 @@
 import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 
 /**
@@ -43,6 +44,41 @@ export function journalKeysOfStripeClearingLegs(legs: readonly { eventKey: strin
     journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)) as ReadonlySet<string>,
     reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))) as ReadonlySet<string>,
   };
+}
+
+/**
+ * Whether the journal holds any input-GST leg. The clearing report names an
+ * already-posted fee on that account only then. A read only, in the same
+ * snapshot as the clearing legs.
+ */
+export async function journalHoldsInputGstLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<boolean> {
+  return (await db.memberMoneyLine.count({ where: { account: "INPUT_GST" } })) > 0;
+}
+
+/**
+ * How many input-GST legs sit on a Stripe fee (`stripe-fee:`) whose own club
+ * date falls in `[from, until)`. A fee posted in a later month than its booking
+ * still counts on the fee's date. One read, for the tax-schedule writer: a
+ * past period cannot be unmarked while such a leg is dated in it.
+ * `from` and `until` are `@db.Date` instants (`dateOnlyInstantOf`), matching
+ * `MemberMoneyEvent.effectiveDate`, not club-midnight instants.
+ */
+export async function countStripeFeeInputGstDatedBetween(
+  db: Pick<Prisma.TransactionClient, "memberMoneyLine">,
+  from: Date,
+  until: Date,
+): Promise<number> {
+  return db.memberMoneyLine.count({
+    where: {
+      account: "INPUT_GST",
+      journal: {
+        event: {
+          eventKey: exactPrefix(eventKeyPrefixOf(memberMoneyEventKeys.stripeFee)),
+          effectiveDate: { gte: from, lt: until },
+        },
+      },
+    },
+  });
 }
 
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {

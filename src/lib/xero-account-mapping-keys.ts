@@ -1,26 +1,17 @@
 /**
  * Xero account-mapping keys — the ONE registry (#2717, `INV-SSOT-001`).
  *
- * A `XeroAccountMapping` row is keyed by name, and until #2717 the set of names
- * was spelled out in FOUR places that had to be edited together: the admin
- * picker's key list, its label/description/type-filter records, the
- * `/api/admin/xero/account-mappings` allowlist and zod schema, and the runtime
- * default codes in `xero-mappings.ts`. Adding one key meant four edits and
- * nothing failed if you made three, which is exactly the defect `AGENTS.md` →
- * "Single source of truth" describes: the fix is the move, not a lint rule.
- * Every one of those consumers now derives from the definitions below.
+ * Until #2717 the key names lived in the admin picker, the account-mappings
+ * allowlist and `xero-mappings.ts`. Those consumers now derive from the
+ * definitions below.
  *
- * `INV-INT-021` is the house rule this file makes structural rather than
- * policed: a new account mapping key names the Xero account classes it accepts
- * (`accepts` is REQUIRED and never empty — a key with no filter cannot be
- * written), declares what it does while unset (`defaultCode`, or a `fallbackKey` naming
- * the mapping that keeps working until a club configures this one), and is
- * surfaced in the Xero setup screen while it is unset. Never a hard failure on
+ * `INV-INT-021`: a key names the Xero account classes it accepts (`accepts`
+ * is required and never empty), what it does while unset (`defaultCode` or
+ * one `fallbackKey`), and is surfaced while unset. Never a hard failure on
  * upgrade, never a silent default.
  *
- * This module is deliberately pure data — no Prisma, no React — so the server
- * resolver, the API route, the seed and the admin client component can all
- * import it.
+ * No Prisma and no React, so the resolver, the API, the seed and the admin
+ * picker can all import it.
  */
 import {
   normalizeXeroAccountClass,
@@ -209,6 +200,14 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     // `goodwillWriteOffs` has it and for the same reason: charts type the
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
+    defaultCode: null,
+  },
+  {
+    key: "stripeFeeInputGst",
+    label: "GST on Stripe fees",
+    description:
+      "The GST account for the tax Stripe adds to its fee, when the club records that tax separately from the fee. Ask the club's adviser which account. Leave it unset while that tax stays inside the Stripe fees expense.",
+    accepts: [{ accountClass: "LIABILITY" }, { accountClass: "ASSET", accountTypes: ["CURRENT"] }],
     defaultCode: null,
   },
   {

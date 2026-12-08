@@ -42,7 +42,7 @@
  */
 import type { PrismaClient, StripePayoutStatus } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, requireInstant } from "@/lib/club-time";
-import { journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
+import { journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, MEMBER_MONEY_ACCOUNTS, readStripeClearingLegs, type StripeClearingLeg } from "@/lib/member-money";
 import { isProposedMemberMoneyMappingKey, resolveMappingCode } from "@/lib/xero-account-mapping-keys";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
@@ -58,6 +58,8 @@ import { balanceTransactionEvidence } from "@/lib/stripe-balance-evidence";
 import { isStripeReadable, listPayoutBalanceTransactions, retrievePayout } from "@/lib/stripe-balance-read";
 import { STRIPE_EVIDENCE_OVERLAP_MS } from "@/lib/stripe-balance-evidence-sync";
 import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
+import { stripeFeeTaxCodingNote, type StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
+import { readStripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment-settings";
 
 /** A balance transaction as the report reads it: the stored row's facts and money. */
 export type ClearingTransaction = StripeBalanceFacts & {
@@ -108,10 +110,14 @@ export interface StripeClearingReportInput {
   payouts: readonly ClearingPayout[];
   /** The Xero account each leg kind the Stripe postings write is sent to (`STRIPE_CODING_ACCOUNTS`). */
   coding: StripeClearingCoding;
+  /** Where the club records the GST on Stripe's fee. The report's input-GST note follows it. */
+  feeTaxTreatment: StripeFeeTaxTreatment;
+  /** Whether this snapshot's journal holds any input-GST leg. The "already posted" note follows it. */
+  holdsInputGstLegs: boolean;
 }
 
 /** The journal accounts R06/R12/R16/R17 post to, whose Xero coding the report shows. */
-export const STRIPE_CODING_ACCOUNTS = ["STRIPE_CLEARING", "STRIPE_FEES", "BANK"] as const;
+export const STRIPE_CODING_ACCOUNTS = ["STRIPE_CLEARING", "STRIPE_FEES", "INPUT_GST", "BANK"] as const;
 export type StripeClearingCoding = Record<(typeof STRIPE_CODING_ACCOUNTS)[number], {
   mappingKey: string;
   /** The Xero account code in force; null when unset, or for a key that is not a setting yet. */
@@ -283,7 +289,7 @@ export function buildStripeClearingReport(input: StripeClearingReportInput) {
     /** `BALANCED` only when the proof balances AND nothing makes it incomplete; never read `balanced` alone. */
     verdict: !balanced ? ("DIFFERENCE" as const) : incomplete.length > 0 ? ("INCOMPLETE" as const) : ("BALANCED" as const),
     warnings,
-    coding: input.coding,
+    coding: codingForFeeTax(input),
     payouts: input.payouts.map((payout) => ({ currency: payout.currency, ...payoutSummary(payout, context) })),
     currencies: byCurrency,
     /** The proof's arithmetic alone: matched journal amounts plus listed items equal Stripe's movement. */
@@ -322,6 +328,15 @@ type SnapshotClient = Parameters<Parameters<typeof withReadOnlySnapshot>[1]>[0];
  * club's stored mapping, resolved by the one rule the senders use (`resolveMappingCode`). A proposed key is not a
  * setting yet (BANK's `memberReceiptsBankAccount`, registered by the step that first sends a payout to Xero).
  */
+function codingForFeeTax(input: StripeClearingReportInput): StripeClearingCoding {
+  const current = input.coding.INPUT_GST;
+  const note = stripeFeeTaxCodingNote(input.feeTaxTreatment, current.code, input.holdsInputGstLegs);
+  const row = note === undefined
+    ? { mappingKey: current.mappingKey, code: current.code }
+    : { mappingKey: current.mappingKey, code: current.code, note };
+  return { ...input.coding, INPUT_GST: row };
+}
+
 async function readStripeClearingCoding(tx: SnapshotClient): Promise<StripeClearingCoding> {
   const keys = STRIPE_CODING_ACCOUNTS.map((account) => MEMBER_MONEY_ACCOUNTS[account].mappingKey);
   const rows = await tx.xeroAccountMapping.findMany({ where: { key: { in: keys } }, select: { key: true, code: true } });
@@ -393,8 +408,10 @@ export async function readStripeClearingReport(
     const classificationIds = await readStripeClassificationIds(tx, ids);
     const legs = await readStripeClearingLegs(tx);
     const coding = await readStripeClearingCoding(tx);
+    const feeTaxTreatment = await readStripeFeeTaxTreatment(tx);
+    const holdsInputGstLegs = await journalHoldsInputGstLegs(tx);
     return {
-      from, to, transactions, legs, sweep, coding,
+      from, to, transactions, legs, sweep, coding, feeTaxTreatment, holdsInputGstLegs,
       coverage: { earliest: coverage._min.stripeCreatedAt, newest: coverage._max.stripeCreatedAt },
       context: { ...journalKeysOfStripeClearingLegs(legs), ...classificationIds },
       // A payout transaction whose head is not stored yet is listed as unattributable, by its transaction alone.

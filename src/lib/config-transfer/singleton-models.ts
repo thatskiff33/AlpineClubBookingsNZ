@@ -250,10 +250,13 @@ export const MODEL_LEVEL_EXCLUSIONS: Record<string, string> = {
     "mailbox, and a target with none reads nothing (fail-closed) — instance-local",
   StripeProviderPostingSettings:
     "whether THIS install posts Stripe fees and payouts into its member-money " +
-    "journal, and the instant that posting starts from (#4520). The instant is " +
-    "this journal's own start: importing it would turn a target's postings on, " +
-    "or post payouts of money that journal never held. A fresh import keeps the " +
-    "target's own switch, and a target with none stays off (fail-closed) — " +
+    "journal, the instant that posting starts from, and whether the GST on " +
+    "Stripe's fee stays in the fee or posts as input GST (#4520). The instant " +
+    "is this journal's own start, and the treatment is this club's own claim: " +
+    "importing either would turn a target's postings on, post payouts of money " +
+    "that journal never held, or record fee tax the target's adviser did not " +
+    "choose. A fresh import keeps the target's own switch and treatment, and a " +
+    "target with none stays off with the tax inside the fee (fail-closed) — " +
     "instance-local",
 };
 

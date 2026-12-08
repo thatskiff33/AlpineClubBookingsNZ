@@ -119,7 +119,12 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     importOnly: false,
   },
   "src/lib/stripe-clearing-report.ts": {
-    reason: "the read-only clearing report reads every Stripe clearing leg in its READ ONLY snapshot",
+    reason: "the read-only clearing report reads every Stripe clearing leg, and whether any input-GST leg is posted, through the boundary in its READ ONLY snapshot",
+    importOnly: true,
+  },
+  // #4520: a past GST period cannot be unmarked while a Stripe fee in it was posted as input GST.
+  "src/lib/club-tax-settings-write.ts": {
+    reason: "the tax-schedule writer counts input-GST legs on stripe-fee events dated in a past range, through the boundary (one read, no journal write)",
     importOnly: true,
   },
   // #4520: the switch refuses a payout start before the journal's first capture. It reads that event and posts nothing.

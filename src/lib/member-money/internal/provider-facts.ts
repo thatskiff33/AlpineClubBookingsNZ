@@ -6,6 +6,7 @@ import type { StoredFeeDetail } from "../../stripe-balance-evidence";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { journalKeysOfStripeClearingLegs } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
+import { stripeFeeComponentAccount } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
 import type { MemberMoneyPosting } from "./store";
 
@@ -15,9 +16,10 @@ import type { MemberMoneyPosting } from "./store";
  * and posted one fact per batch.
  *
  * - R16, `FEE`: the fee Stripe kept on a member capture or refund whose R06 or
- *   R12 the journal holds, one Stripe fees leg per `fee_details` component
- *   (Stripe's `tax` component included: the fee's GST is part of what Stripe
- *   kept, never member GST) against one Stripe clearing leg.
+ *   R12 the journal holds, one leg per `fee_details` component against one
+ *   Stripe clearing leg. Stripe's `tax` component follows the treatment on the
+ *   context: Stripe fees (the default), or the input-GST account. It is never
+ *   member GST.
  * - R17, `TRANSFER`: a PAID payout, clearing to the bank, for the payout's
  *   amount; and its return (`payout_failure`, `payout_cancel`), the opposite,
  *   once the payout's R17 is in the journal. The whole payout is posted, not
@@ -174,8 +176,9 @@ export async function postStripeProviderFact(
   if (fact.kind === "FEE") {
     const eventKey = memberMoneyEventKeys.stripeFee(fact.id);
     if (fact.feeCents === 0) throw new MemberMoneyPlanError([`balance transaction ${fact.id} carries no fee`]);
+    const treatment = context.stripeFeeTaxTreatment;
     const fees: MemberMoneyAmountLeg[] = feeComponents(fact).map((component) => ({
-      type: "amount", account: "STRIPE_FEES", side: sideOf(component.amountCents), amountCents: Math.abs(component.amountCents),
+      type: "amount", account: stripeFeeComponentAccount(treatment, component.type), side: sideOf(component.amountCents), amountCents: Math.abs(component.amountCents),
       evidence: { ...transaction, component: component.type, description: component.description },
     }));
     return postMemberMoneyEvent(tx, context, {

@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 */
 
 const h = vi.hoisted(() => {
-  const delegates = ["clubTaxSettings", "auditLog", "member", "booking", "membershipSubscriptionCharge", "memberSubscription", "xeroSyncOperation"];
+  const delegates = ["clubTaxSettings", "auditLog", "member", "booking", "membershipSubscriptionCharge", "memberSubscription", "xeroSyncOperation", "memberMoneyLine"];
   const methods = ["findUnique", "findFirst", "findMany", "create", "update", "upsert", "delete", "deleteMany", "count"];
 
   function makeClient() {
@@ -136,6 +136,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.root.behaviour.clear();
   h.tx.behaviour.clear();
+  h.tx.behaviour.set("memberMoneyLine.count", () => 0);
   h.prisma.$transaction.mockImplementation(async (callback) => callback(h.tx.client));
   h.readXeroTaxRates.mockResolvedValue(RATES);
   h.flags.xeroIntegration = true;
@@ -278,6 +279,31 @@ describe("PUT and DELETE", () => {
     const body = (await response.json()) as { error: string; subscriptionCharges: number; subscriptions: number };
     expect(body).toMatchObject({ subscriptionCharges: 1, subscriptions: 1 });
     expect(body.error).toContain("but 2 bookings, 1 subscription charge and 1 subscription were made");
+  });
+
+  it("refuse a past change when a Stripe fee in the range was recorded as input GST", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 0);
+    h.tx.behaviour.set("memberMoneyLine.count", () => 1);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; stripeFeeInputGst: number };
+    expect(body.stripeFeeInputGst).toBe(1);
+    expect(body.error).toBe(
+      "That would change the tax from 2020-04-01 to 2026-04-01, but a Stripe fee in that time was recorded as input GST and keeps that record. Past tax can only change where nothing was charged.",
+    );
+  });
+
+  it("names a Stripe fee as its own sentence when bookings were made in the same range", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 2);
+    h.tx.behaviour.set("memberMoneyLine.count", () => 1);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain("but 2 bookings were made in that time and keep the treatment they were made under. A Stripe fee in that time was recorded as input GST and keeps that record.");
   });
 
   it("refuse to delete the first period", async () => {
