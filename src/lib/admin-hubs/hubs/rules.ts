@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
  * Fees & booking rules. The prefix is not `fees`: `/admin/fees` carries the fee
@@ -10,6 +10,15 @@ export const RULES_HUB = defineHub({
   label: "Fees & booking rules",
   prefix: "rules",
   pages: [
+    {
+      id: "rules-landing",
+      label: "Fees & booking rules",
+      oldPath: hubRoot("rules"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       // The consolidated fee console (#1933, E7): `bookings` in the route map,
       // admitted on bookings OR finance. Each section still gates its own edits

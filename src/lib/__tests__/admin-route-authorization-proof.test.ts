@@ -163,7 +163,8 @@ import {
   adminPagePaths,
   allAdminPaths,
 } from "@/lib/__tests__/helpers/admin-route-enumeration";
-import { ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import {
   adminApiRouteGates,
   handlersWithMultipleGuards,
@@ -310,8 +311,25 @@ function satisfies(grid: Grid, gate: EffectiveGate): boolean {
  * would be a tautology. It calls each rule's own published predicate because a
  * SECOND SPELLING of the fee rule is how the two copies of it drifted apart in
  * the first place.
+ *
+ * A hub root (C13 #4810) opens when a page of that hub would open on its own
+ * area. A named any-admin page, and a finance page filed under another hub,
+ * do not open that hub (#2984). The fee console's OR and Rooms & Beds' OR
+ * stay on those pages and do not open the hub.
  */
 function pageAdmitsExpected(grid: Grid, pathname: string): boolean {
+  const landing = ADMIN_PAGES.find(
+    (page) => isHubRootLanding(page) && page.hubPath === pathname,
+  );
+  if (landing) {
+    return ADMIN_MENU_DESTINATIONS.some((destination) => {
+      if (destination.page.hub !== landing.hub) return false;
+      if (isAnyAdminAdmissionPath(destination.href)) return false;
+      const requirement = mapRequirement(destination.href, "GET");
+      if (requirement.area === "finance" && destination.page.hub !== "finance") return false;
+      return hasAdminAreaAccess(grid.member, requirement);
+    });
+  }
   if (isAnyAdminAdmissionPath(pathname)) {
     return hasAdminPortalAccess(grid.member);
   }
@@ -415,9 +433,18 @@ describe("the admin route tree this proof runs over", () => {
     // makes every sweep below pass by asserting nothing.
     expect(adminPagePaths.length).toBeGreaterThan(80);
     expect(adminApiPaths.length).toBeGreaterThan(200);
-    // Every page on disk is a registry path, and every page has a hub twin.
+    // Every page on disk is a registry path. A landing's file is its only
+    // path (its old path and hub path are the same root). Every other page
+    // still has a distinct hub twin, so the registry stays about twice those
+    // pages, plus one path per landing.
+    const landingRoots = new Set(
+      ADMIN_PAGES.filter((page) => isHubRootLanding(page)).map((page) => page.hubPath),
+    );
+    const pagesWithATwin = adminPagePaths.filter((pathname) => !landingRoots.has(pathname));
     expect(adminPagePaths.filter((pathname) => !registryPagePaths.includes(pathname))).toEqual([]);
-    expect(registryPagePaths.length).toBeGreaterThan(2 * adminPagePaths.length - 5);
+    expect(registryPagePaths.length).toBeGreaterThan(
+      2 * pagesWithATwin.length + landingRoots.size - 5,
+    );
   });
 
   it("resolves every discovered path through the real route map", () => {
@@ -1180,7 +1207,11 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
       // everything else must refuse.
       if (result.ok && !isAnyAdminAdmissionPath(pathname)) admitted.push(pathname);
     }
-    expect(admitted).toEqual([]);
+    // `/admin/finance` is the Finance section the #2984 text already names:
+    // every other page in that hub is area finance. A root outside that hub
+    // stays closed, including one a named exception or a finance settings
+    // page would otherwise have pulled open.
+    expect(admitted.sort()).toEqual(["/admin/finance"]);
   }, 120_000);
 
   it("is refused EVERY admin API route outside finance, read and write, by attempt", async () => {

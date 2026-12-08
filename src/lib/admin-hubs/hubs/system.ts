@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
  * Help & system. The owner placed `ai-assistant` here on 11 Nov 2026 (decision
@@ -10,6 +10,15 @@ export const SYSTEM_HUB = defineHub({
   label: "Help & system",
   prefix: "system",
   pages: [
+    {
+      id: "system-landing",
+      label: "Help & system",
+      oldPath: hubRoot("system"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       // S1 (#4796): its integration readiness section is what was
       // `/admin/setup/integrations`, which was `support` too.
