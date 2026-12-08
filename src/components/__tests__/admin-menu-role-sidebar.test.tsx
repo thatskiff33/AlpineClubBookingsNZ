@@ -198,9 +198,9 @@ describe("the sidebar role switcher", () => {
       permissionMatrix: fullMatrix,
     });
     await waitFor(() => {
-      expect(screen.getAllByRole("link", { name: /^Bookings\s*5$/ }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("link", { name: /^Bookings\s*5 waiting$/ }).length).toBeGreaterThan(0);
     });
-    expect(screen.getAllByRole("link", { name: /^Home\s*5$/ }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: /^Home\s*5 waiting$/ }).length).toBeGreaterThan(0);
   });
 
   it("tells Home when the counts failed and leaves the other hub without a number", async () => {
@@ -219,7 +219,7 @@ describe("the sidebar role switcher", () => {
     });
     expect(screen.getAllByText("Couldn't load counts").length).toBeGreaterThan(0);
     expect(screen.getAllByRole("link", { name: "Bookings" }).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("link", { name: "Bookings 0" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Bookings 0 waiting" })).toBeNull();
   });
 
   it("does not refresh when the save is refused", async () => {
