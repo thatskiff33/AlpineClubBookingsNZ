@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * `canSeeOwnerCredit` answer rather than a mocked one.
  */
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-api-client", () => ({ callXeroApi: vi.fn(), getAuthenticatedXeroClient: vi.fn() }));
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: vi.fn() }));
 vi.mock("@/lib/booking-supplementary-invoice-identities", () => ({
@@ -31,6 +32,7 @@ import { createAuditLog } from "@/lib/audit";
 import { readBookingCreditNotes } from "@/lib/booking-credit-notes";
 import { getClubIdentity } from "@/lib/club-identity-settings";
 import { bookingHasAnySupplementaryInvoiceEvidence } from "@/lib/booking-supplementary-invoice-identities";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -436,6 +438,114 @@ describe("prepareBookingInvoiceDownload", () => {
   it("refuses a booking that does not exist", async () => {
     const d = deps({ loadBooking: vi.fn(async () => null) });
     expect(await prepareBookingInvoiceDownload("missing", session(OWNER_ID, "USER"), INVOICE, request, d)).toEqual({ kind: "NOT_FOUND" });
+  });
+
+  describe("a plain member's real id loads no booking detail", () => {
+    /**
+     * Honour the filter the way `loadBookingDetail` does. A miss returns null
+     * and never materialises the relation include. Leaving the filter off is
+     * the bug: the row comes back, relations and all.
+     */
+    function loading(row: { id: string; memberId: string | null; deletedAt: Date | null; guests: Array<{ memberId: string | null }> }) {
+      let detailLoaded = false;
+      const loadBooking = vi.fn(
+        async (id: string, options?: { includeDeleted?: boolean; onlyIf?: ReturnType<typeof bookingOwnerOrGuestWhere> }) => {
+          if (id !== row.id) return null;
+          if (options?.includeDeleted === false && row.deletedAt) return null;
+          const onlyIf = options?.onlyIf;
+          const guestIds = row.guests.flatMap((guest) => (guest.memberId ? [guest.memberId] : []));
+          const admitted =
+            onlyIf == null ||
+            (row.memberId != null && JSON.stringify(onlyIf) === JSON.stringify(bookingOwnerOrGuestWhere(row.memberId))) ||
+            guestIds.some((guestId) => JSON.stringify(onlyIf) === JSON.stringify(bookingOwnerOrGuestWhere(guestId)));
+          if (!admitted) return null;
+          detailLoaded = true;
+          return row;
+        },
+      );
+      return { loadBooking, detailWasLoaded: () => detailLoaded };
+    }
+
+    it.each([
+      ["a stranger", "stranger-1", "USER"],
+      ["a content officer", "content-1", "ADMIN_CONTENT"],
+    ] as const)("gives %s the same filtered read for a real id and a missing id, and loads no detail", async (_label, id, role) => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      const viewer = session(id, role);
+      const real = await prepareBookingInvoiceDownload("ckbooking1234567", viewer, INVOICE, request, d);
+      expect(probe.detailWasLoaded()).toBe(false);
+      const realOptions = probe.loadBooking.mock.calls[0]?.[1];
+      const missing = await prepareBookingInvoiceDownload("missing", viewer, INVOICE, request, d);
+      expect(real).toEqual({ kind: "NOT_FOUND" });
+      expect(missing).toEqual(real);
+      expect(probe.detailWasLoaded()).toBe(false);
+      expect(realOptions).toEqual({ includeDeleted: false, onlyIf: bookingOwnerOrGuestWhere(id) });
+      expect(probe.loadBooking.mock.calls[1]?.[1]).toEqual(realOptions);
+      expect(d.modules).not.toHaveBeenCalled();
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+      const response = bookingInvoicePdfResponse(real, "invoice");
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Booking not found" });
+    });
+
+    it("still loads the detail for the owner and for a booking officer", async () => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d),
+      ).toMatchObject({ kind: "PDF" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({
+        includeDeleted: false,
+        onlyIf: bookingOwnerOrGuestWhere(OWNER_ID),
+      });
+
+      const officer = loading(booking());
+      const officerDeps = deps({ loadBooking: officer.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session("officer-1", "ADMIN_BOOKINGS"), INVOICE, request, officerDeps),
+      ).toMatchObject({ kind: "PDF" });
+      expect(officer.detailWasLoaded()).toBe(true);
+      expect(officer.loadBooking.mock.calls[0]?.[1]).toEqual({ includeDeleted: false });
+      expect(officer.loadBooking.mock.calls[0]?.[1]?.onlyIf).toBeUndefined();
+    });
+
+    it("does not load a removed booking, for a full admin or the owner, on the same read as a missing id", async () => {
+      const removedAt = new Date("2026-06-30T00:00:00.000Z");
+      for (const [id, role] of [
+        ["admin-1", "ADMIN"],
+        [OWNER_ID, "USER"],
+      ] as const) {
+        const probe = loading(booking({ deletedAt: removedAt }));
+        const d = deps({ loadBooking: probe.loadBooking });
+        const viewer = session(id, role);
+        const real = await prepareBookingInvoiceDownload("ckbooking1234567", viewer, INVOICE, request, d);
+        const realOptions = probe.loadBooking.mock.calls[0]?.[1];
+        const missing = await prepareBookingInvoiceDownload("missing", viewer, INVOICE, request, d);
+        expect(real).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(real);
+        expect(probe.detailWasLoaded()).toBe(false);
+        expect(probe.loadBooking.mock.calls[1]?.[1]).toEqual(realOptions);
+        expect(d.modules).not.toHaveBeenCalled();
+      }
+    });
+
+    it("loads a linked guest's own booking, then refuses the download before any limit", async () => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session("guest-1", "USER"), INVOICE, request, d),
+      ).toEqual({ kind: "NOT_FOUND" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({
+        includeDeleted: false,
+        onlyIf: bookingOwnerOrGuestWhere("guest-1"),
+      });
+      expect(d.modules).not.toHaveBeenCalled();
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+    });
   });
 
   it("says Xero is not connected without calling it", async () => {
