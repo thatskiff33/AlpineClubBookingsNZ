@@ -1473,7 +1473,7 @@ settles whether a payout is posted whole and how a Stripe fee's tax is treated. 
 is a `FEE` batch keyed `stripe-fee:<txn>`: one Stripe fees leg per
 `fee_details` component, either side (a refund can give a fee back), against
 one Stripe clearing leg, only once the item's R06 or R12 is in the journal.
-Stripe's `tax` component stays a fee leg: no input-GST leg (27 Oct). R17 is a
+Stripe's `tax` component stays a fee leg, with no separate input-GST leg (taken from Sekreton ALP-223's recorded plan; not verified at source). R17 is a
 provider-fact `TRANSFER`, `stripe-payout:<txn>` once the payout's head is PAID
 (manual payouts too, and only a payout created on or after the instant frozen
 the first time the postings are turned on, which does not move), `stripe-payout-return:<txn>` for its return once that
@@ -1481,13 +1481,13 @@ R17 is posted. The bank leg carries the payout's amount, so a fee Stripe charged
 the payout itself stays in the clearing report, not the bank. Each fact is
 posted at Stripe's own creation time, in its own short transaction, with no
 advisory lock; the event key is the only claim. Disputes (#4911), payments the
-app did not create (Payment Link payments are listed, not journalled, 1 Nov) and
+app did not create (Payment Link payments are listed, not journalled; taken from Sekreton ALP-223's recorded plan, not verified at source) and
 fees charged on their own post nothing. The clearing report matches a posted
 R16 to its transaction's fee and a posted R17 or return to the payout's own
 transaction, adds fees and payouts to the journal roll, and shows the Xero
 coding of each leg kind; Bank's `memberReceiptsBankAccount` is not a setting
-until the interim Xero poster (#4997) or M13 first sends a payout. Owner
-decision, 11 Nov: M8 as designed, then that separate small poster.
+until the interim Xero poster (#4997) or M13 first sends a payout. That poster
+follows these postings (taken from Sekreton ALP-223's recorded plan; not verified at source).
 
 ### M5a member-credit engine
 
