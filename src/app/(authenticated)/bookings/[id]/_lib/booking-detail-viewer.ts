@@ -113,8 +113,8 @@ export function resolveBookingDetailViewer({
 /**
  * Whether this viewer reads ANY live booking, read-only: the bookings-area
  * view grant (#1289). One spelling, shared by the viewer rule above and
- * `bookingDetailEntitlementFilter`. The page's read and the invoice download
- * go through that filter; nothing outside this file calls this function.
+ * `bookingDetailEntitlementFilter`. Nothing outside this file calls this
+ * function.
  */
 function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
   return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
@@ -126,13 +126,33 @@ function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
  * Undefined for a full admin or anyone with bookings-area view, who may open
  * any live booking. For everyone else, the owner-or-guest filter, so a booking
  * they may not open matches nothing and loads no relations. One spelling for
- * the booking page (`resolveBookingDetailEntry`) and the invoice download.
+ * the booking page and the invoice download. The page's full read options,
+ * this filter plus who may load a removed booking, are
+ * `bookingDetailReadOptions`.
  */
 export function bookingDetailEntitlementFilter(
   user: BookingDetailSession["user"],
 ): Prisma.BookingWhereInput | undefined {
   if (hasAdminAccess(user) || canViewBookingsAsAdmin(user)) return undefined;
   return bookingOwnerOrGuestWhere(user.id);
+}
+
+/**
+ * The options the booking page passes to `loadBookingDetail` (#5266, #5459).
+ *
+ * A Full Admin still loads a removed booking; everyone else does not, and a
+ * plain member's read also carries `bookingDetailEntitlementFilter`. The
+ * supplementary-invoice observation read uses this so those two choices stay
+ * one fact. The invoice download does not: it always excludes a removed booking.
+ */
+export function bookingDetailReadOptions(user: BookingDetailSession["user"]): {
+  includeDeleted: boolean;
+  onlyIf: Prisma.BookingWhereInput | undefined;
+} {
+  return {
+    includeDeleted: hasAdminAccess(user),
+    onlyIf: bookingDetailEntitlementFilter(user),
+  };
 }
 
 export type BookingDetailViewer = ReturnType<typeof resolveBookingDetailViewer>;
