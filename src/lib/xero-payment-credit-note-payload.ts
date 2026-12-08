@@ -27,16 +27,20 @@ export function isAccountCreditNotePayload(payload: Record<string, unknown>): bo
 }
 
 /**
- * #4322 (`INV-PAY-128`): the key a refund-note row carries when its amount was
- * sized against `resolveRefundNoteEligibleCash` by a release that leaves out
- * refunds of captures Xero never received (`findCapturesXeroNeverReceived`).
- * Written at enqueue and again on the executed payload, so it survives the
- * handler's overwrite. Such a note never answers one of those refunds; a note
- * without it (older, or sized another way) may have.
+ * #4322 (`INV-PAY-128`): the key a payment-wide refund-note row carries when
+ * this release queued it. A payment-wide note names no card refund and no
+ * "Paid another way" close. That includes a bank transfer's canonical note:
+ * its callers no longer pass a refund of a capture the invoice never received,
+ * and the worker sizes the amount against `resolveRefundNoteEligibleCash`
+ * when it bills. Written at enqueue, and again on the executed payload, so it
+ * survives the handler's overwrite. A row that keeps the enqueue payload
+ * (a completion that bills nothing) keeps the key too. Such a note never
+ * answers one of those refunds. A note without it may have: an older release,
+ * or one that names a refund or a close.
  */
 const NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY = "neverReceivedExcludedAtSizing" as const;
 
-/** #4322: the key to spread into a refund-note payload, where its amount was sized against the note-eligible cash. */
+/** #4322: the key to spread into a payment-wide refund-note payload. */
 export function neverReceivedSizingStamp(sizedByEligibleCash: boolean): { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]?: true } {
   return sizedByEligibleCash ? { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]: true } : {};
 }

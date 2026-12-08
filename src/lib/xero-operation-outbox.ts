@@ -1117,7 +1117,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       ...(options?.creditsInvoiceId ? { creditsInvoiceId: options.creditsInvoiceId } : {}),
       ...(options?.handBackTaskId ? { handBackTaskId: options.handBackTaskId } : {}),
       ...(options?.cardRefundId ? { cardRefundId: options.cardRefundId } : {}),
-      ...neverReceivedSizingStamp(stepped && !options?.paidAnotherWayTaskId && !options?.cardRefundId), // #4322: the eligible-cash branch above
+      ...neverReceivedSizingStamp(!options?.paidAnotherWayTaskId && !options?.cardRefundId), // #4322: every payment-wide note, including a bank transfer's canonical one
     },
     createdByMemberId: options?.createdByMemberId ?? null,
     store: db,

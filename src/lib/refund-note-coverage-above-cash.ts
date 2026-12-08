@@ -24,8 +24,9 @@
  * no refund (on a card payment every note is one), so where the excess is still
  * positive and such a refund is not answered in full by notes of its own, a
  * payment-wide note queued or completed at or after it makes the answer null -
- * unless the note carries `neverReceivedExcludedAtSizing`: sized by this
- * release against cash that leaves those refunds out, it never answers one. A
+ * unless the note carries `neverReceivedExcludedAtSizing`: this release
+ * stamps every payment-wide note at enqueue, including a bank transfer's
+ * canonical one, so it never answers one. A
  * later touch of the operation row is not that: `@updatedAt` moves on a claim,
  * an error or a settlement write without the amount being decided again. A
  * refund no note could have answered (the routing skipped it) leaves the

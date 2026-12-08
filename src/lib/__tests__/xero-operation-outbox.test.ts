@@ -1465,6 +1465,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 5000,
           watermarkCents: 5000,
+          // #4322: a bank transfer's canonical note is payment-wide, so it is stamped at enqueue.
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1905,6 +1907,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         }),
       }),
     );
+    // A close names what it answers, so it is not stamped as a payment-wide note (#4322).
+    expect(mocks.startXeroSyncOperation.mock.calls.at(-1)?.[0].requestPayload).not.toHaveProperty("neverReceivedExcludedAtSizing");
     // The single-note branch would have written the Payment row (no mock here).
     expect(mocks.findCanonicalPaymentRefundCreditNote).toHaveBeenCalled();
   });
