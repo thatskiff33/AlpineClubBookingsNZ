@@ -24,6 +24,7 @@ import {
 } from "@/lib/data-encryption-keys";
 import { assertLegacyWriteAllowed } from "@/lib/data-encryption-legacy-write-guard";
 import { assertEnrolmentNotSuperseded } from "@/lib/officer-factor-reset";
+import type { TwoFactorChallengeProof } from "@/lib/two-factor-challenge";
 import { memberNotLockedOutAt } from "@/lib/two-factor-lockout";
 import { prisma } from "@/lib/prisma";
 import {
@@ -49,6 +50,13 @@ export {
   recordTwoFactorFailure,
   TWO_FACTOR_MAX_FAILED_ATTEMPTS,
 } from "@/lib/two-factor-lockout";
+
+// Proof kinds, and which of them answer a required officer (INV-AUTH-012).
+export {
+  answersOfficerChallenge,
+  twoFactorChallengeProofKind,
+} from "@/lib/two-factor-challenge";
+export type { TwoFactorChallengeProof } from "@/lib/two-factor-challenge";
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
@@ -388,64 +396,15 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
   return updated.count === 1;
 }
 
-/**
- * Prefixed into the hashed session challenge before the secret.
- * `TOTP_ENROLMENT` and `EMAIL_ENROLMENT` are the codes that set up a new app
- * or emailed code: they finish sign-in but write no proof time and no
- * second step (INV-AUTH-008), so a factor just added proves nothing.
- */
-const TWO_FACTOR_CHALLENGE_PROOFS = [
-  "TOTP",
-  "TOTP_ENROLMENT",
-  "EMAIL",
-  "EMAIL_ENROLMENT",
-  "RECOVERY",
-  "PASSKEY",
-] as const;
-
-export type TwoFactorChallengeProof = (typeof TWO_FACTOR_CHALLENGE_PROOFS)[number];
-
-/**
- * Kinds that answer a required officer's sign-in challenge (INV-AUTH-012).
- * An emailed code does not, including the code that sets one up.
- */
-const OFFICER_CHALLENGE_ANSWERS = [
-  "TOTP",
-  "TOTP_ENROLMENT",
-  "PASSKEY",
-  "RECOVERY",
-] as const satisfies readonly TwoFactorChallengeProof[];
-
-export function answersOfficerChallenge(kind: unknown): boolean {
-  return (OFFICER_CHALLENGE_ANSWERS as readonly unknown[]).includes(kind);
-}
-
-function isTwoFactorChallengeProof(value: unknown): value is TwoFactorChallengeProof {
-  return (TWO_FACTOR_CHALLENGE_PROOFS as readonly unknown[]).includes(value);
-}
-
-/**
- * The proof prefixed into a session-challenge token, or null when the token
- * has none. A token minted before the prefix (two-minute life, no migration)
- * is null, so it cannot start the recent-proof clock.
- */
-export function twoFactorChallengeProofKind(
-  token: string,
-): TwoFactorChallengeProof | null {
-  const separator = token.indexOf(".");
-  if (separator <= 0) return null;
-  const prefix = token.slice(0, separator);
-  return isTwoFactorChallengeProof(prefix) ? prefix : null;
-}
-
 // Mints a single-use, server-side proof that this member just passed a
 // two-factor challenge. Only the HMAC hash is stored; the raw token travels
 // through the Auth.js session update within the same request and is consumed
 // by the jwt callback, so a client-forged POST to /api/auth/session can never
 // flip twoFactorVerified.
 //
-// The proof kind (`TWO_FACTOR_CHALLENGE_PROOFS`) is a prefix of that token
-// and is inside the hashed secret, so swapping the prefix fails the hash.
+// The proof kind (`TWO_FACTOR_CHALLENGE_PROOFS` in `two-factor-challenge.ts`)
+// is a prefix of that token and is inside the hashed secret, so swapping the
+// prefix fails the hash.
 //
 // Not refused while a ring is missing (#4456 review): short-lived, like the email
 // code above. It never leaves the sign-in that mints it, lives two minutes and is
