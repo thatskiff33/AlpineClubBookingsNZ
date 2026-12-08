@@ -22,6 +22,12 @@
  * - Add-suppression: the matched MANAGED group is added only when the contact
  *   is currently in NONE of (matched MANAGED ∪ matched ACCEPTED) — members
  *   deliberately parked in an accepted group get no spurious add.
+ * - Subscription category (#5476) is a second, independent axis: a category
+ *   the club mapped to an existing Xero group places its current-season
+ *   members in that group. No mapping means the axis is off. Each axis plans
+ *   on its own and {@link planMemberGroupingAxes} merges the two; one Xero
+ *   group never serves both axes. Grouping is active when either axis is
+ *   ({@link isXeroGroupingActive}).
  */
 
 import type { AgeTier, XeroContactGroupRuleMode, XeroMemberGroupingMode } from "@prisma/client";
@@ -30,10 +36,14 @@ import {
   resolveMembershipTypePolicyForMember,
   resolveMembershipTypePoliciesForMembers,
 } from "@/lib/membership-type-policy";
-import { fixedClubClock } from "@/lib/club-time";
-import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubSeasonYear } from "@/lib/financial-year";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
+import {
+  categoryManagedUniverse,
+  getXeroCategoryGroupMappings,
+  groupingSeasonYear,
+  type CategoryGroupingResolution,
+  type XeroCategoryGroupMapping,
+} from "@/lib/xero-category-grouping";
 
 // ---------------------------------------------------------------------------
 // Pure types
@@ -73,14 +83,27 @@ export interface MemberGroupingResolution {
   skippedReason: "grouping_mode_none" | "no_matching_rule" | null;
 }
 
+type GroupingAxisResolution = MemberGroupingResolution | CategoryGroupingResolution;
+
 export interface MemberGroupingSyncPlan {
   managedGroup: XeroGroupRef | null;
   /** The group to ADD (managed group, suppressed when already accepted-in). */
   groupToAdd: XeroGroupRef | null;
   /** groupIds to REMOVE the member from. */
   groupIdsToRemove: string[];
-  skippedReason: MemberGroupingResolution["skippedReason"];
+  skippedReason: GroupingAxisResolution["skippedReason"];
   /** true when neither an add nor a remove is required. */
+  isNoop: boolean;
+}
+
+/** Both axes' plans for one member, and the writes they add up to (#5476). */
+export interface MemberGroupingAxesPlan {
+  typePlan: MemberGroupingSyncPlan;
+  categoryPlan: MemberGroupingSyncPlan;
+  /** At most one per axis: the type group first, then the category group. */
+  groupsToAdd: XeroGroupRef[];
+  /** Either axis's removals, less any group either axis keeps the member in. */
+  groupIdsToRemove: string[];
   isNoop: boolean;
 }
 
@@ -233,7 +256,7 @@ export function resolveMemberGrouping(params: {
  * added only when the member is in none of its accepted groups.
  */
 export function planMemberGroupingSync(params: {
-  resolution: MemberGroupingResolution;
+  resolution: GroupingAxisResolution;
   currentGroupIds: string[];
 }): MemberGroupingSyncPlan {
   const { resolution, currentGroupIds } = params;
@@ -270,6 +293,41 @@ export function planMemberGroupingSync(params: {
     groupIdsToRemove,
     skippedReason: null,
     isNoop: !groupToAdd && groupIdsToRemove.length === 0,
+  };
+}
+
+/**
+ * Plan both axes against the one read of the contact's groups and merge them
+ * (#5476). With the category axis off this is exactly the type axis's plan,
+ * so a club that maps no category sees no change in what is written.
+ */
+export function planMemberGroupingAxes(params: {
+  typeResolution: MemberGroupingResolution;
+  categoryResolution: CategoryGroupingResolution;
+  currentGroupIds: string[];
+}): MemberGroupingAxesPlan {
+  const { typeResolution, categoryResolution, currentGroupIds } = params;
+  const typePlan = planMemberGroupingSync({ resolution: typeResolution, currentGroupIds });
+  const categoryPlan = planMemberGroupingSync({ resolution: categoryResolution, currentGroupIds });
+
+  const kept = new Set<string>();
+  for (const resolution of [typeResolution, categoryResolution]) {
+    if (resolution.skippedReason) continue;
+    for (const id of resolution.acceptedGroupIds) kept.add(id);
+  }
+  const groupIdsToRemove = [
+    ...new Set([...typePlan.groupIdsToRemove, ...categoryPlan.groupIdsToRemove]),
+  ].filter((id) => !kept.has(id));
+  const groupsToAdd: XeroGroupRef[] = [];
+  for (const group of [typePlan.groupToAdd, categoryPlan.groupToAdd]) {
+    if (group && !groupsToAdd.some((added) => added.id === group.id)) groupsToAdd.push(group);
+  }
+  return {
+    typePlan,
+    categoryPlan,
+    groupsToAdd,
+    groupIdsToRemove,
+    isNoop: groupsToAdd.length === 0 && groupIdsToRemove.length === 0,
   };
 }
 
@@ -311,25 +369,63 @@ export async function getActiveXeroGroupingRules(): Promise<XeroGroupingRule[]> 
 }
 
 /**
- * NONE carries no year-end: it resolves no membership type, so no season, and
- * its sync must stay a no-op that reads nothing from Xero (#1934, #5259).
+ * Inactive grouping (mode NONE and no category mapped) carries no year-end: it
+ * resolves no season, and its sync must stay a no-op that reads nothing from
+ * Xero (#1934, #5259). Either axis being on makes it active, and an active
+ * context always carries the year-end both axes' current season needs.
  */
-export type XeroGroupingContext = { activeRules: XeroGroupingRule[] } & (
-  | { mode: "NONE" }
-  | { mode: Exclude<XeroMemberGroupingMode, "NONE">; yearEndMonth: number }
-);
+export type XeroGroupingContext =
+  | {
+      mode: "NONE";
+      activeRules: XeroGroupingRule[];
+      categoryMappings: [];
+      yearEndMonth: null;
+    }
+  | ActiveXeroGroupingContext;
+
+export type ActiveXeroGroupingContext = {
+  mode: XeroMemberGroupingMode;
+  activeRules: XeroGroupingRule[];
+  categoryMappings: XeroCategoryGroupMapping[];
+  yearEndMonth: number;
+};
 
 /**
- * Loads the mode + active rules together (one call for a bulk run), and under
- * a grouping mode the club's year-end, which a cold cache reads from Xero.
+ * The one answer to "does grouping touch Xero at all" (#5476): a grouping
+ * mode is set, or at least one category is mapped. Every short-circuit asks
+ * this, never the mode alone.
+ */
+export function isXeroGroupingActive(context: {
+  mode: XeroMemberGroupingMode;
+  categoryMappings: readonly unknown[];
+}): boolean {
+  return context.mode !== "NONE" || context.categoryMappings.length > 0;
+}
+
+function isActiveContext(context: XeroGroupingContext): context is ActiveXeroGroupingContext {
+  return context.yearEndMonth !== null;
+}
+
+/**
+ * Loads the mode, active rules and category mappings together (one call for a
+ * bulk run), and when grouping is active the club's year-end, which a cold
+ * cache reads from Xero.
  */
 export async function loadXeroGroupingContext(): Promise<XeroGroupingContext> {
-  const [mode, activeRules] = await Promise.all([
+  const [mode, activeRules, categoryMappings] = await Promise.all([
     getXeroGroupingMode(),
     getActiveXeroGroupingRules(),
+    getXeroCategoryGroupMappings(),
   ]);
-  if (mode === "NONE") return { mode, activeRules };
-  return { mode, activeRules, yearEndMonth: await refreshFinancialYearConfig() };
+  if (mode === "NONE" && categoryMappings.length === 0) {
+    return { mode, activeRules, categoryMappings: [], yearEndMonth: null };
+  }
+  return {
+    mode,
+    activeRules,
+    categoryMappings,
+    yearEndMonth: await refreshFinancialYearConfig(),
+  };
 }
 
 /**
@@ -350,7 +446,7 @@ export async function resolveEffectiveMembershipTypeId(
 ): Promise<string | null> {
   const policy = await resolveMembershipTypePolicyForMember(prisma, {
     memberId,
-    seasonYear: clubSeasonYear(await readClubTimeZoneOutsideRequest(), fixedClubClock(now), yearEndMonth),
+    seasonYear: await groupingSeasonYear(yearEndMonth, now),
   });
   return policy?.membershipType.id ?? null;
 }
@@ -366,7 +462,7 @@ export async function resolveMemberGroupingForMember(params: {
   now?: Date;
 }): Promise<MemberGroupingResolution> {
   const { memberId, ageTier, context } = params;
-  if (context.mode === "NONE") {
+  if (context.mode === "NONE" || !isActiveContext(context)) {
     return resolveMemberGrouping({
       mode: "NONE",
       membershipTypeId: null,
@@ -401,7 +497,7 @@ export async function resolveMemberGroupingsForMembers(params: {
   const { members, context } = params;
   const result = new Map<string, MemberGroupingResolution>();
 
-  if (context.mode === "NONE") {
+  if (context.mode === "NONE" || !isActiveContext(context)) {
     for (const member of members) {
       result.set(
         member.id,
@@ -416,11 +512,8 @@ export async function resolveMemberGroupingsForMembers(params: {
     return result;
   }
 
-  const seasonYear = clubSeasonYear(
-    await readClubTimeZoneOutsideRequest(),
-    params.now ? fixedClubClock(params.now) : undefined,
-    context.yearEndMonth,
-  );
+  const mode = context.mode;
+  const seasonYear = await groupingSeasonYear(context.yearEndMonth, params.now);
   const policies = await resolveMembershipTypePoliciesForMembers(prisma, {
     memberIds: members.map((member) => member.id),
     seasonYear,
@@ -431,7 +524,7 @@ export async function resolveMemberGroupingsForMembers(params: {
     result.set(
       member.id,
       resolveMemberGrouping({
-        mode: context.mode,
+        mode,
         membershipTypeId,
         ageTier: member.ageTier,
         activeRules: context.activeRules,
@@ -442,17 +535,23 @@ export async function resolveMemberGroupingsForMembers(params: {
 }
 
 /**
- * The managed-group universe under the current mode — groupIds the sync may
- * remove a member from. Empty under NONE. Used by the cancellation path to
- * strip cancelled members from managed groups without reading the retired
- * age-tier columns.
+ * The managed-group universe — groupIds the sync may remove a member from:
+ * the type axis's under the current mode (empty under NONE) and every mapped
+ * category group (#5476). Used by the cancellation path to strip cancelled
+ * members from managed groups without reading the retired age-tier columns.
  */
 export async function getManagedGroupUniverse(): Promise<string[]> {
   // Not `loadXeroGroupingContext`: the universe names no season, so it must
   // not resolve the year-end.
-  const [mode, activeRules] = await Promise.all([
+  const [mode, activeRules, categoryMappings] = await Promise.all([
     getXeroGroupingMode(),
     getActiveXeroGroupingRules(),
+    getXeroCategoryGroupMappings(),
   ]);
-  return computeManagedUniverse(mode, activeRules);
+  return [
+    ...new Set([
+      ...computeManagedUniverse(mode, activeRules),
+      ...categoryManagedUniverse(categoryMappings),
+    ]),
+  ];
 }
