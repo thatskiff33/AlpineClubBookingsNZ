@@ -185,7 +185,9 @@ export async function submitLoginForm(
   // The values stuck, so hydration has settled: a *persistent* duplicate input
   // is a real app bug and must still fail the run.
   await expect(page.locator("#email")).toHaveCount(1);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  // exact: the passkey button's name also contains "Sign in", and a substring
+  // match would click neither (strict mode) and block every persona login.
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   // Password sign-in always continues somewhere: the two-factor gate, a forced
   // password change, or the post-login destination.
   await page.waitForURL((url) => url.pathname !== "/login", { timeout: 15_000 });
