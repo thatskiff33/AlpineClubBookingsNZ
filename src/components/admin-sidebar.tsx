@@ -104,6 +104,7 @@ import {
 import {
   ADMIN_NAV_PANELS,
   NEEDS_ATTENTION_LABEL,
+  adminNavPageKey,
   projectAdminNavPanel,
   type AdminNavPanelKey,
 } from "@/lib/admin-nav-panels";
@@ -384,18 +385,21 @@ export function getVisibleAdminNavSections(
         .filter(
           (item) =>
             isFeatureHrefVisible(item.href, features) &&
-            // The registry's flag for this href's page. A nav item has no flag of its own.
-            (!menuPageForHref(item.href)?.fullAdminOnly || isFullAdmin) &&
+            (!MENU_PAGE_BY_OLD_PATH.get(adminNavPageKey(item.href))?.fullAdminOnly ||
+              isFullAdmin) &&
             (!permissionMatrix ||
               (item.orAccess
                 ? item.orAccess(permissionMatrix)
                 : canViewAdminHrefWithMatrix(permissionMatrix, item.href))),
         )
         .map((item) => {
-          // The href whole, query included: a queue deep link must keep its own
-          // label rather than take the name of the page it filters.
+          // The item keeps its own label. A queue that opens a page (Silent
+          // Xero Webhook on the Xero page) must not take that page's name.
+          // Hut Leaders is the one id that substitutes the club's term.
           const page = MENU_PAGE_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
-          return page ? { ...item, label: adminPageLabel(page, { hutLeaderLabel }) } : item;
+          return page
+            ? { ...item, label: adminPageLabel({ id: page.id, label: item.label }, { hutLeaderLabel }) }
+            : item;
         }),
     }))
     .filter((section) => section.items.length > 0);
@@ -415,18 +419,14 @@ export function adminPageLabel(
 
 /**
  * Menu pages by old path. `canonicalAdminPathname` makes a moved page's hub
- * path and its old path the same key. The Full Admin lookup strips a query
- * first, so a queue deep link follows the page it opens; the label lookup
- * does not, so that link keeps the queue's own name.
+ * path and its old path the same key. Full Admin visibility looks a link up
+ * with `adminNavPageKey`, which drops a query, so a deep link follows the
+ * page it opens. The label lookup does not drop the query: it only needs the
+ * page id, and the item's own label is what gets shown.
  */
 const MENU_PAGE_BY_OLD_PATH: ReadonlyMap<string, AdminHubPage> = new Map(
   ADMIN_MENU_DESTINATIONS.map(({ page }) => [page.oldPath, page]),
 );
-
-function menuPageForHref(href: string): AdminHubPage | undefined {
-  const path = href.split(/[?#]/)[0] ?? href;
-  return MENU_PAGE_BY_OLD_PATH.get(canonicalAdminPathname(path));
-}
 
 /** A single searchable entry in the admin feature palette (#2092). */
 export interface AdminFeatureSearchEntry {

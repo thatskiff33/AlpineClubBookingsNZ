@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPendingCounts } from "@/lib/admin-pending-counts";
-import { ZERO_ADMIN_PENDING_COUNTS } from "@/lib/admin-work-queues";
+import { ADMIN_WORK_QUEUES, ZERO_ADMIN_PENDING_COUNTS } from "@/lib/admin-work-queues";
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = "admin-sidebar:expanded-sections";
 
@@ -626,6 +626,34 @@ describe("AdminSidebar", () => {
       screen.getByRole("link", { name: /Deletion Requests/ }),
     ).not.toBeNull();
     expect(screen.getByText("5")).not.toBeNull();
+  });
+
+  it("keeps a Needs Attention queue's own name when that link opens a named page", () => {
+    const labels = (hutLeaderLabel?: string) => {
+      const attention = getVisibleAdminNavSections(
+        CLUB_DAY,
+        allOn,
+        undefined,
+        true,
+        hutLeaderLabel,
+      ).find((section) => section.label === "Needs Attention");
+      return new Map(attention?.items.map((item) => [item.href, item.label]));
+    };
+
+    const ownNames = labels();
+    // These three queues sit on a page path and are named differently from
+    // that page. The label step must not replace them with the page's name.
+    for (const key of [
+      "xero-silent-webhook",
+      "alpine-server-version",
+      "manual-refund-tasks",
+    ]) {
+      const queue = ADMIN_WORK_QUEUES.find((item) => item.key === key);
+      expect(queue?.key).toBe(key);
+      expect(ownNames.get(queue!.href(CLUB_DAY))).toBe(queue!.label);
+    }
+    const hutLeaders = ADMIN_WORK_QUEUES.find((item) => item.key === "hut-leaders");
+    expect(labels("Warden").get(hutLeaders!.href(CLUB_DAY))).toBe("Wardens");
   });
 
   it("labels the membership cancellation queue as Cancellation Requests", () => {
