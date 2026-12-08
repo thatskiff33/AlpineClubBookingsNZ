@@ -732,8 +732,6 @@ describe("prepareBookingInvoiceDownload", () => {
         ["the owner", OWNER_ID, "USER"],
         ["a booking officer", "officer-1", "ADMIN_BOOKINGS"],
       ] as const)("still gives %s 503 when the module flags cannot be read", async (_label, id, role) => {
-        chargeBookingLimit.mockClear();
-        vi.mocked(createAuditLog).mockClear();
         const modules = vi.fn(async () => {
           throw new Error("database is down");
         });

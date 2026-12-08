@@ -413,10 +413,7 @@ export async function prepareBookingInvoiceDownload(
   const booking = await dependencies.loadBooking(bookingId);
   if (!booking) return { kind: "NOT_FOUND" };
   const viewer = resolveBookingDetailViewer({ session, booking });
-  // Before the module flags. A failed settings read is SETTINGS_UNAVAILABLE
-  // only for someone who may see this booking's money. Anyone else gets the
-  // same not-found as a missing booking, so a settings outage is not an
-  // existence oracle on these routes.
+  // Before the module flags, so a settings outage cannot show a stranger this booking exists.
   if (!viewer.canSeeOwnerCredit) return { kind: "NOT_FOUND" };
   let modules: Awaited<ReturnType<typeof dependencies.modules>>;
   try {
