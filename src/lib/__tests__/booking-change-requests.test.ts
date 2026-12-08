@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   sendAdminBookingChangeRequestAlert: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/auth", () => ({
   auth: mocks.auth,
 }));

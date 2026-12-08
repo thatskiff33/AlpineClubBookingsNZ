@@ -81,11 +81,17 @@ The page has four settings, saved together with **Save AI app settings**:
 
 Reading the page needs **support** view permission; saving and disconnecting
 need **support** edit. Saving is on the fresh-proof list (`INV-AUTH-010`,
-`PUT /api/admin/mcp/settings` calls `requireRecentAuth`): once the club's
-officer sign-in rules are enforced, the officer is asked to confirm it is
-them before the save goes through. While that switch is off — the shipped
-default, `OFFICER_SIGN_IN_ENFORCED` — the save goes straight through. Every save
-writes an audit row with the previous and new values.
+`PUT /api/admin/mcp/settings` calls `requireRecentAuth`): when the officer's
+last sign-in or confirmation is more than five minutes old, they are asked to
+confirm it is them before the save goes through. If officer sign-in is rolled
+back (`OFFICER_SIGN_IN_ENFORCED` set to false) the save goes straight through.
+Every save writes an audit row with the previous and new values.
+
+A required officer's connection keeps working only when the sign-in that
+approved it answered the officer challenge with an app, a passkey or a
+recovery code (`McpGrant.officerChallengeAnswered`, `INV-AUTH-012`). One
+approved after an emailed code, or before that column existed, is refused
+until the officer connects the app again.
 
 Switching a group off, or removing a host, applies at once: those people's
 existing connections, and every connection approved for that host, are

@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/audit", () => ({
   logAudit: (...a: unknown[]) => mocks.logAudit(...a),

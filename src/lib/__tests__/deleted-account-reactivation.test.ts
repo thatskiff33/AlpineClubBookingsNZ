@@ -49,6 +49,9 @@ const {
   })),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),

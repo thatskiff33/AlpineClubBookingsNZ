@@ -1,6 +1,6 @@
 import { type APIRequestContext, type BrowserContext, expect, test } from "./helpers/accessibility";
 
-import { storageStatePath } from "./helpers/auth";
+import { proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, WAITLIST_FULL_WINDOW } from "./helpers/fixtures";
 import { personas } from "./helpers/personas";
 import {
@@ -166,6 +166,13 @@ test.afterAll(async () => {
   }
   await adminContext?.close();
   await memberContext?.close();
+});
+
+// Deciding an exception request is a listed step-up route
+// (src/lib/step-up-routes.ts), checked before the body, and the stored admin
+// sign-in is stale: prove it again before each test's decisions.
+test.beforeEach(async () => {
+  await proveRecentAuth(admin, E2E_ADMIN.email);
 });
 
 test("a refused one-night stay becomes a request an officer approves — and the booking exists", async ({}, testInfo) => {

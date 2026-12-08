@@ -66,7 +66,11 @@ function graceStampBinding(): unknown {
     (strings as readonly string[]).join("?").includes("twoFactorGraceStartedAt"),
   );
   expect(stamping).toBeDefined();
-  return stamping?.[1];
+  // The value bound right after `WHEN`: the template part before value k is strings[k].
+  const strings = stamping![0] as readonly string[];
+  const k = strings.findIndex((part) => part.trimEnd().endsWith("WHEN"));
+  expect(k).toBeGreaterThanOrEqual(0);
+  return stamping![k + 1];
 }
 
 function reset() {
@@ -96,6 +100,14 @@ describe("factor reset and the officer grace stamp (ALP-810)", () => {
     mocks.switchOn.value = true;
     expect((await reset()).ok).toBe(true);
     expect(graceStampBinding()).toBe(true);
+    // A stamp moved past an ahead reset is pulled back to this reset. COALESCE
+    // alone would keep that later stamp and leave grace open (INV-AUTH-012).
+    const stamping = mocks.executeRaw.mock.calls.find(([strings]) =>
+      (strings as readonly string[]).join("?").includes("twoFactorGraceStartedAt"),
+    );
+    expect((stamping![0] as readonly string[]).join("?")).toContain(
+      'LEAST(COALESCE("twoFactorGraceStartedAt"',
+    );
   });
 
   it("leaves a member the rule does not require unstamped with officer sign-in on", async () => {

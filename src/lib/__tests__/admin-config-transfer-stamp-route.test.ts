@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   resealBundle: vi.fn(),
   createAuditLog: vi.fn(),
   clubTimeSettingsFindUnique: vi.fn(),
+  requireRecentAuth: vi.fn(),
 }));
 
 vi.mock("@/lib/config-transfer/route-helpers", () => ({
@@ -41,6 +42,9 @@ vi.mock("@/lib/config-transfer/bundle", () => ({
   resealBundle: mocks.resealBundle,
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: mocks.requireRecentAuth,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     // The delegate the persisted-zone reader looks for. Omit it and
@@ -92,6 +96,7 @@ describe("config-transfer downloads are stamped with the club's day (CT-4, #2870
       ok: true,
       memberId: "admin-1",
     });
+    mocks.requireRecentAuth.mockResolvedValue({ ok: true });
     mocks.clubTimeSettingsFindUnique.mockResolvedValue({
       timeZone: CLUB_ZONE_BEHIND_UTC,
       updatedByMemberId: null,
@@ -137,6 +142,24 @@ describe("config-transfer downloads are stamped with the club's day (CT-4, #2870
     expect(filenameOf(response)).toBe(
       `attachment; filename="config-transfer-${CLUB_TODAY}.zip"`,
     );
+  });
+
+  it("refuses the export until the officer confirms, including when door codes are left out", async () => {
+    mocks.requireRecentAuth.mockResolvedValue({
+      ok: false,
+      response: Response.json({ error: "Confirm it's you" }, { status: 403 }),
+    });
+
+    const response = await exportBundle(
+      new Request("http://localhost/api/admin/config-transfer/export", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ categories: ["club-settings"], includeDoorCodes: false }),
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.buildConfigExport).not.toHaveBeenCalled();
   });
 
   it("names a resealed bundle for the club's calendar day", async () => {

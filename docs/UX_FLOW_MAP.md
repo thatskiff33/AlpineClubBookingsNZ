@@ -19,9 +19,9 @@ This map does not redefine booking, payment or membership rules.
 - [Shared screen patterns](#shared-screen-patterns)
 
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
-section below, including redirects and the developer-only testing area.
-Within an area, find a route with your editor’s search. The sidebar can group
-these screens differently; the route and linked guide identify the destination.
+section below.
+The sidebar can group these screens differently; the route and linked guide
+identify the destination.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,
@@ -32,9 +32,8 @@ Admin areas require their configured view permission; editing requires the
 corresponding edit permission, and some actions require Full Admin. Hidden
 modules and lodge scope can further limit what appears.
 
-History links point to an archived snapshot of the previous map, preserving
-issue rationale without making old screen states current guidance. New work
-updates the relevant screen and guide, rather than appending an issue diary.
+History links point to an archived snapshot of the previous map. New work
+updates the relevant screen and guide; it does not append an issue diary.
 The map has a word ceiling enforced by `docs:indexcheck`; detailed
 rules belong in the linked references. See the [budget register](invariants/WORD_BUDGETS.md#screen-map).
 
@@ -745,11 +744,21 @@ Journey: Open the linked calendar event and join or manage its video meeting.
 
 [Guide](guides/calendar.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### GST — gst
+
+Screen: `/admin/gst`.
+
+Shows: The club's GST periods and their GST return records.
+
+Journey: A Full Admin adds, edits or deletes a period.
+
+[Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ### Xero Sync — xero
 
 Screen: `/admin/xero`.
 
-Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), the GST/tax treatment schedule and tax category mapping, accounting operations and failure details.
+Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), tax category mapping, accounting operations and failure details.
 
 Journey: Inspect connection and operations status; open a failed item to follow its documented recovery.
 
@@ -1045,8 +1054,7 @@ Shows: Sign-in and account-security configuration.
 
 Journey: Inspect authentication controls and use the permitted security settings.
 
-Once #4620 switches officer sign-in on, the page also shows the **Officer
-two-factor** card (policy and grace days; Full Admin saves after confirming
+The page also shows the **Officer two-factor** card (policy and grace days; Full Admin saves after confirming
 it is them) and, to a Full Admin, who has not set one up. A gated officer is
 sent to `/login/enroll`; during grace a banner names the deadline. A Full
 Admin resets a lost factor from the member's page.

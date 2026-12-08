@@ -1,4 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
+import { proveRecentAuth } from "./auth";
+import { E2E_ADMIN } from "./fixtures";
 
 /**
  * RETRY IDEMPOTENCY HELPERS (issue #2302).
@@ -347,10 +349,15 @@ export async function cancelOpenExceptionRequests(
  *
  * Credentials are deliberately NOT cleared: the wizard spec re-enters them
  * through the "Replace credentials" branch, which is itself worth exercising.
+ *
+ * Disconnecting is a listed step-up route (src/lib/step-up-routes.ts), so the
+ * officer session proves itself again first; every caller is E2E_ADMIN.
  */
 export async function resetXeroSetupWizard(
   adminRequest: APIRequestContext,
+  officerEmail: string = E2E_ADMIN.email,
 ): Promise<void> {
+  await proveRecentAuth(adminRequest, officerEmail);
   const disconnected = await adminRequest.post("/api/admin/xero/disconnect");
   expect(
     disconnected.ok(),

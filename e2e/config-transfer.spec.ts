@@ -1,5 +1,5 @@
 import { expect, test } from "./helpers/accessibility";
-import { storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { getAdminPage } from "../src/lib/admin-hubs";
 
@@ -16,6 +16,9 @@ test.describe.configure({ mode: "serial" });
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
 
 test("export → re-upload → dry-run → apply round trip", async ({ page }) => {
+  // Applying an import is a listed step-up route (src/lib/step-up-routes.ts);
+  // the stored admin sign-in is stale.
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/config-transfer");
   await expect(
     page.getByRole("heading", { name: getAdminPage("config-transfer").label }),

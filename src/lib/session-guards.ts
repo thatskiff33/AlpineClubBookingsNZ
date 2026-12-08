@@ -173,9 +173,12 @@ function forbiddenResponse() {
   return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 }
 
+/** The 403 body when a route refuses until two-factor verification is done. */
+export const TWO_FACTOR_REQUIRED_ERROR = "Two-factor verification required";
+
 function twoFactorRequiredResponse() {
   return NextResponse.json(
-    { error: "Two-factor verification required" },
+    { error: TWO_FACTOR_REQUIRED_ERROR },
     { status: 403 },
   );
 }

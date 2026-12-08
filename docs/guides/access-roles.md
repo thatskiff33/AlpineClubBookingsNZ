@@ -64,8 +64,7 @@ area:
 (`USER`), and Organisation (`ORG`) — are code-defined, shown for reference, and
 can never be edited or deleted here.
 
-**Two-factor** (shown once officer sign-in is switched on, #4620). Each custom
-role has a choice:
+**Two-factor**. Each custom role has a choice:
 
 | Choice | Meaning |
 | --- | --- |

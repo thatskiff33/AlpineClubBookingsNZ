@@ -59,11 +59,11 @@ const connected = (tenantId: string | null) => (tenantId === null ? null : { ten
 const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
 const NOT_REGISTERED: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01") },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01"), returnFrequency: null, accountingBasis: null },
 ];
 const REGISTERING_LATER: ClubTaxSchedule = [
   ...NOT_REGISTERED,
-  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: requireCalendarDate("2026-10-01") },
+  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: requireCalendarDate("2026-10-01"), returnFrequency: null, accountingBasis: null },
 ];
 
 function auditData(): Record<string, unknown> {

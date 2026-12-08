@@ -25,7 +25,7 @@ export interface XeroTaxCategoryAdminRow {
   label: string;
   description: string;
   noSenderYet: string | null;
-  /** Sales tax on income comes from the GST / tax treatment card; the rest are mapped here. */
+  /** Sales tax on income comes from the GST / tax treatment card on the Finance → GST page; the rest are mapped here. */
   source: "tax-treatment" | "mapping";
   /** The code in use: today's period's for income, the connected organisation's mapping otherwise. */
   taxType: string | null;

@@ -17,7 +17,13 @@ vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
 }));
 
-import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
+// The two requireRecentAuth tests below describe the one-line rollback
+// (#4620): the switch set back to false. recent-auth-enforced.test.ts covers
+// the shipped value; nothing else in this file reads the switch.
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  OFFICER_SIGN_IN_ENFORCED: false,
+}));
+
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 
 describe("recent authentication window (#4616)", () => {
@@ -55,18 +61,16 @@ describe("recent authentication window (#4616)", () => {
     expect(isWithinRecentAuthWindow(Number.NaN, signedInAt)).toBe(false);
   });
 
-  it("does not read the session while officer sign-in is off", async () => {
-    expect(OFFICER_SIGN_IN_ENFORCED).toBe(false);
+  it("does not read the session while officer sign-in is rolled back", async () => {
     mockAuth.mockResolvedValue({ user: { id: "member-1" } });
     expect((await requireRecentAuth()).ok).toBe(true);
     expect(mockAuth).not.toHaveBeenCalled();
   });
 
-  // The lost-factor reset is open under the club-wide module before the
-  // switch is on, and it keeps its fresh proof there (owner decision,
+  // The lost-factor reset stays open under the club-wide module after a
+  // rollback, and it keeps its fresh proof there (owner decision,
   // 30 Nov 2026, #4620).
-  it("still checks the caller who asks for it while officer sign-in is off", async () => {
-    expect(OFFICER_SIGN_IN_ENFORCED).toBe(false);
+  it("still checks the caller who asks for it while officer sign-in is rolled back", async () => {
     const signedInAt = Date.now();
     mockAuth.mockResolvedValue({
       user: { id: "member-1", lastAuthenticatedAt: signedInAt },

@@ -1,0 +1,82 @@
+# GST
+
+Audience: Operator
+
+## What it is
+
+The club's GST registration history, one dated period at a time. Each period
+says whether the club was GST-registered, at what rate, and, for a registered
+period, how often it filed GST returns and on which accounting basis. Find it
+at **Admin → Finance → GST** (`/admin/finance/gst`). The page is there whether
+or not the Xero module is on.
+
+The app records the GST in each price from the period in force when the
+booking, subscription or entrance fee was made. The member-money journal, every
+Xero document and the app's own booking invoice all read this history. Prices
+members pay never change; only how much of each price is GST does.
+
+The return frequency and accounting basis are a record for the club. The app
+does not calculate GST from them.
+
+## Who can see and change it
+
+- Any admin with finance view can see the history.
+- Only a Full Admin can add, edit or delete a period. Other officers see the
+  page read-only, with a note saying so.
+- Every save and delete is in the [audit log](audit-log.md), with the period
+  before and after.
+
+## The table
+
+Each row shows the period's start, the day the next period starts, the
+treatment, the GST return record and whether the period has ended, is in force
+or is scheduled. **Not recorded** means a registered period has no return
+record yet. A first period marked **not recorded by the club** is the app's
+own default (registered at 15% from 1 October 2010), which the club has never
+saved.
+
+## Add or edit a period
+
+1. Choose **Add a period**, or **Edit** on a row.
+2. Set whether the club is GST-registered and the rate. For a registered
+   period, choose the **GST return frequency** and **GST accounting basis**.
+   With the Xero module on, also choose the **Xero tax code**; the app checks it
+   against Xero's tax rates before saving. With Xero off, the app keeps the code
+   it already has.
+3. Set **Starts on**, tick the confirmation and choose **Save period**.
+
+Which dates a save may use depends on whether it changes the registration,
+rate or Xero code on any date:
+
+- A change that leaves those alone, such as recording the return frequency or
+  basis of a past period, can be saved for any period.
+- A change to today's registration, rate or code starts tomorrow at the
+  earliest. Bookings already made keep the treatment they were made under for
+  their whole life, including later edits, credit notes and refunds; the form
+  counts how many have nights after the date.
+- A change to past dates is saved only if it ends before today and no booking,
+  subscription, entrance fee or account credit grant was charged in the dates it
+  changes. Otherwise the page says how many were, and nothing is saved.
+
+To record a past gap in registration, add the period that follows the gap first,
+then the gap. For example, a club registered since 2010, unregistered from
+April 2020 and registered again from April 2026 adds the April 2026 period
+before the April 2020 one.
+
+The first period can be edited, including its start date, but not deleted.
+Moving its start later is refused while anything was charged in the dates it
+would leave.
+
+## Delete a period
+
+Choose **Delete** on any row but the first. The period before it then runs on
+in its place, under the same date rules as a save.
+
+## Xero
+
+With the Xero module on, the Xero health check warns if the tax code in force
+is missing or inactive in Xero, or Xero's GST registration disagrees with this
+page. See [Xero](xero.md#change-the-clubs-gst-treatment). The app does not read
+or compare Xero's own GST basis or return period settings.
+
+How it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
