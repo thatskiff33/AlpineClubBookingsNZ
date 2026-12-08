@@ -41,10 +41,13 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * (`GENERATED`, `generatedBookingInvoiceOnOffer`, rendered by
  * `renderGeneratedBookingInvoice`); there are no credit notes. A booking in a
  * GST-registered period the club recorded is pointed at the club instead (owner
- * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The module flags
- * and the tax schedule are both read strictly: a failed read offers nothing,
- * and the download answers `SETTINGS_UNAVAILABLE`. Everything below about Xero
- * applies only while the Xero module is on.
+ * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The viewer is
+ * resolved first. Someone who cannot see the booking's money
+ * (`canSeeOwnerCredit`) is not found before the module flags are read, so a
+ * failed settings read cannot tell them the booking exists. For a viewer who
+ * may, the module flags and the tax schedule are both read strictly: a failed
+ * read offers nothing, and the download answers `SETTINGS_UNAVAILABLE`.
+ * Everything below about Xero applies only while the Xero module is on.
  *
  * WHICH INVOICE. Only the booking's primary Xero invoice (`Payment.xeroInvoiceId`),
  * and only when nothing says the booking has another invoice the member is
@@ -410,6 +413,11 @@ export async function prepareBookingInvoiceDownload(
   const booking = await dependencies.loadBooking(bookingId);
   if (!booking) return { kind: "NOT_FOUND" };
   const viewer = resolveBookingDetailViewer({ session, booking });
+  // Before the module flags. A failed settings read is SETTINGS_UNAVAILABLE
+  // only for someone who may see this booking's money. Anyone else gets the
+  // same not-found as a missing booking, so a settings outage is not an
+  // existence oracle on these routes.
+  if (!viewer.canSeeOwnerCredit) return { kind: "NOT_FOUND" };
   let modules: Awaited<ReturnType<typeof dependencies.modules>>;
   try {
     modules = await dependencies.modules();
