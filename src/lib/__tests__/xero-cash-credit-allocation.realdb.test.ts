@@ -25,6 +25,7 @@ import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { releaseBookingFinancialHistoryForTeardown, releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { readCashCreditReturnPayload } from "@/lib/xero-cash-credit-return-payload";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
@@ -175,7 +176,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   const liveCashAllocations = () => xero().cashAllocations.filter((allocation) => allocation.invoiceID === invoiceId);
   const overpayment = () => xero().cashCredits.find((credit) => credit.cashCreditID === overpaymentId)!;
   const slice = () => db.memberCreditCashAllocation.findUniqueOrThrow({ where: { memberCreditId_appliedToBookingId: { memberCreditId: LOT_ID, appliedToBookingId: BOOKING_ID } } });
-  const returnOperations = () => db.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "APPLIED_CREDIT_CASH_RETURN" }, orderBy: { createdAt: "asc" } });
+  // `createdAt` is the frozen clock on every row, so it does not order them.
+  // PostgreSQL then returns whichever free space the shared table offered (#4663).
+  const returnOperations = () => db.xeroSyncOperation.findMany({
+    where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "APPLIED_CREDIT_CASH_RETURN" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
   const returnPayload = async () => {
     const [operation] = await returnOperations();
     return operation!.requestPayload as { bookingId: string; restorationCreditId: string; clearReturnedCents: boolean };
@@ -418,7 +424,20 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     );
     const operations = await returnOperations();
     expect(operations).toHaveLength(2);
-    const giveBack = operations[1]!.requestPayload as { bookingId: string; restorationCreditId: string; clearReturnedCents: boolean };
+    const restored = await db.memberCredit.findUniqueOrThrow({ where: { restoredFromBookingId: BOOKING_ID }, select: { id: true } });
+    const givenBack = await db.memberCredit.findFirstOrThrow({
+      where: { memberId: MEMBER_ID, appliedToBookingId: BOOKING_ID, amountCents: 2_000, description: "Given back" },
+      select: { id: true },
+    });
+    // Named by the credit row that queued it. Both returns share one createdAt,
+    // so the give-back is not reliably the second row the table hands back.
+    const payloadFor = (creditId: string) => {
+      const payload = operations.map((row) => readCashCreditReturnPayload(row.requestPayload)).find((row) => row?.restorationCreditId === creditId);
+      if (!payload) throw new Error(`no overpayment return was queued for credit ${creditId}`);
+      return payload;
+    };
+    expect(payloadFor(restored.id).clearReturnedCents).toBe(false);
+    const giveBack = payloadFor(givenBack.id);
     expect(giveBack.clearReturnedCents).toBe(true);
 
     await worker.returnCashCreditForBooking(giveBack);

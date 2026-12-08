@@ -1465,6 +1465,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 5000,
           watermarkCents: 5000,
+          // #4322: a bank transfer's canonical note is payment-wide, so it is stamped at enqueue.
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1627,6 +1629,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1655,6 +1658,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
           refundMethod: "card",
           paymentIntentId: "pi_late",
           documentDate: "2026-06-12",
@@ -1741,6 +1745,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 4000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1902,6 +1907,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         }),
       }),
     );
+    // A close names what it answers, so it is not stamped as a payment-wide note (#4322).
+    expect(mocks.startXeroSyncOperation.mock.calls.at(-1)?.[0].requestPayload).not.toHaveProperty("neverReceivedExcludedAtSizing");
     // The single-note branch would have written the Payment row (no mock here).
     expect(mocks.findCanonicalPaymentRefundCreditNote).toHaveBeenCalled();
   });
@@ -2006,7 +2013,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         expect.objectContaining({
           correlationKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
           idempotencyKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
-          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1" },
+          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1", neverReceivedExcludedAtSizing: true },
         })
       );
     });
@@ -2033,6 +2040,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
             refundMethod: "internet-banking",
             noteWording: "cash",
             reviewTaskId: "task_1",
+            neverReceivedExcludedAtSizing: true,
           },
         })
       );

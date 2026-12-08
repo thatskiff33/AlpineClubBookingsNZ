@@ -871,6 +871,8 @@ describe("createXeroInvoiceForBooking", () => {
       worth: { atBuildCents: 10_000, builtTotalCents: 10_000, atLinkCents: 13_000, markedModificationIdsAtBuild: [] },
       // #3953: no capture in the snapshot, so none recorded.
       paymentIntentIdsRecordedAtLink: [],
+      // #4322: written on every new link, empty too.
+      paymentIntentIdsRefundedAtBuild: [],
     };
     expect(mocks.prisma.payment.updateMany).toHaveBeenCalledWith({
       where: { id: "pay_1", xeroInvoiceId: null },

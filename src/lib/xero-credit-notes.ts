@@ -17,6 +17,7 @@
 import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
+import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { mayRecordAsCanonicalRefundNote, readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import {
@@ -434,11 +435,7 @@ export async function createXeroCreditNote(
           throw new Error(`A "Paid another way" close on payment ${paymentId} kept changing while its card note was sized; the note will be retried`);
         }
         closesUncoveredCents = after;
-        eligible = await resolveRefundNoteEligibleCash({
-          id: payment.id,
-          bookingId: payment.bookingId,
-          refundedAmountCents: payment.refundedAmountCents,
-        });
+        eligible = await resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
       }
       const { evidence, eligibleCashCents } = eligible;
       uncoveredCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
@@ -573,6 +570,7 @@ export async function createXeroCreditNote(
     // mode; `perDelta` marks the row of a per-refund note as its link is marked.
     ...(isDeltaMode ? { watermarkCents: effectiveWatermarkCents ?? watermarkCents } : {}),
     ...(perRefundNote ? { perDelta: true } : {}),
+    ...neverReceivedSizingStamp(isDeltaMode && (options?.paidAnotherWayTaskId ?? null) === null && cardRefundId === null), // #4322: the eligible-cash sizing, kept on the executed payload
   };
 
   // Idempotency guard: skip if a credit note already covers this payment/delta.

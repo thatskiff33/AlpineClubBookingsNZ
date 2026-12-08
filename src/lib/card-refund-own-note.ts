@@ -279,9 +279,11 @@ type SendNotingRefunds = <R extends { refunds: ReadonlyArray<MadeRefund> }>(call
  *   except a refund of a capture the credit-release sweep has recorded
  *   (#4493). That one is its own note when it qualifies
  *   (`readCardRefundNoteShare`), so a canonical note already on the payment
- *   cannot swallow it. The others, on a bank transfer, are a duplicate
- *   capture's or a superseded intent's refund, of money Xero never received.
- *   Each door records its refund the moment Stripe answers, so this sync is
+ *   cannot swallow it. A refund of a capture the booking's invoice never
+ *   received (a duplicate capture's, or a superseded intent's on a bank
+ *   transfer) never reaches here: `queueRecordedCardRefundNotes` asks
+ *   `findCapturesXeroNeverReceived` first and queues nothing for it (#4322),
+ *   whichever door made it. Each door records its refund the moment Stripe answers, so this sync is
  *   seldom the first to (ARCHITECTURE, "A later refund folded into the first
  *   note").
  */
