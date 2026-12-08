@@ -293,10 +293,13 @@ describe("the member credit-ledger key", () => {
     const executeRaw = vi.fn<(...args: unknown[]) => Promise<number>>(async () => 1);
     await lockMemberCreditLedger("m1", { $executeRaw: executeRaw } as unknown as Prisma.TransactionClient);
     expect(executeRaw.mock.calls[0]?.slice(1)).toEqual(["member-credit-ledger", "m1"]);
-    const queryRaw = vi.fn(async () => [{ held: true }]);
+    const queryRaw = vi.fn<(query: TemplateStringsArray, ...values: Prisma.Sql[]) => Promise<Array<{ held: boolean }>>>(
+      async () => [{ held: true }],
+    );
     await expect(assertMemberCreditLedgerLockHeld({ $queryRaw: queryRaw } as unknown as Prisma.TransactionClient, "m1", "test")).resolves.toBeUndefined();
     // The inspection must bind the same namespace and member id the acquire locks, or a held key reads as absent.
-    const inspected = Prisma.sql(queryRaw.mock.calls[0]![0] as TemplateStringsArray, ...(queryRaw.mock.calls[0]!.slice(1) as Prisma.Sql[]));
+    const [query, ...values] = queryRaw.mock.calls[0]!;
+    const inspected = Prisma.sql(query, ...values);
     expect(inspected.values).toEqual(["member-credit-ledger", "m1"]);
     expect(inspected.sql).toContain("hashtext(?)");
     const refused = { $queryRaw: vi.fn(async () => [{ held: false }]) } as unknown as Prisma.TransactionClient;
