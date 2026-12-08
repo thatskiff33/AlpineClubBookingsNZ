@@ -14,7 +14,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = process.cwd();
-const SURFACES = ["src/app/(admin)", "src/app/(finance)"];
+const SURFACES = ["src/app/(admin)", "src/app/(finance)", "src/components/admin"];
 
 // Every helper that answers "what may this person do as an admin".
 const ROLE_HELPERS = [

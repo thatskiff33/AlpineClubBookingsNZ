@@ -16,6 +16,7 @@ import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { getAiAssistantAvailability } from "@/lib/ai-assistant-config";
 import { adminHref } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+import { ADMIN_PREVIEW_LIVE } from "@/lib/admin-preview-release";
 import {
   ADMIN_MENU_ROLE_COOKIE,
   hubsForRoleMatrix,
@@ -80,7 +81,7 @@ export default async function AdminLayout({
         )
       : null;
   const previewOptions =
-    ADMIN_HUBS_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
+    ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview
     ? (await clubTime()).instantTime(preview.endsAt)
     : null;
@@ -168,7 +169,7 @@ export default async function AdminLayout({
                   </div>
                 </div>
               )}
-              {ADMIN_HUBS_LIVE && actorIsFullAdmin ? (
+              {ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? (
                 <AdminPreviewBar
                   options={previewOptions}
                   active={
