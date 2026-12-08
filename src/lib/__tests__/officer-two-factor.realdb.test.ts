@@ -33,6 +33,8 @@ const savedAuthSecret: { saved: boolean; value: string | undefined } = {
 };
 
 let prisma: PrismaClient;
+// The client the code under test writes through (see beforeAll).
+let appPrisma: PrismaClient;
 let officer: typeof import("@/lib/officer-two-factor");
 let officerGrace: typeof import("@/lib/officer-two-factor-grace");
 let reset: typeof import("@/lib/officer-factor-reset");
@@ -44,17 +46,36 @@ let twoFactor: typeof import("@/lib/two-factor");
   () => {
     beforeAll(async () => {
       assertSafeRaceDbUrl(RACE_DB_URL, LABEL);
-      // The shipped compose file runs PostgreSQL in Pacific/Auckland, so the
-      // code under test writes through connections in that zone (#4620).
-      const appUrl = new URL(RACE_DB_URL);
-      appUrl.searchParams.set("options", "-c timezone=Pacific/Auckland");
-      process.env.DATABASE_URL = appUrl.toString();
       savedAuthSecret.value = process.env.AUTH_SECRET;
       savedAuthSecret.saved = true;
       process.env.AUTH_SECRET ??= "officer-two-factor-race-secret";
 
-      const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] =
-        await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
+      const [
+        { PrismaClient: SeparatePrismaClient },
+        { createPrismaPgAdapter },
+        { PRISMA_CLIENT_GLOBAL_OMIT },
+      ] = await Promise.all([
+        import("@prisma/client"),
+        import("@/lib/prisma-adapter"),
+        import("@/lib/prisma-global-omit"),
+      ]);
+
+      // The shipped compose file runs PostgreSQL in Pacific/Auckland, so the
+      // code under test writes through connections in that zone (#4620). The
+      // app client is a process-wide singleton: inside the shared race run an
+      // earlier file has already built it without the zone, so changing
+      // DATABASE_URL here would not reach it. Give the code under test its own
+      // client, every pooled connection opened in that zone, and re-import it.
+      const appUrl = new URL(RACE_DB_URL);
+      appUrl.searchParams.set("options", "-c timezone=Pacific/Auckland");
+      appPrisma = new SeparatePrismaClient({
+        adapter: createPrismaPgAdapter(appUrl.toString()),
+        omit: PRISMA_CLIENT_GLOBAL_OMIT,
+      }) as unknown as PrismaClient;
+      await appPrisma.$connect();
+      vi.doMock("@/lib/prisma", () => ({ prisma: appPrisma }));
+      vi.resetModules();
+
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", "race-4618");
@@ -118,6 +139,9 @@ let twoFactor: typeof import("@/lib/two-factor");
           .catch(() => undefined);
         await prisma.$disconnect().catch(() => undefined);
       }
+      vi.doUnmock("@/lib/prisma");
+      vi.resetModules();
+      if (appPrisma) await appPrisma.$disconnect().catch(() => undefined);
       if (savedAuthSecret.saved) {
         if (savedAuthSecret.value === undefined) delete process.env.AUTH_SECRET;
         else process.env.AUTH_SECRET = savedAuthSecret.value;
@@ -141,8 +165,10 @@ let twoFactor: typeof import("@/lib/two-factor");
     // reset that far ahead refuses every new session until then.
     it("stamps the reset and the grace start at the app's instant, whatever the database's zone", async () => {
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
+      // Precondition, read through the writers' own client: its connections
+      // really are in a zone hours ahead of UTC.
       const { timezone } = (
-        await (await import("@/lib/prisma")).prisma.$queryRaw<{ timezone: string }[]>`
+        await appPrisma.$queryRaw<{ timezone: string }[]>`
           SELECT current_setting('TimeZone') AS timezone`
       )[0]!;
       expect(timezone).toBe("Pacific/Auckland");
