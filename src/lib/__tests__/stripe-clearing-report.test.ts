@@ -184,7 +184,7 @@ describe("buildStripeClearingReport (#5069)", () => {
     expect(nzd!.proof).toEqual({ journalMatchedCents: 0, listedCents: 0, stripeMovementCents: 0, differenceCents: 0, disagreements: [], journalOnlyCents: 0 });
     expect(report.verdict).toBe("BALANCED");
     expect(report.coding.BANK.note).toMatch(/Not a setting yet/);
-    expect(report.coding.INPUT_GST).toMatchObject({ mappingKey: "stripeFeeInputGst", code: null, note: expect.stringMatching(/not used/) });
+    expect(report.coding.INPUT_GST).toMatchObject({ mappingKey: "stripeFeeInputGst", code: null, note: expect.stringMatching(/from now on/) });
 
     // Without the R16 the fee is listed for posting; without the R17 the payout is listed: still balanced, never matched.
     const unposted = legs.slice(0, 1);
@@ -202,9 +202,10 @@ describe("buildStripeClearingReport (#5069)", () => {
     ]);
   });
 
-  it("says the input-GST account is unused until the club posts fee tax there, and then only until a code is set", () => {
+  it("says new fees keep tax on Stripe fees, and that a fee already posted to input GST still needs a code", () => {
     const unused = buildStripeClearingReport(scenario());
-    expect(unused.coding.INPUT_GST.note).toMatch(/not used/);
+    expect(unused.coding.INPUT_GST.note).toMatch(/from now on/);
+    expect(unused.coding.INPUT_GST.note).toMatch(/already posted/);
     expect(unused.coding.BANK.note).toMatch(/Not a setting yet/);
     const unset = buildStripeClearingReport({ ...scenario(), feeTaxTreatment: "INPUT_GST" });
     expect(unset.coding.INPUT_GST.note).toMatch(/No Xero account is set/);

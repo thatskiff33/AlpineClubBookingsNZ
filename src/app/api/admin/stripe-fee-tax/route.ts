@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { isSingletonUpsertContention } from "@/lib/prisma-errors";
 import { requireAdmin } from "@/lib/session-guards";
 import { STRIPE_FEE_TAX_TREATMENTS } from "@/lib/stripe-fee-tax-treatment";
+import { readStripeProviderPostingSwitch } from "@/lib/stripe-provider-posting-settings";
 import {
   readStripeFeeTaxTreatment,
   saveStripeFeeTaxTreatment,
@@ -24,8 +25,9 @@ import {
  * `finance:edit`, and declared in `REVIEWED_PERMISSION_DIVERGENCES`.
  *
  * The confirmation is enforced here, not only on the card. The save never
- * turns Stripe fee postings on. Contention on the one settings row answers
- * 503 (`isSingletonUpsertContention`).
+ * turns Stripe fee postings on. `GET` also says whether that recording is
+ * already on, so the card does not claim it is off. Contention on the one
+ * settings row answers 503 (`isSingletonUpsertContention`).
  */
 
 const saveSchema = z.object({
@@ -36,8 +38,11 @@ const saveSchema = z.object({
 export async function GET() {
   const guard = await requireAdmin({ permission: { area: "finance", level: "view" } });
   if (!guard.ok) return guard.response;
-  const treatment = await readStripeFeeTaxTreatment();
-  return NextResponse.json({ treatment });
+  const [treatment, postings] = await Promise.all([
+    readStripeFeeTaxTreatment(),
+    readStripeProviderPostingSwitch(prisma),
+  ]);
+  return NextResponse.json({ treatment, recordingEnabled: postings.enabled });
 }
 
 export async function PUT(request: Request) {

@@ -114,6 +114,20 @@ describe("postStripeProviderFact plans", () => {
     expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")?.amountCents).toBe(59);
   });
 
+  it("credits input GST when Stripe returns the tax on a refunded fee", async () => {
+    await postStripeProviderFact({} as never, { ...context, stripeFeeTaxTreatment: "INPUT_GST" }, fact({
+      kind: "FEE", type: "refund", amountCents: -1_000, feeCents: -59, netCents: -941,
+      feeDetails: [
+        { type: "stripe_fee", amount: -50, currency: "nzd", description: null, application: null },
+        { type: "tax", amount: -9, currency: "nzd", description: "GST", application: null },
+      ],
+    }));
+    const event = mockPostEvent.mock.calls[0][2] as { legs: Array<{ account: string; side: string; amountCents: number; evidence: { component?: string } }> };
+    expect(event.legs.find((leg) => leg.account === "INPUT_GST")).toMatchObject({ side: "CREDIT", amountCents: 9, evidence: { component: "tax" } });
+    expect(event.legs.find((leg) => leg.account === "STRIPE_FEES")).toMatchObject({ side: "CREDIT", amountCents: 50, evidence: { component: "stripe_fee" } });
+    expect(event.legs.find((leg) => leg.account === "STRIPE_CLEARING")).toMatchObject({ side: "DEBIT", amountCents: 59 });
+  });
+
   it("posts a payout's amount to the bank and a return the other way", async () => {
     await postStripeProviderFact({} as never, context, fact({ kind: "PAYOUT", type: "payout", amountCents: -8_000, feeCents: 0, feeDetails: [] }));
     const payout = mockPostEvent.mock.calls[0][2] as { kind: string; legs: Array<{ account: string; side: string; amountCents: number }> };

@@ -6,7 +6,7 @@ import type { StoredFeeDetail } from "../../stripe-balance-evidence";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { journalKeysOfStripeClearingLegs } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
-import { stripeFeeComponentAccount } from "../../stripe-fee-tax-treatment";
+import { DEFAULT_STRIPE_FEE_TAX_TREATMENT, stripeFeeComponentAccount } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
 import type { MemberMoneyPosting } from "./store";
 
@@ -176,7 +176,7 @@ export async function postStripeProviderFact(
   if (fact.kind === "FEE") {
     const eventKey = memberMoneyEventKeys.stripeFee(fact.id);
     if (fact.feeCents === 0) throw new MemberMoneyPlanError([`balance transaction ${fact.id} carries no fee`]);
-    const treatment = context.stripeFeeTaxTreatment ?? "STRIPE_FEES";
+    const treatment = context.stripeFeeTaxTreatment ?? DEFAULT_STRIPE_FEE_TAX_TREATMENT;
     const fees: MemberMoneyAmountLeg[] = feeComponents(fact).map((component) => ({
       type: "amount", account: stripeFeeComponentAccount(treatment, component.type), side: sideOf(component.amountCents), amountCents: Math.abs(component.amountCents),
       evidence: { ...transaction, component: component.type, description: component.description },

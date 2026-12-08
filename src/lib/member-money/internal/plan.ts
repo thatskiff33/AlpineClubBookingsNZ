@@ -11,7 +11,11 @@ import { ClubTaxTreatmentUnavailableError, clubTaxTreatmentOn, type ClubTaxSched
 import { isCalendarDate, type CalendarDate, type Instant, type ClubTimeZone } from "../../club-time";
 import { MAX_INTEGER_CENTS } from "../../money-input";
 import { stableDigest, stableStringify } from "../../stable-digest";
-import { stripeFeeBatchShapeProblem, type StripeFeeTaxTreatment } from "../../stripe-fee-tax-treatment";
+import {
+  DEFAULT_STRIPE_FEE_TAX_TREATMENT,
+  stripeFeeBatchShapeProblem,
+  type StripeFeeTaxTreatment,
+} from "../../stripe-fee-tax-treatment";
 import { formatCentsPlain } from "../../utils";
 import { DEBTOR_ACCOUNTS, isTaxedRevenue, MEMBER_MONEY_ACCOUNTS, type TaxedRevenueAccount } from "./accounts";
 import { capProblem, MEMBER_MONEY_CAP_PROBLEMS } from "./cap-problems";
@@ -392,7 +396,7 @@ function providerFactShapeProblems(context: MemberMoneyPostingContext, plan: Mem
   const label = isFee ? "a FEE batch" : "a provider-fact TRANSFER";
   const count = (account: MemberMoneyAccount) => plan.legs.filter((leg) => leg.account === account).length;
   if (isFee) {
-    const shape = stripeFeeBatchShapeProblem(context.stripeFeeTaxTreatment ?? "STRIPE_FEES", plan.legs);
+    const shape = stripeFeeBatchShapeProblem(context.stripeFeeTaxTreatment ?? DEFAULT_STRIPE_FEE_TAX_TREATMENT, plan.legs);
     if (shape) problems.push(shape);
   } else if (plan.legs.length !== 2 || count("BANK") !== 1 || count("STRIPE_CLEARING") !== 1) {
     problems.push(`${label} posts exactly one bank leg and one Stripe clearing leg`);

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
+import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access"
 
 /**
  * The Stripe fee GST card (#4520): the choice loads read-only, Edit reveals
@@ -30,13 +31,17 @@ function signInAs(accessRoles: string[]) {
   session.value = { status: "authenticated", data: { user: { id: "member-1", accessRoles, canLogin: true } } }
 }
 
-function serve(treatment: "STRIPE_FEES" | "INPUT_GST", write?: { status: number; body: object }) {
+function serve(
+  treatment: "STRIPE_FEES" | "INPUT_GST",
+  write?: { status: number; body: object },
+  recordingEnabled = false,
+) {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (String(url).includes("club-tax")) {
       return { ok: true, status: 200, json: async () => ({ state: { periods: [], earliestChangeDate: "2026-07-02", xeroIntegration: false, xeroRevenueRates: [] } }) }
     }
     if (write && init?.method === "PUT") return { ok: write.status < 300, status: write.status, json: async () => write.body }
-    return { ok: true, status: 200, json: async () => ({ treatment }) }
+    return { ok: true, status: 200, json: async () => ({ treatment, recordingEnabled }) }
   })
 }
 
@@ -51,6 +56,7 @@ describe("the Stripe fee GST choice", () => {
   it("shows the default as read-only, and saves input GST only after the adviser tick", async () => {
     serve("STRIPE_FEES", { status: 200, body: { treatment: "INPUT_GST" } })
     render(<StripeFeeTaxCard />)
+    expect(await screen.findByText(/Recording those fees is still turned off/)).toBeInTheDocument()
     expect(await screen.findByText(/stays inside the Stripe fees expense/)).toBeInTheDocument()
     expect(screen.queryByRole("radio")).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
@@ -83,6 +89,13 @@ describe("the Stripe fee GST choice", () => {
     expect(await screen.findByText(/nothing to save/)).toBeInTheDocument()
   })
 
+  it("says recording is on only when the fee-posting switch is on", async () => {
+    serve("STRIPE_FEES", undefined, true)
+    render(<StripeFeeTaxCard />)
+    expect(await screen.findByText(/Recording those fees is turned on/)).toBeInTheDocument()
+    expect(screen.queryByText(/still turned off/)).not.toBeInTheDocument()
+  })
+
   it("keeps Edit unavailable when the choice did not load, so the default is not saved over a real one", async () => {
     fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({ error: "nope" }) }))
     render(<StripeFeeTaxCard />)
@@ -92,6 +105,13 @@ describe("the Stripe fee GST choice", () => {
 })
 
 describe("who can change it", () => {
+  it("tells a finance viewer who opens the card on its own that the change needs Full Admin", async () => {
+    signInAs(["FINANCE_USER"])
+    render(<StripeFeeTaxCard />)
+    expect(await screen.findByText(ADMIN_FULL_ADMIN_ONLY_ACTION_REASON)).toBeInTheDocument()
+    expect(screen.queryByText(/can view this area but cannot make changes/)).not.toBeInTheDocument()
+  })
+
   it("shows one explanation for a finance viewer, covering both cards, and no save", async () => {
     signInAs(["FINANCE_USER"])
     render(<GstPageSections />)

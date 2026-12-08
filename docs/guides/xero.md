@@ -331,6 +331,13 @@ that books card fees to an overhead account, such as Bank Fees, can choose it.
 Save still refuses an account that is not an expense account at all, such as a
 bank or liability account.
 
+**GST on Stripe fees** is the account for the GST Stripe adds to its fee, and
+only when Finance → GST records that tax separately from the fee. It lists
+liability accounts and current assets, which an expense mapping does not. Leave
+it unset while that tax stays inside the Stripe fees expense, and ask the
+club's adviser which account to use when it does not. See
+[GST on Stripe fees](gst.md#gst-on-stripe-fees).
+
 **Goodwill & Write-Offs**, also optional, is the expense account for account
 credit an officer grants as goodwill, so the accounts show what the club chose
 not to collect apart from its refunds. Until you choose an account, goodwill
@@ -921,7 +928,7 @@ keeps the pause on until it is checked too. How it works:
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
 | Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
-| GST (Finance → GST) | Record the club's GST periods: registration, rate, Xero tax code and GST return record | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment ([guide](gst.md)) |
+| GST (Finance → GST) | Record the club's GST periods, and where the GST on Stripe's fee is recorded | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment; fee tax already in the journal stays as posted ([guide](gst.md)) |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
 | Members with no Xero contact | Dry run over unlinked members, then create or link in small batches | Finance edit to create; needs a Contact Sync first; schools and ambiguous rows are never acted on; the batch size is shown on the button |

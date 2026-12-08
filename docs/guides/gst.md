@@ -97,11 +97,12 @@ for that confirmation.
 Only a Full Admin can change it. Anyone with finance view can see it.
 
 Fees already in the journal stay as they were posted. Changing the choice
-affects fees recorded after the change. Recording Stripe fees in the journal
-is still turned off until the club is ready; see
-[Maintenance](../MAINTENANCE.md).
+affects fees recorded after the change. The card says whether those fees are
+being recorded. Recording starts off, and turning it on is a separate step;
+see [Maintenance](../MAINTENANCE.md).
 
 When the tax is recorded separately, set the Xero account **GST on Stripe
 fees** on the Xero account mappings screen before an export would send that
 leg. Leave it unset while the tax stays inside the fee. The Stripe clearing
-report names the account, and says when it is not in use.
+report names the account. While new fees keep the tax on the Stripe fees leg,
+it says so, and that a fee already posted to input GST still needs the code.

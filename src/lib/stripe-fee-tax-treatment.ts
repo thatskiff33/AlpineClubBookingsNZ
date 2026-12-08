@@ -78,10 +78,13 @@ export function stripeFeeBatchShapeProblem(
 /**
  * The clearing report's note on the input-GST coding row. Undefined when the
  * club posts fee tax separately and a Xero account is set, so the row shows
- * the code alone.
+ * the code alone. The other treatment does not say the account is unused:
+ * fees already posted there still need a code after the club switches back.
  */
 export function stripeFeeTaxCodingNote(treatment: StripeFeeTaxTreatment, code: string | null): string | undefined {
-  if (treatment !== "INPUT_GST") return "Fee tax stays on the Stripe fees leg, so this account is not used.";
+  if (treatment !== "INPUT_GST") {
+    return "Fees recorded from now on keep this tax on the Stripe fees leg. A fee already posted to this account still needs its Xero code.";
+  }
   if (code === null) return "No Xero account is set for GST on Stripe fees. Set it before an export sends this leg.";
   return undefined;
 }

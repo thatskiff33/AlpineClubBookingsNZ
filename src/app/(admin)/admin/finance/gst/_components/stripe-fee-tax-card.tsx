@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Radio } from "@/components/ui/radio"
-import { useFullAdminEditAccess } from "@/hooks/use-admin-area-edit-access"
+import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON, useFullAdminEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { loadRefusalFromResponse, saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
 import {
   DEFAULT_STRIPE_FEE_TAX_TREATMENT,
@@ -37,6 +37,8 @@ type Draft = {
   treatment: StripeFeeTaxTreatment
   acknowledged: boolean
   loaded: boolean
+  /** Whether the separate job that records Stripe fees in the journal is on. */
+  recordingEnabled: boolean
 }
 
 const CHOICES: readonly { value: StripeFeeTaxTreatment; title: string; detail: string }[] = [
@@ -48,7 +50,7 @@ const CHOICES: readonly { value: StripeFeeTaxTreatment; title: string; detail: s
   {
     value: "INPUT_GST",
     title: "Post the tax as input GST",
-    detail: "That GST is recorded on its own, so a GST-registered club can claim it. The fee itself stays on the Stripe fees expense.",
+    detail: "That GST is recorded on its own, so a GST-registered club may be able to claim it. The fee itself stays on the Stripe fees expense.",
   },
 ]
 
@@ -64,13 +66,14 @@ export function StripeFeeTaxCard({
   const canEdit = useFullAdminEditAccess()
   const choiceName = useId()
   const section = useSectionEditState<Draft>({
-    initial: { treatment: DEFAULT_STRIPE_FEE_TAX_TREATMENT, acknowledged: false, loaded: false },
+    initial: { treatment: DEFAULT_STRIPE_FEE_TAX_TREATMENT, acknowledged: false, loaded: false, recordingEnabled: false },
     load: async (signal) => {
       const response = await fetch(API_PATH, { signal })
       if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN)
-      const payload = (await response.json()) as { treatment?: unknown }
+      const payload = (await response.json()) as { treatment?: unknown; recordingEnabled?: unknown }
       if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(LOAD_FALLBACK)
-      return { treatment: payload.treatment, acknowledged: false, loaded: true }
+      if (typeof payload.recordingEnabled !== "boolean") throw new Error(LOAD_FALLBACK)
+      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: payload.recordingEnabled }
     },
     save: async (draft) => {
       const response = await fetch(API_PATH, {
@@ -81,7 +84,7 @@ export function StripeFeeTaxCard({
       if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK)
       const payload = (await response.json()) as { treatment?: unknown }
       if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
-      return { treatment: payload.treatment, acknowledged: false, loaded: true }
+      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: draft.recordingEnabled }
     },
     isDirty: (draft, saved) => draft.loaded && saved.loaded && draft.treatment !== saved.treatment,
     isValid: (draft) => draft.acknowledged,
@@ -111,10 +114,15 @@ export function StripeFeeTaxCard({
         <CardHeader>
           <CardTitle {...section.titleProps}>GST on Stripe fees</CardTitle>
           <CardDescription>
-            Where the GST Stripe charges on its fee is recorded, once fee postings are turned on. Check the choice
-            with the club&apos;s adviser. Fees already in the journal stay as they were posted. Recording those fees
-            is still turned off. The Xero account, when you post the tax separately, is &quot;GST on Stripe fees&quot;
-            on the Xero account mappings screen.
+            Where the GST Stripe charges on its fee is recorded. Check the choice with the club&apos;s adviser. Fees
+            already in the journal stay as they were posted.
+            {draft?.loaded
+              ? draft.recordingEnabled
+                ? " Recording those fees is turned on."
+                : " Recording those fees is still turned off."
+              : null}{" "}
+            The Xero account, when you post the tax separately, is &quot;GST on Stripe fees&quot; on the Xero account
+            mappings screen.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -163,6 +171,7 @@ export function StripeFeeTaxCard({
               type="button"
               canEdit={canEdit}
               describeReason={!ancestorRendersViewOnlyBanner}
+              readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
               variant="outline"
               disabled={!draft?.loaded}
               onClick={section.startEditing}
@@ -176,6 +185,7 @@ export function StripeFeeTaxCard({
                 type="button"
                 canEdit={canEdit}
                 describeReason={!ancestorRendersViewOnlyBanner}
+                readOnlyReason={ADMIN_FULL_ADMIN_ONLY_ACTION_REASON}
                 disabled={!section.dirty || !section.valid || section.saving}
                 onClick={() => void section.save()}
               >
