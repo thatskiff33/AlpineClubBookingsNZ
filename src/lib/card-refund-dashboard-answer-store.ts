@@ -11,7 +11,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
-  dashboardDebtRaisedSecond,
+  debtRaisedByRefund,
   decideDashboardRefunds,
   dashboardRefundsHolding,
   type DashboardDebtView,
@@ -32,6 +32,7 @@ import {
   isOpenCardRefundOperationStatus,
   OPEN_CARD_REFUND_OPERATION_WHERE,
   parseRefundAllocationPlan,
+  stripeSecondOf,
 } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isOrganiserChildRefundKey, ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
@@ -176,6 +177,29 @@ export function sliceResendsAFailure(
   return slice ? cardRefundSliceFailedRefundIds(operation, slice).length > 0 : false;
 }
 
+/**
+ * The one write of an answer's mark, for the automatic match and an officer's
+ * answer: a compare-and-set on the status, attempts and plan read. It never
+ * closes the row (INV-PAY-149): an exhausted row whose every slice is marked
+ * is closed with Nothing left owed, under lock(1). False when the claim lost.
+ */
+export async function writeAnsweredPlan(
+  tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">,
+  operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue },
+  plan: readonly RefundAllocationSlice[],
+): Promise<boolean> {
+  const written = await tx.paymentRecoveryOperation.updateMany({
+    where: {
+      id: operation.id,
+      status: operation.status as PaymentRecoveryOperationStatus,
+      attempts: operation.attempts,
+      ...onPlanWhere(operation.allocationPlan),
+    },
+    data: { allocationPlan: plan as unknown as Prisma.InputJsonValue },
+  });
+  return written.count === 1;
+}
+
 export function markSlice(plan: RefundAllocationSlice[], index: number, refundId: string): RefundAllocationSlice[] | null {
   const slice = plan[index];
   if (!slice) return null;
@@ -287,18 +311,7 @@ export async function applyDashboardRefundAnswers(
   for (const [operationId, plan] of plans) {
     const operation = operations.find((row) => row.id === operationId);
     if (!operation) continue;
-    // No answer closes a row (INV-PAY-149): an exhausted row whose every
-    // slice is marked is closed with Nothing left owed, under lock(1).
-    const written = await tx.paymentRecoveryOperation.updateMany({
-      where: {
-        id: operation.id,
-        status: operation.status as PaymentRecoveryOperationStatus,
-        attempts: operation.attempts,
-        ...onPlanWhere(operation.allocationPlan),
-      },
-      data: { allocationPlan: plan as unknown as Prisma.InputJsonValue },
-    });
-    if (written.count !== 1) throw new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)");
+    if (!(await writeAnsweredPlan(tx, operation, plan))) throw new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)");
   }
   await writeDecisions(tx, {
     paymentId: input.paymentId,
@@ -473,7 +486,7 @@ async function dashboardRefundCreatedSeconds(stripeRefundIds: readonly string[])
   });
   return new Map(
     recorded.flatMap((refund) =>
-      refund.stripeCreatedAt ? [[refund.stripeRefundId, Math.floor(refund.stripeCreatedAt.getTime() / 1000)] as const] : [],
+      refund.stripeCreatedAt ? [[refund.stripeRefundId, stripeSecondOf(refund.stripeCreatedAt)] as const] : [],
     ),
   );
 }
@@ -521,7 +534,7 @@ export async function dashboardRefundChoicesByOperation(
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || dashboardDebtRaisedSecond(row.raisedAtMs) <= createdSeconds;
+      const inTime = createdSeconds === undefined || debtRaisedByRefund(row.raisedAtMs, createdSeconds);
       if (!answer.answered) {
         if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
       } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });

@@ -13,6 +13,7 @@ import {
   debtView,
   markSlice,
   sliceResendsAFailure,
+  writeAnsweredPlan,
   writeDecisions,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
@@ -22,7 +23,7 @@ import {
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
 } from "@/lib/card-refund-dead-row";
-import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -107,7 +108,7 @@ export async function answerDashboardRefund(input: {
     const view: DashboardRefundView = {
       id: prior.stripeRefundId,
       amountCents: prior.amountCents,
-      createdSeconds: Math.floor((recorded?.stripeCreatedAt ?? operation.createdAt).getTime() / 1000),
+      createdSeconds: stripeSecondOf(recorded?.stripeCreatedAt ?? operation.createdAt),
       outsideAppCounted: true,
       refused: false,
     };
@@ -138,16 +139,7 @@ export async function answerDashboardRefund(input: {
       if (sliceResendsAFailure(operation, plan, sliceIndex)) throw new DeadCardRefundActionError(RESENDS_FAILURE, 409);
       const next = plan ? markSlice(plan, sliceIndex, prior.stripeRefundId) : null;
       if (!next) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-      const written = await tx.paymentRecoveryOperation.updateMany({
-        where: {
-          id: operation.id,
-          status: operation.status as PaymentRecoveryOperationStatus,
-          attempts: operation.attempts,
-          ...onPlanWhere(operation.allocationPlan),
-        },
-        data: { allocationPlan: next as unknown as Prisma.InputJsonValue },
-      });
-      if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+      if (!(await writeAnsweredPlan(tx, operation, next))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     }
     await writeDecisions(tx, {
       paymentId: prior.paymentId,

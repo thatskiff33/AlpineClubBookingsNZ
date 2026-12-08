@@ -13,7 +13,7 @@ import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
-import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
@@ -191,7 +191,7 @@ export async function preflightCardRefundResend({
           !recorded.readAsRefused.includes(refund.id) &&
           !matched.has(refund.id) &&
           cardRefundDoorOf(refund.metadata) === "outside-app" &&
-          refund.created >= Math.floor(operation.createdAt.getTime() / 1000)) {
+          refund.created >= stripeSecondOf(operation.createdAt)) {
           unexpected.push(refund.id);
         }
       }

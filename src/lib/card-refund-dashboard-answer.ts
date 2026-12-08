@@ -15,6 +15,8 @@
  * nothing: only an officer does that.
  */
 
+import { operationWindowTakes, sliceTakes } from "@/lib/open-card-refund-owed";
+
 export type DashboardRefundView = {
   id: string;
   amountCents: number;
@@ -61,9 +63,22 @@ export type DashboardRefundDecision =
 
 export type DashboardRefundCandidate = { operationId: string; sliceIndex: number | null };
 
-/** The debt's raise, in the whole seconds the hold already compares (INV-PAY-145). */
-export function dashboardDebtRaisedSecond(raisedAtMs: number): number {
-  return Math.floor(raisedAtMs / 1000);
+/**
+ * The owed attribution's window (`operationWindowTakes`): the refund was made
+ * by Stripe no earlier than the debt was raised, floored to its second.
+ */
+export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: number): boolean {
+  const madeAt = new Date(refundCreatedSeconds * 1000);
+  return operationWindowTakes({ createdAt: new Date(raisedAtMs), status: "PENDING", succeededAt: null }, { createdAt: madeAt, stripeCreatedAt: madeAt });
+}
+
+/** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
+function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
+  return sliceTakes(
+    { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, exact: true, filledCents: 0, ...(slice.markedRefundId ? { madeRefundId: slice.markedRefundId } : {}) },
+    { paymentTransactionId: chargeId, amountCents: refund.amountCents },
+    refund.amountCents,
+  );
 }
 
 function sameCandidate(left: DashboardRefundCandidate, right: DashboardRefundCandidate): boolean {
@@ -89,13 +104,11 @@ export function dashboardRefundCandidates(
 ): DashboardRefundCandidate[] {
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
-    if (dashboardDebtRaisedSecond(debt.raisedAtMs) > refund.createdSeconds) continue;
+    if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
     const onCharge = debt.slices.filter((slice) => slice.paymentTransactionId === chargeId);
     if (onCharge.length > 0) {
       for (const slice of onCharge) {
-        if (slice.markedRefundId) continue;
-        if (slice.amountCents !== refund.amountCents) continue;
-        found.push({ operationId: debt.operationId, sliceIndex: slice.index });
+        if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
       }
       continue;
     }
@@ -163,7 +176,7 @@ export function decideDashboardRefunds(input: {
       sharesCharge = input.debts.some(
         (debt) =>
           debt.operationId !== whole.operationId &&
-          dashboardDebtRaisedSecond(debt.raisedAtMs) <= refund.createdSeconds &&
+          debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) &&
           debt.slices.some((slice) => slice.paymentTransactionId === input.chargeId),
       );
     }
@@ -171,7 +184,7 @@ export function decideDashboardRefunds(input: {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }
-    const debtInWindow = input.debts.some((debt) => dashboardDebtRaisedSecond(debt.raisedAtMs) <= refund.createdSeconds);
+    const debtInWindow = input.debts.some((debt) => debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds));
     decisions.set(refund.id, own.length > 0 || debtInWindow ? { kind: "ask" } : { kind: "ignore" });
   }
   return decisions;
@@ -191,7 +204,7 @@ export function dashboardRefundsHolding(
   for (const refund of refunds) {
     if (decisions.get(refund.id)?.kind !== "ask") continue;
     for (const debt of debts) {
-      if (dashboardDebtRaisedSecond(debt.raisedAtMs) > refund.createdSeconds) continue;
+      if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
       const ids = holding.get(debt.operationId) ?? [];
       if (!ids.includes(refund.id)) ids.push(refund.id);
       holding.set(debt.operationId, ids);
