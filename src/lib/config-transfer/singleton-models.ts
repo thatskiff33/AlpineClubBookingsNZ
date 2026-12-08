@@ -248,6 +248,13 @@ export const MODEL_LEVEL_EXCLUSIONS: Record<string, string> = {
     "a target club's job at the source club's mailbox with no password for it, or " +
     "hand it a foreign read position; a fresh import keeps the target's own " +
     "mailbox, and a target with none reads nothing (fail-closed) — instance-local",
+  StripeProviderPostingSettings:
+    "whether THIS install posts Stripe fees and payouts into its member-money " +
+    "journal, and the instant that posting starts from (#4520). The instant is " +
+    "this journal's own start: importing it would turn a target's postings on, " +
+    "or post payouts of money that journal never held. A fresh import keeps the " +
+    "target's own switch, and a target with none stays off (fail-closed) — " +
+    "instance-local",
 };
 
 /**
