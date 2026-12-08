@@ -92,9 +92,10 @@ export type PaidAnotherWayXeroPlan =
       /**
        * #4381 (owner, 28 Nov 2026), with `receipt: null`: the credit-release
        * sweep holds the capture, so nothing is queued and no note follows
-       * until #4380. The close keeps its waiting key, so its note follows once
-       * an invoice in Xero names the capture: the dialog says so and never to
-       * record it by hand (`after-credit-release`), and the repair tool names
+       * until the sweep records it. The close keeps its waiting key, so its
+       * note follows once the sweep's payment records the capture (#4380):
+       * the dialog says so and never to record it by hand
+       * (`after-credit-release`), and the repair tool names
        * the close as waiting, not as one to record by hand.
        */
       creditReleaseSweep?: true;
@@ -126,7 +127,7 @@ export type PaidAnotherWayXeroPromise =
   | "after-receipt-on-its-way"
   | "after-receipt-failed"
   | "after-receipt-held-for-officer"
-  /** #4381: the credit-release sweep holds the capture; the note follows once an invoice names it (#4380). */
+  /** #4381: the credit-release sweep holds the capture; the note follows once the sweep records it. */
   | "after-credit-release";
 
 export function paidAnotherWayXeroPromise(plan: PaidAnotherWayXeroPlan): PaidAnotherWayXeroPromise {
@@ -160,7 +161,9 @@ export function paidAnotherWayXeroPromise(plan: PaidAnotherWayXeroPlan): PaidAno
  *   the one invoice in Xero recording the whole capture: the note is queued
  *   `now` against it, never for more than it records
  *   (`readLateCaptureRecordedElsewhere`); the credit-release sweep's hold
- *   waits with nothing queued until #4380 (`creditReleaseSweep`);
+ *   waits with nothing queued until the sweep records it (`creditReleaseSweep`),
+ *   and once it has recorded the whole capture (#4380) the verdict names its
+ *   invoice and the note is queued `now`;
  * - any other: the payment's kept late-capture invoice, else its own invoice
  *   (`findKeptLateCaptureInvoiceIdForPayment` ?? `payment.xeroInvoiceId`):
  *   `now`, or `none` without one.
@@ -276,7 +279,7 @@ async function lateCaptureReceiptPlan(
   if (recordCents === 0 || !capture) return { xeroRefundNote: "none" };
   const document = await paidAnotherWayReceiptDocument(db, { task, paymentIntentId, capture, recordCents, lockAnchor });
   if (document.kind === "none") return { xeroRefundNote: "none" };
-  // #4381: only the credit-release sweep's hold reaches here (owner: unchanged until #4380).
+  // #4381: only the credit-release sweep's hold reaches here, until the sweep records it.
   if (document.kind === "recorded-elsewhere") return { xeroRefundNote: "after-receipt", receipt: null, creditReleaseSweep: true };
   return {
     xeroRefundNote: "after-receipt",
@@ -403,7 +406,7 @@ export type PaidAnotherWayXeroQueued =
   | "refund-note-after-failed-receipt"
   | "receipt-held-for-officer"
   | "stripe-reversal-and-bank-note"
-  /** #4381: the credit-release sweep holds the capture; the waiting note follows its release (#4380). */
+  /** #4381: the credit-release sweep holds the capture; the waiting note follows once the sweep records it. */
   | "refund-note-after-credit-release"
   | "nothing";
 

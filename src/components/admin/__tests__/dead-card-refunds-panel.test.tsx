@@ -120,7 +120,7 @@ describe("the Paid another way dialog", () => {
     openDialog(row({ xeroRefundNote: "after-credit-release" }));
     expect(
       screen.getByText(
-        "No Xero refund credit note yet: this late card charge is held as released credit. One is queued automatically once that credit is released. Do not record this refund by hand in Xero, or it would be credited twice.",
+        "No Xero refund credit note yet: this late card charge paid for released credit, which the app first records as a payment on the booking's Xero invoice. The note is queued automatically once it has. Do not record this refund by hand in Xero, or it would be credited twice.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/record the refund there by hand/)).not.toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("the Paid another way dialog", () => {
 
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "Closed. $150.00 recorded as paid back in full. No Xero refund credit note yet: this late card charge is held as released credit. One is queued automatically once that credit is released. Do not record this refund by hand in Xero, or it would be credited twice.",
+      "Closed. $150.00 recorded as paid back in full. No Xero refund credit note yet: this late card charge paid for released credit, which the app first records as a payment on the booking's Xero invoice. The note is queued automatically once it has. Do not record this refund by hand in Xero, or it would be credited twice.",
     );
   });
 

@@ -626,4 +626,6 @@ export interface LateCaptureCardRefundsByHandEntry {
   mayBeInXeroLabel: string;
   aboveRecordedCents: number;
   aboveRecordedLabel: string;
+  /** #4380: recorded by the credit-release sweep before this release noted its refunds; the treasurer checks them. */
+  sweptBeforeCutover?: true;
 }

@@ -32,11 +32,17 @@ import { findLateCapturePaymentIntents, readLateCaptureXeroReceipt } from "@/lib
  * answers those cents, and an officer records them by hand only if they
  * recorded the receipt's unrecorded part by hand. Only that figure is read
  * of such a capture: the rest is the note writer's.
+ *
+ * #4380 (the cut-over): a capture the credit-release sweep recorded before
+ * this release noted its card refunds reads as resolved by hand
+ * (`sweptBeforeCutover`), so its refunds are named here too, flagged, for the
+ * treasurer to check whether each was recorded by hand.
  */
 export interface LateCaptureCardRefundsByHand {
   byHandCents: number;
   mayBeInXeroCents: number;
   aboveRecordedCents: number;
+  sweptBeforeCutover?: true;
 }
 
 export async function readLateCaptureCardRefundsByHand(
@@ -45,12 +51,17 @@ export async function readLateCaptureCardRefundsByHand(
 ): Promise<Map<string, LateCaptureCardRefundsByHand>> {
   const found = new Map<string, LateCaptureCardRefundsByHand>();
   for (const paymentIntentId of await findLateCapturePaymentIntents(paymentIntentIds)) {
-    const { kind } = await readLateCaptureXeroReceipt(paymentIntentId);
-    if (kind === "none") continue;
+    const receipt = await readLateCaptureXeroReceipt(paymentIntentId);
+    if (receipt.kind === "none") continue;
     const unnoted = await readUnnotedLateCaptureCardRefunds(paymentId, paymentIntentId);
-    const left =
-      kind === "resolved-by-hand"
-        ? { byHandCents: unnoted.byHandCents, mayBeInXeroCents: unnoted.mayBeInXeroCents, aboveRecordedCents: 0 }
+    const left: LateCaptureCardRefundsByHand =
+      receipt.kind === "resolved-by-hand"
+        ? {
+            byHandCents: unnoted.byHandCents,
+            mayBeInXeroCents: unnoted.mayBeInXeroCents,
+            aboveRecordedCents: 0,
+            ...(receipt.sweptBeforeCutover ? { sweptBeforeCutover: true as const } : {}),
+          }
         : { byHandCents: 0, mayBeInXeroCents: 0, aboveRecordedCents: unnoted.aboveRecordedCents };
     if (left.byHandCents > 0 || left.mayBeInXeroCents > 0 || left.aboveRecordedCents > 0) found.set(paymentIntentId, left);
   }

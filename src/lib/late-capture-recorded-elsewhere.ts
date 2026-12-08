@@ -13,7 +13,13 @@ import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-pay
 /** What the reading below needs: the recorder's tables, and the payment's primary invoice. */
 export type RecordedElsewhereStore = Pick<
   Prisma.TransactionClient,
-  "bookingModification" | "manualRefundTask" | "payment" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
+  | "bookingModification"
+  | "manualRefundTask"
+  | "payment"
+  | "paymentRecoveryOperation"
+  | "paymentTransaction"
+  | "xeroObjectLink"
+  | "xeroSyncOperation"
 >;
 
 /**
@@ -32,8 +38,8 @@ export type RecordedElsewhereStore = Pick<
  *   own paying invoice billing at least the capture). `invoiceId` is its Xero
  *   id; `recordedCents` the gross capture.
  * - `credit-release-sweep`: the #4253 sweep records or holds it
- *   (`INV-ADDPAY-046`). Unchanged by #4381: the owner accepted that no note
- *   follows until #4380.
+ *   (`INV-ADDPAY-046`). Unchanged by #4381: no note follows until the sweep
+ *   records it, and then (#4380) the verdict reads the sweep's payment.
  * - `unidentified`: another writer records it, but not one document wholly
  *   in Xero: parts on two documents, a legacy gap row with no cents, an
  *   invoice not yet in Xero, or one whose figure cannot be read. The close

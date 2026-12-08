@@ -31,6 +31,7 @@ import type { Prisma } from "@prisma/client";
 import {
   creditReleaseSweptCents,
   readCreditReleaseCaptureShare,
+  readCreditReleaseCaptureShareAsSwept,
   type CreditReleaseCaptureShare,
 } from "@/lib/credit-release-capture-share";
 import { LIVE_KEPT_LATE_CAPTURE_INVOICE_WHERE } from "@/lib/late-capture-kept-xero-rules";
@@ -54,7 +55,7 @@ import {
 } from "@/lib/xero-primary-invoice-gap-anchors";
 
 
-export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction">;
+export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">;
 
 type SupplementaryOperation = {
   id: string;
@@ -114,6 +115,12 @@ export type CaptureRecorder =
        */
       alreadyRecordedCents: number;
       /**
+       * #4380: of `alreadyRecordedCents`, the credit-release sweep's share
+       * (absent where it has none). The receipt stores it on its plan, so the
+       * refund-note cap knows what the plan left to the sweep.
+       */
+      creditReleaseCents?: number;
+      /**
        * A paying invoice names this capture and what it bills cannot be read.
        * The receipt refuses; nothing is guessed.
        */
@@ -165,6 +172,10 @@ export function changeInvoiceBillsCapture(requestPayload: Prisma.JsonValue | nul
  * (#4253, `INV-ADDPAY-046`): the money of a credit-release request inside the
  * capture is recorded by the sweep against the booking's own invoice, so the
  * receipt records only the rest, and stands down where the sweep has all of it.
+ * #4380: that share as the sweep records it (`readCreditReleaseCaptureShareAsSwept`):
+ * only what the sweep's links already record for a late capture whose booking
+ * invoice the cancel cleared, and as captured for one refunded since that
+ * still owes its receipt.
  */
 export async function readCaptureRecorder(
   input: {
@@ -180,7 +191,7 @@ export async function readCaptureRecorder(
   // What a paying invoice bills could not be read: do not stand the receipt
   // down on a figure that was guessed.
   if (base.namingUnreadable) return base;
-  const share = await readCreditReleaseCaptureShare(input.paymentIntentId, store);
+  const share = await readCreditReleaseCaptureShareAsSwept(input.paymentIntentId, store);
   if (share.held) return { kind: "credit-release-sweep" };
   if (share.ownCents <= 0) return base;
   const capture = await store.paymentTransaction.findUnique({
@@ -189,7 +200,7 @@ export async function readCaptureRecorder(
   });
   const alreadyRecordedCents = base.alreadyRecordedCents + share.ownCents;
   if (alreadyRecordedCents >= (capture?.amountCents ?? 0)) return { kind: "credit-release-sweep" };
-  return { ...base, alreadyRecordedCents };
+  return { ...base, alreadyRecordedCents, creditReleaseCents: share.ownCents };
 }
 
 type NamingInvoice = SupplementaryOperation & { localModel: string | null; localId: string | null };

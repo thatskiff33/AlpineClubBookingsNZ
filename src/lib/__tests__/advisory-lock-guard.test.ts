@@ -1212,7 +1212,10 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // back, after member-lifecycle keys are already held; a miss is the existing
   // partner-share lodge 409, not a wait, so it adds no lodge-after-member edge.
   "src/lib/lodge-capacity-lock.ts": 2,
-  "src/lib/member-credit.ts": 1,
+  // The per-member credit-ledger key: `lockMemberCreditLedger`, moved here from
+  // `member-credit.ts` (which re-exports it) so the member-money store can
+  // assert the key without importing the credit module (#4517, M5a).
+  "src/lib/member-credit-ledger-lock.ts": 1,
   // #5204 (`INV-PAY-173`): `lockXeroCashCreditDocument` takes
   // `pg_advisory_xact_lock(hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>))`
   // - a NEW keyspace in its own namespace, keyed on one Xero overpayment or
@@ -2523,6 +2526,25 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
         "every participant provably shares one key — call the helper instead " +
         "of rebuilding the expression (INV-LOCK-002)."
     ).toEqual([]);
+  });
+
+  it("names the member credit-ledger key only in member-credit-ledger-lock.ts, and the journal store asserts it before reading a lot (#4517)", () => {
+    const offenders = sources
+      .filter(({ rel }) => rel !== "src/lib/member-credit-ledger-lock.ts")
+      .filter(({ text }) => stripComments(text).includes('"member-credit-ledger"'))
+      .map(({ rel }) => rel);
+    expect(offenders, "the per-member credit key is derived only in its leaf; take lockMemberCreditLedger instead").toEqual([]);
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    const caps = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/credit-caps.ts")?.text ?? "");
+    const check = caps.slice(caps.indexOf("export async function checkMemberCreditBatch("));
+    inOrder(check, ["await assertMemberCreditLedgerLockHeld(db, memberId,", "await postedCreditCents(", "throw new MemberMoneyPlanError("]);
+    const store = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/store.ts")?.text ?? "");
+    const write = store.slice(store.indexOf("export async function writeMemberMoneyBatch("));
+    inOrder(write, ["await replay(db, draft, false);", "await checkMemberCreditBatch(db, draft);", "await db.memberMoneyEvent.createMany("]);
   });
 });
 
