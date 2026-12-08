@@ -48,6 +48,11 @@ export interface AdditionalCaptureReceiptPlan {
    * that row's one invoice is `invoiceId`.
    */
   targetInvoiceIds?: string[];
+  /**
+   * #4380: the credit-release sweep's share the plan left out of
+   * `capturedCents` (0 where none). Absent on a row planned before #4380.
+   */
+  creditReleaseCents?: number;
 }
 
 export interface QueuedAdditionalCaptureReceiptOutboxPayload {
@@ -125,7 +130,12 @@ function readPlan(value: unknown): AdditionalCaptureReceiptPlan | null {
     }
     legs = parsed;
   }
-  if (plan.targetInvoiceIds === undefined) return { target, invoiceId, amountCents, capturedCents, date, legs };
+  const creditReleaseCents = readNumber(plan.creditReleaseCents);
+  if (plan.creditReleaseCents !== undefined && (creditReleaseCents === null || !Number.isInteger(creditReleaseCents) || creditReleaseCents < 0)) {
+    return null;
+  }
+  const share = creditReleaseCents === null ? {} : { creditReleaseCents };
+  if (plan.targetInvoiceIds === undefined) return { target, invoiceId, amountCents, capturedCents, date, legs, ...share };
   if (!Array.isArray(plan.targetInvoiceIds) || plan.targetInvoiceIds.some((id) => typeof id !== "string" || id.length === 0)) return null;
   const targetInvoiceIds = plan.targetInvoiceIds as string[];
   if (new Set(targetInvoiceIds).size !== targetInvoiceIds.length) return null;
@@ -135,7 +145,7 @@ function readPlan(value: unknown): AdditionalCaptureReceiptPlan | null {
     if (at < 0) return null;
     from = at + 1;
   }
-  return { target, invoiceId, amountCents, capturedCents, date, legs, targetInvoiceIds };
+  return { target, invoiceId, amountCents, capturedCents, date, legs, targetInvoiceIds, ...share };
 }
 
 /** What of a stored plan no invoice could take. */
