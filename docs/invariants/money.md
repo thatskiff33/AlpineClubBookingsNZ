@@ -1343,26 +1343,28 @@ Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-plan.test.ts`,
 
 The journal records a Stripe fee (R16) and a payout (R17) only from stored
 balance evidence, keyed `stripe-fee:<txn>`, `stripe-payout:<txn>`,
-`stripe-payout-return:<txn>`, never an amount or a time, so each posts once
-however often it is read. R16 posts the fee Stripe kept on a member capture or
-refund only once that item's R06 or R12 is in the journal, in journal currency:
-one leg per `fee_details` component, either side, against one Stripe clearing
-leg. Stripe's `tax` component is never member GST.
+`stripe-payout-return:<txn>`, never an amount or a time, so each posts once.
+R16 posts the fee Stripe kept on a member capture or refund once that item's
+R06 or R12 is journalled, in journal currency: one leg per `fee_details`
+component, either side, against one Stripe clearing leg. Stripe's `tax`
+component is never member GST.
 `StripeProviderPostingSettings.feeTaxTreatment` chooses its account: absent or
-`STRIPE_FEES` keeps it a Stripe fees leg; `INPUT_GST` posts that component to
-the input-GST account only when the fee's own date falls in a GST-registered
-period, and otherwise keeps it a Stripe fees leg. A club not registered for GST
-cannot record input GST here. The plan builder refuses a FEE that does not
-match the treatment in force, and any other shape for a FEE or a provider-fact
-TRANSFER: no debtor, obligation or application. Postings stay off until the
-owner confirms that choice and the other activation preconditions. R17 posts Dr
-Bank, Cr Stripe clearing for the payout amount once the stored head is PAID,
-manual payouts included, only on or after the instant frozen the first time
-postings were turned on (it does not move); the return is the opposite only
-after that R17. A dispute, a payment the app did not create and a fee charged
-on its own post nothing. Each fact posts in its own short transaction with no
-lock. A plan refusal or conflict is named and the run goes on; any other error
-is raised after facts already posted, and that cron row records a failure.
+`STRIPE_FEES` keeps it a Stripe fees leg; `INPUT_GST` posts it to input GST
+only for a GST-registered fee date, otherwise on the fee. A club not registered
+for GST cannot record input GST here. An unread GST history refuses the fee,
+not a payout or its return. Saving input GST while postings are on is refused
+unless that save confirms the previous version has drained. The plan builder
+refuses a FEE that does not match the treatment in force, and any other shape
+for a FEE or provider-fact TRANSFER: no debtor, obligation or application.
+Postings stay off until the owner confirms that choice and the other activation
+preconditions. R17 posts Dr Bank, Cr Stripe clearing for the payout amount once
+the stored head is PAID, manual payouts included, only from the frozen start,
+which does not move; the return is the
+opposite only after that R17. A dispute, a payment the app did not create and
+a fee charged on its own post nothing. Each fact posts in its own short
+unlocked transaction. A plan refusal or conflict is named and the run goes
+on; any other error is raised after facts already posted, and the cron row
+fails.
 Pins: `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
 `stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`,
 `stripe-provider-fact-clock.test.ts`.

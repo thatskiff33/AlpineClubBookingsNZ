@@ -56,7 +56,8 @@ rate or Xero code on any date:
   counts how many have nights after the date.
 - A change to past dates is saved only if it ends before today and no booking,
   subscription, entrance fee or account credit grant was charged in the dates it
-  changes. Otherwise the page says how many were, and nothing is saved.
+  changes. A Stripe fee already recorded as input GST in those dates counts
+  too, on the fee's own date. Otherwise the page says how many were, and nothing is saved.
 
 To record a past gap in registration, add the period that follows the gap first,
 then the gap. For example, a club registered since 2010, unregistered from
@@ -100,7 +101,10 @@ Only a Full Admin can change it. Anyone with finance view can see it.
 Fees already in the journal stay as they were posted. Changing the choice
 affects fees recorded after the change. The card says whether those fees are
 being recorded. Recording starts off, and turning it on is a separate step;
-see [Maintenance](../MAINTENANCE.md).
+see [Maintenance](../MAINTENANCE.md). If recording is already on, saving input
+GST also asks you to confirm the previous version of the application has
+finished, because that version cannot read a journal line on the input-GST
+account.
 
 When the tax is recorded separately, set the Xero account **GST on Stripe
 fees** on the Xero account mappings screen before an export would send that

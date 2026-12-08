@@ -1094,11 +1094,14 @@ to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
 
 The fee-tax treatment on the same settings row (`saveStripeFeeTaxTreatment`,
 Finance → GST) is a lock-free serializable upsert of `feeTaxTreatment` only.
-It never sets `enabled` and writes no journal line. The cron reads that column
+It never sets `enabled` and writes no journal line. While that row is already
+enabled, saving input GST is refused unless the request confirms the previous
+version has drained; the save re-reads `enabled` inside the transaction. The cron reads that column
 and the GST schedule once, before any fact's transaction, so a save during a
 run applies on the next run. Under input GST, a fee whose own date falls in an
-unregistered period is posted with the tax still on the fee. Already-posted
-fees are not candidates and are not rewritten.
+unregistered period is posted with the tax still on the fee. An unreadable GST
+schedule refuses a fee fact only; a payout and a payout return still post.
+Already-posted fees are not candidates and are not rewritten.
 
 ## The lock families
 

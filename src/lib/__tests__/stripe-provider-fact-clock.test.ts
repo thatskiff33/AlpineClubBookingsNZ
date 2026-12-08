@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   taxRows: [] as unknown[],
   taxThrows: false,
 }));
+const mockPostEvent = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -32,8 +33,13 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({
 vi.mock("@/lib/club-format-settings", () => ({
   getClubFormat: async () => ({ currencyCode: "NZD", locale: "en-NZ" }),
 }));
+vi.mock("@/lib/member-money/internal/post", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/member-money/internal/post")>("@/lib/member-money/internal/post");
+  return { ...actual, postMemberMoneyEvent: (...args: unknown[]) => mockPostEvent(...args) };
+});
 
 import { resolveStripeProviderFactClock } from "@/lib/member-money/internal/door-context";
+import { postStripeProviderFact, type StripeProviderFact } from "@/lib/member-money/internal/provider-facts";
 
 function period(id: string, gstRegistered: boolean, effectiveFrom: string) {
   return {
@@ -65,29 +71,48 @@ describe("resolveStripeProviderFactClock", () => {
   it("posts input GST only for a fee whose own date is in a registered period, including one run that spans the change", async () => {
     const clock = await resolveStripeProviderFactClock();
     if (clock.inactive !== null) throw new Error(clock.inactive);
-    expect(clock.contextAt(BEFORE).stripeFeeTaxTreatment).toBe("STRIPE_FEES");
-    expect(clock.contextAt(ON_REGISTRATION).stripeFeeTaxTreatment).toBe("INPUT_GST");
+    expect(clock.contextAt(BEFORE, "FEE").stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    expect(clock.contextAt(ON_REGISTRATION, "FEE").stripeFeeTaxTreatment).toBe("INPUT_GST");
   });
 
   it("keeps the tax on the fee for every date when that is the club's choice", async () => {
     state.treatment = "STRIPE_FEES";
     const clock = await resolveStripeProviderFactClock();
     if (clock.inactive !== null) throw new Error(clock.inactive);
-    expect(clock.contextAt(BEFORE).stripeFeeTaxTreatment).toBe("STRIPE_FEES");
-    expect(clock.contextAt(ON_REGISTRATION).stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    expect(clock.contextAt(BEFORE, "FEE").stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    expect(clock.contextAt(ON_REGISTRATION, "FEE").stripeFeeTaxTreatment).toBe("STRIPE_FEES");
   });
 
   it("keeps the tax on the fee when the fee's date is before the schedule", async () => {
     const clock = await resolveStripeProviderFactClock();
     if (clock.inactive !== null) throw new Error(clock.inactive);
-    expect(clock.contextAt(requireInstant("2009-06-01T00:00:00.000Z")).stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    expect(clock.contextAt(requireInstant("2009-06-01T00:00:00.000Z"), "FEE").stripeFeeTaxTreatment).toBe("STRIPE_FEES");
   });
 
-  it("refuses the fact when input GST is chosen and the GST history cannot be read", async () => {
+  it("refuses a fee when input GST is chosen and the GST history cannot be read", async () => {
     state.taxThrows = true;
     const clock = await resolveStripeProviderFactClock();
     if (clock.inactive !== null) throw new Error(clock.inactive);
-    expect(() => clock.contextAt(ON_REGISTRATION)).toThrow(MemberMoneyPlanError);
-    expect(() => clock.contextAt(ON_REGISTRATION)).toThrow(/GST history could not be read/);
+    expect(() => clock.contextAt(ON_REGISTRATION, "FEE")).toThrow(MemberMoneyPlanError);
+    expect(() => clock.contextAt(ON_REGISTRATION, "FEE")).toThrow(/GST history could not be read/);
+  });
+
+  it("still posts a payout when input GST is chosen and the GST history cannot be read", async () => {
+    state.taxThrows = true;
+    mockPostEvent.mockResolvedValue({ replayed: false, eventId: "event-1", journalId: "journal-1" });
+    const clock = await resolveStripeProviderFactClock();
+    if (clock.inactive !== null) throw new Error(clock.inactive);
+    const context = clock.contextAt(ON_REGISTRATION, "PAYOUT");
+    expect(context.stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    expect(clock.contextAt(ON_REGISTRATION, "PAYOUT_RETURN").stripeFeeTaxTreatment).toBe("STRIPE_FEES");
+    const payout = {
+      id: "txn_po", type: "payout", reportingCategory: "payout", amountCents: -8_000, feeCents: 0, netCents: -8_000,
+      currency: "nzd", feeDetails: [], sourceId: null, paymentIntentId: null, stripeRefundId: null, payoutId: "po_1",
+      stripeCreatedAt: ON_REGISTRATION, kind: "PAYOUT",
+    } as StripeProviderFact;
+    await postStripeProviderFact({} as never, context, payout);
+    const event = mockPostEvent.mock.calls[0][2] as { kind: string; legs: Array<{ account: string }> };
+    expect(event.kind).toBe("TRANSFER");
+    expect(event.legs.map((leg) => leg.account).sort()).toEqual(["BANK", "STRIPE_CLEARING"]);
   });
 });

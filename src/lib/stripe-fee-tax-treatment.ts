@@ -58,6 +58,14 @@ export const STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING =
 export const STRIPE_POSTINGS_ENABLE_DRAIN_REFUSAL =
   "Stripe fee and payout postings stay off while the tax is recorded as input GST, until the previous application version has drained. Pass --previous-colour-drained once it has. That version cannot read an input-GST journal line.";
 
+/** Why saving input GST is refused while fee recording is already on. */
+export const STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE =
+  "Stripe fee recording is already on. Saving input GST would post a journal line the previous version of this application cannot read. Confirm that version has finished before saving.";
+
+/** Why saving input GST is refused when the GST history cannot be read. */
+export const STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE =
+  "The club's GST history could not be read, so this choice was not saved.";
+
 export function stripePostingsEnableRefusal(treatment: StripeFeeTaxTreatment, previousColourDrained: boolean): string | null {
   if (treatment === "INPUT_GST" && !previousColourDrained) return STRIPE_POSTINGS_ENABLE_DRAIN_REFUSAL;
   return null;

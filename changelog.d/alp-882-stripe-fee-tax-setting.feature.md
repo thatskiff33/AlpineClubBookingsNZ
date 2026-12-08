@@ -7,6 +7,9 @@
   in the journal stay as they were posted. The card says whether recording
   those fees is on. Turning that job on while input GST is chosen needs
   `--previous-colour-drained`, as
-  [Maintenance](../docs/MAINTENANCE.md) describes. When the club records the tax
+  [Maintenance](../docs/MAINTENANCE.md) describes. Saving input GST while that
+  recording is already on asks you to confirm the previous version has
+  finished. A past GST period cannot be changed while a Stripe fee in those
+  dates was recorded as input GST. When the club records the tax
   separately, set the Xero account "GST on Stripe fees" before an export would
   send that leg. This follows the review of #5777.

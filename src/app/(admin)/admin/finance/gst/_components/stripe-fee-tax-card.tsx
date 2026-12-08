@@ -21,7 +21,9 @@ import {
  * Where the GST Stripe charges on its fee is recorded (#4520). Read-only until
  * Edit. Saving asks the officer to confirm they checked with the club's
  * adviser, and the server refuses a save that is not confirmed or that changes
- * nothing. `loaded` starts false so a failed load cannot save the default over
+ * nothing. When fee recording is already on, saving input GST also asks the
+ * officer to confirm the previous version of the application has finished.
+ * `loaded` starts false so a failed load cannot save the default over
  * a choice the club has already made. The card keeps its own view-only banner.
  */
 
@@ -33,6 +35,8 @@ const VIEW_FORBIDDEN = "You need finance access to see where the GST on Stripe's
 type Draft = {
   treatment: StripeFeeTaxTreatment
   acknowledged: boolean
+  /** Required only when recording is already on and the draft is input GST. */
+  previousColourDrained: boolean
   loaded: boolean
   /** Whether the separate job that records Stripe fees in the journal is on. */
   recordingEnabled: boolean
@@ -62,29 +66,41 @@ export function StripeFeeTaxCard() {
   const canEdit = useFullAdminEditAccess()
   const choiceName = useId()
   const section = useSectionEditState<Draft>({
-    initial: { treatment: DEFAULT_STRIPE_FEE_TAX_TREATMENT, acknowledged: false, loaded: false, recordingEnabled: false },
+    initial: { treatment: DEFAULT_STRIPE_FEE_TAX_TREATMENT, acknowledged: false, previousColourDrained: false, loaded: false, recordingEnabled: false },
     load: async (signal) => {
       const response = await fetch(API_PATH, { signal })
       if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN)
       const payload = (await response.json()) as { treatment?: unknown; recordingEnabled?: unknown }
       if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(LOAD_FALLBACK)
       if (typeof payload.recordingEnabled !== "boolean") throw new Error(LOAD_FALLBACK)
-      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: payload.recordingEnabled }
+      return { treatment: payload.treatment, acknowledged: false, previousColourDrained: false, loaded: true, recordingEnabled: payload.recordingEnabled }
     },
     save: async (draft) => {
+      const needsDrain = draft.recordingEnabled && draft.treatment === "INPUT_GST"
       const response = await fetch(API_PATH, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ treatment: draft.treatment, confirmed: true }),
+        body: JSON.stringify({
+          treatment: draft.treatment,
+          confirmed: true,
+          ...(needsDrain ? { previousColourDrained: true } : {}),
+        }),
       })
       if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK)
       const payload = (await response.json()) as { treatment?: unknown; warning?: unknown }
       if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
       const warning = typeof payload.warning === "string" ? payload.warning : undefined
-      return { treatment: payload.treatment, acknowledged: false, loaded: true, recordingEnabled: draft.recordingEnabled, warning }
+      return {
+        treatment: payload.treatment,
+        acknowledged: false,
+        previousColourDrained: false,
+        loaded: true,
+        recordingEnabled: draft.recordingEnabled,
+        warning,
+      }
     },
     isDirty: (draft, saved) => draft.loaded && saved.loaded && draft.treatment !== saved.treatment,
-    isValid: (draft) => draft.acknowledged,
+    isValid: (draft) => draft.acknowledged && (!draft.recordingEnabled || draft.treatment !== "INPUT_GST" || draft.previousColourDrained),
     successMessage: (saved) => saved.warning ? `Stripe fee GST choice saved. ${saved.warning}` : "Stripe fee GST choice saved.",
     loadErrorFallback: LOAD_FALLBACK,
     saveErrorFallback: SAVE_FALLBACK,
@@ -142,7 +158,7 @@ export function StripeFeeTaxCard() {
                       checked={draft.treatment === choice.value}
                       disabled={section.saving}
                       aria-describedby={detailId}
-                      onChange={() => section.setDraft({ treatment: choice.value, acknowledged: false })}
+                      onChange={() => section.setDraft({ treatment: choice.value, acknowledged: false, previousColourDrained: false })}
                     />
                     <div>
                       <Label htmlFor={id}>{choice.title}</Label>
@@ -161,6 +177,20 @@ export function StripeFeeTaxCard() {
                 />
                 <Label htmlFor={`${choiceName}-ack`}>I have checked this choice with the club&apos;s adviser.</Label>
               </div>
+              {draft.recordingEnabled && draft.treatment === "INPUT_GST" ? (
+                <div className="flex gap-2">
+                  <Checkbox
+                    id={`${choiceName}-drain`}
+                    className="mt-0.5"
+                    checked={draft.previousColourDrained}
+                    disabled={section.saving}
+                    onCheckedChange={(checked) => section.setDraft({ previousColourDrained: checked === true })}
+                  />
+                  <Label htmlFor={`${choiceName}-drain`}>
+                    The previous version of this application has finished. It cannot read a journal line that records this tax on its own.
+                  </Label>
+                </div>
+              ) : null}
             </fieldset>
           )}
           {!section.editing ? (

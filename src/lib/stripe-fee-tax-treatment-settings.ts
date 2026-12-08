@@ -9,6 +9,9 @@
  * on the next cron run, which reads the treatment and the GST schedule once
  * before its facts. Under input GST, each fee then follows its own date. Saving
  * input GST while today's period is not GST-registered warns and still saves.
+ * Saving it while postings are already on is refused unless the request
+ * confirms the previous version has drained. A GST history that cannot be
+ * read refuses the save instead of guessing.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
@@ -44,7 +47,7 @@ export const STRIPE_FEE_TAX_UNCONFIRMED_MESSAGE =
 
 export type StripeFeeTaxSaveResult =
   | { changed: true; treatment: StripeFeeTaxTreatment; warning?: string }
-  | { changed: false; refused: "unconfirmed" | "unchanged" };
+  | { changed: false; refused: "unconfirmed" | "unchanged" | "gst-history-unreadable" | "previous-colour-not-drained" };
 
 type TreatmentWriter = PrismaClient;
 
@@ -58,12 +61,21 @@ export async function saveStripeFeeTaxTreatment(
   input: {
     treatment: StripeFeeTaxTreatment;
     confirmed: boolean;
+    /** Set when saving input GST while postings are already on, after the previous version has finished. */
+    previousColourDrained?: boolean;
     actingMemberId: string;
     request: Request;
   },
 ): Promise<StripeFeeTaxSaveResult> {
   if (input.confirmed !== true) return { changed: false, refused: "unconfirmed" };
-  const warning = input.treatment === "INPUT_GST" ? await unregisteredTodayWarning(db) : undefined;
+  let warning: string | undefined;
+  if (input.treatment === "INPUT_GST") {
+    try {
+      warning = await unregisteredTodayWarning(db);
+    } catch {
+      return { changed: false, refused: "gst-history-unreadable" };
+    }
+  }
   const written = await db.$transaction(async (tx) => writeStripeFeeTaxTreatment(tx, input), { isolationLevel: "Serializable" });
   if (!written.changed || warning === undefined) return written;
   return { ...written, warning };
@@ -72,7 +84,8 @@ export async function saveStripeFeeTaxTreatment(
 /**
  * Read before the settings transaction (`INV-LOCK-004`). A registered period
  * today needs no warning. A date the schedule does not cover is not a
- * registered period. A schedule that cannot be read fails the save.
+ * registered period. A schedule that cannot be read throws; the save turns
+ * that into `gst-history-unreadable`.
  */
 async function unregisteredTodayWarning(db: Pick<PrismaClient, "clubTaxSettings">): Promise<string | undefined> {
   const [zone, schedule] = await Promise.all([
@@ -93,16 +106,21 @@ async function writeStripeFeeTaxTreatment(
   tx: Prisma.TransactionClient,
   input: {
     treatment: StripeFeeTaxTreatment;
+    previousColourDrained?: boolean;
     actingMemberId: string;
     request: Request;
   },
 ): Promise<StripeFeeTaxSaveResult> {
   const row = await tx.stripeProviderPostingSettings.findUnique({
     where: { id: STRIPE_PROVIDER_POSTING_SETTINGS_ID },
-    select: { feeTaxTreatment: true },
+    select: { feeTaxTreatment: true, enabled: true },
   });
   const before = row?.feeTaxTreatment ?? DEFAULT_STRIPE_FEE_TAX_TREATMENT;
   if (before === input.treatment) return { changed: false, refused: "unchanged" };
+  // Re-read under the serializable transaction. An INPUT_GST line cannot be posted until the previous colour has drained.
+  if (input.treatment === "INPUT_GST" && row?.enabled === true && input.previousColourDrained !== true) {
+    return { changed: false, refused: "previous-colour-not-drained" };
+  }
   if (row) {
     await tx.stripeProviderPostingSettings.update({
       where: { id: STRIPE_PROVIDER_POSTING_SETTINGS_ID },

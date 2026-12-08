@@ -113,13 +113,23 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
           ? plural(refusal.xeroOperations, "entrance fee or account credit Xero document", "entrance fee or account credit Xero documents")
           : null,
       ].filter((count) => count !== null));
+      const recorded = refusal.stripeFeeInputGst === 0
+        ? null
+        : refusal.stripeFeeInputGst === 1
+          ? "A Stripe fee in that time was recorded as input GST and keeps that record"
+          : `${refusal.stripeFeeInputGst} Stripe fees in that time were recorded as input GST and keep that record`;
+      const because = [
+        counts.length > 0 ? `${counts} were made in that time and keep the treatment they were made under` : null,
+        recorded,
+      ].filter((part) => part !== null).join(". ");
       return NextResponse.json(
         {
-          error: `That would change the tax from ${refusal.from} to ${refusal.until}, but ${counts} were made in that time and keep the treatment they were made under. Past tax can only change where nothing was charged.`,
+          error: `That would change the tax from ${refusal.from} to ${refusal.until}, but ${because}. Past tax can only change where nothing was charged.`,
           bookings: refusal.bookings,
           subscriptionCharges: refusal.subscriptionCharges,
           subscriptions: refusal.subscriptions,
           xeroOperations: refusal.xeroOperations,
+          stripeFeeInputGst: refusal.stripeFeeInputGst,
         },
         { status: 409 },
       );

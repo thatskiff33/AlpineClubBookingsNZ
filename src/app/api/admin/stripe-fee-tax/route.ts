@@ -6,7 +6,11 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isSingletonUpsertContention } from "@/lib/prisma-errors";
 import { requireAdmin } from "@/lib/session-guards";
-import { STRIPE_FEE_TAX_TREATMENTS } from "@/lib/stripe-fee-tax-treatment";
+import {
+  STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE,
+  STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE,
+  STRIPE_FEE_TAX_TREATMENTS,
+} from "@/lib/stripe-fee-tax-treatment";
 import { readStripeProviderPostingSwitch } from "@/lib/stripe-provider-posting-settings";
 import {
   readStripeFeeTaxTreatment,
@@ -24,15 +28,19 @@ import {
  * `requireAdmin({ permission: false })`, stricter than the map's
  * `finance:edit`, and declared in `REVIEWED_PERMISSION_DIVERGENCES`.
  *
- * The confirmation is enforced here, not only on the card. The save never
- * turns Stripe fee postings on. `GET` also says whether that recording is
- * already on, so the card does not claim it is off. Contention on the one
- * settings row answers 503 (`isSingletonUpsertContention`).
+ * The confirmation is enforced here, not only on the card. Saving input GST
+ * while that recording is already on also needs confirmation that the previous
+ * version has finished; a GST history that cannot be read is a named 503, not
+ * an uncaught error. The save never turns Stripe fee postings on. `GET` also
+ * says whether that recording is already on, so the card does not claim it is
+ * off. Contention on the one settings row answers 503
+ * (`isSingletonUpsertContention`).
  */
 
 const saveSchema = z.object({
   treatment: z.enum(STRIPE_FEE_TAX_TREATMENTS),
   confirmed: z.boolean().optional(),
+  previousColourDrained: z.boolean().optional(),
 }).strict();
 
 export async function GET() {
@@ -61,12 +69,20 @@ export async function PUT(request: Request) {
     const result = await saveStripeFeeTaxTreatment(prisma, {
       treatment: parsed.data.treatment,
       confirmed: true,
+      previousColourDrained: parsed.data.previousColourDrained === true,
       actingMemberId: guard.session.user.id,
       request,
     });
     if (!result.changed) {
-      const error = result.refused === "unchanged" ? STRIPE_FEE_TAX_UNCHANGED_MESSAGE : STRIPE_FEE_TAX_UNCONFIRMED_MESSAGE;
-      return NextResponse.json({ error }, { status: 400 });
+      const error = result.refused === "unchanged"
+        ? STRIPE_FEE_TAX_UNCHANGED_MESSAGE
+        : result.refused === "gst-history-unreadable"
+          ? STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE
+          : result.refused === "previous-colour-not-drained"
+            ? STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE
+            : STRIPE_FEE_TAX_UNCONFIRMED_MESSAGE;
+      const status = result.refused === "gst-history-unreadable" ? 503 : 400;
+      return NextResponse.json({ error }, { status });
     }
     return NextResponse.json({ treatment: result.treatment, ...(result.warning ? { warning: result.warning } : {}) });
   } catch (error) {

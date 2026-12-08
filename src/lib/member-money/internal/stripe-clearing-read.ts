@@ -54,6 +54,32 @@ export async function journalHoldsInputGstLegs(db: Pick<Prisma.TransactionClient
   return (await db.memberMoneyLine.count({ where: { account: "INPUT_GST" } })) > 0;
 }
 
+/**
+ * How many input-GST legs sit on a Stripe fee (`stripe-fee:`) whose own club
+ * date falls in `[from, until)`. A fee posted in a later month than its booking
+ * still counts on the fee's date. One read, for the tax-schedule writer: a
+ * past period cannot be unmarked while such a leg is dated in it.
+ * `from` and `until` are `@db.Date` instants (`dateOnlyInstantOf`), matching
+ * `MemberMoneyEvent.effectiveDate`, not club-midnight instants.
+ */
+export async function countStripeFeeInputGstDatedBetween(
+  db: Pick<Prisma.TransactionClient, "memberMoneyLine">,
+  from: Date,
+  until: Date,
+): Promise<number> {
+  return db.memberMoneyLine.count({
+    where: {
+      account: "INPUT_GST",
+      journal: {
+        event: {
+          eventKey: { startsWith: eventKeyPrefixOf(memberMoneyEventKeys.stripeFee) },
+          effectiveDate: { gte: from, lt: until },
+        },
+      },
+    },
+  });
+}
+
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
   const lines = await db.memberMoneyLine.findMany({
     where: { account: "STRIPE_CLEARING" },

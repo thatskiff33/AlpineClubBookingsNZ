@@ -16,6 +16,8 @@ import {
   saveStripeFeeTaxTreatment,
 } from "@/lib/stripe-fee-tax-treatment-settings";
 import {
+  STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE,
+  STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE,
   STRIPE_FEE_TAX_TREATMENTS,
   STRIPE_FEE_TAX_UNREGISTERED_TODAY_WARNING,
   STRIPE_POSTINGS_ENABLE_DRAIN_REFUSAL,
@@ -31,11 +33,12 @@ const state = vi.hoisted(() => ({
   audits: [] as Array<{ data: Record<string, unknown> }>,
   updates: [] as Array<Record<string, unknown>>,
   taxRows: [] as unknown[],
+  taxThrows: false,
 }));
 
 const tx = {
   stripeProviderPostingSettings: {
-    findUnique: async () => (state.row ? { feeTaxTreatment: state.row.feeTaxTreatment } : null),
+    findUnique: async () => (state.row ? { feeTaxTreatment: state.row.feeTaxTreatment, enabled: state.row.enabled } : null),
     update: async ({ data }: { data: { feeTaxTreatment: Treatment } }) => {
       state.updates.push(data);
       state.row = { ...state.row!, feeTaxTreatment: data.feeTaxTreatment };
@@ -53,7 +56,12 @@ const tx = {
 
 const db = {
   stripeProviderPostingSettings: tx.stripeProviderPostingSettings,
-  clubTaxSettings: { findMany: async () => state.taxRows },
+  clubTaxSettings: {
+    findMany: async () => {
+      if (state.taxThrows) throw new Error("tax settings unread");
+      return state.taxRows;
+    },
+  },
   $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
 };
 
@@ -62,6 +70,7 @@ const request = new Request("http://localhost/api/admin/stripe-fee-tax");
 beforeEach(() => {
   state.row = null;
   state.taxRows = [];
+  state.taxThrows = false;
   state.audits.splice(0);
   state.updates.splice(0);
 });
@@ -112,6 +121,7 @@ describe("Stripe fee tax treatment", () => {
     const saved = await saveStripeFeeTaxTreatment(db as never, {
       treatment: "INPUT_GST",
       confirmed: true,
+      previousColourDrained: true,
       actingMemberId: "member-1",
       request,
     });
@@ -160,6 +170,34 @@ describe("Stripe fee tax treatment", () => {
       request,
     });
     expect(registered).toEqual({ changed: true, treatment: "INPUT_GST" });
+  });
+
+  it("refuses input GST while postings are already on, unless the save confirms the previous version has finished", async () => {
+    state.row = { id: "default", enabled: true, payoutsFrom: new Date("2026-07-01T00:00:00.000Z"), feeTaxTreatment: "STRIPE_FEES" };
+    const refused = await saveStripeFeeTaxTreatment(db as never, {
+      treatment: "INPUT_GST",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    });
+    expect(refused).toEqual({ changed: false, refused: "previous-colour-not-drained" });
+    expect(state.row.feeTaxTreatment).toBe("STRIPE_FEES");
+    expect(state.audits).toEqual([]);
+    expect(STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE).toContain("previous version");
+  });
+
+  it("refuses input GST when the GST history cannot be read, and writes nothing", async () => {
+    state.taxThrows = true;
+    const result = await saveStripeFeeTaxTreatment(db as never, {
+      treatment: "INPUT_GST",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    });
+    expect(result).toEqual({ changed: false, refused: "gst-history-unreadable" });
+    expect(state.row).toBeNull();
+    expect(state.audits).toEqual([]);
+    expect(STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE).toContain("could not be read");
   });
 
   it("writes nothing until the adviser confirmation is given", async () => {

@@ -11,6 +11,7 @@ import logger from "../../logger";
 import { bookingJournalInactiveReason, type BookingJournalContext } from "./journal-activity";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
 import { resolveMemberMoneyPostingContext } from "./post";
+import type { StripeProviderFactKind } from "./provider-facts";
 
 /** Said once per process: a club whose currency no card can be charged in posts nothing (`journal-activity.ts`). */
 let inactiveLogged = false;
@@ -93,14 +94,15 @@ export const STRIPE_PROVIDER_FACTS_POLICY_VERSION = "stripe-provider-facts-2";
  * format, chosen fee-tax treatment and GST schedule, and whether its journal is inactive (`journal-activity.ts`),
  * as a booking door decides it. The chosen treatment is read once. Under `INPUT_GST`, each fee then posts by its
  * own date: a date in an unregistered period, or a date the schedule does not cover, keeps the tax on the fee
- * (`stripeFeeTaxTreatmentOn`). A schedule that could not be read refuses the fact rather than guessing, because a
- * posted fee is not rewritten. Each fact posts at its own instant, Stripe's creation time of the balance
+ * (`stripeFeeTaxTreatmentOn`). A schedule that could not be read refuses that fee rather than guessing, because a
+ * posted fee is not rewritten. A payout and a payout return carry no tax, so the same unread schedule does not
+ * refuse them. Each fact posts at its own instant, Stripe's creation time of the balance
  * transaction, never the run's clock, so a replay hashes alike. No revenue leg is ever posted, so the posting
  * context still carries the schedule as unreadable and a fresh split is refused outright.
  */
 export type StripeProviderFactClock =
   | { inactive: string }
-  | { inactive: null; currency: string; contextAt: (effectiveAt: Instant) => MemberMoneyPostingContext };
+  | { inactive: null; currency: string; contextAt: (effectiveAt: Instant, kind: StripeProviderFactKind) => MemberMoneyPostingContext };
 
 type LoadedSchedule = ClubTaxSchedule | { unreadable: string };
 
@@ -124,9 +126,10 @@ export async function resolveStripeProviderFactClock(): Promise<StripeProviderFa
   ]);
   const inactive = bookingJournalInactiveReason(format);
   if (inactive !== null) return { inactive };
-  const contextAt = (effectiveAt: Instant) => {
+  const contextAt = (effectiveAt: Instant, kind: StripeProviderFactKind) => {
     let registered = false;
-    if (chosen === "INPUT_GST") {
+    // Only a fee reads the schedule. A payout and its return post no tax, so an unread history must not stop them.
+    if (chosen === "INPUT_GST" && kind === "FEE") {
       if ("unreadable" in taxSchedule) {
         throw new MemberMoneyPlanError([
           "Stripe fee tax is set to input GST, but the club's GST history could not be read, so this balance transaction was not posted.",

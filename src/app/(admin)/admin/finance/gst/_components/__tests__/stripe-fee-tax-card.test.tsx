@@ -88,6 +88,26 @@ describe("the Stripe fee GST choice", () => {
     expect(await screen.findByText(/nothing to save/)).toBeInTheDocument()
   })
 
+  it("asks for the previous version to have finished before saving input GST while recording is on", async () => {
+    serve("STRIPE_FEES", { status: 200, body: { treatment: "INPUT_GST" } }, true)
+    render(<StripeFeeTaxCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Post the tax as input GST" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /adviser/ }))
+    const save = screen.getByRole("button", { name: "Save" })
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole("checkbox", { name: /previous version of this application has finished/ }))
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.getByText(/recorded as input GST/)).toBeInTheDocument())
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PUT")
+    expect(JSON.parse((put![1] as RequestInit).body as string)).toEqual({
+      treatment: "INPUT_GST",
+      confirmed: true,
+      previousColourDrained: true,
+    })
+  })
+
   it("says recording is on only when the fee-posting switch is on", async () => {
     serve("STRIPE_FEES", undefined, true)
     render(<StripeFeeTaxCard />)

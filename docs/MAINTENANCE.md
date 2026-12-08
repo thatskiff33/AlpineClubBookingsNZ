@@ -2645,7 +2645,9 @@ input-GST account, and only a fee whose own date falls in a GST-registered
 period is recorded that way. A club not registered for GST cannot record input
 GST here. `pnpm run member-money:stripe-postings --enable` refuses while that
 second choice is saved, unless `--previous-colour-drained` is passed, because
-an older release cannot read the new account. Once it is on, every payments
+an older release cannot read the new account. Saving that choice while
+recording is already on is refused unless the save confirms the same thing.
+Once it is on, every payments
 cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted

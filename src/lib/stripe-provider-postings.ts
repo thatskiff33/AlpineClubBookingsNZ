@@ -102,7 +102,7 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
       }
       try {
         const at = requireInstant(fact.stripeCreatedAt);
-        const posting = await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
+        const posting = await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at, fact.kind), fact));
         if (posting.replayed) {
           excluded.push(fact.id);
           continue;
