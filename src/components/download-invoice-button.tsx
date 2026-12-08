@@ -5,12 +5,12 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
-import type { BookingInvoiceAskClubReason, BookingInvoiceOffer } from "@/lib/booking-invoice-access";
+import type { BookingDocumentName, BookingInvoiceAskClubReason, BookingInvoiceOffer } from "@/lib/booking-invoice-access";
 import { saveResponseAsFile } from "@/lib/save-response-as-file";
 
 /**
- * One booking document download (#5066): the invoice or one of its credit
- * notes. It fetches rather than linking straight to the route so that a
+ * One booking document download (#5066): the invoice, one of its credit
+ * notes, or the booking statement (#5292). It fetches rather than linking straight to the route so that a
  * refusal — Xero unreachable, say — appears as a message on the page instead
  * of a raw JSON page. The route names the file (club-prefixed,
  * `bookingInvoiceFileName`); `fallbackName` is used only if it does not.
@@ -27,7 +27,7 @@ export function BookingDocumentDownloadButton({
 }: {
   href: string;
   label: string;
-  documentName: "invoice" | "credit note";
+  documentName: BookingDocumentName;
   fallbackName: string;
 }) {
   const [downloading, setDownloading] = useState(false);

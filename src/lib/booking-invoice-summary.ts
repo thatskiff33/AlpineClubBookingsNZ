@@ -35,9 +35,10 @@ import { getNetCollectedCashParts, type NetCollectedCashRow } from "@/lib/paymen
  *
  * So `paid = total + fee - credit - due + kept` whenever `kept > 0`.
  *
- * Not a statement: an additional ask or supplementary invoice is not covered
- * (those bookings get the "ask the club" line instead, `resolveBookingInvoiceOffer`),
- * and the single statement document is a later slice of #5066.
+ * Not a full statement of account: an additional ask or supplementary invoice
+ * is not covered (those bookings get the "ask the club" line instead,
+ * `resolveBookingInvoiceOffer`). The booking statement PDF (#5292,
+ * `buildBookingStatementData`) prints exactly these figures, in the card's rows.
  */
 export type BookingInvoiceSummary = {
   totalCents: number;

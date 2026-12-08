@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 
 import type { BookingInvoiceDownload } from "./booking-invoice-download";
+import type { BookingDocumentName } from "@/lib/booking-invoice-access";
 import { rateLimitedResponse } from "@/lib/rate-limit";
 
 /**
- * The HTTP answer for one booking invoice or credit-note download (#5066), so
- * `GET /api/bookings/[id]/invoice` and its credit-note route answer alike: the
- * same refusals, the same `private, no-store` PDF headers.
+ * The HTTP answer for one booking invoice, credit-note or statement download
+ * (#5066, #5292), so `GET /api/bookings/[id]/invoice` and its credit-note and
+ * statement routes answer alike: the same refusals, the same `private,
+ * no-store` PDF headers.
  */
-export function bookingInvoicePdfResponse(download: BookingInvoiceDownload, documentName: "invoice" | "credit note"): Response {
+export function bookingInvoicePdfResponse(download: BookingInvoiceDownload, documentName: BookingDocumentName): Response {
   switch (download.kind) {
     case "NOT_FOUND":
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });

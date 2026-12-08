@@ -5,6 +5,12 @@ import type { BookingInvoiceSummary } from "@/lib/booking-invoice-summary";
 import { PAID_LIKE_BOOKING_STATUSES, PAYMENT_OWED_BOOKING_STATUSES } from "@/lib/booking-status";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 
+/**
+ * The booking documents a member can download from the booking page, in the
+ * words the download button and the routes' refusals both use (#5066, #5292).
+ */
+export type BookingDocumentName = "invoice" | "credit note" | "statement";
+
 /** One Xero credit note raised against the booking (`readBookingCreditNotes`). */
 export type BookingCreditNoteKind = "CHANGE" | "REFUND" | "ACCOUNT_CREDIT" | "CREDIT_USED";
 export type BookingCreditNote = {
