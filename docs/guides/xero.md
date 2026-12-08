@@ -727,8 +727,14 @@ return it.
 A card refund on a bank transfer that the app never gave a credit note can
 still leave Xero showing the money as received. The booking repair lists each
 one that has no note of its own. It leaves out a refund the app has already
-noted, and one whose own note is still waiting to be sent. It does not create
-the note.
+noted. While a refund credit note for that payment can still be sent or
+retried (queued, running, waiting on a payment, or failed and still
+replayable, including a requeue), or while Xero has made a note the app has
+not recorded, the refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`,
+with no action. The finding names that operation and says to retry it, or
+mark it resolved, first. When the operation is one Xero already completed and
+the app has not recorded, do not retry it: mark it resolved. It does not
+create the note.
 
 ```bash
 pnpm run xero:booking-repair --booking <bookingId> --dry-run
@@ -754,16 +760,21 @@ pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exac
 ```
 
 Run the dry run again for that booking. That refund should no longer be listed.
+If apply says a refund note on the payment can still be sent or retried,
+nothing was recorded: check Xero for the note you raised, and run the dry run
+again once that operation finishes.
 `HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
-may already cover the refund, or an older refund on the payment uses what is
-still uncovered. A note for money paid another way counts, and so does a note
-recorded by hand that has no link. A note for a bank hand-back, or for a
-refund request, does not. Check the notes it names. If they cover the refund,
-do nothing. When it says to raise the older note first, do that and run the
-dry run again. A hand-back or a refund-request note does not hide a card
-refund that still has none of its own. The owner
-runs this in production. An agent never does. The same steps are in
-`docs/MAINTENANCE.md` under "Reconcile booking and Xero records".
+may already cover the refund, an older refund on the payment uses what is
+still uncovered, or a refund note on the payment can still be sent or retried
+(including one Xero made that the app has not recorded). A note for money paid
+another way counts, and so does a note recorded by hand that has no link. A
+note for a bank hand-back, or for a refund request, does not. Check the notes
+it names, or retry or mark the operation it names, before raising another.
+When it says to raise the older note first, do that and run the dry run
+again. A hand-back or a refund-request note does not hide a card refund that
+still has none of its own. The owner runs this in production. An agent never
+does. The same steps are in `docs/MAINTENANCE.md` under "Reconcile booking and
+Xero records".
 
 ### Manage auto-grouping (Xero member grouping)
 

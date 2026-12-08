@@ -113,13 +113,19 @@ export async function recordHistoricalCardRefundNote(input: {
     return;
   }
   const scope = { bookingId: input.action.bookingId, paymentId };
-  const before = await readMissingGap(scope, stripeRefundId, true);
-  if (!before || before.key !== input.action.key) {
+  const before = await readRefundGap(scope, stripeRefundId, true);
+  if (before?.blockingOperationId) {
     input.action.status = "skipped";
-    input.action.resultMessage = staleOrDoneMessage(before);
+    input.action.resultMessage = blockedRecordingMessage();
     return;
   }
-  const expectation = await readPaymentHandMadeNoteExpectation(paymentId, before.invoiceId);
+  const beforeMissing = missingGap(before);
+  if (!beforeMissing || beforeMissing.key !== input.action.key) {
+    input.action.status = "skipped";
+    input.action.resultMessage = staleOrDoneMessage(beforeMissing);
+    return;
+  }
+  const expectation = await readPaymentHandMadeNoteExpectation(paymentId, beforeMissing.invoiceId);
   if (!expectation) {
     input.action.status = "skipped";
     input.action.resultMessage = "The payment this refund belongs to no longer exists, so nothing was recorded.";
@@ -128,7 +134,7 @@ export async function recordHistoricalCardRefundNote(input: {
   // Outside any transaction: a provider call is never held under the lock.
   const note = await verifyHandMadeRefundNote({
     creditNoteNumber: input.creditNoteNumber,
-    expectedAmountCents: before.amountCents,
+    expectedAmountCents: beforeMissing.amountCents,
     amountRule: "at-most",
     ...expectation,
     format: input.format,
@@ -140,20 +146,26 @@ export async function recordHistoricalCardRefundNote(input: {
     // recordHistoricalCardRefundNote#1.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, paymentId);
-    const again = await readMissingGap(scope, stripeRefundId, false, tx);
+    const again = await readRefundGap(scope, stripeRefundId, false, tx);
+    // A retry queued while Xero was being read must not be recorded over: it
+    // can still raise its own note. Say so, and write nothing.
+    if (again?.blockingOperationId) {
+      return { status: "skipped" as const, message: blockedRecordingMessage() };
+    }
+    const againMissing = missingGap(again);
     // The gap can shrink while Xero was being read. A note larger than what is
     // left is refused; a smaller remainder with a new key is left for a fresh dry run.
-    if (again && note.amountCents > again.amountCents) {
-      throw new ManualBookingPaymentError(largerThanGapMessage(note, again.amountCents, input.format), 409);
+    if (againMissing && note.amountCents > againMissing.amountCents) {
+      throw new ManualBookingPaymentError(largerThanGapMessage(note, againMissing.amountCents, input.format), 409);
     }
-    if (!again || again.key !== input.action.key) {
-      return { status: "skipped" as const, message: staleOrDoneMessage(again) };
+    if (!againMissing || againMissing.key !== input.action.key) {
+      return { status: "skipped" as const, message: staleOrDoneMessage(againMissing) };
     }
     await refuseNoteAlreadyRecorded(tx, paymentId, note);
     const operationId = await insertResolvedRefundNoteRow(tx, {
       paymentId,
       stripeRefundId,
-      invoiceId: again.invoiceId,
+      invoiceId: againMissing.invoiceId,
       note,
       actorMemberId,
     });
@@ -185,7 +197,7 @@ export async function recordHistoricalCardRefundNote(input: {
           creditNoteId: note.creditNoteId,
           creditNoteNumber: note.creditNoteNumber,
           amountCents: note.amountCents,
-          invoiceId: again.invoiceId,
+          invoiceId: againMissing.invoiceId,
         },
       },
       tx,
@@ -210,22 +222,30 @@ function largerThanGapMessage(note: VerifiedHandMadeRefundNote, gapCents: number
   return `Credit note ${note.creditNoteNumber} is for ${formatCents(note.amountCents, format)}, which is more than the ${formatCents(gapCents, format)} still to record for this refund. Nothing was recorded.`;
 }
 
+function blockedRecordingMessage(): string {
+  return "A refund note on this payment can still be sent or retried. Nothing was recorded. Check Xero for the note you raised, and run the dry run again once that operation finishes.";
+}
+
 function staleOrDoneMessage(gap: HistoricalCardRefundGap | null): string {
   if (!gap) return "This refund no longer needs a credit note recorded. Nothing was recorded. Run the dry run again.";
   return "The figures for this refund changed. Nothing was recorded. Run the dry run again and use the new action key.";
 }
 
+function missingGap(gap: HistoricalCardRefundGap | null): HistoricalCardRefundGap | null {
+  return gap?.code === HISTORICAL_CARD_REFUND_MISSING_NOTE && gap.key ? gap : null;
+}
+
 type GapDb = Prisma.TransactionClient;
 
-/** The missing-note gap for this refund, or null when its own notes already cover it or the payment's notes may. */
-async function readMissingGap(
+/** This refund's gap, including a check-only one blocked by a refund note that can still be sent. */
+async function readRefundGap(
   scope: { bookingId: string; paymentId: string },
   stripeRefundId: string,
   globalInvoiceRead: boolean,
   db: GapDb = prisma,
 ): Promise<HistoricalCardRefundGap | null> {
   const gaps = await readHistoricalCardRefundGaps(scope, db, { decorate: false, globalInvoiceRead });
-  return gaps.find((row) => row.stripeRefundId === stripeRefundId && row.code === HISTORICAL_CARD_REFUND_MISSING_NOTE && row.key) ?? null;
+  return gaps.find((row) => row.stripeRefundId === stripeRefundId) ?? null;
 }
 
 /**

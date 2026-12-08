@@ -1652,7 +1652,7 @@ _Legacy: settles tasks raised before #4317._
   marker migration finished qualifies (`madeSinceCardRefundNoteCutover`);
   none if the marker never finished, when the approval takes the one note. An
   older one keeps its fold. The repair lists a refund the app never noted,
-  skips one whose own note is still queued, and records a hand-made note;
+  and a blocking or unrecorded operation to check, and records a hand-made note;
   it never raises one (#5269).
 - **No new term in a reader.** Coverage, gap, recount and the repair check
   (`INV-ADDPAY-043`) count its link; the hand-back cash reader never does. A voided one is

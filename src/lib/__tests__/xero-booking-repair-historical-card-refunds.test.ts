@@ -59,7 +59,7 @@ const OPERATION_COLUMNS = {
   direction: null, entityType: null, operationType: null, localModel: null, localId: null, status: null, queueType: null,
   requestPayload: null, responsePayload: null, correlationKey: null, idempotencyKey: null, xeroObjectType: null,
   xeroObjectId: null, xeroObjectNumber: null, manuallyResolvedAt: null, manuallyResolvedReason: null,
-  manuallyResolvedById: null, replayable: null, startedAt: null, completedAt: null, createdAt: null as Date | null,
+  manuallyResolvedById: null, replayable: null, lastErrorCode: null, startedAt: null, completedAt: null, createdAt: null as Date | null,
 };
 
 function table() {
@@ -185,6 +185,16 @@ function table() {
 
 const links = table();
 const operations = table();
+// Rows the repair inserts do not pass through `blank`, so a column Prisma would
+// leave null is missing, and a filter on it is not a match the harness can ignore.
+const createOperation = operations.create.bind(operations);
+operations.create = (args) => {
+  const data = { ...args.data };
+  for (const [key, value] of Object.entries(OPERATION_COLUMNS)) {
+    if (!(key in data)) data[key] = value;
+  }
+  return createOperation({ ...args, data });
+};
 const payments = table();
 const refunds = table();
 const tasks = table();
@@ -398,11 +408,11 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(found.findings[0]?.summary).toContain("$50.00");
   });
 
-  it("lists a refund the app never noted, whenever it was made, and skips one whose own note is still queued", async () => {
+  it("lists a refund the app never noted, whenever it was made, and a blocked payment as a check that names the operation", async () => {
     refunds.rows[0]!.stripeCreatedAt = new Date("2026-11-11T00:00:00.000Z");
     refunds.rows[0]!.createdAt = new Date("2026-11-11T00:00:00.000Z");
     expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
-    addOperation({
+    const row = {
       direction: "OUTBOUND",
       entityType: "CREDIT_NOTE",
       operationType: "CREATE",
@@ -410,15 +420,69 @@ describe("historical card refunds on the booking repair (#5269)", () => {
       localId: PAYMENT_ID,
       status: "PENDING",
       queueType: "REFUND_CREDIT_NOTE",
+      replayable: false,
       manuallyResolvedAt: null,
+      xeroObjectId: null,
       requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, cardRefundId: REFUND_ID },
       correlationKey: `payment:${PAYMENT_ID}:refund-credit-note:card-refund:${REFUND_ID}:0:v3`,
-    });
-    expect((await report()).findings).toEqual([]);
-    operations.rows[operations.rows.length - 1]!.status = "RUNNING";
-    expect((await report()).findings).toEqual([]);
-    operations.rows[operations.rows.length - 1]!.status = "FAILED";
+    };
+    addOperation(row);
+    const latest = () => operations.rows[operations.rows.length - 1]!;
+    const expectBlocked = async () => {
+      const found = await report();
+      expect(found.actions).toEqual([]);
+      expect(found.findings).toHaveLength(1);
+      expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+      expect(found.findings[0]?.summary).toContain(String(latest().id));
+      expect(found.findings[0]?.summary).toContain("Retry that operation, or mark it resolved, first");
+      expect(found.findings[0]?.details).toMatchObject({ blockingOperationId: latest().id });
+    };
+    await expectBlocked();
+    latest().status = "RUNNING";
+    await expectBlocked();
+    latest().status = "WAITING_PAYMENT";
+    await expectBlocked();
+    latest().status = "FAILED";
+    latest().replayable = false;
     expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    latest().replayable = true;
+    await expectBlocked();
+    latest().operationType = "REQUEUE";
+    latest().status = "PENDING";
+    latest().replayable = false;
+    latest().requestPayload = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 };
+    await expectBlocked();
+    latest().operationType = "CREATE";
+    latest().status = "SUCCEEDED";
+    latest().lastErrorCode = "REFUND_NOTE_UNRECORDED";
+    await expectBlocked();
+    latest().lastErrorCode = null;
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+  });
+
+  it("lists a payment blocked by a replayable failed refund note, naming that operation, with no action", async () => {
+    addOperation({
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: PAYMENT_ID,
+      status: "FAILED",
+      queueType: "REFUND_CREDIT_NOTE",
+      replayable: true,
+      manuallyResolvedAt: null,
+      xeroObjectId: null,
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 },
+    });
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings).toHaveLength(1);
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(found.findings[0]?.summary).toContain("$50.00");
+    expect(found.findings[0]?.summary).toContain("operation op-0");
+    expect(found.findings[0]?.summary).toContain("Retry that operation, or mark it resolved, first");
+    expect(found.findings[0]?.summary).not.toContain("Raise a credit note");
+    expect(found.findings[0]?.details).toMatchObject({ blockingOperationId: "op-0", stripeRefundId: REFUND_ID });
   });
 
   it("ignores a late capture", async () => {
@@ -548,7 +612,23 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(covered.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
     expect(covered.findings[0]?.summary).toContain("CN-RESOLVED");
 
+    operations.rows[0]!.requestPayload = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, paidAnotherWayTaskId: "task-paw" };
+    const paidAnotherWay = await report();
+    expect(paidAnotherWay.actions).toEqual([]);
+    expect(paidAnotherWay.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+
+    operations.rows[0]!.requestPayload = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, handBackTaskId: "task-bank" };
+    const handBack = await report();
+    expect(handBack.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    expect(handBack.actions).toHaveLength(1);
+
+    operations.rows[0]!.requestPayload = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, refundRequestId: "req-1" };
+    operations.rows[0]!.correlationKey = `payment:${PAYMENT_ID}:refund-request-credit-note:req-1:v1`;
+    const requestNote = await report();
+    expect(requestNote.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+
     operations.rows[0]!.requestPayload = { queueType: "REFUND_CREDIT_NOTE" };
+    operations.rows[0]!.correlationKey = "resolved-key";
     operations.rows[0]!.xeroObjectNumber = "CN-UNREAD-RESOLVED";
     const unreadable = await report();
     expect(unreadable.actions).toEqual([]);
@@ -642,6 +722,41 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     const found = await report();
     expect(found.findings[0]?.details).toMatchObject({ periodLocked: false, lockDateKnown: false });
     expect(found.findings[0]?.summary).toContain("lock date could not be read");
+  });
+
+  it("records nothing when a blocking refund note appears between the dry run and the apply", async () => {
+    const found = await report();
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    const action = { ...found.actions[0]! };
+    harness.getCreditNotes.mockImplementation(async () => {
+      addOperation({
+        direction: "OUTBOUND",
+        entityType: "CREDIT_NOTE",
+        operationType: "CREATE",
+        localModel: "Payment",
+        localId: PAYMENT_ID,
+        status: "FAILED",
+        queueType: "REFUND_CREDIT_NOTE",
+        replayable: true,
+        manuallyResolvedAt: null,
+        xeroObjectId: null,
+        requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 },
+      });
+      return { body: { creditNotes: [liveNote()] } };
+    });
+    await record(action);
+    expect(action.status).toBe("skipped");
+    expect(action.resultMessage).toBe(
+      "A refund note on this payment can still be sent or retried. Nothing was recorded. Check Xero for the note you raised, and run the dry run again once that operation finishes.",
+    );
+    expect(operations.rows.filter((row) => row.xeroObjectId === "cn-1")).toHaveLength(0);
+    expect(links.rows.filter((row) => row.role === "REFUND_CREDIT_NOTE")).toHaveLength(0);
+    expect(audits.rows).toHaveLength(0);
+    expect(locks).toEqual(["lock(1)", `payment:${PAYMENT_ID}`]);
+    const after = await report();
+    expect(after.actions).toEqual([]);
+    expect(after.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(after.findings[0]?.summary).toContain("operation op-0");
   });
 
   it("records the hand-made note, then a second run lists nothing and writes nothing more", async () => {

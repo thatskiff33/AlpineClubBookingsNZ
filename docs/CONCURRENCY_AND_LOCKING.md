@@ -9655,8 +9655,10 @@ record) runs before the transaction. Inside it: `lock(1)` first, then the
 Payment row (`lockPaymentForRefundedTotal`), then the gap re-read. A note
 larger than what is left, a create row or a link that already records that
 note, or this payment's own link retired because Xero did not hold it, throws
-and writes nothing. A gap that has closed, or an action key whose figures
-have changed, writes nothing. The write is a succeeded, manually resolved
+and writes nothing. A gap that has closed, an action key whose figures have
+changed, or a refund note that can still be sent or retried, found on that
+re-read, writes nothing. The last of those says so, and names the operation
+on the next dry run. The write is a succeeded, manually resolved
 refund-note row and the link (`writeHandMadeRefundNoteLink`). A Xero lock
 date cannot block it: nothing is created in Xero. After the commit the note
 is read once more (`reconcileHandMadeNoteAfterRecording`), outside any lock.
