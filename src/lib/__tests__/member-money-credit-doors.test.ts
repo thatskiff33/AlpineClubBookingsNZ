@@ -1,0 +1,407 @@
+/**
+ * The credit doors on a fake store (#4517, M5b). The money-coverage shards do not run the
+ * PostgreSQL suites, so these tests are what covers the doors there: a post happens once,
+ * a skip leaves the event key unused, and a cap refusal is not caught.
+ * What PostgreSQL stores is `member-money-credit-writers.realdb.test.ts`.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
+import { memberMoneyEventKeys, MemberMoneyPlanError } from "@/lib/member-money";
+import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
+import {
+  listUnjournaledCreditRows,
+  postMemberCreditApplication,
+  postMemberCreditGiveBack,
+  postMemberCreditGrant,
+  postMemberCreditGrantReversal,
+  postMemberCreditRestore,
+  postUnjournaledBookingCreditApplications,
+} from "@/lib/member-money/internal/credit-posting";
+import { memberMoneyTestContext } from "./support/member-money-fixtures";
+
+const state = vi.hoisted(() => ({
+  live: new Map<string, number>(),
+  credits: [] as CreditRow[],
+  events: [] as JournalEvent[],
+  lines: [] as MoneyLine[],
+  obligations: new Map<string, { id: string }>(),
+  bookings: new Map<string, { lodgeId: string }>(),
+}));
+
+vi.mock("@/lib/member-money/internal/post", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/internal/post")),
+  postMemberMoneyEvent: vi.fn(async () => {}),
+  reverseMemberMoneyJournal: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock")),
+  lockMemberCreditLedger: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/member-money/internal/application-read", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/internal/application-read")),
+  readMemberMoneyApplicationState: vi.fn(async () => ({ sources: [], obligations: [], applications: [], reservations: [] })),
+}));
+vi.mock("@/lib/member-money/internal/booking-journal-read", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/internal/booking-journal-read")),
+  readBookingLiveChargeCents: vi.fn(async (_db: unknown, bookingId: string) => state.live.get(bookingId) ?? 1_000_000),
+}));
+
+const posted = vi.mocked(postMemberMoneyEvent);
+const reversed = vi.mocked(reverseMemberMoneyJournal);
+const locked = vi.mocked(lockMemberCreditLedger);
+const journal = memberMoneyTestContext();
+const inactive = { inactive: "unusable-currency" as const, detail: "the stored currency cannot be charged" };
+const officer = { requestId: "req-1", requesterId: "officer-1", approverId: "treasurer-1", reason: "goodwill" };
+const system = { system: true as const, requestId: "adj-1", reason: "age-up credit" };
+
+interface CreditRow {
+  id: string;
+  memberId: string;
+  amountCents: number;
+  type: string;
+  openingCreditBatchId: string | null;
+  openingCreditBatch: { reversedAt: Date | null } | null;
+  restoredFromBookingId: string | null;
+  approvalRequestId: string | null;
+  appliedToBookingId: string | null;
+  sourceBookingId: string | null;
+  outsideSpendConvergedAt: Date | null;
+  ageUpAdjustment: { id: string } | null;
+}
+
+interface Application {
+  id: string;
+  applicationKey: string;
+  amountCents: number;
+  reversesApplicationId: string | null;
+  reversedBy: { id: string } | null;
+  sourceLine: { id: string; creditLotId: string | null };
+  obligation: { obligationKey: string };
+}
+
+interface JournalEvent {
+  eventKey: string;
+  kind: string;
+  origin: string;
+  journal: null | {
+    id: string;
+    reversedBy: { id: string } | null;
+    applications: Application[];
+    lines: Array<{ id: string; account: string; side: string; bookingId: string; memberId: string }>;
+  };
+}
+
+interface MoneyLine {
+  account: string;
+  memberId: string;
+  creditLotId: string | null;
+  side: string;
+  amountCents: number;
+}
+
+function matches(row: unknown, where: unknown): boolean {
+  if (where == null || typeof where !== "object") return row === where;
+  const record = (row ?? {}) as Record<string, unknown>;
+  return Object.entries(where as Record<string, unknown>).every(([key, condition]) => {
+    if (key === "OR") return (condition as unknown[]).some((branch) => matches(row, branch));
+    if (key === "AND") return (condition as unknown[]).every((branch) => matches(row, branch));
+    if (key === "NOT") return !matches(row, condition);
+    const value = record[key];
+    if (condition !== null && typeof condition === "object") {
+      const check = condition as { gt?: number; lt?: number; in?: unknown[]; not?: unknown; is?: unknown };
+      if ("gt" in check) return typeof value === "number" && value > check.gt!;
+      if ("lt" in check) return typeof value === "number" && value < check.lt!;
+      if ("in" in check) return check.in!.includes(value);
+      if ("not" in check) return value !== check.not;
+      if ("is" in check) return value != null && matches(value, check.is);
+    }
+    return value === condition;
+  });
+}
+
+function projectEvent(event: JournalEvent, select: { journal?: { select?: { applications?: { where?: unknown; take?: number; select?: Record<string, boolean> }; lines?: { where?: unknown; take?: number; select?: Record<string, boolean> } } } } | undefined) {
+  const journalSelect = select?.journal?.select;
+  let applications = event.journal?.applications ?? [];
+  const applicationQuery = journalSelect?.applications;
+  if (applicationQuery?.where) applications = applications.filter((application) => matches(application, applicationQuery.where));
+  if (applicationQuery?.take) applications = applications.slice(0, applicationQuery.take);
+  if (applicationQuery?.select && !applicationQuery.select.applicationKey) {
+    applications = applications.map((application) => ({ id: application.id }) as Application);
+  }
+  let lines = event.journal?.lines ?? [];
+  const lineQuery = journalSelect?.lines;
+  if (lineQuery?.where) lines = lines.filter((line) => matches(line, lineQuery.where));
+  if (lineQuery?.take) lines = lines.slice(0, lineQuery.take);
+  return {
+    eventKey: event.eventKey,
+    kind: event.kind,
+    origin: event.origin,
+    journal: event.journal ? { id: event.journal.id, reversedBy: event.journal.reversedBy, applications, lines } : null,
+  };
+}
+
+const db = {
+  memberCredit: {
+    findMany: async ({ where }: { where?: unknown } = {}) => state.credits.filter((row) => matches(row, where ?? {})),
+  },
+  memberMoneyObligation: {
+    findUnique: async ({ where }: { where: { obligationKey: string } }) => state.obligations.get(where.obligationKey) ?? null,
+  },
+  booking: {
+    findUnique: async ({ where }: { where: { id: string } }) => state.bookings.get(where.id) ?? null,
+  },
+  memberMoneyLine: {
+    groupBy: async ({ where }: { where: unknown }) => {
+      const groups = new Map<string, { creditLotId: string | null; side: string; amountCents: number }>();
+      for (const line of state.lines.filter((row) => matches(row, where))) {
+        const key = `${line.creditLotId}|${line.side}`;
+        const group = groups.get(key) ?? { creditLotId: line.creditLotId, side: line.side, amountCents: 0 };
+        group.amountCents += line.amountCents;
+        groups.set(key, group);
+      }
+      return [...groups.values()].map((group) => ({ creditLotId: group.creditLotId, side: group.side, _sum: { amountCents: group.amountCents } }));
+    },
+  },
+  memberMoneyEvent: {
+    findMany: async ({ where, select }: { where: { eventKey: { in: string[] } }; select?: Parameters<typeof projectEvent>[1] }) => {
+      const found = state.events.filter((event) => where.eventKey.in.includes(event.eventKey)).map((event) => projectEvent(event, select));
+      if (select?.journal?.select?.applications?.select?.applicationKey) {
+        found.push(projectEvent({ eventKey: "not-a-credit-event", kind: "OTHER", origin: "APP", journal: { id: "decoy", reversedBy: null, applications: [], lines: [] } }, select));
+      }
+      return found;
+    },
+    findUnique: async ({ where }: { where: { eventKey: string } }) => state.events.find((event) => event.eventKey === where.eventKey) ?? null,
+  },
+} as never;
+
+function credit(row: Partial<CreditRow> & Pick<CreditRow, "id" | "memberId" | "amountCents" | "type">): CreditRow {
+  return {
+    openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
+    appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, ageUpAdjustment: null, ...row,
+  };
+}
+
+function charge(bookingId: string, lodgeId = "lodge-1") {
+  state.obligations.set(memberMoneyEventKeys.bookingCharge(bookingId), { id: `obligation-${bookingId}` });
+  state.bookings.set(bookingId, { lodgeId });
+}
+
+function lot(memberId: string, id: string, remaining: number) {
+  state.credits.push(credit({ id, memberId, amountCents: Math.max(remaining, 1), type: "CANCELLATION_REFUND" }));
+  if (remaining > 0) {
+    state.lines.push({ account: "MEMBER_CREDIT", memberId, creditLotId: id, side: "CREDIT", amountCents: remaining });
+  }
+  state.lines.push({ account: "MEMBER_CREDIT", memberId, creditLotId: null, side: "CREDIT", amountCents: 1 });
+}
+
+function applicationEvent(rowId: string, bookingId: string, applications: Application[], lines: NonNullable<JournalEvent["journal"]>["lines"] = [{ id: `debit-${rowId}`, account: "MEMBER_CREDIT", side: "DEBIT", bookingId, memberId: "m1" }]): JournalEvent {
+  return {
+    eventKey: memberMoneyEventKeys.credit(rowId), kind: "CREDIT_APPLICATION", origin: "APP",
+    journal: { id: `journal-${rowId}`, reversedBy: null, applications, lines },
+  };
+}
+
+const openApp = (id: string, bookingId: string, cents: number, lotId = "lot-1"): Application => ({
+  id, applicationKey: `credit:${id}|${id}|booking-charge:${bookingId}`, amountCents: cents, reversesApplicationId: null, reversedBy: null,
+  sourceLine: { id: `line-${id}`, creditLotId: lotId }, obligation: { obligationKey: memberMoneyEventKeys.bookingCharge(bookingId) },
+});
+
+beforeEach(() => {
+  state.live.clear();
+  state.credits.length = 0;
+  state.events.length = 0;
+  state.lines.length = 0;
+  state.obligations.clear();
+  state.bookings.clear();
+  posted.mockReset();
+  reversed.mockReset();
+  locked.mockReset();
+  posted.mockResolvedValue(undefined as never);
+  reversed.mockResolvedValue(undefined as never);
+});
+
+describe("credit doors", () => {
+  it("posts an R09 grant from the receivable once, and posts nothing when the journal is inactive, the amount is zero, or the booking was never charged", async () => {
+    expect(await postMemberCreditGrant(db, inactive, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "b1", reason: "refund" })).toBeNull();
+    expect(await postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 0, bookingId: "b1", reason: "refund" })).toBeNull();
+    expect(await postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "b1", reason: "refund" })).toBe("no charge obligation");
+    expect(posted).not.toHaveBeenCalled();
+
+    charge("b1");
+    state.obligations.set(memberMoneyEventKeys.bookingCharge("missing"), { id: "obligation-missing" });
+    await expect(postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "missing", reason: "refund" })).rejects.toThrow(MemberMoneyPlanError);
+    await postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "b1", reason: "refund" });
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "CREDIT_GRANT", eventKey: "credit:c1" });
+  });
+
+  it("posts an opening grant as the officer and an age-up as the system, and lets a cap refusal out", async () => {
+    await postMemberCreditGrant(db, journal, { rule: "R11", classification: "opening", memberId: "m1", memberCreditId: "open-1", cents: 2_500, reason: "opening", approval: officer });
+    await postMemberCreditGrant(db, journal, { rule: "R11", classification: "age-up", memberId: "m1", memberCreditId: "age-1", cents: 800, reason: "age-up", approval: system });
+    expect(posted.mock.calls.map((call) => call[2])).toMatchObject([
+      { eventKey: "credit:open-1", origin: "OFFICER" },
+      { eventKey: "credit:age-1", origin: "APP" },
+    ]);
+    posted.mockRejectedValueOnce(new MemberMoneyPlanError(["C5_credit_lot_cap"]));
+    await expect(postMemberCreditGrant(db, journal, { rule: "R11", classification: "opening", memberId: "m1", memberCreditId: "open-2", cents: 1, reason: "opening", approval: officer })).rejects.toThrow("C5_credit_lot_cap");
+  });
+
+  it("posts an application the lots can fund, and skips each reason that would roll the credit write back", async () => {
+    expect(await postMemberCreditApplication(db, inactive, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b1", reason: "apply" })).toBeNull();
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 0, bookingId: "b1", reason: "apply" })).toBeNull();
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b1", reason: "apply" })).toBe("no charge obligation");
+
+    charge("b-lot");
+    state.credits.push(credit({ id: "unposted", memberId: "m1", amountCents: 500, type: "CANCELLATION_REFUND" }));
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-lot", reason: "apply" })).toBe("older unposted lot");
+
+    state.credits.length = 0;
+    charge("b-short");
+    lot("m1", "short", 10);
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-short", reason: "apply" })).toBe("over remaining");
+
+    state.credits.length = 0;
+    state.lines.length = 0;
+    charge("b-back");
+    lot("m1", "funded", 500);
+    state.credits.push(credit({ id: "back", memberId: "m1", amountCents: 50, type: "BOOKING_APPLIED", appliedToBookingId: "b-back" }));
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBe("unjournaled give-back");
+
+    state.credits = state.credits.filter((row) => row.id !== "back");
+    state.live.set("b-back", 80);
+    state.credits.push(credit({ id: "backed", memberId: "m1", amountCents: 50, type: "BOOKING_APPLIED", appliedToBookingId: "b-back" }));
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("backed"), kind: "CREDIT_GIVE_BACK", origin: "APP", journal: { id: "j-backed", reversedBy: null, applications: [], lines: [] } });
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBe("over the live charge");
+
+    state.live.set("b-back", 1_000);
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBeNull();
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "CREDIT_APPLICATION", eventKey: "credit:a1" });
+  });
+
+  it("gives credit back onto the application it releases, oldest first, and skips a give-back the journal cannot cover", async () => {
+    expect(await postMemberCreditGiveBack(db, journal, { memberId: "m1", memberCreditId: "g1", cents: 40, bookingId: "b-none", reason: "back" })).toBe("over give-back");
+    charge("b-gb");
+    const bookingId = "b-gb";
+    state.credits.push(credit({ id: "row-a", memberId: "m1", amountCents: -1_000, type: "BOOKING_APPLIED", appliedToBookingId: bookingId }));
+    state.events.push(applicationEvent("row-a", bookingId, [
+      openApp("app-a", bookingId, 1_000),
+      { ...openApp("app-reverse", bookingId, 10), reversesApplicationId: "app-a" },
+      { ...openApp("app-reversed", bookingId, 10), reversedBy: { id: "later" } },
+      { ...openApp("app-other", bookingId, 10), obligation: { obligationKey: "booking-charge:other" } },
+      { ...openApp("app-nolot", bookingId, 10), sourceLine: { id: "line-nolot", creditLotId: null } },
+      { ...openApp("app-keep", bookingId, 20), applicationKey: "credit:app-keep|missing:keep|tail" },
+    ]));
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("row-empty"), kind: "CREDIT_APPLICATION", origin: "APP", journal: null });
+    expect(await postMemberCreditGiveBack(db, journal, { memberId: "m1", memberCreditId: "g1", cents: 400, bookingId, reason: "back" })).toBeNull();
+    expect(posted.mock.calls[0]![2]).toMatchObject({
+      kind: "CREDIT_APPLICATION",
+      eventKey: "credit:g1",
+      applications: [
+        expect.objectContaining({ reversesApplicationId: "app-a", amountCents: 1_000 }),
+        expect.objectContaining({ amountCents: 600 }),
+      ],
+    });
+  });
+
+  it("restores only when every applying row is a posted application, and names the receivable", async () => {
+    expect(await postMemberCreditRestore(db, journal, { memberId: "m1", restoreRowId: "r1", cents: 100, bookingId: "b-none", reason: "restore" })).toBe("unrestorable link");
+    charge("b-restore");
+    state.credits.push(credit({ id: "applied", memberId: "m1", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "b-restore" }));
+    state.events.push(applicationEvent("applied", "b-restore", []));
+    expect(await postMemberCreditRestore(db, journal, { memberId: "m1", restoreRowId: "r1", cents: 100, bookingId: "b-restore", reason: "restore" })).toBeNull();
+    expect(posted.mock.calls[0]![2]).toMatchObject({
+      kind: "CREDIT_RESTORE",
+      eventKey: "credit-restore:r1",
+      legs: [
+        expect.objectContaining({ account: "MEMBER_RECEIVABLE", side: "DEBIT", evidence: expect.objectContaining({ restores: ["applied"] }) }),
+        expect.objectContaining({ account: "MEMBER_CREDIT", creditLotId: "r1" }),
+      ],
+    });
+    expect(await postMemberCreditRestore(db, inactive, { memberId: "m1", restoreRowId: "r1", cents: 100, bookingId: "b-restore", reason: "restore" })).toBeNull();
+    expect(await postMemberCreditRestore(db, journal, { memberId: "m1", restoreRowId: "r1", cents: 0, bookingId: "b-restore", reason: "restore" })).toBeNull();
+  });
+
+  it("reverses a posted grant once, and leaves an unposted or already reversed grant alone", async () => {
+    expect(await postMemberCreditGrantReversal(db, inactive, { memberCreditId: "c1", reason: "undo" })).toBeNull();
+    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("c1"), kind: "CREDIT_GRANT", origin: "APP", journal: null });
+    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
+    state.events[0] = { ...state.events[0]!, journal: { id: "j-c1", reversedBy: { id: "already" }, applications: [], lines: [] } };
+    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBeNull();
+    expect(reversed).not.toHaveBeenCalled();
+    state.events[0] = { ...state.events[0]!, origin: "OFFICER", journal: { id: "j-c1", reversedBy: null, applications: [], lines: [] } };
+    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo", origin: "APP" })).toBeNull();
+    expect(reversed).toHaveBeenCalledWith(db, journal, expect.objectContaining({ reversesJournalId: "j-c1", origin: "APP" }));
+  });
+
+  it("after a charge, posts each still-unjournaled application once under the member lock, in member order", async () => {
+    expect(await postUnjournaledBookingCreditApplications(db, inactive, "b1")).toBeUndefined();
+    expect(await postUnjournaledBookingCreditApplications(db, journal, "b1")).toBeUndefined();
+    charge("b1");
+    lot("m-b", "lot-b", 5_000);
+    lot("m-a", "lot-a", 5_000);
+    state.credits.push(
+      credit({ id: "done", memberId: "m-a", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "b1" }),
+      credit({ id: "pend-b", memberId: "m-b", amountCents: -400, type: "BOOKING_APPLIED", appliedToBookingId: "b1" }),
+      credit({ id: "pend-a", memberId: "m-a", amountCents: -250, type: "BOOKING_APPLIED", appliedToBookingId: "b1" }),
+    );
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("done"), kind: "CREDIT_APPLICATION", origin: "APP", journal: null });
+    await postUnjournaledBookingCreditApplications(db, journal, "b1");
+    expect(locked.mock.calls.map((call) => call[0])).toEqual(["m-a", "m-b"]);
+    expect(posted.mock.calls.map((call) => (call[2] as { eventKey: string }).eventKey)).toEqual(["credit:pend-b", "credit:pend-a"]);
+  });
+});
+
+describe("the unjournaled credit census", () => {
+  it("names why each row with no credit event was left, and omits a posted row and a reversed opening's negative", async () => {
+    expect(await listUnjournaledCreditRows(db)).toEqual([]);
+
+    charge("b-charged");
+    state.credits.push(
+      credit({ id: "grant-none", memberId: "m1", amountCents: 100, type: "CANCELLATION_REFUND", sourceBookingId: "b-none" }),
+      credit({ id: "grant-held", memberId: "m1", amountCents: 100, type: "BOOKING_MODIFICATION_REFUND", sourceBookingId: "b-charged" }),
+      credit({ id: "grant-plain", memberId: "m1", amountCents: 100, type: "CANCELLATION_REFUND" }),
+      credit({ id: "apply-none", memberId: "m1", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "b-none" }),
+      credit({ id: "later", memberId: "m1", amountCents: 100, type: "ADMIN_ADJUSTMENT" }),
+      credit({ id: "zero-applied", memberId: "m1", amountCents: 0, type: "BOOKING_APPLIED" }),
+      credit({ id: "age", memberId: "m1", amountCents: 80, type: "ADMIN_ADJUSTMENT", ageUpAdjustment: { id: "adj" } }),
+      credit({ id: "open-pos", memberId: "m1", amountCents: 50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch-live", openingCreditBatch: { reversedAt: null } }),
+      credit({ id: "open-neg", memberId: "m1", amountCents: -50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch-live", openingCreditBatch: { reversedAt: null } }),
+      credit({ id: "rev-pos", memberId: "m1", amountCents: 50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch-rev", openingCreditBatch: { reversedAt: new Date("2026-07-01T00:00:00.000Z") } }),
+      credit({ id: "rev-neg", memberId: "m1", amountCents: -50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch-rev", openingCreditBatch: { reversedAt: new Date("2026-07-01T00:00:00.000Z") } }),
+      credit({ id: "posted-row", memberId: "m1", amountCents: 10, type: "CANCELLATION_REFUND" }),
+      credit({ id: "restore-posted", memberId: "m1", amountCents: 10, type: "CANCELLATION_REFUND", restoredFromBookingId: "b-posted" }),
+      credit({ id: "gb-over", memberId: "m1", amountCents: 40, type: "BOOKING_APPLIED", appliedToBookingId: "b-gb-empty" }),
+      credit({ id: "gb-row", memberId: "m1", amountCents: -1_000, type: "BOOKING_APPLIED", appliedToBookingId: "b-gb-ok" }),
+      credit({ id: "gb-ok", memberId: "m1", amountCents: 40, type: "BOOKING_APPLIED", appliedToBookingId: "b-gb-ok" }),
+      credit({ id: "restore-none", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", restoredFromBookingId: "b-re-empty" }),
+      credit({ id: "restore-applied", memberId: "m1", amountCents: -40, type: "BOOKING_APPLIED", appliedToBookingId: "b-re-ok" }),
+      credit({ id: "restore-ok", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", restoredFromBookingId: "b-re-ok" }),
+    );
+    state.events.push(applicationEvent("gb-row", "b-gb-ok", [openApp("gb-app", "b-gb-ok", 1_000)]));
+    state.events.push(applicationEvent("restore-applied", "b-re-ok", []));
+    state.events.push(
+      { eventKey: memberMoneyEventKeys.credit("rev-pos"), kind: "CREDIT_GRANT", origin: "OFFICER", journal: { id: "j-rev", reversedBy: { id: "reversal" }, applications: [], lines: [] } },
+      { eventKey: memberMoneyEventKeys.credit("posted-row"), kind: "CREDIT_GRANT", origin: "APP", journal: { id: "j-posted", reversedBy: null, applications: [], lines: [] } },
+      { eventKey: memberMoneyEventKeys.creditRestore("restore-posted"), kind: "CREDIT_RESTORE", origin: "APP", journal: { id: "j-restore", reversedBy: null, applications: [], lines: [] } },
+    );
+
+    const findings = await listUnjournaledCreditRows(db);
+    expect(findings.map((finding) => [finding.creditId, finding.class, finding.reason])).toEqual([
+      ["grant-none", "grant", "no charge obligation"],
+      ["grant-held", "grant", "unposted grant"],
+      ["grant-plain", "grant", "unposted grant"],
+      ["apply-none", "application", "no charge obligation"],
+      ["later", "later", "unposted grant"],
+      ["zero-applied", "later", "unposted grant"],
+      ["age", "age-up", "unposted grant"],
+      ["open-pos", "opening", "unposted grant"],
+      ["open-neg", "opening", "unposted grant"],
+      ["gb-over", "give-back", "over give-back"],
+      ["gb-ok", "give-back", "unposted grant"],
+      ["restore-none", "restore", "unrestorable link"],
+      ["restore-ok", "restore", "unposted grant"],
+    ]);
+  });
+});
