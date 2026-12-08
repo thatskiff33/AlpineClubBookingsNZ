@@ -2,11 +2,12 @@
  * Descriptions on a booking invoice Xero already holds.
  *
  * An update copies Xero's lines — order, amounts and tax — and may rewrite a
- * guest line's words. It does that by position. Guests are now read in
- * document order, so an invoice created earlier, in heap order, can have the
- * same amounts in another sequence. Writing the new names onto those lines
- * would put one guest's name on another's amount. When the amounts do not
- * match in sequence, the descriptions stay as Xero has them.
+ * guest line's words. It copies a guest's name by position only when the
+ * guest lines bill the same cents in the same order. Otherwise each line
+ * keeps the name Xero stored, so one guest's name is not written onto
+ * another's amount. The stay dates are rewritten either way. A date change
+ * is why the update runs, and a longer or shorter stay changes the amount,
+ * so the names cannot be copied across.
  */
 import type { LineItem } from "xero-node";
 import { formatDateOnly } from "@/lib/date-only";
@@ -66,6 +67,20 @@ function guestLineAmountsMatchInSequence(existing: readonly LineItem[], desired:
   );
 }
 
+const dateSuffixPattern = / - \d+ nights? - \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/;
+
+function stayNarration(checkIn: Date, checkOut: Date, nights: number): string {
+  return `${nights} night${nights !== 1 ? "s" : ""} - ${formatDateOnly(checkIn)} - ${formatDateOnly(checkOut)}`;
+}
+
+/** Keep the guest's name. Replace only the stay the description already ends with. */
+function withRewrittenStayDates(description: string, narration: string): string {
+  if (description && dateSuffixPattern.test(description)) {
+    return description.replace(dateSuffixPattern, ` - ${narration}`);
+  }
+  return description;
+}
+
 export function mergeBookingInvoiceLineItemDescriptions(
   existingLineItems: LineItem[],
   desiredGuestLineItems: LineItem[],
@@ -73,13 +88,11 @@ export function mergeBookingInvoiceLineItemDescriptions(
   checkOut: Date,
   nights: number,
 ): LineItem[] {
-  // Another guest order (or a different party) bills other amounts in this
-  // sequence. Leave every description as Xero stored it.
-  if (!guestLineAmountsMatchInSequence(existingLineItems, desiredGuestLineItems)) {
-    return existingLineItems.map(copyMutableLineItemFields);
-  }
-
-  const stayNarration = `${nights} night${nights !== 1 ? "s" : ""} - ${formatDateOnly(checkIn)} - ${formatDateOnly(checkOut)}`;
+  const narration = stayNarration(checkIn, checkOut, nights);
+  // Same cents in the same positions: the guest now in that position may
+  // rename the line. Otherwise keep the name Xero stored — another guest
+  // order, or a stay whose price changed — and still rewrite the dates.
+  const amountsMatch = guestLineAmountsMatchInSequence(existingLineItems, desiredGuestLineItems);
   let guestLineIndex = 0;
 
   return existingLineItems.map((existingLineItem) => {
@@ -90,18 +103,18 @@ export function mergeBookingInvoiceLineItemDescriptions(
       return nextLineItem;
     }
 
-    const desiredLineItem = desiredGuestLineItems[guestLineIndex];
-    guestLineIndex += 1;
+    if (amountsMatch) {
+      const desiredLineItem = desiredGuestLineItems[guestLineIndex];
+      guestLineIndex += 1;
 
-    if (desiredLineItem?.description) {
-      nextLineItem.description = desiredLineItem.description;
-      return nextLineItem;
+      if (desiredLineItem?.description) {
+        nextLineItem.description = desiredLineItem.description;
+        return nextLineItem;
+      }
     }
 
-    const dateSuffixPattern = / - \d+ nights? - \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/;
-    if (description && dateSuffixPattern.test(description)) {
-      nextLineItem.description = description.replace(dateSuffixPattern, ` - ${stayNarration}`);
-    }
+    const rewritten = withRewrittenStayDates(description, narration);
+    if (rewritten !== description) nextLineItem.description = rewritten;
 
     return nextLineItem;
   });
