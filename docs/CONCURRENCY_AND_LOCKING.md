@@ -3052,12 +3052,12 @@ mispricing a booking.
   required officer's last factors. Either order leaves no factor the old
   session added. No advisory key and no other row lock in those transactions,
   so INV-LOCK-001 and INV-LOCK-002 are not engaged; the grace start is a
-  separate set-if-null `UPDATE` with no lock, and an ahead reset moves that
-  stamp later only for a required officer who does not yet satisfy, and only
-  while the stored reset is still the one that refresh read. Proved on PostgreSQL by
-  `officer-two-factor.realdb.test.ts` (one grace stamp; a reset closes a
-  required officer's grace and leaves an ordinary member's first grace owed;
-  reset racing an enrolment).
+  separate set-if-null `UPDATE` with no lock, and an ahead reset writes that
+  stamp only while it is still null, for a required officer who does not yet
+  satisfy, and only while the stored reset is still the one that refresh read.
+  Proved on PostgreSQL by `officer-two-factor.realdb.test.ts` (one grace stamp;
+  a reset closes a required officer's grace and leaves an ordinary member's
+  first grace owed; reset racing an enrolment).
 
 #### Stored password cost upgrade (#5261)
 

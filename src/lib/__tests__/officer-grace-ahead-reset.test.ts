@@ -2,11 +2,12 @@
  * Who the ahead-reset grace move writes for (#4620, INV-AUTH-012).
  *
  * A reset stored 12 to 13 hours ahead has not happened yet, so a required
- * officer who does not yet satisfy has grace placed just after it. The same
- * stored reset must not stamp anyone the rule does not require: they still
- * get their first period when the rule reaches them. A reset that commits
- * between the read and the write changes `factorsResetAt`, and the update
- * matches nothing.
+ * officer who does not yet satisfy, and who has no stamp yet, has grace
+ * placed just after it. A stamp already stored is left where it is: moving
+ * it later would open a fresh period. The same stored reset must not stamp
+ * anyone the rule does not require: they still get their first period when
+ * the rule reaches them. A reset that commits between the read and the write
+ * changes `factorsResetAt`, and the update matches nothing.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -99,12 +100,21 @@ describe("ahead-reset grace advance (#4620)", () => {
     expect(mocks.executeRaw).not.toHaveBeenCalled();
   });
 
+  it("does not move a grace stamp that is already stored when the reset is still ahead", async () => {
+    const claims = await resolve();
+    expect(claims.officerTwoFactorRequired).toBe(true);
+    expect(claims.twoFactorSatisfiesOfficer).toBe(false);
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(claims.shouldStampGrace).toBe(false);
+  });
+
   it("places a required officer's grace just after the ahead reset, and only while that reset is still stored", async () => {
     const claims = await resolve({ twoFactorGraceStartedAt: null });
     expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
     const call = mocks.executeRaw.mock.calls[0] as unknown[];
     const sql = sqlOf(call);
-    expect(sql).toContain('"twoFactorGraceStartedAt" <');
+    expect(sql).toContain('"twoFactorGraceStartedAt" IS NULL');
+    expect(sql).not.toContain('"twoFactorGraceStartedAt" <');
     expect(sql).toContain('"factorsResetAt" =');
     expect(boundInstants(call)).toEqual(
       expect.arrayContaining([AHEAD.getTime() + 1, AHEAD.getTime()]),

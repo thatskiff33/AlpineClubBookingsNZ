@@ -13,7 +13,7 @@ import {
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
 import type { ClubTimeZone } from "@/lib/club-time";
-import { answersOfficerChallenge } from "@/lib/two-factor";
+import { answersOfficerChallenge } from "@/lib/two-factor-challenge";
 import {
   officerGraceClosedByReset,
   officerGraceHasEnded,

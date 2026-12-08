@@ -56,10 +56,13 @@ export function officerGraceClosedByReset(input: {
 
 /**
  * Where grace has to start so a reset that is still ahead of `now` does not
- * close it once the clock catches up. One millisecond after that reset: the
- * reset then stays before grace started, and the officer keeps the full
- * period. Null when the reset is absent or no longer ahead, and when grace
- * is already after it.
+ * close it once the clock catches up. One millisecond after that reset, and
+ * only when no stamp is stored yet: the reset then stays before grace
+ * started, and the officer keeps the full period. A stamp already stored is
+ * left where it is. Moving it later would open a fresh period after a reset
+ * the clock has not caught, or after an old-colour reset stored ahead of a
+ * stamp this release already wrote. Null when the reset is absent, no longer
+ * ahead, or a stamp is already stored.
  */
 export function officerGraceStartAfterAheadReset(input: {
   now: Date;
@@ -68,10 +71,8 @@ export function officerGraceStartAfterAheadReset(input: {
 }): Date | null {
   if (!(input.factorsResetAt instanceof Date)) return null;
   if (input.factorsResetAt.getTime() <= input.now.getTime()) return null;
-  const afterReset = new Date(input.factorsResetAt.getTime() + 1);
-  if (!(input.graceStartedAt instanceof Date)) return afterReset;
-  if (input.graceStartedAt.getTime() <= input.factorsResetAt.getTime()) return afterReset;
-  return null;
+  if (input.graceStartedAt instanceof Date) return null;
+  return new Date(input.factorsResetAt.getTime() + 1);
 }
 
 /** The exclusive end of grace. Days of 0 return the stamp itself. */

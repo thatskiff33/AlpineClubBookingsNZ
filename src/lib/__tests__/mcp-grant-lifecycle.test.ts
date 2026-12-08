@@ -29,6 +29,7 @@ const { db, modules, buildSession, guards, audit } = vi.hoisted(() => ({
     requireActiveSession: vi.fn(),
     requireActiveSessionUser: vi.fn(),
     requireAdmin: vi.fn(),
+    TWO_FACTOR_REQUIRED_ERROR: "Two-factor verification required",
   },
   audit: vi.fn(),
 }));

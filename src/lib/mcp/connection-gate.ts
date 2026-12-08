@@ -15,7 +15,7 @@ import type { Session } from "next-auth";
 
 import { prisma } from "@/lib/prisma";
 import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
-import { requireActiveSessionUser } from "@/lib/session-guards";
+import { requireActiveSessionUser, TWO_FACTOR_REQUIRED_ERROR } from "@/lib/session-guards";
 
 import { buildMcpGrantSession, type McpGrantForSession } from "./grant-session";
 import { endMcpGrant, MCP_GRANT_END_REASONS } from "./grants";
@@ -44,9 +44,6 @@ export const MCP_CHALLENGE_RECONNECT_MESSAGE =
 
 const ACCOUNT_NEEDS_ATTENTION_MESSAGE =
   "This account needs attention on the club website before the app can be used.";
-
-/** Matches `twoFactorRequiredResponse` in session-guards.ts. */
-const TWO_FACTOR_REQUIRED_ERROR = "Two-factor verification required";
 
 async function grantBlockedMessage(
   blocked: Response,

@@ -4,6 +4,9 @@
  *
  * Split out of `two-factor.ts`, which re-exports the public names, so callers
  * and test doubles keep importing from `@/lib/two-factor`.
+ * `officer-two-factor-claims.ts` imports `answersOfficerChallenge` from here.
+ * Importing it from `two-factor.ts` closed a value-import cycle through the
+ * factor reset (INV-SSOT-008).
  */
 
 /**

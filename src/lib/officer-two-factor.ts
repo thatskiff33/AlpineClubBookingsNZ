@@ -124,11 +124,11 @@ export async function stampOfficerGraceStart(
 }
 
 /**
- * Move grace to `at` when it is still null or earlier, and the stored reset
- * is still the ahead one this refresh read. A reset that commits in between
- * changes `factorsResetAt` and this update matches nothing, so it cannot
- * move grace past a reset that has actually happened. No lock: the same
- * set-if-earlier shape as the stamp above, and both writers store one instant.
+ * Write grace at `at` when it is still null, and the stored reset is still
+ * the ahead one this refresh read. A stamp already stored is left alone, so
+ * this never opens a fresh period. A reset that commits in between changes
+ * `factorsResetAt` and this update matches nothing. No lock: the same
+ * set-if-null shape as the stamp above.
  */
 async function advanceOfficerGraceStart(
   memberId: string,
@@ -142,7 +142,7 @@ async function advanceOfficerGraceStart(
     UPDATE "Member"
     SET "twoFactorGraceStartedAt" = ${at}
     WHERE "id" = ${memberId}
-      AND ("twoFactorGraceStartedAt" IS NULL OR "twoFactorGraceStartedAt" < ${at})
+      AND "twoFactorGraceStartedAt" IS NULL
       AND "factorsResetAt" = ${factorsResetAt}
   `;
   return readOfficerGraceStamps(memberId);
@@ -194,8 +194,9 @@ export async function resolveOfficerTwoFactorClaims(input: {
     factorsResetAt,
   });
   // A reset still ahead of this clock has not happened. For a required
-  // officer who does not yet satisfy, place grace just after it, so a later
-  // refresh does not treat the catch-up as a reset that closed the period.
+  // officer who does not yet satisfy and has no grace stamp yet, place
+  // grace just after it, so a later refresh does not treat the catch-up as
+  // a reset that closed the period. A stamp already stored stays put.
   // Anyone the rule does not require keeps a null stamp and still gets their
   // first period when the rule reaches them (INV-AUTH-012).
   const ahead = officerGraceStartAfterAheadReset({

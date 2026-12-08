@@ -343,19 +343,20 @@ describe("officer grace (#4618)", () => {
       }),
     ).toBe(true);
 
-    const placed = officerGraceStartAfterAheadReset({
-      now: FROZEN_NOW,
-      graceStartedAt: FROZEN_NOW,
-      factorsResetAt: ahead,
-    });
-    expect(placed?.getTime()).toBe(ahead.getTime() + 1);
+    // A stamp already stored is not moved, even when it sits before the reset.
     expect(
       officerGraceStartAfterAheadReset({
         now: FROZEN_NOW,
-        graceStartedAt: null,
+        graceStartedAt: FROZEN_NOW,
         factorsResetAt: ahead,
-      })?.getTime(),
-    ).toBe(ahead.getTime() + 1);
+      }),
+    ).toBeNull();
+    const placed = officerGraceStartAfterAheadReset({
+      now: FROZEN_NOW,
+      graceStartedAt: null,
+      factorsResetAt: ahead,
+    });
+    expect(placed?.getTime()).toBe(ahead.getTime() + 1);
     expect(
       officerGraceStartAfterAheadReset({
         now: ahead,

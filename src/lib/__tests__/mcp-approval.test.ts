@@ -35,6 +35,7 @@ vi.mock("@/lib/auth", () => ({ auth: authMock }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSession,
   requireActiveSessionUser: vi.fn(),
+  TWO_FACTOR_REQUIRED_ERROR: "Two-factor verification required",
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: checkLimit,
