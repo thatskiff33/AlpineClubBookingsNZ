@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /** Messages & email. Mixes the `membership` and `support` areas. */
 export const MESSAGES_HUB = defineHub({
@@ -6,6 +6,15 @@ export const MESSAGES_HUB = defineHub({
   label: "Messages & email",
   prefix: "messages",
   pages: [
+    {
+      id: "messages-landing",
+      label: "Messages & email",
+      oldPath: hubRoot("messages"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "notifications",
       label: "Notifications & Email",

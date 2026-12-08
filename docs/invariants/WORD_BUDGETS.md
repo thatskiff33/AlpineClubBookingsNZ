@@ -202,8 +202,9 @@ with short journeys and links to the detailed guides. `docs:indexcheck` enforces
 this ceiling using its existing word counter. History belongs in the linked
 [archive](../UX_FLOW_HISTORY.md), rather than being appended to the map. A new
 screen's section is not history: #5005 raised the ceiling from 8000 to 8050 for
-Import Paid Bookings, the map being full on `main`.
+Import Paid Bookings, and #4810 raised it from 8050 to 8400 for the nine
+hub-root landings. The map was full on `main` both times.
 
 | Document | Ceiling |
 | --- | ---: |
-| `docs/UX_FLOW_MAP.md` | 8050 |
+| `docs/UX_FLOW_MAP.md` | 8400 |

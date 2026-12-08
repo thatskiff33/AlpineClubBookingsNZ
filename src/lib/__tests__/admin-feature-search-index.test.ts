@@ -141,6 +141,14 @@ const QUERY_NAMED_DETAILS = new Set(["/admin/display/preview"]);
 
 function isDestinationOnDisk(file: string): boolean {
   const pagePath = canonicalAdminPathname(toRawPathname(file));
+  // Hub-root landings exist on disk, and the palette offers them only while
+  // the hubs switch is on (C13 #4810). While it is off they are not destinations.
+  if (
+    !ADMIN_HUBS_LIVE &&
+    ADMIN_HUBS.some((hub) => hub.key !== "dashboard" && pagePath === `/admin/${hub.prefix}`)
+  ) {
+    return false;
+  }
   if (pagePath.includes("[")) return false;
   if (pagePath === "/admin/testing" || pagePath.startsWith("/admin/testing/")) return false;
   if (pagePath.endsWith("/print")) return false;

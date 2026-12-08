@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
  * Lodge. The prefix is not `lodge`: `/admin/lodge` is the kiosk page and a
@@ -9,6 +9,15 @@ export const LODGE_OPS_HUB = defineHub({
   label: "Lodge",
   prefix: "lodge-ops",
   pages: [
+    {
+      id: "lodge-ops-landing",
+      label: "Lodge",
+      oldPath: hubRoot("lodge-ops"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "lodges",
       label: "Lodges",
