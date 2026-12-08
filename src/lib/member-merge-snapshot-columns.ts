@@ -152,8 +152,8 @@ export const MEMBER_MERGE_SNAPSHOT_SCALAR_COLUMNS: readonly string[] = [
   // AuditLog row for CLUB_FORMAT_UPDATED is the full trail; this column is the
   // settings row's own last-writer note.
   "ClubFormatSettings.updatedByMemberId",
-  // #4632: who scheduled a club tax treatment period, the same last-writer note;
-  // CLUB_TAX_TREATMENT_SCHEDULED is the full trail.
+  // #4632: who last saved a club tax period, the same last-writer note;
+  // CLUB_TAX_PERIOD_SAVED is the full trail (ALP-757).
   "ClubTaxSettings.updatedByMemberId",
   // #5209: who last mapped a Xero tax category, the same last-writer note;
   // XERO_TAX_CATEGORY_MAPPED is the full trail.

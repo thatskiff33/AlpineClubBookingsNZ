@@ -248,18 +248,26 @@ function adminRequest(): Request {
   return new Request("http://localhost/api/admin/club-tax", { method: "PUT", headers: { "user-agent": "race-4632" } });
 }
 
+function unregisteredFrom(effectiveFrom: string) {
+  return { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: effectiveFrom as never, returnFrequency: null, accountingBasis: null };
+}
+
 /** The unregistered period from CHANGE_DATE, scheduled once by the one writer while today is still before it. */
 let scheduled = false;
 async function scheduleUnregisteredChange(): Promise<void> {
   if (scheduled) return;
   vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
   expect(await taxWrite.earliestClubTaxChangeDate()).toBe(CHANGE_DATE);
-  const outcome = await taxWrite.scheduleClubTaxChange({
-    change: { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: CHANGE_DATE as never },
+  const outcome = await taxWrite.saveClubTaxPeriod({
+    input: unregisteredFrom(CHANGE_DATE),
+    replacing: null,
     actingMemberId: names.officerId,
     request: adminRequest(),
   });
-  expect(outcome).toEqual({ changed: true, period: { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: CHANGE_DATE } });
+  expect(outcome).toEqual({
+    changed: true,
+    period: { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: CHANGE_DATE, returnFrequency: null, accountingBasis: null },
+  });
   scheduled = true;
 }
 
@@ -305,7 +313,7 @@ async function scheduleUnregisteredChange(): Promise<void> {
 
     // The one writer schedules an unregistered period from tomorrow, and audits it.
     await scheduleUnregisteredChange();
-    const audit = await prisma.auditLog.findMany({ where: { actorMemberId: names.officerId, action: "CLUB_TAX_TREATMENT_SCHEDULED" }, select: { category: true } });
+    const audit = await prisma.auditLog.findMany({ where: { actorMemberId: names.officerId, action: "CLUB_TAX_PERIOD_SAVED" }, select: { category: true } });
     expect(audit).toEqual([{ category: "admin" }]);
 
     // The doors now run after the change: today's treatment is unregistered, the booking's is not.
@@ -414,6 +422,29 @@ async function scheduleUnregisteredChange(): Promise<void> {
     expect(documentMoney({ lineAmountTypes: organiserRendering.lineAmountTypes, lineItems: combined.lineItems as XeroLine[] })).toEqual({
       lineAmountTypes: "Inclusive", taxTypes: ["OUTPUT2"], grossCents: PRICE, perLineTaxCents: perLineTaxCents(PRICE),
     });
+  });
+
+  it("refuses a past treatment change over a booking made in its dates, counted on the real anchor, writing nothing (ALP-757)", async () => {
+    await scheduleUnregisteredChange();
+    await newBooking(MADE_BEFORE);
+    // Today is 2026-07-03: unregistered from 2026-06-15 would change 2026-06-15 to 2026-07-01, a closed past range.
+    vi.setSystemTime(DOOR_DAY);
+    const before = await prisma.clubTaxSettings.count();
+    const outcome = await taxWrite.saveClubTaxPeriod({
+      input: unregisteredFrom("2026-06-15"),
+      replacing: null,
+      actingMemberId: names.officerId,
+      request: adminRequest(),
+    });
+    expect(outcome).toMatchObject({ refused: "charges-in-range", from: "2026-06-15", until: CHANGE_DATE });
+    expect((outcome as { bookings: number }).bookings).toBeGreaterThanOrEqual(1);
+    expect(await prisma.clubTaxSettings.count()).toBe(before);
+  });
+
+  it("the database refuses an unregistered period that records a GST return (ALP-757)", async () => {
+    await expect(prisma.$executeRaw`INSERT INTO "ClubTaxSettings" ("id", "gstRegistered", "taxRateBasisPoints", "xeroTaxType", "effectiveFrom", "returnFrequency", "updatedAt")
+      VALUES (${`${PREFIX}unregistered-return`}, false, 0, NULL, '2103-01-01'::date, 'MONTHLY', now())`).rejects.toThrow(/club_tax_return_record/);
+    expect(await prisma.clubTaxSettings.count({ where: { id: { startsWith: PREFIX } } })).toBe(0);
   });
 
   it("the database refuses a registered period without a Xero code and an unregistered one with a code", async () => {
