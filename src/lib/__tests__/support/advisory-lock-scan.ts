@@ -63,8 +63,12 @@ export function countCodeOccurrences(source: string, needle: string | RegExp): n
  * deliberate: a raw lock statement always sits inside some top-level function, so
  * the last column-0 declaration above it names the unit that a refactor moves.
  */
-const TOP_LEVEL_DECLARATION =
-  /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+(\w+)|(?:const|let|var|class)\s+(\w+))/;
+const TOP_LEVEL_DECLARATION_SOURCE =
+  "^(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\s+(\\w+)|(?:const|let|var|class)\\s+(\\w+))";
+/** Per line, so a global flag cannot leave `lastIndex` set for the next line. */
+const TOP_LEVEL_DECLARATION = new RegExp(TOP_LEVEL_DECLARATION_SOURCE);
+/** Across a file, for the key-builder follow. Same spelling as the per-line form. */
+const TOP_LEVEL_SITE = new RegExp(TOP_LEVEL_DECLARATION_SOURCE, "gm");
 
 /** Framework-mandated handler names, which are not identities on their own. */
 const ROUTE_HANDLER_SYMBOLS = new Set([
@@ -108,6 +112,124 @@ function firstLockArgument(text: string, openParenIndex: number): string | null 
   }
 }
 
+/** `hashtext(...)` / `hashtextextended(...)` at the start of a key fragment. */
+const SCOPED_KEY_SQL = /^hashtext(?:extended)?\s*\(/;
+
+/**
+ * The `Prisma.sql` fragments in one top-level declaration. `null` when a
+ * template does not close: that declaration cannot be read, so it is not a key.
+ */
+function prismaSqlBodies(region: string): string[] | null {
+  const bodies: string[] = [];
+  const marker = "Prisma.sql`";
+  let cursor = 0;
+  while (cursor < region.length) {
+    const at = region.indexOf(marker, cursor);
+    if (at < 0) break;
+    let index = at + marker.length;
+    let body = "";
+    let closed = false;
+    while (index < region.length) {
+      const char = region[index]!;
+      if (char === "\\") {
+        body += char + (region[index + 1] ?? "");
+        index += 2;
+        continue;
+      }
+      if (char === "`") {
+        closed = true;
+        index += 1;
+        break;
+      }
+      body += char;
+      index += 1;
+    }
+    if (!closed) return null;
+    bodies.push(body.trim());
+    cursor = index;
+  }
+  return bodies;
+}
+
+/** From a column-0 `function name` or `const name` to the next column-0 declaration. */
+function regionDeclaring(name: string, fileText: string): string | null {
+  const decl = new RegExp(
+    `^(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b|^(?:export\\s+)?const\\s+${name}\\b`,
+    "m",
+  );
+  const found = decl.exec(fileText);
+  if (found?.index === undefined) return null;
+  const after = found.index + found[0].length;
+  let end = fileText.length;
+  TOP_LEVEL_SITE.lastIndex = 0;
+  for (const match of fileText.matchAll(TOP_LEVEL_SITE)) {
+    if (match.index !== undefined && match.index >= after) {
+      end = match.index;
+      break;
+    }
+  }
+  return fileText.slice(found.index, end);
+}
+
+/**
+ * A same-file function is a scoped-key builder only when every `Prisma.sql`
+ * fragment it contains is `hashtext` / `hashtextextended`. One fragment that is
+ * the literal `1`, or a function this scan cannot find, is not: calling that
+ * scoped would hide a global key inside the per-file count.
+ */
+function builderIsScopedKey(name: string, fileText: string): boolean {
+  const region = regionDeclaring(name, fileText);
+  if (region === null) return false;
+  const bodies = prismaSqlBodies(region);
+  if (bodies === null || bodies.length === 0) return false;
+  return bodies.every((body) => SCOPED_KEY_SQL.test(body));
+}
+
+/**
+ * `${key}` or `${key.pair[0]}`, where the enclosing declaration assigns `key`
+ * exactly once, as a plain call. A ternary, a second write, or no call stays
+ * unreadable.
+ */
+function calleeBoundTo(root: string, fileText: string, argumentOffset: number): string | null {
+  let start = 0;
+  TOP_LEVEL_SITE.lastIndex = 0;
+  for (const match of fileText.matchAll(TOP_LEVEL_SITE)) {
+    if (match.index === undefined) continue;
+    if (match.index < argumentOffset) start = match.index;
+    else break;
+  }
+  const region = fileText.slice(start, argumentOffset);
+  const writes = [...region.matchAll(new RegExp(`\\b${root}\\s*=`, "g"))];
+  if (writes.length !== 1) return null;
+  const assignment = new RegExp(
+    `(?:const|let)\\s+${root}\\s*(?::[^=]+)?=\\s*([A-Za-z_]\\w*)\\s*\\(`,
+  ).exec(region);
+  if (!assignment?.[1]) return null;
+  const from = assignment.index;
+  const statementEnd = region.indexOf(";", from);
+  const statement = region.slice(from, statementEnd === -1 ? undefined : statementEnd);
+  if (/[?]|\|\||&&/.test(statement)) return null;
+  return assignment[1];
+}
+
+/**
+ * `${lodgeCapacityKey(lodgeId)}` or `${key.pair[0]}` after `const key =
+ * memberCreditLedgerKey(...)`. The call is a single interpolation and nothing
+ * else, so a `||` or a second expression cannot smuggle key `1` past a builder
+ * that itself only emits a scoped fragment.
+ */
+function followedScopedKey(normalised: string, fileText: string, argumentOffset: number): boolean {
+  const match = /^\$\{([A-Za-z_]\w*)(.*)\}$/.exec(normalised);
+  if (!match?.[1] || match[2] === undefined) return false;
+  const root = match[1];
+  const rest = match[2];
+  const property = "(?:\\.[A-Za-z_]\\w*(?:\\[\\d+\\])?)*";
+  let callee: string | null = null;
+  if (new RegExp(`^\\([^()]*\\)${property}$`).test(rest)) callee = root;
+  else if (new RegExp(`^${property}$`).test(rest)) callee = calleeBoundTo(root, fileText, argumentOffset);
+  return callee !== null && builderIsScopedKey(callee, fileText);
+}
+
 /**
  * FAIL CLOSED. An argument this scan cannot read is `UNCLASSIFIED`, which fails
  * the census, and is never quietly `SCOPED`.
@@ -116,14 +238,17 @@ function firstLockArgument(text: string, openParenIndex: number): string | null 
  * a scoped key global costs a build failure and one line of registry. Calling a
  * global key scoped costs nothing at all at the time — it lands in a per-file
  * COUNT, which is the approval model #2722 exists to abolish, and the guard's own
- * remediation message is what tells the author to bump it. Only two shapes are
- * recognised, and everything else is handed to a human.
+ * remediation message is what tells the author to bump it. Three shapes are
+ * recognised: the literal `1`, an inline `hashtext` / `hashtextextended` call,
+ * and one interpolation of a same-file function whose every `Prisma.sql`
+ * fragment is that call. Everything else is handed to a human.
  */
-function classifyLockArgument(argument: string | null): LockTier {
+function classifyLockArgument(argument: string | null, fileText: string, argumentOffset: number): LockTier {
   if (argument === null) return "UNCLASSIFIED";
   const normalised = argument.replace(/\s+/g, "").replace(/::[A-Za-z0-9_]+$/, "");
   if (normalised === "1") return "GLOBAL";
   if (/^hashtext(?:extended)?\(/.test(normalised)) return "SCOPED";
+  if (followedScopedKey(normalised, fileText, argumentOffset)) return "SCOPED";
   return "UNCLASSIFIED";
 }
 
@@ -190,8 +315,11 @@ export function collectAdvisoryLockSites(
       const index = match.index ?? 0;
       const lineIndex = lineOf(index);
       const siteSymbol = symbolByLine[lineIndex] ?? "(module scope)";
+      const openParen = index + match[0].length - 1;
       const tier = classifyLockArgument(
-        firstLockArgument(maskedText, index + match[0].length - 1),
+        firstLockArgument(maskedText, openParen),
+        maskedText,
+        openParen + 1,
       );
       const ordinal = (ordinals.get(siteSymbol) ?? 0) + 1;
       ordinals.set(siteSymbol, ordinal);

@@ -2043,7 +2043,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
         unsettledSymbols.add(symbolOfKey(site.key));
         unsettledSymbols.add(symbolOfKey(site.qualifiedKey));
         problems.push(
-          `UNCLASSIFIABLE lock argument: ${site.rel}:${site.line} in ${site.symbol} takes an advisory lock whose first argument this scan cannot read. It is treated as Tier 2 until a human says otherwise — write the key as the literal 1, or as hashtext(...)/hashtextextended(...), or classify it here explicitly. It is deliberately NOT counted as scoped.`,
+          `UNCLASSIFIABLE lock argument: ${site.rel}:${site.line} in ${site.symbol} takes an advisory lock whose first argument this scan cannot read. It is treated as Tier 2 until a human says otherwise — write the key as the literal 1, or as hashtext(...)/hashtextextended(...), or as one interpolation of a same-file function whose Prisma.sql fragments are only that call, or classify it here explicitly. It is deliberately NOT counted as scoped.`,
         );
         continue;
       }
@@ -2709,5 +2709,69 @@ describe("the masking rule (#3196, INV-SSOT-004)", () => {
     const sites = collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]);
     expect(sites).toHaveLength(1);
     expect(sites[0]?.line).toBe(source.split("\n").findIndex((line) => line.includes("pg_advisory")) + 1);
+  });
+});
+
+describe("a same-file key builder stays a scoped key", () => {
+  const tiers = (source: string) =>
+    collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]).map((site) => site.tier);
+
+  it("reads an interpolated hashtextextended builder as scoped", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function acquireLodgeCapacityLock(tx, lodgeId: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lodgeCapacityKey(lodgeId)})`;",
+      "}",
+    ].join("\n"))).toEqual(["SCOPED"]);
+  });
+
+  it("reads a bound pair of hashtext fragments as scoped", () => {
+    expect(tiers([
+      "function memberCreditLedgerKey(memberId: string) {",
+      "  return {",
+      "    pair: [",
+      "      Prisma.sql`hashtext(${namespace})`,",
+      "      Prisma.sql`hashtext(${memberId})`,",
+      "    ],",
+      "  };",
+      "}",
+      "export async function lockMemberCreditLedger(memberId: string, tx) {",
+      "  const key = memberCreditLedgerKey(memberId);",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})`;",
+      "}",
+    ].join("\n"))).toEqual(["SCOPED"]);
+  });
+
+  it("leaves an unknown interpolation unclassified", () => {
+    expect(tiers([
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${mystery(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("does not count a builder that returns key 1 as scoped", () => {
+    expect(tiers([
+      "function key(id: string) {",
+      "  return Prisma.sql`1`;",
+      "}",
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("does not follow a binding that is not a plain call", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function lock(tx, lodgeId: string, other) {",
+      "  const key = flag ? lodgeCapacityKey(lodgeId) : other;",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
   });
 });

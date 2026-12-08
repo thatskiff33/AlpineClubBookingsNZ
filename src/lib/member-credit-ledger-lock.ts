@@ -1,14 +1,23 @@
 import { Prisma } from "@prisma/client";
 
-import { type AdvisoryKey, isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
+import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
 
 /**
  * THE per-member credit-ledger key (`INV-LOCK-001`, docs/CONCURRENCY_AND_LOCKING.md,
  * "Per-member credit ledger"): `pg_advisory_xact_lock(hashtext(<namespace>), hashtext(<memberId>))`.
- * Derived only here, so the acquire and the held check below cannot drift apart.
+ * `memberCreditLedgerKey` is that expression, so the acquire and the held check cannot drift.
  * A leaf module: the member-money store asserts the key without loading `member-credit.ts`.
  */
 const MEMBER_CREDIT_LOCK_NAMESPACE = "member-credit-ledger";
+
+function memberCreditLedgerKey(memberId: string): { pair: readonly [Prisma.Sql, Prisma.Sql] } {
+  return {
+    pair: [
+      Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`,
+      Prisma.sql`hashtext(${memberId})`,
+    ],
+  };
+}
 
 export class MemberCreditLedgerLockNotHeldError extends Error {
   constructor(readonly memberId: string, readonly context: string) {
@@ -28,11 +37,9 @@ export async function lockMemberCreditLedger(
   memberId: string,
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
 ) {
+  const key = memberCreditLedgerKey(memberId);
   await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(
-      hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE}),
-      hashtext(${memberId})
-    )
+    SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})
   `;
 }
 
@@ -42,9 +49,6 @@ export async function assertMemberCreditLedgerLockHeld(
   memberId: string,
   context: string,
 ): Promise<void> {
-  const key: AdvisoryKey = {
-    pair: [Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`, Prisma.sql`hashtext(${memberId})`],
-  };
-  const held = await isAdvisoryKeyHeldBySession(tx, key, "member credit ledger lock held");
+  const held = await isAdvisoryKeyHeldBySession(tx, memberCreditLedgerKey(memberId), "member credit ledger lock held");
   if (!held) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
 }

@@ -15,6 +15,12 @@ const INSPECTORS = new Map([
 
 // The one `pg_locks` filter every inspector asks through (INV-SSOT-001).
 const SESSION_KEY_PROBE = "src/lib/advisory-key-held.ts";
+// The only modules that may import it. A fourth caller would pass a hand-copied key (INV-LOCK-002).
+const SESSION_PROBE_IMPORTERS = [
+  "src/lib/global-lock-held.ts",
+  "src/lib/lodge-capacity-lock.ts",
+  "src/lib/member-credit-ledger-lock.ts",
+];
 
 // The only helpers trusted to read nothing but a lodge key (INV-LOCK-003).
 const KEY_RESOLVERS = new Set(["futurePartnerShareAllocationLodgeIds", "resolveBedLodgeIdForLock"]);
@@ -184,6 +190,15 @@ describe("caller-held lock export census", () => {
     const readers = sources("src").map((file) => file.split(path.sep).join("/"))
       .filter((file) => fs.readFileSync(file, "utf8").includes("pg_locks"));
     expect(readers, "read pg_locks through isAdvisoryKeyHeldBySession (INV-SSOT-001)").toEqual([SESSION_KEY_PROBE]);
+  });
+  it("lets only the three lock modules import isAdvisoryKeyHeldBySession", () => {
+    const allowed = new Set([SESSION_KEY_PROBE, ...SESSION_PROBE_IMPORTERS]);
+    const mentions = (file: string) => blankLiterals(fs.readFileSync(file, "utf8")).includes("isAdvisoryKeyHeldBySession");
+    const outside = sources("src")
+      .map((file) => file.split(path.sep).join("/"))
+      .filter((file) => !allowed.has(file) && mentions(file));
+    expect(outside, "call the probe only from the module that owns the key (INV-LOCK-002)").toEqual([]);
+    expect(SESSION_PROBE_IMPORTERS.filter((file) => !mentions(file)), "each lock module imports the probe").toEqual([]);
   });
   it.each([
     "export async function writerWithLocksHeld() { await read(); }",

@@ -18,7 +18,10 @@ type Tx = Prisma.TransactionClient;
  * its job, not a key the check could never match. Mutation, run by hand when
  * the shared check was introduced: dropping that clause from
  * `src/lib/advisory-key-held.ts` makes every "another connection" case below
- * resolve instead of refusing.
+ * resolve instead of refusing. Dropping the member-id half of the pair tag
+ * (`objid`) makes member A's hold satisfy the check for member B. Dropping
+ * lock 1's identity (`classid` and `objid`, leaving `objsubid = 1`) makes a
+ * lodge key satisfy the global check.
  */
 interface Subject {
   name: string;
@@ -113,6 +116,30 @@ describe.skipIf(!RUN)("caller-held advisory key checks in PostgreSQL", () => {
         await expect(subject.check(other)).rejects.toMatchObject({ name: subject.refusal });
       });
     }, { timeout: 15_000 });
+  });
+
+  // Losing one half of a two-int key, or the identity of lock 1, must still refuse.
+  it("refuses member B when this transaction holds only member A's credit-ledger key", async () => {
+    const { assertMemberCreditLedgerLockHeld, lockMemberCreditLedger } = await import("@/lib/member-credit-ledger-lock");
+    const memberA = `${MEMBER}-a`;
+    const memberB = `${MEMBER}-b`;
+    await db.$transaction(async (tx) => {
+      await lockMemberCreditLedger(memberA, tx);
+      await expect(assertMemberCreditLedgerLockHeld(tx, memberA, "proof")).resolves.toBeUndefined();
+      await expect(assertMemberCreditLedgerLockHeld(tx, memberB, "proof")).rejects.toMatchObject({
+        name: "MemberCreditLedgerLockNotHeldError",
+      });
+    });
+  });
+
+  it("refuses the global lock when this transaction holds only a lodge capacity key", async () => {
+    const { assertGlobalLockHeld } = await import("@/lib/global-lock-held");
+    const { acquireLodgeCapacityLock, assertLodgeCapacityLockHeld } = await import("@/lib/lodge-capacity-lock");
+    await db.$transaction(async (tx) => {
+      await acquireLodgeCapacityLock(tx, LODGE);
+      await expect(assertLodgeCapacityLockHeld(tx, LODGE, "proof")).resolves.toBeUndefined();
+      await expect(assertGlobalLockHeld(tx, "proof")).rejects.toMatchObject({ name: "GlobalLockNotHeldError" });
+    });
   });
 
   // The global check accepted a shared hold until its filter was shared (drift: nothing takes key 1 shared).

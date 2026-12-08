@@ -795,7 +795,8 @@ describe("markBookingPaymentSucceeded", () => {
 
     const rawCalls = mocks.executeRaw.mock.calls.map((call) => {
       const first = call[0] as unknown;
-      return Array.isArray(first) ? (first as string[]).join("|") : String(first);
+      if (!Array.isArray(first)) return String(first);
+      return Prisma.sql(first as TemplateStringsArray, ...(call.slice(1) as Prisma.Sql[])).sql;
     });
     const globalIdx = rawCalls.findIndex((sql) =>
       sql.includes("pg_advisory_xact_lock(1)")

@@ -292,7 +292,8 @@ describe("the member credit-ledger key", () => {
   it("is taken in the one namespace and inspected without being taken", async () => {
     const executeRaw = vi.fn<(...args: unknown[]) => Promise<number>>(async () => 1);
     await lockMemberCreditLedger("m1", { $executeRaw: executeRaw } as unknown as Prisma.TransactionClient);
-    expect(executeRaw.mock.calls[0]?.slice(1)).toEqual(["member-credit-ledger", "m1"]);
+    const [lockSql, ...lockValues] = executeRaw.mock.calls[0] ?? [];
+    expect(Prisma.sql(lockSql as TemplateStringsArray, ...(lockValues as Prisma.Sql[])).values).toEqual(["member-credit-ledger", "m1"]);
     const queryRaw = vi.fn<(query: TemplateStringsArray, ...values: Prisma.Sql[]) => Promise<Array<{ held: boolean }>>>(
       async () => [{ held: true }],
     );

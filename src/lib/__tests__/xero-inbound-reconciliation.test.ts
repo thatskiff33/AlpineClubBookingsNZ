@@ -1,4 +1,12 @@
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Bound parameters of one `$executeRaw` call, nested key fragments inlined. */
+function rawValues(call: readonly unknown[]): readonly unknown[] {
+  const [strings, ...values] = call;
+  if (!Array.isArray(strings)) return values;
+  return Prisma.sql(strings as TemplateStringsArray, ...(values as Prisma.Sql[])).values;
+}
 
 const mocks = vi.hoisted(() => ({
   releaseBookingPromoRedemptions: vi.fn(async () => 0),
@@ -2414,7 +2422,7 @@ describe("processStoredXeroInboundEvents", () => {
     await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
 
     const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+      rawValues(call).includes("member-credit-ledger") && rawValues(call).includes("mem_cap"),
     );
     expect(memberLockCall).toBeGreaterThanOrEqual(0);
     expect(mocks.txExecuteRaw.mock.invocationCallOrder[memberLockCall]).toBeLessThan(
@@ -2437,7 +2445,7 @@ describe("processStoredXeroInboundEvents", () => {
       (call[0] as { data?: { status?: string } }).data?.status === "CANCELLED",
     );
     const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+      rawValues(call).includes("member-credit-ledger") && rawValues(call).includes("mem_cap"),
     );
     const released = mocks.releaseBookingPromoRedemptions.mock.invocationCallOrder[0];
     expect(mocks.bookingUpdateMany.mock.invocationCallOrder[cancelClaim]).toBeLessThan(released);

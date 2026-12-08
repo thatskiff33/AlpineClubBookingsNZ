@@ -11,14 +11,18 @@ export class LodgeCapacityLockNotHeldError extends Error {
   }
 }
 
+/** The one per-lodge capacity key (`INV-LOCK-002`). Acquire, try and the held check all use it. */
+function lodgeCapacityKey(lodgeId: string): Prisma.Sql {
+  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;
+}
+
 /** Inspect the lodge's bigint key without acquiring it. */
 export async function assertLodgeCapacityLockHeld(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
   lodgeId: string,
   context: string,
 ): Promise<void> {
-  const key = { bigint: Prisma.sql`hashtextextended(${lodgeId}, 0)` };
-  const held = await isAdvisoryKeyHeldBySession(tx, key, "lodge capacity lock held");
+  const held = await isAdvisoryKeyHeldBySession(tx, { bigint: lodgeCapacityKey(lodgeId) }, "lodge capacity lock held");
   if (!held) throw new LodgeCapacityLockNotHeldError(lodgeId, context);
 }
 
@@ -31,7 +35,7 @@ export async function acquireLodgeCapacityLock(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
   lodgeId: string,
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lodgeId}, 0))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lodgeCapacityKey(lodgeId)})`;
 }
 
 const LODGE_CAPACITY_TRY_LOCK_ROW = z.object({ acquired: z.boolean() });
@@ -51,7 +55,7 @@ export async function tryAcquireLodgeCapacityLock(
   lodgeId: string,
 ): Promise<boolean> {
   const returned = await tx.$queryRaw`
-    SELECT pg_try_advisory_xact_lock(hashtextextended(${lodgeId}, 0)) AS "acquired"
+    SELECT pg_try_advisory_xact_lock(${lodgeCapacityKey(lodgeId)}) AS "acquired"
   `;
   const [result] = decodeRawRows(
     returned,

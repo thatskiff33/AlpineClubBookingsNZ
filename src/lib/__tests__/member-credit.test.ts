@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
@@ -501,9 +502,12 @@ describe("member-credit helpers", () => {
       const { restoreCreditFromBooking } = await import("@/lib/member-credit");
       await restoreCreditFromBooking("member-1", "booking-locked", prisma as any);
 
-      const lockCall = vi.mocked(prisma.$executeRaw).mock.calls.findIndex(
-        (call) => (call as unknown[]).includes("member-credit-ledger") && (call as unknown[]).includes("member-1"),
-      );
+      const lockCall = vi.mocked(prisma.$executeRaw).mock.calls.findIndex((call) => {
+        const [strings, ...values] = call as unknown[];
+        if (!Array.isArray(strings)) return false;
+        const bound = Prisma.sql(strings as TemplateStringsArray, ...(values as Prisma.Sql[])).values;
+        return bound.includes("member-credit-ledger") && bound.includes("member-1");
+      });
       expect(lockCall).toBeGreaterThanOrEqual(0);
       expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[lockCall]).toBeLessThan(
         vi.mocked(prisma.memberCredit.findMany).mock.invocationCallOrder[0],
