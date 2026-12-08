@@ -39,7 +39,6 @@ import { isOrganiserChildRefundKey, ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/l
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
-import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
 export type ListedDashboardRefund = {
@@ -424,13 +423,10 @@ export async function writeDecisions(
         continue;
       }
     } else if (!prior) {
-      try {
-        await table.create({ data });
-      } catch (error) {
-        if (!isPrismaKnownUniqueConstraintError(error)) throw error;
-        if (input.source === "officer") throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-        continue;
-      }
+      // Every writer of this payment's answers holds its Payment row, so a
+      // second live row for the refund cannot be inserted between the read
+      // and here. A unique violation aborts the transaction: it is not caught.
+      await table.create({ data });
     }
     if (!answered) continue;
     const operation = operationId ? input.operations.find((row) => row.id === operationId) : undefined;

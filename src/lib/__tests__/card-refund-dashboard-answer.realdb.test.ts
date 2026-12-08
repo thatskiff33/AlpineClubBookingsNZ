@@ -162,6 +162,12 @@ let refundCreatedSeconds = 0;
       await prisma.cardRefundDashboardAnswer.create({
         data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic" },
       });
+      // One live row per Stripe refund: the partial unique index refuses a second.
+      await expect(
+        prisma.cardRefundDashboardAnswer.create({
+          data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic" },
+        }),
+      ).rejects.toThrow();
       await expect(prisma.paymentTransaction.delete({ where: { id: TRANSACTION_ID } })).rejects.toThrow();
       await expect(prisma.payment.delete({ where: { id: PAYMENT_ID } })).rejects.toThrow();
     });

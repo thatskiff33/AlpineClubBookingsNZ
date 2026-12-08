@@ -1,7 +1,6 @@
 // INV-PAY-176: the writer marks the one unmarked slice a dashboard refund
 // adopts, and asks when two debts could be it. A slice already marked with
 // another refund is not a second candidate.
-import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
@@ -914,20 +913,12 @@ describe("what a listing does not guess", () => {
     expect(created).toHaveLength(0);
   });
 
-  it("throws when the plan claim loses, and keeps going when the answer row was already inserted", async () => {
+  it("throws when the plan claim loses, or the answer row cannot be inserted", async () => {
     const lost = txFor([operation()]);
     lost.tx.paymentRecoveryOperation.updateMany.mockResolvedValue({ count: 0 });
     await expect(
       applyDashboardRefundAnswers(lost.tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()] }),
     ).rejects.toThrow(/lost the plan claim/);
-
-    const collision = txFor([operation()]);
-    collision.tx.cardRefundDashboardAnswer.create.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" }),
-    );
-    await expect(
-      applyDashboardRefundAnswers(collision.tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()] }),
-    ).resolves.toMatchObject({ adoptedByOperation: new Map([["op-1", [{ refundId: "re_dash", sliceIndex: 0 }]]]) });
 
     const down = txFor([operation()]);
     down.tx.cardRefundDashboardAnswer.create.mockRejectedValue(new Error("db down"));
