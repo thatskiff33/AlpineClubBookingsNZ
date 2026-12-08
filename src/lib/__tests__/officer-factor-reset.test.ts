@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   isMemberOfficerTwoFactorRequired: vi.fn(),
   executeRaw: vi.fn(),
   recordTwoFactorClear: vi.fn(),
+  ticketDelete: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -52,6 +53,7 @@ vi.mock("@/lib/prisma", () => {
     sessionReauthChallenge: deleteMany(),
     webAuthnCredential: deleteMany(),
     webAuthnChallenge: deleteMany(),
+    webAuthnSignInTicket: { deleteMany: mocks.ticketDelete },
   };
   return {
     prisma: { $transaction: (run: (client: typeof tx) => unknown) => run(tx) },
@@ -85,6 +87,7 @@ describe("factor reset and the officer grace stamp (ALP-810)", () => {
     mocks.switchOn.value = false;
     mocks.executeRaw.mockReset().mockResolvedValue(1);
     mocks.recordTwoFactorClear.mockReset().mockResolvedValue(undefined);
+    mocks.ticketDelete.mockReset().mockResolvedValue({ count: 0 });
     mocks.isMemberOfficerTwoFactorRequired.mockReset().mockResolvedValue(true);
   });
 
@@ -94,6 +97,7 @@ describe("factor reset and the officer grace stamp (ALP-810)", () => {
     expect(mocks.isMemberOfficerTwoFactorRequired).not.toHaveBeenCalled();
     // The reset itself is still written and audited.
     expect(mocks.recordTwoFactorClear).toHaveBeenCalledTimes(1);
+    expect(mocks.ticketDelete).toHaveBeenCalledWith({ where: { memberId: "member-2" } });
   });
 
   it("closes a required officer's grace once officer sign-in is on", async () => {

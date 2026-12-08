@@ -28,7 +28,6 @@ import { webAuthnRelyingParty } from "@/lib/webauthn-relying-party";
 import {
   auditPasskey,
   claimWebAuthnCounter,
-  counterRegression,
   readClientChallenge,
   readCredentialId,
 } from "@/lib/webauthn";
@@ -107,6 +106,15 @@ function passkeyAccountRefusal(
   if (!member.emailVerified) return "EMAIL_NOT_VERIFIED";
   if (member.forcePasswordChange) return "PASSWORD_CHANGE_REQUIRED";
   return null;
+}
+
+/**
+ * WebAuthn clone rule. A counter that is not zero must strictly increase.
+ * The library applies this before it checks the signature, so this public
+ * route applies it only after the signature has been accepted.
+ */
+function counterWentBackwards(stored: number, reported: number): boolean {
+  return (reported > 0 || stored > 0) && reported <= stored;
 }
 
 /** A missing handle is accepted. A present one must be this member's id. */
@@ -203,32 +211,37 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
       credential: {
         id: stored.credentialId,
         publicKey: new Uint8Array(stored.publicKey),
-        counter: stored.counter,
+        // Zero skips the library's pre-signature counter check. The rule
+        // runs below, and only once the signature has been accepted, so a
+        // guessed credential id cannot write a clone audit.
+        counter: 0,
         transports: stored.transports,
       },
     });
-  } catch (error) {
-    const regressed = counterRegression(error);
-    if (regressed) {
-      await auditPasskey({
-        action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
-        memberId: stored.memberId,
-        actor,
-        credentialId: stored.credentialId,
-        storedCounter: regressed.stored,
-        reportedCounter: regressed.reported,
-      });
-    }
+  } catch {
     return passkeySignInRefused();
   }
   if (!verified.verified || !userHandleMatchesMember(response, stored.memberId)) {
     return passkeySignInRefused();
   }
 
+  const reportedCounter = verified.authenticationInfo.newCounter;
+  if (counterWentBackwards(stored.counter, reportedCounter)) {
+    await auditPasskey({
+      action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
+      memberId: stored.memberId,
+      actor,
+      credentialId: stored.credentialId,
+      storedCounter: stored.counter,
+      reportedCounter,
+    });
+    return passkeySignInRefused();
+  }
+
   const advanced = await claimWebAuthnCounter({
     id: stored.id,
     verifiedCounter: stored.counter,
-    newCounter: verified.authenticationInfo.newCounter,
+    newCounter: reportedCounter,
   });
   if (!advanced) {
     await auditPasskey({
@@ -237,7 +250,7 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
       actor,
       credentialId: stored.credentialId,
       storedCounter: stored.counter,
-      reportedCounter: verified.authenticationInfo.newCounter,
+      reportedCounter,
     });
     return passkeySignInRefused();
   }
@@ -252,14 +265,22 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
     return { ok: false, status: 400, body: { code: refusal } };
   }
 
-  const issued = issueActionToken();
-  await prisma.webAuthnSignInTicket.create({
-    data: {
-      memberId: member.id,
-      tokenHash: issued.tokenHash,
-      expiresAt: new Date(Date.now() + PASSKEY_SIGN_IN_TICKET_TTL_MS),
-    },
+  const stillHeld = await prisma.webAuthnCredential.findUnique({
+    where: { id: stored.id },
+    select: { id: true },
   });
+  if (!stillHeld) return passkeySignInRefused();
+
+  const issued = issueActionToken();
+  const expiresAt = new Date(Date.now() + PASSKEY_SIGN_IN_TICKET_TTL_MS);
+  await prisma.$transaction([
+    prisma.webAuthnSignInTicket.deleteMany({
+      where: { expiresAt: { lte: new Date() } },
+    }),
+    prisma.webAuthnSignInTicket.create({
+      data: { memberId: member.id, tokenHash: issued.tokenHash, expiresAt },
+    }),
+  ]);
   return { ok: true, ticket: issued.token };
 }
 
@@ -279,6 +300,12 @@ export async function authorizePasskeyTicket(ticket: unknown): Promise<PasskeyTi
   if (refusal !== null || !member) {
     return { ok: false, reason: refusal ?? "rejected" };
   }
+  // A factor reset deletes every passkey. A ticket created in that gap must
+  // not mint a session after the keys are gone.
+  const passkeys = await prisma.webAuthnCredential.count({
+    where: { memberId: member.id },
+  });
+  if (passkeys === 0) return { ok: false, reason: "rejected" };
 
   try {
     await prisma.member.update({

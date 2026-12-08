@@ -19,6 +19,9 @@ const mockPrisma = vi.hoisted(() => {
       deleteMany: vi.fn(),
       create: vi.fn(),
     },
+    webAuthnSignInTicket: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
     member: { findUnique: vi.fn() },
     $executeRaw: vi.fn().mockResolvedValue(0),
     $transaction: vi.fn(),
@@ -472,6 +475,9 @@ describe("passkey ceremonies (#4617)", () => {
       deletePasskey({ memberId: MEMBER, id: "row-1", actor: ACTOR }),
     ).resolves.toEqual({ ok: true });
     expect(mockAssert).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnSignInTicket.deleteMany).toHaveBeenCalledWith({
+      where: { memberId: MEMBER },
+    });
   });
 
   it("consumes a challenge only when one unexpired row is deleted", async () => {

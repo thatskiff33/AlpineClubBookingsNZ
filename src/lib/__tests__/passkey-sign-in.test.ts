@@ -10,6 +10,7 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(),
       findFirst: vi.fn(),
       updateMany: vi.fn(),
+      count: vi.fn(),
     },
     webAuthnChallenge: {
       deleteMany: vi.fn(),
@@ -150,6 +151,7 @@ describe("discoverable passkey sign-in (#4614)", () => {
     mockPrisma.webAuthnChallenge.create.mockResolvedValue({ id: "challenge-row" });
     mockPrisma.webAuthnCredential.findUnique.mockResolvedValue(storedCredential);
     mockPrisma.webAuthnCredential.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.webAuthnCredential.count.mockResolvedValue(1);
     mockPrisma.member.findUnique.mockResolvedValue(member());
     mockPrisma.member.update.mockResolvedValue({ id: MEMBER });
     mockPrisma.webAuthnSignInTicket.create.mockResolvedValue({ id: "ticket-row" });
@@ -173,6 +175,9 @@ describe("discoverable passkey sign-in (#4614)", () => {
         purpose: "authentication",
         challenge: options.challenge,
       }),
+    });
+    expect(mockPrisma.webAuthnChallenge.deleteMany).toHaveBeenCalledWith({
+      where: { memberId: null, expiresAt: { lte: expect.any(Date) } },
     });
   });
 
@@ -341,6 +346,12 @@ describe("discoverable passkey sign-in (#4614)", () => {
       },
     } as Awaited<ReturnType<typeof verifyAuthenticationResponse>>);
     expect((await verifyPasskeySignIn(assertion())).ok).toBe(true);
+    expect(vi.mocked(verifyAuthenticationResponse)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requireUserVerification: true,
+        credential: expect.objectContaining({ id: "cred-1", counter: 0 }),
+      }),
+    );
     expect(mockPrisma.webAuthnCredential.updateMany).toHaveBeenCalledWith({
       where: { id: "row-1", counter: 0 },
       data: { counter: 1, lastUsedAt: expect.any(Date) },
@@ -359,11 +370,23 @@ describe("discoverable passkey sign-in (#4614)", () => {
 
     createAuditLog.mockClear();
     mockPrisma.webAuthnCredential.updateMany.mockClear();
-    vi.mocked(verifyAuthenticationResponse).mockRejectedValue(
-      new Error("Response counter value 1 was lower than expected 4"),
-    );
+    mockPrisma.webAuthnSignInTicket.create.mockClear();
+    mockPrisma.webAuthnCredential.findUnique.mockResolvedValue({ ...storedCredential, counter: 4 });
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: {
+        newCounter: 1,
+        credentialID: "cred-1",
+        userVerified: true,
+        credentialDeviceType: "singleDevice",
+        credentialBackedUp: false,
+        origin: "http://localhost:3000",
+        rpID: "localhost",
+      },
+    } as Awaited<ReturnType<typeof verifyAuthenticationResponse>>);
     expect(await verifyPasskeySignIn(assertion())).toEqual(GENERIC);
     expect(mockPrisma.webAuthnCredential.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnSignInTicket.create).not.toHaveBeenCalled();
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
@@ -371,6 +394,21 @@ describe("discoverable passkey sign-in (#4614)", () => {
       }),
       expect.anything(),
     );
+
+    createAuditLog.mockClear();
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValue(
+      new Error("Response counter value 1 was lower than expected 4"),
+    );
+    expect(await verifyPasskeySignIn(assertion())).toEqual(GENERIC);
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("issues no ticket when that passkey has already been removed", async () => {
+    mockPrisma.webAuthnCredential.findUnique
+      .mockResolvedValueOnce(storedCredential)
+      .mockResolvedValueOnce(null);
+    expect(await verifyPasskeySignIn(assertion())).toEqual(GENERIC);
+    expect(mockPrisma.webAuthnSignInTicket.create).not.toHaveBeenCalled();
   });
 
   it("issues a one-minute hashed ticket and lets the second present of it fail", async () => {
@@ -384,6 +422,9 @@ describe("discoverable passkey sign-in (#4614)", () => {
     expect(created.data.tokenHash).toBe(hashActionToken(issued.ticket));
     expect(created.data.tokenHash).not.toBe(issued.ticket);
     expect(created.data.expiresAt).toEqual(new Date(Date.now() + 60_000));
+    expect(mockPrisma.webAuthnSignInTicket.deleteMany).toHaveBeenCalledWith({
+      where: { expiresAt: { lte: expect.any(Date) } },
+    });
 
     const verifyResponse = await verifyPost(
       new Request("http://localhost/api/auth/passkey/verify", {
@@ -418,6 +459,10 @@ describe("discoverable passkey sign-in (#4614)", () => {
       expiresAt: new Date(Date.now() + 60_000),
     });
     mockPrisma.webAuthnSignInTicket.deleteMany.mockResolvedValue({ count: 1 });
+
+    mockPrisma.webAuthnCredential.count.mockResolvedValueOnce(0);
+    expect(await authorizePasskeyTicket(token.token)).toEqual({ ok: false, reason: "rejected" });
+    expect(mockPrisma.member.update).not.toHaveBeenCalled();
 
     const signedIn = await authorizePasskeyTicket(token.token);
     expect(signedIn).toEqual({

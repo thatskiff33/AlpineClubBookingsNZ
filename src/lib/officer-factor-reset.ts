@@ -137,6 +137,7 @@ export async function clearMemberSecondFactors(params: {
     });
     await tx.webAuthnCredential.deleteMany({ where: { memberId: params.memberId } });
     await tx.webAuthnChallenge.deleteMany({ where: { memberId: params.memberId } });
+    await tx.webAuthnSignInTicket.deleteMany({ where: { memberId: params.memberId } });
     // "A reset never starts a new grace period" is about officers. A required
     // officer whose grace never started gets the stamp now, with the same
     // instant as the reset, so grace is closed. A stamp that sits after the

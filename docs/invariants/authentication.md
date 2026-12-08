@@ -410,9 +410,12 @@ This file holds only the rules.
   then requires user verification.** A user handle, when the authenticator
   sends one, must be that member's id. A missing handle is accepted. The
   counter then advances by the same compare-and-set as the second step
-  (`INV-AUTH-009`).
+  (`INV-AUTH-009`). A backwards counter is recorded only after the signature
+  has been accepted.
 - **The session is minted from a one-minute ticket, stored only as a hash.**
-  A second present deletes nothing. The verify route does not mint the
+  A second present deletes nothing. Issuing a ticket deletes ones that have
+  already expired. A factor reset, or removing a passkey, deletes that
+  member's outstanding tickets. The verify route does not mint the
   session. After `refreshSessionToken`, the `jwt` callback records kind
   `PASSKEY` and sets both verified flags, so this sign-in is the officer
   challenge as well as the club's second step (`INV-AUTH-012`). It does not

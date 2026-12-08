@@ -1100,7 +1100,9 @@ model WebAuthnChallenge {
 
 // One-minute ticket after a discoverable passkey has been checked (#4614).
 // Only the hash is stored. The sign-in deletes the row; the ticket alone
-// does not mint a session. It dies with the member.
+// does not mint a session. Expired rows are removed when another ticket is
+// issued. A factor reset, or removing a passkey, deletes the member's
+// tickets. The row also dies with the member.
 model WebAuthnSignInTicket {
   id        String   @id @default(cuid())
   memberId  String

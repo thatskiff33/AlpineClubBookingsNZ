@@ -486,6 +486,9 @@ export async function deletePasskey(input: {
         where: { id: credential.id, memberId: input.memberId },
       });
       if (result.count !== 1) return false;
+      // A sign-in ticket does not name which passkey issued it, so removing
+      // one drops every outstanding ticket for this member.
+      await tx.webAuthnSignInTicket.deleteMany({ where: { memberId: input.memberId } });
       await auditPasskey({
         action: TWO_FACTOR_AUDIT_ACTIONS.passkeyRemoved,
         memberId: input.memberId,

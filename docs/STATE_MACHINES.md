@@ -6683,7 +6683,7 @@ gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
-  factors cleared, sessions ended, factorsResetAt = now (the app clock), member emailed;
+  factors cleared, sessions ended, outstanding passkey sign-in tickets deleted, factorsResetAt = now (the app clock), member emailed;
   a required officer's missing grace stamp is set to the same instant
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
@@ -6770,13 +6770,15 @@ POST /api/auth/passkey/verify:
   claim the unexpired null-member challenge (one of two concurrent claims wins) -> else the same generic body
   load the credential by id, verify the assertion -> else the same generic body
   a present user handle must equal that member id; a missing handle is accepted
-  counter compare-and-set -> a backwards or lost counter is audited and refused
+  a backwards counter is audited only after the signature is accepted, then refused
+  counter compare-and-set -> a lost counter is audited and refused
   inactive, deleted, canLogin off, or kiosk -> the same generic body, no ticket
   email not verified -> EMAIL_NOT_VERIFIED (only after the proof)
   forcePasswordChange -> PASSWORD_CHANGE_REQUIRED (only after the proof)
-  else issue a 60-second ticket; only the hash is stored
+  the credential row is already gone -> the same generic body, no ticket
+  else issue a 60-second ticket; only the hash is stored; already-expired tickets are deleted
 signIn("passkey", { ticket }) -> deleteMany of that hash while unexpired must delete one row
-  the same account gates run again; a second present deletes nothing
+  the same account gates run again; no passkey left -> null; a second present deletes nothing
   lastLoginAt update is warn-only, except a missing member (P2025) returns null
 jwt, after refreshSessionToken -> kind PASSKEY, both verified flags, five-minute clock starts
   landing skips /login/verify

@@ -42,7 +42,11 @@ vi.mock("@/lib/prisma", async () => {
         deleteMany: mockTicketDeleteMany,
       },
       webAuthnChallenge: { deleteMany: vi.fn(), create: vi.fn() },
-      webAuthnCredential: { findUnique: vi.fn(), updateMany: vi.fn() },
+      webAuthnCredential: {
+        findUnique: vi.fn(),
+        updateMany: vi.fn(),
+        count: vi.fn().mockResolvedValue(1),
+      },
     },
   };
 });

@@ -708,7 +708,9 @@ account. An unverified email and a forced password change are named only
 after the passkey has already worked. The two routes share an address limit
 of 10 attempts per 15 minutes. That limit is not the password throttle.
 Keys already saved keep working as a second step; they are not registered
-again. This sign-in starts the five-minute "Confirm it's you" clock.
+again. This sign-in starts the five-minute "Confirm it's you" clock. A
+factor reset, and removing a passkey, deletes any ticket still outstanding.
+A backwards counter is recorded only after the signature has been accepted.
 
 **Stated limits.** The ticket travels in the JSON response; only its hash
 is stored. The challenge itself is the plaintext the browser already holds,
