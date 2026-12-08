@@ -32,7 +32,6 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { labelPaidBackRefundRequests } from "./xero-booking-repair-request-notes";
 import { classifyOrganiserBillingRepair, withOrganiserBillingFindings } from "./xero-booking-repair-organiser-billing";
-import { prisma } from "@/lib/prisma";
 import { HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX, historicalCardRefundRepair } from "./xero-booking-repair-historical-card-refunds";
 import { assertHistoricalCardRefundRecording, refuseUnknownHistoricalCardRefundActor } from "./xero-booking-repair-historical-card-refund-record";
 
