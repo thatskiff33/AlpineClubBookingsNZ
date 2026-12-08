@@ -834,6 +834,12 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
   Documents sent before the release, or while paused, keep Xero's own GST;
   nothing already sent is touched or re-sent.
 
+Stripe fees and payouts (#4520, Ledger M8 PR 2) are posted to the member-money
+journal from Stripe's balance evidence, but nothing sends them to Xero yet: the
+interim poster (#4997) or M13 will, coded by `stripeFees`, `stripeBankAccount`
+and a bank account key not yet registered
+([`member-money-ledger.md`](../design/member-money-ledger.md), section 10).
+
 ## Bird's-eye dataflow
 
 ```mermaid
