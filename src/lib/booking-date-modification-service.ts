@@ -87,8 +87,7 @@ import {
   clampAppliedCreditToBookingPrice,
   createBookingModificationCredit,
   deriveBookingAppliedCreditCents,
-  lockMemberCreditLedger,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -426,10 +425,7 @@ export async function modifyBookingDates({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
-    // The owner's credit-ledger key before applyPaymentAdjustments or any Payment write (INV-LOCK-002):
-    // member key, then the Payment row. The credit writers below re-enter it.
-    const creditOwnerId = bookingOwner(booking).memberId;
-    if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
 
     // CT-4 (#2870), #3088: THE STORED DAY, NOT A ZONE PROJECTION OF IT. The
     // preview twin — the `editPolicy.today` gate in `modify-quote/route.ts` —
@@ -1204,8 +1200,7 @@ export async function modifyBookingDates({
         accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
+        undefined, tx, // re-enters the owner key taken above
         booking.payment?.id, journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }

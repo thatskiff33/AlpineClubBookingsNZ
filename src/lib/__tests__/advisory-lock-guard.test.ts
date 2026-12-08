@@ -2746,7 +2746,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
       ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
     ] as const) {
       const door = between(source(file), start, end);
-      const memberKey = at(door, "await lockMemberCreditLedger(creditOwnerId, tx)", file);
+      const memberKey = at(door, "await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx)", file);
       expect(memberKey, file).toBeGreaterThan(at(door, "SELECT pg_advisory_xact_lock(1)", file));
       expect(memberKey, file).toBeGreaterThan(at(door, "await acquireLodgeCapacityLock(", file));
       expect(memberKey, file).toBeGreaterThan(at(door, roster, file));
@@ -2761,7 +2761,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     // The review completion: under lock(1) and the booking row, the owner's key before the claim's credit
     // writes and every Payment row it takes. No lodge key on this path.
     const review = source("src/lib/manual-refund-task-resolution.ts");
-    const reviewKey = at(review, "await lockMemberCreditLedger(reviewCreditOwnerId, tx)", "review");
+    const reviewKey = at(review, "await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx)", "review");
     expect(reviewKey).toBeGreaterThan(at(review, "pg_advisory_xact_lock(1)", "review"));
     expect(reviewKey).toBeGreaterThan(at(review, "await lockBookingRowForOwnerRead(", "review"));
     for (const later of ["giveBackCancelledShareCredit({", "lockPaymentForRefundedTotal(tx", "writeEditReviewAccountCredit({"]) {

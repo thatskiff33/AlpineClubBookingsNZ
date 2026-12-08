@@ -306,6 +306,8 @@ vi.mock("@/lib/member-credit", () => {
     }
   }
   return {
+    // #4517 M5b review M1: the edit review's owner key before its claim and any Payment row.
+    lockBookingOwnerCreditLedger: async () => undefined,
     createBookingModificationCredit: (...a: unknown[]) =>
       mocks.createBookingModificationCredit(...a),
     giveBackAppliedCredit: (...a: unknown[]) => mocks.giveBackAppliedCredit(...a),

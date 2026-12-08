@@ -202,6 +202,8 @@ vi.mock("@/lib/booking-modification-settlement", () => ({
   executeBookingModificationRefund: vi.fn(),
 }));
 vi.mock("@/lib/member-credit", () => ({
+  // #4517 M5b review M1: the edit doors' owner key before any Payment write.
+  lockBookingOwnerCreditLedger: async () => undefined,
   createBookingModificationCredit: vi.fn(),
   clampAppliedCreditToBookingPrice: vi.fn(),
   deriveBookingAppliedCreditCents: vi.fn(),

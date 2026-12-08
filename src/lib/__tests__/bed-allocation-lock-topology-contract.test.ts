@@ -391,8 +391,8 @@ describe("bed allocation lock topology", () => {
   ] as const)("%s: member key before payment.", (_label, file, between) => {
     const text = stripComments(source(file));
     const memberLock = file.endsWith("manual-refund-task-resolution.ts")
-      ? "lockMemberCreditLedger(reviewCreditOwnerId, tx)"
-      : "lockMemberCreditLedger(creditOwnerId, tx)";
+      ? "lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx)"
+      : "lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx)";
     const memberAt = text.indexOf(memberLock);
     expect(memberAt, `${memberLock} is not in ${file}`).toBeGreaterThanOrEqual(0);
     const txAt = text.lastIndexOf("pg_advisory_xact_lock(1)", memberAt);

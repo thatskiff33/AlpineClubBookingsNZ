@@ -10,7 +10,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
-import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
+import { lockBookingOwnerCreditLedger, lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { RESTORED_CREDIT_PREFIX, bookingAppliedCreditWhere, buildBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { createAuditLog } from "./audit";
 import { isPrismaUniqueConstraintError } from "./prisma-errors";
@@ -58,7 +58,7 @@ import { auditQueuedDeductionApproval, creditDeductedDisclosureText, reserveNote
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 
 // The key is derived in its leaf module; its many importers keep reaching it here.
-export { lockMemberCreditLedger };
+export { lockBookingOwnerCreditLedger, lockMemberCreditLedger };
 
 const adminAdjustmentRequestSelect = {
   id: true,

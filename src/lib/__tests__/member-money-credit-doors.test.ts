@@ -217,7 +217,7 @@ describe("credit doors", () => {
     expect(posted).not.toHaveBeenCalled();
 
     charge("b1");
-    state.obligations.set(memberMoneyEventKeys.bookingCharge("missing"), { id: "obligation-missing" });
+    state.obligations.set(memberMoneyEventKeys.bookingCharge("missing"), { id: "obligation-missing", debtorKind: "MEMBER", memberId: "m1" });
     await expect(postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "missing", reason: "refund" })).rejects.toThrow(MemberMoneyPlanError);
     await postMemberCreditGrant(db, journal, { rule: "R09", memberId: "m1", memberCreditId: "c1", cents: 4_000, bookingId: "b1", reason: "refund" });
     expect(posted).toHaveBeenCalledTimes(1);

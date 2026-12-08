@@ -78,8 +78,7 @@ import type { HostingCoverageLinkedMoveInput } from "@/lib/adult-member-hosting-
 import logger from "@/lib/logger";
 import {
   createBookingModificationCredit,
-  lockMemberCreditLedger,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import {
   CreditElectionNotAllowedError,
@@ -999,10 +998,7 @@ export async function modifyBookingBatch({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
-    // The owner's credit-ledger key before applyPaymentAdjustments or any Payment write (INV-LOCK-002):
-    // member key, then the Payment row. The credit writers below re-enter it.
-    const creditOwnerId = bookingOwner(booking).memberId;
-    if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
 
     // #2363: this is the live member/admin edit surface, so the minimum-stay
     // policy is enforced on the SAVE and not only advised on the preview. It
@@ -1859,8 +1855,7 @@ export async function modifyBookingBatch({
         payments.accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
+        undefined, tx, // re-enters the owner key taken above
         booking.payment?.id, preparation.journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }
