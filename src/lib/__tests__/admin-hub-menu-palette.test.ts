@@ -1,6 +1,6 @@
 /**
  * While the hubs switch is on, the command palette also offers each landing
- * that has a page this officer can open (C13 #4810). Page entries stay.
+ * whose root would open (C13 #4810). Page entries stay.
  */
 import { describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
@@ -35,8 +35,12 @@ describe("palette landings while the hubs switch is on", () => {
     const hrefs = index.map((entry) => entry.href);
     expect(hrefs).toContain("/admin/finance");
     expect(hrefs).toContain("/admin/finance/payments");
+    expect(hrefs).toContain("/admin/rules/fees");
     expect(index.find((entry) => entry.href === "/admin/finance")?.label).toBe("Finance");
     expect(hrefs).not.toContain("/admin/website");
+    expect(hrefs).not.toContain("/admin/rules");
+    expect(hrefs).not.toContain("/admin/settings");
+    expect(hrefs).not.toContain("/admin/system");
   });
 
   it("names the Bookings landing so the palette does not show two Bookings entries", () => {

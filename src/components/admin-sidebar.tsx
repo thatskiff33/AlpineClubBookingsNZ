@@ -490,7 +490,7 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
  *   print, stub, test, landing or retired page), linked at its `adminHref`,
  *   matched on its registry keywords and its old sidebar section name;
- * - while the hubs switch is on, each landing that has a visible destination,
+ * - while the hubs switch is on, each landing whose root would open,
  *   at the hub root (`visibleLandings`);
  * - every retired page (`ADMIN_RETIRED_PAGES`), under its old name, linked at
  *   the tab or section of the page that now holds it (`retiredAdminPageHref`,

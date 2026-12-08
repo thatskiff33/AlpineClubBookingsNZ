@@ -1,6 +1,7 @@
 /**
  * The hub menu (C13 #4810): a hub root opens only when a page of that hub
- * would, an empty hub is left out of the menu, and badges sum the queues.
+ * would on its own area, a hub whose root would not open is left out of the
+ * menu, and badges sum the queues.
  */
 import { describe, expect, it } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
@@ -88,6 +89,37 @@ describe("the hub menu", () => {
     expect(visibleLandings(allOn, matrix({ finance: "edit", overview: "edit" }), true)).toEqual(
       [],
     );
+  });
+
+  it("does not link a hub whose root this officer cannot open", () => {
+    const finance = matrix({ finance: "view" });
+    const model = hubMenuModel(
+      ["dashboard", "bookings", "rules", "finance", "settings", "system", "lodge-ops"],
+      allOn,
+      finance,
+      false,
+      day,
+      ZERO_ADMIN_PENDING_COUNTS,
+      "ok",
+    );
+    expect(model.rows.map((row) => row.key)).toEqual(["finance"]);
+    expect(canOpenAdminPathWithMatrix(finance, "/admin/fees")).toBe(true);
+  });
+
+  it("keeps Fees & booking rules for a bookings officer, and leaves Lodge out when only Rooms & Beds would open", () => {
+    const bookings = matrix({ bookings: "view" });
+    const model = hubMenuModel(
+      ["bookings", "rules", "lodge-ops"],
+      allOn,
+      bookings,
+      false,
+      day,
+      ZERO_ADMIN_PENDING_COUNTS,
+      "ok",
+    );
+    expect(model.rows.map((row) => row.key)).toEqual(["bookings", "rules"]);
+    expect(canOpenAdminPathWithMatrix(bookings, "/admin/rooms-beds")).toBe(true);
+    expect(canOpenAdminPathWithMatrix(bookings, "/admin/lodge-ops")).toBe(false);
   });
 
   it("drops a hub whose pages this officer cannot open", () => {

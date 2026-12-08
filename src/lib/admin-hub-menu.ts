@@ -46,20 +46,34 @@ export function visibleDestinations(
   );
 }
 
-/** Landings the palette offers, and only while the hubs switch is on. */
+/**
+ * A hub is drawn when the officer can open one of its pages and its root
+ * would open. The fee console, Rooms & Beds, a page every administrator can
+ * open, and a finance page filed in another hub do not open their hub, so
+ * they must not put that hub in the menu.
+ */
+function hubIsShown(
+  hubKey: string,
+  rootHref: string,
+  open: readonly AdminMenuDestination[],
+  matrix: AdminPermissionMatrix,
+): boolean {
+  return (
+    open.some((destination) => destination.page.hub === hubKey) &&
+    canOpenAdminPathWithMatrix(matrix, rootHref)
+  );
+}
+
+/** Landings the palette offers while the hubs switch is on, and only when that root would open. */
 export function visibleLandings(
   features: FeatureFlags,
   matrix: AdminPermissionMatrix | undefined,
   isFullAdmin: boolean | undefined,
 ): readonly AdminHubPage[] {
-  if (!ADMIN_HUBS_LIVE) return [];
-  const open = new Set(
-    visibleDestinations(features, matrix, isFullAdmin).map(
-      (destination) => destination.page.hub,
-    ),
-  );
+  if (!ADMIN_HUBS_LIVE || !matrix) return [];
+  const open = visibleDestinations(features, matrix, isFullAdmin);
   return ADMIN_PAGES.filter(
-    (page) => isHubRootLanding(page) && open.has(page.hub),
+    (page) => isHubRootLanding(page) && hubIsShown(page.hub, page.hubPath, open, matrix),
   );
 }
 
@@ -144,7 +158,8 @@ export interface HubMenuModel {
 }
 
 /**
- * The hub links to draw, in registry order, with an empty hub left out.
+ * The hub links to draw, in registry order. A hub with no page this officer
+ * can open is left out, and so is a hub whose root would not open.
  * `countsStatus` `"error"` means the whole pending-counts request failed.
  */
 export function hubMenuModel(
@@ -166,7 +181,7 @@ export function hubMenuModel(
   const rows: HubMenuRow[] = [];
   for (const hub of ADMIN_HUBS) {
     if (!wanted.has(hub.key)) continue;
-    if (!open.some((destination) => destination.page.hub === hub.key)) continue;
+    if (!matrix || !hubIsShown(hub.key, hubRoot(hub.prefix), open, matrix)) continue;
     rows.push({
       key: hub.key,
       label: hub.label,
