@@ -360,7 +360,11 @@ describe("prisma/seed.ts club-timezone block", () => {
     expect(write).toBeGreaterThan(-1);
     expect(defaulted).toBeGreaterThan(write);
     expect(block).toContain("BY DEFAULT");
-    expect(block).toContain("/admin/club-time");
+    // The address comes from the admin page registry (C12 part 2 #4809), the
+    // same call config-self-heal-steps.ts uses, so a hub move cannot leave a
+    // hand-typed copy in the seed's console note.
+    expect(block).toContain('adminHref("club-time")');
+    expect(block).not.toContain("/admin/club-time");
     // The refuted shape: nothing may gate the write itself any more.
     expect(block).not.toContain("if (clubTimeZoneBackfill.record)");
     expect(seedSource).not.toContain("NOT seeded");

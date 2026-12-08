@@ -40,10 +40,12 @@ Bookings hub's areas (`bed-allocation`, `book`, `booking-approvals`,
 `membership/` (C9 #4806), and the Lodge hub's areas (`calendar`, `chores`,
 `display`, `food-orders`, `hut-leaders`, `lockers`, `lodge`, `lodge-instructions`,
 `lodges`, `maintenance-reports`, `rooms-beds`, `roster`, `work-parties`) in
-`lodge-ops/` (C11 #4808), and Club settings' setup areas (`setup`, with
-`finance` and `foundations` under it, and the `stripe`, `google`,
-`alpine-server` and `video-meetings` wizards) in `settings/` (C12 part 1
-#4809). Member
+`lodge-ops/` (C11 #4808), and Club settings' areas in `settings/` (C12 #4809):
+part 1 moved the setup areas (`setup`, with `finance` and `foundations` under
+it, and the `stripe`, `google`, `alpine-server` and `video-meetings` wizards),
+part 2 the other nine (`modules`, `security`, `access-roles`,
+`privacy-retention`, `club-time`, `club-format`, `environment`,
+`config-transfer`, `integrations`). Member
 detail, member merge, induction print and induction settings are not areas; they
 live under `members/` and `induction/`. The
 count that used to stand here said 70 and was measured once; it had already

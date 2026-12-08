@@ -8,7 +8,8 @@
  * and the booking messages under Bookings setup.
  *
  * A moved page's key is its registry OLD path, also now that the setup pages
- * live under `/admin/settings` (C12 part 1 #4809), and never `adminHref`: the
+ * (C12 part 1 #4809) and the rest of Club settings (C12 part 2 #4809) live
+ * under `/admin/settings`, and never `adminHref`: the
  * admin help widget looks a page up by `canonicalAdminPathname`, which reads a
  * moved page's hub URL as its old path, in either switch state.
  */
@@ -174,7 +175,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/integrations",
+    getAdminPage("integrations").oldPath,
     help(
       "Integrations",
       "Integrations groups provider-backed setup pages for accounting and other connected services.",
@@ -228,7 +229,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/modules",
+    getAdminPage("modules").oldPath,
     help(
       "Modules",
       "Modules turn optional club features on or off at the club level.",
@@ -461,7 +462,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/club-time",
+    getAdminPage("club-time").oldPath,
     help(
       "Club Time Zone",
       "Club Time Zone is the single time zone this club runs on — the place whose clocks and daylight-saving rules the site keeps. Every time the site and its emails show is worked out in it, and so are the dates on invoices and credit notes sent to Xero. Scheduled jobs are the one exception: they keep running on the zone the application started with until it is restarted, and Admin → Health says so while that is outstanding.",
@@ -496,7 +497,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/club-format",
+    getAdminPage("club-format").oldPath,
     help(
       "Club Currency & Locale",
       "Club Currency & Locale is the currency this club charges in and the way it writes numbers and dates. Both used to be server settings that only somebody with access to the machine could change; they were copied here once, and from now on this page is the only thing that decides them.",
@@ -538,7 +539,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/access-roles",
+    getAdminPage("access-roles").oldPath,
     help(
       "Access roles and admin areas",
       "Access roles grant per-area admin access at one of three levels — none, view, or edit. Assign one or more roles to a member; their effective access is the strongest level each role grants per area.",

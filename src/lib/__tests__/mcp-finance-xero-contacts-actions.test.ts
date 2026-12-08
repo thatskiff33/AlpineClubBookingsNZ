@@ -446,6 +446,8 @@ describe("contact group mismatches", () => {
     rulesFingerprint: "fingerprint-1",
     plannedDigest: "digest-1",
     activeRuleCount: 2,
+    // #5476: the subscription-category axis, one category mapped.
+    categoryGroupCount: 1,
     membersConsidered: 40,
     mismatchCount: 1,
     addCount: 1,
@@ -461,6 +463,8 @@ describe("contact group mismatches", () => {
         xeroContactId: "xero-contact-uuid-1",
         managedGroup: { id: "xero-group-uuid-1", name: "Senior members" },
         addGroupId: "xero-group-uuid-1",
+        categoryGroup: { id: "xero-group-uuid-3", name: "Couples" },
+        categoryAddGroupId: "xero-group-uuid-3",
         removeGroupIds: ["xero-group-uuid-2"],
       },
     ],

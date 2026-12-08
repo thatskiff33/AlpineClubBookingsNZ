@@ -46,6 +46,10 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   JoiningFee: "non-personal",
   MembershipTypeAgeTier: "non-personal",
   XeroContactGroupRule: "non-personal",
+  // #5476: which Xero group a subscription category maps to. Club
+  // configuration with no subject; the member linkage stays on
+  // SeasonalMembershipAssignment.
+  XeroSubscriptionCategoryGroup: "non-personal",
   XeroGroupingSettings: "personal",
   XeroMemberGroupingDryRun: "personal",
   SeasonalMembershipAssignment: "personal",

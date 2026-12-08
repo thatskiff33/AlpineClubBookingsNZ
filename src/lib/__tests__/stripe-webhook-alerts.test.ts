@@ -202,6 +202,9 @@ const {
   `@/lib/prisma`, `@/lib/logger`) are all already mocked below, so it runs against
   the same doubles the handler does.
 */
+// #4322: no capture here is one the booking's invoice never received; the
+// classifier has its own suite and the real-PostgreSQL proof.
+vi.mock("@/lib/captures-xero-never-received", () => ({ findCapturesXeroNeverReceived: async () => new Map() }));
 vi.mock("@/lib/deleted-booking-modification-payment", () => ({
   recordAutomaticCancelledBookingRefundTask: (...args: unknown[]) =>
     mockRecordAutomaticCancelledBookingRefundTask(...args),

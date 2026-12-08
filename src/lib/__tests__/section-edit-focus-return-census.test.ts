@@ -38,10 +38,11 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 const SECTION_EDIT_ADOPTERS = [
   "src/app/(admin)/admin/finance/xero/_components/mappings-panel.tsx",
   "src/app/(admin)/admin/finance/xero/_components/webhook-health-panel.tsx",
+  "src/app/(admin)/admin/finance/xero/member-grouping/_components/category-groups-card.tsx",
   "src/app/(admin)/admin/lodge-ops/lodges/[id]/_components/lodge-central-lodge-card.tsx",
   "src/app/(admin)/admin/lodge-ops/lodges/[id]/_components/lodge-roster-settings-card.tsx",
   "src/app/(admin)/admin/membership/member-fields/page.tsx",
-  "src/app/(admin)/admin/privacy-retention/privacy-retention-client.tsx",
+  "src/app/(admin)/admin/settings/privacy-retention/privacy-retention-client.tsx",
   "src/app/(admin)/admin/settings/video-meetings/setup/video-meetings-setup.tsx",
   "src/app/(admin)/admin/system/ai-connections/ai-connections-client.tsx",
   "src/app/(admin)/admin/system/backups/backups-client.tsx",

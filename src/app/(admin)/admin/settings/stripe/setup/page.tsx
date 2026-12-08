@@ -4,7 +4,7 @@ import { BackLink } from "@/components/admin/back-link";
 import { STRIPE_PROVIDER } from "@/lib/stripe-config";
 import { StripeSetupWizard } from "./stripe-setup-wizard";
 
-import { adminHref } from "@/lib/admin-hubs";
+import { adminHref, adminLink } from "@/lib/admin-hubs";
 import { configuredAppOrigin } from "@/config/app-origin";
 const STRIPE_WEBHOOK_PATH = "/api/webhooks/stripe";
 
@@ -28,7 +28,7 @@ export default function StripeSetupPage() {
 
   return (
     <div className="max-w-6xl p-6">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold">Stripe Setup</h1>
       <p className="mb-6 text-muted-foreground">
         Connect Stripe to take card payments. Day-to-day payment operations live

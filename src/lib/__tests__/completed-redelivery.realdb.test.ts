@@ -536,7 +536,11 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect((await arrive(OTHER)).outcome).toBe("already_paid");
     });
 
-    it("#4285 review F1/F2: a booking the deploy query lists (no record): a resend is kept and alerted, never refunded; the officer's refund in Stripe is recorded and queues a credit note", async () => {
+    // #4322: with no settler record and no Xero invoice there is no evidence the
+    // invoice never received the kept capture (`findCapturesXeroNeverReceived`),
+    // so its refund is still noted. A booking with an invoice whose stored list
+    // omits it queues none: `unreceived-capture-refund-note.realdb.test.ts`.
+    it("#4285 review F1/F2: a booking the deploy query lists (no record): a resend is kept and alerted, never refunded; the officer's refund in Stripe is recorded and, with no invoice to say otherwise, queues a credit note", async () => {
       const asked = stripeMakesRefunds();
       await settleAndComplete();
       await clearRecordedSettler();
@@ -556,11 +560,11 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       const after = await snapshot();
       expect(after.transactions.find((row) => row.stripePaymentIntentId === OTHER)?.status).toBe("REFUNDED");
       expect(after.refunds.map((refund) => refund.stripeRefundId)).toEqual([`re_race_4285_dashboard_${OTHER}`]);
-      expect(await refundNotesQueued(), "a refund credit note is queued (#4322)").toBe(notesBefore + 1);
+      expect(await refundNotesQueued(), "no evidence the invoice never received it: one refund credit note is queued (#4322)").toBe(notesBefore + 1);
       expect(await deployQueryLists()).toEqual([]);
     });
 
-    it("#4285 review F2: refunded by hand in Stripe with no resend, the app still records the refund and queues a credit note", async () => {
+    it("#4285 review F2: refunded by hand in Stripe with no resend, the app still records the refund and, with no invoice to say otherwise, queues a credit note", async () => {
       await settleAndComplete();
       await clearRecordedSettler();
       const notesBefore = await refundNotesQueued();
@@ -570,7 +574,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       const after = await snapshot();
       expect(after.refunds.map((refund) => refund.stripeRefundId)).toEqual([`re_race_4285_dashboard_${OTHER}`]);
       expect(after.transactions.find((row) => row.stripePaymentIntentId === OTHER)?.status).toBe("REFUNDED");
-      expect(await refundNotesQueued()).toBe(notesBefore + 1);
+      expect(await refundNotesQueued(), "no evidence the invoice never received it: still one note (#4322)").toBe(notesBefore + 1);
       expect(await deployQueryLists()).toEqual([]);
     });
 

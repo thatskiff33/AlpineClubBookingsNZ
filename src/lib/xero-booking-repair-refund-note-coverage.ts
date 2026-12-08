@@ -59,7 +59,7 @@ export async function readRefundNoteGaps(
   cancelledRefundNoteIds: ReadonlySet<string>,
 ) {
   const refundNoteUncoveredCentsByPaymentId = new Map<string, number>();
-  const refundNoteCoverageByPaymentId = new Map<string, { coveredCents: number; lateCaptureExcludedCents: number } | "unreadable">();
+  const refundNoteCoverageByPaymentId = new Map<string, { coveredCents: number; lateCaptureExcludedCents: number; neverReceivedExcludedCents: number } | "unreadable">();
   for (const booking of bookings) {
     const payment = booking.payment;
     if (!payment || payment.refundedAmountCents <= 0) continue;
@@ -78,7 +78,13 @@ export async function readRefundNoteGaps(
       const readable = gap.cashRefundCents > 0 && gap.unreadableResolvedOperationIds.length === 0;
       refundNoteCoverageByPaymentId.set(
         payment.id,
-        readable ? { coveredCents: gap.coveredCents, lateCaptureExcludedCents: gap.lateCaptureExcludedCents } : "unreadable",
+        readable
+          ? {
+              coveredCents: gap.coveredCents,
+              lateCaptureExcludedCents: gap.lateCaptureExcludedCents,
+              neverReceivedExcludedCents: gap.neverReceivedExcludedCents,
+            }
+          : "unreadable",
       );
     } catch (err) {
       refundNoteCoverageByPaymentId.set(payment.id, "unreadable");
@@ -98,7 +104,7 @@ const COVERAGE_UNREADABLE_SUMMARY =
  * with the payment's refund notes. A bank payment with a canonical note and at
  * least one other live note, and a cash candidate to judge, is judged by the
  * notes' combined coverage against that candidate less the refunds of late
- * captures no note may answer (both from the gap reader, `refundNoteCoverage`);
+ * and (#4322) never-received captures no note may answer (both from the gap reader, `refundNoteCoverage`);
  * any disagreement, or a coverage that
  * could not be read, is one manual-review finding and never a resize of one
  * note. Every other payment keeps the canonical note's check.
@@ -139,12 +145,13 @@ export function addRefundCreditNoteAmountFindings(params: {
 
   // #4328: coverage sums every live note, the canonical one too, so it is
   // judged against the whole local cash refund less only the refunds of late
-  // captures Xero never received (the gap reader's own exclusion, `INV-PAY-110`).
+  // captures Xero never received and (#4322) of captures the booking's invoice
+  // never received (the gap reader's own exclusions, `INV-PAY-110`).
   // Never the reader's note-eligible cash: on a bank payment with a card refund
   // it counts card refunds and hand-backs with their own notes, never the cash
   // the canonical note answers.
   const coverage = typeof context.refundNoteCoverage === "object" ? context.refundNoteCoverage : null;
-  const expectedAmountCents = coverage ? refundAmountCents - coverage.lateCaptureExcludedCents : null;
+  const expectedAmountCents = coverage ? refundAmountCents - coverage.lateCaptureExcludedCents - coverage.neverReceivedExcludedCents : null;
   if (coverage && coverage.coveredCents === expectedAmountCents) return;
 
   const summary = coverage === null ? COVERAGE_UNREADABLE_SUMMARY : NOTES_DISAGREE_SUMMARY;

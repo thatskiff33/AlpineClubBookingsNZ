@@ -28,6 +28,11 @@ import { canonicalizeAgeTiers } from "@/lib/age-tier-schema";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
+import {
+  CategoryGroupsCard,
+  type CategoryGroupMapping,
+  type SubscriptionCategoryOption,
+} from "./_components/category-groups-card";
 
 type GroupingMode = "NONE" | "MEMBERSHIP_TYPE" | "MEMBERSHIP_TYPE_AND_AGE";
 type RuleKind = "MANAGED" | "ACCEPTED";
@@ -60,6 +65,9 @@ type Config = {
   lastRefreshedAt: string | null;
   membershipTypes: Array<{ id: string; name: string }>;
   ageTiers: AgeTier[];
+  /** #5476: optional so a tab loaded against an older server still renders. */
+  subscriptionCategories?: SubscriptionCategoryOption[];
+  categoryGroups?: CategoryGroupMapping[];
 };
 
 type DiffEntry = {
@@ -68,6 +76,9 @@ type DiffEntry = {
   ageTier: AgeTier;
   addGroupId: string | null;
   managedGroup: { id: string; name: string | null } | null;
+  /** #5476: the subscription-category group and its planned add. */
+  categoryGroup?: { id: string; name: string | null } | null;
+  categoryAddGroupId?: string | null;
   removeGroupIds: string[];
 };
 
@@ -94,7 +105,7 @@ type Snapshot = {
 };
 
 const MODE_HELP: Record<GroupingMode, string> = {
-  NONE: "None: existing Xero groups are left untouched. The system never adds or removes a contact's group membership, and never calls Xero.",
+  NONE: "None: membership type and age group nobody, and existing Xero groups are left untouched. Subscription-category groups below still apply if you choose any.",
   MEMBERSHIP_TYPE: "Membership Type: only membership-type rules apply. Age-tier rules are shown but ignored.",
   MEMBERSHIP_TYPE_AND_AGE: "Membership Type + Age: the most specific rule wins — type+tier beats type-only beats tier-only.",
 };
@@ -366,8 +377,8 @@ export default function XeroMemberGroupingPage() {
           ))}
           <p className="text-xs text-muted-foreground">
             Changing the mode or a rule never re-groups existing members. Members re-group on their
-            next trigger (age change, membership-type change, cron age-up, contact link) or when you
-            run the bulk re-sync below.
+            next trigger (age change, membership-type or subscription-category change, cron age-up,
+            contact link) or when you run the bulk re-sync below.
           </p>
         </CardContent>
       </Card>
@@ -500,9 +511,12 @@ export default function XeroMemberGroupingPage() {
                 <Select value={draftGroupId} onValueChange={setDraftGroupId}>
                   <SelectTrigger id="xero-grouping-group"><SelectValue placeholder="Select group" /></SelectTrigger>
                   <SelectContent>
-                    {config.groups.map((g) => (
-                      <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
-                    ))}
+                    {/* One Xero group serves one axis (#5476): a category's group is not offered. */}
+                    {config.groups
+                      .filter((g) => !(config.categoryGroups ?? []).some((mapping) => mapping.groupId === g.id))
+                      .map((g) => (
+                        <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -540,6 +554,8 @@ export default function XeroMemberGroupingPage() {
           ) : null}
         </CardContent>
       </Card>
+
+      <CategoryGroupsCard config={config} canEdit={canEdit} busy={busy} onConfig={(next) => setConfig(next as Config)} ancestorRendersViewOnlyBanner />
 
       <Card>
         <CardHeader>
@@ -686,7 +702,11 @@ export default function XeroMemberGroupingPage() {
                       {snapshot.mismatches.slice(0, 200).map((m) => (
                         <div key={m.memberId} className="rounded border p-2 text-xs">
                           <span className="font-medium">{m.memberName}</span> ({formatAgeTierName(m.ageTier)}) —{" "}
-                          add: {m.addGroupId ? (m.managedGroup?.name ?? m.addGroupId) : "nothing"}; remove:{" "}
+                          add: {m.addGroupId ? (m.managedGroup?.name ?? m.addGroupId) : "nothing"};{" "}
+                          {m.categoryAddGroupId ? (
+                            <>category add: {m.categoryGroup?.name ?? groupName(m.categoryAddGroupId)};{" "}</>
+                          ) : null}
+                          remove:{" "}
                           {m.removeGroupIds.length > 0 ? m.removeGroupIds.map(groupName).join(", ") : "nothing"}
                         </div>
                       ))}

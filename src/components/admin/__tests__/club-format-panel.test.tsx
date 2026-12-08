@@ -39,7 +39,7 @@ vi.mock("next-auth/react", () => ({
   The page's two server reads (#3633): the admin guard, and the Xero base
   currency the reader hands to a viewer who may read the Xero organisation. The
   guard's refusals are pinned against the REAL guard in
-  `app/(admin)/admin/club-format/__tests__/page-xero-base-currency-gate.test.ts`,
+  `app/(admin)/admin/settings/club-format/__tests__/page-xero-base-currency-gate.test.ts`,
   and the reader's own gate in `xero-base-currency-server.test.ts`; here it is
   only the value the page passes down.
 */
@@ -61,7 +61,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: server.refresh }),
 }));
 
-import ClubFormatPage from "@/app/(admin)/admin/club-format/page";
+import ClubFormatPage from "@/app/(admin)/admin/settings/club-format/page";
 import { ClubFormatPanel } from "@/components/admin/club-format-panel";
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action";
 import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";

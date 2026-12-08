@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
     },
     inductionChecklistSection: { deleteMany: vi.fn() },
     memberInduction: { count: vi.fn() },
+    // #5476: a category delete reads the Xero group mapping it drops.
+    xeroSubscriptionCategoryGroup: { findUnique: vi.fn(async () => null) },
     auditLog: { create: vi.fn() },
     $transaction: vi.fn(),
   },

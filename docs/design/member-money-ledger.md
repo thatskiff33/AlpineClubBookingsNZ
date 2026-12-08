@@ -1125,7 +1125,7 @@ rendering are active and its test passes; this design closes no bug by itself.
 | #4286 | Hand-made Xero refund-request note is recorded once and clears finding | R23: exact task/manifest adoption through the inbound door; coverage rather than another refund posting clears the monitor |
 | #4292 | Bank group child refund credits the combined invoice once | R15/R14: child obligation traces to organiser receipt and combined charge coverage, not a child invoice |
 | #4315 | Bank edit hand-back counts as refunded only after payment | R05/R14: payable at entitlement, Bank leg only at evidenced completion; note arrival cannot pay it |
-| #4322 | Hand-refunding card money never received by Xero creates no booking-invoice credit | R24/R12: no coverage of that receipt means no credit against that invoice; preserve legacy record-by-hand handling |
+| #4322 | Hand-refunding card money never received by Xero creates no booking-invoice credit | R24/R12: no coverage of that receipt means no credit against that invoice; preserve legacy record-by-hand handling. Interim classifier `findCapturesXeroNeverReceived` until M15 (#4527); proof `unreceived-capture-refund-note.realdb.test.ts` must stay green |
 | #4324 | Kept 8000-cent change capture appears once on its change invoice | R03/R24/R06: exact change obligation and receipt application; no second kept-charge invoice where already billed (`INV-PAY-144`) |
 | #4328 | Several bank refund notes summing to refunds show no mismatch | R14/R23: sum distinct signed coverage/application components, never compare each note to a whole-payment total |
 | #4336 | Old live reading cannot revive a voided refund note | R23 and section 6: terminal tombstone before timestamp comparison |

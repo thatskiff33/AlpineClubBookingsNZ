@@ -384,7 +384,7 @@ export function VerifyStep({
           A real Google sign-in round-trip completed successfully. You can now
           turn on Google sign-in on the{" "}
           <Link
-            href="/admin/security"
+            href={adminHref("security")}
             className="font-medium underline underline-offset-4"
           >
             Login &amp; Security page

@@ -310,6 +310,9 @@ interface ContactGroupMismatch {
     name: string | null
   } | null
   addGroupId: string | null
+  /** #5476: the subscription-category group and its planned add; absent from an older server. */
+  categoryGroup?: { id: string; name: string | null } | null
+  categoryAddGroupId?: string | null
   removeGroupIds: string[]
 }
 
@@ -344,6 +347,8 @@ export interface ContactGroupMismatchResponse {
   cacheReady: boolean
   lastRefreshedAt: string | null
   activeRuleCount: number
+  /** #5476: categories mapped to a Xero group; absent from an older server. */
+  categoryGroupCount?: number
   membersConsidered: number
   mismatchCount: number
   addCount: number

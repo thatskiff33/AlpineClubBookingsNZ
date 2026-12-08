@@ -223,7 +223,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
       a: "Review the delivery history for failures, suppressions, or messages needing follow-up.",
     },
   ],
-  "/admin/modules": [
+  [getAdminPage("modules").oldPath]: [
     {
       q: "What are modules?",
       a: "Club-level switches that turn optional features on or off.",

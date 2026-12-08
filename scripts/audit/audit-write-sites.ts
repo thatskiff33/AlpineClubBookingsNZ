@@ -12,7 +12,7 @@
 import type { AuditWriteSiteLedgerEntry } from "./audit-writer-census";
 
 export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntry>> = {
-  "src/app/(authenticated)/bookings/[id]/_lib/booking-invoice-download.ts::prepareBookingInvoiceDownload#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) isCreditNote ? \"booking.credit_note.downloaded\" : \"booking.invoice.downloaded\""},
+  "src/app/(authenticated)/bookings/[id]/_lib/booking-invoice-download.ts::prepareBookingInvoiceDownload#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) isStatement ? \"booking.statement.downloaded\" : isCreditNote ? \"booking.credit_note.downloaded\" : \"booking.invoice.downloaded\""},
   "src/app/api/admin/access-roles/[id]/route.ts::DELETE#0": {"category":"admin","sink":"auditLog.create","action":"ACCESS_ROLE_DEFINITION_DELETED"},
   "src/app/api/admin/access-roles/[id]/route.ts::PATCH.updated#0": {"category":"admin","sink":"auditLog.create","action":"ACCESS_ROLE_DEFINITION_UPDATED"},
   "src/app/api/admin/access-roles/route.ts::POST.created#0": {"category":"admin","sink":"auditLog.create","action":"ACCESS_ROLE_DEFINITION_CREATED"},
@@ -551,6 +551,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/privacy-retention-settings.ts::savePrivacyRetentionSettings#0": {"category":"admin","sink":"createAuditLog","action":"privacy.retention.settings_updated"},
   "src/lib/promo-guest-codes.ts::auditGuestPromoCodeLookup#0": {"category":"privacy","sink":"createStructuredAuditLog","action":"(dynamic) GUEST_PROMO_CODE_LOOKUP_AUDIT_ACTION"},
   "src/lib/rate-derived-night-price-backfill.ts::runRateDerivedNightPriceBackfill.rows#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.stored-night-price.rate-derived"},
+  "src/lib/recorded-card-refund-notes.ts::noteUnreceivedCaptureRefunded#0": {"category":"payment","sink":"logAudit","action":"booking.payment.unreceived_capture_refunded"},
   "src/lib/refund-family-repair.ts::repairRefundFamilies.closes#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.refund-family.closed-by-operator"},
   "src/lib/release-ask-officer-signal.ts::signalCreditReleaseToOfficers#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) ACTION"},
   "src/lib/requested-room-write.ts::writeRequestedRoom#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) input.requestedRoomId ? \"booking.requested_room.updated\" : \"booking.requested_room.cleared\""},
@@ -600,6 +601,8 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/xero-applied-credit-spent-outside-app.ts::convergeCreditNoteSpentOutsideApp.result#0": {"category":"xero","sink":"createAuditLog","action":"xero.credit_note.spent_outside_app_converged"},
   "src/lib/xero-applied-credit-spent-outside-app.ts::convergeCreditNoteSpentOutsideApp.result.alreadyConverged#0": {"category":"xero","sink":"createAuditLog","action":"xero.credit_note.spent_outside_app_attempt_closed"},
   "src/lib/xero-bulk-contact-sync.ts::writeXeroContactSyncAudit#0": {"category":"xero","sink":"createAuditLog","action":"xero.contact.synced_to_member","reviewed":["2581-wrapper"]},
+  "src/lib/xero-category-group-admin.ts::saveXeroCategoryGroup#0": {"category":"xero","sink":"logAudit","action":"XERO_CATEGORY_GROUP_CLEARED"},
+  "src/lib/xero-category-group-admin.ts::saveXeroCategoryGroup#1": {"category":"xero","sink":"logAudit","action":"XERO_CATEGORY_GROUP_SET"},
   "src/lib/xero-contact-home.ts::takeXeroContactFromSchoolsOwnMember#0": {"category":"xero","sink":"createAuditLog","action":"xero.contact.moved_to_organisation"},
   "src/lib/xero-credit-note-mirror.ts::mirrorCreditNoteOutsideSpend.outcome#0": {"category":"xero","sink":"createAuditLog","action":"(dynamic) CREDIT_NOTE_MIRROR_MIRRORED_ACTION"},
   "src/lib/xero-credit-note-mirror.ts::mirrorCreditNoteOutsideSpend.outcome#1": {"category":"xero","sink":"createAuditLog","action":"(dynamic) CREDIT_NOTE_MIRROR_RESTORED_ACTION"},
