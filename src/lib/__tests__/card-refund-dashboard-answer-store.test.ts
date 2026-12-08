@@ -28,7 +28,7 @@ function refund(id = "re_dash") {
   return { id, amount: 4_000, status: "succeeded", created: CREATED, metadata: {} };
 }
 
-function txFor(rows: ReturnType<typeof operation>[]) {
+function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
   const created: unknown[] = [];
   const updates: unknown[] = [];
   const audits: unknown[] = [];
@@ -41,7 +41,7 @@ function txFor(rows: ReturnType<typeof operation>[]) {
       }),
     },
     cardRefundDashboardAnswer: {
-      findMany: vi.fn(async () => []),
+      findMany: vi.fn(async () => answers),
       create: vi.fn(async (args: { data: unknown }) => {
         created.push(args.data);
         return {};
@@ -122,6 +122,27 @@ describe("applyDashboardRefundAnswers", () => {
     expect(result.adoptedByOperation.get("op-1")).toEqual([{ refundId: "re_dash", sliceIndex: 1 }]);
     const plan = (updates[0] as { data: { allocationPlan: Array<{ madeRefundId?: string }> } }).data.allocationPlan;
     expect(plan.map((slice) => slice.madeRefundId)).toEqual(["re_other", "re_dash"]);
+  });
+
+  it("keeps a debt already named by a stored answer, reading the operation column", async () => {
+    const { tx, updates } = txFor([operation()], [{
+      id: "ans-1",
+      stripeRefundId: "re_kept",
+      amountCents: 4_000,
+      answered: true,
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      paymentRecoveryOperationId: "op-1",
+      sliceIndex: 0,
+    }]);
+    const result = await applyDashboardRefundAnswers(tx as never, {
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      refunds: [refund("re_other")],
+    });
+    expect(updates).toHaveLength(0);
+    expect(result.adoptedByOperation.size).toBe(0);
+    expect(result.holdingByOperation.get("op-1")).toEqual(["re_other"]);
   });
 
   it("does nothing when the client has no answer table", async () => {

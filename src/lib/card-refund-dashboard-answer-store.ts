@@ -31,11 +31,10 @@ import {
   isOpenCardRefundOperationStatus,
   OPEN_CARD_REFUND_OPERATION_WHERE,
   parseRefundAllocationPlan,
-  type RefundAllocationSlice,
 } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted, MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
-import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
+import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
@@ -75,12 +74,26 @@ type OpenRow = {
   bookingId: string;
 };
 
-type StoredAnswer = LiveDashboardAnswer & {
+/** A live table row. The debt is `paymentRecoveryOperationId`, the column the match reads as `operationId`. */
+type StoredAnswer = {
   id: string;
+  stripeRefundId: string;
+  amountCents: number;
+  answered: boolean;
   paymentId: string;
   paymentTransactionId: string;
-  amountCents: number;
+  paymentRecoveryOperationId: string | null;
+  sliceIndex: number | null;
 };
+
+function liveAnswer(row: StoredAnswer): LiveDashboardAnswer {
+  return {
+    stripeRefundId: row.stripeRefundId,
+    answered: row.answered,
+    operationId: row.paymentRecoveryOperationId,
+    sliceIndex: row.sliceIndex,
+  };
+}
 
 const CLOSED_BY_ANSWER = "A Stripe refund made outside the app paid this debt.";
 
@@ -212,7 +225,7 @@ export async function applyDashboardRefundAnswers(
     chargeId: input.paymentTransactionId,
     refunds: views,
     debts,
-    existing,
+    existing: existing.map(liveAnswer),
   });
   const plans = new Map<string, RefundAllocationSlice[]>();
   const adopted = new Map<string, { refundId: string; sliceIndex: number | null }[]>();

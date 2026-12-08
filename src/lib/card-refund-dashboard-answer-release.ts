@@ -6,7 +6,8 @@
 import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/open-card-refund-owed";
+import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 
 type AnswerTable = {
