@@ -133,6 +133,16 @@ async function clean(): Promise<void> {
 
   it("matches the fee and the paid manual payout to their R16 and R17 once posted, lists nothing, and is BALANCED (#4520)", async () => {
     // The job ships off. This capture was posted at the frozen clock, the same instant as the payout.
+    // Enabling names that instant, which is refused unless some capture is on or before it. The booking
+    // receipt is dated by the database clock, later than that instant, so this earlier capture is the bound.
+    await db.$transaction((tx) => postMemberMoneyEvent(tx, memberMoneyTestContext({ effectiveAt: "2026-06-01T00:00:00.000Z" }), {
+      kind: "RECEIPT", eventKey: memberMoneyEventKeys.capture(`${PREFIX}bound`), origin: "STRIPE", reason: "Bound for the payout start",
+      source: { kind: "PROVIDER_FACT", id: `${PREFIX}bound`, version: "test" },
+      legs: [
+        { type: "amount", account: "STRIPE_CLEARING", side: "DEBIT", amountCents: 1, evidence: {} },
+        { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 1, evidence: {} },
+      ],
+    }));
     await enableStripeProviderPostings(db, AT);
     const posted = await postings.postStripeProviderFacts();
     expect(posted).toMatchObject({ outcome: "posted" });

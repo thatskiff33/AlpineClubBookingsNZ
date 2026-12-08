@@ -18,9 +18,12 @@ function db(row: { enabled: boolean; payoutsFrom: Date | null } | null) {
   };
 }
 
-function settingsStore() {
+function settingsStore(firstCapture: Date | null = new Date(0)) {
   const state: { row: { enabled: boolean; payoutsFrom: Date | null } | null } = { row: null };
   const store = {
+    memberMoneyEvent: {
+      findFirst: async () => (firstCapture ? { effectiveAt: firstCapture } : null),
+    },
     stripeProviderPostingSettings: {
       findUnique: async () => state.row,
       findUniqueOrThrow: async () => {
@@ -59,6 +62,15 @@ describe("enableStripeProviderPostings", () => {
     expect(await enableStripeProviderPostings(store as never, first)).toEqual({ payoutsFrom: first, alreadyOn: false });
     expect(await enableStripeProviderPostings(store as never, later)).toEqual({ payoutsFrom: first, alreadyOn: true });
     expect(state.row).toEqual({ enabled: true, payoutsFrom: first });
+  });
+
+  it("refuses an explicit start before the journal's first capture and writes nothing", async () => {
+    const first = new Date("2026-06-01T00:00:00.000Z");
+    const { state, store } = settingsStore(first);
+    await expect(enableStripeProviderPostings(store as never, new Date("2026-05-01T00:00:00.000Z"))).rejects.toThrow(
+      /before the journal's first card capture/,
+    );
+    expect(state.row).toBeNull();
   });
 });
 

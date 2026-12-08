@@ -16,7 +16,8 @@
  * in its own short transaction with no Stripe call and no lock: its event key is
  * the only claim, so a second run, or a racing one, posts nothing twice. A
  * plan refusal or a conflict is named in the result and the run goes on. Any other
- * error is raised after the facts already posted, so the cron row records a failure.
+ * error is raised once the backlog is finished or the limit of successful posts is
+ * reached, so the cron row records a failure. A failed fact is not counted as posted.
  */
 import { prisma } from "@/lib/prisma";
 import { requireInstant } from "@/lib/club-time";
@@ -108,8 +109,10 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
         }
       } catch (error) {
         // A plan refusal or a conflict rolls back that fact and the run goes on. Anything else
-        // (a timeout, a deadlock, a bug) is raised after the facts still in this window have been
-        // tried, so the cron row records a failure. The failed fact is not counted as posted.
+        // (a timeout, a deadlock, a bug) is kept and the loop carries on: a failed fact does not
+        // count against the limit, so later pages are still tried until the backlog ends or the
+        // limit of successful posts is reached, and then it is raised so the cron row records a
+        // failure. The failed fact is not counted as posted.
         excluded.push(fact.id);
         if (error instanceof MemberMoneyPlanError || error instanceof MemberMoneyPostingConflictError) {
           refused.push({ id: fact.id, problem: error.message });

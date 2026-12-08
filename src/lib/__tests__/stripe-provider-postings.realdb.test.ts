@@ -74,6 +74,18 @@ async function legsOf(eventKey: string): Promise<Array<[MemberMoneyAccount, Memb
 }
 const eventsOfOurs = () => prisma.memberMoneyEvent.count({ where: { eventKey: { contains: P }, kind: { in: ["FEE", "TRANSFER"] } } });
 
+/** A capture before `NOW`, outside the report window this file reads, so enabling at `NOW` is allowed. */
+async function postEarliestCapture(): Promise<void> {
+  await prisma.$transaction((tx) => postMemberMoneyEvent(tx, memberMoneyTestContext({ effectiveAt: "2026-06-01T00:00:00.000Z" }), {
+    kind: "RECEIPT", eventKey: memberMoneyEventKeys.capture(`${P}bound`), origin: "STRIPE", reason: "Earliest capture for the payout start",
+    source: { kind: "PROVIDER_FACT", id: `${P}bound`, version: "test" },
+    legs: [
+      { type: "amount", account: "STRIPE_CLEARING", side: "DEBIT", amountCents: 1, evidence: {} },
+      { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 1, evidence: {} },
+    ],
+  }));
+}
+
 function stripe(fake: StripeFake) {
   override.setStripeClientForTests(stripeTransport(fake).client);
 }
@@ -91,6 +103,7 @@ function stripe(fake: StripeFake) {
   }, 60_000);
   beforeEach(async () => {
     await clean();
+    await postEarliestCapture();
     await enableStripeProviderPostings(prisma, NOW);
   });
   afterEach(() => override.resetStripeClientForTests());

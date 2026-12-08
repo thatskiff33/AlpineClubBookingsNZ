@@ -14,7 +14,6 @@
 import { requireInstant } from "../src/lib/club-time";
 import { prisma } from "../src/lib/prisma";
 import {
-  assertPayoutStartOnOrAfterFirstCapture,
   disableStripeProviderPostings,
   enableStripeProviderPostings,
   readStripeProviderPostingSwitch,
@@ -44,8 +43,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(await readStripeProviderPostingSwitch(prisma)));
     return;
   }
-  const payoutsFrom = requireInstant(from ? new Date(from) : new Date());
-  if (from) await assertPayoutStartOnOrAfterFirstCapture(prisma, payoutsFrom);
+  const payoutsFrom = from ? requireInstant(new Date(from)) : undefined;
   console.log(JSON.stringify({ enabled: true, ...(await enableStripeProviderPostings(prisma, payoutsFrom)) }));
 }
 
