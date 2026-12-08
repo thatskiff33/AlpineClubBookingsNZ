@@ -670,8 +670,7 @@ export default function MemberDetailPage({
   }, [loading, member, openSection]);
 
   const isSelf = session?.user?.id === id;
-  // The previewed role during a role preview (#4812).
-  const actorIsFullAdmin = useEffectiveIsFullAdmin();
+  const actorIsFullAdmin = useEffectiveIsFullAdmin(); // preview-aware (#4812)
 
   const xeroRecoveryAlert = (
     <FocusedActionError
