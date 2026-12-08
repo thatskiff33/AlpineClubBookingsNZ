@@ -20,7 +20,7 @@ import { stripComments } from "./support/strip-comments";
  * false, because each carried its own sentence. Disk-scanning: run by name.
  */
 const SURFACES = [
-  "src/app/(admin)/admin/club-format/page.tsx",
+  "src/app/(admin)/admin/settings/club-format/page.tsx",
   "src/components/admin/club-format-panel.tsx",
   "src/lib/contextual-help/admin/setup-and-configuration.ts",
 ];

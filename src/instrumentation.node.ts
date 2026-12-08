@@ -249,6 +249,7 @@ export async function register() {
           never `declaration.raw`, which is operator text.
         */
         const { default: logger } = await import("./lib/logger");
+        const { adminHref } = await import("./lib/admin-hubs");
         logger.info(
           {
             scope: "environment-role",
@@ -259,11 +260,11 @@ export async function register() {
           },
           `This installation is running as a COPY: its environment role is NON_PRODUCTION, decided by ${
             resolution.decidedBy === "database-safer-override"
-              ? "the safer override in this database, which an administrator switched on — it can be switched off again at /admin/environment"
+              ? `the safer override in this database, which an administrator switched on — it can be switched off again at ${adminHref("environment")}`
               : "this deployment's own APP_ENVIRONMENT_ROLE=non-production setting"
           }. Application email to members and writes to the club's real Xero organisation are held back on a copy rather than sent. If this IS the club's live site then that answer is wrong: ${
             resolution.decidedBy === "database-safer-override"
-              ? "switch the safer override off at /admin/environment"
+              ? `switch the safer override off at ${adminHref("environment")}`
               : "set APP_ENVIRONMENT_ROLE=production in this deployment's environment and restart"
           }. See docs/guides/environment-role.md.`,
         );

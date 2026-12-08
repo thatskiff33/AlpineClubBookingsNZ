@@ -22,6 +22,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
+import { adminHref } from "@/lib/admin-hubs";
 
 const LOAD_FALLBACK = "Failed to load member-guest settings";
 const SAVE_FALLBACK = "Failed to save";
@@ -246,7 +247,7 @@ export function MemberGuestSettingsCard({
               Member guests is switched off, so none of this is in use. You can
               still set it up here; turn the module on under{" "}
               <Link
-                href="/admin/modules"
+                href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
                 Admin › Modules

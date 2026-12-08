@@ -4,6 +4,7 @@ import { detectLegacyProviderEnv } from "@/lib/xero-config";
 import { GOOGLE_PROVIDER } from "@/lib/google-config";
 import { GoogleSetupWizard } from "./google-setup-wizard";
 import { configuredAppOrigin } from "@/config/app-origin";
+import { adminLink } from "@/lib/admin-hubs";
 
 export const metadata: Metadata = {
   title: "Google sign-in setup",
@@ -34,7 +35,7 @@ export default function GoogleSetupPage() {
 
   return (
     <div className="max-w-6xl p-6">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold">Google sign-in setup</h1>
       <p className="mb-6 text-muted-foreground">
         Let members sign in with a Google account they have linked from their

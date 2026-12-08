@@ -287,10 +287,11 @@ describe("next.config.ts with the switch off", () => {
       kind: "rewrite",
       url: "/admin/membership/membership-cancellations",
     });
-    // Setup and its two sub-pages moved in C12 part 1 (#4809); the Club
-    // settings block below asserts their rewrites. Modules has not moved.
+    // Every Club settings page moved in C12 (#4809); the Club settings block
+    // below asserts their rewrites. The dashboard is its hub's own root and
+    // never moves, so it is the untouched neighbour.
     for (const url of [
-      "/admin/modules",
+      "/admin/dashboard",
       "/api/admin/family-suggestions",
       "/api/admin/membership-cancellation-settings",
     ]) {
@@ -691,20 +692,55 @@ describe("next.config.ts over the moved Lodge hub (C11 #4808)", () => {
   });
 });
 
-describe("next.config.ts over Club settings' setup pages and wizards (C12 part 1 #4809)", () => {
-  it("PREMISE: these seven settings pages have moved, and the other nine have not", () => {
+describe("next.config.ts over the moved Club settings hub (C12 #4809)", () => {
+  // Part 1 moved the setup pages and the four setup wizards, part 2 the other
+  // nine pages.
+  it("PREMISE: every Club settings page has moved", () => {
     const settings = ADMIN_PAGES.filter((page) => page.hub === "settings");
-    expect(settings.filter((page) => page.moved).map((page) => page.id)).toEqual([
-      "setup",
-      "setup-finance",
-      "setup-foundations",
-      "stripe-setup",
-      "google-setup",
-      "alpine-server-setup",
-      "video-meetings-setup",
-    ]);
-    expect(settings.filter((page) => !page.moved)).toHaveLength(9);
+    expect(settings).toHaveLength(16);
+    expect(settings.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
+
+  // The nine pages of part 2, each with a query to carry.
+  const PART_2 = [
+    ["/admin/modules?x=1", "/admin/settings/modules?x=1"],
+    ["/admin/security?x=1", "/admin/settings/security?x=1"],
+    ["/admin/access-roles?x=1", "/admin/settings/access-roles?x=1"],
+    ["/admin/privacy-retention?x=1", "/admin/settings/privacy-retention?x=1"],
+    ["/admin/club-time?x=1", "/admin/settings/club-time?x=1"],
+    ["/admin/club-format?x=1", "/admin/settings/club-format?x=1"],
+    ["/admin/environment?x=1", "/admin/settings/environment?x=1"],
+    ["/admin/config-transfer?x=1", "/admin/settings/config-transfer?x=1"],
+    ["/admin/integrations?x=1", "/admin/settings/integrations?x=1"],
+  ] as const;
+
+  it("PREMISE: the sample is the nine pages part 2 moved, at their registry paths", () => {
+    const part1 = ["setup", "setup-finance", "setup-foundations", "stripe-setup", "google-setup", "alpine-server-setup", "video-meetings-setup"];
+    expect(
+      ADMIN_PAGES.filter((page) => page.hub === "settings" && !part1.includes(page.id)).map((page) => [
+        `${page.oldPath}?x=1`,
+        `${page.hubPath}?x=1`,
+      ]),
+    ).toEqual(PART_2);
+  });
+
+  it.each(PART_2)(
+    "off: %s is served from the moved file, and its hub URL redirects (307) back, query kept",
+    async (oldUrl, hubUrl) => {
+      const config = await loadConfig({ live: false });
+      await expect(resolve(config, hubUrl)).resolves.toEqual({ kind: "redirect", status: 307, url: oldUrl });
+      await expect(resolve(config, oldUrl)).resolves.toEqual({ kind: "rewrite", url: hubUrl });
+    },
+  );
+
+  it.each(PART_2)(
+    "on: %s redirects (307) once, straight to its hub URL, query kept, and the hub URL is not rewritten",
+    async (oldUrl, hubUrl) => {
+      const config = await loadConfig({ live: true });
+      await expect(resolve(config, oldUrl)).resolves.toEqual({ kind: "redirect", status: 307, url: hubUrl });
+      await expect(resolve(config, hubUrl)).resolves.toEqual({ kind: "none" });
+    },
+  );
 
   it("off: Google sign-in setup's hub URL redirects (307) to its old URL with the verify query, and the old URL is served from the moved file", async () => {
     const config = await loadConfig({ live: false });

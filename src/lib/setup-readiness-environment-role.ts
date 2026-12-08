@@ -2,6 +2,7 @@
 // report. The step itself is built in `setup-readiness.ts`.
 import type { EnvironmentRoleResolution } from "@/lib/environment-role";
 import type { EnvironmentRoleDeclaration } from "@/lib/environment-role-declaration";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * Plain-English state of the deployment declaration, for the readiness details.
@@ -31,7 +32,7 @@ export function describeEnvironmentRoleOverride(
 ): string {
   switch (resolution.databaseOverride.kind) {
     case "force-non-production":
-      return "Safer override: ON — an administrator has forced this installation to behave as non-production. It can be switched off at /admin/environment, which hands the decision back to the deployment declaration and never makes an installation production on its own.";
+      return `Safer override: ON — an administrator has forced this installation to behave as non-production. It can be switched off at ${adminHref("environment")}, which hands the decision back to the deployment declaration and never makes an installation production on its own.`;
     case "none":
       return "Safer override: off — nothing in the database is forcing this installation to be treated as non-production.";
     case "unreadable":

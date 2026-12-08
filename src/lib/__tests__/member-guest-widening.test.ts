@@ -1323,8 +1323,8 @@ describe("the module flag now gates the widening, and says so", () => {
     // state was retired is allowed to name it.
     for (const file of [
       "src/lib/module-settings.ts",
-      "src/app/(admin)/admin/modules/page.tsx",
-      "src/app/(admin)/admin/modules/_components/module-card.tsx",
+      "src/app/(admin)/admin/settings/modules/page.tsx",
+      "src/app/(admin)/admin/settings/modules/_components/module-card.tsx",
     ]) {
       expect(readRepoFile(file), file).not.toMatch(
         /status:\s*["']not_available_yet["']/,
@@ -1358,8 +1358,8 @@ describe("the admin Modules card renders memberGuests as an ordinary module (D-1
   // getReadiness stays on the page; the card's two badge helpers moved into the
   // card component in #5243.
   const SOURCES = [
-    "src/app/(admin)/admin/modules/page.tsx",
-    "src/app/(admin)/admin/modules/_components/module-card.tsx",
+    "src/app/(admin)/admin/settings/modules/page.tsx",
+    "src/app/(admin)/admin/settings/modules/_components/module-card.tsx",
   ];
 
   /** The text of a top-level `function name(...) {...}` declaration. */
