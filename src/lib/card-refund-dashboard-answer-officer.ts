@@ -86,10 +86,23 @@ export async function answerDashboardRefund(input: {
     if ((await owedNow(tx, operation)) !== input.expectedOwedCents) {
       throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     }
+    // The refund's Stripe time, not this debt's. The debt's own raise would
+    // make the "raised at or before the refund" half of the candidate rule
+    // always pass, so an officer could record the refund against a debt opened
+    // after it and clear the hold on the debts that refund can have paid.
+    const recorded = input.paysNone
+      ? null
+      : await tx.paymentRefund.findUnique({
+          where: { stripeRefundId: prior.stripeRefundId },
+          select: { paymentId: true, stripeCreatedAt: true },
+        });
+    if (!input.paysNone && (!recorded?.stripeCreatedAt || recorded.paymentId !== prior.paymentId)) {
+      throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    }
     const view: DashboardRefundView = {
       id: prior.stripeRefundId,
       amountCents: prior.amountCents,
-      createdSeconds: Math.floor(operation.createdAt.getTime() / 1000),
+      createdSeconds: Math.floor((recorded?.stripeCreatedAt ?? operation.createdAt).getTime() / 1000),
       outsideAppCounted: true,
       refused: false,
     };

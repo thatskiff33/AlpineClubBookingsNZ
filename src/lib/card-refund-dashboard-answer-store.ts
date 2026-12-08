@@ -11,6 +11,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
+  dashboardDebtRaisedSecond,
   decideDashboardRefunds,
   dashboardRefundsHolding,
   type DashboardDebtView,
@@ -455,14 +456,33 @@ export async function liveAnsweredRefundId(client: object, operationId: string):
   return rows[0]?.stripeRefundId ?? null;
 }
 
+/** Stripe's whole second for each recorded refund, the same clock the candidate rule uses. */
+async function dashboardRefundCreatedSeconds(stripeRefundIds: readonly string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(stripeRefundIds)];
+  if (ids.length === 0) return new Map();
+  const recorded = await prisma.paymentRefund.findMany({
+    where: { stripeRefundId: { in: ids } },
+    select: { stripeRefundId: true, stripeCreatedAt: true },
+  });
+  return new Map(
+    recorded.flatMap((refund) =>
+      refund.stripeCreatedAt ? [[refund.stripeRefundId, Math.floor(refund.stripeCreatedAt.getTime() / 1000)] as const] : [],
+    ),
+  );
+}
+
 /** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
 /** Attach a row's choices, omitting the field when it has none so an empty list stays the old shape. */
 export async function withListedDashboardRefunds<T extends { operationId: string }>(
-  operations: readonly { id: string; paymentId: string }[],
+  operations: readonly { id: string; paymentId: string; createdAt: Date }[],
   rows: readonly T[],
 ): Promise<Array<T & { dashboardRefunds?: DashboardRefundChoice[] }>> {
   const choices = await dashboardRefundChoicesByOperation(
-    operations.map((operation) => ({ operationId: operation.id, paymentId: operation.paymentId })),
+    operations.map((operation) => ({
+      operationId: operation.id,
+      paymentId: operation.paymentId,
+      raisedAtMs: operation.createdAt.getTime(),
+    })),
   );
   return rows.map((row) => {
     const found = choices.get(row.operationId);
@@ -471,26 +491,33 @@ export async function withListedDashboardRefunds<T extends { operationId: string
 }
 
 export async function dashboardRefundChoicesByOperation(
-  rows: readonly { operationId: string; paymentId: string }[],
+  rows: readonly { operationId: string; paymentId: string; raisedAtMs: number }[],
 ): Promise<Map<string, DashboardRefundChoice[]>> {
   const result = new Map<string, DashboardRefundChoice[]>();
   const table = dashboardAnswerDelegate(prisma);
   if (!table || rows.length === 0) return result;
   const paymentIds = [...new Set(rows.map((row) => row.paymentId))];
   const live = (await table.findMany({ where: { paymentId: { in: paymentIds }, undoneAt: null } })) as StoredAnswer[];
+  const refundSeconds = await dashboardRefundCreatedSeconds(live.map((answer) => answer.stripeRefundId));
   const onIntent = await organiserAnswersOnChargeIntent(table, rows);
   for (const row of rows) {
     const choices: DashboardRefundChoice[] = [];
     const seen = new Set<string>();
     const samePayment = live.filter((answer) => answer.paymentId === row.paymentId);
     // Intent answers are the charge's, on a joiner's row whose payment is not
-    // the charge. An open question names no debt, so it is shown here too.
+    // the charge. An open question names no debt, so it is shown on a debt
+    // raised at or before that refund.
     for (const answer of [...samePayment, ...(onIntent.get(row.operationId) ?? [])]) {
       if (seen.has(answer.id)) continue;
       seen.add(answer.id);
       const namesThis = answer.paymentRecoveryOperationId === row.operationId;
-      if (!answer.answered) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
-      else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });
+      const createdSeconds = refundSeconds.get(answer.stripeRefundId);
+      // No stored Stripe time: still offer the question, so "paid none" stays
+      // available. Naming a debt is refused until that time is known.
+      const inTime = createdSeconds === undefined || dashboardDebtRaisedSecond(row.raisedAtMs) <= createdSeconds;
+      if (!answer.answered) {
+        if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
+      } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });
       else if (!answer.paymentRecoveryOperationId) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "pays-none" });
     }
     if (choices.length > 0) result.set(row.operationId, choices);
