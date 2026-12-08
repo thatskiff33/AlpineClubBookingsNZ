@@ -24,6 +24,7 @@ import {
   prepareBookingInvoiceDownload,
   resolveBookingInvoiceOffer,
 } from "../_lib/booking-invoice-download";
+import { bookingInvoicePdfResponse } from "../_lib/booking-invoice-pdf-response";
 import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import { BookingInvoiceNotAvailableError } from "@/lib/booking-invoice";
 import { createAuditLog } from "@/lib/audit";
@@ -686,6 +687,97 @@ describe("prepareBookingInvoiceDownload", () => {
       const d = deps({ renderStatement: vi.fn(async () => { throw new Error("ledger read failed"); }) });
       await expect(prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).rejects.toThrow("ledger read failed");
       expect(createAuditLog).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a settings outage is not an existence oracle", () => {
+    // The invoice route serves Xero's PDF or the generated document. Which one
+    // is chosen only after the module flags are read, so one case covers both.
+    const routes = [
+      ["GET /api/bookings/[id]/invoice", { kind: "INVOICE" } as const, "invoice" as const],
+      ["GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]", { kind: "CREDIT_NOTE", creditNoteId: "xero-cn-1" } as const, "credit note" as const],
+      ["GET /api/bookings/[id]/invoice/statement", { kind: "STATEMENT" } as const, "statement" as const],
+    ] as const;
+
+    describe.each(routes)("%s", (_route, document, documentName) => {
+      it("gives a stranger 404, not 503, when the module flags cannot be read", async () => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const existing = await prepareBookingInvoiceDownload(
+          "ckbooking1234567",
+          session("stranger-1", "USER"),
+          document,
+          request,
+          deps({ modules }),
+        );
+        const missing = await prepareBookingInvoiceDownload(
+          "missing",
+          session("stranger-1", "USER"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => null) }),
+        );
+        expect(existing).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(existing);
+        expect(modules).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(existing, documentName);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Booking not found" });
+      });
+
+      it("gives a booking officer 404, not 503, for a removed booking when the module flags cannot be read", async () => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const deleted = booking({ status: "CANCELLED", deletedAt: new Date("2026-06-30T00:00:00.000Z") });
+        const removed = await prepareBookingInvoiceDownload(
+          "ckbooking1234567",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => deleted) }),
+        );
+        const missing = await prepareBookingInvoiceDownload(
+          "missing",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => null) }),
+        );
+        expect(removed).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(removed);
+        expect(modules).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(removed, documentName);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Booking not found" });
+      });
+
+      it.each([
+        ["the owner", OWNER_ID, "USER"],
+        ["a booking officer", "officer-1", "ADMIN_BOOKINGS"],
+      ] as const)("still gives %s 503 when the module flags cannot be read", async (_label, id, role) => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const d = deps({ modules });
+        const result = await prepareBookingInvoiceDownload("ckbooking1234567", session(id, role), document, request, d);
+        expect(result).toEqual({ kind: "SETTINGS_UNAVAILABLE" });
+        expect(modules).toHaveBeenCalledTimes(1);
+        expect(d.fetchXeroInvoicePdf).not.toHaveBeenCalled();
+        expect(d.fetchXeroCreditNotePdf).not.toHaveBeenCalled();
+        expect(d.renderGenerated).not.toHaveBeenCalled();
+        expect(d.renderStatement).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(result, documentName);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: `The ${documentName} could not be downloaded; please try again.` });
+      });
     });
   });
 
