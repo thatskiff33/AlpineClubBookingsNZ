@@ -72,6 +72,7 @@ import {
 } from "@/lib/edit-night-valuation";
 import {
   createBookingModificationCredit,
+  lockMemberCreditLedger,
   requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -732,6 +733,10 @@ export async function removeBookingGuestInTransaction({
   // The canonical decision is complete while the departing guest and all of
   // its targets still exist. Only now may the destructive half start.
   const choreWarnings = await removeGuestChoreAssignments(tx, guestId);
+  // The owner's credit-ledger key before applyPaymentAdjustments or any Payment write (INV-LOCK-002):
+  // member key, then the Payment row. The credit writers below re-enter it.
+  const creditOwnerId = bookingOwner(booking).memberId;
+  if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
   await tx.bookingGuest.delete({ where: { id: guestId } });
   const priceDiffCents = d3CompatibleBookingMoneyBuildUpCents(moneyBuildUpSelection);
   // Owner rule (#1100): a booking left with only non-adults must go through

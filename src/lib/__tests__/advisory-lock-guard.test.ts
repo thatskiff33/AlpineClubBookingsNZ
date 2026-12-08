@@ -2733,20 +2733,40 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
     expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeLessThan(mint.indexOf("memberCredit.create"));
 
-    for (const file of [
-      "src/lib/booking-date-modification-service.ts",
-      "src/lib/booking-guest-removal-service.ts",
-      "src/lib/booking-batch-modification-service.ts",
-    ]) {
-      const door = between(source(file), "export async function", "export async function adminShiftBookingDates");
-      const body = file.endsWith("booking-date-modification-service.ts") ? door : source(file);
-      const mintAt = body.indexOf("await createBookingModificationCredit(");
-      expect(mintAt, file).toBeGreaterThan(body.indexOf("SELECT pg_advisory_xact_lock(1)"));
-      expect(mintAt, file).toBeGreaterThan(body.indexOf("await acquireLodgeCapacityLock("));
+    // Each edit door, scoped to its own function: lock(1), the lodge key, the roster-date keys, then the
+    // owner's credit key, before applyPaymentAdjustments or any Payment write, and before the mint re-enters it.
+    const at = (body: string, needle: string, label: string) => {
+      const index = body.indexOf(needle);
+      expect(index, `${label}: ${needle}`).not.toBe(-1);
+      return index;
+    };
+    for (const [file, start, end, roster] of [
+      ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+    ] as const) {
+      const door = between(source(file), start, end);
+      const memberKey = at(door, "await lockMemberCreditLedger(creditOwnerId, tx)", file);
+      expect(memberKey, file).toBeGreaterThan(at(door, "SELECT pg_advisory_xact_lock(1)", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, "await acquireLodgeCapacityLock(", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, roster, file));
+      expect(memberKey, `${file}: member key before payment.`).toBeLessThan(at(door, "applyPaymentAdjustments(tx", file));
+      for (const paymentWrite of ["tx.payment.upsert(", "tx.payment.update("]) {
+        const write = door.indexOf(paymentWrite);
+        if (write !== -1) expect(memberKey, `${file}: member key before ${paymentWrite}`).toBeLessThan(write);
+      }
+      expect(memberKey, file).toBeLessThan(at(door, "await createBookingModificationCredit(", file));
     }
 
+    // The review completion: under lock(1) and the booking row, the owner's key before the claim's credit
+    // writes and every Payment row it takes. No lodge key on this path.
     const review = source("src/lib/manual-refund-task-resolution.ts");
-    expect(review.indexOf("writeEditReviewAccountCredit(")).toBeGreaterThan(review.indexOf("pg_advisory_xact_lock(1)"));
+    const reviewKey = at(review, "await lockMemberCreditLedger(reviewCreditOwnerId, tx)", "review");
+    expect(reviewKey).toBeGreaterThan(at(review, "pg_advisory_xact_lock(1)", "review"));
+    expect(reviewKey).toBeGreaterThan(at(review, "await lockBookingRowForOwnerRead(", "review"));
+    for (const later of ["giveBackCancelledShareCredit({", "lockPaymentForRefundedTotal(tx", "writeEditReviewAccountCredit({"]) {
+      expect(reviewKey, `review: member key before ${later}`).toBeLessThan(at(review, later, "review"));
+    }
     expect(review).not.toContain("acquireLodgeCapacityLock");
     const shift = source("src/lib/booking-date-modification-service.ts").slice(
       source("src/lib/booking-date-modification-service.ts").indexOf("export async function adminShiftBookingDates"),
@@ -2755,7 +2775,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
 
     const hook = source("src/lib/member-money/internal/credit-posting.ts");
     const applications = between(hook, "export async function postUnjournaledBookingCreditApplications", "export async function listUnjournaledCreditRows");
-    expect(applications.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
+    expect(at(applications, "await lockMemberCreditLedger(memberId, db)", "hook")).toBeGreaterThan(0);
   });
 });
 

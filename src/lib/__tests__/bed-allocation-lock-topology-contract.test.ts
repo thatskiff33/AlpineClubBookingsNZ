@@ -381,6 +381,29 @@ describe("bed allocation lock topology", () => {
     ]);
   });
 
+  // #4517 M5b review M1: an edit door's credit writers (the reduction mint, the paid-reduction give-back, the
+  // clamp) re-enter the owner's credit key taken before any Payment write, as credit-note repairs order them.
+  it.each([
+    ["the date change", "src/lib/booking-date-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates("]],
+    ["the guest removal", "src/lib/booking-guest-removal-service.ts", ["acquireLodgeCapacityLock(", "removeGuestChoreAssignments(tx"]],
+    ["the batch edit", "src/lib/booking-batch-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates("]],
+    ["the edit review completion", "src/lib/manual-refund-task-resolution.ts", ["lockBookingRowForOwnerRead("]],
+  ] as const)("%s: member key before payment.", (_label, file, between) => {
+    const text = stripComments(source(file));
+    const memberLock = file.endsWith("manual-refund-task-resolution.ts")
+      ? "lockMemberCreditLedger(reviewCreditOwnerId, tx)"
+      : "lockMemberCreditLedger(creditOwnerId, tx)";
+    const memberAt = text.indexOf(memberLock);
+    expect(memberAt, `${memberLock} is not in ${file}`).toBeGreaterThanOrEqual(0);
+    const txAt = text.lastIndexOf("pg_advisory_xact_lock(1)", memberAt);
+    expect(txAt, file).toBeGreaterThanOrEqual(0);
+    const beforeKey = text.slice(txAt, memberAt);
+    for (const paymentTouch of ["applyPaymentAdjustments(", "payment.upsert(", "payment.update(", "lockPaymentForRefundedTotal(", "lockMemberMoneyPayment("]) {
+      expect(beforeKey, `${file}: ${paymentTouch} before ${memberLock}`).not.toContain(paymentTouch);
+    }
+    expectInOrder(text.slice(txAt), ["pg_advisory_xact_lock(1)", ...between, memberLock]);
+  });
+
   it("calls restoreCreditFromBooking only after the global (or member) key, and takes no wider key after it", () => {
     const CALL = "restoreCreditFromBooking(";
     const PAYMENT_ROW_TOKENS = [

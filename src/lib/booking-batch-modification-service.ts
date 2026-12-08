@@ -78,6 +78,7 @@ import type { HostingCoverageLinkedMoveInput } from "@/lib/adult-member-hosting-
 import logger from "@/lib/logger";
 import {
   createBookingModificationCredit,
+  lockMemberCreditLedger,
   requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import {
@@ -998,6 +999,10 @@ export async function modifyBookingBatch({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
+    // The owner's credit-ledger key before applyPaymentAdjustments or any Payment write (INV-LOCK-002):
+    // member key, then the Payment row. The credit writers below re-enter it.
+    const creditOwnerId = bookingOwner(booking).memberId;
+    if (creditOwnerId) await lockMemberCreditLedger(creditOwnerId, tx);
 
     // #2363: this is the live member/admin edit surface, so the minimum-stay
     // policy is enforced on the SAVE and not only advised on the preview. It

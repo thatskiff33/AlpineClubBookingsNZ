@@ -20,7 +20,7 @@ import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTra
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
-import { requireMemberCreditRecipient } from "@/lib/member-credit";
+import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueEditFinancialReviewRefundRecovery } from "@/lib/payment-recovery";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -169,6 +169,10 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
+    // An edit review's credit writes (the reduction mint, the share give-back) take the owner's credit-ledger key;
+    // take it here, under the booking row and before any Payment write (INV-LOCK-002: member key, then the Payment row).
+    const reviewCreditOwnerId = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW ? bookingOwner(task.booking).memberId : null;
+    if (reviewCreditOwnerId) await lockMemberCreditLedger(reviewCreditOwnerId, tx);
     assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and
     // before any write, so no input reaches a money path - and asked of
