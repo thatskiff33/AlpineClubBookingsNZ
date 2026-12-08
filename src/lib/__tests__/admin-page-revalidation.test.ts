@@ -21,17 +21,12 @@ vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 /**
  * The revalidation module, loaded fresh over a registry in which `movedHubs`
  * have moved and the switch reads `live`. Only the hub fragments and the switch
- * are replaced; the registry and the module are the real code. A hub named in
- * `asIs` keeps its fragment as written, for a hub only part of which has moved.
+ * are replaced; the registry and the module are the real code.
  */
-async function loadWith(live: boolean, movedHubs: readonly string[], asIs: readonly string[] = []) {
+async function loadWith(live: boolean, movedHubs: readonly string[]) {
   vi.resetModules();
   vi.doMock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: live }));
   for (const hub of ["finance", "members", "system", "settings", "bookings", "dashboard"]) {
-    if (asIs.includes(hub)) {
-      vi.doUnmock(`@/lib/admin-hubs/hubs/${hub}`);
-      continue;
-    }
     vi.doMock(`@/lib/admin-hubs/hubs/${hub}`, async (importOriginal) => {
       const original = await importOriginal<Record<string, { pages: { moved: boolean }[] }>>();
       const moved = movedHubs.includes(hub);
@@ -116,13 +111,11 @@ describe("revalidateAdminPage", () => {
 
   it("names a page file on disk for every registered page, before and after it moves", async () => {
     // The tree as it is: of the hubs `loadWith` sets, Finance (C5 #4802), Help &
-    // system (C7 #4804), Bookings (C10 #4807) and Members (C9 #4806) have moved,
-    // and Club settings its setup pages and wizards (C12 part 1 #4809), as its
-    // fragment says.
+    // system (C7 #4804), Bookings (C10 #4807), Members (C9 #4806) and Club
+    // settings (C12 #4809) have moved.
     const { adminPageRevalidationTarget, registry } = await loadWith(
       false,
-      ["finance", "system", "bookings", "members"],
-      ["settings"],
+      ["finance", "system", "bookings", "members", "settings"],
     );
     const fileFor = ([target, type]: readonly [string, ("page" | undefined)?]) =>
       type === "page"

@@ -755,7 +755,7 @@ function buildClubTimeZoneCheck(
     description:
       "The one timezone the club runs on — which day a lodge night falls on, and what time members see.",
     required: true,
-    href: "/admin/club-time",
+    href: adminHref("club-time"),
   };
 
   // 1. The database was not checked at all.
@@ -811,11 +811,11 @@ function buildClubTimeZoneCheck(
         {
           ...base,
           status: "warning",
-          message: `The club's timezone has not been stored yet, and TZ / NEXT_PUBLIC_TZ is set to "${raw}", which is not a place — so the app will store ${CLUB_TIME_ZONE_FALLBACK}. Confirm that, or set the club's timezone at /admin/club-time.`,
+          message: `The club's timezone has not been stored yet, and TZ / NEXT_PUBLIC_TZ is set to "${raw}", which is not a place — so the app will store ${CLUB_TIME_ZONE_FALLBACK}. Confirm that, or set the club's timezone at ${adminHref("club-time")}.`,
           details: [
             "Source: none — nothing is stored in the database yet.",
             `The TZ / NEXT_PUBLIC_TZ value in the environment is "${raw}". UTC, GMT and fixed offsets such as Etc/GMT-12 name no place, so they carry no daylight-saving rules and no club's civil time can be read from one.`,
-            `To be stored: ${CLUB_TIME_ZONE_FALLBACK}, the built-in New Zealand default — there was nothing in the environment to preserve, so this is a default and not the zone this deployment was using. If the club is somewhere else, set it at /admin/club-time (or run pnpm run setup:wizard) before or after the next start; a stored zone is never overwritten.`,
+            `To be stored: ${CLUB_TIME_ZONE_FALLBACK}, the built-in New Zealand default — there was nothing in the environment to preserve, so this is a default and not the zone this deployment was using. If the club is somewhere else, set it at ${adminHref("club-time")} (or run pnpm run setup:wizard) before or after the next start; a stored zone is never overwritten.`,
             CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
           ],
         },
@@ -881,12 +881,12 @@ function buildClubTimeZoneCheck(
       {
         ...base,
         status: "warning",
-        message: `The club's timezone is ${canonical}, but nothing has confirmed it: TZ / NEXT_PUBLIC_TZ is "${raw}", which is not a place, so ${canonical} is what the app records by default. Confirm it, or set the club's timezone at /admin/club-time.`,
+        message: `The club's timezone is ${canonical}, but nothing has confirmed it: TZ / NEXT_PUBLIC_TZ is "${raw}", which is not a place, so ${canonical} is what the app records by default. Confirm it, or set the club's timezone at ${adminHref("club-time")}.`,
         details: [
           "Source: database (ClubTimeSettings)",
           `Club timezone: ${canonical}`,
           `The TZ / NEXT_PUBLIC_TZ value in the environment is "${raw}". UTC, GMT and fixed offsets such as Etc/GMT-12 name no place, so nothing in this deployment's configuration says which timezone the club is actually in — ${canonical} is the built-in New Zealand default, recorded so setup could finish rather than because anything confirmed it.`,
-          `If the club is in ${canonical}, press Acknowledge on this step. If it is not, set the club's timezone at /admin/club-time: it decides which day a lodge night falls on and what time members see, and once CT-2 lands it drives every time this site displays.`,
+          `If the club is in ${canonical}, press Acknowledge on this step. If it is not, set the club's timezone at ${adminHref("club-time")}: it decides which day a lodge night falls on and what time members see, and once CT-2 lands it drives every time this site displays.`,
           CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
         ],
       },
@@ -1011,7 +1011,7 @@ function buildEnvironmentRoleCheck(
     description:
       "Whether this installation is the club's live site or a copy — which decides whether real members can be emailed.",
     required: true,
-    href: "/admin/environment",
+    href: adminHref("environment"),
   };
 
   // 1 / 2. Nothing to report on.
@@ -1670,7 +1670,7 @@ function buildStripeCheck(
 
   const stored = db.clubFormatCurrencyCode ?? null;
   if (stored !== null && usableClubCurrencyCode(stored) === null) {
-    const message = `The club's recorded currency, "${stored}", is not usable, so no card can be charged (card payments follow it, #3567). Set a three-letter currency with two decimal places at /admin/club-format.`;
+    const message = `The club's recorded currency, "${stored}", is not usable, so no card can be charged (card payments follow it, #3567). Set a three-letter currency with two decimal places at ${adminHref("club-format")}.`;
     return applyProgress({ ...base, status: "blocked", message, details: legacyDetails }, progress);
   }
   const secretSet = Boolean(db.stripeSecretKeySet);
@@ -1897,7 +1897,7 @@ function buildAddressAutocompleteCheck(
             ? "Addy credentials are set; values are not displayed."
             : "Address forms can still be completed manually.",
       ],
-      href: "/admin/modules",
+      href: adminHref("modules"),
     },
     progress,
   );

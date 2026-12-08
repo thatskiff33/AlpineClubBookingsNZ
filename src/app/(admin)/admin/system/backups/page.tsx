@@ -1,5 +1,6 @@
 import { BackLink } from "@/components/admin/back-link";
 import { BackupsClient } from "./backups-client";
+import { adminLink } from "@/lib/admin-hubs";
 
 // Managed database backup surface (#2095, C6). Registered under the `support`
 // permission area (admin-permissions.ts). Support view sees status; support
@@ -9,7 +10,7 @@ import { BackupsClient } from "./backups-client";
 export default function BackupsPage() {
   return (
     <div className="max-w-4xl">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold text-foreground">
         Database Backups
       </h1>

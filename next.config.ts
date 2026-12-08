@@ -196,9 +196,12 @@ const nextConfig: NextConfig = {
    * C5 (#4802) the Finance pages, C6 (#4803) the Fees & booking rules pages,
    * C7 (#4804) the Help & system pages, C8 (#4805) the Messages & email pages,
    * C9 (#4806) the Members pages, C10 (#4807) the Bookings pages, C11
-   * (#4808) the Lodge pages under `/admin/lodge-ops` and C12 part 1 (#4809)
-   * the setup pages and the four setup wizards under `/admin/settings`, so
-   * those rules are live while the switch stays off.
+   * (#4808) the Lodge pages under `/admin/lodge-ops` and C12 (#4809) the Club
+   * settings pages under `/admin/settings` (part 1 the setup pages and the
+   * four setup wizards; part 2 `modules`, `security`, `access-roles`,
+   * `privacy-retention`, `club-time`, `club-format`, `environment`,
+   * `config-transfer` and `integrations`), so those rules are live while the
+   * switch stays off.
    *
    * The pages S1 (#4796) merged into others (`src/lib/admin-hubs/retired.ts`)
    * each have a redirect in both states, FIRST in the list so no moved page's

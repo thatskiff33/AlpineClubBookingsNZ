@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
+import { adminHref, adminHrefPattern, adminUrlPattern } from "./helpers/admin-url";
 
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
@@ -97,7 +97,7 @@ test("the module switch controls the tab AND the route together", async ({
   // modules — never /admin/ai-diagnostics, which 404s in exactly this state.
   await expect(
     panel(page).getByRole("link", { name: "Open Feature modules" }),
-  ).toHaveAttribute("href", "/admin/modules");
+  ).toHaveAttribute("href", adminHrefPattern(adminHref("modules")));
 
   // Back on, for the specs that follow.
   await setModuleSettings(page.request, {
