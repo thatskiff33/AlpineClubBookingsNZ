@@ -78,7 +78,7 @@ import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundPaymentBeforeFailure,
   carriesCardRefundOperationMetadata,
-  cardRefundSliceFailedRefundIds,
+  cardRefundFailureAlreadyOwed,
   cardRefundSliceFilledBy,
   isOpenCardRefundOperationStatus,
   parseRefundAllocationPlan,
@@ -268,15 +268,13 @@ async function findOwner(
     where: { paymentId: payment.id, ...CARD_REFUND_OPERATION_WHERE },
     orderBy: CARD_REFUND_OPERATION_ORDER_BY,
   });
-  // Already owed, by the one spelling of what a slice is sent for (`cardRefundSliceFailedRefundIds`): any row of
-  // its own, open or closed (its key names it, whatever its plan), and an open row's slice that recorded it.
-  const sendsFor = (row: PaymentRecoveryOperation, slice: Parameters<typeof cardRefundSliceFailedRefundIds>[1]) =>
-    cardRefundSliceFailedRefundIds(row, slice).includes(refundId);
-  if (rows.some((row) => sendsFor(row, {}))) return "owed";
+  // Already owed (`cardRefundFailureAlreadyOwed`): any row of its own, open or
+  // closed, and an open row's slice that recorded it. The dashboard-answer
+  // release reads the same rule before it reopens or clears a mark.
+  if (cardRefundFailureAlreadyOwed(rows, refundId)) return "owed";
   const open = rows.filter((row) => isOpenCardRefundOperationStatus(row.status));
   for (const row of open) {
     const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-    if (plan.some((slice) => sendsFor(row, slice))) return "owed";
     const marked = plan.findIndex((slice) => slice.madeRefundId === refundId);
     if (marked >= 0) return { row, sliceIndex: marked };
   }

@@ -113,6 +113,22 @@ export function cardRefundSliceFailedRefundIds(
 }
 
 /**
+ * Whether a row already owes this failed refund: a row of its own (its key
+ * names it, open or closed) or an open row's slice sent for it. The failed-later
+ * owner search and the dashboard-answer release read this one rule.
+ */
+export function cardRefundFailureAlreadyOwed(
+  rows: readonly { idempotencyKey: string; status: string; allocationPlan?: unknown }[],
+  refundId: string,
+): boolean {
+  return rows.some((row) =>
+    cardRefundSliceFailedRefundIds(row, {}).includes(refundId) ||
+    (isOpenCardRefundOperationStatus(row.status) &&
+      (parseRefundAllocationPlan(row.allocationPlan ?? null) ?? []).some((slice) => cardRefundSliceFailedRefundIds(row, slice).includes(refundId))),
+  );
+}
+
+/**
  * #4525 (Ledger M13): every refund Stripe failed later that a whole row is sent
  * for - the one its key names, and each slice's (`cardRefundSliceFailedRefundIds`).
  * A failed-later reversal invoice's manifest names its R13 from this.

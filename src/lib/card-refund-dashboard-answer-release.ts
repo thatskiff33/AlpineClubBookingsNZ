@@ -8,7 +8,7 @@ import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation }
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, cardRefundFailureAlreadyOwed, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /** The delegates the dashboard-answer writer uses. A transaction has them; a test builds the same shape. */
@@ -63,6 +63,7 @@ export const CLOSED_BY_ANSWER = "A Stripe refund made outside the app paid this 
  * failed-later writer can see the mark and re-plan it. A debt closed any other
  * way (Paid another way, Nothing left owed) is left closed with its mark: the
  * failure is the failed-later writer's, on a row of its own (INV-PAY-142).
+ * Neither is done when another row already owes that failure.
  * `clearMark` is for a refusal that writer will not re-plan (a canceled
  * refund): the slice can be sent again only when an officer asks. A
  * PROCESSING row is left as the runner holds it.
@@ -85,11 +86,18 @@ export async function releaseDashboardAnswersForFailedRefunds(
     if (answer.paymentRecoveryOperationId) {
       const operation = await tx.paymentRecoveryOperation.findUnique({
         where: { id: answer.paymentRecoveryOperationId },
-        select: { id: true, status: true, allocationPlan: true, bookingId: true, lastError: true },
+        select: { id: true, status: true, allocationPlan: true, bookingId: true, lastError: true, paymentId: true },
       });
       if (operation) {
         bookingId = operation.bookingId;
-        const closedElsewhere = operation.status === "SUCCEEDED" && operation.lastError !== CLOSED_BY_ANSWER;
+        // A draining release's recorder may already owe this failure on a row
+        // of its own; reopening or clearing here too would owe it twice.
+        const others = await tx.paymentRecoveryOperation.findMany({
+          where: { paymentId: operation.paymentId, id: { not: operation.id }, ...CARD_REFUND_OPERATION_WHERE },
+          select: { idempotencyKey: true, status: true, allocationPlan: true },
+        });
+        const owedElsewhere = cardRefundFailureAlreadyOwed(others, answer.stripeRefundId);
+        const closedElsewhere = owedElsewhere || (operation.status === "SUCCEEDED" && operation.lastError !== CLOSED_BY_ANSWER);
         if (operation.status === "SUCCEEDED" && !closedElsewhere) {
           const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
           if (full) {
