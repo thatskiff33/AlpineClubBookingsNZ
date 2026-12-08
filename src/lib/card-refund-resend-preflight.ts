@@ -180,7 +180,7 @@ export async function preflightCardRefundResend({
         if (!matched.has(refundId)) unexpected.push(refundId);
       }
       for (const adopted of settled.adoptedByOperation.get(operation.id) ?? []) {
-        const slice = adopted.sliceIndex === null ? undefined : updatedPlan[adopted.sliceIndex];
+        const slice = updatedPlan[adopted.sliceIndex];
         if ((!slice || slice.madeRefundId !== adopted.refundId) && !matched.has(adopted.refundId) && !unexpected.includes(adopted.refundId)) {
           unexpected.push(adopted.refundId);
         }

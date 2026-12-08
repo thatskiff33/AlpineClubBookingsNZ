@@ -205,7 +205,7 @@ let refundCreatedSeconds = 0;
           paymentIntentId: INTENT,
           amountCents: REFUND_CENTS,
           allocationPlan: PLAN,
-          idempotencyKey: `organiser_child_refund_${BOOKING_ID}`,
+          idempotencyKey: `booking_cancel_refund_recovery_${BOOKING_ID}`,
           attempts: 5,
           nextRetryAt: null,
           createdAt: RAISED_AT,
@@ -217,6 +217,10 @@ let refundCreatedSeconds = 0;
       await prisma.cardRefundDashboardAnswer.create({
         data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic" },
       });
+      // The figure the dead-refund list shows the officer, read the way the answer re-reads it.
+      const { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed } = await import("@/lib/card-refund-dead-row");
+      const shown = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+      const expectedOwedCents = deadCardRefundStillOwed(shown, OPERATION_ID).owedCents;
 
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
@@ -232,7 +236,7 @@ let refundCreatedSeconds = 0;
         { timeout: 20_000, maxWait: 5_000 },
       );
       const holderPid = await started;
-      const answering = answerDashboardRefund({ operationId: OPERATION_ID, stripeRefundId: DASHBOARD_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents: REFUND_CENTS, paysNone: false });
+      const answering = answerDashboardRefund({ operationId: OPERATION_ID, stripeRefundId: DASHBOARD_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents, paysNone: false });
       let waited = false;
       for (let tries = 0; tries < 300 && !waited; tries += 1) {
         const rows = await observerClient.$queryRaw<Array<{ count: number }>>`

@@ -6,9 +6,7 @@
  * each such refund one answer: the single unmarked slice of the same amount,
  * raised at or before the refund's whole second, and not also the only match
  * for another unanswered refund of that amount. A debt whose slices are on
- * other charges is a question, unless it is an organiser-child refund (that
- * runner does not send the plan) and no other debt has a slice on this charge.
- * Anything else is a question an officer answers once. Time and id never
+ * other charges is never a candidate. Anything else is a question an officer answers once. Time and id never
  * choose among several.
  *
  * An answer already recorded is kept. This function never says a refund paid
@@ -40,11 +38,6 @@ export type DashboardDebtView = {
   raisedAtMs: number;
   amountCents: number;
   slices: readonly DashboardDebtSlice[];
-  /**
-   * The ordinary runner does not send this plan (an organiser-child refund).
-   * It may match as a whole when no slice names this charge.
-   */
-  offChargeWhole?: boolean;
 };
 
 /** A live row: `answered` false is the open question; true is the debt, or none. */
@@ -58,10 +51,10 @@ export type LiveDashboardAnswer = {
 export type DashboardRefundDecision =
   | { kind: "keep" }
   | { kind: "ignore" }
-  | { kind: "adopt"; operationId: string; sliceIndex: number | null }
+  | { kind: "adopt"; operationId: string; sliceIndex: number }
   | { kind: "ask" };
 
-export type DashboardRefundCandidate = { operationId: string; sliceIndex: number | null };
+export type DashboardRefundCandidate = { operationId: string; sliceIndex: number };
 
 /**
  * The owed attribution's window (`operationWindowTakes`): the refund was made
@@ -92,11 +85,7 @@ function alreadyAnswered(existing: readonly LiveDashboardAnswer[], candidate: Da
   );
 }
 
-/**
- * Unmarked slices on this charge of the refund's amount, raised in time.
- * A debt with no slice on this charge matches as a whole when its amount is
- * the refund's: an organiser plan names the child, not the charge.
- */
+/** Unmarked slices on this charge of the refund's amount, raised in time. */
 export function dashboardRefundCandidates(
   refund: DashboardRefundView,
   debts: readonly DashboardDebtView[],
@@ -105,18 +94,11 @@ export function dashboardRefundCandidates(
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
     if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
-    const onCharge = debt.slices.filter((slice) => slice.paymentTransactionId === chargeId);
-    if (onCharge.length > 0) {
-      for (const slice of onCharge) {
-        if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
-      }
-      continue;
-    }
-    // An organiser-child plan names the joiner, not this charge, and its runner
-    // does not send those slices. Any other plan with no slice here is not
-    // guessed: recording it would clear the hold while the slices are still sent.
-    if (debt.offChargeWhole && debt.slices.length > 0 && debt.amountCents === refund.amountCents) {
-      found.push({ operationId: debt.operationId, sliceIndex: null });
+    // A plan with no slice on this charge is not guessed: recording it would
+    // clear the hold while its slices are still sent.
+    for (const slice of debt.slices) {
+      if (slice.paymentTransactionId !== chargeId) continue;
+      if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
     }
   }
   return found;
@@ -167,20 +149,7 @@ export function decideDashboardRefunds(input: {
           return (candidates.get(other.id) ?? []).some((candidate) => sameCandidate(candidate, unique));
         })
       : false;
-    // A whole-debt match while another debt has a slice on this charge would
-    // record the refund against the wrong debt and lift the hold on the one
-    // the refund is actually on. That stays a question.
-    let sharesCharge = false;
-    if (unique && unique.sliceIndex === null) {
-      const whole = unique;
-      sharesCharge = input.debts.some(
-        (debt) =>
-          debt.operationId !== whole.operationId &&
-          debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) &&
-          debt.slices.some((slice) => slice.paymentTransactionId === input.chargeId),
-      );
-    }
-    if (unique && !contested && !sharesCharge) {
+    if (unique && !contested) {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }

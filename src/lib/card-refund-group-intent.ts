@@ -7,7 +7,6 @@ import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { reopenedRetryAt } from "@/lib/organiser-child-refund-executor";
 
 export interface GroupIntentRefund {
-  id?: string;
   amount: number;
   status?: string | null;
   created: number;
@@ -33,18 +32,9 @@ export function classifyOrganiserChildIntentRefunds(
   refunds: readonly GroupIntentRefund[],
   key: string,
   amountCents: number,
-  answeredRefundId?: string | null,
 ): "keyed" | "unkeyed-same-amount" | "none" {
   const rows = live(refunds);
   if (rows.some((refund) => childKey(refund) === key)) return "keyed";
-  // A dashboard refund recorded as this row's answer is that refund, even when
-  // a second unkeyed refund of the same amount is still unexplained (INV-PAY-176).
-  if (
-    answeredRefundId &&
-    rows.some((refund) => refund.id === answeredRefundId && childKey(refund) === null && refund.amount === amountCents)
-  ) {
-    return "keyed";
-  }
   if (rows.some((refund) => childKey(refund) === null && refund.amount === amountCents)) return "unkeyed-same-amount";
   return "none";
 }

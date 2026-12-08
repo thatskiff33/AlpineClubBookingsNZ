@@ -80,9 +80,9 @@ describe("one dashboard refund, one debt", () => {
     expect(decide([refund()], [debt({ slices: [] })]).get("re_dash")).toEqual({ kind: "ask" });
   });
 
-  it("adopts the whole debt when an organiser-child plan has no slice on this charge", () => {
-    const organiser = debt({ offChargeWhole: true, slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: "child-key" }] });
-    expect(decide([refund()], [organiser]).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: null });
+  it("asks, and never adopts the whole debt, when a same-amount plan has no slice on this charge", () => {
+    const offCharge = debt({ slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: "child-key" }] });
+    expect(decide([refund()], [offCharge]).get("re_dash")).toEqual({ kind: "ask" });
   });
 
   it("asks when an ordinary debt's slices are on another charge, and still holds both debts", () => {
@@ -99,20 +99,6 @@ describe("one dashboard refund, one debt", () => {
     const holding = dashboardRefundsHolding(rows, debts, decisions);
     expect(holding.get("op-elsewhere")).toEqual(["re_dash"]);
     expect(holding.get("op-partial")).toEqual(["re_dash"]);
-  });
-
-  it("does not adopt an organiser-child debt while another debt has a slice on this charge", () => {
-    const organiser = debt({
-      operationId: "op-child",
-      offChargeWhole: true,
-      slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: "child-key" }],
-    });
-    const partial = debt({
-      operationId: "op-partial",
-      amountCents: 6_000,
-      slices: [{ index: 0, amountCents: 2_000, paymentTransactionId: CHARGE }],
-    });
-    expect(decide([refund()], [organiser, partial]).get("re_dash")).toEqual({ kind: "ask" });
   });
 
   it("adopts the one slice of the matching amount and leaves the other", () => {

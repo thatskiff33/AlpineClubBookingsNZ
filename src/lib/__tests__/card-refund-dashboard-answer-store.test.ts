@@ -8,7 +8,7 @@ import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-rele
 import {
   applyDashboardRefundAnswers,
   dashboardRefundChoicesByOperation,
-  liveAnsweredRefundId,
+  liveAnsweredRefundIds,
   markSlice,
   settleListedDashboardRefunds,
   sliceResendsAFailure,
@@ -44,12 +44,11 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
   const created: unknown[] = [];
   const updates: unknown[] = [];
   const audits: unknown[] = [];
-  const findMany = vi.fn(async (args?: { where?: { paymentIntentId?: string } }) => (args?.where?.paymentIntentId ? [] : rows));
+  const findMany = vi.fn(async () => rows);
   const findUnique = vi.fn(
-    async (): Promise<(ReturnType<typeof operation> & { paymentId?: string; paymentIntentId?: string | null; nextRetryAt?: Date | null }) | null> =>
+    async (): Promise<(ReturnType<typeof operation> & { paymentId?: string; nextRetryAt?: Date | null }) | null> =>
       rows[0] ?? null,
   );
-  const chargeFindUnique = vi.fn(async (): Promise<{ stripePaymentIntentId: string | null } | null> => null);
   const refundFindUnique = vi.fn(async () => ({ paymentId: "pay-1", stripeCreatedAt: new Date(CREATED * 1000) as Date | null }));
   const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string } | null> => ({ bookingId: "booking-1" }));
   const tx = {
@@ -71,7 +70,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
     },
     payment: { findUnique: paymentFindUnique },
     paymentRefund: { findUnique: refundFindUnique },
-    paymentTransaction: { findUnique: chargeFindUnique },
+    paymentTransaction: { findUnique: vi.fn(async () => null) },
     auditLog: {
       create: vi.fn(async (args: unknown) => {
         audits.push(args);
@@ -80,7 +79,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
     },
     $executeRaw: vi.fn(async () => 1),
   };
-  return { tx, created, updates, audits, findMany, findUnique, chargeFindUnique, refundFindUnique };
+  return { tx, created, updates, audits, findMany, findUnique, refundFindUnique };
 }
 
 describe("applyDashboardRefundAnswers", () => {
@@ -213,51 +212,6 @@ describe("applyDashboardRefundAnswers", () => {
     expect(created[0]).toMatchObject({ answered: false, paymentRecoveryOperationId: null });
   });
 
-  it("adopts one exhausted organiser-child debt on the charge's intent without marking a plan", async () => {
-    const child = operation({
-      id: "op-child",
-      idempotencyKey: "organiser_child_refund_mod_1",
-      allocationPlan: [{ paymentTransactionId: "organiser_child_refund_mod_1", amountCents: 4_000 }],
-    });
-    const { tx, created, updates, findMany, chargeFindUnique } = txFor([]);
-    findMany.mockImplementation(async (args) => (args?.where?.paymentIntentId ? [child] : []));
-    chargeFindUnique.mockResolvedValue({ stripePaymentIntentId: "pi_group" });
-    const result = await applyDashboardRefundAnswers(tx, {
-      paymentId: "pay-1",
-      paymentTransactionId: "txn-1",
-      refunds: [refund()],
-    });
-    expect(updates).toHaveLength(0);
-    expect(result.adoptedByOperation.get("op-child")).toEqual([{ refundId: "re_dash", sliceIndex: null }]);
-    expect(result.holdingByOperation.size).toBe(0);
-    expect(created[0]).toMatchObject({
-      answered: true,
-      paymentId: "pay-1",
-      paymentRecoveryOperationId: "op-child",
-      sliceIndex: null,
-    });
-  });
-
-  it("does not adopt an organiser-child debt the runner may still send", async () => {
-    const child = operation({
-      id: "op-child",
-      status: "PENDING",
-      attempts: 1,
-      idempotencyKey: "organiser_child_refund_mod_1",
-      allocationPlan: [{ paymentTransactionId: "organiser_child_refund_mod_1", amountCents: 4_000 }],
-    });
-    const { tx, created, findMany, chargeFindUnique } = txFor([]);
-    findMany.mockImplementation(async (args) => (args?.where?.paymentIntentId ? [child] : []));
-    chargeFindUnique.mockResolvedValue({ stripePaymentIntentId: "pi_group" });
-    const result = await applyDashboardRefundAnswers(tx, {
-      paymentId: "pay-1",
-      paymentTransactionId: "txn-1",
-      refunds: [refund()],
-    });
-    expect(result.adoptedByOperation.size).toBe(0);
-    expect(created).toHaveLength(0);
-  });
-
   it("does nothing when the client has no answer table", async () => {
     const tx = { paymentRecoveryOperation: { findMany: vi.fn(), updateMany: vi.fn() } };
     const result = await applyDashboardRefundAnswers(tx, {
@@ -308,7 +262,7 @@ describe("which debts are offered an open question", () => {
     }
   });
 
-  it("shows an answer, a paid-none, and a question that lives on the charge's intent", async () => {
+  it("shows an answer, a paid-none, and only this payment's questions", async () => {
     const answered = {
       id: "ans-yes",
       stripeRefundId: "re_yes",
@@ -329,37 +283,34 @@ describe("which debts are offered an open question", () => {
       paymentRecoveryOperationId: null,
       sliceIndex: null,
     };
-    const onCharge = {
-      id: "ans-charge",
+    const elsewhere = {
+      id: "ans-elsewhere",
       stripeRefundId: "re_dash",
       amountCents: 4_000,
       answered: false,
-      paymentId: "pay-charge",
-      paymentTransactionId: "txn-1",
+      paymentId: "pay-other",
+      paymentTransactionId: "txn-other",
       paymentRecoveryOperationId: null,
       sliceIndex: null,
     };
-    const findAnswers = vi.spyOn(prisma.cardRefundDashboardAnswer, "findMany").mockImplementation((async (args?: { where?: { paymentTransactionId?: unknown } }) =>
-      args?.where?.paymentTransactionId ? [onCharge, answered] : [answered, paysNone]) as never);
+    const findAnswers = vi.spyOn(prisma.cardRefundDashboardAnswer, "findMany").mockResolvedValue([answered, paysNone, elsewhere] as never);
     const findRefunds = vi.spyOn(prisma.paymentRefund, "findMany").mockResolvedValue([] as never);
-    const findOps = vi.spyOn(prisma.paymentRecoveryOperation, "findMany").mockResolvedValue([{ id: "op-child", paymentIntentId: "pi_group" }] as never);
-    const findCharges = vi.spyOn(prisma.paymentTransaction, "findMany").mockResolvedValue([{ id: "txn-1", stripePaymentIntentId: "pi_group" }] as never);
     try {
       expect(await dashboardRefundChoicesByOperation([])).toEqual(new Map());
       const choices = await dashboardRefundChoicesByOperation([
         { operationId: "op-1", paymentId: "pay-1", raisedAtMs: RAISED.getTime() },
-        { operationId: "op-child", paymentId: "pay-joiner", raisedAtMs: RAISED.getTime() },
+        { operationId: "op-joiner", paymentId: "pay-joiner", raisedAtMs: RAISED.getTime() },
       ]);
       expect(choices.get("op-1")).toEqual([
         { stripeRefundId: "re_yes", amountCents: 1_000, state: "answered" },
         { stripeRefundId: "re_none", amountCents: 500, state: "pays-none" },
       ]);
-      expect(choices.get("op-child")).toEqual([{ stripeRefundId: "re_dash", amountCents: 4_000, state: "ask" }]);
+      // A question on another payment (an organiser's card) is never offered
+      // on a joiner's row: organiser-card refunds are not matched here.
+      expect(choices.has("op-joiner")).toBe(false);
     } finally {
       findAnswers.mockRestore();
       findRefunds.mockRestore();
-      findOps.mockRestore();
-      findCharges.mockRestore();
     }
   });
 });
@@ -383,7 +334,7 @@ describe("an officer's answer", () => {
   }
 
   it("marks the one slice of the debt they name, and does not send the card again", async () => {
-    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     const { tx, updates, audits, findUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
     const spy = withTransaction(tx);
@@ -407,7 +358,7 @@ describe("an officer's answer", () => {
   });
 
   it("refuses to name a debt when the refund has no Stripe time", async () => {
-    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     const { tx, updates, findUnique, refundFindUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
     refundFindUnique.mockResolvedValue({ paymentId: "pay-1", stripeCreatedAt: null });
@@ -428,7 +379,7 @@ describe("an officer's answer", () => {
   it("refuses a debt raised after the dashboard refund, so the hold on the earlier debts stays", async () => {
     const op = {
       ...operation({
-        idempotencyKey: "organiser_child_refund_mod_1",
+        idempotencyKey: "group_settlement_refund_recovery_set-1",
         createdAt: new Date((CREATED + 120) * 1000),
       }),
       paymentId: "pay-1",
@@ -452,7 +403,7 @@ describe("an officer's answer", () => {
   it("refuses a slice that re-sends a refund Stripe failed, the same check as the automatic match, so the dashboard refund's note stays whole", async () => {
     const op = {
       ...operation({
-        idempotencyKey: "organiser_child_refund_mod_1",
+        idempotencyKey: "group_settlement_refund_recovery_set-1",
         allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_failed"] }],
       }),
       paymentId: "pay-1",
@@ -482,7 +433,6 @@ describe("an officer's answer", () => {
         allocationPlan: [{ paymentTransactionId: "txn-other", amountCents: 4_000 }],
       }),
       paymentId: "pay-1",
-      paymentIntentId: null,
     };
     const { tx, updates, findUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
@@ -501,7 +451,7 @@ describe("an officer's answer", () => {
   });
 
   it("records that the refund paid none of these debts, and leaves the row open", async () => {
-    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     const { tx, updates, audits, findUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
     const spy = withTransaction(tx);
@@ -520,7 +470,7 @@ describe("an officer's answer", () => {
   it("refuses to pick one slice when two of the same amount are unmarked", async () => {
     const op = {
       ...operation({
-        idempotencyKey: "organiser_child_refund_mod_1",
+        idempotencyKey: "group_settlement_refund_recovery_set-1",
         amountCents: 8_000,
         allocationPlan: [
           { paymentTransactionId: "txn-1", amountCents: 4_000 },
@@ -546,7 +496,7 @@ describe("an officer's answer", () => {
 
   it("undo of a re-armed row puts the hold back through the one terminal-failure transition", async () => {
     const op = {
-      ...operation({ status: "PENDING", attempts: 0, idempotencyKey: "organiser_child_refund_mod_1" }),
+      ...operation({ status: "PENDING", attempts: 0, idempotencyKey: "group_settlement_refund_recovery_set-1" }),
       paymentId: "pay-1",
       nextRetryAt: null,
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }],
@@ -564,53 +514,8 @@ describe("an officer's answer", () => {
     spy.mockRestore();
   });
 
-  it("names a per-joiner debt when the charge's intent is that joiner's", async () => {
-    const op = {
-      ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }),
-      paymentId: "pay-joiner",
-      paymentIntentId: "pi_group",
-    };
-    const { tx, updates, findUnique, chargeFindUnique } = txFor([op], [question()]);
-    findUnique.mockResolvedValue(op);
-    chargeFindUnique.mockResolvedValue({ stripePaymentIntentId: "pi_group" });
-    const spy = withTransaction(tx);
-    await answerDashboardRefund({
-      operationId: "op-1",
-      stripeRefundId: "re_dash",
-      actingMemberId: "member-1",
-      expectedOwedCents: 4_000,
-      paysNone: false,
-    });
-    expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ madeRefundId: "re_dash" }] } });
-    expect(JSON.stringify(updates[0])).not.toContain("SUCCEEDED");
-    spy.mockRestore();
-  });
-
-  it("refuses a per-joiner debt whose intent is a different charge", async () => {
-    const op = {
-      ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }),
-      paymentId: "pay-joiner",
-      paymentIntentId: "pi_other",
-    };
-    const { tx, updates, findUnique, chargeFindUnique } = txFor([op], [question()]);
-    findUnique.mockResolvedValue(op);
-    chargeFindUnique.mockResolvedValue({ stripePaymentIntentId: "pi_group" });
-    const spy = withTransaction(tx);
-    await expect(
-      answerDashboardRefund({
-        operationId: "op-1",
-        stripeRefundId: "re_dash",
-        actingMemberId: "member-1",
-        expectedOwedCents: 4_000,
-        paysNone: false,
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-    expect(updates).toHaveLength(0);
-    spy.mockRestore();
-  });
-
   it("refuses while the row is being sent, once it is closed, and when the amount owed has changed", async () => {
-    const base = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const base = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     for (const [op, owed] of [
       [{ ...base, status: "PROCESSING" }, 4_000],
       [{ ...base, status: "SUCCEEDED" }, 4_000],
@@ -633,7 +538,7 @@ describe("an officer's answer", () => {
   });
 
   it("refuses when there is no open question, or the refund already has an answer", async () => {
-    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     const missing = txFor([op], []);
     missing.findUnique.mockResolvedValue(op);
     const missingSpy = withTransaction(missing.tx);
@@ -682,7 +587,7 @@ describe("an officer's answer", () => {
   });
 
   it("refuses when the question was answered by someone else between the read and the write", async () => {
-    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
     const { tx, findUnique } = txFor([op], [question()]);
     findUnique.mockResolvedValue(op);
     tx.cardRefundDashboardAnswer.updateMany.mockResolvedValue({ count: 0 });
@@ -710,7 +615,7 @@ describe("an officer's answer", () => {
     otherSpy.mockRestore();
 
     for (const status of ["PROCESSING", "SUCCEEDED"] as const) {
-      const op = { ...operation({ status, idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+      const op = { ...operation({ status, idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
       const named = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
       const { tx, findUnique } = txFor([op], [named]);
       findUnique.mockResolvedValue(op);
@@ -739,7 +644,7 @@ describe("an officer's answer", () => {
 
   it("refuses an undo when the plan clear loses the claim", async () => {
     const op = {
-      ...operation({ status: "FAILED", idempotencyKey: "organiser_child_refund_mod_1" }),
+      ...operation({ status: "FAILED", idempotencyKey: "group_settlement_refund_recovery_set-1" }),
       paymentId: "pay-1",
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }],
     };
@@ -756,7 +661,7 @@ describe("an officer's answer", () => {
 
   it("undoes the answer without an audit when the booking is already gone", async () => {
     const op = {
-      ...operation({ status: "FAILED", bookingId: undefined, idempotencyKey: "organiser_child_refund_mod_1" }),
+      ...operation({ status: "FAILED", bookingId: undefined, idempotencyKey: "group_settlement_refund_recovery_set-1" }),
       paymentId: "pay-1",
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_other" }],
     };
@@ -935,36 +840,6 @@ describe("what a listing does not guess", () => {
     expect(created).toHaveLength(1);
     expect(audits).toHaveLength(0);
   });
-
-  it("does not adopt a closed or a group child returned beside the exhausted joiner", async () => {
-    const child = operation({
-      id: "op-child",
-      idempotencyKey: "organiser_child_refund_mod_1",
-      allocationPlan: [{ paymentTransactionId: "organiser_child_refund_mod_1", amountCents: 4_000 }],
-    });
-    const closed = operation({
-      id: "op-closed",
-      status: "SUCCEEDED",
-      idempotencyKey: "organiser_child_refund_mod_2",
-      allocationPlan: [{ paymentTransactionId: "organiser_child_refund_mod_2", amountCents: 4_000 }],
-    });
-    const group = operation({
-      id: "op-group",
-      idempotencyKey: "group_settlement_refund_recovery_set-1",
-      allocationPlan: [{ paymentTransactionId: "group_settlement_refund_recovery_set-1", amountCents: 4_000 }],
-    });
-    const { tx, findMany, chargeFindUnique, created } = txFor([child]);
-    findMany.mockImplementation(async (args) => (args?.where?.paymentIntentId ? [child, closed, group] : [child]));
-    chargeFindUnique.mockResolvedValue({ stripePaymentIntentId: "pi_group" });
-    const result = await applyDashboardRefundAnswers(tx, {
-      paymentId: "pay-1",
-      paymentTransactionId: "txn-1",
-      refunds: [refund()],
-    });
-    expect(result.adoptedByOperation.has("op-closed")).toBe(false);
-    expect(result.adoptedByOperation.has("op-group")).toBe(false);
-    expect(created[0]).toMatchObject({ paymentRecoveryOperationId: "op-child" });
-  });
 });
 
 describe("marks and listed answers", () => {
@@ -981,10 +856,10 @@ describe("marks and listed answers", () => {
       create: vi.fn(),
       updateMany: vi.fn(),
     };
-    expect(await liveAnsweredRefundId({ cardRefundDashboardAnswer: table }, "op-1")).toBe("re_dash");
+    expect(await liveAnsweredRefundIds({ cardRefundDashboardAnswer: table }, "op-1")).toEqual(["re_dash"]);
     table.findMany.mockResolvedValue([]);
-    expect(await liveAnsweredRefundId({ cardRefundDashboardAnswer: table }, "op-1")).toBeNull();
-    expect(await liveAnsweredRefundId({}, "op-1")).toBeNull();
+    expect(await liveAnsweredRefundIds({ cardRefundDashboardAnswer: table }, "op-1")).toEqual([]);
+    expect(await liveAnsweredRefundIds({}, "op-1")).toEqual([]);
     expect(dashboardAnswerDelegate({ cardRefundDashboardAnswer: {} })).toBeNull();
   });
 

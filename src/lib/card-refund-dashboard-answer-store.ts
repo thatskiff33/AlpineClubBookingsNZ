@@ -34,8 +34,6 @@ import {
   parseRefundAllocationPlan,
   stripeSecondOf,
 } from "@/lib/open-card-refund-owed";
-import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
-import { isOrganiserChildRefundKey, ORGANISER_CHILD_REFUND_KEY_WHERE } from "@/lib/payment-recovery-keys";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -59,7 +57,7 @@ export type DashboardRefundChoice = {
 export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;
-  adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number | null }[]>;
+  adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number }[]>;
 };
 
 type OpenRow = {
@@ -128,11 +126,6 @@ export function debtView(operation: OpenRow): DashboardDebtView {
       paymentTransactionId: slice.paymentTransactionId,
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
     })),
-    // Only a debt the runner will not claim. A live per-joiner row is still
-    // sent by its own executor, which does not read this answer.
-    ...(isOrganiserChildRefundKey(operation.idempotencyKey) && isPaymentRecoveryOperationExhausted(operation)
-      ? { offChargeWhole: true }
-      : {}),
   };
 }
 
@@ -258,7 +251,6 @@ export async function applyDashboardRefundAnswers(
   const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
   await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
   const operations = await loadOpen(tx, input.paymentId);
-  await appendExhaustedOrganiserChildren(tx, input.paymentTransactionId, operations);
   const existing = await loadAnswers(tx, input.paymentId);
   const views = refundViews(input.refunds, new Set(input.readAsRefused ?? []));
   const debts = operations.map(debtView);
@@ -269,7 +261,7 @@ export async function applyDashboardRefundAnswers(
     existing: existing.map(liveAnswer),
   });
   const plans = new Map<string, RefundAllocationSlice[]>();
-  const adopted = new Map<string, { refundId: string; sliceIndex: number | null }[]>();
+  const adopted = new Map<string, { refundId: string; sliceIndex: number }[]>();
   for (const [refundId, decision] of decisions) {
     if (decision.kind !== "adopt") continue;
     const operation = operations.find((row) => row.id === decision.operationId);
@@ -289,12 +281,6 @@ export async function applyDashboardRefundAnswers(
       sliceResendsAFailure(operation, currentPlan, decision.sliceIndex)
     ) {
       decisions.set(refundId, { kind: "ask" });
-      continue;
-    }
-    if (decision.sliceIndex === null) {
-      const list = adopted.get(operation.id) ?? [];
-      list.push({ refundId, sliceIndex: null });
-      adopted.set(operation.id, list);
       continue;
     }
     const next = currentPlan ? markSlice(currentPlan, decision.sliceIndex, refundId) : null;
@@ -326,47 +312,6 @@ export async function applyDashboardRefundAnswers(
     holdingByOperation: dashboardRefundsHolding(views, debts, decisions),
     adoptedByOperation: adopted,
   };
-}
-
-/**
- * Dead per-joiner refunds live on the joiner's payment, not the charge's.
- * A read of those rows lets one dashboard refund on the organiser's card be
- * the answer. Only an exhausted row: one the runner may still claim would be
- * sent again, because that sender does not read this answer. No write to the
- * joiner's payment, so the charge's Payment row remains the only lock.
- */
-async function appendExhaustedOrganiserChildren(
-  tx: DashboardAnswerClient,
-  paymentTransactionId: string,
-  operations: OpenRow[],
-): Promise<void> {
-  const charge = await tx.paymentTransaction.findUnique({
-    where: { id: paymentTransactionId },
-    select: { stripePaymentIntentId: true },
-  });
-  const intent = charge?.stripePaymentIntentId;
-  if (!intent) return;
-  const children = (await tx.paymentRecoveryOperation.findMany({
-    where: { paymentIntentId: intent, ...ORGANISER_CHILD_REFUND_KEY_WHERE, ...OPEN_CARD_REFUND_OPERATION_WHERE },
-    select: {
-      id: true,
-      status: true,
-      attempts: true,
-      amountCents: true,
-      allocationPlan: true,
-      createdAt: true,
-      processingStartedAt: true,
-      idempotencyKey: true,
-      type: true,
-      bookingId: true,
-    },
-  })) as OpenRow[];
-  for (const child of children) {
-    if (operations.some((row) => row.id === child.id)) continue;
-    if (!isOwedCardRefundOperation(child) || !isOpenCardRefundOperationStatus(child.status)) continue;
-    if (!isPaymentRecoveryOperationExhausted(child)) continue;
-    operations.push(child);
-  }
 }
 
 export async function writeDecisions(
@@ -458,10 +403,6 @@ export async function settleListedDashboardRefunds(input: {
   );
 }
 
-export async function liveAnsweredRefundId(client: object, operationId: string): Promise<string | null> {
-  return (await liveAnsweredRefundIds(client, operationId))[0] ?? null;
-}
-
 /** Every Stripe refund a live answer records as paying this debt. */
 export async function liveAnsweredRefundIds(client: object, operationId: string): Promise<string[]> {
   const table = dashboardAnswerDelegate(client);
@@ -515,17 +456,11 @@ export async function dashboardRefundChoicesByOperation(
   const paymentIds = [...new Set(rows.map((row) => row.paymentId))];
   const live = (await table.findMany({ where: { paymentId: { in: paymentIds }, undoneAt: null } })) as StoredAnswer[];
   const refundSeconds = await dashboardRefundCreatedSeconds(live.map((answer) => answer.stripeRefundId));
-  const onIntent = await organiserAnswersOnChargeIntent(table, rows);
   for (const row of rows) {
     const choices: DashboardRefundChoice[] = [];
-    const seen = new Set<string>();
-    const samePayment = live.filter((answer) => answer.paymentId === row.paymentId);
-    // Intent answers are the charge's, on a joiner's row whose payment is not
-    // the charge. An open question names no debt, so it is shown on a debt
-    // raised at or before that refund.
-    for (const answer of [...samePayment, ...(onIntent.get(row.operationId) ?? [])]) {
-      if (seen.has(answer.id)) continue;
-      seen.add(answer.id);
+    // An open question names no debt, so it is shown on a debt raised at or
+    // before that refund.
+    for (const answer of live.filter((stored) => stored.paymentId === row.paymentId)) {
       const namesThis = answer.paymentRecoveryOperationId === row.operationId;
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
@@ -539,35 +474,4 @@ export async function dashboardRefundChoicesByOperation(
     if (choices.length > 0) result.set(row.operationId, choices);
   }
   return result;
-}
-
-/**
- * A per-joiner debt's payment is not the charge's, so the answer stored on
- * the charge would otherwise never appear on its row.
- */
-async function organiserAnswersOnChargeIntent(
-  table: NonNullable<ReturnType<typeof dashboardAnswerDelegate>>,
-  rows: readonly { operationId: string }[],
-): Promise<Map<string, StoredAnswer[]>> {
-  const found = new Map<string, StoredAnswer[]>();
-  const operations = await prisma.paymentRecoveryOperation.findMany({
-    where: { id: { in: rows.map((row) => row.operationId) }, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
-    select: { id: true, paymentIntentId: true },
-  });
-  const intents = [...new Set(operations.flatMap((operation) => (operation.paymentIntentId ? [operation.paymentIntentId] : [])))];
-  if (intents.length === 0) return found;
-  const charges = await prisma.paymentTransaction.findMany({
-    where: { stripePaymentIntentId: { in: intents } },
-    select: { id: true, stripePaymentIntentId: true },
-  });
-  if (charges.length === 0) return found;
-  const intentByCharge = new Map(charges.map((charge) => [charge.id, charge.stripePaymentIntentId]));
-  const answers = (await table.findMany({
-    where: { paymentTransactionId: { in: charges.map((charge) => charge.id) }, undoneAt: null },
-  })) as StoredAnswer[];
-  for (const operation of operations) {
-    const mine = answers.filter((answer) => intentByCharge.get(answer.paymentTransactionId) === operation.paymentIntentId);
-    if (mine.length > 0) found.set(operation.id, mine);
-  }
-  return found;
 }

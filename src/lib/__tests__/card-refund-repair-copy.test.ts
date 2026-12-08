@@ -54,6 +54,7 @@ describe("a sentence that asks for a developer names its procedure", () => {
     ["the row's booking is not its payment's", DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL, "C"],
     ["a group refund on another card payment", GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL, "C"],
     ["an old whole-group plan that no longer matches", GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, "C"],
+    ["an unkeyed refund of the same amount (#4361 stage 3)", GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT, "C"],
     ["another live refund on the old whole-group payment (#4361 stage 3)", GROUP_CARD_REFUND_LEGACY_OTHER_LIVE, "C"],
   ] as const)("%s: procedure %s", (_state, sentence, procedure) => {
     expect(sentence).toContain(pointer(procedure));
@@ -71,19 +72,11 @@ describe("a sentence that asks for a developer names its procedure", () => {
     for (const sentence of [
       GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL,
       GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH,
+      GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
       GROUP_CARD_REFUND_LEGACY_OTHER_LIVE,
     ]) {
       expect(sentence).toMatch(/[Nn]othing was written/);
     }
-  });
-});
-
-describe("an unkeyed refund of the same amount is recorded on the row", () => {
-  it("names the row and asks for nobody", () => {
-    expect(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT).toMatch(/Record which Stripe refund paid it on this row/);
-    expect(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT).toMatch(/Paid another way/);
-    expect(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT).toMatch(/Nothing was written/);
-    expect(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT).not.toMatch(/developer|procedure/i);
   });
 });
 
