@@ -23,6 +23,7 @@ import { applyPaidAnotherWayCloseReceiptAction } from "./xero-booking-repair-pai
 import type { ClubFormat } from "@/lib/club-format";
 import { readModificationNoteWording } from "@/lib/xero-refund-method";
 import { applyHistoricalOrganiserInvoiceRepair } from "./xero-booking-repair-organiser-billing";
+import { recordHistoricalCardRefundNote } from "./xero-booking-repair-historical-card-refund-record";
 export function buildPassReport(pass: number, bookings: BookingXeroRepairBookingSummary[]): BookingXeroRepairPassReport {
   const bookingsWithFindings = bookings.filter((booking) => booking.findings.length > 0);
   const findings = bookingsWithFindings.flatMap((booking) => booking.findings.map((finding) => finding.code));
@@ -353,7 +354,9 @@ async function applyLateCaptureRefundRepair(
 async function applyQueuedAction(
   action: BookingXeroRepairAction,
   deps: RepairDependencies,
-  format: ClubFormat
+  format: ClubFormat,
+  creditNoteNumber?: string,
+  actorMemberId?: string,
 ) {
   switch (action.type) {
     case "QUEUE_PRIMARY_INVOICE": {
@@ -596,6 +599,15 @@ async function applyQueuedAction(
       action.status = "manual_review";
       action.resultMessage = String(action.payload.reason);
       return;
+    case "RECORD_HISTORICAL_CARD_REFUND_NOTE":
+      // #5269: never on a plain --apply. The note number is the one the treasurer raised in Xero.
+      if (!creditNoteNumber?.trim()) {
+        action.status = "failed";
+        action.resultMessage = "Recording this credit note needs --credit-note-number. Nothing was recorded.";
+        return;
+      }
+      await recordHistoricalCardRefundNote({ action, creditNoteNumber, format, actorMemberId: actorMemberId ?? "" });
+      return;
   }
 }
 
@@ -606,7 +618,9 @@ export async function applyActionsForPass(
   format: ClubFormat,
   // #1491: exact keys an operator explicitly confirmed for execution even
   // though they are not safeToAutoApply (from the dry-run report).
-  forcedActionKeys?: Set<string>
+  forcedActionKeys?: Set<string>,
+  creditNoteNumber?: string,
+  actorMemberId?: string,
 ) {
   let hasStateChanges = false;
 
@@ -621,7 +635,7 @@ export async function applyActionsForPass(
       }
 
       try {
-        await applyQueuedAction(action, deps, format);
+        await applyQueuedAction(action, deps, format, creditNoteNumber, actorMemberId);
         const updatedStatus = action.status as XeroBookingRepairActionStatus;
         if (updatedStatus !== "failed" && updatedStatus !== "manual_review") {
           hasStateChanges = true;

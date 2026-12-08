@@ -94,6 +94,25 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     await expect(verify()).rejects.toMatchObject({ status: 409, message: expect.stringContaining(reason) });
   });
 
+  it("accepts a smaller note when the caller asks for at most the gap, and still refuses a larger one or nothing (#5269)", async () => {
+    getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ ...live, total: 150 }] } });
+    await expect(verifyHandMadeRefundNote({
+      creditNoteNumber: "CN-0123", expectedAmountCents: 20_000, amountRule: "at-most", xeroInvoiceId: "inv-1", ownerXeroContactId: null, format: CLUB_FORMAT_TEST,
+    })).resolves.toMatchObject({ amountCents: 15_000 });
+    getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ ...live, total: 200 }] } });
+    await expect(verifyHandMadeRefundNote({
+      creditNoteNumber: "CN-0123", expectedAmountCents: 20_000, amountRule: "at-most", xeroInvoiceId: "inv-1", ownerXeroContactId: null, format: CLUB_FORMAT_TEST,
+    })).resolves.toMatchObject({ amountCents: 20_000 });
+    getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ ...live, total: 250 }] } });
+    await expect(verifyHandMadeRefundNote({
+      creditNoteNumber: "CN-0123", expectedAmountCents: 20_000, amountRule: "at-most", xeroInvoiceId: "inv-1", ownerXeroContactId: null, format: CLUB_FORMAT_TEST,
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("not at most $200.00") });
+    getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ ...live, total: 0 }] } });
+    await expect(verifyHandMadeRefundNote({
+      creditNoteNumber: "CN-0123", expectedAmountCents: 20_000, amountRule: "at-most", xeroInvoiceId: "inv-1", ownerXeroContactId: null, format: CLUB_FORMAT_TEST,
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("not at most $200.00") });
+  });
+
   it("refuses a number Xero's filter cannot take, before calling Xero", async () => {
     await expect(verify('CN-1" OR 1==1')).rejects.toMatchObject({ status: 400 });
     expect(getCreditNotes).not.toHaveBeenCalled();

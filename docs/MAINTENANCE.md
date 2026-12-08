@@ -1599,6 +1599,64 @@ with no payment recorded and no card wait. The existing outbox worker sends it
 and the organiser notice; reconciliation records the organiser's transfer.
 Dry run makes only local reads and raises no invoice, email or contact.
 
+**Card refunds the app never gave a credit note (#5269).** A refund of a
+card payment for credit already used in Xero can still leave Xero showing
+that money as received when the app has no credit note for the refund. The
+dry run lists each one. It leaves out a refund the app has already noted.
+While a refund credit note for that payment can still be sent or retried
+(queued, running, waiting on a payment, or failed and still replayable,
+including a requeue), or while Xero has made a note the app has not recorded,
+the refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`, with no
+action. The finding names that operation and says to retry it, or mark it
+resolved, first. When the operation is one Xero already completed and the app
+has not recorded, do not retry it: mark it resolved. It never creates the
+credit note.
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
+invoice, the refund, the amount and the club date of a refund that has no
+note of its own, and an amount still uncovered on the payment. Several refunds
+on one payment share that amount, oldest first, so the figures together do not
+exceed it. One that has nothing left says to raise the older note first and
+run the dry run again. Raise the credit note in Xero yourself, against that
+invoice, for the amount named. When the
+finding says the date falls in a locked period, date the note in an open
+period. Then record the note you raised:
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+```
+
+Pass `--booking` for the booking the finding names, and `--actor` as the member
+id of the person recording the note. That id is stored on the row and in the
+audit log (`xero`). `--apply` also applies every other safe action on that
+booking and sends queued Xero work, so read the booking's whole dry run first.
+This action itself creates nothing in Xero. A plain `--apply` never records
+one of these, and a run records only one. The missing-note finding names any
+other credit notes already on the payment. A note whose amount cannot be read
+is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`, with no action.
+The key includes the figures from the dry run; if they have changed, apply
+writes nothing and the next dry run prints a new key. If a refund note on
+that payment can still be sent or retried when you record, nothing is
+recorded. The message says to check Xero for the note you raised, and to run
+the dry run again once that operation finishes. The second dry run no longer
+lists a refund once its note is recorded.
+
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+already add up to at least the card refunds, an older refund on the payment
+uses what is still uncovered, or a refund note on the payment can still be
+sent or retried (including one Xero made that the app has not recorded). A
+note for money paid another way counts, and so does a note recorded by hand
+that has no link. A note for a bank hand-back, or for a refund request, does
+not. The finding names the notes that count, or the operation to retry or
+mark resolved first. If the notes already account for the refund, do nothing:
+another note would credit it twice. When it says to raise the older note
+first, do that and run the dry run again. When it names an operation, retry
+that operation or mark it resolved before raising a note. A hand-back or a
+refund-request note does not hide a card refund that still has none of its
+own. The owner runs this command in production. An agent never does.
+
 **A supplementary invoice is only offered when the main invoice went out
 FIRST (#3199).** When a booking edit adds money the club normally raises a small
 extra Xero invoice for the difference, and whether that is right depends on

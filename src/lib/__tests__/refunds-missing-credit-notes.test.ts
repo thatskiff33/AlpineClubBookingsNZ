@@ -75,6 +75,7 @@ beforeEach(() => {
     correlationKeys: [],
     operationIds: [],
     unreadableOperationIds: [],
+    countedRows: [],
   });
   mocks.resolveEvidence.mockImplementation(
     async (payment: { refundedAmountCents: number }) => ({
@@ -179,6 +180,7 @@ describe("getRefundsMissingXeroCreditNotes (issue #818/#1162)", () => {
       correlationKeys: ["payment:x:refund-credit-note:5000:v2"],
       operationIds: ["op_note"],
       unreadableOperationIds: [],
+      countedRows: [],
     });
 
     const result = await getRefundsMissingXeroCreditNotes();
