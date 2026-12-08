@@ -385,6 +385,8 @@ export async function approveMcpConnection(input: {
   readonly twoFactorVerified: boolean;
   /** That pass answered a required officer's challenge (#4620). */
   readonly officerChallengeAnswered: boolean;
+  /** Credential row when the approving sign-in was a passkey. Null otherwise. */
+  readonly passkeyCredentialId: string | null;
   /** The officer approved the screen that says the app can act as an officer (`INV-MCP-009`). */
   readonly officerConsent: boolean;
 }): Promise<{ readonly grantId: string; readonly scope: McpGrantScope; readonly redirectTo: string }> {
@@ -430,6 +432,7 @@ export async function approveMcpConnection(input: {
         sessionIssuedAt: input.sessionIssuedAt,
         twoFactorVerified: input.twoFactorVerified,
         officerChallengeAnswered: input.officerChallengeAnswered,
+        passkeyCredentialId: input.passkeyCredentialId,
         officerConsentAt: input.officerConsent ? now : null,
       },
       select: { id: true },

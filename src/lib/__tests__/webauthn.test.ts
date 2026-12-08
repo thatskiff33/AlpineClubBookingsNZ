@@ -19,6 +19,9 @@ const mockPrisma = vi.hoisted(() => {
       deleteMany: vi.fn(),
       create: vi.fn(),
     },
+    webAuthnSignInTicket: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
     member: { findUnique: vi.fn() },
     $executeRaw: vi.fn().mockResolvedValue(0),
     $transaction: vi.fn(),
@@ -386,9 +389,23 @@ describe("passkey ceremonies (#4617)", () => {
     vi.mocked(webauthnServer.verifyAuthenticationResponse).mockRejectedValueOnce(
       new Error("Response counter value 1 was lower than expected 4"),
     );
+    const thrown = await verifyPasskeyAssertion(MEMBER, assertion("challenge-throw"), ACTOR);
+    expect(thrown.ok).toBe(false);
+    expect(createAuditLog).not.toHaveBeenCalled();
+
+    createAuditLog.mockClear();
+    vi.mocked(webauthnServer.verifyAuthenticationResponse).mockResolvedValueOnce({
+      verified: true,
+      authenticationInfo: { newCounter: 1 },
+    } as never);
     const refused = await verifyPasskeyAssertion(MEMBER, assertion("challenge-back"), ACTOR);
     expect(refused.ok).toBe(false);
     expect(mockPrisma.webAuthnCredential.updateMany).not.toHaveBeenCalled();
+    expect(vi.mocked(webauthnServer.verifyAuthenticationResponse)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credential: expect.objectContaining({ counter: 0 }),
+      }),
+    );
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
@@ -472,6 +489,9 @@ describe("passkey ceremonies (#4617)", () => {
       deletePasskey({ memberId: MEMBER, id: "row-1", actor: ACTOR }),
     ).resolves.toEqual({ ok: true });
     expect(mockAssert).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnSignInTicket.deleteMany).toHaveBeenCalledWith({
+      where: { credentialId: "row-1" },
+    });
   });
 
   it("consumes a challenge only when one unexpired row is deleted", async () => {

@@ -31,6 +31,7 @@ export const MCP_GRANT_SESSION_SELECT = {
   sessionIssuedAt: true,
   twoFactorVerified: true,
   officerChallengeAnswered: true,
+  passkeyCredentialId: true,
   // Not part of the session: `/api/mcp` hands it to the tool list as the
   // caller's `officerConsent` (`INV-MCP-009`).
   officerConsentAt: true,
@@ -47,6 +48,8 @@ export interface McpGrantForSession {
   readonly twoFactorVerified: boolean;
   /** The approving pass answered a required officer's challenge (#4620). */
   readonly officerChallengeAnswered: boolean;
+  /** Credential row of a passkey approval. Null for every other sign-in. */
+  readonly passkeyCredentialId: string | null;
   readonly client: { readonly id: string; readonly name: string };
   readonly member: {
     readonly email: string;
@@ -80,6 +83,9 @@ export async function buildMcpGrantSession(
     // approving pass answered the officer challenge (INV-AUTH-012).
     officerChallengeAnswered: grant.officerChallengeAnswered,
   };
+  if (typeof grant.passkeyCredentialId === "string") {
+    token.passkeyCredentialId = grant.passkeyCredentialId;
+  }
 
   await refreshSessionToken(token, { signIn: false, passwordSignIn: false });
   if (token.sessionInvalidated === true) {

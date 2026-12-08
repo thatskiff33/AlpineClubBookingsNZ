@@ -91,7 +91,9 @@ A required officer's connection keeps working only when the sign-in that
 approved it answered the officer challenge with an app, a passkey or a
 recovery code (`McpGrant.officerChallengeAnswered`, `INV-AUTH-012`). One
 approved after an emailed code, or before that column existed, is refused
-until the officer connects the app again.
+until the officer connects the app again. A connection approved from a
+passkey sign-in ends when that passkey is removed, even if another passkey
+remains (`INV-MCP-005`).
 
 Switching a group off, or removing a host, applies at once: those people's
 existing connections, and every connection approved for that host, are

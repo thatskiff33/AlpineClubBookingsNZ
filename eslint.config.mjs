@@ -1106,9 +1106,9 @@ export const APP_ORIGIN_ENV_READERS = [
       "The passkey relying party (`INV-AUTH-009`): its id must stay byte-identical to what existing passkeys were registered under, so it reads the setting as written rather than through the origin helper.",
   },
   {
-    file: "src/lib/session-idle-expiry.ts",
+    file: "src/lib/session-cookie.ts",
     reason:
-      "Sign-in configuration: mirrors Auth.js's own `AUTH_URL ?? NEXTAUTH_URL` read, path included, so the session cookie it reasons about is the one next-auth sets.",
+      "Sign-in configuration: mirrors Auth.js's own `AUTH_URL ?? NEXTAUTH_URL` read, path included, so the session cookie it names and decodes is the one next-auth sets.",
   },
   {
     file: "src/lib/runtime-config.ts",

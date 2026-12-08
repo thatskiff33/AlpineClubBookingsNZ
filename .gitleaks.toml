@@ -85,6 +85,10 @@ description = "The fabricated image storage key `race-4590-orphan.webp` that one
 regexes = ['''^race-4590-orphan\.webp$''']
 
 [[allowlists]]
+description = "The fabricated Auth.js secret PR #5787 commit 00207a3894 wrote into `approving-passkey.test.ts` to encode a session cookie for the approving-passkey round trip (#4614). It is a readable label that signs nothing outside that test and was never a credential; `generic-api-key` read it because it sits after `SECRET`. The test now builds it at runtime, so the tree no longer carries it. Forgive this exact literal in its historical commit only, without exempting any path or secret shape."
+regexes = ['''^test-secret-for-4614-approving-passkey$''']
+
+[[allowlists]]
 description = "The three Stripe TEST-mode placeholders this repository writes down, as exact literals: the diagnostics knowledge-bundle fixtures, the Playwright environment's publishable placeholder, and the booking-payment wrapper's fixture key. Any OTHER Stripe test key still fails the gate — `sk_test_` is a real test-mode credential and only these three named strings are forgiven. Live keys (`sk_live_`, `pk_live_`, `rk_live_`) are never allowlisted by shape. 51 findings across history."
 regexes = [
   '''^sk_test_placeholder$''',
