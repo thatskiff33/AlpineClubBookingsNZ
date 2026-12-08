@@ -31,21 +31,40 @@ const enrollee = personas.passkeyEnrollee;
 const clientIp = "10.50.61.17";
 const CONFIRM_DIALOG = "Confirm it's you";
 
-/** Opens the confirm dialog from the page, as a refused listed request would. */
-function openConfirmDialog(page: Page): Promise<boolean> {
+/** The test hook the confirm host fills in. One shape for every cast below. */
+type ConfirmHostWindow = Window & {
+  __PW_CONFIRM__?: { open?: () => Promise<boolean> };
+};
+
+/**
+ * Opens the confirm dialog from the page, as a refused listed request would.
+ * The host assigns `open` in an effect, after hydration. The URL and "the
+ * details dialog is absent" both pass on a streaming shell, so opening in
+ * that gap throws "confirm dialog is not mounted" (flake invariant 12).
+ * `waitForFunction` retries when a navigation destroys the page; a poll
+ * around `evaluate` fails at the first "Execution context was destroyed".
+ */
+async function openConfirmDialog(page: Page): Promise<boolean> {
+  try {
+    await page.waitForFunction(
+      () => typeof (window as ConfirmHostWindow).__PW_CONFIRM__?.open === "function",
+      undefined,
+      { timeout: 15_000 },
+    );
+  } catch (error) {
+    throw new Error(`Confirm it's you is not mounted at ${page.url()}`, { cause: error });
+  }
   return page.evaluate(async () => {
-    const slot = (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } })
-      .__PW_CONFIRM__;
-    if (!slot?.open) throw new Error("confirm dialog is not mounted");
-    return slot.open();
+    const open = (window as ConfirmHostWindow).__PW_CONFIRM__?.open;
+    if (!open) throw new Error("confirm dialog is not mounted");
+    return open();
   });
 }
 
 /** The test hook the confirm host fills in, and a virtual passkey authenticator. */
 async function preparePasskeyPage(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    (window as unknown as { __PW_CONFIRM__?: { open?: () => Promise<boolean> } }).__PW_CONFIRM__ =
-      {};
+    (window as ConfirmHostWindow).__PW_CONFIRM__ = {};
   });
   const client = await page.context().newCDPSession(page);
   await client.send("WebAuthn.enable");
@@ -182,6 +201,7 @@ test.describe("a passkey-only officer", () => {
     expect(factors.twoFactorEnabled).toBe(false);
 
     // ── Sign-in: the password, then the passkey (no app, no emailed code) ──
+    // The save above refreshes the session (flake invariant 12).
     await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
     await expect(page).toHaveURL(/\/login\/verify/);
     await expect(page.getByText("Use your passkey to continue.")).toBeVisible();

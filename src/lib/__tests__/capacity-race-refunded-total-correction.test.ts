@@ -19,7 +19,7 @@ const doubles = vi.hoisted(() => ({
   reconcile: vi.fn(async () => null),
   credit: vi.fn<() => Promise<number>>(),
   audit: vi.fn(async () => {}),
-  resolvedNotes: vi.fn(async () => ({ coveredCents: 0, correlationKeys: [] as string[], operationIds: [] as string[], unreadableOperationIds: [] as string[] })),
+  resolvedNotes: vi.fn(async () => ({ coveredCents: 0, correlationKeys: [] as string[], operationIds: [] as string[], unreadableOperationIds: [] as string[], countedRows: [] })),
   noteCoverage: vi.fn(async () => 0),
   taskHead: vi.fn(),
   getPaymentIntent: vi.fn(),
@@ -265,7 +265,7 @@ describe("a capacity race's charge corrected for its hand-back (#4154, INV-PAY-1
     });
 
     it("MUTATION: a note resolved by hand whose amount cannot be read blocks it too", async () => {
-      doubles.resolvedNotes.mockResolvedValueOnce({ coveredCents: 0, correlationKeys: [], operationIds: ["op-1"], unreadableOperationIds: ["op-1"] });
+      doubles.resolvedNotes.mockResolvedValueOnce({ coveredCents: 0, correlationKeys: [], operationIds: ["op-1"], unreadableOperationIds: ["op-1"], countedRows: [] });
       await expectBlocked(world(), "noted");
     });
 
@@ -360,7 +360,7 @@ describe("a capacity race's charge corrected for its hand-back (#4154, INV-PAY-1
     });
 
     it("MUTATION (round 4, F4): an unreadable hand-resolved note makes an earlier refusal (other task) say to check the note there too", async () => {
-      doubles.resolvedNotes.mockResolvedValueOnce({ coveredCents: 0, correlationKeys: [], operationIds: ["op-1"], unreadableOperationIds: ["op-1"] });
+      doubles.resolvedNotes.mockResolvedValueOnce({ coveredCents: 0, correlationKeys: [], operationIds: ["op-1"], unreadableOperationIds: ["op-1"], countedRows: [] });
       await expect(run(world({ otherTasks: 1 }))).rejects.toMatchObject({
         message: `${capacityRaceNothingToAllocateMessage("noted")} (The app could not correct the charge's records itself: ${CAPACITY_RACE_CORRECTION_BLOCKED_REASON["other-task"]}.)`,
       });

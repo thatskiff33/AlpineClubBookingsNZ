@@ -11,9 +11,14 @@ function printUsage() {
   pnpm run xero:booking-repair --apply
   pnpm run xero:booking-repair --from <YYYY-MM-DD> --to <YYYY-MM-DD> --apply
   pnpm run xero:booking-repair --apply --apply-action <actionKey>
+  pnpm run xero:booking-repair --apply --apply-action <historical-card-refund-key> --credit-note-number <number> --actor <member id>
 
 --apply-action executes ONE not-safeToAutoApply action you have verified from
 a prior dry-run report (repeatable; exact action key match; requires --apply).
+A historical card refund (HISTORICAL_CARD_REFUND_MISSING_NOTE) is never run by
+a plain --apply. Record it only with that one action key plus
+--credit-note-number, the number of the credit note you already raised in Xero,
+and --actor, your member id. The app does not create the note.
 `);
 }
 
@@ -48,6 +53,8 @@ function parseArgs(argv: string[]) {
     to?: string;
     all: boolean;
     applyActionKeys: string[];
+    creditNoteNumber?: string;
+    actorMemberId?: string;
   } = {
     apply: false,
     all: false,
@@ -73,6 +80,26 @@ function parseArgs(argv: string[]) {
         throw new Error("--apply-action requires an action key value.");
       }
       options.applyActionKeys.push(value);
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--credit-note-number") {
+      const value = argv[index + 1];
+      if (!value || value.startsWith("--")) {
+        throw new Error("--credit-note-number requires the credit note's number as Xero shows it.");
+      }
+      options.creditNoteNumber = value;
+      index += 1;
+      continue;
+    }
+
+    if (arg === "--actor") {
+      const value = argv[index + 1];
+      if (!value || value.startsWith("--")) {
+        throw new Error("--actor requires the member id of the person recording the credit note.");
+      }
+      options.actorMemberId = value;
       index += 1;
       continue;
     }
@@ -144,6 +171,8 @@ async function main() {
   const report = await runBookingXeroRepair(format, {
     apply: args.apply,
     applyActionKeys: args.applyActionKeys,
+    creditNoteNumber: args.creditNoteNumber,
+    actorMemberId: args.actorMemberId,
     scope: {
       bookingId: args.bookingId,
       from: args.from,
