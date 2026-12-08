@@ -22,8 +22,8 @@ import {
   hasAdminPortalAccess,
   hasFinanceManagerAccess,
 } from "@/lib/admin-permissions";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import {
+  ADMIN_PREVIEW_LIVE,
   loadAdminPreviewOptions,
   previewPermissionInput,
   readHonouredAdminPreview,
@@ -51,7 +51,7 @@ export default async function FinanceLayout({
   const actorIsFullAdmin = isFullAdmin(member);
   const adminNavPanels = resolveMemberAdminNavPanels(effective);
   const previewOptions =
-    ADMIN_HUBS_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
+    ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview ? (await clubTime()).instantTime(preview.endsAt) : null;
   const [effectiveModules, lodgeCapacity, theme, clubIdentity] = await Promise.all([
     loadEffectiveModuleFlags(),
@@ -105,7 +105,7 @@ export default async function FinanceLayout({
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
         />
         <main className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-          {ADMIN_HUBS_LIVE && actorIsFullAdmin ? (
+          {ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? (
             <AdminPreviewBar
               options={previewOptions}
               active={

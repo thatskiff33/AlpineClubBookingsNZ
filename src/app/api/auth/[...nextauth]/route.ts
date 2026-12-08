@@ -2,8 +2,11 @@ import { auth, handlers } from "@/lib/auth";
 import { NextRequest } from "next/server";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { AUTH_RATE_LIMIT_EXEMPT_ACTIONS, authRateLimitedResponse } from "@/lib/auth-rate-limit";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
-import { responseWithAdminPreviewCookie, readHonouredAdminPreview } from "@/lib/admin-preview";
+import {
+  ADMIN_PREVIEW_LIVE,
+  readHonouredAdminPreview,
+  responseWithAdminPreviewCookie,
+} from "@/lib/admin-preview";
 import { createStructuredAuditLog, getAuditRequestContext } from "@/lib/audit";
 import { SESSION_COOKIE_NAME_PATTERN } from "@/lib/auth-diagnostics";
 import logger from "@/lib/logger";
@@ -29,7 +32,7 @@ export async function POST(request: NextRequest) {
   let actorId: string | null = null;
   let preview: Awaited<ReturnType<typeof readHonouredAdminPreview>> = null;
   // A failed read must not stop the sign-out: it only loses the stop audit.
-  if (signingOut && ADMIN_HUBS_LIVE) {
+  if (signingOut && ADMIN_PREVIEW_LIVE) {
     try {
       const session = await auth();
       actorId = session?.user?.id ?? null;
@@ -45,7 +48,7 @@ export async function POST(request: NextRequest) {
   // Only a response that clears the session cookie ends the preview. A failed
   // audit must not throw that response away: the session cookie is only
   // removed if this response is returned.
-  if (!signingOut || !ADMIN_HUBS_LIVE || !clearsSessionCookie(response)) {
+  if (!signingOut || !ADMIN_PREVIEW_LIVE || !clearsSessionCookie(response)) {
     return response;
   }
 

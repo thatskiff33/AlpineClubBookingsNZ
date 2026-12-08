@@ -393,6 +393,16 @@ const INDIRECT_COOKIE_WRITES = [
     evidenceFile: "src/lib/family-invite-return-address.ts",
     evidence: "setCookie: serialiseFamilyInviteReturnCookie(",
   },
+  {
+    file: "src/lib/admin-preview.ts",
+    argument: "serialized",
+    sites: 1,
+    constant: "ADMIN_PREVIEW_ROLE_COOKIE",
+    // Sign-out's plain Response gets the header a probe NextResponse serialised
+    // through applyAdminPreviewCookie, whose own write names the constant.
+    evidenceFile: "src/lib/admin-preview.ts",
+    evidence: "applyAdminPreviewCookie(probe, value, maxAge);",
+  },
 ] as const;
 
 /** `Set-Cookie` string literals that are not a write, each with its reason. */

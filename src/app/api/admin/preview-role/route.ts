@@ -10,8 +10,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { loadAccessRoleDefinitions } from "@/lib/access-role-definitions";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import {
+  ADMIN_PREVIEW_LIVE,
   ADMIN_PREVIEW_MAX_AGE_SECONDS,
   adminPreviewOptions,
   applyAdminPreviewCookie,
@@ -38,7 +38,7 @@ function invalid(): NextResponse {
 
 /** 404 while hubs are off, before auth. Otherwise the method is not this route. */
 async function unsupportedMethod(): Promise<NextResponse> {
-  if (!ADMIN_HUBS_LIVE) return notFound();
+  if (!ADMIN_PREVIEW_LIVE) return notFound();
   const guard = await requireAdmin({ permission: false });
   if (!guard.ok) return guard.response;
   return new NextResponse(null, {
@@ -85,7 +85,7 @@ export async function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  if (!ADMIN_HUBS_LIVE) return notFound();
+  if (!ADMIN_PREVIEW_LIVE) return notFound();
 
   const guard = await requireAdmin({ permission: false });
   if (!guard.ok) return guard.response;
@@ -131,7 +131,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!ADMIN_HUBS_LIVE) return notFound();
+  if (!ADMIN_PREVIEW_LIVE) return notFound();
 
   const guard = await requireAdmin({ permission: false });
   if (!guard.ok) return guard.response;

@@ -30,6 +30,13 @@ import {
 import { isFullAdmin } from "@/lib/access-roles";
 import { prisma } from "@/lib/prisma";
 
+/**
+ * Whether preview is switched on: it ships with admin hubs. Callers read the
+ * switch here, so the hub registry gains one reviewed importer, not one per
+ * preview surface.
+ */
+export const ADMIN_PREVIEW_LIVE = ADMIN_HUBS_LIVE;
+
 /** Cookie name. HttpOnly, SameSite=Strict, Path=/, two hours. */
 export const ADMIN_PREVIEW_ROLE_COOKIE = "admin-preview-role";
 
