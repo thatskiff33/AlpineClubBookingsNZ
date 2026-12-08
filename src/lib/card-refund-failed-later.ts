@@ -68,6 +68,7 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
@@ -321,6 +322,10 @@ export async function keepFailedLaterCardRefundOwed(
     select: { id: true, bookingId: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   if (!payment) return {};
+  // A dashboard refund recorded as the answer has to be undone, and a debt it
+  // closed reopened, before the owner search: a SUCCEEDED row is not open, so
+  // the mark would otherwise be invisible (INV-PAY-176).
+  await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
   const owner = await findOwner(tx, payment, refund);
   if (owner === "owed") return {};
 

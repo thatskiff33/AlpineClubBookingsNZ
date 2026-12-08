@@ -216,7 +216,7 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
   const { row } = report;
   if (!row.givenUp) lines.push(row.status === "SUCCEEDED" ? "This card refund is closed." : "This card refund has not been given up on: it is not waiting for anyone.");
   if (row.kind === "organiser-child") {
-    lines.push("A refund out of the group organiser's card payment. Its own row's buttons settle it. A refund on the organiser's card that cannot be told apart from this one is matched by hand until issue #4361 stage 3 ships: compare the Stripe refunds below with the group's rows.");
+    lines.push("A refund out of the group organiser's card payment. Its own row's buttons settle it. A refund on the organiser's card of the same amount, with nothing to match it by, is recorded on this row (issue #4361 stage 3): compare the Stripe refunds below with the group's rows, then record which one paid this debt.");
   } else if (row.kind === "legacy-group") {
     lines.push("An old whole-group refund. If its plan no longer matches its cancelled bookings, issue #5631 will divide it across them in proportion to each booking's current value. Until that ships nothing closes this row: keep this report for that issue.");
   } else if (row.kind === "not-a-card-refund") {

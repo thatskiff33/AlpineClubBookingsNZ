@@ -3333,9 +3333,10 @@ changes: an open row that owes nothing and a closed one read the same.
 never writes:
 
 - **A refund out of the group organiser's card** that the group buttons
-  refuse because Stripe holds a refund on that card they cannot tell apart from
-  this one. Matching a Stripe dashboard refund to a refund here belongs to
-  #4361 stage 3. Until that ships, the report lists what Stripe holds on the
+  refuse because Stripe holds another live refund on that card. A refund of
+  this row's amount with nothing to match it by is recorded on the row
+  (INV-PAY-176, #4361 stage 3), then closed with Paid another way. The report
+  lists what Stripe holds on the
   organiser's card and which of those refunds the app has recorded; the
   treasurer compares them with the group's rows.
 - **An old whole-group refund whose plan no longer matches its cancelled

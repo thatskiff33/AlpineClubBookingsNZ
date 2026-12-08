@@ -92,7 +92,11 @@ export function dashboardRefundCandidates(
       }
       continue;
     }
-    if (debt.amountCents === refund.amountCents) found.push({ operationId: debt.operationId, sliceIndex: null });
+    // A plan that names other charges (an organiser child key) can match as a
+    // whole. A plan with no slices at all is not guessed: it stays a question.
+    if (debt.slices.length > 0 && debt.amountCents === refund.amountCents) {
+      found.push({ operationId: debt.operationId, sliceIndex: null });
+    }
   }
   return found;
 }

@@ -54,6 +54,7 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { withListedDashboardRefunds, type DashboardRefundChoice } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
@@ -228,6 +229,7 @@ export interface DeadCardRefundRow {
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
+  dashboardRefunds?: DashboardRefundChoice[];
 }
 
 /**
@@ -237,10 +239,8 @@ export interface DeadCardRefundRow {
  * row's own amount, or what the frozen plan has not sent; neither reads
  * `deadCardRefundStillOwed`, and their Xero promise is their joiners' invoices'
  * (`groupCardRefundXeroPromise`, #5267). A legacy row stays
- * when that figure is 0, so a mirror-only finish is reachable. #4368 (owner
- * decision, 25 Oct 2026; review C): a charge-backed row that owes nothing stays
- * while Stripe refunds the attribution gives it cover its own slices, naming
- * them, for its "Nothing left owed" close - "Paid another way" never records
+ * when that figure is 0, so a mirror-only finish is reachable. #4368 (owner decision, 25 Oct 2026; review C): a charge-backed row that owes nothing stays
+ * while Stripe refunds the attribution gives it cover its own slices, naming them, for its "Nothing left owed" close - "Paid another way" never records
  * $0 (#3924 round 7, M6), and no Xero plan is read for it. One that owes
  * nothing with no such refund is left out: it still counts among the payment
  * recovery operations the stuck-states page says need reconciling, and a
@@ -312,7 +312,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     if (owed.owedCents <= 0 && later.length === 0) return [];
     return [{ operation, kind: "charge", owedCents: owed.owedCents, later, owed }];
   });
-  return Promise.all(
+  return withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {
       const { operation, owedCents, later } = entry;
       if (entry.kind !== "charge") {
@@ -359,7 +359,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         paidAnotherWayRefusal: bankCloseRefusal,
       };
     }),
-  );
+  ));
 }
 
 export interface CardRefundPaidAnotherWayInput {

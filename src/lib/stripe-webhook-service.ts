@@ -13,6 +13,7 @@ import { isXeroConnected } from "@/lib/xero-token-store";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 import { releaseXeroSupplementaryInvoiceForCapturedPaymentIntent } from "@/lib/xero-supplementary-invoice-late-capture";
 import { queueRecordedCardRefundNotes, RecordedCardRefundNoteEnqueueError } from "@/lib/recorded-card-refund-notes";
+import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { reportWebhookError } from "@/lib/observability-bridge";
 import {
@@ -1005,6 +1006,9 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
     logger.warn({ paymentIntentId }, "No payment record found for refunded charge");
     return;
   }
+
+  // Before the note is sized, so an exact dashboard answer is not credited again (INV-PAY-176).
+  await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds });
 
   logger.info(
     {

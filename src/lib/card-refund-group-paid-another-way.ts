@@ -26,6 +26,7 @@ import {
   classifyLegacyGroupIntentRefunds,
   classifyOrganiserChildIntentRefunds,
 } from "@/lib/card-refund-group-intent";
+import { liveAnsweredRefundId } from "@/lib/card-refund-dashboard-answer-store";
 import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
@@ -390,11 +391,15 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     throw new DeadCardRefundActionError(CHANGED, 409);
   }
 
-  const kind = classifyOrganiserChildIntentRefunds(snap.refunds, operation.idempotencyKey, operation.amountCents);
+  const answeredRefundId = await liveAnsweredRefundId(tx, operation.id);
+  const kind = classifyOrganiserChildIntentRefunds(snap.refunds, operation.idempotencyKey, operation.amountCents, answeredRefundId);
   if (kind === "unkeyed-same-amount") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT, 409);
   if (kind === "keyed") {
     const refund = snap.refunds.find(
-      (row) => row.metadata?.organiserChildRefundKey === operation.idempotencyKey && !isRefusedRefundStatus(row.status),
+      (row) => !isRefusedRefundStatus(row.status) && (
+        row.metadata?.organiserChildRefundKey === operation.idempotencyKey ||
+        (answeredRefundId !== null && row.id === answeredRefundId)
+      ),
     );
     if (!refund) throw new DeadCardRefundActionError(CHANGED, 409);
     const recorded = await recordOrganiserChildRefundInTransaction(tx, {

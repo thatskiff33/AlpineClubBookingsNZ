@@ -265,6 +265,9 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
     movedLast: true,
     note: "#4823: moved last, never waiting for a Payment row (member-merge-payment-attribution.ts)",
   }),
+  // #5535: who recorded which Stripe dashboard refund paid a card-refund debt.
+  // Nullable SetNull actor, no unique on the member, so the history follows them.
+  spec("CardRefundDashboardAnswer", "answeredBy", "answeredByMemberId", "move"),
   spec("ManualRefundTask", "completedBy", "completedByMemberId", "move"),
   // #5355: who last set an open hand-back aside ("not now"), the same nullable SetNull actor back-ref.
   spec("ManualRefundTask", "setAsideBy", "setAsideByMemberId", "move"),

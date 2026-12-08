@@ -98,12 +98,11 @@ export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not m
 export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's plan no longer matches its cancelled bookings, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
 
 /**
- * A live refund of this row's amount with no joiner key. It cannot be told
- * apart from this refund. Do not point the officer at the other button.
- * Matching a Stripe dashboard refund to a refund here is #4361 stage 3's; until
- * it ships, procedure C reports what Stripe holds and writes nothing.
+ * A live refund of this row's amount with no joiner key, not yet recorded as
+ * this debt's answer. The officer records it on the row, then uses Paid
+ * another way. Nothing is written by the refusal itself (INV-PAY-176).
  */
-export const GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT = `Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund, so nothing was written. ${askDeveloper("C")}`;
+export const GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT = "Stripe holds a refund for this amount on the organiser's card that is not yet recorded as paying this debt. Record which Stripe refund paid it on this row, then use Paid another way. Nothing was written.";
 
 /** A live refund on the old whole-group intent that is not the frozen plan's one refund. #4361 stage 3's too. */
 export const GROUP_CARD_REFUND_LEGACY_OTHER_LIVE = `Stripe holds another refund on the organiser's card, so this old whole-group refund cannot be settled from here. Nothing was written. ${askDeveloper("C")}`;

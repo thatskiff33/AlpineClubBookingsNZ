@@ -163,6 +163,49 @@ describe("with no row that counted it, one new row owes it", () => {
     expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
   });
 
+  it("a closed row recorded as this dashboard refund's answer is reopened and re-planned, mark kept until the re-plan", async () => {
+    const closed = row({
+      status: "SUCCEEDED",
+      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+      succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
+    });
+    const rows = [closed];
+    const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
+    const updateMany = vi.fn(async (args: { where: { status?: string }; data: Record<string, unknown> }) => {
+      if (args.where.status === "SUCCEEDED" && args.data.status === "FAILED") {
+        closed.status = "FAILED";
+        closed.attempts = args.data.attempts as number;
+      }
+      return { count: 1 };
+    });
+    const tx = {
+      ...fakeTx({ rows }),
+      paymentRecoveryOperation: {
+        findMany: vi.fn(async () => rows),
+        findUnique: vi.fn(async () => closed),
+        createMany: vi.fn(async () => ({ count: 1 })),
+        updateMany,
+        findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
+      },
+      cardRefundDashboardAnswer: {
+        findMany: vi.fn(async () => answers.filter((answer) => answer.undoneAt === null)),
+        create: vi.fn(async () => ({})),
+        updateMany: vi.fn(async (args: { data: { undoneAt?: Date } }) => {
+          if (args.data.undoneAt) answers[0].undoneAt = args.data.undoneAt;
+          return { count: 1 };
+        }),
+      },
+    };
+    expect(await keep(tx as never)).toMatchObject({ debt: { outcome: "re-planned-dead", operationId: "op-open", stripeRefundId: "re_1" } });
+    expect(closed.status).toBe("FAILED");
+    expect(answers[0].undoneAt).toBeInstanceOf(Date);
+    const replanCall = updateMany.mock.calls.map((call) => call[0]).find((args) => args.where.status === "FAILED");
+    const plan = (replanCall?.data.allocationPlan as Array<Record<string, unknown>>) ?? [];
+    expect(plan[0]).toMatchObject({ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_1"] });
+    expect(plan[0].madeRefundId).toBeUndefined();
+  });
+
   it("takes the charge's own intent when the refund names none, and raises nothing for a charge with none", async () => {
     expect(await keep(fakeTx({ transactionIntent: "pi_txn" }), REFUND, { paymentIntentId: null })).toMatchObject({ debt: { paymentIntentId: "pi_txn" } });
     const none = fakeTx({ transactionIntent: null });

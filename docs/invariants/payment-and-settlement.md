@@ -2898,7 +2898,7 @@ _Legacy: settles tasks raised before #4317._
     `compareRecordedCardRefunds` in `card-refund-tie-order.ts`; their reads ask
     for the same order). Limit: the answer is the same every read, not "the
     one written first", since a cuid is not an insertion order (#4129); exact
-    answers are #4361 stage 3.
+    answers are INV-PAY-176.
   - **"Refunds owed" is Net Collected's own per-payment figure**
     (`refundsOwedOfCashParts`), so the two agree for every payment. Two parts
     have no booking figure to agree with: a hand-back on a payment that shows
@@ -5025,3 +5025,33 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and
   `hand-back-dismiss-reasons.realdb.test.ts`.
+
+## INV-PAY-176
+
+One live answer per Stripe dashboard refund. The hold on re-sending clears
+for that answer, and never by a time-and-amount tie-break.
+
+- One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
+  null). A second live row is refused by the partial unique index.
+- Automatic only when exactly one candidate matches the refund's amount and no
+  other unanswered outside-app refund of that amount also has that candidate.
+  A candidate is an unmarked slice on this charge whose debt was raised at or
+  before the refund's whole second, or, when the debt has slices but none on
+  this charge, the operation amount. A plan with no slices is not guessed.
+  Two debts, two refunds, or two equal slices: one open question, never ordered
+  by id or timestamp. An amount mismatch asks. A refund created before every
+  open debt is ignored and does not hold. An existing unanswered row stays a
+  question. An existing answered row is kept. "Pays none" does not block
+  another refund from adopting a different debt.
+- An officer may name the debt or "pays none" on an existing question. Neither
+  re-queues the row. Undo is refused once the row is SUCCEEDED or while it is
+  PROCESSING. Undo otherwise clears the mark and restores a re-queued row's hold.
+- A later failure of that refund undoes the answer. A SUCCEEDED row is reopened
+  to FAILED at the attempt cap, mark kept, before the failed-later owner is
+  found, so the debt is re-planned. A refund that will not be re-planned only
+  undoes the answer.
+- The writer takes only the Payment row (`lockPaymentForRefundedTotal`). No new
+  advisory key and no `lock(1)`. A lost plan claim writes nothing.
+- The hold on re-sending (INV-PAY-145) clears for a refund this answer adopts.
+  Exact answers are this rule, not a time-and-amount tie-break (INV-PAY-121).
+- Pinned by `card-refund-dashboard-answer.test.ts`.

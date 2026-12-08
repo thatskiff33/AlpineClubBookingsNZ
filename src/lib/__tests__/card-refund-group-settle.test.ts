@@ -425,6 +425,13 @@ describe("classifying the organiser's PaymentIntent", () => {
     expect(classifyOrganiserChildIntentRefunds([liveRefund({ status: "failed" })], CHILD_ROW, 4_500)).toBe("none");
   });
 
+  it("treats the recorded dashboard refund as this row's even when another unkeyed refund matches the amount", () => {
+    const refunds = [liveRefund({ id: "re_dash" }), liveRefund({ id: "re_other" })];
+    expect(classifyOrganiserChildIntentRefunds(refunds, CHILD_ROW, 4_500, "re_dash")).toBe("keyed");
+    expect(classifyOrganiserChildIntentRefunds(refunds, CHILD_ROW, 4_500, "re_missing")).toBe("unkeyed-same-amount");
+    expect(classifyOrganiserChildIntentRefunds(refunds, CHILD_ROW, 4_500)).toBe("unkeyed-same-amount");
+  });
+
   it("matches the old whole-group refund only when it is the one live refund of the plan total", () => {
     expect(classifyLegacyGroupIntentRefunds([liveRefund()], 4_500)).toBe("match");
     expect(classifyLegacyGroupIntentRefunds([liveRefund(), liveRefund({ id: "re_2", amount: 100 })], 4_500)).toBe("other");

@@ -8752,6 +8752,13 @@ has no lock shared with the database, so holding a database transaction during
 the call would not close that race. Mixed old/new workers retain the old
 worker's behaviour; this protection applies only to attempts on the new code.
 
+A dashboard refund's exact answer (INV-PAY-176) is written in its own
+transaction after that provider read, under `lockPaymentForRefundedTotal`
+only (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`). It marks the plan with the
+same compare-and-set as the slice-key mark, including status, attempts and
+`processingStartedAt` when the row is PROCESSING. A lost claim writes
+nothing. No new advisory key and no `lock(1)`.
+
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the
 slices whose `refundSliceKey` it found in one compare-and-set of

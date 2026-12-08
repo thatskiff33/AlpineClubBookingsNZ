@@ -76,6 +76,10 @@ describe("one dashboard refund, one debt", () => {
     expect(decide([refund({ refused: true, outsideAppCounted: false })], [debt()]).get("re_dash")).toEqual({ kind: "ignore" });
   });
 
+  it("asks, and does not adopt, when the debt has no plan slices at all", () => {
+    expect(decide([refund()], [debt({ slices: [] })]).get("re_dash")).toEqual({ kind: "ask" });
+  });
+
   it("adopts the whole debt when it has no slice on this charge (an organiser plan names the child)", () => {
     const organiser = debt({ slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: "child-key" }] });
     expect(decide([refund()], [organiser]).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: null });

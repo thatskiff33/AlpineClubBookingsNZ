@@ -842,6 +842,7 @@ model Member {
   // B5 (#2262): actor back-refs for manual booking-payment settlement and for
   // completing/dismissing the manual-refund tasks a cash cancellation raises.
   paymentsManuallyMarkedPaid                 Payment[]                                  @relation("PaymentManualPaidBy")
+  cardRefundDashboardAnswers                 CardRefundDashboardAnswer[]                @relation("CardRefundDashboardAnswerBy")
   manualRefundTasksCompleted                 ManualRefundTask[]                         @relation("ManualRefundTaskCompletedBy")
   manualRefundTasksSetAside                  ManualRefundTask[]                         @relation("ManualRefundTaskSetAsideBy")
   // #3366: organisations this person is a teacher or contact for. INERT in
@@ -3447,6 +3448,7 @@ model Payment {
   transactions         PaymentTransaction[]
   refunds              PaymentRefund[]
   recoveryOperations   PaymentRecoveryOperation[]
+  dashboardRefundAnswers CardRefundDashboardAnswer[]
   manuallyMarkedPaidBy Member?                    @relation("PaymentManualPaidBy", fields: [manuallyMarkedPaidByMemberId], references: [id], onDelete: SetNull)
   manualRefundTasks    ManualRefundTask[]
 
@@ -3822,6 +3824,7 @@ model PaymentTransaction {
   payment            Payment                    @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   refunds            PaymentRefund[]
   recoveryOperations PaymentRecoveryOperation[]
+  dashboardRefundAnswers CardRefundDashboardAnswer[]
 
   @@index([paymentId, createdAt])
   @@index([paymentId, kind, createdAt])
@@ -3979,6 +3982,7 @@ model PaymentRecoveryOperation {
   booking            Booking             @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   payment            Payment             @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   paymentTransaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
+  dashboardRefundAnswers CardRefundDashboardAnswer[]
 
   @@index([bookingId])
   @@index([paymentId])
@@ -3986,6 +3990,36 @@ model PaymentRecoveryOperation {
   @@index([paymentIntentId])
   @@index([status, nextRetryAt, createdAt])
   @@index([type, status])
+}
+
+/// One live answer for a Stripe refund made outside the app (INV-PAY-176).
+/// `answered` false is the open question. `answered` true names the debt, or
+/// none of them when `paymentRecoveryOperationId` is null. A row with
+/// `undoneAt` set is history. One live row per Stripe refund is the partial
+/// unique index in the migration, which Prisma cannot express.
+model CardRefundDashboardAnswer {
+  id                         String    @id @default(cuid())
+  paymentId                  String
+  paymentTransactionId       String
+  stripeRefundId             String
+  amountCents                Int
+  paymentRecoveryOperationId String?
+  sliceIndex                 Int?
+  answered                   Boolean   @default(false)
+  source                     String
+  answeredByMemberId         String?
+  undoneAt                   DateTime?
+  createdAt                  DateTime  @default(now())
+
+  payment            Payment                   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  paymentTransaction PaymentTransaction        @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
+  operation          PaymentRecoveryOperation? @relation(fields: [paymentRecoveryOperationId], references: [id], onDelete: Restrict)
+  answeredBy         Member?                   @relation("CardRefundDashboardAnswerBy", fields: [answeredByMemberId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@index([paymentTransactionId])
+  @@index([paymentRecoveryOperationId])
+  @@index([answeredByMemberId])
 }
 
 // ---------------------------------------------------------------------------

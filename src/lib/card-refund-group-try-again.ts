@@ -8,6 +8,7 @@ import {
   LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL,
 } from "@/lib/card-refund-group-copy";
 import { classifyOrganiserChildIntentRefunds, organiserChildRearmAt } from "@/lib/card-refund-group-intent";
+import { liveAnsweredRefundId } from "@/lib/card-refund-dashboard-answer-store";
 import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
@@ -97,7 +98,8 @@ export async function tryOrganiserChildCardRefundAgain(
     logger.warn({ err: error, operationId: preview.id }, "Per-joiner try-again refused: Stripe's refunds could not be read (#4851)");
     throw new DeadCardRefundActionError(GROUP_CARD_REFUND_STRIPE_UNREADABLE, 409);
   }
-  const kind = classifyOrganiserChildIntentRefunds(refunds, preview.idempotencyKey, preview.amountCents);
+  const answeredRefundId = await liveAnsweredRefundId(prisma, preview.id);
+  const kind = classifyOrganiserChildIntentRefunds(refunds, preview.idempotencyKey, preview.amountCents, answeredRefundId);
   if (kind === "keyed") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_ALREADY_ON_STRIPE, 409);
   if (kind === "unkeyed-same-amount") throw new DeadCardRefundActionError(GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT, 409);
 
