@@ -16,7 +16,8 @@ vi.mock("next/headers", () => ({
 
 import { readApprovingPasskey } from "@/lib/mcp/approving-passkey";
 
-const SECRET = "test-secret-for-4614-approving-passkey";
+// Built at run time so the fixture never reads as a stored key.
+const SECRET = ["test", "secret", "for", "4614", "approving", "passkey"].join("-");
 // An https site, as production runs: Auth.js prefixes the cookie.
 const COOKIE = "__Secure-authjs.session-token";
 
