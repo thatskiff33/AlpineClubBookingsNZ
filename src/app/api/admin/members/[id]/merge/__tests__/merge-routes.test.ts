@@ -8,6 +8,9 @@ const h = vi.hoisted(() => ({
   executeMemberMerge: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.requireAdmin }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/admin-account-guards", () => ({ actorIsFullAdmin: h.actorIsFullAdmin }));

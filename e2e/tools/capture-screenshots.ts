@@ -44,7 +44,7 @@ import {
 } from "@playwright/test";
 import { userGuideScreenshotNames } from "../../scripts/lib/user-guide-screenshots.mjs";
 import { adminHref, adminTabHref } from "../helpers/admin-url";
-import { loginPersona, storageStatePath } from "../helpers/auth";
+import { loginPersona, proveRecentAuth, storageStatePath } from "../helpers/auth";
 import {
   DEMO_BOOKING_WINDOWS,
   E2E_ADMIN,
@@ -76,7 +76,17 @@ type Capture = {
    * a seeded drag, while writes belong in E2E tests rather than docs capture.
    */
   prepare?: (page: Page) => Promise<void>;
+  /**
+   * The page loads through a listed step-up route (src/lib/step-up-routes.ts),
+   * so the stored admin sign-in proves itself again before the visit; without
+   * it the shot would be the "Confirm it's you" dialog over a loading page.
+   */
+  recentAuth?: true;
 };
+
+// The client-IP bucket for this tool's proofs (the reauth route's two-factor
+// limiter is per address). Outside the suite's sign-in and proof ranges.
+const SCREENSHOT_REAUTH_IP = "10.242.0.1";
 
 // The named set. Admin entries are the hub/landing pages an operator guide most
 // often needs; public-home anchors the adopter-facing docs. #2050 extends this.
@@ -242,7 +252,8 @@ const CAPTURES: Capture[] = [
   },
   { name: "admin-hut-leaders", route: adminHref("hut-leaders"), area: "admin" },
   { name: "admin-work-parties", route: adminHref("work-parties"), area: "admin" },
-  { name: "admin-lodge", route: adminHref("lodge-kiosk"), area: "admin" },
+  // GET /api/admin/lodge is listed: it returns the kiosk sign-in accounts.
+  { name: "admin-lodge", route: adminHref("lodge-kiosk"), area: "admin", recentAuth: true },
   { name: "admin-lodge-instructions", route: adminHref("lodge-instructions"), area: "admin" },
   { name: "admin-lodges", route: adminHref("lodges"), area: "admin" },
   { name: "admin-rooms-beds", route: adminHref("rooms-beds"), area: "admin" },
@@ -480,6 +491,9 @@ function printManifest(captures: Capture[]): void {
 async function shoot(context: BrowserContext, capture: Capture): Promise<void> {
   const page = await context.newPage();
   try {
+    if (capture.recentAuth) {
+      await proveRecentAuth(page, E2E_ADMIN.email, { clientIp: SCREENSHOT_REAUTH_IP });
+    }
     // Authenticated pages gate edit affordances on the CLIENT session hook
     // (useAdminAreaEditAccess -> useSession), which reports view-only until the
     // post-hydration /api/auth/session fetch resolves. A shot taken in that

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref, adminHrefPattern, adminUrlPattern } from "./helpers/admin-url";
-import { loginPersona } from "./helpers/auth";
+import { answerConfirmItsYou, loginPersona } from "./helpers/auth";
 import { ROLE_PERSONAS } from "./helpers/fixtures";
 import { personas } from "./helpers/personas";
 
@@ -60,6 +60,9 @@ test("groups start collapsed, edit inline, and persist expansion across members"
   page,
 }) => {
   await loginPersona(page, ROLE_PERSONAS.ADMIN_MEMBERSHIP.email);
+  // Saving a group is PUT /api/admin/members/[id], a listed step-up route. A
+  // first sign-in that enrolled the app is no proof, so answer the dialog.
+  await answerConfirmItsYou(page, ROLE_PERSONAS.ADMIN_MEMBERSHIP.email);
 
   await openMemberDetail(page, `${personas.booker.firstName} ${personas.booker.lastName}`);
 

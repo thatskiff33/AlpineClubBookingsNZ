@@ -17,6 +17,8 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 vi.mock("@/lib/two-factor", () => ({
+  answersOfficerChallenge: (kind: unknown) =>
+    kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   clearTwoFactorLockout: mocks.clearTwoFactorLockout,
   createTwoFactorSessionChallenge: mocks.createTwoFactorSessionChallenge,
   getActiveTwoFactorLockout: vi.fn(() => null),

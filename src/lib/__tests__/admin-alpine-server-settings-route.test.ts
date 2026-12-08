@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   pushSecretRemovedBy: undefined as unknown,
   pushRegisteredUrlRemovedBy: undefined as unknown,
 }));
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/session-guards", async () => ({
   requireAdmin: (await import("./helpers/require-admin-mock")).evaluateRequireAdminMock,

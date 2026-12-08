@@ -142,7 +142,7 @@ export default function ConfigTransferPage() {
     setExporting(true);
     setExportError(null);
     try {
-      const res = await fetch("/api/admin/config-transfer/export", {
+      const res = await fetchWithRecentAuth("/api/admin/config-transfer/export", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

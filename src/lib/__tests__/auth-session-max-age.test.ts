@@ -75,6 +75,8 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: {
         findUnique: honourSelect(mockFindUnique, "Member"),
         findFirst: vi.fn(),
@@ -105,6 +107,7 @@ vi.mock("@/lib/two-factor", async (importOriginal) => {
   return {
     consumeTwoFactorSessionChallenge: mockConsumeTwoFactorSessionChallenge,
     twoFactorChallengeProofKind: actual.twoFactorChallengeProofKind,
+    answersOfficerChallenge: actual.answersOfficerChallenge,
   };
 });
 
@@ -417,7 +420,7 @@ describe("nothing in the jwt callback extends the maximum session age (#4611)", 
     const verified = await jwt({
       token: { ...token },
       trigger: "update",
-      session: { user: { twoFactorChallengeToken: "challenge" } },
+      session: { user: { twoFactorChallengeToken: "TOTP.challenge" } },
     });
     expect(verified.twoFactorVerified).toBe(true);
     expect(verified.sessionIssuedAt).toBe(signedInAt);

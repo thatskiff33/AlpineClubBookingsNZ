@@ -2086,10 +2086,11 @@ reset button that posts to `/api/admin/security/two-factor-reset/[memberId]`.
 Both writes go through `fetchWithRecentAuth` and are in `STEP_UP_ROUTES`. The
 rule lives in `second-factor-enrolment.ts`; the session claims in
 `officer-two-factor-claims.ts`; the gate in `two-factor-gate.ts`; the reset in
-`officer-factor-reset.ts`. All of it is inert while `OFFICER_SIGN_IN_ENFORCED`
-is false, except the reset button and its route, which follow
-`factorResetAvailable` (`factor-reset-availability.ts`): the club-wide
-two-factor module on, or the switch on.
+`officer-factor-reset.ts`. `OFFICER_SIGN_IN_ENFORCED` is true (#4620) and is
+the one-line rollback: set false, all of it is inert except the reset button
+and its route, which follow `factorResetAvailable`
+(`factor-reset-availability.ts`): the club-wide two-factor module on, or the
+switch on.
 
 Browser-facing API routes treat an unexpected exception as operator-only
 diagnostic data: the complete error is sent to the structured logger, while the
@@ -2903,7 +2904,9 @@ and level, and the sidebar still filters item by item through
 since #4797). That function answers an `ANY_ADMIN_ADMISSION_PATHS`
 entry with the same any-one-area rule `canOpenAdminPath` applies to the page, so
 a link and the page it opens cannot disagree (#3596); the fee console's OR rule
-still reaches the sidebar through its own `orAccess` flag. A finance-only administrator reaches the shell and
+still reaches the sidebar through its own `orAccess` flag. A page only a Full Admin
+may open is the registry's `fullAdminOnly`: the sidebar looks that flag up for
+the link's page and does not keep a second copy on the item. A finance-only administrator reaches the shell and
 Finance and nothing else, apart from the surfaces an owner decision opened to
 every administrator by name — the lodge names, the AI Diagnostics shell, and a
 read-only view of the club's currency and locale (#3596) — each pinned in the

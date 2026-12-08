@@ -46,6 +46,9 @@ export const STEP_UP_OPERATIONS = [
   // handler that builds a subject access report asks for the same fresh proof as
   // the member CSV export. The member's own download is not an admin route.
   { file: "src/lib/subject-access-export.ts", exportName: "buildSubjectAccessExport" },
+  // A configuration bundle can include lodge door codes. The census cannot see
+  // the includeDoorCodes flag, so the whole export asks, as the member CSV does.
+  { file: "src/lib/config-transfer/export.ts", exportName: "buildConfigExport" },
   { file: "src/lib/officer-factor-reset.ts", exportName: "clearMemberSecondFactors" },
   // Re-points where a school's invoices and emails go (#5245), so it asks for
   // the same fresh proof as the booking-request correction beside it.
@@ -122,6 +125,7 @@ export const STEP_UP_ROUTES = [
   { method: "GET", file: "src/app/api/admin/lodge/route.ts" },
   { method: "POST", file: "src/app/api/admin/lodge/route.ts" },
   { method: "POST", file: "src/app/api/admin/config-transfer/apply/route.ts" },
+  { method: "POST", file: "src/app/api/admin/config-transfer/export/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/password-policy/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/magic-link/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/officer-two-factor/route.ts" },

@@ -3,6 +3,9 @@ import { NextRequest } from "next/server";
 
 // ── Mocks ──
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },

@@ -90,6 +90,7 @@ export async function POST(request: Request) {
       settings: approval.settings,
       sessionIssuedAt: approval.signIn.sessionIssuedAt,
       twoFactorVerified: approval.signIn.twoFactorVerified,
+      officerChallengeAnswered: approval.signIn.officerChallengeAnswered,
       officerConsent,
     });
   } catch (err) {

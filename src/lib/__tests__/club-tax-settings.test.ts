@@ -16,13 +16,21 @@ import { requireCalendarDate } from "@/lib/club-time";
 
 const MIGRATION = readFileSync("prisma/migrations/20261128050000_club_tax_settings/migration.sql", "utf8");
 const SCHEDULE_MIGRATION = readFileSync("prisma/migrations/20261223020000_club_tax_schedule/migration.sql", "utf8");
+const RETURN_RECORD_MIGRATION = readFileSync("prisma/migrations/20270112060000_club_tax_period_history/migration.sql", "utf8");
 const day = requireCalendarDate;
 const period = (overrides: Partial<ClubTaxPeriod>): ClubTaxPeriod => ({ ...CLUB_TAX_SETTINGS_DEFAULTS, ...overrides });
 const unregistered = (effectiveFrom: string) => period({ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: day(effectiveFrom) });
 
 describe("club tax settings", () => {
   it("defaults to today's treatment, and the migrations' column defaults and CHECKs agree", () => {
-    expect(CLUB_TAX_SETTINGS_DEFAULTS).toEqual({ gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: "2010-10-01" });
+    expect(CLUB_TAX_SETTINGS_DEFAULTS).toEqual({
+      gstRegistered: true,
+      taxRateBasisPoints: 1500,
+      xeroTaxType: "OUTPUT2",
+      effectiveFrom: "2010-10-01",
+      returnFrequency: null,
+      accountingBasis: null,
+    });
     expect(DEFAULT_CLUB_TAX_SCHEDULE).toEqual([CLUB_TAX_SETTINGS_DEFAULTS]);
     expect(MIGRATION).toContain(`"gstRegistered" BOOLEAN NOT NULL DEFAULT ${CLUB_TAX_SETTINGS_DEFAULTS.gstRegistered}`);
     expect(MIGRATION).toContain(`"taxRateBasisPoints" INTEGER NOT NULL DEFAULT ${CLUB_TAX_SETTINGS_DEFAULTS.taxRateBasisPoints}`);
@@ -30,6 +38,9 @@ describe("club tax settings", () => {
     expect(MIGRATION).toContain(`"id" TEXT NOT NULL DEFAULT '${CLUB_TAX_SETTINGS_ID}'`);
     expect(MIGRATION).toContain(`CHECK ("taxRateBasisPoints" BETWEEN 0 AND ${MAX_TAX_RATE_BASIS_POINTS})`);
     expect(SCHEDULE_MIGRATION).toContain(`"xeroTaxType" TEXT DEFAULT '${CLUB_TAX_SETTINGS_DEFAULTS.xeroTaxType}'`);
+    // ALP-757: no default, so every row written before reads "not recorded", as the code baseline does.
+    expect(RETURN_RECORD_MIGRATION).toMatch(/ADD COLUMN\s+"returnFrequency" "GstReturnFrequency"[,;]\n/);
+    expect(RETURN_RECORD_MIGRATION).toMatch(/ADD COLUMN\s+"accountingBasis" "GstAccountingBasis"[,;]\n/);
   });
 
   it("gives the registered rate, its frozen code and its Xero code on and after the effective date", () => {
@@ -65,9 +76,22 @@ describe("club tax settings", () => {
     expect(() => clubTaxTreatmentOn([period({ gstRegistered: false })], day("2026-07-01"))).toThrow(/not registered but names/);
   });
 
+  it("never fails on a GST return record left on an unregistered period: it is not a treatment input", () => {
+    const unregisteredWith = (overrides: Partial<ClubTaxPeriod>) => ({ ...unregistered("2010-10-01"), ...overrides });
+    expect(clubTaxTreatmentOn([unregisteredWith({ returnFrequency: "MONTHLY", accountingBasis: "PAYMENTS" })], day("2026-07-01")))
+      .toEqual({ registered: false });
+  });
+
+  it("splits tax by registration and rate only: the return record never changes the treatment", () => {
+    expect(clubTaxTreatmentOn([period({ returnFrequency: "SIX_MONTHLY", accountingBasis: "PAYMENTS" })], day("2026-07-01")))
+      .toEqual(clubTaxTreatmentOn(DEFAULT_CLUB_TAX_SCHEDULE, day("2026-07-01")));
+  });
+
   describe("the one reader", () => {
     const db = (rows: unknown[]) => ({ clubTaxSettings: { findMany: async () => rows } }) as unknown as Parameters<typeof loadClubTaxSchedule>[0];
-    const row = (id: string, overrides: Record<string, unknown>) => ({ id, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", ...overrides });
+    const row = (id: string, overrides: Record<string, unknown>) => ({
+      id, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", returnFrequency: null, accountingBasis: null, ...overrides,
+    });
 
     it("reads the defaults when nothing is written", async () => {
       expect(await loadClubTaxSchedule(db([]))).toEqual([CLUB_TAX_SETTINGS_DEFAULTS]);
@@ -78,8 +102,8 @@ describe("club tax settings", () => {
         row(CLUB_TAX_SETTINGS_ID, { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2010-10-01T00:00:00.000Z") }),
         row("p1", { effectiveFrom: new Date("2027-04-01T00:00:00.000Z") }),
       ]))).toEqual([
-        { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2010-10-01" },
-        { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: "2027-04-01" },
+        { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2010-10-01", returnFrequency: null, accountingBasis: null },
+        { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: "2027-04-01", returnFrequency: null, accountingBasis: null },
       ]);
     });
 
@@ -107,6 +131,16 @@ describe("club tax settings", () => {
     it("refuses a stored row the CHECKs would not allow", async () => {
       await expect(loadClubTaxSchedule(db([row(CLUB_TAX_SETTINGS_ID, { gstRegistered: false, effectiveFrom: new Date("2010-10-01T00:00:00.000Z") })])))
         .rejects.toThrow(/not registered but names/);
+    });
+
+    it("reads an unregistered row carrying a GST return record, or a row from before the columns, as not recorded (ALP-757)", async () => {
+      const schedule = await loadClubTaxSchedule(db([
+        row(CLUB_TAX_SETTINGS_ID, { effectiveFrom: new Date("2010-10-01T00:00:00.000Z"), returnFrequency: "MONTHLY", accountingBasis: "INVOICE" }),
+        { id: "p1", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2026-01-01T00:00:00.000Z"), returnFrequency: "TWO_MONTHLY", accountingBasis: "PAYMENTS" },
+        { id: "p2", gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: new Date("2026-08-01T00:00:00.000Z") },
+      ]));
+      expect(schedule.map(({ returnFrequency, accountingBasis }) => [returnFrequency, accountingBasis]))
+        .toEqual([["MONTHLY", "INVOICE"], [null, null], [null, null]]);
     });
   });
 });

@@ -5,7 +5,7 @@ import {
   expect,
   test,
 } from "./helpers/accessibility";
-import { loginPersona } from "./helpers/auth";
+import { loginPersona, proveRecentAuth } from "./helpers/auth";
 import {
   completeMemberDetailsGateIfShown,
   selectCalendarDay,
@@ -132,6 +132,8 @@ test.afterAll(async () => {
     });
   }
   if (previousModules) {
+    // PUT /api/admin/modules is a listed step-up route: prove the session first.
+    await proveRecentAuth(adminRequest, E2E_ADMIN.email);
     await adminRequest.put("/api/admin/modules", { data: { settings: previousModules } });
   }
   await wandaContext?.close();
