@@ -392,6 +392,10 @@ describe("an officer's answer", () => {
     });
     expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ madeRefundId: "re_dash" }], status: "SUCCEEDED" } });
     expect(audits[0]).toMatchObject({ data: { action: "booking-payment.card-refund.dashboard-answer", actorMemberId: "member-1" } });
+    // lock(1) first, then the Payment row (INV-LOCK-002).
+    const locks = (tx.$executeRaw as unknown as { mock: { calls: Array<[TemplateStringsArray]> } }).mock.calls.map((call) => call[0].join("?"));
+    expect(locks[0]).toContain("pg_advisory_xact_lock(1)");
+    expect(locks[1]).toContain('FROM "Payment"');
     spy.mockRestore();
   });
 
@@ -522,6 +526,8 @@ describe("an officer's answer", () => {
     const failed = updates.find((update) => JSON.stringify(update).includes("\"FAILED\""));
     expect(failed).toMatchObject({ data: { status: "FAILED", nextRetryAt: null } });
     expect(created[0]).toMatchObject({ stripeRefundId: "re_dash", answered: false, source: "undo" });
+    const locks = (tx.$executeRaw as unknown as { mock: { calls: Array<[TemplateStringsArray]> } }).mock.calls.map((call) => call[0].join("?"));
+    expect(locks.slice(0, 2)).toEqual([expect.stringContaining("pg_advisory_xact_lock(1)"), expect.stringContaining('FROM "Payment"')]);
     spy.mockRestore();
   });
 

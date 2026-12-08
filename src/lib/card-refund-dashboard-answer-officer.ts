@@ -58,6 +58,10 @@ export async function answerDashboardRefund(input: {
   await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    // lock(1) first, then the Payment row (INV-LOCK-001/002), as every dead-row
+    // settlement does: Paid another way on the same debt waits, so one refund
+    // cannot pay two debts.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const live = (await table.findMany({ where: { stripeRefundId: input.stripeRefundId, undoneAt: null } })) as StoredAnswer[];
     const prior = live[0];
     if (!prior) throw new DeadCardRefundActionError(NOT_WAITING, 409);
@@ -191,6 +195,8 @@ export async function undoDashboardRefundAnswer(input: {
   await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    // The same order as the answer: lock(1), then the Payment row.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const live = (await table.findMany({ where: { stripeRefundId: input.stripeRefundId, undoneAt: null, answered: true } })) as StoredAnswer[];
     const prior = live[0];
     if (!prior) throw new DeadCardRefundActionError(NOT_WAITING, 409);

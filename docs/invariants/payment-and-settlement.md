@@ -5039,10 +5039,8 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   as a whole only when no other debt has a slice here. Any other off-charge
   plan, and a plan with no slices, is not guessed.
   Two debts, two refunds, or two equal slices: one open question, never ordered
-  by id, time or amount. An amount mismatch asks. A refund created before every
-  open debt is ignored and does not hold. An existing unanswered row stays a
-  question. An existing answered row is kept. "Pays none" does not block
-  another refund from adopting a different debt.
+  by id, time or amount. A refund created before every open debt is ignored.
+  An unanswered row stays a question; an answered row is kept.
 - An officer may name the debt or "pays none" on an existing question. Neither
   re-queues the row. Undo is refused once the row is SUCCEEDED or while it is
   PROCESSING. Undo clears the mark, leaves a question, and restores a
@@ -5050,8 +5048,10 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 - A later failure undoes the answer. A SUCCEEDED row reopens to FAILED at the
   attempt cap, mark kept, before the failed-later owner is found. One that
   will not be re-planned only undoes the answer.
-- The writer takes only the Payment row (`lockPaymentForRefundedTotal`). No new
-  advisory key and no `lock(1)`. A lost plan claim writes nothing.
+- The automatic writer takes only the Payment row
+  (`lockPaymentForRefundedTotal`). An officer's answer and undo take `lock(1)`,
+  then the Payment row, as a dead-row settlement does. No new advisory key. A
+  lost plan claim writes nothing.
 - The hold on re-sending (INV-PAY-145) clears for a refund this answer adopts.
   The runner's own attempt, and a debt that re-sends a refund Stripe already
   failed, stay a question.

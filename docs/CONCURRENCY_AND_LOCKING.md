@@ -8771,7 +8771,12 @@ the refund stays a question and the row holds. Any other row is marked with a
 compare-and-set on status, attempts and the plan read, so a claim taken in
 between makes the write lose and nothing is written. Before sending, the
 preflight also holds on any live answer for the row whose mark is not on the
-plan it is about to send. No new advisory key and no `lock(1)`.
+plan it is about to send. No new advisory key and no `lock(1)` on that path.
+An officer's answer and its undo (`answerDashboardRefund`,
+`undoDashboardRefundAnswer`) change what a dead row owes, so they take
+`lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
+Paid another way close of the same debt waits, and one refund cannot pay two
+debts.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the
