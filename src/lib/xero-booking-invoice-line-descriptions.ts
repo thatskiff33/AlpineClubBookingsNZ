@@ -2,17 +2,18 @@
  * Descriptions on a booking invoice Xero already holds.
  *
  * An update copies Xero's lines — order, amounts and tax — and may rewrite a
- * guest line's words. It copies a guest's name by position only when the
- * guest lines bill the same cents in the same order. Otherwise each line
- * keeps the name Xero stored, so one guest's name is not written onto
- * another's amount. The stay dates are rewritten either way. A date change
- * is why the update runs, and a longer or shorter stay changes the amount,
- * so the names cannot be copied across.
+ * guest line's words. When each guest line is still that guest (the name and
+ * tier before the night count match, in order), the line takes the description
+ * built for that stay run, which carries the run's own dates. A guest who
+ * stays only part of the booking, or whose price changes mid-stay, has one
+ * line per run. Otherwise each line keeps the name Xero stored, so one
+ * guest's name is not written onto another's amount, and only the stay
+ * dates are rewritten, using the booking's nights and range.
  */
 import type { LineItem } from "xero-node";
 import { formatDateOnly } from "@/lib/date-only";
 import { isPromoAdjustmentLineDescription } from "@/lib/xero-promo-adjustment-lines";
-import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { CHANGE_FEE_LINE_DESCRIPTION } from "@/lib/xero-modification-line-items";
 
 function copyMutableLineItemFields(lineItem: LineItem): LineItem {
   const next: LineItem = {};
@@ -53,17 +54,31 @@ function guestLines(lines: readonly LineItem[]): LineItem[] {
 }
 
 /**
- * The guest lines bill the same cents in the same positions. A discount, a
- * promotion and the change fee are not part of that sequence.
+ * The name and tier, the text before " - N night(s) - ". That is who the line
+ * bills. The nights and dates after it belong to one stay run, not the booking.
  */
-function guestLineAmountsMatchInSequence(existing: readonly LineItem[], desired: readonly LineItem[]): boolean {
+const nameAndTierPattern = /^(.*) - \d+ nights? - /;
+
+function nameAndTier(description: string): string | null {
+  const match = nameAndTierPattern.exec(description);
+  return match?.[1] ?? null;
+}
+
+/**
+ * The same guests, in the same positions. A discount, a promotion and the
+ * change fee are not part of that sequence. Amounts are not: a longer stay
+ * changes the cents and must still keep each run's own dates.
+ */
+function guestLinesAreTheSameGuests(existing: readonly LineItem[], desired: readonly LineItem[]): boolean {
   const existingGuests = guestLines(existing);
   const desiredGuests = guestLines(desired);
   return (
     existingGuests.length === desiredGuests.length &&
-    existingGuests.every(
-      (line, index) => invoiceLineItemsTotalCents([line]) === invoiceLineItemsTotalCents([desiredGuests[index]!]),
-    )
+    existingGuests.every((line, index) => {
+      const existingName = nameAndTier(line.description ?? "");
+      const desiredName = nameAndTier(desiredGuests[index]?.description ?? "");
+      return existingName !== null && existingName === desiredName;
+    })
   );
 }
 
@@ -89,10 +104,11 @@ export function mergeBookingInvoiceLineItemDescriptions(
   nights: number,
 ): LineItem[] {
   const narration = stayNarration(checkIn, checkOut, nights);
-  // Same cents in the same positions: the guest now in that position may
-  // rename the line. Otherwise keep the name Xero stored — another guest
-  // order, or a stay whose price changed — and still rewrite the dates.
-  const amountsMatch = guestLineAmountsMatchInSequence(existingLineItems, desiredGuestLineItems);
+  // Same guest on each line: take the description built for that run, so a
+  // guest billed in two parts keeps each part's dates. Otherwise keep the
+  // name Xero stored and rewrite the dates to the booking's nights and range.
+  const desiredGuests = guestLines(desiredGuestLineItems);
+  const sameGuests = guestLinesAreTheSameGuests(existingLineItems, desiredGuestLineItems);
   let guestLineIndex = 0;
 
   return existingLineItems.map((existingLineItem) => {
@@ -103,8 +119,8 @@ export function mergeBookingInvoiceLineItemDescriptions(
       return nextLineItem;
     }
 
-    if (amountsMatch) {
-      const desiredLineItem = desiredGuestLineItems[guestLineIndex];
+    if (sameGuests) {
+      const desiredLineItem = desiredGuests[guestLineIndex];
       guestLineIndex += 1;
 
       if (desiredLineItem?.description) {
