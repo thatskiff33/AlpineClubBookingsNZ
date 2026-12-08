@@ -7,7 +7,7 @@ import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation }
 
 import { createAuditLog } from "@/lib/audit";
 import type { ClubFormat } from "@/lib/club-format";
-import { CARD_REFUND_OPERATION_WHERE, cardRefundFailureAlreadyOwed, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, cardRefundSliceFailedRefundIds, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /** The delegates the dashboard-answer writer uses. A transaction has them; a test builds the same shape. */
@@ -124,6 +124,22 @@ export async function releaseDashboardAnswersForFailedRefunds(
       tx,
     );
   }
+}
+
+/**
+ * Whether a row already owes this failed refund: a row of its own (its key
+ * names it, open or closed) or an open row's slice sent for it. The failed-later
+ * owner search and the dashboard-answer release read this one rule.
+ */
+export function cardRefundFailureAlreadyOwed(
+  rows: readonly { idempotencyKey: string; status: string; allocationPlan?: unknown }[],
+  refundId: string,
+): boolean {
+  return rows.some((row) =>
+    cardRefundSliceFailedRefundIds(row, {}).includes(refundId) ||
+    (isOpenCardRefundOperationStatus(row.status) &&
+      (parseRefundAllocationPlan(row.allocationPlan ?? null) ?? []).some((slice) => cardRefundSliceFailedRefundIds(row, slice).includes(refundId))),
+  );
 }
 
 /** The failed-later owner search's "already owed" rule, over the debt's other rows. */

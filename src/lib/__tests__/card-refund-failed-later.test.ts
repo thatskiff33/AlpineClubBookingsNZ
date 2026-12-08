@@ -175,7 +175,7 @@ describe("with no row that counted it, one new row owes it", () => {
     });
     const rows = [dead];
     const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
-    const updateMany = vi.fn(async (_args: { where: { status?: unknown }; data: Record<string, unknown> }) => ({ count: 1 }));
+    const updateMany = vi.fn<(args: { where: { status?: unknown }; data: Record<string, unknown> }) => Promise<{ count: number }>>(async () => ({ count: 1 }));
     const tx = {
       ...fakeTx({ rows }),
       paymentRecoveryOperation: {
