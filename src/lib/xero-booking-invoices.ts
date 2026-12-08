@@ -102,6 +102,7 @@ import {
   unrecordedPrimaryInvoiceCash,
 } from "@/lib/xero-primary-invoice-fee-gap";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
 import { readEarlierXeroAttempts, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
@@ -1323,7 +1324,8 @@ export async function updateXeroBookingInvoiceForBooking(
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
-      guests: { include: { nights: true } }, // per-night rows (issue #713)
+      // The create's read orders guests the same way; an update must not reshuffle its lines.
+      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } },
       payment: true,
     },
   });

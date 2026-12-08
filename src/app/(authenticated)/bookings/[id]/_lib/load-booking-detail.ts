@@ -12,6 +12,7 @@ import {
   BOOKING_MONEY_RECONCILIATION_SELECT,
   reconcileStoredBookingMoney,
 } from "@/lib/booking-money-reconciliation-store";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { LEDGER_ROWS_NEWEST_FIRST } from "@/lib/payment-ledger-order";
 
 /**
@@ -63,7 +64,7 @@ export async function loadBookingDetail(
             },
           },
         },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       payment: {
         // #2350: every Payment scalar as before, plus the most recent ADDITIONAL

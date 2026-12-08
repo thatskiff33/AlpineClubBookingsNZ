@@ -19,9 +19,10 @@
  * operation to record.
  */
 import type { LineItem } from "xero-node";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import type { XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { prisma } from "./prisma";
-import { committedGroupChildrenWhere } from "./xero-group-settlement-invoice-children";
+import { committedGroupChildrenWhere, GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER } from "./xero-group-settlement-invoice-children";
 import { getStayNights } from "./pricing";
 import { buildPrimaryInvoiceLines } from "./xero-primary-invoice-lines";
 import { combinedGroupInvoiceLines } from "./xero-group-settlement-invoice-line-order";
@@ -94,8 +95,9 @@ export async function buildGroupSettlementInvoiceLines(
 ): Promise<GroupSettlementInvoiceLines> {
   const children = await prisma.booking.findMany({
     where: committedGroupChildrenWhere(organiserBookingId),
+    orderBy: GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER,
     include: {
-      guests: { include: { nights: true } },
+      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } },
       promoRedemptions: { include: { promoCode: true, allocations: true } },
       nightAdjustments: true,
       // #3750: a change fee recorded on a child's payment is part of its worth.

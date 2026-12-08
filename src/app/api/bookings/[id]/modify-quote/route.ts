@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { applyBookingPromotions, type PromotionApplicationInput } from "@/lib/booking-promotions";
 import type { AgeTier } from "@prisma/client";
@@ -333,7 +334,7 @@ export async function POST(
       // fetch so preview and apply price and target the same guest order.
       guests: {
         include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } } },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       payment: true,
       promoRedemptions: {

@@ -197,25 +197,26 @@ async function cleanup(): Promise<void> {
   }, 60_000);
 
   const A = `${PREFIX}a`;
-  let supplementaryA: string;
 
   it("(a) the three documents carry the journal's GST to the cent, where each line's own GST at the rate would not add up to it", async () => {
     await bindBooking(A);
     const invoice = await readBackDocument("INVOICE", await sendInvoice(A));
+    // Guests in document order (g1, g2, g3): lines of 80.00, 80.00 and 40.00.
+    // The journal's 26.09 shares as 10.44, 10.43 and 5.22. Heap order is not this order.
     expect(lineTax(invoice.lineItems)).toEqual([1044, 1043, 522]);
     expect(sum(invoice.lineItems.map((line) => xeroOwnTaxCents(lineCents(line))))).toBe(2608);
     expect(await journalStayTaxCents(A)).toBe(2609);
 
     await editUp(A);
     vi.setSystemTime(new Date(Date.now() + 60_000));
-    supplementaryA = await sendSupplementary(A);
-    const supplementary = await readBackDocument("INVOICE", supplementaryA);
+    const supplementaryId = await sendSupplementary(A);
+    const supplementary = await readBackDocument("INVOICE", supplementaryId);
     expect(supplementary.totalCents).toBe(UP);
     expect(sum(lineTax(supplementary.lineItems))).toBe(521);
     expect(sum(supplementary.lineItems.map((line) => xeroOwnTaxCents(lineCents(line))))).toBe(522);
     expect(await journalStayTaxCents(A)).toBe(2609 + 521);
-    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryA)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
-    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryA)).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: lineTax(supplementary.lineItems) });
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
+    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: lineTax(supplementary.lineItems) });
 
     await editDown(A);
     vi.setSystemTime(new Date(Date.now() + 60_000));
@@ -233,13 +234,22 @@ async function cleanup(): Promise<void> {
     expect(await openMismatches()).toEqual([]);
   });
 
+  const VOIDED = `${PREFIX}void`;
+
   it("(d) a voided supplementary invoice sent again under its key is the same voided invoice, its line tax and manifest untouched", async () => {
-    fake.voidInvoice(supplementaryA);
-    const manifestBefore = await prisma.memberMoneyExportManifest.findMany({ where: { bookingId: A }, orderBy: { legacyKey: "asc" } });
-    expect(await sendSupplementary(A)).toBe(supplementaryA);
-    expect(fake.snapshot().invoices.filter((i) => i.invoiceID === supplementaryA).map((i) => i.status)).toEqual(["VOIDED"]);
-    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryA)).lineItems))).toBe(521);
-    expect(await prisma.memberMoneyExportManifest.findMany({ where: { bookingId: A }, orderBy: { legacyKey: "asc" } })).toEqual(manifestBefore);
+    // Its own booking. (a)'s invoice id is not this case's fixture: when (a)
+    // failed first, voiding that unset id reported "Object not found".
+    await bindBooking(VOIDED);
+    await sendInvoice(VOIDED);
+    await editUp(VOIDED);
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    const supplementaryId = await sendSupplementary(VOIDED);
+    fake.voidInvoice(supplementaryId);
+    const manifestBefore = await prisma.memberMoneyExportManifest.findMany({ where: { bookingId: VOIDED }, orderBy: { legacyKey: "asc" } });
+    expect(await sendSupplementary(VOIDED)).toBe(supplementaryId);
+    expect(fake.snapshot().invoices.filter((i) => i.invoiceID === supplementaryId).map((i) => i.status)).toEqual(["VOIDED"]);
+    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryId)).lineItems))).toBe(521);
+    expect(await prisma.memberMoneyExportManifest.findMany({ where: { bookingId: VOIDED }, orderBy: { legacyKey: "asc" } })).toEqual(manifestBefore);
     expect(await openMismatches()).toEqual([]);
   });
 

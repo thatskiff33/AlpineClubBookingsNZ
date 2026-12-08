@@ -6,7 +6,7 @@ import { prisma } from "../../prisma";
 import { decodeRawRows } from "../../raw-sql-rows";
 import logger from "../../logger";
 import { storedInvoiceRequestLines } from "../../xero-json";
-import { committedGroupChildrenWhere, storedGroupInvoiceChildBookingIds } from "../../xero-group-settlement-invoice-children";
+import { committedGroupChildrenWhere, GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER, storedGroupInvoiceChildBookingIds } from "../../xero-group-settlement-invoice-children";
 import type { GroupSettlementInvoiceLines } from "../../xero-group-settlement-invoice-lines";
 import {
   currentGroupSettlementInvoiceAttempt,
@@ -157,7 +157,7 @@ export async function recordCombinedGroupInvoiceManifest(
     const childIds = source.kind === "BUILT"
       ? source.lines.byChild.map((child) => child.bookingId)
       : stored!.childBookingIds
-        ?? (await prisma.booking.findMany({ where: committedGroupChildrenWhere(organiserBookingId), orderBy: { id: "asc" }, select: { id: true } }))
+        ?? (await prisma.booking.findMany({ where: committedGroupChildrenWhere(organiserBookingId), orderBy: GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER, select: { id: true } }))
           .map((child) => child.id);
     const attemptKey = groupSettlementInvoiceCreateKey(settlementId, source.kind === "BUILT" ? source.attempt : stored!.attempt);
 
