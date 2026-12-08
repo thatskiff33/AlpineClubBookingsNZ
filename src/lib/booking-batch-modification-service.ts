@@ -38,6 +38,7 @@ import {
   QUOTE_PRICED_EDIT_BLOCK_MESSAGE,
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
 // Pure readers of the request, imported from their home rather than the barrel
 // so a test that stubs the barrel's pipeline still reads the request for real.
@@ -831,13 +832,12 @@ export async function modifyBookingBatch({
       include: {
         ...EDIT_DOOR_BOOKING_INCLUDE,
         // Per-night sets (issue #713): preserve unedited guests' gaps and
-        // re-sync edited guests' nights. Deterministic order (#2266 MED-4):
-        // pricing, promo targeting and the client's guest list must all agree
-        // on guest order, so never rely on the planner's unordered scan. Only
-        // this door orders guests; the shared include deliberately does not.
+        // re-sync edited guests' nights. Order is the document order (#2266):
+        // pricing, promo targeting and the guest list agree on it. The shared
+        // include deliberately has none.
         guests: {
           ...EDIT_DOOR_BOOKING_INCLUDE.guests,
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
         },
       },
     });
@@ -1610,11 +1610,10 @@ export async function modifyBookingBatch({
     }
 
     /**
-     * #3530: the lines behind `priceDiffCents`. BEFORE is the guest snapshot
-     * this transaction loaded, in memory; AFTER is the guest rows the edit has
-     * just WRITTEN, re-read here so identity, category, rate and every night's
-     * price are exactly what landed - no index alignment with the plan's
-     * ordering to get wrong. A price-preserving edit stores none.
+     * #3530: the lines behind `priceDiffCents`. BEFORE is the in-memory snapshot;
+     * AFTER is the rows just written, re-read in document order so identity,
+     * category, rate and each night's price are what landed, not an index into
+     * the plan. A price-preserving edit stores none.
      */
     const { priceLines, sides: pricingSides } =
       promoFiguresStubbedHere
@@ -1626,6 +1625,7 @@ export async function modifyBookingBatch({
               // a failure here stores no lines and fails no edit.
               const writtenGuests = await tx.bookingGuest.findMany({
                 where: { bookingId },
+                orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
                 select: {
                   id: true,
                   firstName: true,
