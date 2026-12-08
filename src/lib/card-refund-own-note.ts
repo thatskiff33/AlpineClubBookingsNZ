@@ -103,8 +103,13 @@ export async function queueCardRefundOwnNotes(params: {
  */
 export async function invoiceACardRefundCredits(
   paymentIntentId: string,
-  store: Parameters<typeof findAdditionalCaptureReceiptInvoiceId>[1] = prisma,
+  store?: Parameters<typeof findAdditionalCaptureReceiptInvoiceId>[1],
 ): Promise<string | null> {
+  // A caller who omits the client leaves each read on its own default. Passing
+  // that default in would be a second argument the live writers do not make.
+  if (!store) {
+    return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId));
+  }
   return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId, store)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId, store));
 }
 
