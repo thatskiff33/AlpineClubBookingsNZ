@@ -4,6 +4,7 @@
  * turns the switch on. The cron records that as `disabled`, not as a warning.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { eventKeyPrefixOf, memberMoneyEventKeys } from "@/lib/member-money";
 
 const ID = "default";
 
@@ -44,4 +45,46 @@ export async function enableStripeProviderPostings(db: SettingsDb, payoutsFrom: 
   });
   const frozen = await db.stripeProviderPostingSettings.findUniqueOrThrow({ where: { id: ID }, select: { payoutsFrom: true } });
   return { payoutsFrom: frozen.payoutsFrom ?? payoutsFrom, alreadyOn: false };
+}
+
+/**
+ * Turn the postings off. Does not write `payoutsFrom`: the frozen start stays
+ * where it is, and a later enable does not move it. No row stays no row.
+ */
+export async function disableStripeProviderPostings(db: SettingsDb): Promise<{ enabled: false; payoutsFrom: Date | null }> {
+  await db.stripeProviderPostingSettings.updateMany({
+    where: { id: ID },
+    data: { enabled: false },
+  });
+  const row = await db.stripeProviderPostingSettings.findUnique({
+    where: { id: ID },
+    select: { payoutsFrom: true },
+  });
+  return { enabled: false, payoutsFrom: row?.payoutsFrom ?? null };
+}
+
+type CaptureLookup = Pick<PrismaClient, "memberMoneyEvent">;
+
+/**
+ * Refuse a payout start earlier than the journal's first capture (`capture:`).
+ * That start would post payouts of money the journal never held. A journal
+ * with no capture yet is refused too: there is no first capture to be on or
+ * after. An instant equal to that capture is allowed.
+ */
+export async function assertPayoutStartOnOrAfterFirstCapture(db: CaptureLookup, from: Date): Promise<void> {
+  const first = await db.memberMoneyEvent.findFirst({
+    where: { eventKey: { startsWith: eventKeyPrefixOf(memberMoneyEventKeys.capture) } },
+    orderBy: { effectiveAt: "asc" },
+    select: { effectiveAt: true },
+  });
+  if (!first) {
+    throw new Error(
+      "The journal has no card capture yet, so a payout start cannot be chosen with --from. A start before that first capture would post payouts of money the journal never held.",
+    );
+  }
+  if (from.getTime() < first.effectiveAt.getTime()) {
+    throw new Error(
+      `The payout start ${from.toISOString()} is before the journal's first card capture at ${first.effectiveAt.toISOString()}. That would post payouts of money the journal never held. Choose an instant on or after that capture.`,
+    );
+  }
 }

@@ -2556,7 +2556,12 @@ cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted
 payout, once (`INV-MONEY-056`). `--enable` freezes the payout start at that
-moment, or at `--from`, and a later run does not move it. A payout created
+moment, or at `--from`, and a later run does not move it. `--from` must be
+on or after the journal's first card capture (the earliest `capture:` event);
+an earlier instant is refused, and so is `--from` when the journal has no
+capture yet, because that start would post payouts of money the journal never
+held. `--disable` turns the job off again and does not clear the frozen start;
+turning it on later keeps that same start. A payout created
 before that instant is never posted. Back-filling older evidence with
 `member-money:stripe-evidence --since` does not move the start, so it does not
 begin posting payouts from before it; a payout after the start can still

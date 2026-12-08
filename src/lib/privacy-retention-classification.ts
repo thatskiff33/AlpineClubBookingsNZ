@@ -264,6 +264,8 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   // #4520: a balance transaction names a member's payment intent or refund; a payout is the club's own.
   StripeBalanceTransactionEvidence: "personal",
   StripePayout: "non-personal",
+  // The fee and payout posting switch names no person: on or off, and when payouts start (#4520).
+  StripeProviderPostingSettings: "non-personal",
   // ALP-653: an AI app's own registration names no person; a connection, its
   // codes and tokens are one member's; the settings carry who last saved them.
   McpClient: "non-personal",

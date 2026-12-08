@@ -109,4 +109,17 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     await expect(postStripeProviderFacts()).rejects.toThrow(TypeError);
     expect(mockPost).toHaveBeenCalledTimes(3);
   });
+
+  it("does not spend the run's limit on a posting that rolled back", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const fact = (id: string) => ({ id, type: "charge", reportingCategory: "charge", amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd", feeDetails: [], sourceId: null, paymentIntentId: "pi_1", stripeRefundId: null, payoutId: null, stripeCreatedAt: at, kind: "FEE" }) as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockResolvedValue({ facts: [fact("bug"), fact("good")], truncated: false, journalledEventKeys: new Set([capture]), reversedEventKeys: new Set() });
+    mockPost.mockRejectedValueOnce(new TypeError("boom")).mockResolvedValueOnce({ replayed: false });
+    await expect(postStripeProviderFacts({ limit: 1 })).rejects.toThrow(TypeError);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
 });

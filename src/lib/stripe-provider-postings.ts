@@ -108,7 +108,8 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
         }
       } catch (error) {
         // A plan refusal or a conflict rolls back that fact and the run goes on. Anything else
-        // (a timeout, a deadlock, a bug) is raised after this loop so the cron row is a failure.
+        // (a timeout, a deadlock, a bug) is raised after the facts still in this window have been
+        // tried, so the cron row records a failure. The failed fact is not counted as posted.
         excluded.push(fact.id);
         if (error instanceof MemberMoneyPlanError || error instanceof MemberMoneyPostingConflictError) {
           refused.push({ id: fact.id, problem: error.message });
@@ -116,6 +117,7 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
           continue;
         }
         fatal.push(error);
+        continue;
       }
       postedCount += 1;
       if (fact.kind === "FEE") posted.fees += 1;
