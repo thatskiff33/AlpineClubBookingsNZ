@@ -73,6 +73,15 @@ club's policy you may be required to set it up on first sign-in.
 The two-factor states are in
 [`STATE_MACHINES.md`](../STATE_MACHINES.md#two-factor-login-lifecycle).
 
+### Signing in with a passkey
+
+A passkey saved on your profile can sign you in by itself. On the sign-in
+page, **Sign in with a passkey** asks your device for that passkey. You are
+not asked for a password, and you are not sent to a second page. If it does
+not work — including when you cancel the prompt — the page says it could not
+sign in and to try again or use your password. It does not say whether an
+account was found.
+
 ### Alternative sign-in methods
 
 Your club may enable either or both of these in addition to password sign-in.
@@ -159,6 +168,7 @@ The **Privacy & Data** section gives you two rights:
 | You lost your authenticator app | 2FA cannot generate a code | Use a saved **recovery code** to sign in, then regenerate codes; if you have none, contact the club office |
 | A correct authenticator code is refused | Each code works once, and you already used this one (for example, signing in twice within half a minute) | Wait for your app to show the next code and enter that one |
 | You do not see "Email me a sign-in link" or "Continue with Google" | Your club has not enabled that method | Sign in with your password; ask the club if you expected it |
+| "Couldn't sign in with a passkey" | The prompt was cancelled, or that passkey could not be used | Try again, or sign in with your password |
 | "Trouble signing in? Reference: XXXXXXXX" on the login page | A server-side session failure bounced you back | Quote that reference code to an admin so they can find the recorded cause |
 | You are asked to sign in again although you were using the site | For security, every sign-in lasts a fixed time set by your club (7 days unless it chose otherwise), however much you use the site | Sign in again; your bookings and settings are unchanged |
 | Google sign-in is refused | No linked Google account, or the account is ineligible | Link Google first from **Profile → Security → Connected accounts**, then retry |

@@ -20,6 +20,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   SessionReauthChallenge: "personal",
   WebAuthnCredential: "personal",
   WebAuthnChallenge: "personal",
+  WebAuthnSignInTicket: "personal",
   MemberApplication: "personal",
   NominationToken: "personal",
   PartnerInviteToken: "personal",

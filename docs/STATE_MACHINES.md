@@ -6564,6 +6564,7 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 
 ```text
 password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+passkey button (no password) -> both steps done, kind PASSKEY; not sent to /login/verify (INV-AUTH-016)
 no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
@@ -6754,6 +6755,40 @@ the conditional-claim single-use race, expired/tampered rejection, the
 archived/dependent and forcePasswordChange refusals, the unverified block, that
 the emailed link's HTML never persists in `EmailLog`, and that a 2FA-enrolled
 member still lands on `/login/verify`.
+
+## Passkey sign-in lifecycle
+
+A passkey saved on the profile signs the member in alone (#4614,
+`INV-AUTH-016`). No email is collected. The passkey is both steps, so a
+required officer is not asked again.
+
+```text
+POST /api/auth/passkey/options -> no member lookup; two-minute challenge stored with memberId null
+device prompt -> discoverable passkey, user verification required
+POST /api/auth/passkey/verify:
+  body over 16 KiB, or not JSON -> PASSKEY_SIGN_IN_FAILED (no ticket)
+  claim the unexpired null-member challenge (one of two concurrent claims wins) -> else the same generic body
+  load the credential by id, verify the assertion -> else the same generic body
+  a present user handle must equal that member id; a missing handle is accepted
+  counter compare-and-set -> a backwards or lost counter is audited and refused
+  inactive, deleted, canLogin off, or kiosk -> the same generic body, no ticket
+  email not verified -> EMAIL_NOT_VERIFIED (only after the proof)
+  forcePasswordChange -> PASSWORD_CHANGE_REQUIRED (only after the proof)
+  else issue a 60-second ticket; only the hash is stored
+signIn("passkey", { ticket }) -> deleteMany of that hash while unexpired must delete one row
+  the same account gates run again; a second present deletes nothing
+  lastLoginAt update is warn-only, except a missing member (P2025) returns null
+jwt, after refreshSessionToken -> kind PASSKEY, both verified flags, five-minute clock starts
+  landing skips /login/verify
+```
+
+To verify: `passkey-sign-in.test.ts` (no member read, one generic body,
+special codes only after proof, user handle, counter, ticket replay, account
+gates), `passkey-sign-in-auth.test.ts` (kind PASSKEY and both flags after
+refresh, including a required officer; a password sign-in or a client session
+update cannot), `webauthn.realdb.test.ts` (one winner of two null-member
+challenge claims and of two ticket claims; a member-bound claim leaves the
+null row), and `login-form-passkey.test.tsx`.
 
 ## Google Sign-In Lifecycle (profile-initiated linking)
 

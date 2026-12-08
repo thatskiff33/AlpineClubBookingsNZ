@@ -69,6 +69,7 @@ import {
   normaliseSignInEmail,
 } from "./login-throttle";
 import { LOGIN_THROTTLED_CODE } from "./login-throttle-policy";
+import { authorizePasskeyTicket } from "./passkey-sign-in";
 
 class EmailNotVerifiedError extends CredentialsSignin {
   override code = "EMAIL_NOT_VERIFIED";
@@ -427,6 +428,29 @@ export const authConfig = {
     // resolve, and omitted otherwise (buildRequestAuthConfig). See
     // buildGoogleProvider for the frozen #2035 profile()/link semantics.
     buildGoogleProvider({}),
+    // Discoverable passkey sign-in (#4614). The ticket was issued only after
+    // the assertion was checked. This provider mints the session; the verify
+    // route does not. Placed after Google so providers[2] stays Google.
+    Credentials({
+      id: "passkey",
+      name: "passkey",
+      credentials: {
+        ticket: { label: "Ticket", type: "text" },
+      },
+      async authorize(credentials) {
+        const decision = await authorizePasskeyTicket(credentials?.ticket);
+        if (!decision.ok) {
+          if (decision.reason === "EMAIL_NOT_VERIFIED") {
+            throw new EmailNotVerifiedError();
+          }
+          if (decision.reason === "PASSWORD_CHANGE_REQUIRED") {
+            throw new MagicLinkPasswordChangeRequiredError();
+          }
+          return null;
+        }
+        return decision.user;
+      },
+    }),
   ],
   callbacks: {
     // Gate + disambiguate every Google round-trip. Non-Google providers are
@@ -581,6 +605,9 @@ export const authConfig = {
       // member reload below, so the stamp waits until then.
       const passwordSignIn =
         Boolean(user) && account?.provider === "credentials";
+      // A passkey used as the whole sign-in (#4614). The refresh below clears
+      // the verified flags when a challenge is owed, so they are set after it.
+      const passkeySignIn = Boolean(user) && account?.provider === "passkey";
       if (user) {
         token.role = user.role;
         token.accessRoles = [];
@@ -654,6 +681,14 @@ export const authConfig = {
         passwordSignIn,
       });
 
+      if (passkeySignIn) {
+        // Kind PASSKEY is both steps, including a required officer's challenge
+        // (#4620). Set after the refresh, which clears these flags on sign-in.
+        recordSignInSecondStep(token, "PASSKEY");
+        token.twoFactorVerified = true;
+        token.twoFactorVerifiedByChallenge = true;
+      }
+
       return token;
     },
     async session({ session, token }) {
@@ -677,7 +712,7 @@ export const authConfig = {
 } satisfies NextAuthConfig;
 
 /**
- * The always-present providers (password + magic-link Credentials). Derived from
+ * The always-present providers (password, magic-link and passkey Credentials). Derived from
  * the static config by IDENTITY — every provider that is NOT the Google OAuth
  * provider — so they are defined exactly once and a future provider inserted
  * ahead of Google can never be silently dropped (a positional slice would).

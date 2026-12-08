@@ -362,6 +362,9 @@ describe("degraded-mode policy for auth-sensitive limiters (#1142)", () => {
       "resetPassword",
       "lodgePinLogin",
       "twoFactorVerify",
+      // Discoverable passkey sign-in (#4614): a public credential door, so a
+      // degraded shared-store fallback must tighten the address budget.
+      "passkeySignIn",
       "contact",
       // Lobby display pairing start / admin code bind (#27, ADR-001 §5).
       // displayClaim is deliberately NOT auth-sensitive: the claim poll can

@@ -6,6 +6,9 @@
  * delete of an unexpired row wins; a replay deletes nothing. The counter the
  * authenticator reports is accepted only when it does not go backwards, and
  * it is stored by a compare-and-set on the value verification saw.
+ *
+ * Discoverable sign-in (#4614) is passkey-sign-in.ts. It reuses the challenge
+ * readers and the counter compare-and-set in this file.
  */
 
 import type { Prisma } from "@prisma/client";
@@ -87,7 +90,7 @@ function relyingPartyName(rpID: string): string {
   return name === "" ? rpID : name;
 }
 
-function readClientChallenge(response: unknown): string | null {
+export function readClientChallenge(response: unknown): string | null {
   if (typeof response !== "object" || response === null || !("response" in response)) {
     return null;
   }
@@ -157,7 +160,7 @@ export async function claimWebAuthnCounter(input: {
   return updated.count === 1;
 }
 
-async function auditPasskey(input: {
+export async function auditPasskey(input: {
   action:
     | typeof TWO_FACTOR_AUDIT_ACTIONS.passkeyRegistered
     | typeof TWO_FACTOR_AUDIT_ACTIONS.passkeyRemoved
@@ -442,6 +445,7 @@ export async function verifyPasskeyAssertion(
   return { ok: true };
 }
 
+
 export async function deletePasskey(input: {
   memberId: string;
   id: string;
@@ -516,14 +520,14 @@ class PasskeyCapError extends Error {
   }
 }
 
-function counterRegression(error: unknown): { reported: number; stored: number } | null {
+export function counterRegression(error: unknown): { reported: number; stored: number } | null {
   if (!(error instanceof Error)) return null;
   const match = COUNTER_REGRESSED.exec(error.message);
   if (!match) return null;
   return { reported: Number(match[1]), stored: Number(match[2]) };
 }
 
-function readCredentialId(response: unknown): string | null {
+export function readCredentialId(response: unknown): string | null {
   if (typeof response !== "object" || response === null || !("id" in response)) return null;
   const id = (response as { id?: unknown }).id;
   if (typeof id !== "string" || id.length === 0 || id.length > 1024) return null;

@@ -10,9 +10,12 @@
  * `CONCURRENCY_RACE_DATABASE_URL` (loopback, port 55442+, the
  * `concurrency_race_1881` marker). The race harness imports this file.
  */
+import { randomUUID } from "node:crypto";
+
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { issueActionToken } from "@/lib/action-tokens";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -22,6 +25,7 @@ const MEMBER = "race-4617-member";
 
 let prisma: PrismaClient;
 let webauthn: typeof import("@/lib/webauthn");
+let passkeySignIn: typeof import("@/lib/passkey-sign-in");
 
 (RUN ? describe : describe.skip)(
   "passkey challenge and counter claims — real PostgreSQL (#4617)",
@@ -44,6 +48,7 @@ let webauthn: typeof import("@/lib/webauthn");
       prisma = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) });
       await prisma.$connect();
       webauthn = await import("@/lib/webauthn");
+      passkeySignIn = await import("@/lib/passkey-sign-in");
 
       await prisma.member.deleteMany({ where: { id: MEMBER } });
       await prisma.member.create({
@@ -124,6 +129,56 @@ let webauthn: typeof import("@/lib/webauthn");
       });
       const credentials = await prisma.webAuthnCredential.count({ where: { memberId: MEMBER } });
       expect(credentials).toBeGreaterThan(0);
+    });
+
+    it("lets one of two concurrent null-member challenge claims succeed", async () => {
+      const challenge = `race-4614-null-${randomUUID()}`;
+      await prisma.webAuthnChallenge.create({
+        data: {
+          memberId: null,
+          challenge,
+          purpose: "authentication",
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      const [first, second] = await Promise.all([
+        passkeySignIn.consumeDiscoverableSignInChallenge(challenge),
+        passkeySignIn.consumeDiscoverableSignInChallenge(challenge),
+      ]);
+      expect([first, second].filter(Boolean)).toHaveLength(1);
+    });
+
+    it("does not let a member-bound claim delete a null-member challenge", async () => {
+      const challenge = `race-4614-bound-${randomUUID()}`;
+      await prisma.webAuthnChallenge.create({
+        data: {
+          memberId: null,
+          challenge,
+          purpose: "authentication",
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      expect(
+        await webauthn.consumeWebAuthnChallenge(MEMBER, challenge, "authentication"),
+      ).toBe(false);
+      const still = await prisma.webAuthnChallenge.findUnique({ where: { challenge } });
+      expect(still?.memberId).toBeNull();
+    });
+
+    it("lets one of two concurrent ticket claims succeed", async () => {
+      const issued = issueActionToken();
+      await prisma.webAuthnSignInTicket.create({
+        data: {
+          memberId: MEMBER,
+          tokenHash: issued.tokenHash,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      const [first, second] = await Promise.all([
+        passkeySignIn.claimPasskeySignInTicket(issued.token),
+        passkeySignIn.claimPasskeySignInTicket(issued.token),
+      ]);
+      expect([first, second].filter((id) => id === MEMBER)).toHaveLength(1);
     });
   },
 );

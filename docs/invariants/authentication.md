@@ -13,8 +13,9 @@ per-account limits on password-reset and sign-in-link requests, anything that
 keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
 `sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
-passkey used as a second sign-in step, how an authenticator-app code is
-accepted, or how an email builds or places a single-use link.
+passkey used as a second sign-in step, a passkey used to sign in without a
+password, how an authenticator-app code is accepted, or how an email builds
+or places a single-use link.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -85,7 +86,8 @@ This file holds only the rules.
   budget** (#4640). Change-password uses the authenticated member's stored
   email after session validation; a refused claim answers HTTP 429 with
   `LOGIN_THROTTLED` without comparing the password. Emailed sign-in links, Google, two-factor code
-  entry and lodge PIN sign-in are unaffected by this per-account count.
+  entry, lodge PIN sign-in and passkey sign-in are unaffected by this per-account count.
+  Passkey sign-in uses its own address limiter (`INV-AUTH-016`), not this budget.
   Emailed sign-in links and Google share the Auth.js address limit
   (`INV-AUTH-011`); two-factor code entry and lodge PIN sign-in have their own.
 - **A store failure never becomes a sign-in outage.** The claim falls back to a
@@ -187,9 +189,9 @@ This file holds only the rules.
   fails closed. Rolled back, it passes without reading the session.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
-  still owed.** An email factor is not owed. An authenticator-app or passkey
-  sign-in writes it. Enrolment (`TOTP_ENROLMENT`, `EMAIL_ENROLMENT`) writes
-  no proof time.
+  still owed.** An email factor is not. An authenticator-app sign-in writes
+  it, as does the passkey button alone (kind `PASSKEY`,
+  `INV-AUTH-016`). Enrolment writes no proof time.
   An emailed link, Google, a recovery code and an emailed code do not; none
   clears an existing stamp. The `jwt` callback in
   [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
@@ -389,3 +391,33 @@ This file holds only the rules.
   `token-email-sender-census.test.ts` enforces this entry. The threat and the
   limits are in
   [`SECURITY.md`](../SECURITY.md#single-use-links-in-email-inv-auth-015).
+
+## INV-AUTH-016
+
+- **A passkey saved on the profile can sign in by itself** (#4614). The button
+  on `/login` asks the device for a discoverable passkey. Options
+  (`POST /api/auth/passkey/options`) take no email and do not look up a member.
+  The challenge is stored for two minutes with a null member. Registration
+  already requires a resident key (`INV-AUTH-009`); saved keys are not registered
+  again.
+- **Every refusal before a valid proof is one body,**
+  `{"error":"PASSKEY_SIGN_IN_FAILED"}`. That covers a cancelled prompt, an
+  unknown key, an expired challenge, and an inactive, deleted, login-disabled
+  or kiosk account. The kiosk test is `isKioskSessionMember`. An unverified
+  email and a forced password change are named only after the assertion has
+  been checked, as `EMAIL_NOT_VERIFIED` and `PASSWORD_CHANGE_REQUIRED`. A
+  failure issues no ticket.
+- **The check consumes the null-member challenge, then loads the credential,
+  then requires user verification.** A user handle, when the authenticator
+  sends one, must be that member's id. A missing handle is accepted. The
+  counter then advances by the same compare-and-set as the second step
+  (`INV-AUTH-009`).
+- **The session is minted from a one-minute ticket, stored only as a hash.**
+  A second present deletes nothing. The verify route does not mint the
+  session. After `refreshSessionToken`, the `jwt` callback records kind
+  `PASSKEY` and sets both verified flags, so this sign-in is the officer
+  challenge as well as the club's second step (`INV-AUTH-012`). It does not
+  send anyone to `/login/verify`. It starts the five-minute clock
+  (`INV-AUTH-008`).
+- **The two routes share `passkeySignIn`:** 10 attempts per 15 minutes per
+  address, not the password budget (`INV-AUTH-004`).

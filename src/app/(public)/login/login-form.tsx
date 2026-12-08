@@ -17,7 +17,13 @@ import {
   buildFamilyInviteLoginPath,
 } from "@/lib/family-invite-return-address";
 import { ADDRESS_THROTTLED_CODE, ADDRESS_THROTTLED_MESSAGE, LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
+import { startAuthentication } from "@simplewebauthn/browser";
 import { MagicLinkRequestForm } from "./magic-link-request-form";
+
+const PASSKEY_FAILED =
+  "Couldn't sign in with a passkey. Try again, or use your password.";
+const PASSKEY_WAIT =
+  "Too many sign-in attempts. Please wait a few minutes and try again.";
 
 // The login query params (verified / verifyError / emailChanged / callbackUrl)
 // are read on the server and passed in as props. Reading them here via
@@ -86,6 +92,9 @@ export function LoginForm({
   const [loading, setLoading] = useState(false);
   const focusReturn = useActionFocusReturn();
   const [emailNotVerified, setEmailNotVerified] = useState(false);
+  const [passkeyNotice, setPasskeyNotice] = useState<
+    "failed" | "unverified" | "password" | null
+  >(null);
   const [resendLoading, setResendLoading] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
   // #2264 — the example address sits below the box, not greyed inside it where
@@ -170,8 +179,10 @@ export function LoginForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setEmailNotVerified(false);
+    setPasskeyNotice(null);
     setResendSuccess(false);
     focusReturn.capture();
     setLoading(true);
@@ -228,6 +239,93 @@ export function LoginForm({
       setError("Something went wrong. Please try again.");
       setLoading(false);
       focusReturn.release();
+    }
+  }
+
+  async function signInWithPasskey() {
+    if (loading) return;
+    setError("");
+    setEmailNotVerified(false);
+    setPasskeyNotice(null);
+    setLoading(true);
+    try {
+      const optionsResponse = await fetch("/api/auth/passkey/options", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (optionsResponse.status === 429) {
+        setError(PASSKEY_WAIT);
+        setLoading(false);
+        return;
+      }
+      if (!optionsResponse.ok) {
+        setPasskeyNotice("failed");
+        setLoading(false);
+        return;
+      }
+      const options: unknown = await optionsResponse.json();
+      const assertion = await startAuthentication({
+        optionsJSON: options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
+      });
+      const verifyResponse = await fetch("/api/auth/passkey/verify", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response: assertion }),
+      });
+      if (verifyResponse.status === 429) {
+        setError(PASSKEY_WAIT);
+        setLoading(false);
+        return;
+      }
+      const verifyBody = (await verifyResponse.json().catch(() => null)) as {
+        ticket?: string;
+        error?: string;
+        code?: string;
+      } | null;
+      if (verifyBody?.code === "EMAIL_NOT_VERIFIED") {
+        setPasskeyNotice("unverified");
+        setLoading(false);
+        return;
+      }
+      if (verifyBody?.code === "PASSWORD_CHANGE_REQUIRED") {
+        setPasskeyNotice("password");
+        setLoading(false);
+        return;
+      }
+      if (!verifyResponse.ok || typeof verifyBody?.ticket !== "string") {
+        setPasskeyNotice("failed");
+        setLoading(false);
+        return;
+      }
+      const result = await signIn("passkey", {
+        ticket: verifyBody.ticket,
+        redirect: false,
+      });
+      if (result?.code === "EMAIL_NOT_VERIFIED" || result?.error === "EMAIL_NOT_VERIFIED") {
+        setPasskeyNotice("unverified");
+        setLoading(false);
+        return;
+      }
+      if (
+        result?.code === "PASSWORD_CHANGE_REQUIRED" ||
+        result?.error === "PASSWORD_CHANGE_REQUIRED"
+      ) {
+        setPasskeyNotice("password");
+        setLoading(false);
+        return;
+      }
+      if (result?.error) {
+        setPasskeyNotice("failed");
+        setLoading(false);
+        return;
+      }
+      // The passkey is both steps, so this does not ask /login/verify.
+      // loading stays true through the navigation.
+      window.location.assign(await resolvePostAuthLanding());
+    } catch {
+      setPasskeyNotice("failed");
+      setLoading(false);
     }
   }
 
@@ -294,6 +392,33 @@ export function LoginForm({
 
           {error && (
             <Alert variant="error">{error}</Alert>
+          )}
+
+          {passkeyNotice === "failed" && (
+            <Alert variant="error">{PASSKEY_FAILED}</Alert>
+          )}
+
+          {passkeyNotice === "unverified" && (
+            <Alert variant="warning" title="Please verify your email">
+              <p>
+                Check your inbox for a verification email. Click the link to verify your account.
+              </p>
+            </Alert>
+          )}
+
+          {passkeyNotice === "password" && (
+            <Alert variant="warning" title="Set a new password to continue">
+              <p>
+                Your account needs a password change before you can sign in. Use{" "}
+                <Link
+                  href="/forgot-password"
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  Forgot password
+                </Link>{" "}
+                to set a new one, then sign in.
+              </p>
+            </Alert>
           )}
 
           {emailNotVerified && (
@@ -366,6 +491,15 @@ export function LoginForm({
         <CardFooter className="flex flex-col gap-4">
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? "Signing in..." : "Sign in"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={loading}
+            onClick={() => void signInWithPasskey()}
+          >
+            Sign in with a passkey
           </Button>
 
           <p className="text-sm text-center text-muted-foreground">

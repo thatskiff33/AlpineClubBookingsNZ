@@ -743,6 +743,7 @@ model Member {
   webAuthnCredentials                        WebAuthnCredential[]
   mcpGrants                                  McpGrant[]
   webAuthnChallenges                         WebAuthnChallenge[]
+  webAuthnSignInTickets                      WebAuthnSignInTicket[]
   subscriptions                              MemberSubscription[]
   memberSubscriptionsManuallyPaid            MemberSubscription[]                    @relation("MemberSubscriptionManualPaidBy")
   membershipChargesReceived                  MembershipSubscriptionCharge[]          @relation("MembershipChargeRecipient")
@@ -1080,13 +1081,32 @@ model WebAuthnCredential {
 
 // Single-use WebAuthn challenge. The plaintext is what the ceremony signed;
 // it is not a secret (the browser already holds it) and it lives two minutes.
+// memberId is null for a discoverable sign-in (#4614): that ceremony does not
+// know the member until the passkey is checked. Registration and the second
+// step still name the member. A member-bound claim cannot match a null row.
 model WebAuthnChallenge {
   id        String                   @id @default(cuid())
-  memberId  String
+  memberId  String?
   challenge String                   @unique
   purpose   WebAuthnChallengePurpose
   expiresAt DateTime
   createdAt DateTime                 @default(now())
+
+  member Member? @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+  @@index([expiresAt])
+}
+
+// One-minute ticket after a discoverable passkey has been checked (#4614).
+// Only the hash is stored. The sign-in deletes the row; the ticket alone
+// does not mint a session. It dies with the member.
+model WebAuthnSignInTicket {
+  id        String   @id @default(cuid())
+  memberId  String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
   member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
 

@@ -689,6 +689,31 @@ free guessing oracle.
 - **During a blue/green cutover the old slot has no stamp and no check.** The
   migration only adds the challenge table. Draining code never reads it.
 
+## Passkey sign-in (#4614)
+
+Audience: Operator, Developer.
+
+**Why.** A passkey saved on the profile can sign the member in by itself.
+The sign-in page always shows **Sign in with a passkey**. It does not ask
+for an email, and it does not send the member to a second page. For an
+officer who must use an app or a passkey, this sign-in is that challenge.
+
+**What.** The options request looks up no member and stores a two-minute
+challenge with no member on it. The check consumes that challenge before it
+loads the credential, and it requires the device to verify the person. The
+answer is a ticket that lasts one minute and is stored only as a hash. The
+session is created from that ticket. Failures before a valid passkey all
+look the same, including a cancelled prompt, an unknown key, and a kiosk
+account. An unverified email and a forced password change are named only
+after the passkey has already worked. The two routes share an address limit
+of 10 attempts per 15 minutes. That limit is not the password throttle.
+Keys already saved keep working as a second step; they are not registered
+again. This sign-in starts the five-minute "Confirm it's you" clock.
+
+**Stated limits.** The ticket travels in the JSON response; only its hash
+is stored. The challenge itself is the plaintext the browser already holds,
+as for every other passkey ceremony.
+
 ## Single-use authenticator codes (#5610)
 
 Audience: Operator, Developer.
