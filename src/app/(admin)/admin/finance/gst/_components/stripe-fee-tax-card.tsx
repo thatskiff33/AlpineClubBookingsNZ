@@ -10,10 +10,12 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Radio } from "@/components/ui/radio"
 import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON, useFullAdminEditAccess } from "@/hooks/use-admin-area-edit-access"
-import { loadRefusalFromResponse, saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
+import { loadRefusalFromResponse, saveRefusalFromBody, useSectionEditState } from "@/hooks/use-section-edit-state"
+import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message"
 import {
   DEFAULT_STRIPE_FEE_TAX_TREATMENT,
   isStripeFeeTaxTreatment,
+  STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE,
   type StripeFeeTaxTreatment,
 } from "@/lib/stripe-fee-tax-treatment"
 
@@ -86,9 +88,18 @@ export function StripeFeeTaxCard() {
           ...(needsDrain ? { previousColourDrained: true } : {}),
         }),
       })
-      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK)
-      const payload = (await response.json()) as { treatment?: unknown; warning?: unknown }
-      if (typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
+      const payload = (await readApiErrorBody(response)) as { treatment?: unknown; warning?: unknown } | null
+      if (!response.ok) {
+        // This route's unreadable-history answer is 503 with an officer
+        // sentence. Every other 5xx stays the card's own fallback, so a proxy
+        // or a database fault does not put its text on the page.
+        const message = apiErrorMessageFromBody(payload, "")
+        if (response.status === 503 && message === STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE) {
+          throw new ApiRefusalError(message)
+        }
+        throw saveRefusalFromBody(response.status, payload, SAVE_FALLBACK)
+      }
+      if (!payload || typeof payload.treatment !== "string" || !isStripeFeeTaxTreatment(payload.treatment)) throw new Error(SAVE_FALLBACK)
       const warning = typeof payload.warning === "string" ? payload.warning : undefined
       return {
         treatment: payload.treatment,

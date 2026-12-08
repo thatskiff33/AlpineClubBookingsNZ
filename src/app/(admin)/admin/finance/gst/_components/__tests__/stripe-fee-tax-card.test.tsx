@@ -3,8 +3,9 @@
 import "@testing-library/jest-dom/vitest"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
+import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
+import { STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE } from "@/lib/stripe-fee-tax-treatment"
 
 /**
  * The Stripe fee GST card (#4520): the choice loads read-only, Edit reveals
@@ -86,6 +87,27 @@ describe("the Stripe fee GST choice", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /adviser/ }))
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     expect(await screen.findByText(/nothing to save/)).toBeInTheDocument()
+  })
+
+  it("shows an unreadable GST history in the server's words", async () => {
+    serve("STRIPE_FEES", { status: 503, body: { error: STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE } })
+    render(<StripeFeeTaxCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Post the tax as input GST" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /adviser/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByText(STRIPE_FEE_TAX_HISTORY_UNREADABLE_MESSAGE)).toBeInTheDocument()
+  })
+
+  it("keeps some other server fault off the card", async () => {
+    serve("STRIPE_FEES", { status: 503, body: { error: "connect ECONNREFUSED 10.0.0.5:5432" } })
+    render(<StripeFeeTaxCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Post the tax as input GST" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /adviser/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByText("Could not save the Stripe fee GST choice.")).toBeInTheDocument()
+    expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument()
   })
 
   it("asks for the previous version to have finished before saving input GST while recording is on", async () => {
