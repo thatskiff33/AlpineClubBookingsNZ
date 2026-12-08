@@ -58,7 +58,9 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
   const clock = await resolveStripeProviderFactClock();
   if (clock.inactive !== null) return { outcome: "journal-inactive", detail: clock.inactive };
 
-  const candidates = await readStripeProviderFactCandidates(prisma, { limit, currency: clock.currency });
+  const candidates = await readStripeProviderFactCandidates(prisma, {
+    limit, currency: clock.currency, payoutsFrom: postingSwitch.payoutsFrom,
+  });
   const ids = candidates.facts.flatMap((fact) => [fact.paymentIntentId, fact.sourceId]).filter((id): id is string => Boolean(id));
   const context = {
     journalledEventKeys: candidates.journalledEventKeys,

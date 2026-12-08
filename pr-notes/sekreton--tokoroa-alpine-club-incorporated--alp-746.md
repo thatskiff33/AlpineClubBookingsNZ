@@ -4,7 +4,10 @@
 
 ## Plan Deviation
 
-None — no material deviation as `docs/agents/ISSUE_WORKFLOW.md` → "Plan deviation" defines it, so none needs an owner link. Recorded for review, each the lane's choice, not an owner decision: (1) R17 posts the whole paid payout (lane choice, 8 Dec 2026, the recommended option), and none created before the journal's first R06, so a back-fill never posts payouts of money the journal never held; the design's R17 row says so and is easy to revisit. (2) The bank leg carries the payout's `amount`, not `net`, so a fee Stripe charges on a payout itself is never counted as money the bank received; it stays listed in the clearing report. (3) The invariant is `INV-MONEY-056`: main's member-credit engine (#4517, M5a) took 054 and 055 first, so this branch renumbered on merging main. (4) #4520 could not be read at source in this session (hidden); its decisions (11 Nov: M8 as designed, then the interim poster #4997; 27 Oct: no input-GST leg; 1 Nov: Payment Link payments listed, not journalled) are taken from ALP-223's recorded plan and the lane brief.
+- The postings ship behind a default-off `StripeProviderPostingSettings` row the approved plan did not name, so the job stays inert until the sandbox recordings exist and the owner settles the whole-payout question and the fee's tax treatment. Lane choice on the review of #5777; those questions are not owner decisions.
+- R17 posts the whole paid payout as the lane's interim choice (8 Dec 2026). That is an open question for the owner and it gates turning the switch on. A payout is posted only from the instant frozen when the switch is first turned on; that instant does not move, so a later back-fill does not start posting older payouts. A payout after that instant can still contain money the journal never held. Not an owner decision. #5777
+- The bank leg of a payout carries the payout's amount, not its net, so a fee Stripe charges on the payout itself is not money the bank received. Lane choice on the review of #5777, not an owner decision.
+- The invariant is `INV-MONEY-056` because main's member-credit engine (#4517) already uses 054 and 055. #4517
 
 ## Concurrency And Lock Impact
 

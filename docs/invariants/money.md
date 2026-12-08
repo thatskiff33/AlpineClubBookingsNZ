@@ -1349,8 +1349,9 @@ a member capture or refund only once that item's R06 or R12 is in the journal,
 in the journal's currency: one Stripe fees leg per `fee_details` component,
 either side, against one Stripe clearing leg. Stripe's `tax` component is a fee
 leg, never member GST. R17 posts Dr Bank, Cr Stripe clearing for a payout's
-amount once its stored head is PAID, a manual payout included, never for one
-created before the journal's first R06, and its return the opposite only after
+amount once its stored head is PAID, a manual payout included, and only when
+the payout was created on or after the instant frozen the first time these
+postings were turned on (that instant does not move), and its return the opposite only after
 that R17. A dispute, a payment the app did not create
 and a fee charged on its own post nothing. The plan builder refuses any other
 shape for a FEE or a provider-fact TRANSFER: no debtor, obligation or

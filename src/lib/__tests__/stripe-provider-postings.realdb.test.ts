@@ -144,7 +144,7 @@ function stripe(fake: StripeFake) {
 
   it("posts a payout only once Stripe says PAID, its return only after its R17, and a manual payout too", async () => {
     const fake = new StripeFake(P);
-    // A day before the journal's first R06: a back-filled payout of money the journal never held.
+    // A day before the frozen payout start. A later back-fill must not start posting it.
     fake.advance(-86_400);
     const old = fake.payout("old", { automatic: false, amount: 700 });
     fake.advance(86_400);

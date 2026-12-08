@@ -20,8 +20,8 @@ import type { MemberMoneyPosting } from "./store";
  * - R17, `TRANSFER`: a PAID payout, clearing to the bank, for the payout's
  *   amount; and its return (`payout_failure`, `payout_cancel`), the opposite,
  *   once the payout's R17 is in the journal. The whole payout is posted, not
- *   only the member part of it: a lane choice (8 Dec 2026), not an owner
- *   decision, recorded in the design's R17 row.
+ *   only the member part of it: the lane's interim choice (8 Dec 2026), an
+ *   open question for the owner, and it gates turning the postings on.
  *
  * Each is keyed by the balance transaction's own id (`memberMoneyEventKeys`),
  * so a fact posts once whatever reads it, and never by amount or time.
@@ -60,8 +60,9 @@ const prefix = {
  *
  * - a member item's fee, only once its R06 (`capture:<intent>`) or R12 (`refund:<refund>`) is in the journal, so a
  *   fee that arrives before its capture waits for it;
- * - a payout's own transaction, only once its stored head is PAID (a manual payout included), and never one created
- *   before the journal's first R06: a back-filled older payout carried money the journal never held;
+ * - a payout's own transaction, only once its stored head is PAID (a manual payout included), and only when it was
+ *   created on or after `payoutsFrom`, the instant frozen the first time the postings were turned on. That instant
+ *   does not move, so a later back-fill does not start posting older payouts;
  * - a payout returned, only once that payout's R17 is in the journal.
  *
  * A read; the existence checks read committed, immutable events, so a posting a concurrent run makes is at worst
@@ -69,13 +70,15 @@ const prefix = {
  */
 export async function readStripeProviderFactCandidates(
   db: Db,
-  { limit, currency }: { limit: number; currency: string },
+  { limit, currency, payoutsFrom }: { limit: number; currency: string; payoutsFrom: Date | null },
 ): Promise<StripeProviderFactCandidates> {
   const eventExists = (keyPrefix: string, id: Prisma.Sql) =>
     Prisma.sql`EXISTS (SELECT 1 FROM "MemberMoneyEvent" m WHERE m."eventKey" = ${keyPrefix}::text || ${id})`;
   const captureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.capture);
   const refundTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.refund);
   const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
+  // Null means the switch was turned on without a frozen start: post no payout until one is stored.
+  const payoutOnOrAfter = payoutsFrom ? Prisma.sql`e."stripeCreatedAt" >= ${payoutsFrom}` : Prisma.sql`FALSE`;
   // Raw only for the anti-join Prisma cannot express; it names ids and kinds, and the rows are read typed below.
   const found = decodeRawRows(await db.$queryRaw`
     SELECT e.id,
@@ -88,8 +91,7 @@ export async function readStripeProviderFactCandidates(
       OR (e.type = 'payout'
         AND EXISTS (SELECT 1 FROM "StripePayout" p WHERE p.id = e."payoutId" AND p.status = 'PAID')
         AND NOT ${eventExists(prefix.payout, Prisma.sql`e.id`)}
-        -- Not before the journal's first R06: an older payout carried money the journal never held (M9 adopts it).
-        AND e."stripeCreatedAt" >= (SELECT min(c."effectiveAt") FROM "MemberMoneyEvent" c WHERE starts_with(c."eventKey", ${prefix.capture}::text)))
+        AND ${payoutOnOrAfter})
       OR (e.type IN (${failureTypes})
         AND NOT ${eventExists(prefix.payoutReturn, Prisma.sql`e.id`)}
         AND EXISTS (SELECT 1 FROM "StripeBalanceTransactionEvidence" o

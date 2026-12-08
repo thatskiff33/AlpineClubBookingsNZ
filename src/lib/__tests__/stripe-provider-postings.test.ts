@@ -36,4 +36,14 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     expect(mockRead).not.toHaveBeenCalled();
     expect(mockPost).not.toHaveBeenCalled();
   });
+
+  it("passes the frozen payout start into the candidate read", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({}) });
+    mockRead.mockResolvedValue({ facts: [], truncated: false, journalledEventKeys: new Set(), reversedEventKeys: new Set() });
+    await postStripeProviderFacts();
+    expect(mockRead).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ payoutsFrom, currency: "NZD" }));
+    expect(mockPost).not.toHaveBeenCalled();
+  });
 });

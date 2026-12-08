@@ -2555,10 +2555,13 @@ whole and how a Stripe fee's tax is treated. Only then run
 cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted
-payout, once (`INV-MONEY-056`). A payout created before the journal's first
-card capture entry is never posted, so back-filling old evidence with
-`member-money:stripe-evidence --since` posts no old payouts; the report lists
-them. Background Jobs shows it as "Stripe fee and
+payout, once (`INV-MONEY-056`). `--enable` freezes the payout start at that
+moment, or at `--from`, and a later run does not move it. A payout created
+before that instant is never posted. Back-filling older evidence with
+`member-money:stripe-evidence --since` does not move the start, so it does not
+begin posting payouts from before it; a payout after the start can still
+contain money the journal never held, and the clearing report lists what this
+posting does not cover. Background Jobs shows it as "Stripe fee and
 payout postings". A warning there names each refused balance transaction and
 why: a stored fee whose components do not add up, or a posting that conflicts
 with one already in the journal. These are retried every run and never stop
