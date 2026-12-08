@@ -11,7 +11,7 @@ reason: the palette's landing entries and the hub-menu call are the only
   this change is not allowed to move.
 
 file: src/lib/admin-permissions.ts
-lines: 783
+lines: 782
 reason: a hub root is an exception inside the one path-admission function,
   and a path under that root which is not a page stays on the same function.
   The #2984 exclusion (a named any-admin page, or a finance page in another

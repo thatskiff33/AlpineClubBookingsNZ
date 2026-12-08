@@ -50,7 +50,6 @@ import { SYSTEM_HUB } from "./hubs/system";
 import { SETTINGS_HUB } from "./hubs/settings";
 
 export { ADMIN_RETIRED_PAGES };
-export { isHubRootLanding } from "./define";
 
 /** The hubs, in menu order: the order the owner approved on #4468. */
 export const ADMIN_HUBS = [

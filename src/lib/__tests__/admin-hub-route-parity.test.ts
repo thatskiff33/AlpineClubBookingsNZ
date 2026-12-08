@@ -22,8 +22,7 @@ import {
 } from "@/config/feature-routes";
 import type { FeatureFlagKey } from "@/config/schema";
 import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs";
-import { isHubRootLanding } from "@/lib/admin-hubs/define";
-import { hubRoot, type AdminHubPage } from "@/lib/admin-hubs/define";
+import { hubRoot, isHubRootLanding, type AdminHubPage } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
   ADMIN_PAGE_MODULE_GATES,

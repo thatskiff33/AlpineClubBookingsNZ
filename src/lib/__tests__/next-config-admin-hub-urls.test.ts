@@ -15,9 +15,9 @@ import { ASSET_NOT_FOUND_PATH, ASSET_NOT_FOUND_REWRITES } from "@/lib/asset-url-
 import {
   ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
-  isHubRootLanding,
   isInexactAdminPagePath,
 } from "@/lib/admin-hubs";
+import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { toPosix } from "../../../scripts/audit/ts-call-site-scan";
 

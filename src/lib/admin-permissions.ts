@@ -569,7 +569,6 @@ function destinationOpensItsHubRoot(
   matrix: AdminPermissionMatrix,
   destination: AdminMenuDestination,
 ): boolean {
-  if (isInexactAdminPagePath(destination.href)) return false;
   if (isAnyAdminAdmissionPath(destination.href)) return false;
   const requirement = getAdminRouteRequirement(destination.href, "GET");
   if (!requirement) return false;
