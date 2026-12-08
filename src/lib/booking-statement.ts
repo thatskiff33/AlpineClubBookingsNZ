@@ -1,8 +1,9 @@
 /**
  * THE BOOKING STATEMENT (#5292), as plain data: one PDF for a booking on a
  * club that uses Xero, with the invoice, each credit note, the payments and the
- * balance (owner decisions of 17 Nov 2026 on PR #5201, point 4, and of 20 Nov
- * 2026 on #5066).
+ * balance. Two contributor relays put the statement into #5292 (PR #5201,
+ * 17 Nov 2026; #5066, 20 Nov 2026); what it holds and leaves out is the lane's
+ * choice from the ALP-758 plan, not an owner decision.
  *
  * Its figures are the booking page's Invoice and credits card's, row for row:
  * `bookingInvoiceSummaryRows` over the same `bookingInvoiceSummary` (`INV-SSOT`, `INV-MONEY`), never re-summed or

@@ -614,8 +614,9 @@ describe("prepareBookingInvoiceDownload", () => {
           source: "APP",
           xeroInvoiceNumber: "INV-0042",
           documentDate: "1 July 2026",
-          // The "Booking total" and "Change fees" rows, as printed.
-          totalCents: 20_000,
+          // The "Booking total" and "Change fees" rows, as printed; not named
+          // totalCents, which on the generated invoice includes the change fee.
+          bookingTotalCents: 20_000,
           changeFeeCents: 1_500,
           balanceCents: 4_500,
           balanceWhen: "NOW",

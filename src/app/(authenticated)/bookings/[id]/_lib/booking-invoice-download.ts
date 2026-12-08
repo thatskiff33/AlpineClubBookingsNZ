@@ -71,8 +71,8 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * client; the credit-note route serves only an id in the offer's list, so it
  * cannot fetch an arbitrary credit note.
  *
- * THE STATEMENT (#5292; owner decisions of 17 Nov 2026 on PR #5201 and of
- * 20 Nov 2026 on #5066). One PDF of the invoice number, each credit note, the
+ * THE STATEMENT (#5292, which contributor relays on PR #5201 and #5066 put the
+ * statement into; its design is the lane's choice from the ALP-758 plan). One PDF of the invoice number, each credit note, the
  * payments and the balance, served only beside Xero's invoice (`XERO_INVOICE`),
  * so it has exactly the invoice's audience and every refusal is the same "not
  * found". The app renders it from the page's own readers
@@ -342,12 +342,14 @@ async function fetchServedDocument(
       kind: "BODY",
       body: statement.body,
       // What the club issued: the document's date and the figures it
-      // printed, each as its own row shows it.
+      // printed, each as its own row shows it. `bookingTotalCents` is the
+      // printed "Booking total" without the change fee, so it is not named
+      // like the generated invoice's `totalCents` (total plus change fee).
       metadata: {
         source: "APP",
         xeroInvoiceNumber: served.invoiceNumber,
         documentDate: statement.data.documentDate,
-        totalCents: statement.summary.totalCents,
+        bookingTotalCents: statement.summary.totalCents,
         changeFeeCents: statement.summary.changeFeeCents,
         balanceCents: statement.summary.balanceCents,
         balanceWhen: statement.summary.balanceWhen,

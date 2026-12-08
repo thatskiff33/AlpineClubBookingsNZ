@@ -4310,8 +4310,9 @@ page and all three routes, so none can serve what the page does not offer.
   a period recorded as not registered gets the document. The schedule is read
   strictly: a failed read offers nothing and the download answers 503. See
   `src/lib/booking-invoice.ts`.
-- **The statement** (#5292; owner decisions of 17 Nov 2026 on PR #5201 and
-  20 Nov 2026 on #5066). Beside Xero's invoice (`XERO_INVOICE` only), the page
+- **The statement** (#5292, which contributor relays on PR #5201, 17 Nov 2026,
+  and #5066, 20 Nov 2026, put the statement into; what it holds is the lane's
+  choice from the ALP-758 plan, not an owner decision). Beside Xero's invoice (`XERO_INVOICE` only), the page
   also offers one PDF titled "Statement" (`GET /api/bookings/[id]/invoice/statement`):
   the invoice number, the summary's rows exactly as the card shows them
   (`bookingInvoiceSummaryRows` over `resolveBookingInvoiceAccount`), each
