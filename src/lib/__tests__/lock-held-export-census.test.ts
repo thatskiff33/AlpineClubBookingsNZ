@@ -13,6 +13,9 @@ const INSPECTORS = new Map([
   ["src/lib/member-credit-ledger-lock.ts", "assertMemberCreditLedgerLockHeld"],
 ]);
 
+// The one `pg_locks` filter every inspector asks through (INV-SSOT-001).
+const SESSION_KEY_PROBE = "src/lib/advisory-key-held.ts";
+
 // The only helpers trusted to read nothing but a lodge key (INV-LOCK-003).
 const KEY_RESOLVERS = new Set(["futurePartnerShareAllocationLodgeIds", "resolveBedLodgeIdForLock"]);
 const KEY_FINDERS = new Set(["findUnique", "findFirst", "findMany"]);
@@ -168,6 +171,19 @@ describe("caller-held lock export census", () => {
     const rows = new Set([...refusal.matchAll(/^\s*name: "(\w+)/gm)].map((match) => match[1]));
     expect(checked.length).toBeGreaterThan(0);
     expect(checked.filter((name) => !rows.has(name)), "add each to lock-held-writer-refusal.test.ts").toEqual([]);
+  });
+  it("has each inspector ask the one session-key probe, and nothing else read pg_locks", () => {
+    for (const [file, name] of INSPECTORS) {
+      const code = blankLiterals(fs.readFileSync(file, "utf8"));
+      const start = code.indexOf(`export async function ${name}(`);
+      const end = code.indexOf("\nexport ", start + 1);
+      const body = code.slice(start, end < 0 ? undefined : end);
+      expect(start, `${name} is missing from ${file}`).toBeGreaterThanOrEqual(0);
+      expect(body, `${name} must call isAdvisoryKeyHeldBySession (INV-SSOT-001)`).toContain("await isAdvisoryKeyHeldBySession(");
+    }
+    const readers = sources("src").map((file) => file.split(path.sep).join("/"))
+      .filter((file) => fs.readFileSync(file, "utf8").includes("pg_locks"));
+    expect(readers, "read pg_locks through isAdvisoryKeyHeldBySession (INV-SSOT-001)").toEqual([SESSION_KEY_PROBE]);
   });
   it.each([
     "export async function writerWithLocksHeld() { await read(); }",

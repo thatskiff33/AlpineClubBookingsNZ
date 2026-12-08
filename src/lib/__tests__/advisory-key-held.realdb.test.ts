@@ -115,7 +115,8 @@ describe.skipIf(!RUN)("caller-held advisory key checks in PostgreSQL", () => {
     }, { timeout: 15_000 });
   });
 
-  it.each(["per-lodge capacity key", "member credit-ledger key"])("%s: a shared hold is not writer exclusion", async (name) => {
+  // The global check accepted a shared hold until its filter was shared (drift: nothing takes key 1 shared).
+  it.each(["global key 1", "per-lodge capacity key", "member credit-ledger key"])("%s: a shared hold is not writer exclusion", async (name) => {
     const subject = all.find((s) => s.name === name)!;
     await db.$transaction(async (tx) => {
       await subject.takeShared(tx);

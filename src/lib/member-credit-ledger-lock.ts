@@ -1,7 +1,6 @@
-import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { Prisma } from "@prisma/client";
 
-import { decodeRawRows } from "@/lib/raw-sql-rows";
+import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
 
 /**
  * THE per-member credit-ledger key (`INV-LOCK-001`, docs/CONCURRENCY_AND_LOCKING.md,
@@ -10,8 +9,6 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
  * A leaf module: the member-money store asserts the key without loading `member-credit.ts`.
  */
 const MEMBER_CREDIT_LOCK_NAMESPACE = "member-credit-ledger";
-
-const MEMBER_CREDIT_HELD_ROW = z.object({ held: z.boolean() });
 
 export class MemberCreditLedgerLockNotHeldError extends Error {
   constructor(readonly memberId: string, readonly context: string) {
@@ -39,26 +36,13 @@ export async function lockMemberCreditLedger(
   `;
 }
 
-/**
- * Inspect the two-int key without acquiring it. PostgreSQL lists a two-int
- * advisory key with `objsubid = 2`, the first int as `classid` and the second
- * as `objid`, each read as an unsigned oid (so a negative hash casts as-is).
- */
+/** Inspect the member's two-int key without acquiring it. */
 export async function assertMemberCreditLedgerLockHeld(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
   memberId: string,
   context: string,
 ): Promise<void> {
-  const returned = await tx.$queryRaw`
-    SELECT EXISTS (
-      SELECT 1 FROM pg_catalog.pg_locks
-      WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND mode = 'ExclusiveLock'
-        AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
-        AND classid = hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})::oid
-        AND objid = hashtext(${memberId})::oid AND objsubid = 2
-    ) AS "held"
-  `;
-  const rows = decodeRawRows(returned, MEMBER_CREDIT_HELD_ROW, "member credit ledger lock held");
-  if (rows[0]?.held !== true) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
+  const key = { pair: [Prisma.sql`hashtext(${MEMBER_CREDIT_LOCK_NAMESPACE})`, Prisma.sql`hashtext(${memberId})`] as const };
+  const held = await isAdvisoryKeyHeldBySession(tx, key, "member credit ledger lock held");
+  if (!held) throw new MemberCreditLedgerLockNotHeldError(memberId, context);
 }
