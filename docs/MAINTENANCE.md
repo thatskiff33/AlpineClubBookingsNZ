@@ -2605,7 +2605,11 @@ per currency:
 
 `coding` names the Xero account each leg kind is sent to: Stripe clearing
 (`stripeBankAccount`), Stripe fees (`stripeFees`, unset unless the club chose
-one) and Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
+one), GST on Stripe fees (`stripeFeeInputGst`, used only when the club posts
+that tax separately; otherwise the report says later fees keep the tax on
+the Stripe fees leg, and that a fee already posted to this account still
+needs its Xero code) and
+Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 
 `payouts` lists each payout created in the range: what it carried (captures,
@@ -2633,9 +2637,17 @@ from before that adds nothing, so start the range on or after that date.
 ships turned off. While `StripeProviderPostingSettings` has no row, or
 `enabled` is false, its cron row records `disabled` and posts nothing; that is
 not a warning on Background Jobs. Leave it off until the owner-captured Stripe
-sandbox recordings exist and the owner has settled whether a payout is posted
-whole and the fee-GST treatment is confirmed. Stripe's `tax` component stays on the fee leg either way. Only then run
-`pnpm run member-money:stripe-postings --enable`. Once it is on, every payments
+sandbox recordings exist, the owner has settled whether a payout is posted
+whole, and the owner has confirmed the fee-GST treatment. That treatment is a
+setting on Finance → GST: by default, and when it has never been set, Stripe's
+tax stays on the fee leg. A Full Admin can instead post that tax to the
+input-GST account, and only a fee whose own date falls in a GST-registered
+period is recorded that way. A club not registered for GST cannot record input
+GST here. `pnpm run member-money:stripe-postings --enable` refuses while that
+second choice is saved, unless `--previous-colour-drained` is passed, because
+an older release cannot read the new account. Saving that choice while
+recording is already on is refused unless the save confirms the same thing.
+Once it is on, every payments
 cycle, after the evidence sweep, the job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted

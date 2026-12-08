@@ -27,6 +27,7 @@ import {
   type ClubTimeZone,
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { countStripeFeeInputGstDatedBetween } from "@/lib/member-money";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 import { prisma } from "@/lib/prisma";
 import { XERO_OUTBOX_ENTRANCE_FEE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -51,7 +52,9 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
  *   earliest, so nothing already made changes under it;
  * - a treatment change starting on or before today must also end by today, and
  *   is refused while any booking, subscription charge or operation-anchored
- *   Xero document anchors in its range
+ *   Xero document anchors in its range, or a Stripe fee already posted as
+ *   input GST is dated in it (the fee's own date, which can be later than
+ *   the booking)
  *   (owner decision A: a charge keeps the treatment it was made under for its
  *   whole life, so its later documents must agree with those already sent).
  *   That is what lets a club record its past registrations on an empty club,
@@ -108,6 +111,8 @@ export type ClubTaxWriteRefusal =
     subscriptions: number;
     /** Entrance fee and account-credit Xero documents, which anchor on their own outbox operation. */
     xeroOperations: number;
+    /** Stripe fee events (`stripe-fee:`) with an input-GST leg whose own club date falls in the range. */
+    stripeFeeInputGst: number;
   }
   | { refused: "return-record-missing" }
   | { refused: "xero-code-missing" }
@@ -231,7 +236,10 @@ const OPERATION_ANCHORED_QUEUE_TYPES = [XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTB
  * charge rows' and its own `createdAt`, the two anchors its documents take;
  * and a document with no charge row (the entrance fee, an account-credit
  * grant) by its queued Xero operation's `createdAt`, a retry of which renders
- * under that anchor. A club that never ran Xero has no such operations.
+ * under that anchor. A club that never ran Xero has no such operations. A
+ * Stripe fee already posted as input GST counts on the fee's own club date
+ * (`countStripeFeeInputGstDatedBetween`), so a January fee on a December
+ * booking still blocks un-registering January.
  */
 async function anchoredChargeRefusal(
   tx: Prisma.TransactionClient,
@@ -252,7 +260,13 @@ async function anchoredChargeRefusal(
     const xeroOperations = await tx.xeroSyncOperation.count({
       where: { createdAt, queueType: { in: [...OPERATION_ANCHORED_QUEUE_TYPES] } },
     });
-    if (bookings + charges + subscriptions + xeroOperations > 0) {
+    // The fee's club date, not the booking's. `@db.Date` bounds, one journal read.
+    const stripeFeeInputGst = await countStripeFeeInputGstDatedBetween(
+      tx,
+      dateOnlyInstantOf(range.from),
+      dateOnlyInstantOf(range.until),
+    );
+    if (bookings + charges + subscriptions + xeroOperations + stripeFeeInputGst > 0) {
       return {
         refused: "charges-in-range",
         from: range.from,
@@ -261,6 +275,7 @@ async function anchoredChargeRefusal(
         subscriptionCharges: charges,
         subscriptions,
         xeroOperations,
+        stripeFeeInputGst,
       };
     }
   }

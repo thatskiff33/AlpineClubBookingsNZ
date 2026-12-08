@@ -54,6 +54,7 @@ const h = vi.hoisted(() => {
     membershipSubscriptionCharge: { count: vi.fn(async () => 0) },
     memberSubscription: { count: vi.fn(async () => 0) },
     xeroSyncOperation: { count: vi.fn(async (_args?: { where: unknown }) => 0) },
+    memberMoneyLine: { count: vi.fn(async (_args?: { where: unknown }) => 0) },
     auditLog: { create: vi.fn() },
   };
   return {
@@ -160,6 +161,7 @@ beforeEach(() => {
   h.tx.membershipSubscriptionCharge.count.mockResolvedValue(0);
   h.tx.memberSubscription.count.mockResolvedValue(0);
   h.tx.xeroSyncOperation.count.mockResolvedValue(0);
+  h.tx.memberMoneyLine.count.mockResolvedValue(0);
 });
 
 describe("a change to today's treatment", () => {
@@ -300,6 +302,7 @@ describe("recording the club's history (ALP-757)", () => {
       subscriptionCharges: 0,
       subscriptions: 2,
       xeroOperations: 0,
+      stripeFeeInputGst: 0,
     });
     nothingWritten();
   });
@@ -315,6 +318,32 @@ describe("recording the club's history (ALP-757)", () => {
       subscriptionCharges: 1,
       subscriptions: 0,
       xeroOperations: 0,
+      stripeFeeInputGst: 0,
+    });
+    nothingWritten();
+  });
+
+  it("refuses a past treatment change a Stripe fee already posted as input GST is dated in, even with no booking", async () => {
+    seed({ id: "p1", effectiveFrom: "2026-04-01", returnFrequency: "MONTHLY", accountingBasis: "INVOICE" });
+    h.tx.memberMoneyLine.count.mockResolvedValue(1);
+    await expect(save(unregistered("2020-04-01"))).resolves.toMatchObject({
+      refused: "charges-in-range",
+      from: "2020-04-01",
+      until: "2026-04-01",
+      bookings: 0,
+      stripeFeeInputGst: 1,
+    });
+    // The fee's own club date (`@db.Date`), not the booking's club-midnight instant.
+    expect(h.tx.memberMoneyLine.count).toHaveBeenCalledWith({
+      where: {
+        account: "INPUT_GST",
+        journal: {
+          event: {
+            eventKey: { startsWith: "stripe-fee:" },
+            effectiveDate: { gte: instant("2020-04-01"), lt: instant("2026-04-01") },
+          },
+        },
+      },
     });
     nothingWritten();
   });
@@ -365,6 +394,7 @@ describe("recording the club's history (ALP-757)", () => {
       subscriptionCharges: 0,
       subscriptions: 0,
       xeroOperations: 0,
+      stripeFeeInputGst: 0,
     });
     h.tx.booking.count.mockResolvedValue(0);
     await expect(save(registered("2015-01-01"), "2010-10-01")).resolves.toMatchObject({ changed: true });

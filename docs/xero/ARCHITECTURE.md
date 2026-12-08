@@ -836,7 +836,8 @@ adds up to 5.22) and down 90.00 (11.73 across its lines; their own adds up to
 
 Stripe fees and payouts (#4520, Ledger M8 PR 2) are posted to the member-money
 journal from Stripe's balance evidence, but nothing sends them to Xero yet: the
-interim poster (#4997) or M13 will, coded by `stripeFees`, `stripeBankAccount`
+interim poster (#4997) or M13 will, coded by `stripeFees`, `stripeFeeInputGst`
+(only when the club posts the GST on Stripe's fee separately), `stripeBankAccount`
 and a bank account key not yet registered
 ([`member-money-ledger.md`](../design/member-money-ledger.md), section 10).
 

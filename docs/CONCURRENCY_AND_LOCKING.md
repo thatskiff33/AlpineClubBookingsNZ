@@ -1069,8 +1069,8 @@ statement):
 
 The clearing report (`member-money:stripe-clearing`) writes nothing: it reads
 each payout's composition from Stripe first, then one `READ ONLY`
-`RepeatableRead` snapshot of the evidence, the payout heads and the journal's
-Stripe clearing legs. All proven against real PostgreSQL by
+`RepeatableRead` snapshot of the evidence, the payout heads, the journal's
+Stripe clearing legs, and whether any input-GST leg is posted. All proven against real PostgreSQL by
 `stripe-balance-evidence-sync.realdb.test.ts` and
 `stripe-clearing-report.realdb.test.ts`.
 
@@ -1091,6 +1091,17 @@ return) read committed, immutable events, so a lost race only defers a posting
 to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
 (R06), M4c #4820 (R12), M4d #4998. Proven by
 `stripe-provider-postings.realdb.test.ts`.
+
+The fee-tax treatment on the same settings row (`saveStripeFeeTaxTreatment`,
+Finance → GST) is a lock-free serializable upsert of `feeTaxTreatment` only.
+It never sets `enabled` and writes no journal line. While that row is already
+enabled, saving input GST is refused unless the request confirms the previous
+version has drained; the save re-reads `enabled` inside the transaction. The cron reads that column
+and the GST schedule once, before any fact's transaction, so a save during a
+run applies on the next run. Under input GST, a fee whose own date falls in an
+unregistered period is posted with the tax still on the fee. An unreadable GST
+schedule refuses a fee fact only; a payout and a payout return still post.
+Already-posted fees are not candidates and are not rewritten.
 
 ## The lock families
 

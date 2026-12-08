@@ -429,8 +429,8 @@ home for that explanation and is not repeated here.
   `loadClubTaxSchedule` in
   [`club-tax-settings.ts`](../../src/lib/club-tax-settings.ts) is the one
   reader. An absent `"default"` row means registered at 1500 basis points,
-  Xero code `OUTPUT2`, from 2010-10-01 — the GST-inclusive 15% treatment every
-  Xero document already rendered. Prices are GST-inclusive everywhere, so
+  Xero code `OUTPUT2`, from 2010-10-01 — the GST-inclusive 15% treatment
+  documents already use. Prices are GST-inclusive, so
   "inclusive" is the treatment itself, not a setting.
 - **One reader, one renderer, one answer.** The member-money journal and every
   Xero document resolve the same schedule through the same helpers
@@ -447,9 +447,9 @@ home for that explanation and is not repeated here.
   `saveClubTaxPeriod`/`deleteClubTaxPeriod`
   ([`club-tax-settings-write.ts`](../../src/lib/club-tax-settings-write.ts)),
   reached through `PUT`/`DELETE /api/admin/club-tax` (ALP-757). No charge
-  already made changes treatment: a change to today's treatment starts
-  tomorrow, and a past change must end by today with no booking or
-  subscription anchored in its dates. With Xero on, Xero must carry a changed
+  already made changes treatment: today's change starts tomorrow, and a past
+  change ends by today with no booking, subscription or input-GST Stripe fee
+  (the fee's own date) in its dates. With Xero on, Xero must carry a changed
   code.
   `club-tax-settings-one-writer-census.test.ts` holds every other path to reads.
 - **It is instance-local:** a legal fact about this club, excluded from config
