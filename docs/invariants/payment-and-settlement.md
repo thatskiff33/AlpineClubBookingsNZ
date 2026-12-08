@@ -4274,11 +4274,11 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   `organiser_card_appeal_refund_*`) and pre-#3653 whole-group
   (`group_settlement_refund_recovery_*`). No Nothing left owed, no part close.
 - **Paid another way** (`closeGroupCardRefundPaidAnotherWay`; finance:edit, a
-  note) reads the organiser's PaymentIntent first, outside it. Unreadable,
-  or a moved intent or settlement under the lock: 409, no writes.
-  - Per-joiner: a live refund under the row's key is recorded by the
-    executor's record step; nobody is paid again. A live unkeyed refund of the
-    same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
+  note) reads the organiser's PaymentIntent first, outside it. Unreadable, or
+  moved (intent or settlement) under the lock: 409, no writes.
+  - Per-joiner: a live refund under the row's key, or its answer
+    (`INV-PAY-176`), is recorded by the executor's record step; nobody is
+    paid again. Another unkeyed one of its amount: 409. Else the bank payment: the child's mirror, a COMPLETED
     hand-back, its `BANK_REFUND` line, `REFUNDED` (not on an appeal), no
     `PaymentRefund`; refused while the group cancels.
   - Whole-group: the plan's one unkeyed refund: flip, mirrors with card
@@ -4291,7 +4291,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
     email. All outcomes audited.
 - **Try the card again** (`tryOrganiserChildCardRefundAgain`) re-arms only a
   per-joiner row, marked `rearmedAt` (audited recovery), sending nothing. It refuses (409) an unreadable intent, a
-  live refund under its key, an unkeyed one of its amount, or a moved amount;
+  live refund under its key or its answer, an unkeyed one of its amount, or a moved amount;
   after a refused key it waits out Stripe's window (`organiserChildRearmAt`).
 - **One row, one winner**: `lockDeadCardRefundRow` (`accept`) and
   `deadRowClaimWhere`. No new lock key.
