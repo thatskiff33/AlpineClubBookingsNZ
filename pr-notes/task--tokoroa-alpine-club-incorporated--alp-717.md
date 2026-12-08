@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None
+A note that names a bank hand-back, a paid-another-way close or a refund request is left out of the payment-wide cover. Those notes answer bank cash, so they must not hide a card refund that still has none of its own, or shrink the amount the treasurer is asked to raise. An untagged note still counts: that is the old fold, and the finding stays check-only when those notes already cover the counted card refunds. The recorded row names the invoice (`creditsInvoiceId`). The documented command passes `--booking`, because `--apply` also runs the other safe actions on that booking and sends queued Xero work.
 
 ## Concurrency And Lock Impact
 

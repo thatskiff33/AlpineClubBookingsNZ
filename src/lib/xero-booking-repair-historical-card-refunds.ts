@@ -21,7 +21,9 @@ import { stableDigest } from "@/lib/stable-digest";
 import { formatCents } from "@/lib/utils";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
-import { recoverRefundCreditNoteLinkAmountCents, sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
+import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
+import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
+import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 import type { BookingXeroRepairAction, BookingXeroRepairFinding } from "./xero-booking-repair-types";
 
@@ -52,7 +54,7 @@ export interface HistoricalCardRefundGap {
   refundAmountCents: number;
   /** This refund's amount less its own notes and less what a failed refund's note already answers. */
   ownGapCents: number;
-  /** The payment's counted refunds less every active refund-credit-note link. */
+  /** Counted card refunds less active refund notes that can cover them. A bank hand-back or paid-another-way note is left out. */
   paymentGapCents: number;
   /** What a missing-note finding asks to record: the smaller of the two gaps. For a maybe-covered finding, the own gap. */
   amountCents: number;
@@ -130,9 +132,12 @@ export async function readHistoricalCardRefundGaps(
   }
   if (candidates.length === 0) return [];
 
-  const paymentCovered = await sumCoveredRefundCreditNoteCents(scope.paymentId, db);
+  const notes = await activeRefundNotes(scope.paymentId, db);
+  // A bank hand-back's note, or a paid-another-way close's, answers that bank
+  // cash. Counting it here hid the card refund behind a note that does not cover it.
+  const covering = notes.filter((note) => !note.answersBankRecord);
+  const paymentCovered = covering.reduce((sum, note) => sum + (note.amountCents ?? 0), 0);
   const paymentGapCents = countedTotal - paymentCovered;
-  const otherNotes = await otherActiveRefundNotes(scope.paymentId, db);
   const decoration = options?.decorate ? await decorateLockAndZone() : null;
 
   const gaps: HistoricalCardRefundGap[] = [];
@@ -143,7 +148,9 @@ export async function readHistoricalCardRefundGaps(
     const ownGapCents = refund.amountCents - ownCovered - answered.coverCents;
     if (ownGapCents <= 0) continue;
     const ownNoteIds = await ownNoteIdsOf(scope.paymentId, refund.stripeRefundId, db);
-    const hint = otherNotes.filter((note) => !ownNoteIds.has(note.creditNoteId));
+    const hint = covering
+      .filter((note) => !ownNoteIds.has(note.creditNoteId))
+      .map(({ creditNoteId, creditNoteNumber, amountCents }) => ({ creditNoteId, creditNoteNumber, amountCents }));
     const maybeCovered = paymentGapCents <= 0;
     const amountCents = maybeCovered ? ownGapCents : Math.min(ownGapCents, paymentGapCents);
     const clubDate = decoration ? clubCalendarDateOf(refund.stripeCreatedAt ?? refund.createdAt, decoration.zone) : null;
@@ -192,20 +199,58 @@ async function ownNoteIdsOf(paymentId: string, stripeRefundId: string, db: Pick<
   return new Set(rows.flatMap((row) => (row.xeroObjectId ? [row.xeroObjectId] : [])));
 }
 
-async function otherActiveRefundNotes(
+function namesBankRecord(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (typeof record.handBackTaskId === "string" && record.handBackTaskId.length > 0) ||
+    (typeof record.paidAnotherWayTaskId === "string" && record.paidAnotherWayTaskId.length > 0) ||
+    (typeof record.refundRequestId === "string" && record.refundRequestId.length > 0)
+  );
+}
+
+/** Credit notes whose create row, or hand-made link, names a bank refund rather than a card refund. */
+async function bankRecordCreditNoteIds(
+  paymentId: string,
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
+): Promise<Set<string>> {
+  const rows = await db.xeroSyncOperation.findMany({
+    where: {
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: paymentId,
+    },
+    select: { xeroObjectId: true, requestPayload: true },
+  });
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (!row.xeroObjectId) continue;
+    const parsed = parsePaymentCreditNoteRetryInput(row);
+    if (parsed?.kind === "refund" && (parsed.handBackTaskId || parsed.paidAnotherWayTaskId || parsed.refundRequestId)) {
+      ids.add(row.xeroObjectId);
+    }
+  }
+  return ids;
+}
+
+async function activeRefundNotes(
   paymentId: string,
   db: Pick<Prisma.TransactionClient, "xeroObjectLink" | "xeroSyncOperation">,
-): Promise<HistoricalCardRefundOtherNote[]> {
+): Promise<Array<HistoricalCardRefundOtherNote & { answersBankRecord: boolean }>> {
   const links = await db.xeroObjectLink.findMany({
-    where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: "REFUND_CREDIT_NOTE", active: true },
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId, active: true },
     select: { xeroObjectId: true, xeroObjectNumber: true, metadata: true },
   });
-  const notes: HistoricalCardRefundOtherNote[] = [];
+  const bankNoteIds = await bankRecordCreditNoteIds(paymentId, db);
+  const notes: Array<HistoricalCardRefundOtherNote & { answersBankRecord: boolean }> = [];
   for (const link of links) {
     notes.push({
       creditNoteId: link.xeroObjectId,
       creditNoteNumber: link.xeroObjectNumber,
       amountCents: await recoverRefundCreditNoteLinkAmountCents(paymentId, link, db),
+      answersBankRecord: namesBankRecord(link.metadata) || bankNoteIds.has(link.xeroObjectId),
     });
   }
   return notes;

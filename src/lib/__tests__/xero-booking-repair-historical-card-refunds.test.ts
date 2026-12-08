@@ -319,6 +319,33 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect((await report()).findings).toEqual([]);
   });
 
+  it("still lists a missed card refund when a bank hand-back note is larger, and does not shrink the ask to that note", async () => {
+    addOperation({
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: PAYMENT_ID,
+      xeroObjectId: "cn-bank",
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 30_000, handBackTaskId: "task-bank", paidAnotherWayTaskId: "task-bank" },
+    });
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-bank", xeroObjectNumber: "CN-BANK",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 30_000, status: "AUTHORISED", handBackTaskId: "task-bank" },
+    });
+    const found = await report();
+    expect(found.findings).toHaveLength(1);
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    expect(found.findings[0]?.details).toMatchObject({ amountCents: 5_000, refundAmountCents: 5_000 });
+    expect(found.actions).toHaveLength(1);
+
+    links.rows[links.rows.length - 1]!.metadata = { amountCents: 1_000, status: "AUTHORISED", handBackTaskId: "task-bank" };
+    const undersized = await report();
+    expect(undersized.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    expect(undersized.findings[0]?.details).toMatchObject({ amountCents: 5_000 });
+    expect(undersized.actions).toHaveLength(1);
+  });
+
   it("reports a payment whose other notes already cover the refund, with no action", async () => {
     addLink({
       localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-canon", xeroObjectNumber: "CN-CANON",
@@ -373,7 +400,13 @@ describe("historical card refunds on the booking repair (#5269)", () => {
       queueType: "REFUND_CREDIT_NOTE",
       xeroObjectId: "cn-1",
       replayable: false,
-      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, cardRefundId: REFUND_ID, refundMethod: "card" },
+      requestPayload: {
+        queueType: "REFUND_CREDIT_NOTE",
+        refundAmountCents: 5_000,
+        cardRefundId: REFUND_ID,
+        refundMethod: "card",
+        creditsInvoiceId: INVOICE_ID,
+      },
     });
     expect(harness.reconcile).toHaveBeenCalledWith("cn-1");
     const again = await report();

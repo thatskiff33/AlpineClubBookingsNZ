@@ -1630,12 +1630,12 @@ _Legacy: settles tasks raised before #4317._
 ### INV-ADDPAY-047
 
 - **A card refund on a bank transfer gets its own Xero note, keyed and sized
-  on its `PaymentRefund` row** (#4312). On an `INTERNET_BANKING` payment its
-  note names the refund (`cardRefundId`) and answers its amount less its own
-  notes (`readCardRefundNoteShare`), never the canonical note
-  (`INV-ADDPAY-020`). One key for row and Xero (`cardRefundNoteKey`), so two
-  writers share one row; a `perDelta` link. The invoice it credits is read
-  from the refund (`queueCardRefundOwnNotes`).
+  on its `PaymentRefund` row** (#4312, owner decision 24 Oct 2026). On an
+  `INTERNET_BANKING` payment its note names the refund (`cardRefundId`) and
+  answers its amount less its own notes (`readCardRefundNoteShare`), never the
+  canonical note (`INV-ADDPAY-020`). One key for row and Xero
+  (`cardRefundNoteKey`), so two writers share one row; a `perDelta` link.
+  The invoice it credits is read from the refund (`queueCardRefundOwnNotes`).
 - **Each writer asks where it first knows the refund.** A refund request's
   approval and replay, each refund, any outcome (`replayNotingEachRefund`,
   `INV-PAY-118`); any other replay, only re-sends whose failures were
@@ -1644,9 +1644,9 @@ _Legacy: settles tasks raised before #4317._
   refund.
 - **A re-send is paired with its failures only by the replay's record**
   (#4104). The replay marks the slice it sent with the refund it made
-  (`madeRefundId`), compare-and-set on its plan; sized less the failures' own
-  notes, the chain followed through marks (`cardRefundFailuresAnsweredBy`). A dashboard
-  refund is noted in full. A re-send never enters the canonical delta: one
+  (`madeRefundId`), compare-and-set; sized less the failures' own
+  notes, the chain followed through marks (`cardRefundFailuresAnsweredBy`).
+  A dashboard refund is noted. A re-send never enters the canonical delta: one
   recorded first is left to its row's replay, or marked on a dead row
   (`pairResendRecordedFirst`).
 - **Never for a historical refund.** Only a refund Stripe made since the

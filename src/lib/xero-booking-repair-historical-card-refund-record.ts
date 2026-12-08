@@ -20,7 +20,7 @@ import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { creditNoteCreateRowsRecordingWhere, refundNoteIdSets } from "@/lib/xero-refund-note-status";
+import { creditNoteCreateRowsRecordingWhere } from "@/lib/xero-refund-note-status";
 import { REFUND_NOTE_CREATE_ROW, sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import type { BookingXeroRepairAction } from "./xero-booking-repair-types";
@@ -101,9 +101,6 @@ export async function recordHistoricalCardRefundNote(input: {
     ...expectation,
     format: input.format,
   });
-  if (note.amountCents > before.amountCents) {
-    throw new ManualBookingPaymentError(largerThanGapMessage(note, before.amountCents, input.format), 409);
-  }
 
   const recorded = await prisma.$transaction(async (tx) => {
     // #5269 (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`): the same order as
@@ -121,7 +118,7 @@ export async function recordHistoricalCardRefundNote(input: {
       return { status: "skipped" as const, message: staleOrDoneMessage(again) };
     }
     await refuseNoteAlreadyRecorded(tx, paymentId, note);
-    const operationId = await insertResolvedRefundNoteRow(tx, { paymentId, stripeRefundId, note });
+    const operationId = await insertResolvedRefundNoteRow(tx, { paymentId, stripeRefundId, invoiceId: again.invoiceId, note });
     await writeHandMadeRefundNoteLink(tx, {
       paymentId,
       note,
@@ -173,9 +170,8 @@ async function readMissingGap(
 }
 
 /**
- * One note, one refund: a create row that already names it, a link on this
- * payment (`refundNoteIdSets`), or a link on any payment. A note retired on
- * this payment is refused with that sentence first.
+ * One note, one refund: a create row that already names it, or a link on any
+ * payment. A note retired on this payment is refused with that sentence first.
  */
 async function refuseNoteAlreadyRecorded(
   tx: Prisma.TransactionClient,
@@ -187,20 +183,18 @@ async function refuseNoteAlreadyRecorded(
     select: { localModel: true, localId: true, role: true, metadata: true },
   });
   refuseRetiredOwnRefundNote(links, { paymentId, creditNoteNumber: note.creditNoteNumber, door: "resolve" });
-  const sets = await refundNoteIdSets(paymentId, tx);
-  const recordedOnThisPayment = sets.active.has(note.creditNoteId) || sets.cancelled.has(note.creditNoteId) || sets.perDelta.has(note.creditNoteId);
   const recordedByRow = await tx.xeroSyncOperation.findFirst({
     where: creditNoteCreateRowsRecordingWhere(note.creditNoteId),
     select: { id: true },
   });
-  if (recordedOnThisPayment || recordedByRow || links.length > 0) {
+  if (recordedByRow || links.length > 0) {
     throw new ManualBookingPaymentError(handMadeNoteAlreadyRecordedMessage(note.creditNoteNumber), 409);
   }
 }
 
 async function insertResolvedRefundNoteRow(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; stripeRefundId: string; note: VerifiedHandMadeRefundNote },
+  input: { paymentId: string; stripeRefundId: string; invoiceId: string; note: VerifiedHandMadeRefundNote },
 ): Promise<string> {
   const ownCoveredCents = await sumRefundCreditNoteCoverageOfRowsCents(
     input.paymentId,
@@ -220,6 +214,7 @@ async function insertResolvedRefundNoteRow(
         refundAmountCents: input.note.amountCents,
         cardRefundId: input.stripeRefundId,
         refundMethod: "card",
+        creditsInvoiceId: input.invoiceId,
       },
       correlationKey,
       idempotencyKey: correlationKey,

@@ -729,24 +729,29 @@ note for each one can still leave Xero showing the money as received. The
 booking repair lists those refunds and does not create the note.
 
 ```bash
-pnpm run xero:booking-repair --dry-run
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
 ```
 
 `HISTORICAL_CARD_REFUND_MISSING_NOTE` is a refund with no note of its own.
 Raise a credit note in Xero for the amount it names, against the invoice it
 names. When it says the date falls in a locked period, date the note in an
 open period. Then record the note you raised. A plain `--apply` does not do
-this, and one run records one note:
+this, and one run records one note. Pass the booking the finding names.
+`--apply` also applies every other safe action on that booking and sends
+queued Xero work, so read that booking's whole dry run first. Recording the
+note creates nothing in Xero:
 
 ```bash
-pnpm run xero:booking-repair --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
 ```
 
-Run the dry run again. That refund should no longer be listed.
-`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means the payment's other credit notes
-may already cover the refund. Check the notes it names. If they do, do
-nothing. The owner runs this in production. An agent never does. The same
-steps are in `docs/MAINTENANCE.md` under "Reconcile booking and Xero records".
+Run the dry run again for that booking. That refund should no longer be listed.
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment,
+apart from a note raised for a bank refund, may already cover the refund.
+Check the notes it names. If they do, do nothing. A note raised for a bank
+refund does not hide a card refund that still has none of its own. The owner
+runs this in production. An agent never does. The same steps are in
+`docs/MAINTENANCE.md` under "Reconcile booking and Xero records".
 
 ### Manage auto-grouping (Xero member grouping)
 
