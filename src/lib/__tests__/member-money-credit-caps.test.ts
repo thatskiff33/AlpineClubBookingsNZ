@@ -3,7 +3,7 @@
  * answers what the journal already holds. Each case is one refusal a credit door must never get past; what
  * PostgreSQL itself accepts, and the race on one lot, is `member-money-credit.realdb.test.ts`.
  */
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { assertMemberCreditLedgerLockHeld, lockMemberCreditLedger, MemberCreditLedgerLockNotHeldError } from "@/lib/member-credit-ledger-lock";
@@ -292,9 +292,18 @@ describe("the member credit-ledger key", () => {
   it("is taken in the one namespace and inspected without being taken", async () => {
     const executeRaw = vi.fn<(...args: unknown[]) => Promise<number>>(async () => 1);
     await lockMemberCreditLedger("m1", { $executeRaw: executeRaw } as unknown as Prisma.TransactionClient);
-    expect(executeRaw.mock.calls[0]?.slice(1)).toEqual(["member-credit-ledger", "m1"]);
-    const held = (answer: boolean) => ({ $queryRaw: vi.fn(async () => [{ held: answer }]) }) as unknown as Prisma.TransactionClient;
-    await expect(assertMemberCreditLedgerLockHeld(held(true), "m1", "test")).resolves.toBeUndefined();
-    await expect(assertMemberCreditLedgerLockHeld(held(false), "m1", "test")).rejects.toMatchObject({ memberId: "m1", context: "test" });
+    const [lockSql, ...lockValues] = executeRaw.mock.calls[0] ?? [];
+    expect(Prisma.sql(lockSql as TemplateStringsArray, ...(lockValues as Prisma.Sql[])).values).toEqual(["member-credit-ledger", "m1"]);
+    const queryRaw = vi.fn<(query: TemplateStringsArray, ...values: Prisma.Sql[]) => Promise<Array<{ held: boolean }>>>(
+      async () => [{ held: true }],
+    );
+    await expect(assertMemberCreditLedgerLockHeld({ $queryRaw: queryRaw } as unknown as Prisma.TransactionClient, "m1", "test")).resolves.toBeUndefined();
+    // The inspection must bind the same namespace and member id the acquire locks, or a held key reads as absent.
+    const [query, ...values] = queryRaw.mock.calls[0]!;
+    const inspected = Prisma.sql(query, ...values);
+    expect(inspected.values).toEqual(["member-credit-ledger", "m1"]);
+    expect(inspected.sql).toContain("hashtext(?)");
+    const refused = { $queryRaw: vi.fn(async () => [{ held: false }]) } as unknown as Prisma.TransactionClient;
+    await expect(assertMemberCreditLedgerLockHeld(refused, "m1", "test")).rejects.toMatchObject({ memberId: "m1", context: "test" });
   });
 });

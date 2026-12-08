@@ -202,7 +202,8 @@ describe("bed-allocation bed routes P2003 mapping (#1700)", () => {
     expect(txExecuteRaw.mock.calls[0]?.[0].join("?")).toContain(
       "pg_advisory_xact_lock(1)",
     );
-    expect(txExecuteRaw.mock.calls[1]?.[0].join("?")).toContain(
+    const lodgeLock = txExecuteRaw.mock.calls[1] ?? [];
+    expect(Prisma.sql(lodgeLock[0] as TemplateStringsArray, ...(lodgeLock.slice(1) as Prisma.Sql[])).sql).toContain(
       "pg_advisory_xact_lock(hashtextextended(",
     );
     expect(txLodgeBedFindUnique).toHaveBeenCalledWith({
