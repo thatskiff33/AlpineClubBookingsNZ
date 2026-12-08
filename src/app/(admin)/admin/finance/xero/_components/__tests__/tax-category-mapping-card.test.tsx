@@ -99,7 +99,7 @@ describe("a Full Admin", () => {
     render(<TaxCategoryMappingCard />)
     const income = await screen.findByTestId("tax-category-SALES_TAX_ON_INCOME")
     expect(income).toHaveTextContent(/In use today: Xero code OUTPUT2/)
-    expect(screen.getByRole("link", { name: /GST \/ tax treatment card/ })).toHaveAttribute("href", expect.stringMatching(/#club-tax-treatment$/))
+    expect(screen.getByRole("link", { name: /GST page/ })).toHaveAttribute("href", expect.stringMatching(/\/gst#club-tax-treatment$/))
     expect(screen.queryByRole("button", { name: /Map Sales tax on income/ })).not.toBeInTheDocument()
     expect(screen.getByTestId("admin-view-only-banner")).toBeEmptyDOMElement()
   })

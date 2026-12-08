@@ -625,7 +625,7 @@ export const authConfig = {
           token.twoFactorVerified = true;
           token.twoFactorVerifiedByChallenge = true;
           // The kind is the prefix of the hashed token, not a session field.
-          // It decides which proof times are written (INV-AUTH-008).
+          // It decides which proof times are written (INV-AUTH-008, #4620).
           recordSignInSecondStep(token, twoFactorChallengeProofKind(challengeToken));
         }
       }

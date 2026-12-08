@@ -22,6 +22,8 @@ vi.mock("@/lib/audit", () => ({
   getAuditRequestContext: () => null,
 }));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
+// The one-line rollback (#4620): the switch set back to false.
+vi.mock("@/lib/officer-sign-in-switch", () => ({ OFFICER_SIGN_IN_ENFORCED: false }));
 
 import { POST } from "@/app/api/admin/backups/restore/route";
 
@@ -33,7 +35,7 @@ function restoreRequest() {
   });
 }
 
-describe("restore while officer sign-in is off (#4619)", () => {
+describe("restore while officer sign-in is rolled back (#4619, #4620)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue({

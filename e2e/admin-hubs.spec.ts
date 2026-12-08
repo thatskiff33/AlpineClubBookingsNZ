@@ -2,7 +2,7 @@ import type { Browser, BrowserContext, Page } from "@playwright/test";
 
 import { expect, test } from "./helpers/accessibility";
 import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { loginPersona, storageStatePath } from "./helpers/auth";
+import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
 import {
   ADMIN_HUBS,
@@ -175,7 +175,9 @@ test.describe("the role menu", () => {
     try {
       adminContext = await browser.newContext();
       const adminPage = await adminContext.newPage();
-      // A fresh sign-in, so the role writes pass any recent-authentication check.
+      // A fresh sign-in with the authenticator app starts the five-minute
+      // clock; setRoles still proves again so the restore in `finally` holds
+      // however long the journey ran (PUT members/[id] is a step-up route).
       await loginPersona(adminPage, E2E_ADMIN.email, ADMIN_GRANT_IP);
 
       const search = await adminPage.request.get(
@@ -195,6 +197,7 @@ test.describe("the role menu", () => {
       const seeded = accessRoles.filter((token) => token !== "ADMIN_CONTENT");
 
       const setRoles = async (tokens: string[]) => {
+        await proveRecentAuth(adminPage, E2E_ADMIN.email);
         const res = await adminPage.request.put(`/api/admin/members/${memberId}`, {
           data: { accessRoles: tokens },
         });

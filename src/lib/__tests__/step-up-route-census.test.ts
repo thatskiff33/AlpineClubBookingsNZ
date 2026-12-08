@@ -24,6 +24,15 @@ describe("step-up route census (#4619)", { timeout: CENSUS_TIMEOUT_MS }, () => {
     expect(result.exportCsv).toBeNull();
     expect(result.factorReset).toBeNull();
     expect(findStepUpClientGaps()).toEqual([]);
+    expect(result.reached).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: "src/app/api/admin/config-transfer/export/route.ts",
+          method: "POST",
+          operations: expect.arrayContaining([expect.stringContaining("buildConfigExport")]),
+        }),
+      ]),
+    );
   });
 
   it("fails when a listed route is dropped", () => {

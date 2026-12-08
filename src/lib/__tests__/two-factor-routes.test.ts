@@ -73,6 +73,8 @@ vi.mock("@/lib/email", () => ({
 }));
 
 vi.mock("@/lib/two-factor", () => ({
+  answersOfficerChallenge: (kind: unknown) =>
+    kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   createTwoFactorEmailCode: mocks.createTwoFactorEmailCode,
   enrollTwoFactor: mocks.enrollTwoFactor,
   recordTwoFactorFailure: mocks.recordTwoFactorFailure,
@@ -130,6 +132,10 @@ function sessionGuard(overrides?: {
         officerTwoFactorRequired: officer || overrides?.officerRequiredOnly === true,
         twoFactorSatisfiesOfficer: officer,
         officerSignInChallenge: officer,
+        // Adding a factor asks for a recent proof (#4620, INV-AUTH-008);
+        // enrolment-step-up.test.ts owns that rule, so every session here
+        // proved a factor just now and the routes reach their own checks.
+        lastFactorProvedAt: Date.now(),
       },
     },
     member: {

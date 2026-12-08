@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
-  The club tax treatment API (#4632; INV-CONFIG-007), proved against the REAL
+  The club tax schedule API (#4632, ALP-757; INV-CONFIG-007), proved against the REAL
   authorisation guard, for the reason the club-format route's test records: a
   mocked `requireAdmin` cannot tell `{ permission: false }` (Full Admin only)
   from an area permission, so a widened write would still pass. GET is
   `finance:view`; PUT and DELETE are Full Admin (the #3596 precedent). The
   writer behind them is the real one (`club-tax-settings-write.test.ts` owns its
-  rules); only Prisma and Xero's tax-rate read are doubles. The frozen clock's
-  club today is 2026-07-01.
+  rules); only Prisma, the module flags and Xero's tax-rate read are doubles.
+  The frozen clock's club today is 2026-07-01.
 */
 
 const h = vi.hoisted(() => {
-  const delegates = ["clubTaxSettings", "auditLog", "member", "booking"];
+  const delegates = ["clubTaxSettings", "auditLog", "member", "booking", "membershipSubscriptionCharge", "memberSubscription", "xeroSyncOperation"];
   const methods = ["findUnique", "findFirst", "findMany", "create", "update", "upsert", "delete", "deleteMany", "count"];
 
   function makeClient() {
@@ -44,6 +44,7 @@ const h = vi.hoisted(() => {
     },
     auth: vi.fn(),
     requestMethod: { value: "GET" },
+    flags: { xeroIntegration: true },
     readXeroTaxRates: vi.fn(),
   };
 });
@@ -51,6 +52,10 @@ const h = vi.hoisted(() => {
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+vi.mock(import("@/lib/module-settings"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadEffectiveModuleFlagsStrict: async () => h.flags as never,
+}));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
 vi.mock("@/lib/xero-tax-rates", () => ({
   readXeroTaxRates: h.readXeroTaxRates,
@@ -69,7 +74,25 @@ const RATES = [
   { taxType: "OUTPUT2", name: "15% GST on Income", rateBasisPoints: 1500, active: true, revenue: true, expenses: false },
   { taxType: "INPUT2", name: "15% GST on Expenses", rateBasisPoints: 1500, active: true, revenue: false, expenses: true },
 ];
-const UNREGISTER = { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2026-08-01", confirmed: true };
+const UNREGISTER = {
+  gstRegistered: false,
+  taxRateBasisPoints: 0,
+  xeroTaxType: null,
+  effectiveFrom: "2026-08-01",
+  returnFrequency: null,
+  accountingBasis: null,
+  confirmed: true,
+};
+const REGISTER = { ...UNREGISTER, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", returnFrequency: "TWO_MONTHLY", accountingBasis: "PAYMENTS" };
+const UNREGISTERED_ROW = {
+  id: "later",
+  gstRegistered: false,
+  taxRateBasisPoints: 0,
+  xeroTaxType: null,
+  effectiveFrom: new Date("2026-08-01T00:00:00.000Z"),
+  returnFrequency: null,
+  accountingBasis: null,
+};
 
 type Level = "NONE" | "VIEW" | "EDIT";
 const AREAS = ["overview", "bookings", "membership", "finance", "lodge", "content", "support"] as const;
@@ -115,6 +138,7 @@ beforeEach(() => {
   h.tx.behaviour.clear();
   h.prisma.$transaction.mockImplementation(async (callback) => callback(h.tx.client));
   h.readXeroTaxRates.mockResolvedValue(RATES);
+  h.flags.xeroIntegration = true;
   signInAsFullAdmin();
 });
 
@@ -122,9 +146,8 @@ describe("who may read and who may change", () => {
   it("a Full Admin: reads 200, schedules 200, cancels a scheduled change 200", async () => {
     expect((await get()).status).toBe(200);
     expect((await put(UNREGISTER)).status).toBe(200);
-    h.tx.behaviour.set("clubTaxSettings.findMany", () => [
-      { id: "later", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2026-08-01T00:00:00.000Z") },
-    ]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [UNREGISTERED_ROW]);
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [UNREGISTERED_ROW]);
     expect((await del({ effectiveFrom: "2026-08-01", confirmed: true })).status).toBe(200);
   });
 
@@ -158,22 +181,46 @@ describe("who may read and who may change", () => {
 });
 
 describe("GET", () => {
-  it("serves the schedule with each period's status, the earliest change date, and only Xero's revenue rates", async () => {
-    h.root.behaviour.set("clubTaxSettings.findMany", () => [
-      { id: "later", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2026-08-01T00:00:00.000Z") },
-    ]);
+  it("serves the schedule with each period's status and record, the earliest change date, and only Xero's revenue rates", async () => {
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [UNREGISTERED_ROW]);
     const body = (await (await get()).json()) as Record<string, unknown>;
     expect(body).toEqual({
       state: {
         periods: [
-          { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: "2010-10-01", status: "current" },
-          { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2026-08-01", status: "scheduled" },
+          {
+            gstRegistered: true,
+            taxRateBasisPoints: 1500,
+            xeroTaxType: "OUTPUT2",
+            effectiveFrom: "2010-10-01",
+            returnFrequency: null,
+            accountingBasis: null,
+            status: "current",
+            recorded: false,
+          },
+          {
+            gstRegistered: false,
+            taxRateBasisPoints: 0,
+            xeroTaxType: null,
+            effectiveFrom: "2026-08-01",
+            returnFrequency: null,
+            accountingBasis: null,
+            status: "scheduled",
+            recorded: true,
+          },
         ],
         earliestChangeDate: "2026-07-02",
+        xeroIntegration: true,
         xeroRevenueRates: [RATES[0]],
       },
       keepingOldTreatment: null,
     });
+  });
+
+  it("does not read Xero when the module is off", async () => {
+    h.flags.xeroIntegration = false;
+    const body = (await (await get()).json()) as { state: Record<string, unknown> };
+    expect(body.state).toMatchObject({ xeroIntegration: false, xeroRevenueRates: null });
+    expect(h.readXeroTaxRates).not.toHaveBeenCalled();
   });
 
   it("counts the bookings a change from ?from= leaves on the old treatment", async () => {
@@ -195,16 +242,53 @@ describe("PUT and DELETE", () => {
     expect(h.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("refuse a registered change with no code, and an unknown field", async () => {
-    expect((await put({ ...UNREGISTER, gstRegistered: true, taxRateBasisPoints: 1500 })).status).toBe(400);
+  it("refuse a registered change with no code or no return record, an unknown field, and an unknown frequency", async () => {
+    expect((await put({ ...REGISTER, taxRateBasisPoints: 1700, xeroTaxType: null })).status).toBe(400);
+    expect((await put({ ...REGISTER, taxRateBasisPoints: 1700, xeroTaxType: "OUTPUT2", accountingBasis: null })).status).toBe(400);
     expect((await put({ ...UNREGISTER, id: "default" })).status).toBe(400);
+    expect((await put({ ...REGISTER, returnFrequency: "WEEKLY" })).status).toBe(400);
+    expect(h.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("save a registered period with no code when Xero is off, without reading Xero", async () => {
+    h.flags.xeroIntegration = false;
+    expect((await put({ ...REGISTER, taxRateBasisPoints: 1700, xeroTaxType: null })).status).toBe(200);
+    expect(h.readXeroTaxRates).not.toHaveBeenCalled();
+  });
+
+  it("answer a past change over existing bookings 409, with the counts", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 4);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; bookings: number };
+    expect(body.bookings).toBe(4);
+    expect(body.error).toMatch(/2020-04-01 to 2026-04-01, but 4 bookings were made/);
+  });
+
+  it("name a subscription and its charge apart, never as two of one kind", async () => {
+    h.tx.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.root.behaviour.set("clubTaxSettings.findMany", () => [{ ...UNREGISTERED_ROW, id: "p1", effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" }]);
+    h.tx.behaviour.set("booking.count", () => 2);
+    h.tx.behaviour.set("membershipSubscriptionCharge.count", () => 1);
+    h.tx.behaviour.set("memberSubscription.count", () => 1);
+    const response = await put({ ...UNREGISTER, effectiveFrom: "2020-04-01" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string; subscriptionCharges: number; subscriptions: number };
+    expect(body).toMatchObject({ subscriptionCharges: 1, subscriptions: 1 });
+    expect(body.error).toContain("but 2 bookings, 1 subscription charge and 1 subscription were made");
+  });
+
+  it("refuse to delete the first period", async () => {
+    expect((await del({ effectiveFrom: "2010-10-01", confirmed: true })).status).toBe(409);
   });
 
   it("map the writer's refusals", async () => {
     expect((await put({ ...UNREGISTER, effectiveFrom: "2026-07-01" })).status).toBe(400);
-    expect((await put({ ...UNREGISTER, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "INPUT2" })).status).toBe(400);
+    expect((await put({ ...REGISTER, taxRateBasisPoints: 1700, xeroTaxType: "INPUT2" })).status).toBe(400);
     h.readXeroTaxRates.mockRejectedValue(new Error("down"));
-    expect((await put({ ...UNREGISTER, gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2" })).status).toBe(503);
+    expect((await put({ ...REGISTER, taxRateBasisPoints: 1700, xeroTaxType: "OUTPUT2" })).status).toBe(503);
     expect((await del({ effectiveFrom: "2026-08-01", confirmed: true })).status).toBe(404);
   });
 

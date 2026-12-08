@@ -181,10 +181,10 @@ This file holds only the rules.
 - **A session records when the person last proved who they are.**
   `requireRecentAuth` in
   [`require-recent-auth.ts`](../../src/lib/require-recent-auth.ts) is the one
-  check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). While the
-  officer sign-in switch is off it passes without reading the session. While
-  on, it passes only when `lastAuthenticatedAt` is a finite epoch millisecond
-  no older than five minutes; a missing stamp fails closed.
+  check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). With the
+  officer sign-in switch on (#4620) it passes only when `lastAuthenticatedAt`
+  is a finite epoch millisecond no older than five minutes; a missing stamp
+  fails closed. Rolled back, it passes without reading the session.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
   still owed.** An email factor is not owed. An authenticator-app or passkey
@@ -249,10 +249,10 @@ This file holds only the rules.
   [`step-up-routes.ts`](../../src/lib/step-up-routes.ts). A handler that
   reaches a listed operation calls `requireRecentAuth` after its authorisation
   guard and before it reads the body. An authorisation failure is never the
-  step-up refusal. `OFFICER_SIGN_IN_ENFORCED` defaults to false, and only
-  #4620 sets it true. While it is false the check does not read the session,
-  except for the factor reset (`INV-AUTH-012`), which asks whenever it is open.
-  While it is true a missing stamp fails closed. Refreshing a Xero token
+  step-up refusal. `OFFICER_SIGN_IN_ENFORCED` is true (#4620) and is the
+  one-line rollback. While true a missing stamp fails closed. Set false, the
+  check does not read the session, except for the factor reset
+  (`INV-AUTH-012`), which asks whenever it is open. Refreshing a Xero token
   (`saveXeroTokens`) is not a listed operation. Typed confirmations stay.
 
 ## INV-AUTH-011
@@ -289,9 +289,9 @@ This file holds only the rules.
   rule reached them still gets their first. The deadline is a
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
   profile security card, the confirm route (`INV-AUTH-008`) and sign-out stay
-  open, and a forced password change enrolment waits for. While the
-  release constant is off (#4620 turns it on), nobody is required and nothing
-  is stamped, not even by a reset.
+  open, and a forced password change enrolment waits for. The release
+  constant is on (#4620); rolled back, nobody is required and nothing is
+  stamped, not even by a reset.
 - **A required officer's app or passkey is owed at every sign-in,** module on
   or off (`signInChallengeOwed`). Only that factor or a recovery code completes
   it; nothing is enrolled while it is owed. The password writes no

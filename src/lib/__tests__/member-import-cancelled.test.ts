@@ -9,6 +9,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { hashPassword, UNUSABLE_PLACEHOLDER_PASSWORD_HASH } from "@/lib/password-hashing";
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: {

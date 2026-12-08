@@ -62,6 +62,8 @@ vi.mock("@/lib/two-factor-api", () => ({
 }));
 
 vi.mock("@/lib/two-factor", () => ({
+  answersOfficerChallenge: (kind: unknown) =>
+    kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   consumeRecoveryCode: vi.fn().mockResolvedValue(true),
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   claimStoredTotpCode: vi.fn().mockResolvedValue(true),

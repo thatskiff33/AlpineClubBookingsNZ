@@ -42,7 +42,7 @@ const ANCHOR = { kind: "instant", at: requireInstant(new Date("2026-06-15T00:00:
 const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
 const UNREGISTERED: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01") },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01"), returnFrequency: null, accountingBasis: null },
 ];
 const rate = (taxType: string, overrides: Partial<XeroTaxRateOption> = {}): XeroTaxRateOption => ({
   taxType,

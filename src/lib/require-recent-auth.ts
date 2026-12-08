@@ -11,16 +11,16 @@ import {
  * The one recent-authentication check (#4616, INV-AUTH-008, INV-AUTH-010).
  *
  * Listed admin routes call it after authorisation and before the body.
- * While officer sign-in is off (#4620 has not flipped the switch) it returns
+ * Officer sign-in is on (#4620); if the switch is rolled back it returns
  * immediately and does not read the session. A caller that is not signed in
  * gets 401. A signed-in caller whose `lastAuthenticatedAt` is missing or
  * older than five minutes gets the typed 403 the confirm dialog recognises.
  * Callers keep using the session from their own authorisation guard.
  * The session reader is loaded only when the check runs, so a route that
- * calls this check does not pull the sign-in stack while the check is off.
+ * calls this check does not pull the sign-in stack after a rollback.
  *
- * `whileReleaseOff` is for the lost-factor reset only: that route is open
- * under the club-wide two-factor module before the switch is on
+ * `whileReleaseOff` is for the lost-factor reset only: that route stays open
+ * under the club-wide two-factor module if the switch is rolled back
  * (`factorResetAvailable`), and it keeps its fresh proof there.
  */
 export async function requireRecentAuth(
@@ -98,10 +98,11 @@ export function holdsEmailCodeFactor(
 
 /**
  * The check every route that adds or removes a factor calls, after its own
- * guard and before the body. Off, like `requireRecentAuth`, while officer
- * sign-in is off. A member the confirm dialog can help gets the typed 403 it
- * recognises; anyone else is told to sign in again. The factor lookup is
- * loaded only when no recent app or passkey proof is on the session.
+ * guard and before the body. Like `requireRecentAuth`, it does nothing if
+ * officer sign-in is rolled back. A member the confirm dialog can help gets
+ * the typed 403 it recognises; anyone else is told to sign in again. The
+ * factor lookup is loaded only when no recent app or passkey proof is on the
+ * session.
  */
 export async function requireEnrolmentProof(
   session: {
