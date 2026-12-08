@@ -50,7 +50,33 @@ function viewOnly(matrix: AdminPermissionMatrix): AdminPermissionMatrix {
   return intersectAdminPermissionMatrices(ceiling, matrix);
 }
 
-/** Null when nobody is signed in or the member row is gone. */
+async function withPreview(
+  actorId: string,
+  actor: AdminPermissionInput,
+): Promise<EffectiveAdminPermission> {
+  const preview = await readHonouredAdminPreview(actorId);
+  if (!preview) {
+    return {
+      actorId,
+      input: actor,
+      matrix: getAdminPermissionMatrix(actor),
+      previewing: false,
+    };
+  }
+  const matrix = viewOnly(preview.matrix);
+  return {
+    actorId,
+    input: { ...previewPermissionInput(preview), adminPermissionMatrix: matrix },
+    matrix,
+    previewing: true,
+  };
+}
+
+/**
+ * From a fresh read of the member's roles, for pages that resolve
+ * definition-backed roles themselves. Null when nobody is signed in or the
+ * member row is gone.
+ */
 export const effectiveAdminPermission = cache(
   async (): Promise<EffectiveAdminPermission | null> => {
     const session = await auth();
@@ -61,22 +87,20 @@ export const effectiveAdminPermission = cache(
       select: MEMBER_PRIVILEGE_CHECK_SELECT,
     });
     if (!member) return null;
-    const preview = await readHonouredAdminPreview(actorId);
-    if (!preview) {
-      return {
-        actorId,
-        input: member,
-        matrix: getAdminPermissionMatrix(member),
-        previewing: false,
-      };
-    }
-    const matrix = viewOnly(preview.matrix);
-    return {
-      actorId,
-      input: { ...previewPermissionInput(preview), adminPermissionMatrix: matrix },
-      matrix,
-      previewing: true,
-    };
+    return withPreview(actorId, member);
+  },
+);
+
+/**
+ * From the session's own claim (roles and the matrix it carries), for pages
+ * that read the session rather than the member. Null when nobody is signed in.
+ */
+export const effectiveSessionAdminPermission = cache(
+  async (): Promise<EffectiveAdminPermission | null> => {
+    const session = await auth();
+    const user = session?.user;
+    if (!user?.id) return null;
+    return withPreview(user.id, user);
   },
 );
 
@@ -85,19 +109,22 @@ export async function effectiveAdminPermissionMatrix(): Promise<AdminPermissionM
   return (await effectiveAdminPermission())?.matrix ?? emptyAdminPermissionMatrix();
 }
 
-/** Whether the page should offer what `requirement` gates. False during a preview for any edit. */
+/**
+ * Whether the page should offer what `requirement` gates, from the session.
+ * False during a preview for any edit.
+ */
 export async function effectiveAdminAreaAccess(
   requirement: AdminAccessRequirement,
 ): Promise<boolean> {
-  const effective = await effectiveAdminPermission();
+  const effective = await effectiveSessionAdminPermission();
   return effective !== null && hasAdminAreaAccess(effective.input, requirement);
 }
 
 /**
- * Whether the page should show a Full Admin control or report. False during
- * a preview: a preview is never of Full Admin.
+ * Whether the page should show a Full Admin control or report, from the
+ * session. False during a preview: a preview is never of Full Admin.
  */
 export async function effectiveIsFullAdmin(): Promise<boolean> {
-  const effective = await effectiveAdminPermission();
+  const effective = await effectiveSessionAdminPermission();
   return effective !== null && !effective.previewing && isFullAdmin(effective.input);
 }

@@ -7,7 +7,7 @@ import {
 } from "@/lib/calendar-access";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
-import { effectiveAdminPermission } from "@/lib/effective-admin-permission";
+import { effectiveSessionAdminPermission } from "@/lib/effective-admin-permission";
 import { CalendarView } from "@/components/calendar/calendar-view";
 
 export const metadata = {
@@ -39,7 +39,7 @@ export default async function AdminCalendarPage() {
   // Save/Delete controls (which the server would 403 anyway) so the UI matches
   // the real permission model — see src/lib/calendar-access.ts.
   // A role preview (#4812) is view only, so it offers neither.
-  const effective = await effectiveAdminPermission();
+  const effective = await effectiveSessionAdminPermission();
   const previewing = effective?.previewing ?? false;
   const canManage = !previewing && (await canManageCalendarEvents(session.user));
   const canEdit = !previewing && canEditCalendarEvents(session.user);

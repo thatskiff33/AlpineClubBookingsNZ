@@ -1,4 +1,5 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useEffect, useState } from "react";
@@ -19,7 +20,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
 import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { useClubFormat } from "@/components/club-format-provider";
-import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { useClubTime } from "@/components/club-time-provider";

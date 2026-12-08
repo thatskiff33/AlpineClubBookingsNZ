@@ -1,4 +1,5 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useState } from "react";
@@ -28,7 +29,6 @@ import {
 import {
   useAdminAreaEditAccess,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
-  useEffectiveIsFullAdmin,
 } from "@/hooks/use-admin-area-edit-access";
 import {
   saveRefusalFromResponse,

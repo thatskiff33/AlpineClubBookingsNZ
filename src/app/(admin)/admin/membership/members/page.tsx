@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { RefreshCw, Upload } from "lucide-react"
@@ -18,7 +19,7 @@ import {
 } from "@/components/admin/member-password-action-button"
 import { toast } from "sonner"
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback"
-import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access"
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code"
 import { useMembershipTypeOptions } from "@/hooks/use-membership-type-options"
 import { useSubscriptionCategoryOptions } from "@/hooks/use-subscription-category-options"

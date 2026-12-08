@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { useSession } from "next-auth/react";
@@ -30,7 +31,7 @@ import {
 import { defaultMembershipTypeNameForRole } from "@/lib/membership-types";
 import { toast } from "sonner";
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback";
-import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useXeroStatus } from "@/hooks/use-xero-status";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { useMembershipTypeOptions } from "@/hooks/use-membership-type-options";

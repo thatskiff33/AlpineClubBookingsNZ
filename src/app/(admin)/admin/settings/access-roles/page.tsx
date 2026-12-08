@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { AccessRoleManager } from "./_components/access-role-manager";
 
 export default function AccessRolesPage() {

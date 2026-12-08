@@ -1,4 +1,5 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import Link from "next/link";
@@ -44,7 +45,6 @@ import {
 import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
   useAdminAreaEditAccess,
-  useEffectiveIsFullAdmin,
 } from "@/hooks/use-admin-area-edit-access";
 import {
   DELETION_APPROVAL_RELEASED_DISCLOSURE,

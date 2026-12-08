@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useState } from "react";
 
 import { useClubTime } from "@/components/club-time-provider";
@@ -14,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Radio } from "@/components/ui/radio";
 import { SecretInput } from "@/components/ui/secret-input";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   loadRefusalFromResponse,
   saveErrorMessage,

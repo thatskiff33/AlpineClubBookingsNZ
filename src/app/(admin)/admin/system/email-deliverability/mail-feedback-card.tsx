@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 

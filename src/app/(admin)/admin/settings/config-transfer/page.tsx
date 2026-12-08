@@ -1,5 +1,5 @@
 "use client";
-import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useMemo, useState } from "react";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useSession } from "next-auth/react";
 
 import { EnvironmentSafetyPanel } from "@/components/admin/environment-safety-panel";

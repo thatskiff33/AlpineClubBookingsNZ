@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useSession } from "next-auth/react";
 
 import { ClubTimeZonePanel } from "@/components/admin/club-time-zone-panel";
