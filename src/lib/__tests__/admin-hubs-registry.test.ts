@@ -2276,6 +2276,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/coverage-matrix-areas.test.ts":
       "takes COVERAGE_MATRIX.md's areas from the registry's old paths",
     "next.config.ts": "C3: the redirects and beforeFiles rewrites are generated",
+    "prisma/seed.ts":
+      "C12 part 2 (#4809): the defaulted time-zone note names Club Time Zone's adminHref",
     "scripts/diagnose-calendar-access.ts":
       "C11 (#4808): the operator diagnostic prints the admin Calendar address as adminHref",
     "src/components/admin-sidebar.tsx":

@@ -6,4 +6,5 @@
   new hub URLs redirect back there until the admin hubs are switched on. Who
   may open each page is unchanged: Club Currency & Locale still opens for any
   administrator, Integrations still needs the finance area, and the other
-  eight still need the support area.
+  seven still need the support area. Access Roles, Club Time Zone,
+  Environment Safety and Export & Import still open for Full Admins only.
