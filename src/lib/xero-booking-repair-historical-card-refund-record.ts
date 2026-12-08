@@ -157,6 +157,15 @@ export async function recordHistoricalCardRefundNote(input: {
       note,
       actorMemberId,
     });
+    await writeHandMadeRefundNoteLink(tx, {
+      paymentId,
+      note,
+      records: { resolvedOperationId: operationId },
+      refusals: {
+        voided: `Credit note ${note.creditNoteNumber} was voided in Xero while it was being recorded, so nothing was recorded. A voided note cannot record a refund: make a new credit note in Xero and record it with its number.`,
+        changed: `Credit note ${note.creditNoteNumber} changed in Xero while it was being recorded, so nothing was recorded. Run the dry run again.`,
+      },
+    });
     await createAuditLog(
       {
         action: "xero.historical_card_refund_note.recorded",
@@ -181,15 +190,6 @@ export async function recordHistoricalCardRefundNote(input: {
       },
       tx,
     );
-    await writeHandMadeRefundNoteLink(tx, {
-      paymentId,
-      note,
-      records: { resolvedOperationId: operationId },
-      refusals: {
-        voided: `Credit note ${note.creditNoteNumber} was voided in Xero while it was being recorded, so nothing was recorded. A voided note cannot record a refund: make a new credit note in Xero and record it with its number.`,
-        changed: `Credit note ${note.creditNoteNumber} changed in Xero while it was being recorded, so nothing was recorded. Run the dry run again.`,
-      },
-    });
     return { status: "recorded" as const };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
