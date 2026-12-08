@@ -69,7 +69,8 @@ import {
 import { readXeroContactCacheFreshness } from "@/lib/xero-contact-cache-freshness";
 import { reportContactCacheFreshness } from "@/lib/xero-contact-cache-freshness-shape";
 import { XERO_CONTACT_STATUS_ACTIVE } from "@/lib/xero-contact-status";
-import { getXeroGroupingMode } from "@/lib/xero-member-grouping";
+import { getXeroGroupingMode, isXeroGroupingActive } from "@/lib/xero-member-grouping";
+import { getXeroCategoryGroupMappings } from "@/lib/xero-category-grouping";
 import {
   CALLS_PER_MEMBER_WITH_GROUPING,
   CALLS_PER_MEMBER_WITHOUT_GROUPING,
@@ -92,10 +93,13 @@ import {
  * batch size.
  */
 export async function getSeedingChunkSize(): Promise<number> {
-  const mode = await getXeroGroupingMode();
-  return mode === "NONE"
-    ? DEFAULT_SEEDING_CHUNK
-    : DEFAULT_SEEDING_CHUNK_WITH_GROUPING;
+  const [mode, categoryMappings] = await Promise.all([
+    getXeroGroupingMode(),
+    getXeroCategoryGroupMappings(),
+  ]);
+  return isXeroGroupingActive({ mode, categoryMappings })
+    ? DEFAULT_SEEDING_CHUNK_WITH_GROUPING
+    : DEFAULT_SEEDING_CHUNK;
 }
 
 type MemberRow = {

@@ -1739,6 +1739,27 @@ model XeroContactGroupRule {
   // App-side rule CRUD enforces the same dedupe for friendly errors.
 }
 
+// Second, independent Xero grouping axis (#5476, ALP-731): which existing
+// Xero contact group a member's CURRENT-season subscription category places
+// them in. A club opts in by mapping a category; no rows means grouping by
+// category is off. The app only adds and removes contacts in the mapped
+// groups and never creates, renames or deletes a Xero group (INV-INT-007).
+// Its own table, not a XeroContactGroupRule column: the rule table's older
+// readers would take a category row (no type, no tiers) as an all-members rule.
+// Deleting a category drops its mapping and removes nobody from Xero.
+model XeroSubscriptionCategoryGroup {
+  id                     String   @id @default(cuid())
+  subscriptionCategoryId String   @unique
+  groupId                String
+  groupName              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  subscriptionCategory SubscriptionCategory @relation(fields: [subscriptionCategoryId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+}
+
 // Single-row ("default") club setting selecting the Xero member-grouping mode
 // (E8, #1934). Governs syncManagedXeroContactGroupForMember and the
 // cancellation-path managed universe. Backfilled to MEMBERSHIP_TYPE_AND_AGE for
@@ -1849,6 +1870,7 @@ model SubscriptionCategory {
 
   assignments SeasonalMembershipAssignment[]
   fees        SubscriptionCategoryFee[]
+  xeroGroup   XeroSubscriptionCategoryGroup?
 
   @@index([isActive, sortOrder])
 }

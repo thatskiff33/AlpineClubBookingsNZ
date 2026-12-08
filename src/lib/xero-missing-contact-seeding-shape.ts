@@ -49,9 +49,16 @@ export const XERO_CALLS_PER_MINUTE = 60;
  * create (a member the search matches spends the second call on nothing, so two
  * is the ceiling). With grouping ON the funnel's tail also runs
  * `syncManagedXeroContactGroupForMember`, which short-circuits before any
- * provider call ONLY when the mode is `NONE`; otherwise it reads the contact
- * back (`getContact`) and may then write group membership. So three is the
- * floor and four the realistic ceiling.
+ * provider call ONLY when grouping is inactive (mode `NONE` and no
+ * subscription category mapped, #5476); otherwise it reads the contact
+ * back (`getContact`) and may then write group membership: one add per
+ * grouping axis (type and age, and subscription category), and a removal per
+ * axis for a matched contact already in another managed group, and then
+ * reads the contact back once more to refresh the caches (#5476 review). So
+ * three is the floor and seven the realistic ceiling with both axes on: a
+ * created contact costs search, create, read, two adds and the read-back
+ * (six); a matched one costs search, read, two adds, up to two removals and
+ * the read-back (seven).
  *
  * An earlier revision of this file said "at most two Xero calls" without the
  * grouping tail and sized the chunk at a flat 25, which is >=75 calls against a
@@ -59,7 +66,7 @@ export const XERO_CALLS_PER_MINUTE = 60;
  * trip the limit rather than "far inside" it.
  */
 export const CALLS_PER_MEMBER_WITHOUT_GROUPING = 2;
-export const CALLS_PER_MEMBER_WITH_GROUPING = 4;
+export const CALLS_PER_MEMBER_WITH_GROUPING = 7;
 
 /**
  * Members per chunk, DERIVED from the cost above so the two cannot drift: half

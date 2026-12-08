@@ -3,24 +3,28 @@
  *
  * Owns the bulk contact-group refresh (`refreshXeroContactGroupCache`),
  * read helpers backed by the local cache, and the managed contact-group
- * sync that runs after a member's age tier changes.
+ * sync that runs after a member's age tier, membership type or subscription
+ * category changes.
  */
 
-import { ContactGroup, type Contact, type Contacts } from "xero-node";
+import { ContactGroup, type Contact } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
 import {
+  isXeroGroupingActive,
   loadXeroGroupingContext,
   type XeroGroupingContext,
-  planMemberGroupingSync,
+  type XeroGroupRef,
+  planMemberGroupingAxes,
   resolveMemberGroupingForMember,
 } from "@/lib/xero-member-grouping";
+import { resolveCategoryGroupingForMember } from "@/lib/xero-category-grouping";
 import {
   callXeroApi,
   getAuthenticatedXeroClient,
   XeroDailyLimitError,
 } from "./xero-api-client";
-import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { applyManagedContactGroupWrites } from "@/lib/xero-contact-group-writes";
 import { isXeroConnected } from "@/lib/xero-token-store";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import {
@@ -64,6 +68,8 @@ export interface SyncManagedMemberXeroContactGroupResult {
   xeroContactId: string | null;
   expectedGroupId: string | null;
   expectedGroupName: string | null;
+  /** The group the member's subscription category places them in (#5476). */
+  expectedCategoryGroup: XeroGroupRef | null;
   addedGroupIds: string[];
   removedGroupIds: string[];
   /**
@@ -486,6 +492,7 @@ export async function syncManagedXeroContactGroupForMember(
       xeroContactId: null,
       expectedGroupId: null,
       expectedGroupName: null,
+      expectedCategoryGroup: null,
       addedGroupIds: [],
       removedGroupIds: [],
       alreadyAbsentGroupIds: [],
@@ -493,27 +500,31 @@ export async function syncManagedXeroContactGroupForMember(
     };
   }
 
-  // Mode-driven resolution (E8, #1934). NONE short-circuits BEFORE any Xero
-  // call — the sync is a total no-op, existing Xero memberships untouched.
+  // Mode-driven resolution (E8, #1934) on two axes: membership type and age,
+  // and subscription category (#5476). Inactive grouping (mode NONE and no
+  // category mapped) short-circuits BEFORE any Xero call — the sync is a total
+  // no-op, existing Xero memberships untouched.
   const context = options?.context ?? (await loadXeroGroupingContext());
-  const resolution = await resolveMemberGroupingForMember({
-    memberId,
-    ageTier: member.ageTier,
-    context,
-  });
-
-  if (resolution.skippedReason === "grouping_mode_none") {
+  if (!isXeroGroupingActive(context)) {
     return {
       memberId,
       xeroContactId: member.xeroContactId,
       expectedGroupId: null,
       expectedGroupName: null,
+      expectedCategoryGroup: null,
       addedGroupIds: [],
       removedGroupIds: [],
       alreadyAbsentGroupIds: [],
       skippedReason: "grouping_mode_none",
     };
   }
+  const resolution = await resolveMemberGroupingForMember({
+    memberId,
+    ageTier: member.ageTier,
+    context,
+  });
+  const categoryResolution = await resolveCategoryGroupingForMember({ memberId, context });
+  const categoryAxisOn = categoryResolution.skippedReason === null;
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
 
@@ -536,23 +547,27 @@ export async function syncManagedXeroContactGroupForMember(
 
   const initialContact = await getContactFromXero();
   const currentGroups = extractActiveXeroContactGroups(initialContact) ?? [];
-  const plan = planMemberGroupingSync({
-    resolution,
+  // One read, both axes planned against it and merged.
+  const plan = planMemberGroupingAxes({
+    typeResolution: resolution,
+    categoryResolution,
     currentGroupIds: currentGroups.map((group) => group.id),
   });
 
   const managedGroup = resolution.managedGroup;
+  const expectedCategoryGroup = categoryResolution.managedGroup;
 
-  // No matching rule for this member's type/tier: leave the contact untouched
-  // (stale memberships surface in the mismatch snapshot for admin cleanup) but
-  // keep the cache fresh from the read we just did.
-  if (resolution.skippedReason === "no_matching_rule") {
+  // No matching rule for this member's type/tier and no category axis: leave
+  // the contact untouched (stale memberships surface in the mismatch snapshot
+  // for admin cleanup) but keep the cache fresh from the read we just did.
+  if (resolution.skippedReason === "no_matching_rule" && !categoryAxisOn) {
     await refreshXeroContactCachesFromContact(initialContact);
     return {
       memberId,
       xeroContactId: member.xeroContactId,
       expectedGroupId: null,
       expectedGroupName: null,
+      expectedCategoryGroup: null,
       addedGroupIds: [],
       removedGroupIds: [],
       alreadyAbsentGroupIds: [],
@@ -567,6 +582,7 @@ export async function syncManagedXeroContactGroupForMember(
       xeroContactId: member.xeroContactId,
       expectedGroupId: managedGroup?.id ?? null,
       expectedGroupName: managedGroup?.name ?? null,
+      expectedCategoryGroup,
       addedGroupIds: [],
       removedGroupIds: [],
       alreadyAbsentGroupIds: [],
@@ -583,12 +599,22 @@ export async function syncManagedXeroContactGroupForMember(
     managedGroup,
     acceptedGroupIds: resolution.acceptedGroupIds,
     managedUniverse: resolution.managedUniverse,
-    plannedAddGroupId: plan.groupToAdd?.id ?? null,
+    plannedAddGroupId: plan.typePlan.groupToAdd?.id ?? null,
     plannedRemoveGroupIds: plan.groupIdsToRemove,
     currentGroups: currentGroups.map((group) => ({
       id: group.id,
       name: group.name,
     })),
+    // #5476: the category axis's fields exist only while a category is mapped,
+    // so with none the payload, its hash and the ledger key below are
+    // byte-identical to the ones this code produced before the axis existed.
+    ...(categoryAxisOn
+      ? {
+          categoryGroup: expectedCategoryGroup,
+          categoryManagedUniverse: categoryResolution.managedUniverse,
+          plannedCategoryAddGroupId: plan.categoryPlan.groupToAdd?.id ?? null,
+        }
+      : {}),
   };
   // The hash runs on the payload as composed, INCLUDING memberName, so the
   // idempotency key is byte-identical to the one this code has always produced
@@ -620,79 +646,18 @@ export async function syncManagedXeroContactGroupForMember(
     createdByMemberId: options?.createdByMemberId ?? null,
   });
 
-  const addedGroupIds: string[] = [];
-  const removedGroupIds: string[] = [];
-  const alreadyAbsentGroupIds: string[] = [];
   try {
-    // Add before remove (unchanged ordering). An add failure (incl. HTTP 404 —
-    // e.g. the target group was deleted in Xero) is a ledgered failure that
-    // propagates to the catch below.
-    if (plan.groupToAdd) {
-      const groupToAdd = plan.groupToAdd;
-      const contacts: Contacts = {
-        contacts: [{ contactID: member.xeroContactId }],
-      };
-      // Include the operation id as a per-operation nonce: retries inside
-      // this operation share the key, but a legitimate later re-add (e.g.
-      // tier flips back within Xero's 24h idempotency window) gets a fresh
-      // key instead of being silently swallowed by Xero.
-      const addIdempotencyKey = buildXeroIdempotencyKey(
-        "contact",
-        member.xeroContactId,
-        "contact-group-add",
-        `${groupToAdd.id}:${operation.id}`,
-        "v2"
-      );
-      await callXeroApi(
-        () =>
-          xero.accountingApi.createContactGroupContacts(
-            tenantId,
-            groupToAdd.id,
-            contacts,
-            addIdempotencyKey
-          ),
-        {
-          operation: "createContactGroupContacts",
-          resourceType: "CONTACT_GROUP",
-          workflow: "syncManagedXeroContactGroupForMember",
-          context: `createContactGroupContacts(${groupToAdd.id}, ${member.xeroContactId})`,
-        }
-      );
-      addedGroupIds.push(groupToAdd.id);
-    }
-
-    for (const groupId of plan.groupIdsToRemove) {
-      try {
-        await callXeroApi(
-          () =>
-            xero.accountingApi.deleteContactGroupContact(
-              tenantId,
-              groupId,
-              member.xeroContactId!
-            ),
-          {
-            operation: "deleteContactGroupContact",
-            resourceType: "CONTACT_GROUP",
-            workflow: "syncManagedXeroContactGroupForMember",
-            context: `deleteContactGroupContact(${groupId}, ${member.xeroContactId})`,
-          }
-        );
-        removedGroupIds.push(groupId);
-      } catch (removeError) {
-        // A remove-404 means the contact is already out of the group — treat as
-        // idempotent success rather than failing the whole operation, but
-        // record it separately so it is never counted as a removal.
-        if (getXeroErrorStatusCode(removeError) === 404) {
-          logger.info(
-            { memberId, xeroContactId: member.xeroContactId, groupId },
-            "Xero contact already absent from managed group (404 on remove) — treated as success"
-          );
-          alreadyAbsentGroupIds.push(groupId);
-          continue;
-        }
-        throw removeError;
-      }
-    }
+    // Add before remove, one add per axis (INV-INT-014, INV-INT-051).
+    const { addedGroupIds, removedGroupIds, alreadyAbsentGroupIds } =
+      await applyManagedContactGroupWrites({
+        xero,
+        tenantId,
+        memberId,
+        xeroContactId: member.xeroContactId,
+        operationId: operation.id,
+        groupsToAdd: plan.groupsToAdd,
+        groupIdsToRemove: plan.groupIdsToRemove,
+      });
 
     const refreshedContact = await getContactFromXero();
     await refreshXeroContactCachesFromContact(refreshedContact);
@@ -734,6 +699,7 @@ export async function syncManagedXeroContactGroupForMember(
       xeroContactId: member.xeroContactId,
       expectedGroupId: managedGroup?.id ?? null,
       expectedGroupName: managedGroup?.name ?? null,
+      expectedCategoryGroup,
       addedGroupIds,
       removedGroupIds,
       alreadyAbsentGroupIds,
@@ -762,8 +728,9 @@ export async function syncManagedXeroContactGroupForMember(
  * tier, effective membership type). It is guarded by `isXeroConnected`, never
  * throws (Xero failures are logged, not fatal), and is safe to call
  * unconditionally — `syncManagedXeroContactGroupForMember` short-circuits to a
- * no-op before any Xero call when the mode is NONE or the member has no Xero
- * contact, so callers do not need to check the mode. Idempotent on re-run.
+ * no-op before any Xero call when grouping is inactive (mode NONE and no
+ * subscription category mapped) or the member has no Xero contact, so callers
+ * do not need to check either. Idempotent on re-run.
  *
  * E10 (#1936) calls this from application-approval mapping.
  */
