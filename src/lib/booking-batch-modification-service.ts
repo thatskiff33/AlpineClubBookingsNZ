@@ -832,10 +832,9 @@ export async function modifyBookingBatch({
       include: {
         ...EDIT_DOOR_BOOKING_INCLUDE,
         // Per-night sets (issue #713): preserve unedited guests' gaps and
-        // re-sync edited guests' nights. Deterministic order (#2266 MED-4):
-        // pricing, promo targeting and the client's guest list must all agree
-        // on guest order, so never rely on the planner's unordered scan. The
-        // shared include deliberately has none; this door adds the document order.
+        // re-sync edited guests' nights. Order is the document order (#2266):
+        // pricing, promo targeting and the guest list agree on it. The shared
+        // include deliberately has none.
         guests: {
           ...EDIT_DOOR_BOOKING_INCLUDE.guests,
           orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],

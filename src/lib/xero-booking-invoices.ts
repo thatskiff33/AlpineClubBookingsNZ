@@ -1316,7 +1316,6 @@ function getPrimaryInvoiceUpdateSkipReason(invoice: Invoice): string | null {
   return null;
 }
 
-
 export async function updateXeroBookingInvoiceForBooking(
   bookingId: string,
   options?: UpdateXeroBookingInvoiceOptions
@@ -1324,8 +1323,7 @@ export async function updateXeroBookingInvoiceForBooking(
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
-      // The create's read orders guests the same way; an update must not reshuffle its lines.
-      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } },
+      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } }, // #713 nights; same order as the create
       payment: true,
     },
   });

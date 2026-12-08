@@ -329,9 +329,8 @@ export async function POST(
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
-      // Per-night sets (issue #713): preserve unedited guests' gaps in the
-      // quote. Deterministic order (#2266 MED-4): must match the apply path's
-      // fetch so preview and apply price and target the same guest order.
+      // Per-night sets (issue #713): preserve unedited guests' gaps in the quote.
+      // Guest order is the document order, matching the apply path (#2266).
       guests: {
         include: { nights: { select: { stayDate: true, priceCents: true, priceSource: true } } },
         orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
