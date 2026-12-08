@@ -18,9 +18,14 @@ import { adminHref } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import {
   ADMIN_MENU_ROLE_COOKIE,
+  hubsForRoleMatrix,
   resolveAdminMenu,
 } from "@/lib/admin-menu-role";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
+import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
+import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
+import { loadAdminPreviewOptions } from "@/lib/admin-preview";
+import { clubTime } from "@/lib/club-time/server";
 import { getWebsiteThemeRenderState } from "@/lib/club-theme";
 import { getDefaultLodgeCapacity } from "@/lib/lodge-capacity";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -50,21 +55,37 @@ export default async function AdminLayout({
     member,
     user,
     permissionMatrix,
-    isFullAdmin: actorIsFullAdmin,
+    isFullAdmin: showingAsFullAdmin,
+    actorIsFullAdmin,
     adminNavPanels,
     nonce,
+    preview,
   } = guard;
-  const canManageContent = hasAdminAreaAccess(member, {
+  const contentSubject = preview
+    ? {
+        canLogin: true as const,
+        accessRoles: preview.subject.accessRoles,
+        adminPermissionMatrix: preview.matrix,
+      }
+    : member;
+  const canManageContent = hasAdminAreaAccess(contentSubject, {
     area: "content",
     level: "edit",
   });
-  // The cookie is a menu preference. It is not read while hubs are off, and
-  // it is never passed to the palette, the help widget or a guard.
-  const menu = ADMIN_HUBS_LIVE
-    ? resolveAdminMenu(
-        member,
-        (await cookies()).get(ADMIN_MENU_ROLE_COOKIE)?.value,
-      )
+  // The cookie is a menu preference. It is not read while hubs are off or
+  // while a preview is showing that role's own hubs, and it is never passed
+  // to the palette, the help widget or a guard.
+  const menu =
+    ADMIN_HUBS_LIVE && !preview
+      ? resolveAdminMenu(
+          member,
+          (await cookies()).get(ADMIN_MENU_ROLE_COOKIE)?.value,
+        )
+      : null;
+  const previewOptions =
+    ADMIN_HUBS_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
+  const endsAtLabel = preview
+    ? (await clubTime()).instantTime(preview.endsAt)
     : null;
   const showOnboardingWizard = guard.showOnboardingWizard;
   // The year-end month reaches every admin season picker and label as data
@@ -111,21 +132,22 @@ export default async function AdminLayout({
         </a>
         <NavBar user={user} features={effectiveModules} surface="staff" />
         <HelpWidgetProvider>
+        <AdminPreviewFrame matrix={preview ? permissionMatrix : null}>
         <div className="flex flex-1 flex-col md:flex-row">
           <AdminSidebar
             features={effectiveModules}
             permissionMatrix={permissionMatrix}
-            isFullAdmin={actorIsFullAdmin}
+            isFullAdmin={showingAsFullAdmin}
             panels={adminNavPanels}
             hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
-            menuHubKeys={menu?.hubKeys}
-            menuRoles={menu?.roles}
-            selectedMenuRole={menu?.selected}
+            menuHubKeys={preview ? hubsForRoleMatrix(permissionMatrix) : menu?.hubKeys}
+            menuRoles={preview ? undefined : menu?.roles}
+            selectedMenuRole={preview ? undefined : menu?.selected}
           />
           <AdminCommandPalette
             features={effectiveModules}
             permissionMatrix={permissionMatrix}
-            isFullAdmin={actorIsFullAdmin}
+            isFullAdmin={showingAsFullAdmin}
             hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
           />
           <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
@@ -149,6 +171,21 @@ export default async function AdminLayout({
                   </div>
                 </div>
               )}
+              {ADMIN_HUBS_LIVE && actorIsFullAdmin ? (
+                <AdminPreviewBar
+                  options={previewOptions}
+                  active={
+                    preview && endsAtLabel
+                      ? {
+                          token: preview.token,
+                          label: preview.label,
+                          endsAtLabel,
+                          endsAtMs: preview.endsAt.getTime(),
+                        }
+                      : null
+                  }
+                />
+              ) : null}
               {/* #3567: card payments refused while the stored currency is unusable. */}
               <CardPaymentsRefusedBanner format={clubFormat} />
               {children}
@@ -170,6 +207,7 @@ export default async function AdminLayout({
           chatEndpoint="/api/help/chat"
           diagnostics={{ moduleEnabled: effectiveModules.aiDiagnostics }}
         />
+        </AdminPreviewFrame>
         </HelpWidgetProvider>
       </div>
       </ClubSeasonProvider>

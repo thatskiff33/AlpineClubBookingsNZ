@@ -22,9 +22,11 @@ import { AI_ASSISTANT_MODEL, answerHelpQuestion } from "@/lib/anthropic-client";
 import { buildHelpGrounding } from "@/lib/help/grounding";
 import type { HelpSurface } from "@/lib/help/types";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
+import { readHonouredAdminPreview } from "@/lib/admin-preview";
 import {
   canOpenAdminPath,
   hasFinanceViewerAccess,
+  type AdminPermissionInput,
 } from "@/lib/admin-permissions";
 import { prisma } from "@/lib/prisma";
 import { reportAiError } from "@/lib/observability-bridge";
@@ -119,10 +121,23 @@ async function resolveEffectiveSurface(
     canLogin: member?.canLogin ?? false,
   };
 
+  const preview = await readHonouredAdminPreview(memberId);
+  const subject: AdminPermissionInput | null = preview
+    ? {
+        canLogin: true,
+        accessRoles: preview.subject.accessRoles,
+        adminPermissionMatrix: preview.matrix,
+      }
+    : null;
+
   if (claimed === "admin") {
-    return canOpenAdminPath(input, pathname) ? "admin" : "member";
+    const actorMayOpen = canOpenAdminPath(input, pathname);
+    const subjectMayOpen = subject ? canOpenAdminPath(subject, pathname) : true;
+    return actorMayOpen && subjectMayOpen ? "admin" : "member";
   }
-  return hasFinanceViewerAccess(input) ? "finance" : "member";
+  const actorMayRead = hasFinanceViewerAccess(input);
+  const subjectMayRead = subject ? hasFinanceViewerAccess(subject) : true;
+  return actorMayRead && subjectMayRead ? "finance" : "member";
 }
 
 export async function POST(request: Request) {
