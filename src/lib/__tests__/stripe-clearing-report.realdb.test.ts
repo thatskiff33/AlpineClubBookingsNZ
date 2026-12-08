@@ -22,6 +22,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
+import { enableStripeProviderPostings } from "@/lib/stripe-provider-posting-settings";
 import { postBookingReceipts } from "@/lib/member-money/doors";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { recordStripeRefundsAgainstTransaction } from "@/lib/payment-transactions";
@@ -65,6 +66,7 @@ async function clean(): Promise<void> {
   await db.cronJobRun.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await releaseMemberMoneyEventsForTeardown(db, PREFIX);
   await cleanHistories(db, PREFIX);
+  await db.stripeProviderPostingSettings.deleteMany({ where: { id: "default" } });
 }
 
 (RUN ? describe : describe.skip)("the Stripe clearing report, against PostgreSQL (#5069)", { timeout: 60_000 }, () => {
@@ -130,6 +132,8 @@ async function clean(): Promise<void> {
   });
 
   it("matches the fee and the paid manual payout to their R16 and R17 once posted, lists nothing, and is BALANCED (#4520)", async () => {
+    // The job ships off. This capture was posted at the frozen clock, the same instant as the payout.
+    await enableStripeProviderPostings(db, AT);
     const posted = await postings.postStripeProviderFacts();
     expect(posted).toMatchObject({ outcome: "posted" });
     // A good sweep that began after the range ended vouches for it; removed again so the next case reads its own runs.

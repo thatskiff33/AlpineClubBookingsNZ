@@ -122,6 +122,11 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "the read-only clearing report reads every Stripe clearing leg in its READ ONLY snapshot",
     importOnly: true,
   },
+  // #4520: the switch refuses a payout start before the journal's first capture. It reads that event and posts nothing.
+  "src/lib/stripe-provider-posting-settings.ts": {
+    reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
+    importOnly: false,
+  },
 };
 /**
  * M3b (#4627): THE POSTING CALLERS, exactly. Each posts through
