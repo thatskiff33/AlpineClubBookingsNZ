@@ -273,9 +273,19 @@ export function ClubTaxCard() {
             </p>
           ) : null}
 
+          {/* One feedback region, mounted in every state (docs/ARCHITECTURE.md admin layer), so a
+              refusal such as a 409 with counts is announced whether or not the editor is open. */}
+          <p
+            role="alert"
+            aria-atomic="true"
+            className={error ? "text-sm text-danger" : "sr-only"}
+            data-testid="club-tax-error"
+          >
+            {error ?? ""}
+          </p>
+
           {!editing ? (
             <>
-              {error ? <p className="text-sm text-danger">{error}</p> : null}
               {forbiddenNotice}
               <ViewOnlyActionButton
                 canEdit={canEdit}
@@ -307,7 +317,6 @@ export function ClubTaxCard() {
                     : "That is already the club's GST treatment and return record on that date. Choose something different to save a period."}
                 </p>
               ) : null}
-              {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
               {forbiddenNotice}
 
               <div className="flex gap-2">

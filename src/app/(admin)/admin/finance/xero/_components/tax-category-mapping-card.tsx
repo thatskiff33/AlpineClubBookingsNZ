@@ -63,7 +63,7 @@ type StateView = {
 }
 
 const API_PATH = "/api/admin/xero/tax-categories"
-const GST_CARD_HREF = `${adminHref("xero")}#club-tax-treatment`
+const GST_CARD_HREF = `${adminHref("gst")}#club-tax-treatment`
 
 function rateName(rates: readonly XeroTaxRateOption[] | null, taxType: string): string {
   const rate = rates?.find((candidate) => candidate.taxType === taxType)
@@ -89,7 +89,7 @@ function IncomeRow({ category, registeredToday }: { category: CategoryView; regi
           ? `In use today: Xero code ${category.taxType}. `
           : "Not GST-registered today, so income lines carry no tax. "}
         <Link href={GST_CARD_HREF} className="font-medium underline">
-          Change it on the GST / tax treatment card
+          Change it on the GST page
         </Link>
       </p>
     </li>

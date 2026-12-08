@@ -71,10 +71,13 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
  *
  * SERIALIZABLE, AND NO ADVISORY LOCK (`INV-LOCK-001`): one table plus its audit
  * row, the `writeClubFormat` shape. A treatment change touches only future dates,
- * which no charge anchors in yet, or a closed past range no charge anchors in,
- * which no new charge can join; the range is re-planned and the anchors counted
- * again inside the transaction. Serializable aborts the loser of two saves; the
- * route answers that, P2002 and P2028 a retryable 503.
+ * which no charge anchors in yet, or a closed past range no charge anchors in;
+ * the range is re-planned and the anchors counted again inside the transaction.
+ * Booking and charge writers are not serializable with this one, so a charge
+ * created just before the range's end and committed just after the count can
+ * still slip in (the PR's stated limit); anything committed by then is counted.
+ * Serializable aborts the loser of two saves; the route answers that, P2002 and
+ * P2028 a retryable 503.
  */
 
 /** A period as an admin saves it; the writer derives what an unregistered period stores. */

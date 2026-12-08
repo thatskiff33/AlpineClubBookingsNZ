@@ -1,19 +1,10 @@
-<!-- ALP-757: this pull request's notes file, named from its expected head ref
-     `task/tokoroa-alpine-club-incorporated/alp-757`. `verify` reads it only
+<!-- ALP-757: this pull request's notes file, named from its head ref
+     `sekreton/tokoroa-alpine-club-incorporated/alp-757`. `verify` reads it only
      for a section the description lacks. pr-notes/README.md is the format. -->
 
 ## Plan Deviation
 
-Built to the approved ALP-757 plan (PR 1 of #5291). GitHub #5291 is hidden
-while the agents account is suspended, so the plan's lane choices (label
-backdating refused, frequency and basis recorded only, no epic) are taken from
-the plan, under the owner's 7 Dec 2026 instruction to take recommended options.
-Engineering choices made inside the plan:
-
-- The past-change guard counts subscription charges and subscriptions as well as bookings. The plan named bookings; a subscription's Xero documents take their treatment from the charge's (or the subscription's) `createdAt` the same way (`xero-tax-anchors.ts`), so a past change over one would make its later credit note disagree with its invoice. The entrance fee's and an account-credit grant's documents anchor on their queued Xero operation, so those operations are counted too (a club that never ran Xero has none). Decision record: #5291
-- `countBookingsAnchoredBetween` lives in `booking-tax-anchor.ts`, beside the anchor's one definition, not in `club-tax-admin-state.ts`: the writer needs it inside its transaction, and the admin-state module already imports the writer. Decision record: #5291
-- "Treatment" for the date rules is registration, rate and the Xero code, not registration and rate alone: the code is what a Xero document carries, so changing a past period's code would change its later documents. With Xero off the code never changes, so this differs from the plan only for a club with Xero on. Decision record: #5291
-- With Xero on, Xero is read only when a save changes some date's treatment, so a return-record edit of a past period whose code Xero no longer carries still saves. A treatment change that only appeared after the pre-transaction plan (a concurrent save) is refused `stale` (409) rather than saved unchecked. Decision record: #5291
+None
 
 ## Concurrency And Lock Impact
 

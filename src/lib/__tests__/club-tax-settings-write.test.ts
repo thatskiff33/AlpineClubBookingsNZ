@@ -304,6 +304,21 @@ describe("recording the club's history (ALP-757)", () => {
     nothingWritten();
   });
 
+  it("refuses a past treatment change only a subscription charge anchors in", async () => {
+    seed({ id: "p1", effectiveFrom: "2026-04-01", returnFrequency: "MONTHLY", accountingBasis: "INVOICE" });
+    h.tx.membershipSubscriptionCharge.count.mockResolvedValue(1);
+    await expect(save(unregistered("2020-04-01"))).resolves.toEqual({
+      refused: "charges-in-range",
+      from: "2020-04-01",
+      until: "2026-04-01",
+      bookings: 0,
+      subscriptionCharges: 1,
+      subscriptions: 0,
+      xeroOperations: 0,
+    });
+    nothingWritten();
+  });
+
   it("refuses a past treatment change an entrance fee or credit grant's Xero operation anchors in", async () => {
     seed({ id: "p1", effectiveFrom: "2026-04-01", returnFrequency: "MONTHLY", accountingBasis: "INVOICE" });
     h.tx.xeroSyncOperation.count.mockResolvedValue(1);

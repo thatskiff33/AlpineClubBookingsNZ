@@ -198,7 +198,7 @@ describe("a Full Admin", () => {
     fireEvent.change(screen.getByLabelText("Starts on"), { target: { value: "2020-04-01" } })
     fireEvent.click(screen.getByLabelText(/I understand/))
     fireEvent.click(saveButton())
-    expect(await screen.findByRole("alert")).toHaveTextContent(/4 bookings were made/)
+    await waitFor(() => expect(screen.getByTestId("club-tax-error")).toHaveTextContent(/4 bookings were made/))
     expect(saveButton()).toBeInTheDocument()
   })
 
@@ -223,6 +223,23 @@ describe("a Full Admin", () => {
     fireEvent.click(saveButton())
     await waitFor(() => expect(writeCalls("PUT")).toHaveLength(1))
     expect(sentBody("PUT")).toMatchObject({ taxRateBasisPoints: 1700, xeroTaxType: null })
+  })
+
+  it("keeps its feedback region mounted before any error, and announces a refused delete with the editor closed", async () => {
+    const past = { ...BASELINE, gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: "2020-04-01", status: "past", recorded: true }
+    serve({ ...STATE, periods: [BASELINE, past] }, { status: 409, body: { error: "That would change the tax from 2020-04-01, but 2 subscription charges were made in that time." } })
+    render(<ClubTaxCard />)
+    await screen.findByTestId("club-tax-period-past")
+    const region = screen.getByTestId("club-tax-error")
+    expect(region).toHaveAttribute("role", "alert")
+    expect(region).toBeEmptyDOMElement()
+    fireEvent.click(screen.getByRole("button", { name: "Delete the period from 2020-04-01" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete the period" }))
+    await waitFor(() => expect(writeCalls("DELETE")).toHaveLength(1))
+    await waitFor(() => expect(screen.getByTestId("club-tax-error")).toHaveTextContent(/2 subscription charges/))
+    // The same node carried the message: it was mounted before the refusal arrived.
+    expect(screen.getByTestId("club-tax-error")).toBe(region)
+    expect(screen.queryByRole("button", { name: "Save period" })).not.toBeInTheDocument()
   })
 
   it("offers Delete on every period but the first", async () => {
