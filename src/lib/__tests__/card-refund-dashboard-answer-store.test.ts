@@ -12,8 +12,10 @@ import {
   liveAnsweredRefundId,
   markSlice,
   settleListedDashboardRefunds,
+  sliceResendsAFailure,
   withListedDashboardRefunds,
 } from "@/lib/card-refund-dashboard-answer-store";
+import { cardRefundFailuresAnsweredBy } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
@@ -446,6 +448,32 @@ describe("an officer's answer", () => {
     ).rejects.toMatchObject({ status: 409 });
     expect(updates).toHaveLength(0);
     spy.mockRestore();
+  });
+
+  it("refuses a slice that re-sends a refund Stripe failed, the same check as the automatic match, so the dashboard refund's note stays whole", async () => {
+    const op = {
+      ...operation({
+        idempotencyKey: "organiser_child_refund_mod_1",
+        allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_failed"] }],
+      }),
+      paymentId: "pay-1",
+    };
+    const { tx, updates, created, findUnique } = txFor([op], [question()]);
+    findUnique.mockResolvedValue(op);
+    const spy = withTransaction(tx);
+    await expect(
+      answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 4_000, paysNone: false }),
+    ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("re-sends a refund Stripe failed") });
+    expect(updates).toHaveLength(0);
+    expect(created).toHaveLength(0);
+    spy.mockRestore();
+    // Xero: with the slice unmarked, the dashboard refund answers no failure, so
+    // its credit note is the full 4,000 and the failed refund's note is not
+    // spent on it. Marked, it would answer re_failed and be netted against it.
+    expect(sliceResendsAFailure(op, op.allocationPlan, 0)).toBe(true);
+    expect(cardRefundFailuresAnsweredBy([op], "re_dash")).toEqual([]);
+    const marked = { ...op, allocationPlan: [{ ...op.allocationPlan[0], madeRefundId: "re_dash" }] };
+    expect(cardRefundFailuresAnsweredBy([marked], "re_dash")).toEqual(["re_failed"]);
   });
 
   it("refuses to record an ordinary debt that has no slice on this charge", async () => {

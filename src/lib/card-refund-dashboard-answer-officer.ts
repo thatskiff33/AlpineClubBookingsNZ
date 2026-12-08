@@ -12,6 +12,7 @@ import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWit
 import {
   debtView,
   markSlice,
+  sliceResendsAFailure,
   writeDecisions,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
@@ -30,6 +31,8 @@ import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
 const ALREADY = "This Stripe refund already has an answer. Undo that answer first.";
 const SENDING = "This card refund is being sent. Wait until that finishes, then refresh the list.";
+const RESENDS_FAILURE =
+  "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
 const CLOSED = "This card refund is already closed, so that Stripe refund link cannot be undone.";
 
 async function owedNow(tx: Prisma.TransactionClient, operation: { id: string; idempotencyKey: string; amountCents: number; paymentId: string }): Promise<number> {
@@ -132,6 +135,7 @@ export async function answerDashboardRefund(input: {
     const sliceIndex = match.sliceIndex;
     if (sliceIndex !== null) {
       const plan = parseRefundAllocationPlan(operation.allocationPlan);
+      if (sliceResendsAFailure(operation, plan, sliceIndex)) throw new DeadCardRefundActionError(RESENDS_FAILURE, 409);
       const next = plan ? markSlice(plan, sliceIndex, prior.stripeRefundId) : null;
       if (!next) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       const written = await tx.paymentRecoveryOperation.updateMany({

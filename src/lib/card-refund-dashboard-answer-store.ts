@@ -161,6 +161,21 @@ async function loadAnswers(tx: DashboardAnswerClient, paymentId: string): Promis
   return (await table.findMany({ where: { paymentId, undoneAt: null } })) as StoredAnswer[];
 }
 
+/**
+ * The slice re-sends a refund Stripe failed. Marking it with a dashboard refund
+ * would make that failure's note cover the dashboard refund, so the dashboard
+ * money would not be credited (#4312). The automatic match and an officer's
+ * answer both refuse it.
+ */
+export function sliceResendsAFailure(
+  operation: { idempotencyKey: string },
+  plan: readonly RefundAllocationSlice[] | null | undefined,
+  sliceIndex: number | null,
+): boolean {
+  const slice = sliceIndex === null ? undefined : plan?.[sliceIndex];
+  return slice ? cardRefundSliceFailedRefundIds(operation, slice).length > 0 : false;
+}
+
 export function markSlice(plan: RefundAllocationSlice[], index: number, refundId: string): RefundAllocationSlice[] | null {
   const slice = plan[index];
   if (!slice) return null;
@@ -245,9 +260,11 @@ export async function applyDashboardRefundAnswers(
     // re-send's mark would make that failure's note cover the dashboard refund,
     // so the dashboard money would not be credited (#4312). Both stay a question.
     const currentPlan = plans.get(operation.id) ?? parseRefundAllocationPlan(operation.allocationPlan);
-    const candidateSlice = decision.sliceIndex === null ? undefined : currentPlan?.[decision.sliceIndex];
-    const answersAFailure = candidateSlice ? cardRefundSliceFailedRefundIds(operation, candidateSlice).length > 0 : false;
-    if (operation.status === "PROCESSING" || operation.id === input.inFlightOperationId || answersAFailure) {
+    if (
+      operation.status === "PROCESSING" ||
+      operation.id === input.inFlightOperationId ||
+      sliceResendsAFailure(operation, currentPlan, decision.sliceIndex)
+    ) {
       decisions.set(refundId, { kind: "ask" });
       continue;
     }
