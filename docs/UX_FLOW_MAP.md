@@ -197,6 +197,96 @@ Journey: Developer-only route-error probe; production returns Not Found. It is n
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Bookings — booking-desk
+
+Screen: `/admin/booking-desk`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Fees & booking rules — rules
+
+Screen: `/admin/rules`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Finance — finance
+
+Screen: `/admin/finance`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count. The Finance link in the top bar opens the separate finance workspace (`/finance`).
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Members — membership
+
+Screen: `/admin/membership`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Lodge — lodge-ops
+
+Screen: `/admin/lodge-ops`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Website — website
+
+Screen: `/admin/website`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Messages & email — messages
+
+Screen: `/admin/messages`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Help & system — system
+
+Screen: `/admin/system`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Club settings — settings
+
+Screen: `/admin/settings`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ## Admin bookings
 
 ### Age Groups — age-tier-settings
