@@ -47,9 +47,8 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { findCapturesXeroNeverReceived } from "@/lib/captures-xero-never-received";
-import { findCapturesLandedAfterCancellation } from "@/lib/late-capture-landed-after";
+import { findCapturesLandedAfterCancellationOnBooking } from "@/lib/late-capture-landed-after";
 import {
   resolveStripeCashRefundEvidence,
   type StripeCashRefundEvidence,
@@ -156,6 +155,5 @@ async function findUnrecordedLateCaptureIntents(
     where: { id: paymentId },
     select: { booking: { select: { status: true } } },
   });
-  if (!isLateCaptureRefundedBookingStatus(payment?.booking?.status)) return new Set();
-  return findCapturesLandedAfterCancellation(paymentIntentIds, db);
+  return findCapturesLandedAfterCancellationOnBooking(payment?.booking?.status, paymentIntentIds, db);
 }

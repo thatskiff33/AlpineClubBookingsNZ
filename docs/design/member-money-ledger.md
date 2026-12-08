@@ -417,8 +417,8 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R07 | Bank receipt, partial/overpayment, manual payment in Xero; inbound invoice/payment reconciliation | Dr Bank, Cr AR for each identified payment object, with exact applications. Invoice `PAID`, amount due zero, or a credit-note allocation alone is not receipt evidence. Overpayment remains unapplied money due to the member until an explicit credit/refund decision; it is not revenue. Removing/voiding a Xero-owned payment reverses that receipt once, reopening its obligation. |
 | R08 | Officer cash/off-Xero bank receipt and reversal; manual mark-paid, subscription manual payment | Dr Cash or Bank, Cr AR for the officer's audited receipt. Preserve existing eligibility, expected amount, covered-addition question and refusal rules. Split primary/additional applications, not the actual cash. An allowed reversal swaps exactly those receipt legs, restores the affected instrument state and posts no new charge. |
 | R09 | Cancellation/reduction credited to account; `member-credit` and cancellation writers | Move the eligible give-back to the named funding lot: Dr AR (or RP if entitlement already moved there), Cr Credit. Never create both versions. Credit is a liability, not cash paid back. Cancellation tier determines the amount; original method does not choose a new policy. |
-| R10 | Account credit applied, clamp give-back, election and tiered restoration; `member-credit`, credit-election and cancellation | Apply: Dr Credit, Cr AR, tied to lot and booking. Give-back: reverse the exact released application. Cancellation restore: Dr AR/RP, Cr Credit for only the frozen tier's restore, tagged `RESTORE` and linked to the original application. It is distinct from newly issued cancellation credit even on the same date; a partial restore is not a full reversal. Election/reservation without consumption has no money legs. |
-| R11 | Approved manual account credit/debit; `AdminCreditAdjustmentRequest` approval | Credit grant: Dr Goodwill, Cr Credit once at approval, with requester, approver and reason. #5527 (design only, no writer yet): a credit of the member's own money is Dr the receiving bank or Stripe clearing account chosen on the request, Cr Credit, once at approval, matching the receive overpayment the app creates in Xero (`INV-PAY-174`); no income at the grant. Debit reverses identified grant legs or posts the approved write-down against its documented counterpart. No unapproved balancing adjustment or automatic debt write-off. Spending uses R10 and the same funding note or overpayment; it never grants again, and own money reaches income only through the invoice's sales mapping at R10. |
+| R10 | Account credit applied, clamp give-back, election and tiered restoration; `member-credit`, credit-election and cancellation | Apply: Dr Credit, Cr AR, tied to lot and booking. Give-back: reverse the exact released application. Cancellation restore: Dr AR/RP, Cr Credit on the restore row's own new lot for only the frozen tier's restore, a `CREDIT_RESTORE` tagged `RESTORE` and linked to each applied row it restores (one restore per applied row, whatever its date). It is distinct from newly issued cancellation credit even on the same date; a partial restore is not a full reversal. Election/reservation without consumption has no money legs. |
+| R11 | Approved manual account credit/debit; `AdminCreditAdjustmentRequest` approval | Credit grant: Dr Goodwill, Cr Credit once at approval, with requester, approver and reason. #5527 (builder in M5a, door in M5c): a credit of the member's own money is Dr the receiving bank or Stripe clearing account chosen on the request, Cr Credit, once at approval, matching the receive overpayment the app creates in Xero (`INV-PAY-174`); no income at the grant. Debit reverses identified grant legs or posts the approved write-down against its documented counterpart. No unapproved balancing adjustment or automatic debt write-off. Spending uses R10 and the same funding note or overpayment; it never grants again, and own money reaches income only through the invoice's sales mapping at R10. |
 | R12 | Successful/accepted recorded card refund, from app or Stripe dashboard; `PaymentRefund` | Dr RP, Cr Stripe clearing for the exact recorded provider refund, linked to its obligation/application and attempt. A refund initiated but not yet recorded by Stripe is only a reservation. Retain today's provider-status predicate for counted refunds and reverse it if Stripe later fails it. A dashboard refund is recorded regardless of whether its answer is known; an unmatched amount is an unapplied member refund, never guessed onto a debt. |
 | R13 | Card refund refused or failed later; recovery and Stripe events | Before a counted refund exists: release the reservation, no cash posting. After R12: reverse the actual cash batch once. An attributed refund reverses Dr Stripe clearing, Cr RP; an unmatched refund reverses Dr Stripe clearing, Cr unapplied AR. Reverse any intervening attribution/reclassification as well, so only an actually answered obligation reopens. Follow #4361's hold and exact-answer rules; no automatic re-send after a paid-another-way close. A Xero event cannot restore Stripe-refunded truth. |
 | R14 | Bank hand-back, cash hand-back, refund request completion, paid-another-way full/part close; task resolution | Dr RP, Cr Bank/Cash for only the completed/evidenced transfer, with exact task, refund obligation and close-share identity. An unpaid credit note or task creation does not post this. A part close says what happens to the rest, as the officer chooses with no default (owner, 2 Nov 2026): the club keeps it, and a close-out clears it into a retained booking charge once; or it is still owed, and the obligation stays open for a later refund or close, which settles only that rest. |
@@ -1461,6 +1461,38 @@ and account coding are M8 PR 2. The fixtures are hand-written; the
 owner-captured sandbox recordings this row's dependency names are still owed
 before the postings go live.
 
+### M5a member-credit engine
+
+A lot is the `MemberCredit` row that created it, and the journal holds one
+liability per lot and member (`INV-MONEY-054`): its credits less debits, never
+below zero, refused by the store as C5 under the member's credit-ledger key.
+The builders (`internal/credit-plan.ts`) take each spend's lot slices from the
+caller and never order lots; `CREDIT_LOT_USE_ORDER` stays the only order. An
+application's receivable leg names the lot that paid it, so a give-back can be
+held to returning credit to that lot, and a grant or restore must credit a lot
+with no posted line. A grant's credit leg names no booking; an application, a give-back and a restore
+name theirs, so a booking's credit legs net to what is still applied to it and
+a give-back or restore can never return more. The store refuses a credit leg
+with no booking in an application, a restore or any batch reversing an
+application, and credit put on a lot by any kind but a grant, an application,
+a restore or a reversal (M5c's merge adds `TRANSFER`). A restore is a
+`CREDIT_RESTORE` on a new lot, linked to each applying row it restores, never a
+give-back row (`INV-MONEY-055`); the link records where the credit came from,
+and the booking cap bounds the amount. Reversing a restore leaves those links,
+so the rows cannot be restored again. The verifier reads the journal into the
+same facts and decides them with the store's rules, adding the finding
+`credit_batch_shape`.
+
+What backs a lot stays outside the journal, where #5527 put it:
+`MemberCredit.xeroCreditNoteId` (a credit note),
+`XeroCashCredit.appReceiptMemberCreditId` (the overpayment the app creates for
+an own-money grant) and `MemberCredit.xeroCashCreditId` (a converted Xero
+overpayment or prepayment). An own-money grant debits `BANK` or
+`STRIPE_CLEARING` by the receipt account the officer chose. `BANK` maps to
+`memberReceiptsBankAccount` while #5527's receipt uses
+`memberOwnMoneyReceiptAccount`; the export milestones settle which the leg
+reads, and adopt the app's overpayment rather than render a second document.
+
 ## 11. Proposed children, in shipping order
 
 The owner approves this design before these issues are filed or built. Labels
@@ -1476,7 +1508,9 @@ than opening a competing implementation lane.
 | M2 — Retain ledger history across booking deletion | Deliver chosen #4482 solution for old booking lines and new financial parents; update archive/erase flows, retained identity and adopter notes. Prove every parent DELETE/UPDATE route. | M1, D1, approved retention compatibility | High: lifecycle/schema |
 | M3 — Post payable booking charges and edits once | R01–R04/R21 with existing line/source bridge, draft/quote boundary, bank-transfer-before-settle charges, fees and promotion evidence; organisation debtors for organisation-owned bookings; D4's member-merge transfer for the balances it posts; comparison report, no reader change. | M1, D4 (decided) | High: prices/lifecycle |
 | M4 — Post captures, refund obligations and exact cash answers | R05–R08/R12–R14/R24, provider-status reversals, durable attempts and application caps; preserve #4361 holds/answers/keys and markers; D4's member-merge transfer for the refunds owed (M4) it posts. Keep old decision projections. | M1, M3; reconcile current #4361 children; D4 (decided) | Critical: payout/double-pay |
-| M5 — Post member credit through one liability | R09–R11/R22 planning, funding lots, approvals, restore provenance and compatibility `MemberCredit` linkage; D4's member-merge transfer for the balances it posts; conservation report, no new provider authority. | M1, M3; M4 for refund-to-credit obligations; D4 (decided) | High: credit/money |
+| M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
+| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; credit census and catch-up; #4362 through `settleFullyCreditCoveredBooking`. | M5a; #3879/#4347 | High: credit/money |
+| M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |

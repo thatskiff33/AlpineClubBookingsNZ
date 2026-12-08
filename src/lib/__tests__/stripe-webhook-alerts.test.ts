@@ -329,9 +329,10 @@ vi.mock("@/lib/prisma", () => ({
     xeroSyncOperation: {
       findMany: async () => [],
     },
-    // #4493: the sweep's receipt link. None of these refunds were recorded by it.
+    // #4493: the sweep's receipt links (#4380: one reader, a list). None of these refunds were recorded by it.
     xeroObjectLink: {
       findFirst: async () => null,
+      findMany: async () => [],
     },
     bookingDefaults: {
       findUnique: (...args: unknown[]) => mockBookingDefaultsFindUnique(...args),

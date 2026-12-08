@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   readPrimaryInvoiceFeeAtLink: vi.fn(),
   findPrimaryInvoiceGapInvoice: vi.fn(),
   readPrimaryInvoiceGapBilling: vi.fn(),
+  lateCaptureInvoiceClearedAtCancel: vi.fn(),
   actualGapAnchors: {} as Record<string, (...a: unknown[]) => unknown>,
 }));
 
@@ -81,6 +82,12 @@ vi.mock("@/lib/additional-capture-xero-receipt", () => ({
 }));
 vi.mock("@/lib/credit-release-capture-share", () => ({
   readCreditReleaseCaptureShare: (...a: unknown[]) => mocks.readCreditReleaseCaptureShare(...a),
+  // #4380: the keep's readers ask the share as the sweep records it; its own suite pins that reading.
+  readCreditReleaseCaptureShareAsSwept: (...a: unknown[]) => mocks.readCreditReleaseCaptureShare(...a),
+}));
+// #4380: whether the cancel cleared the booking invoice; its own suite pins the reading.
+vi.mock("@/lib/late-capture-cleared-invoice", () => ({
+  lateCaptureInvoiceClearedAtCancel: (...a: unknown[]) => mocks.lateCaptureInvoiceClearedAtCancel(...a),
 }));
 vi.mock("@/lib/late-capture-refund-credit-note", () => ({
   creditBackLateCaptureRefunds: (...a: unknown[]) => mocks.creditBackLateCaptureRefunds(...a),
@@ -166,6 +173,7 @@ beforeEach(() => {
   mocks.modificationFindUnique.mockResolvedValue({ newData: {} });
   mocks.findLiveKeptReceiptRow.mockResolvedValue(null);
   mocks.readCreditReleaseCaptureShare.mockResolvedValue({ ownCents: 0, held: false });
+  mocks.lateCaptureInvoiceClearedAtCancel.mockReset().mockResolvedValue(false);
   mocks.readPrimaryInvoiceFeeAtLink.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.readPrimaryInvoiceFeeAtLink!(...a));
   mocks.findPrimaryInvoiceGapInvoice.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.findPrimaryInvoiceGapInvoice!(...a));
   mocks.readPrimaryInvoiceGapBilling.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.readPrimaryInvoiceGapBilling!(...a));
@@ -358,6 +366,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
   const evidence = (overrides: Partial<KeptChangeCaptureEvidence> = {}): KeptChangeCaptureEvidence => ({
     answeredByChangeInvoice: false,
     changeId: "mod_change",
+    creditReleaseClearedAtCancel: false,
     settledAgainstPrimary: false,
     changeInvoices: "none",
     billedByGapInvoice: false,
@@ -384,10 +393,35 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
     expect(keptChangeCaptureRoute(evidence({ primaryMissedChange: true, changeInvoices: "live" }))).toBe("receipt");
   });
 
+  it("MUTATION #4380 (delta review, M2; `INV-PAY-110`): released credit on an invoice the cancel cleared is no change payment - its own kept invoice", () => {
+    expect(keptChangeCaptureRoute(evidence({ changeId: null, creditReleaseClearedAtCancel: true }))).toBe("kept-invoice");
+    // A change invoice naming it still answers first, as for any capture.
+    expect(keptChangeCaptureRoute(evidence({ changeId: null, creditReleaseClearedAtCancel: true, answeredByChangeInvoice: true }))).toBe("change-invoice");
+  });
+
+  describe("MUTATION #4380 (delta review, M2): readKeptChangeCaptureEvidence reads the cleared invoice only for released credit", () => {
+    const read = (captureReason: string | null) =>
+      readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: null, bookingId: "booking-1", primaryInvoiceId: null, captureReason });
+    it("a released-credit capture on an invoice the cancel cleared", async () => {
+      mocks.lateCaptureInvoiceClearedAtCancel.mockResolvedValue(true);
+      const found = await read("credit_released_outside_app");
+      expect(found).toMatchObject({ changeId: null, creditReleaseClearedAtCancel: true });
+      expect(mocks.lateCaptureInvoiceClearedAtCancel).toHaveBeenCalledWith("pi_late", store);
+      expect(keptChangeCaptureRoute(found)).toBe("kept-invoice");
+    });
+    it("not where the invoice stands, nor for an older member ask with no change (owner, Q1: still named for an officer)", async () => {
+      await expect(read("credit_released_outside_app")).resolves.toMatchObject({ creditReleaseClearedAtCancel: false });
+      mocks.lateCaptureInvoiceClearedAtCancel.mockResolvedValue(true);
+      const older = await read(null);
+      expect(older).toMatchObject({ creditReleaseClearedAtCancel: false });
+      expect(keptChangeCaptureRoute(older)).toBe("change-unknown");
+    });
+  });
+
   describe("readKeptChangeCaptureEvidence: a change invoice answers the capture exactly where the release does not answer none-queued", () => {
     const read = (rows: Array<{ status: string; lastErrorCode: string | null; requestPayload?: Record<string, unknown> }>) => {
       mocks.operationFindMany.mockResolvedValueOnce(rows).mockResolvedValueOnce([]);
-      return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null });
+      return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null });
     };
     for (const status of ["WAITING_PAYMENT", "PENDING", "RUNNING", "SUCCEEDED", "FAILED", "PARTIAL"]) {
       it(`a ${status} row naming the intent answers it (the release releases, reports or finds it)`, async () => {
@@ -431,7 +465,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         requestPayload: { paymentIntentId: "pi_carrier", parkedFromPaymentIntentId: "pi_late" },
       };
       mocks.operationFindMany.mockImplementation(async ({ where }) => [moved].filter((row) => matchesWhere(row, where)));
-      const input = { paymentIntentId: "pi_late", changeId: null, bookingId: "booking-1", primaryInvoiceId: null };
+      const input = { paymentIntentId: "pi_late", changeId: null, bookingId: "booking-1", primaryInvoiceId: null, captureReason: null };
       await expect(readKeptChangeCaptureEvidence(store as never, input)).resolves.toMatchObject({ answeredByChangeInvoice: true });
       moved.requestPayload.parkedFromPaymentIntentId = "pi_other";
       await expect(readKeptChangeCaptureEvidence(store as never, input)).resolves.toMatchObject({ answeredByChangeInvoice: false });
@@ -452,7 +486,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([{ status: "PENDING", requestPayload: { primaryInvoiceGap: true } }]);
       await expect(
-        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null }),
+        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null }),
       ).resolves.toEqual(evidence({ settledAgainstPrimary: true, changeInvoices: "none", billedByGapInvoice: false }));
       expect(mocks.operationFindMany.mock.calls[1]![0]).toMatchObject({
         where: {
@@ -495,6 +529,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
           changeId: "mod_change",
           bookingId: "booking-1",
           primaryInvoiceId: "inv_primary",
+          captureReason: null,
         });
       };
 
@@ -534,12 +569,12 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       it("reads no gap without the primary invoice's id or its stored figures", async () => {
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
         await expect(
-          readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null }),
+          readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null }),
         ).resolves.toMatchObject({ billedByGapInvoice: false });
         mocks.readPrimaryInvoiceFeeAtLink.mockResolvedValueOnce(null);
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
         await expect(
-          readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: "inv_primary" }),
+          readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: "inv_primary", captureReason: null }),
         ).resolves.toMatchObject({ billedByGapInvoice: false });
         expect(mocks.readPrimaryInvoiceGapBilling).not.toHaveBeenCalled();
       });
@@ -565,6 +600,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
             changeId: "mod_change",
             bookingId: "booking-1",
             primaryInvoiceId: "inv_primary",
+            captureReason: null,
           });
         };
 
@@ -639,7 +675,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
     describe("MUTATION review F3 (money): the change's own invoice is live only where it bills THIS capture, as the recorder reads it", () => {
       const readOwn = (own: Array<{ status: string; requestPayload: Record<string, unknown> }>) => {
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce(own);
-        return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null });
+        return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null });
       };
       it("moved onto a carrier and released there (paid with the carrier's money): withdrawn for this capture, so the kept invoice", async () => {
         const evidence = await readOwn([{ status: "SUCCEEDED", requestPayload: { paymentIntentId: "pi_carrier", parkedFromPaymentIntentId: "pi_late" } }]);
@@ -675,7 +711,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
     describe("owner decision Q1 (#4324): a capture with no readable change queues nothing, whatever names its intent", () => {
       const readNaming = (rows: Array<{ status: string; lastErrorCode: string | null; requestPayload: Record<string, unknown> }>) => {
         mocks.operationFindMany.mockResolvedValueOnce(rows);
-        return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: null, bookingId: "booking-1", primaryInvoiceId: null });
+        return readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: null, bookingId: "booking-1", primaryInvoiceId: null, captureReason: null });
       };
       for (const status of ["PENDING", "SUCCEEDED"]) {
         it(`an unpaid ${status} invoice naming its intent: still change-unknown (a repair finding), never a receipt`, async () => {
@@ -689,12 +725,12 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
     it("reads the change's invoices as withdrawn only when every one is CANCELLED, and live where Xero has one linked", async () => {
       mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "CANCELLED", requestPayload: {} }]);
       await expect(
-        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null }),
+        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null }),
       ).resolves.toMatchObject({ changeInvoices: "withdrawn" });
       mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "CANCELLED", requestPayload: {} }]);
       mocks.linkFindFirst.mockResolvedValueOnce({ id: "link_change" });
       await expect(
-        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null }),
+        readKeptChangeCaptureEvidence(store as never, { paymentIntentId: "pi_late", changeId: "mod_change", bookingId: "booking-1", primaryInvoiceId: null, captureReason: null }),
       ).resolves.toMatchObject({ changeInvoices: "live" });
     });
   });
