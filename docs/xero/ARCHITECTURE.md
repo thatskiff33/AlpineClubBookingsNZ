@@ -662,8 +662,10 @@ tax shared across the stay lines, and the change-fee components' tax across
 the fee line, by `allocateTaxAcrossLines`
 ([`member-money/internal/tax.ts`](../../src/lib/member-money/internal/tax.ts)):
 each line's exact share floored, the cents left over to the largest
-remainders, earliest line first on a tie. Example at 15%: lines of 80.00,
-80.00 and 40.00 carry 10.44, 10.43 and 5.22, which is the journal's 26.09;
+remainders, earliest line first on a tie. Line order is guest order
+(`createdAt`, then `id`: `BOOKING_GUESTS_IN_DOCUMENT_ORDER`). Example at 15%:
+lines of 80.00, 80.00 and 40.00 carry 10.44, 10.43 and 5.22, which is the
+journal's 26.09;
 Xero's own lines would sum to 26.08. The planner
 (`planPrimaryBookingInvoice`) adds the amounts only to a COVERED plan; an
 unregistered club, a conflict, a replay and a paused send carry none, and are

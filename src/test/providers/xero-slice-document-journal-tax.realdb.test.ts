@@ -120,6 +120,16 @@ async function bindBooking(bookingId: string): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await postBindingCharge(tx, memberMoneyTestContext(), bookingId, names.lodgeId);
   });
+  // Guests inserted under the frozen clock share createdAt, so an unordered
+  // read returns heap order. Writing firstName back to itself is a HOT update:
+  // a sequential scan still returns the row where it was inserted, and dropping
+  // the orderBy would usually still pass. stayStart is indexed, so moving it a
+  // day and putting it back writes a new tuple that the scan meets last.
+  // Document order is still g1, g2, g3. The day stays inside the booking.
+  const guestId = `${bookingId}-g1`;
+  const guest = await prisma.bookingGuest.findUniqueOrThrow({ where: { id: guestId }, select: { stayStart: true } });
+  await prisma.bookingGuest.update({ where: { id: guestId }, data: { stayStart: new Date(guest.stayStart.getTime() + 86_400_000) } });
+  await prisma.bookingGuest.update({ where: { id: guestId }, data: { stayStart: guest.stayStart } });
 }
 
 /**

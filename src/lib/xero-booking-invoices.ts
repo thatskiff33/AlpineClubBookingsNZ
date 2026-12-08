@@ -54,10 +54,8 @@ import {
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
 import { buildPrimaryInvoiceLines } from "@/lib/xero-primary-invoice-lines";
-import {
-  isPromoAdjustmentLineDescription,
-  promoAdjustmentLineRecord,
-} from "@/lib/xero-promo-adjustment-lines";
+import { promoAdjustmentLineRecord } from "@/lib/xero-promo-adjustment-lines";
+import { mergeBookingInvoiceLineItemDescriptions } from "@/lib/xero-booking-invoice-line-descriptions";
 import {
   retryXeroWriteWithContactRepair,
   type FindOrCreateXeroContactOptions,
@@ -88,7 +86,7 @@ import {
 import { reconcileBookingMoney } from "@/lib/booking-money-reconciliation";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { bookingWorthCents, isCapturedPaymentStatus, recordedChangeFeeCents } from "@/lib/booking-payment-state";
-import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import {
   cardSettleAllocatesAppliedCredit,
   cardSettleAppliedCreditCents,
@@ -1222,68 +1220,6 @@ export async function createXeroInvoiceForBooking(
   }
 }
 
-
-function copyMutableLineItemFields(lineItem: LineItem): LineItem {
-  const next: LineItem = {};
-
-  if (lineItem.lineItemID) next.lineItemID = lineItem.lineItemID;
-  if (lineItem.description) next.description = lineItem.description;
-  if (typeof lineItem.quantity === "number") next.quantity = lineItem.quantity;
-  if (typeof lineItem.unitAmount === "number") next.unitAmount = lineItem.unitAmount;
-  if (lineItem.itemCode) next.itemCode = lineItem.itemCode;
-  if (lineItem.accountCode) next.accountCode = lineItem.accountCode;
-  if (lineItem.taxType) next.taxType = lineItem.taxType;
-  if (typeof lineItem.taxAmount === "number") next.taxAmount = lineItem.taxAmount;
-  if (typeof lineItem.lineAmount === "number") next.lineAmount = lineItem.lineAmount;
-  if (lineItem.tracking) next.tracking = lineItem.tracking;
-  if (typeof lineItem.discountRate === "number") next.discountRate = lineItem.discountRate;
-  if (typeof lineItem.discountAmount === "number") next.discountAmount = lineItem.discountAmount;
-
-  return next;
-}
-
-function mergeBookingInvoiceLineItemDescriptions(
-  existingLineItems: LineItem[],
-  desiredGuestLineItems: LineItem[],
-  checkIn: Date,
-  checkOut: Date,
-  nights: number
-): LineItem[] {
-  const stayNarration = `${nights} night${nights !== 1 ? "s" : ""} - ${formatDateOnly(checkIn)} - ${formatDateOnly(checkOut)}`;
-  let guestLineIndex = 0;
-
-  return existingLineItems.map((existingLineItem) => {
-    const nextLineItem = copyMutableLineItemFields(existingLineItem);
-    const description = existingLineItem.description ?? "";
-
-    const normalizedDescription = description.trim().toLowerCase();
-    if (
-      normalizedDescription === "discount" ||
-      normalizedDescription.startsWith("discount -") ||
-      isPromoAdjustmentLineDescription(description) ||
-      // #3955 review X3: the change-fee line is not a guest's; relabelling it
-      // would put a guest's name on the fee and shift every guest after it.
-      description === CHANGE_FEE_LINE_DESCRIPTION
-    ) {
-      return nextLineItem;
-    }
-
-    const desiredLineItem = desiredGuestLineItems[guestLineIndex];
-    guestLineIndex += 1;
-
-    if (desiredLineItem?.description) {
-      nextLineItem.description = desiredLineItem.description;
-      return nextLineItem;
-    }
-
-    const dateSuffixPattern = / - \d+ nights? - \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/;
-    if (description && dateSuffixPattern.test(description)) {
-      nextLineItem.description = description.replace(dateSuffixPattern, ` - ${stayNarration}`);
-    }
-
-    return nextLineItem;
-  });
-}
 
 function readXeroAmount(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) {

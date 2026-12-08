@@ -1610,11 +1610,10 @@ export async function modifyBookingBatch({
     }
 
     /**
-     * #3530: the lines behind `priceDiffCents`. BEFORE is the guest snapshot
-     * this transaction loaded, in memory; AFTER is the guest rows the edit has
-     * just WRITTEN, re-read here so identity, category, rate and every night's
-     * price are exactly what landed - no index alignment with the plan's
-     * ordering to get wrong. A price-preserving edit stores none.
+     * #3530: the lines behind `priceDiffCents`. BEFORE is the in-memory snapshot;
+     * AFTER is the rows just written, re-read in document order so identity,
+     * category, rate and each night's price are what landed, not an index into
+     * the plan. A price-preserving edit stores none.
      */
     const { priceLines, sides: pricingSides } =
       promoFiguresStubbedHere
@@ -1626,6 +1625,7 @@ export async function modifyBookingBatch({
               // a failure here stores no lines and fails no edit.
               const writtenGuests = await tx.bookingGuest.findMany({
                 where: { bookingId },
+                orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
                 select: {
                   id: true,
                   firstName: true,
