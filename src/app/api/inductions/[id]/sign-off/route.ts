@@ -10,7 +10,8 @@ import {
 } from "@/lib/induction";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { refuseWhilePreviewing, requireActiveSession } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSession } from "@/lib/session-guards";
 
 const signOffSchema = z.object({
   declarationAccepted: z

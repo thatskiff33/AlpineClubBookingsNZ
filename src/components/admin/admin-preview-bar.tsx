@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -39,11 +39,19 @@ export function AdminPreviewBar({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const refreshedFor = useRef<number | null>(null);
 
   useEffect(() => {
     if (!active) return;
-    const delay = Math.max(0, active.endsAtMs - new Date().getTime());
-    const timer = setTimeout(() => router.refresh(), delay);
+    // One refresh per end time. A browser clock that is ahead of the server
+    // would otherwise refresh, see the same end time, and refresh again.
+    if (refreshedFor.current === active.endsAtMs) return;
+    const endsAtMs = active.endsAtMs;
+    const delay = Math.max(0, endsAtMs - new Date().getTime());
+    const timer = setTimeout(() => {
+      refreshedFor.current = endsAtMs;
+      router.refresh();
+    }, delay);
     return () => clearTimeout(timer);
   }, [active, router]);
 

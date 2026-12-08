@@ -56,10 +56,10 @@ import {
   getFirstAccessibleAdminHref,
   hasAdminPortalAccess,
   hasFinanceViewerAccess,
-  type AdminPermissionInput,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import {
+  previewPermissionInput,
   readHonouredAdminPreview,
   type HonouredAdminPreview,
 } from "@/lib/admin-preview";
@@ -215,13 +215,7 @@ export async function guardAdminLayout(
   }
 
   const preview = await readHonouredAdminPreview(session.user.id);
-  const subject: AdminPermissionInput | null = preview
-    ? {
-        canLogin: true,
-        accessRoles: preview.subject.accessRoles,
-        adminPermissionMatrix: preview.matrix,
-      }
-    : null;
+  const subject = preview ? previewPermissionInput(preview) : null;
   if (subject && !canOpenAdminPath(subject, requestedForGuard)) {
     return {
       outcome: "redirect",

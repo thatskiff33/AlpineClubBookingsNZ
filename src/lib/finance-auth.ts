@@ -8,9 +8,11 @@ import {
 import {
   getFirstAccessibleAdminHref,
   hasFinanceViewerAccess,
-  type AdminPermissionInput,
 } from "@/lib/admin-permissions";
-import { readHonouredAdminPreview } from "@/lib/admin-preview";
+import {
+  previewPermissionInput,
+  readHonouredAdminPreview,
+} from "@/lib/admin-preview";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import { buildLoginPath } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/prisma";
@@ -94,11 +96,7 @@ export async function requireFinanceViewer(
 
   const preview = await readHonouredAdminPreview(member.id);
   if (preview) {
-    const subject: AdminPermissionInput = {
-      canLogin: true,
-      accessRoles: preview.subject.accessRoles,
-      adminPermissionMatrix: preview.matrix,
-    };
+    const subject = previewPermissionInput(preview);
     if (!hasFinanceViewerAccess(subject)) {
       redirect(getFirstAccessibleAdminHref(subject) ?? "/admin/dashboard");
     }

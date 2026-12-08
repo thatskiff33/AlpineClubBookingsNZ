@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { auth } from "@/lib/auth";
 import { BOOKING_LODGE_REQUIRED_CODE } from "@/lib/booking-lodge-scope";
-import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import {

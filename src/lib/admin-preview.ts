@@ -24,6 +24,7 @@ import {
   getAdminPermissionMatrix,
   hasAnyAdminAreaFromMatrix,
   intersectAdminPermissionMatrices,
+  type AdminPermissionInput,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import { isFullAdmin } from "@/lib/access-roles";
@@ -55,6 +56,17 @@ export type HonouredAdminPreview = {
   readonly startedAt: Date;
   readonly endsAt: Date;
 };
+
+/** The permission input guards and pages should use for this preview. */
+export function previewPermissionInput(
+  preview: HonouredAdminPreview,
+): AdminPermissionInput {
+  return {
+    canLogin: true,
+    accessRoles: preview.subject.accessRoles,
+    adminPermissionMatrix: preview.matrix,
+  };
+}
 
 type CookieVerdict =
   | { readonly ok: false }
@@ -200,6 +212,8 @@ export function previewViewOnlyResponse(): NextResponse {
 /**
  * Refuse a write that does not go through `requireAdmin` or the finance API
  * guard. Null when nothing is being previewed, including while hubs are off.
+ * Routes call this through `admin-preview-refusal.ts`, which does not load
+ * this module until hubs are on.
  */
 export async function refuseWhilePreviewing(
   memberId: string,

@@ -12,6 +12,7 @@ import {
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { sendAdminBookingChangeRequestAlert } from "@/lib/email";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
@@ -153,6 +154,8 @@ export async function POST(
   }
   const inactiveResponse = await requireActiveSessionUser(session.user.id);
   if (inactiveResponse) return inactiveResponse;
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
   // Issue #1313 (option A2): a Booking Officer (bookings:edit) resolves to ADMIN,
   // gaining the same authority and admin-on-behalf edit policy as a Full Admin;
   // member/read-only stay USER.

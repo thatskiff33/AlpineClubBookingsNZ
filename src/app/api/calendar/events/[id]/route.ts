@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSession } from "@/lib/session-guards";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { logAudit } from "@/lib/audit";
@@ -51,6 +52,8 @@ export async function PATCH(
 ) {
   const guard = await requireActiveSession();
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   if (!canEditCalendarEvents(guard.session.user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -161,6 +164,8 @@ export async function DELETE(
 ) {
   const guard = await requireActiveSession();
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   if (!canEditCalendarEvents(guard.session.user)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

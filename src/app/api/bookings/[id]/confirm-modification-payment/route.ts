@@ -9,7 +9,8 @@ import { getPaymentIntent } from "@/lib/stripe";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSessionUser } from "@/lib/session-guards";
 import { z } from "zod";
 import {
   findPaymentTransactionByIntentId,

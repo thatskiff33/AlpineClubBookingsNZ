@@ -20,7 +20,8 @@ import {
 } from "@/lib/xero-operation-outbox";
 import { sendBookingConfirmedEmail } from "@/lib/email";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   handleMemberGuestAddRefusal,
   startMemberGuestRefusalClock,

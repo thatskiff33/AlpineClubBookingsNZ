@@ -24,7 +24,10 @@ import {
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
 import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
-import { loadAdminPreviewOptions } from "@/lib/admin-preview";
+import {
+  loadAdminPreviewOptions,
+  previewPermissionInput,
+} from "@/lib/admin-preview";
 import { clubTime } from "@/lib/club-time/server";
 import { getWebsiteThemeRenderState } from "@/lib/club-theme";
 import { getDefaultLodgeCapacity } from "@/lib/lodge-capacity";
@@ -61,13 +64,7 @@ export default async function AdminLayout({
     nonce,
     preview,
   } = guard;
-  const contentSubject = preview
-    ? {
-        canLogin: true as const,
-        accessRoles: preview.subject.accessRoles,
-        adminPermissionMatrix: preview.matrix,
-      }
-    : member;
+  const contentSubject = preview ? previewPermissionInput(preview) : member;
   const canManageContent = hasAdminAreaAccess(contentSubject, {
     area: "content",
     level: "edit",

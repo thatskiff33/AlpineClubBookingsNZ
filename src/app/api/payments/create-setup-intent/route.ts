@@ -11,7 +11,8 @@ import { markBookingSetupIntentSucceeded } from "@/lib/payment-reconciliation";
 import { CreateSetupIntentSchema } from "@/types/payments";
 import { auth } from "@/lib/auth";
 import logger from "@/lib/logger";
-import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSessionUser } from "@/lib/session-guards";
 import { requiresSavedPaymentMethod } from "@/lib/booking-payment-flow";
 import { hasAdminAccess } from "@/lib/access-roles";
 

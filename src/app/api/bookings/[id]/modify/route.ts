@@ -63,6 +63,7 @@ import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
 import { getXeroLockGuardErrorResponse } from "@/lib/xero-period-lock-guard";
@@ -95,6 +96,8 @@ export async function PUT(
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   const { id: bookingId } = await params;
 

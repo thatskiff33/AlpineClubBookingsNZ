@@ -113,10 +113,41 @@ describe("preview write census", () => {
     expect(source).toContain("readHonouredAdminPreview(");
   });
 
-  it("lets the member photo route inherit the refusal from requireAdmin", () => {
+  it("refuses officer writes that decide standing under another helper name", () => {
+    // These handlers grant admin or officer authority through helpers the
+    // symbol scan above does not name. A file-level import is not enough.
+    const required = [
+      ["bookings/[id]/modify/route.ts", "PUT"],
+      ["bookings/[id]/modify-dates/route.ts", "PUT"],
+      ["bookings/[id]/guests/[guestId]/route.ts", "DELETE"],
+      ["bookings/[id]/route.ts", "DELETE"],
+      ["bookings/[id]/change-requests/route.ts", "POST"],
+      ["bookings/[id]/exception-requests/route.ts", "POST"],
+      ["calendar/events/route.ts", "POST"],
+      ["calendar/events/[id]/route.ts", "PATCH"],
+      ["calendar/events/[id]/route.ts", "DELETE"],
+      ["calendar/events/[id]/join/route.ts", "POST"],
+      ["food-orders/[id]/price/route.ts", "PATCH"],
+      ["food-orders/[id]/received/route.ts", "POST"],
+      ["members/[id]/photo/route.ts", "POST"],
+      ["members/[id]/photo/route.ts", "DELETE"],
+    ] as const;
+    const missing: string[] = [];
+    for (const [relative, method] of required) {
+      const source = readFileSync(path.join(API, relative), "utf8");
+      const handler = handlers(source).find((item) => item.method === method);
+      if (!handler || !/refuseWhilePreviewing\(/.test(handler.body)) {
+        missing.push(`${relative} ${method}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("does not refuse the member photo read, which has no trusted method header", () => {
     const source = readFileSync(path.join(API, "members/[id]/photo/route.ts"), "utf8");
-    expect(source).toContain("requireAdmin(");
-    expect(source).not.toContain("refuseWhilePreviewing(");
+    const get = handlers(source).find((handler) => handler.method === "GET");
+    expect(get?.body).toContain("requireAdmin(");
+    expect(get?.body).not.toContain("refuseWhilePreviewing(");
   });
 
   it("reads nothing while hubs are off", async () => {

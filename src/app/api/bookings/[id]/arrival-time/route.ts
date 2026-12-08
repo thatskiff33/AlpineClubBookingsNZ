@@ -3,7 +3,8 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { refuseWhilePreviewing, requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
+import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   calendarDateOfDateOnlyInstant,
   compareCalendarDates,

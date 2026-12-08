@@ -25,6 +25,7 @@ import {
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/lib/booking-guest-removal-xero";
 import logger from "@/lib/logger";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   BookingGuestRemovalError,
@@ -80,6 +81,8 @@ export async function DELETE(
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   const { id: bookingId, guestId } = await params;
   const ipAddress = getClientIp(request);

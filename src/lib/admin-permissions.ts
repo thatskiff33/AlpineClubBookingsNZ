@@ -482,13 +482,9 @@ export function getAdminRouteRequirement(
 
   if (!route) return null;
 
-  const forcedEdit = EDIT_ON_GET_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  );
-
   return {
     area: route.area,
-    level: forcedEdit || methodRequiresEdit(method) ? "edit" : "view",
+    level: isPreviewBlockedWrite(method, normalized) ? "edit" : "view",
   };
 }
 
@@ -506,17 +502,14 @@ export function isPreviewControlPath(pathname: string): boolean {
 /**
  * A request the preview must refuse. Every method other than GET, HEAD and
  * OPTIONS, plus the Xero connect and callback GETs, which already count as
- * edits. The prefixes stay the ones `getAdminRouteRequirement` uses.
+ * edits. `getAdminRouteRequirement` uses this for its edit level, so the two
+ * cannot list those prefixes separately.
  */
 export function isPreviewBlockedWrite(
   method: string | null | undefined,
   pathname: string,
 ): boolean {
-  const normalized = normalizePathname(pathname);
-  const forcedEdit = EDIT_ON_GET_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  );
-  return forcedEdit || methodRequiresEdit(method);
+  return isUnderAnyPath(pathname, EDIT_ON_GET_PREFIXES) || methodRequiresEdit(method);
 }
 
 /**

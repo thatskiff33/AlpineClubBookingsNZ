@@ -5,6 +5,7 @@ import { AUTH_RATE_LIMIT_EXEMPT_ACTIONS, authRateLimitedResponse } from "@/lib/a
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { responseWithAdminPreviewCookie, readHonouredAdminPreview } from "@/lib/admin-preview";
 import { createStructuredAuditLog, getAuditRequestContext } from "@/lib/audit";
+import logger from "@/lib/logger";
 
 export const { GET } = handlers;
 
@@ -12,11 +13,12 @@ export async function POST(request: NextRequest) {
   // Match the entire action path, never a query/body/header supplied action.
   const action = request.nextUrl.pathname.replace(/^\/api\/auth\//, "");
   const signingOut = action === "signout";
-  if (!signingOut && AUTH_RATE_LIMIT_EXEMPT_ACTIONS.includes(action)) {
+  const exempt = AUTH_RATE_LIMIT_EXEMPT_ACTIONS.includes(action);
+  if (!signingOut && exempt) {
     return handlers.POST(request);
   }
 
-  if (!AUTH_RATE_LIMIT_EXEMPT_ACTIONS.includes(action)) {
+  if (!exempt) {
     const rateLimitResponse = await applyRateLimit(rateLimiters.login, request);
     if (rateLimitResponse) return authRateLimitedResponse(rateLimitResponse, request.url);
   }
@@ -32,18 +34,26 @@ export async function POST(request: NextRequest) {
   }
 
   const response = await handlers.POST(request);
-  if (!signingOut || !ADMIN_HUBS_LIVE || !response.ok) return response;
+  // Auth.js answers 200 for the client sign-out and 302 for the confirm-page
+  // form. Either one has already cleared the session, so both must clear the
+  // preview cookie. A failed audit must not throw that response away: the
+  // session cookie is only removed if this response is returned.
+  if (!signingOut || !ADMIN_HUBS_LIVE || response.status >= 400) return response;
 
   if (preview && actorId) {
-    await createStructuredAuditLog({
-      action: "ADMIN_PREVIEW_STOPPED",
-      category: "admin",
-      severity: "info",
-      summary: "Preview ended",
-      actor: { memberId: actorId },
-      metadata: { token: preview.token, label: preview.label },
-      request: getAuditRequestContext(request),
-    });
+    try {
+      await createStructuredAuditLog({
+        action: "ADMIN_PREVIEW_STOPPED",
+        category: "admin",
+        severity: "info",
+        summary: "Preview ended",
+        actor: { memberId: actorId },
+        metadata: { token: preview.token, label: preview.label },
+        request: getAuditRequestContext(request),
+      });
+    } catch (error) {
+      logger.error({ err: error }, "Failed to record the end of a role preview during sign-out");
+    }
   }
   return responseWithAdminPreviewCookie(response, "", 0);
 }

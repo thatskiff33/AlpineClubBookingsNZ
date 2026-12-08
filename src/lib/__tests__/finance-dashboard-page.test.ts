@@ -811,6 +811,13 @@ describe("finance dashboard page model", () => {
 
     expect(managerModel.isManager).toBe(true);
     expect(viewerModel.isManager).toBe(false);
+
+    const previewed = await buildFinanceDashboardPageModel({
+      member: financeManager(),
+      permissions: financeViewer(),
+      searchParams: { view: "bookings" },
+    });
+    expect(previewed.isManager).toBe(false);
   });
 
   it("keeps the booking metrics club-wide and hides the lodge selector for a single-lodge club (#17, ADR-002)", async () => {

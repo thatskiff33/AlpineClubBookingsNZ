@@ -21,11 +21,11 @@ import {
   getAdminPermissionMatrix,
   hasAdminPortalAccess,
   hasFinanceManagerAccess,
-  type AdminPermissionInput,
 } from "@/lib/admin-permissions";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import {
   loadAdminPreviewOptions,
+  previewPermissionInput,
   readHonouredAdminPreview,
 } from "@/lib/admin-preview";
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
@@ -40,13 +40,7 @@ export default async function FinanceLayout({
   const member = await requireFinanceViewer("/finance");
   const fullName = `${member.firstName} ${member.lastName}`.trim() || "Member";
   const preview = await readHonouredAdminPreview(member.id);
-  const subject: AdminPermissionInput | null = preview
-    ? {
-        canLogin: true,
-        accessRoles: preview.subject.accessRoles,
-        adminPermissionMatrix: preview.matrix,
-      }
-    : null;
+  const subject = preview ? previewPermissionInput(preview) : null;
   const effective = subject ?? member;
   const isManager = hasFinanceManagerAccess(effective);
   // The admin sidebar's role panels (#108): menu display only, filtered item by

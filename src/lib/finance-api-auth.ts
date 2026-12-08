@@ -8,6 +8,7 @@ import {
   type AdminPermissionInput,
 } from "@/lib/admin-permissions";
 import {
+  previewPermissionInput,
   previewViewOnlyResponse,
   readHonouredAdminPreview,
 } from "@/lib/admin-preview";
@@ -25,11 +26,6 @@ type FinanceApiAuthSuccess = {
   ok: true;
   /** The signed-in member. A preview does not replace this identity. */
   member: FinanceAccessMember;
-  /**
-   * The input the guard applied. During a preview this is the previewed
-   * role; otherwise it is the member.
-   */
-  effective: AdminPermissionInput;
 };
 
 type FinanceApiAuthFailure = {
@@ -120,13 +116,6 @@ async function requireFinanceApiAccess(input: {
   }
 
   const preview = await readHonouredAdminPreview(member.id);
-  const effective: AdminPermissionInput = preview
-    ? {
-        canLogin: true,
-        accessRoles: preview.subject.accessRoles,
-        adminPermissionMatrix: preview.matrix,
-      }
-    : member;
   if (preview) {
     const target = await trustedFinanceTarget();
     if (
@@ -136,7 +125,7 @@ async function requireFinanceApiAccess(input: {
     ) {
       return { ok: false, response: previewViewOnlyResponse() };
     }
-    if (!input.hasRequiredAccess(effective)) {
+    if (!input.hasRequiredAccess(previewPermissionInput(preview))) {
       return {
         ok: false,
         response: NextResponse.json(
@@ -147,11 +136,7 @@ async function requireFinanceApiAccess(input: {
     }
   }
 
-  return {
-    ok: true,
-    member,
-    effective,
-  };
+  return { ok: true, member };
 }
 
 export async function requireFinanceViewerApiAccess(): Promise<FinanceApiAuthResult> {

@@ -19,6 +19,7 @@ import {
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import {
+  previewPermissionInput,
   previewViewOnlyResponse,
   readHonouredAdminPreview,
 } from "@/lib/admin-preview";
@@ -33,8 +34,6 @@ import {
   type TwoFactorGateMember,
   type TwoFactorSessionUser,
 } from "@/lib/two-factor-gate";
-
-export { refuseWhilePreviewing } from "@/lib/admin-preview";
 
 type SessionUser = {
   id: string;
@@ -248,22 +247,41 @@ async function applyHonouredAdminPreview(
     return { kind: "refuse", response: previewViewOnlyResponse() };
   }
 
-  if (pathname && isPreviewControlPath(pathname)) return { kind: "none" };
-  if (!method || !pathname || isPreviewBlockedWrite(method, pathname)) {
+  const stamped = Boolean(method && pathname);
+  // Only the preview control, which calls requireAdmin({ permission: false }),
+  // keeps its own writes. An explicit area permission never takes that
+  // exemption, so a client-supplied path cannot skip the overlay on a route
+  // the proxy does not stamp.
+  if (
+    stamped &&
+    options.permission === false &&
+    pathname &&
+    isPreviewControlPath(pathname)
+  ) {
+    return { kind: "none" };
+  }
+
+  const explicitArea = typeof options.permission === "object" && options.permission !== null;
+  if (!stamped) {
+    // Admin and finance routes are stamped by the proxy. No stamp means this
+    // route is outside that matcher. Its writes call refuseWhilePreviewing.
+    // A read with an explicit area is admitted on the subject's gate below.
+    // Anything else fails closed: the method is unknown, and permission:false
+    // is Full Admin only, which a preview never is.
+    if (!explicitArea) {
+      return { kind: "refuse", response: previewViewOnlyResponse() };
+    }
+  } else if (isPreviewBlockedWrite(method, pathname ?? "")) {
     return { kind: "refuse", response: previewViewOnlyResponse() };
   }
 
-  const subject = {
-    canLogin: true as const,
-    accessRoles: preview.subject.accessRoles,
-    adminPermissionMatrix: preview.matrix,
-  };
+  const subject = previewPermissionInput(preview);
   const allowed = requirement
     ? hasAdminAreaAccess(subject, requirement)
     : options.permission === "any-admin"
       ? hasAdminPortalAccess(subject)
       : hasAdminAccess(subject);
-  if (!allowed) return { kind: "refuse", response: previewViewOnlyResponse() };
+  if (!allowed) return { kind: "refuse", response: forbiddenResponse() };
 
   return {
     kind: "narrow",
