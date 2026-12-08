@@ -51,6 +51,9 @@ const LEDGER_MIGRATION = "20260509090000_enrich_payment_refund_ledger";
 const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
+let answerDashboardRefund: (typeof import("@/lib/card-refund-dashboard-answer-officer"))["answerDashboardRefund"];
+let holderClient: import("@prisma/client").PrismaClient;
+let observerClient: import("@prisma/client").PrismaClient;
 let settleListedDashboardRefunds: (typeof import("@/lib/card-refund-dashboard-answer-store"))["settleListedDashboardRefunds"];
 let preflightCardRefundResend: (typeof import("@/lib/card-refund-resend-preflight"))["preflightCardRefundResend"];
 let UnattributedCardRefundBeforeResendError: (typeof import("@/lib/card-refund-resend-preflight"))["UnattributedCardRefundBeforeResendError"];
@@ -87,6 +90,17 @@ let refundCreatedSeconds = 0;
       ({ prisma } = await import("@/lib/prisma"));
       ({ settleListedDashboardRefunds } = await import("@/lib/card-refund-dashboard-answer-store"));
       ({ preflightCardRefundResend, UnattributedCardRefundBeforeResendError } = await import("@/lib/card-refund-resend-preflight"));
+      ({ answerDashboardRefund } = await import("@/lib/card-refund-dashboard-answer-officer"));
+      const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
+      const separate = (name: string) => {
+        const url = new URL(RACE_DB_URL);
+        url.searchParams.set("connection_limit", "1");
+        url.searchParams.set("application_name", name);
+        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      };
+      holderClient = separate("race-5535-holder");
+      observerClient = separate("race-5535-observer");
+      await Promise.all([holderClient.$connect(), observerClient.$connect()]);
       const rows = await prisma.$queryRaw<Array<{ finished_at: Date | null }>>`
         SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
       if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -117,6 +131,7 @@ let refundCreatedSeconds = 0;
     afterEach(() => resetStripeRaceHooks());
 
     afterAll(async () => {
+      await Promise.all([holderClient, observerClient].map((client) => (client ? client.$disconnect().catch(() => {}) : Promise.resolve())));
       if (!prisma) return;
       await deleteFixtures();
     });
@@ -170,6 +185,62 @@ let refundCreatedSeconds = 0;
       ).rejects.toThrow();
       await expect(prisma.paymentTransaction.delete({ where: { id: TRANSACTION_ID } })).rejects.toThrow();
       await expect(prisma.payment.delete({ where: { id: PAYMENT_ID } })).rejects.toThrow();
+    });
+
+    it("an officer's answer waits behind lock(1), as Paid another way on the same debt does, then marks the slice", async () => {
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          id: OPERATION_ID,
+          type: "REFUND_BOOKING_MODIFICATION",
+          status: "FAILED",
+          bookingId: BOOKING_ID,
+          paymentId: PAYMENT_ID,
+          paymentIntentId: INTENT,
+          amountCents: REFUND_CENTS,
+          allocationPlan: PLAN,
+          idempotencyKey: `organiser_child_refund_${BOOKING_ID}`,
+          attempts: 5,
+          nextRetryAt: null,
+          createdAt: RAISED_AT,
+        },
+      });
+      await prisma.paymentRefund.create({
+        data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, currency: "nzd", stripeCreatedAt: new Date(refundCreatedSeconds * 1000) },
+      });
+      await prisma.cardRefundDashboardAnswer.create({
+        data: { paymentId: PAYMENT_ID, paymentTransactionId: TRANSACTION_ID, stripeRefundId: DASHBOARD_REFUND, amountCents: REFUND_CENTS, answered: false, source: "automatic" },
+      });
+
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let ready!: (pid: number) => void;
+      const started = new Promise<number>((resolve) => (ready = resolve));
+      const holder = holderClient.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+          ready(pid);
+          await released;
+        },
+        { timeout: 20_000, maxWait: 5_000 },
+      );
+      const holderPid = await started;
+      const answering = answerDashboardRefund({ operationId: OPERATION_ID, stripeRefundId: DASHBOARD_REFUND, actingMemberId: MEMBER_ID, expectedOwedCents: REFUND_CENTS, paysNone: false });
+      let waited = false;
+      for (let tries = 0; tries < 300 && !waited; tries += 1) {
+        const rows = await observerClient.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS "count" FROM pg_stat_activity WHERE datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+        waited = (rows[0]?.count ?? 0) >= 1;
+        if (!waited) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waited).toBe(true);
+      expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } })).allocationPlan).toEqual(PLAN);
+      release();
+      await holder;
+      await answering;
+      const row = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } });
+      expect(row.status).toBe("FAILED");
+      expect(row.allocationPlan).toEqual([{ ...PLAN[0], madeRefundId: DASHBOARD_REFUND }]);
     });
 
     it("leaves a claimed debt unmarked and records the refund as a question when the webhook settles", async () => {
