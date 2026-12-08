@@ -2903,7 +2903,9 @@ and level, and the sidebar still filters item by item through
 since #4797). That function answers an `ANY_ADMIN_ADMISSION_PATHS`
 entry with the same any-one-area rule `canOpenAdminPath` applies to the page, so
 a link and the page it opens cannot disagree (#3596); the fee console's OR rule
-still reaches the sidebar through its own `orAccess` flag. A finance-only administrator reaches the shell and
+still reaches the sidebar through its own `orAccess` flag. A page only a Full Admin
+may open is the registry's `fullAdminOnly`: the sidebar looks that flag up for
+the link's page and does not keep a second copy on the item. A finance-only administrator reaches the shell and
 Finance and nothing else, apart from the surfaces an owner decision opened to
 every administrator by name — the lodge names, the AI Diagnostics shell, and a
 read-only view of the club's currency and locale (#3596) — each pinned in the
