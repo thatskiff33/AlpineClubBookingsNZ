@@ -156,9 +156,11 @@ export async function submitLoginForm(
   clientIp: string = syntheticClientIp(email),
 ): Promise<void> {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": clientIp });
-  // /login now redirects authenticated visitors straight to their
-  // destination, so a persona re-login in a warm context would never see the
-  // form. Start every password sign-in from an anonymous state.
+  // Leave the page before clearing cookies. A session refresh still in flight
+  // can restore the cookie during the scan that runs before goto("/login"),
+  // and /login then redirects away from the form (flake invariant 12). The
+  // hop stays on this page, so a virtual authenticator attached to it remains.
+  await page.goto("about:blank");
   await page.context().clearCookies();
   await page.goto("/login");
   // The login form transiently duplicates its inputs during hydration: #email
@@ -175,7 +177,26 @@ export async function submitLoginForm(
   // values stick, so a value dropped by a hydration swap is simply re-entered.
   const emailField = page.locator("#email").first();
   const passwordField = page.locator("#password").first();
-  await emailField.waitFor({ state: "visible" });
+  // Bounded: a redirect away from the form used to wait here until the test
+  // itself was killed (flake invariant 5). The URL is the page we landed on.
+  try {
+    await emailField.waitFor({ state: "visible", timeout: 15_000 });
+  } catch (error) {
+    const landed = page.url();
+    // The redirect sentence is only true when the visit left /login. A slow
+    // or broken form that is still there used to send the reader the wrong way.
+    let leftTheForm = false;
+    try {
+      const url = new URL(landed);
+      leftTheForm = (url.protocol === "http:" || url.protocol === "https:") && url.pathname !== "/login";
+    } catch {
+      leftTheForm = false;
+    }
+    const why = leftTheForm
+      ? " An authenticated visit to /login is redirected away from the form."
+      : "";
+    throw new Error(`Sign-in form did not appear at ${landed}.${why}`, { cause: error });
+  }
   await expect(async () => {
     await emailField.fill(email);
     await passwordField.fill(password);
