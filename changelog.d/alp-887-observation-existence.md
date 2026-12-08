@@ -1,0 +1,2 @@
+- **Checking another member's additional invoices no longer takes longer for a real booking than for one that does not exist.**
+  The check used to load the whole booking and then hide the answer, so a signed-in member could tell a real booking id from a made-up one by how long the answer took. It now uses the same check as the booking page, and loads the booking only for someone allowed to open it. The answer is still hidden, and the check's limits are unchanged. Nothing to do after upgrading.
