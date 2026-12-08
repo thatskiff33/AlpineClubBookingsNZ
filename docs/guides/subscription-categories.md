@@ -108,9 +108,21 @@ is member data and does not travel: assign members again on the target, one by
 one or in bulk. A category whose fees have all ended raises a missing-fee
 exception in the billing preview until you add a fee on the Fees page.
 
-## Not yet included
+## Grouping in Xero
 
-Grouping Xero contacts by subscription category is coming in a later release.
+A finance officer can put members in an existing Xero contact group by their
+category, on **Finance → Xero → Xero member grouping**, under **Groups by
+subscription category**. It is off until a group is chosen for at least one
+category. Grouping follows the member's category for the current season, and
+Individual covers members with no category. When you change a member's
+current-season category, one at a time or with **Set Subscription Category**,
+they move to the new category's group. Changing a future season's category
+moves nobody until that season starts and a bulk re-sync is run. The app never
+creates or deletes a Xero group, and deleting a category here leaves its members
+in their Xero group. Setup and the dry run: [Xero guide](xero.md#manage-auto-grouping-xero-member-grouping).
+
+Mappings to Xero groups do not travel with Export & Import, because a group
+belongs to one Xero organisation.
 
 ## Troubleshooting
 

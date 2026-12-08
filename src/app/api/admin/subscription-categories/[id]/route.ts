@@ -215,6 +215,12 @@ export async function DELETE(
   }
 
   await prisma.$transaction(async (tx) => {
+    // #5476: the delete cascades away the category's Xero group mapping, which
+    // takes that group out of the ones the app manages. Name it in the audit.
+    const xeroGroup = await tx.xeroSubscriptionCategoryGroup.findUnique({
+      where: { subscriptionCategoryId: existing.id },
+      select: { groupId: true, groupName: true },
+    });
     await tx.subscriptionCategory.delete({ where: { id: existing.id } });
     await tx.auditLog.create(
       buildStructuredAuditLogCreateArgs({
@@ -227,6 +233,7 @@ export async function DELETE(
         summary: "Subscription category deleted",
         metadata: {
           previousSubscriptionCategory: serializeSubscriptionCategory(existing),
+          ...(xeroGroup ? { droppedXeroContactGroup: xeroGroup } : {}),
         },
         request: getAuditRequestContext(request),
       }),

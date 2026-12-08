@@ -903,6 +903,13 @@ Two design rules shape everything below:
   transaction and then *kick* the worker after commit
   (`kickQueuedXeroOutboxOperationsIfConnected`, ~20 call sites). Cron sweeps
   whatever the kicks missed.
+  One deliberate exception is contact-group membership
+  (`syncManagedXeroContactGroupForMember`): it runs after the business change
+  has committed, calls Xero directly through `callXeroApi` (retries and rate
+  limits included), ledgers one `XeroSyncOperation` per member, and is repaired
+  by the dry run and bulk re-sync rather than an outbox retry. Both grouping
+  axes, membership type and age and subscription category, share it
+  (`INV-INT-050`, `INV-INT-051`).
 
 ## Module map
 
@@ -1002,7 +1009,10 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-sandbox-contact-email` | Pure leaf: how a contained address is spelled, and the predicates that recognise one. No database, no environment, no role. |
 | `xero-contact-containment-status` | The operator count for `/admin/environment`: how many contacts are contained, and how many held a deliverable address that was overwritten. |
 | `xero-contact-cache` | `XeroContactCache` + per-contact group-membership cache primitives (no dependency on CRUD/bulk flows). |
-| `xero-contact-groups` | Contact-group cache refresh, cache-backed reads, managed age-tier group sync. |
+| `xero-contact-groups` | Contact-group cache refresh, cache-backed reads, managed group sync on both grouping axes. |
+| `xero-contact-group-writes` | The adds then removes of one member's managed group sync, each through `callXeroApi`; a remove-404 is already-absent success (`INV-INT-014`). |
+| `xero-category-grouping` | The subscription-category axis (#5476): mappings, the pure resolver and the current-season category reads (`INV-INT-050`). |
+| `xero-category-group-admin` | An officer mapping or clearing a category's group, with the one-axis-per-group refusal and its audit. |
 | `xero-bulk-contact-sync` | Cursor-driven incremental contact refresh from Xero (`syncContactsFromXero`). |
 | `xero-member-import` | Creates local members from cached contacts in mapped groups. |
 | `xero-missing-contact-seeding` | `INV-INT-022`: the read-only census of unlinked person members, on both the email and the name axis. |
@@ -4258,13 +4268,13 @@ Payment routes retain their final guards. No settlement, reconciliation, new loc
 key, schema change, historical operation or ledger reader cutover is introduced
 (`INV-INT-003`, `INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 
-## Booking-page invoice and credit-note downloads (#5066)
+## Booking-page invoice, credit-note and statement downloads (#5066, #5292)
 
 With the Xero module on, the booking page offers Xero's own PDF of the
 booking's primary invoice and of each credit note raised against it
 (`booking-invoice-download.ts`; owner decisions on #5066, 15 Nov 2026, and on
 PR #5201, 17 Nov 2026). One offer (`resolveBookingInvoiceOffer`) drives the
-page and both routes, so neither can serve what the page does not offer.
+page and all three routes, so none can serve what the page does not offer.
 
 - **Which credit notes** (`readBookingCreditNotes`): only notes whose Xero id
   the app holds — active CREDIT_NOTE links on the booking, its payment or its
@@ -4316,9 +4326,21 @@ page and both routes, so neither can serve what the page does not offer.
   a period recorded as not registered gets the document. The schedule is read
   strictly: a failed read offers nothing and the download answers 503. See
   `src/lib/booking-invoice.ts`.
-- **Later work.** A single statement PDF for a Xero club's booking (invoice,
-  credits, payments and balance in one document) is #5292; any bank details on
-  the generated document wait on #4526.
+- **The statement** (#5292, which contributor relays on PR #5201, 17 Nov 2026,
+  and #5066, 20 Nov 2026, put the statement into; what it holds is the lane's
+  choice from the ALP-758 plan, not an owner decision). Beside Xero's invoice (`XERO_INVOICE` only), the page
+  also offers one PDF titled "Statement" (`GET /api/bookings/[id]/invoice/statement`):
+  the invoice number, the summary's rows exactly as the card shows them
+  (`bookingInvoiceSummaryRows` over `resolveBookingInvoiceAccount`), each
+  credit note by number and purpose (no per-note amounts), and any "not
+  showing the latest change" line. It is rendered in-process from the app's
+  records (`booking-statement.ts`, `booking-statement-pdf.ts`, on the generated
+  invoice's PDF kit `booking-document-pdf.ts`): no Xero call, no connection
+  check, and it says the invoice and credit notes of record are in the club's
+  accounts. Payments are the summary's one net row, not an itemised history.
+  Same audience, budgets and `404` for every refusal as the invoice; its audit
+  row is `booking.statement.downloaded`.
+- **Later work.** Any bank details on the generated document wait on #4526.
 
 ## OAuth and token lifecycle (supporting flow)
 

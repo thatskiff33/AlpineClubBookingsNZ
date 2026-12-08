@@ -28,6 +28,14 @@ const mocks = vi.hoisted(() => {
     ruleDelete: vi.fn(),
     settingsUpsert: vi.fn(),
     membershipTypeFindMany: vi.fn(),
+    categoryFindMany: vi.fn(),
+    categoryFindUnique: vi.fn(),
+    categoryGroupFindMany: vi.fn(),
+    categoryGroupFindFirst: vi.fn(),
+    categoryGroupFindUnique: vi.fn(),
+    groupCacheFindFirst: vi.fn(),
+    categoryGroupUpsert: vi.fn(),
+    categoryGroupDeleteMany: vi.fn(),
     StaleDryRunError,
   };
 });
@@ -61,6 +69,15 @@ vi.mock("@/lib/prisma", () => ({
     },
     xeroGroupingSettings: { upsert: mocks.settingsUpsert },
     membershipType: { findMany: mocks.membershipTypeFindMany },
+    subscriptionCategory: { findMany: mocks.categoryFindMany, findUnique: mocks.categoryFindUnique },
+    xeroContactGroupCache: { findFirst: mocks.groupCacheFindFirst },
+    xeroSubscriptionCategoryGroup: {
+      findMany: mocks.categoryGroupFindMany,
+      findFirst: mocks.categoryGroupFindFirst,
+      findUnique: mocks.categoryGroupFindUnique,
+      upsert: mocks.categoryGroupUpsert,
+      deleteMany: mocks.categoryGroupDeleteMany,
+    },
   },
 }));
 
@@ -118,6 +135,9 @@ describe("admin Xero member-grouping route (view/edit gating, #1934)", () => {
     mocks.getXeroContactGroups.mockResolvedValue([]);
     mocks.getXeroContactGroupCacheLastRefreshedAt.mockResolvedValue(null);
     mocks.membershipTypeFindMany.mockResolvedValue([]);
+    mocks.categoryFindMany.mockResolvedValue([]);
+    mocks.categoryGroupFindMany.mockResolvedValue([]);
+    mocks.categoryGroupFindFirst.mockResolvedValue(null);
     mocks.recordXeroMemberGroupingDryRun.mockResolvedValue({ snapshot, dryRunId: "dr1" });
     mocks.isXeroConnected.mockResolvedValue(true);
     mocks.settingsUpsert.mockResolvedValue({});
@@ -406,5 +426,107 @@ describe("admin Xero member-grouping route (view/edit gating, #1934)", () => {
         update: { mode: "NONE", updatedByMemberId: "admin_edit" },
       }),
     );
+  });
+
+  describe("subscription-category groups (#5476)", () => {
+    it("maps a category to a Xero group, audited, and returns the categories and mappings", async () => {
+      mocks.categoryFindUnique.mockResolvedValue({ id: "cat-couple" });
+      mocks.groupCacheFindFirst.mockResolvedValue({ name: "Couples" });
+      mocks.categoryGroupFindUnique.mockResolvedValue({ groupId: "g-old" });
+      mocks.categoryFindMany.mockResolvedValue([{ id: "cat-couple", name: "Couple", isActive: true, isBuiltIn: false }]);
+      mocks.categoryGroupFindMany.mockResolvedValue([{ subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples" }]);
+
+      const res = await POST(postRequest({ action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples" }));
+
+      expect(res.status).toBe(200);
+      expect(mocks.categoryGroupUpsert).toHaveBeenCalledWith({
+        where: { subscriptionCategoryId: "cat-couple" },
+        create: { subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples" },
+        update: { groupId: "g-couple", groupName: "Couples" },
+      });
+      expect(mocks.logAudit).toHaveBeenCalledWith(expect.objectContaining({
+        action: "XERO_CATEGORY_GROUP_SET", category: "xero", entityType: "SubscriptionCategory", entityId: "cat-couple",
+      }));
+      expect(JSON.parse(mocks.logAudit.mock.calls[0][0].details)).toEqual({
+        subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples", previousGroupId: "g-old",
+      });
+      expect(mocks.groupCacheFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { contactGroupId: "g-couple", status: "ACTIVE" },
+      }));
+      const body = await res.json();
+      expect(body.subscriptionCategories).toEqual([{ id: "cat-couple", name: "Couple", isActive: true, isBuiltIn: false }]);
+      expect(body.categoryGroups).toEqual([{ subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples" }]);
+    });
+
+    it("refuses a group a type or age rule already uses, writing nothing", async () => {
+      mocks.categoryFindUnique.mockResolvedValue({ id: "cat-couple" });
+      mocks.ruleFindFirst.mockResolvedValue({ id: "rule-1" });
+
+      const res = await POST(postRequest({ action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g-adults" }));
+
+      expect(res.status).toBe(409);
+      expect(mocks.categoryGroupUpsert).not.toHaveBeenCalled();
+      expect(mocks.logAudit).not.toHaveBeenCalled();
+    });
+
+    it.each(["create-rule", "update-rule"])("refuses %s on a group a category already uses", async (action) => {
+      mocks.categoryGroupFindFirst.mockResolvedValue({ id: "mapping-1" });
+
+      const res = await POST(postRequest({ action, id: "rule-1", mode: "MANAGED", groupId: "g-couple" }));
+
+      expect(res.status).toBe(409);
+      expect(mocks.ruleCreate).not.toHaveBeenCalled();
+      expect(mocks.ruleUpdate).not.toHaveBeenCalled();
+    });
+
+    it("refuses a group the contact-group cache does not list as active, writing nothing", async () => {
+      mocks.categoryFindUnique.mockResolvedValue({ id: "cat-couple" });
+      mocks.groupCacheFindFirst.mockResolvedValue(null);
+
+      const res = await POST(postRequest({ action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g-deleted" }));
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/not in the club's Xero group list/);
+      expect(mocks.categoryGroupUpsert).not.toHaveBeenCalled();
+      expect(mocks.logAudit).not.toHaveBeenCalled();
+    });
+
+    it("stores the cached group name over the name the client sent", async () => {
+      mocks.categoryFindUnique.mockResolvedValue({ id: "cat-couple" });
+      mocks.groupCacheFindFirst.mockResolvedValue({ name: "Couples (renamed)" });
+      mocks.categoryGroupFindUnique.mockResolvedValue(null);
+
+      expect((await POST(postRequest({ action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples" }))).status).toBe(200);
+
+      expect(mocks.categoryGroupUpsert).toHaveBeenCalledWith(expect.objectContaining({
+        update: { groupId: "g-couple", groupName: "Couples (renamed)" },
+      }));
+      expect(JSON.parse(mocks.logAudit.mock.calls[0][0].details).previousGroupId).toBeNull();
+    });
+
+    it("answers 404 for an unknown category", async () => {
+      mocks.categoryFindUnique.mockResolvedValue(null);
+      const res = await POST(postRequest({ action: "set-category-group", subscriptionCategoryId: "nope", groupId: "g-x" }));
+      expect(res.status).toBe(404);
+      expect(mocks.categoryGroupUpsert).not.toHaveBeenCalled();
+    });
+
+    it("clears a mapping, audited only when there was one", async () => {
+      mocks.categoryGroupDeleteMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+      expect((await POST(postRequest({ action: "clear-category-group", subscriptionCategoryId: "cat-couple" }))).status).toBe(200);
+      expect((await POST(postRequest({ action: "clear-category-group", subscriptionCategoryId: "cat-couple" }))).status).toBe(200);
+
+      expect(mocks.logAudit).toHaveBeenCalledTimes(1);
+      expect(mocks.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "XERO_CATEGORY_GROUP_CLEARED", entityId: "cat-couple" }));
+    });
+
+    it.each(["set-category-group", "clear-category-group"])("refuses %s to a finance viewer", async (action) => {
+      grantSession(financeViewUser);
+      const res = await POST(postRequest({ action, subscriptionCategoryId: "cat-couple", groupId: "g-couple" }));
+      expect(res.status).toBe(403);
+      expect(mocks.categoryGroupUpsert).not.toHaveBeenCalled();
+      expect(mocks.categoryGroupDeleteMany).not.toHaveBeenCalled();
+    });
   });
 });

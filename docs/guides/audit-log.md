@@ -779,12 +779,12 @@ nothing at all — a time outside the allowed values (the field takes the hour o
 the half hour), a booking already past its check-in date, a cancelled or
 completed booking, or a caller without permission.
 
-### Booking invoice and credit-note downloads (#5066)
+### Booking invoice, credit-note and statement downloads (#5066, #5292)
 
 Every successful **Download invoice** or, when the club's Xero module is on,
-**Download credit note** on a booking page records one entry in the
-**Booking** category: `booking.invoice.downloaded` or
-`booking.credit_note.downloaded`.
+**Download credit note** or **Download statement** on a booking page records
+one entry in the **Booking** category: `booking.invoice.downloaded`,
+`booking.credit_note.downloaded` or `booking.statement.downloaded`.
 
 - **Who it is about is the booking's owner.** The actor is whoever downloaded
   it; the subject is the owner (none for an organisation-owned booking). The
@@ -802,6 +802,16 @@ Every successful **Download invoice** or, when the club's Xero module is on,
   (`totalCents`, `balanceCents`) and whether it was marked Not yet approved
   (`notYetApproved`). The document has no number and is not stored, so this
   entry is the club's record of what it sent.
+- **The statement** (#5292), offered beside Xero's invoice only, records
+  `booking.statement.downloaded`, summarised "Booking statement generated and
+  downloaded", with `source` `APP` (made from the app's records, with no call
+  to Xero), the Xero invoice number it sits beside (`xeroInvoiceNumber`), the
+  document's date (`documentDate`), its booking total, change fees and
+  balance in cents as printed (`bookingTotalCents`, without the change fee,
+  unlike the generated invoice's `totalCents`; `changeFeeCents`;
+  `balanceCents`), when the balance falls due (`balanceWhen`:
+  `NOW`, `AFTER_REVIEW` or `AFTER_CONFIRMATION`) and how many credit notes it
+  listed (`creditNoteCount`). It is not stored either.
 
 ### Email inheritance source entries (#2822)
 

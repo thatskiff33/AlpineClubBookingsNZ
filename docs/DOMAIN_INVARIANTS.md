@@ -967,9 +967,9 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-003` | External provider calls stay outside long database transactions without a documented reason |
 | `INV-INT-004` | Email, Xero and payment failures affecting business outcomes are visible and retryable |
 | `INV-INT-005` | Logs, webhooks, Sentry, PR comments never expose secrets, tokens, personal data |
-| `INV-INT-006` | One club-level mode governs Xero member auto-grouping; one rules table |
-| `INV-INT-007` | Xero contact groups are never deleted; only managed membership changes |
-| `INV-INT-008` | `NONE` mode is a total no-op on per-member sync and cancellation |
+| `INV-INT-006` | One club-level mode governs type and age grouping; one rules table |
+| `INV-INT-007` | Xero groups are never created or deleted; only managed membership changes |
+| `INV-INT-008` | Inactive grouping (`NONE`, no category mapped) is a total no-op |
 | `INV-INT-009` | Rules target a canonical age-tier set; empty set is the wildcard |
 | `INV-INT-010` | Grouping resolution is pure and mode-driven, most-specific first, with deterministic tie-breaks |
 | `INV-INT-011` | Add-suppression: a member already in a matched accepted group is skipped |
@@ -1011,6 +1011,8 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
 | `INV-INT-048` | A mailbox bounce acts only for an email sent to that address |
 | `INV-INT-049` | Stripe balance evidence is read first, stored once, matched by id |
+| `INV-INT-050` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
+| `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
 
 ## Operations
 

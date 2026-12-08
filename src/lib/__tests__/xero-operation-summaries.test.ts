@@ -402,6 +402,22 @@ describe("summarizeXeroOperation — persisted Xero API shapes", () => {
     expect(factValue(summary!, "Groups removed")).toBe("1");
     expect(factValue(summary!, "Resulting groups")).toBe("Adult Members");
   });
+
+  it("names the subscription-category group when the sync carried one (#5476)", () => {
+    const summary = summarizeXeroOperation({
+      entityType: "CONTACT_GROUP",
+      operationType: "SYNC_MANAGED_MEMBERSHIP",
+      requestPayload: {
+        memberId: "m1",
+        ageTier: "ADULT",
+        managedGroup: null,
+        categoryGroup: { id: "g2", name: "Couples" },
+        plannedCategoryAddGroupId: "g2",
+      },
+      responsePayload: { addedGroupIds: ["g2"], removedGroupIds: [], resultingGroups: [{ id: "g2", name: "Couples" }] },
+    }, CLUB_FORMAT_TEST);
+    expect(factValue(summary!, "Category group")).toBe("Couples");
+  });
 });
 
 describe("summarizeXeroOperation — redaction and fallback", () => {
