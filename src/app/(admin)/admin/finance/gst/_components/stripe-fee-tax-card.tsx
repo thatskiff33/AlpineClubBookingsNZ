@@ -112,7 +112,7 @@ export function StripeFeeTaxCard({
       />
       <Card {...section.sectionRegionProps}>
         <CardHeader>
-          <CardTitle {...section.titleProps}>GST on Stripe fees</CardTitle>
+          <CardTitle headingLevel={2} {...section.titleProps}>GST on Stripe fees</CardTitle>
           <CardDescription>
             Where the GST Stripe charges on its fee is recorded. Check the choice with the club&apos;s adviser. Fees
             already in the journal stay as they were posted.
