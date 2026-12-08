@@ -6733,6 +6733,31 @@ route), `webauthn.test.ts` (the last passkey is kept, under the member lock),
 and `officer-lockout-walk.test.ts` (who is challenged at sign-in, module on and
 off, how each factor state finishes, and that each still gets in).
 
+## Admin Role Preview Lifecycle (#4812)
+
+View-only preview of admin as one access role, for a Full Admin. Off until
+`ADMIN_PREVIEW_LIVE` is on; while off, the control route answers 404 and no
+guard reads the cookie.
+
+```text
+none -> previewing: POST /api/admin/preview-role {roleToken}
+  Full Admin only; ADMIN_PREVIEW_STARTED audited, then the signed cookie set
+previewing -> previewing (another role): POST again
+  ADMIN_PREVIEW_STOPPED for the old role, ADMIN_PREVIEW_STARTED for the new
+previewing -> none: DELETE /api/admin/preview-role (Exit)
+  ADMIN_PREVIEW_STOPPED audited, then the cookie cleared
+previewing -> none: sign-out whose response deletes the session cookie
+  ADMIN_PREVIEW_STOPPED audited (a failed read or audit never blocks it), cookie cleared
+  a refused sign-out (no CSRF token) leaves the preview
+previewing -> none: sign-in callback that issues a session cookie -> cookie cleared
+previewing -> none: two hours after the start, or the member is no longer a Full Admin,
+  or the role is gone or has no admin area, or another member signs in on the browser
+  (the cookie is signed for its member) -> not honoured; no audit row
+```
+
+While previewing, every write the guards see is refused with 403
+`Preview is view only`, and reads run as the previewed role.
+
 ## Password Sign-In Throttle (#4609)
 
 A per-account count in front of the password check (`INV-AUTH`). It keeps no

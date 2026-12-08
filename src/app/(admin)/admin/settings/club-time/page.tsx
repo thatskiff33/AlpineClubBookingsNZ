@@ -1,9 +1,9 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useSession } from "next-auth/react";
 
 import { ClubTimeZonePanel } from "@/components/admin/club-time-zone-panel";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
 
 /**
  * Club Time Zone — the Full-Admin maintenance surface for the club's time zone
@@ -30,7 +30,7 @@ import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
  */
 export default function ClubTimePage() {
   const { data: session } = useSession();
-  const fullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  const fullAdmin = useEffectiveIsFullAdmin();
 
   if (session && !fullAdmin) {
     return (

@@ -8,6 +8,7 @@ import logger from "@/lib/logger";
 import { mcpModuleOffResponse } from "@/lib/mcp/http";
 import { getMemberBookingSummary } from "@/lib/member-self-read";
 import { getClientIp } from "@/lib/rate-limit";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { authorizationRoleFromAccessRoles } from "@/lib/access-roles";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
@@ -83,6 +84,8 @@ export async function DELETE(
     if (inactiveResponse) {
       return inactiveResponse;
     }
+    const previewRefusal = await refuseWhilePreviewing(session.user.id);
+    if (previewRefusal) return previewRefusal;
 
     // The reason is optional: an empty body deletes without one.
     const jsonBody = await parseOptionalJsonRequestBody(request, { whenAbsent: {} });

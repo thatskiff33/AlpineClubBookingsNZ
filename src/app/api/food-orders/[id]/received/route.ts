@@ -15,6 +15,7 @@ import {
   findFoodOrderForAction,
   markFoodOrderItemsReceived,
 } from "@/lib/food-orders";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSession } from "@/lib/session-guards";
 import { parseJsonRequestBody } from "@/lib/api-json";
 
@@ -52,6 +53,8 @@ export async function POST(
 ) {
   const guard = await requireFoodOrderViewer(request, () => requireActiveSession());
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.memberId);
+  if (previewRefusal) return previewRefusal;
 
   const { id } = await params;
   const order = await findFoodOrderForAction(id);

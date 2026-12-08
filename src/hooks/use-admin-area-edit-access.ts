@@ -7,7 +7,13 @@ import {
   hasAdminAreaAccess,
   type AdminAccessRequirement,
   type AdminPermissionArea,
+  type AdminPermissionInput,
 } from "@/lib/admin-permissions";
+import { useAdminPreviewMatrix } from "@/components/admin/admin-preview-provider";
+
+function previewSubject(matrix: NonNullable<ReturnType<typeof useAdminPreviewMatrix>>): AdminPermissionInput {
+  return { canLogin: true, accessRoles: [], adminPermissionMatrix: matrix };
+}
 
 export const ADMIN_VIEW_ONLY_ACTION_REASON =
   "Your admin role can view this area but cannot make changes.";
@@ -50,7 +56,11 @@ export const ADMIN_FULL_ADMIN_ONLY_ACTION_REASON =
 export function useAdminAreaEditAccess(
   area: AdminPermissionArea,
 ): boolean | undefined {
+  const preview = useAdminPreviewMatrix();
   const { data: session, status } = useSession();
+
+  // A preview is view only, decided before the session resolves.
+  if (preview) return false;
 
   // Session still resolving on the client: neutral, undecided state.
   if (status === "loading") return undefined;
@@ -73,7 +83,10 @@ export function useAdminAreaEditAccess(
 export function useAdminAccessToAll(
   requirements: readonly AdminAccessRequirement[],
 ): boolean | undefined {
+  const preview = useAdminPreviewMatrix();
   const { data: session, status } = useSession();
+
+  if (preview) return false;
 
   if (status === "loading") return undefined;
 
@@ -97,7 +110,10 @@ export function useAdminAccessToAll(
  * what is allowed.
  */
 export function useFullAdminEditAccess(): boolean | undefined {
+  const preview = useAdminPreviewMatrix();
   const { data: session, status } = useSession();
+
+  if (preview) return false;
 
   if (status === "loading") return undefined;
 
@@ -122,7 +138,12 @@ export function useFullAdminEditAccess(): boolean | undefined {
 export function useAdminAreaViewAccess(
   area: AdminPermissionArea,
 ): boolean | undefined {
+  const preview = useAdminPreviewMatrix();
   const { data: session, status } = useSession();
+
+  if (preview) {
+    return hasAdminAreaAccess(previewSubject(preview), { area, level: "view" });
+  }
 
   if (status === "loading") return undefined;
 
@@ -144,7 +165,10 @@ export function useAdminAreaViewAccess(
  * `true` / `false` once resolved.
  */
 export function useCanOpenAdminPath(pathname: string): boolean | undefined {
+  const preview = useAdminPreviewMatrix();
   const { data: session, status } = useSession();
+
+  if (preview) return canOpenAdminPath(previewSubject(preview), pathname);
 
   if (status === "loading") return undefined;
 

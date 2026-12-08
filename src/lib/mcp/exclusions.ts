@@ -54,6 +54,8 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "privacy-request":
     "Part of answering a person's request for their own data, which a Full Admin does on the website after proving who they are again.",
   "switched-off": "Does nothing but answer that it is switched off.",
+  "role-preview":
+    "Starts or ends a Full Admin's view-only preview of another role, a website session control an AI app must never start or end.",
   // Finance (ALP-721). Finance setup is a recorded exception to the rule that
   // an officer area's configuration is an action (owner decision, #5305
   // comment 7131138226, item 4).
@@ -508,6 +510,18 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "PUT /api/admin/menu-role",
       "PATCH /api/admin/menu-role",
       "DELETE /api/admin/menu-role",
+    ],
+  },
+  // Preview as role (C15, #4812): the Full Admin's start and Exit control
+  // for a view-only preview (whose other methods answer only 405).
+  {
+    reason: "role-preview",
+    routes: [
+      "GET /api/admin/preview-role",
+      "POST /api/admin/preview-role",
+      "PUT /api/admin/preview-role",
+      "PATCH /api/admin/preview-role",
+      "DELETE /api/admin/preview-role",
     ],
   },
 

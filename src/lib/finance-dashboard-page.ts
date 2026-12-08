@@ -37,7 +37,10 @@ import {
   type FinanceDashboardViewModel,
 } from "@/lib/finance-dashboard-page/model";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
-import { hasFinanceManagerAccess } from "@/lib/admin-permissions";
+import {
+  hasFinanceManagerAccess,
+  type AdminPermissionInput,
+} from "@/lib/admin-permissions";
 import type { FinanceAccessMember } from "@/lib/finance-auth";
 import { getFinanceSyncDiagnosticsStatus } from "@/lib/finance-sync-diagnostics";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
@@ -187,6 +190,11 @@ function buildSelectionLabels(
 export async function buildFinanceDashboardPageModel(input: {
   member: FinanceAccessMember;
   searchParams?: SearchParams;
+  /**
+   * Whose finance role the manager controls follow. The signed-in member,
+   * unless a preview names another role.
+   */
+  permissions?: AdminPermissionInput;
 }): Promise<FinanceDashboardPageModel> {
   /*
     THE CLUB'S ZONE, RESOLVED ONCE FOR THE WHOLE PAGE (#3123; INV-CONFIG-002).
@@ -311,7 +319,7 @@ export async function buildFinanceDashboardPageModel(input: {
 
   return {
     generatedOn: formatDateTime(club, new Date()),
-    isManager: hasFinanceManagerAccess(input.member),
+    isManager: hasFinanceManagerAccess(input.permissions ?? input.member),
     selection,
     ratios,
     selectionLabels: labels,

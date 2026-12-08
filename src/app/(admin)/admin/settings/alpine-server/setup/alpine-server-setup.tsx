@@ -1,8 +1,8 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { ArrowUpToLine, ArrowDownToLine, ExternalLink } from "lucide-react";
 import {
@@ -31,7 +31,6 @@ import {
 } from "@/components/ui/card";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant, type BoundClubTime } from "@/lib/club-time";
-import { isFullAdmin } from "@/lib/access-roles";
 import {
   ViewOnlyActionButton,
   AdminViewOnlySectionBanner,
@@ -180,12 +179,11 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
   // base URL and the API key additionally require Full Admin, because between
   // them they decide WHERE a credential is sent (see the settings route).
   const canEdit = useAdminAreaEditAccess("finance");
-  const { data: session } = useSession();
+  const effectiveFullAdmin = useEffectiveIsFullAdmin();
   const canWriteConnection =
     canEdit === undefined
       ? undefined
-      : canEdit &&
-        Boolean(session?.user && isFullAdmin(session.user));
+      : canEdit && effectiveFullAdmin;
   const defaultBaseUrl = initialState.baseUrl ? null : (initialState.defaultBaseUrl ?? null);
   const [baseUrl, setBaseUrl] = useState(initialState.baseUrl ?? defaultBaseUrl ?? "");
   const [savedBaseUrl, setSavedBaseUrl] = useState(initialState.baseUrl ?? "");

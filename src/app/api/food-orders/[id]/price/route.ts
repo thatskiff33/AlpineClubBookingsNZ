@@ -12,6 +12,7 @@ import {
 } from "@/lib/food-order-route";
 import { FOOD_ORDER_PRICE_CENTS_MAX } from "@/lib/food-order-rules";
 import { findFoodOrderForAction, setFoodOrderPrice } from "@/lib/food-orders";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSession } from "@/lib/session-guards";
 import { parseJsonRequestBody } from "@/lib/api-json";
 
@@ -50,6 +51,8 @@ export async function PATCH(
 ) {
   const guard = await requireFoodOrderViewer(request, () => requireActiveSession());
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.memberId);
+  if (previewRefusal) return previewRefusal;
 
   const jsonBody = await parseJsonRequestBody(request, {
     error: "Invalid JSON",

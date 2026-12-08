@@ -9,6 +9,7 @@ import { getPaymentIntent } from "@/lib/stripe";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import logger from "@/lib/logger";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { z } from "zod";
 import {
@@ -16,9 +17,7 @@ import {
   markPaymentIntentTransactionSucceeded,
 } from "@/lib/payment-transactions";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
-import {
-  releaseXeroSupplementaryInvoiceForCapturedPaymentIntent,
-} from "@/lib/xero-supplementary-invoice-late-capture";
+import { releaseXeroSupplementaryInvoiceForCapturedPaymentIntent } from "@/lib/xero-supplementary-invoice-late-capture";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { raiseDeletedBookingModificationRefundTask } from "@/lib/deleted-booking-modification-payment";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
@@ -40,7 +39,7 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }

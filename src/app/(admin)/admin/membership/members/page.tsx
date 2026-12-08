@@ -1,9 +1,8 @@
 "use client"
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { useSession } from "next-auth/react"
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles"
 import { RefreshCw, Upload } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -64,9 +63,9 @@ interface MembersResponse {
 }
 
 export default function MembersPage() {
-  const { data: session } = useSession()
   const canEditMembership = useAdminAreaEditAccess("membership")
-  const actorIsFullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user))
+  // The previewed role during a role preview (#4812).
+  const actorIsFullAdmin = useEffectiveIsFullAdmin()
   const {
     search,
     setSearch,

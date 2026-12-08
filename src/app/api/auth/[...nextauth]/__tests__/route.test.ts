@@ -49,8 +49,14 @@ describe("Auth.js POST address budget", () => {
     });
   }
 
-  it("leaves GET actions with Auth.js", () => {
-    expect(GET).toBe(get);
+  it("leaves GET actions with Auth.js, unthrottled", async () => {
+    // GET is a thin wrapper since #4812, so a sign-in callback can end a role
+    // preview; it still hands the request and its answer through unchanged.
+    const answer = Response.json({ handled: true });
+    get.mockResolvedValueOnce(answer);
+    const request = new NextRequest("http://localhost/api/auth/session");
+    await expect(GET(request)).resolves.toBe(answer);
+    expect(get).toHaveBeenCalledWith(request);
     expect(counter).not.toHaveBeenCalled();
   });
 });

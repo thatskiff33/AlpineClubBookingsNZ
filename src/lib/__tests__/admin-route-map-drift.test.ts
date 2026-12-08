@@ -149,6 +149,8 @@ const OVERVIEW_ALLOWLIST: Record<string, string> = {
   // answers 404 while hubs are off, before authentication.
   "/api/admin/menu-role":
     "Sidebar role-menu preference. The overview catch-all is not the gate; the handler's any-admin check is, and the route 404s while hubs are off.",
+  "/api/admin/preview-role":
+    "View-only role preview. The overview catch-all is not the gate; the handler's Full Admin check is, and the route 404s while hubs are off.",
   // The AI Diagnostics workspace shell (AID-7, #2378). It resolves to `overview`
   // here, and that is the area the SIDEBAR and command palette use for the link —
   // but since #2975 it is no longer what ADMITS the page. Owner decision Q6 and

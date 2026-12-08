@@ -57,7 +57,7 @@ export type AuthBounceLayout = "authenticated" | "admin";
 // chunked `.0`/`.1`... variants. Deliberately excludes legacy
 // `next-auth.session-token` cookies: a years-stale v4 cookie on an otherwise
 // anonymous request must not classify as an anomaly.
-const SESSION_COOKIE_NAME_PATTERN =
+export const SESSION_COOKIE_NAME_PATTERN =
   /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
 
 const AUTH_BOUNCE_ACTION = "auth.bounce";

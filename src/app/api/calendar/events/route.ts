@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSession } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -120,6 +121,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const guard = await requireActiveSession();
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   const mayCreate = arrivesAsMcpConnection(req)
     ? canEditCalendarEvents(guard.session.user)

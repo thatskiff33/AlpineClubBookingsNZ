@@ -3,8 +3,7 @@ import { GoogleSecurityCard } from "@/components/admin/google-security-card";
 import { MagicLinkSecurityCard } from "@/components/admin/magic-link-security-card";
 import { OfficerTwoFactorCard } from "@/components/admin/security/officer-two-factor-card";
 import { PasswordPolicyCard } from "@/components/admin/security/password-policy-card";
-import { isFullAdmin } from "@/lib/access-roles";
-import { auth } from "@/lib/auth";
+import { effectiveIsFullAdmin } from "@/lib/effective-admin-permission";
 import { getGoogleSetupState } from "@/lib/google-config";
 import { loadLoginSecuritySettings } from "@/lib/login-security-settings";
 import { loadClubModuleSettings } from "@/lib/module-settings";
@@ -47,8 +46,10 @@ export default async function AdminSecurityPage() {
       })),
     ]);
   const googleConfigured = googleState.clientIdSet && googleState.clientSecretSet;
-  const session = OFFICER_SIGN_IN_ENFORCED ? await auth() : null;
-  const viewerIsFullAdmin = session?.user ? isFullAdmin(session.user) : false;
+  // False during a role preview (#4812): the report is Full Admin only.
+  const viewerIsFullAdmin = OFFICER_SIGN_IN_ENFORCED
+    ? await effectiveIsFullAdmin()
+    : false;
   const officerReport =
     OFFICER_SIGN_IN_ENFORCED && viewerIsFullAdmin
       ? await loadOfficerTwoFactorReport()
