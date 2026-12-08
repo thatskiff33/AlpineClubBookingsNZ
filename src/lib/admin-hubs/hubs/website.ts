@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /** Website. */
 export const WEBSITE_HUB = defineHub({
@@ -6,6 +6,15 @@ export const WEBSITE_HUB = defineHub({
   label: "Website",
   prefix: "website",
   pages: [
+    {
+      id: "website-landing",
+      label: "Website",
+      oldPath: hubRoot("website"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "appearance",
       label: "Site Appearance & Content",

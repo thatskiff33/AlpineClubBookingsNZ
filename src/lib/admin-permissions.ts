@@ -8,7 +8,14 @@ import {
   type PrivilegeCheckInput,
   type AppAccessRole,
 } from "@/lib/access-roles";
-import { adminHref, isInexactAdminPagePath } from "@/lib/admin-hubs";
+import {
+  ADMIN_MENU_DESTINATIONS,
+  ADMIN_PAGES,
+  adminHref,
+  isInexactAdminPagePath,
+  type AdminMenuDestination,
+} from "@/lib/admin-hubs";
+import { isHubRootLanding, pageOwnsPath } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
 } from "@/lib/admin-hubs/security-map";
@@ -524,11 +531,61 @@ export function canOpenAdminPath(
  * open (S1 #4796). It differs from `canViewAdminHrefWithMatrix`, the sidebar's
  * per-href filter, only on the two OR admissions (the fee console and Rooms &
  * Beds), which that filter does not apply.
+ *
+ * A hub root (C13 #4810) opens when a page of that hub would open on its own
+ * area. A named any-admin page, and a finance page that lives in another hub,
+ * do not open that hub (#2984): the layout guard then sends the officer to
+ * `getFirstAccessibleAdminHref`. A path under the root that no page owns stays
+ * closed. `/admin/finance/payments` keeps the payments rule.
  */
 export function canOpenAdminPathWithMatrix(
   matrix: AdminPermissionMatrix,
   pathname: string,
 ) {
+  // Fail closed on a page reached only through another spelling of its path.
+  if (isInexactAdminPagePath(pathname)) return false;
+  const normalized = normalizePathname(pathname);
+  const landing = ADMIN_PAGES.find(
+    (page) => isHubRootLanding(page) && page.hubPath === normalized,
+  );
+  if (landing) {
+    return ADMIN_MENU_DESTINATIONS.some(
+      (destination) =>
+        destination.page.hub === landing.hub &&
+        destinationOpensItsHubRoot(matrix, destination),
+    );
+  }
+  if (isUnderLandingWithoutPage(normalized)) return false;
+  return canOpenAdminPathByItsOwnRule(matrix, pathname);
+}
+
+/**
+ * A page opens its hub root when the officer holds that page's own area.
+ * `ANY_ADMIN_ADMISSION_PATHS` must not open the rest of its hub.
+ */
+function destinationOpensItsHubRoot(
+  matrix: AdminPermissionMatrix,
+  destination: AdminMenuDestination,
+): boolean {
+  if (isAnyAdminAdmissionPath(destination.href)) return false;
+  const requirement = getAdminRouteRequirement(destination.href, "GET");
+  if (!requirement) return false;
+  // #2984 finance-only exclusion: the two "finance" literals. A finance-area
+  // page filed under any hub but Finance does not open that hub.
+  if (requirement.area === "finance" && destination.page.hub !== "finance") return false;
+  return LEVEL_RANK[matrix[requirement.area]] >= LEVEL_RANK[requirement.level];
+}
+
+/**
+ * The route map's own rule for one path: the special admissions, then the
+ * area. A hub landing does not use this for itself. Calling it on a
+ * destination's href cannot re-enter the landing rule, because a destination
+ * is a `kind: "page"` and its href is not a hub root.
+ */
+function canOpenAdminPathByItsOwnRule(
+  matrix: AdminPermissionMatrix,
+  pathname: string,
+): boolean {
   // Fail closed on a page reached only through another spelling of its path.
   if (isInexactAdminPagePath(pathname)) return false;
   if (isAnyAdminAdmissionPath(pathname)) {
@@ -543,6 +600,25 @@ export function canOpenAdminPathWithMatrix(
   const requirement = getAdminRouteRequirement(pathname, "GET");
   if (!requirement) return false;
   return LEVEL_RANK[matrix[requirement.area]] >= LEVEL_RANK[requirement.level];
+}
+
+/**
+ * A path under a hub landing that no page owns: not the page, not beneath its
+ * static head, and not a directory above that page. `/admin/finance/x123` is
+ * not Finance. `/admin/settings/stripe`, the directory above Stripe Setup,
+ * keeps the route map's own rule, as its old path does.
+ */
+function isUnderLandingWithoutPage(pathname: string): boolean {
+  const underLanding = ADMIN_PAGES.some(
+    (page) =>
+      isHubRootLanding(page) &&
+      pathname !== page.hubPath &&
+      pathname.startsWith(`${page.hubPath}/`),
+  );
+  if (!underLanding) return false;
+  return !ADMIN_PAGES.some(
+    (page) => !isHubRootLanding(page) && pageOwnsPath(page, pathname),
+  );
 }
 
 /**

@@ -18,16 +18,25 @@ import {
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 
-type WebsitePageId = (typeof WEBSITE_HUB)["pages"][number]["id"];
+type WebsiteHubPage = (typeof WEBSITE_HUB)["pages"][number];
 
 /** The hub page itself: its cards are the Website hub's other pages. */
-const WEBSITE_HUB_PAGE = "appearance" satisfies WebsitePageId;
+const WEBSITE_HUB_PAGE = "appearance" satisfies WebsiteHubPage["id"];
+
+/**
+ * A card on Site Appearance, not the hub page and not the hub's landing.
+ * `kind: "landing"` is the hub root (C13 #4810); it lists these pages and is
+ * not one of them. A page the registry adds still does not compile until it
+ * has a card, and a card for a page the hub lost does not compile either.
+ */
+type WebsiteCardPageId = Exclude<
+  WebsiteHubPage,
+  { id: typeof WEBSITE_HUB_PAGE } | { kind: "landing" }
+>["id"];
 
 /**
  * Each card's text and icon, keyed by the page's registry id, in card order.
- * Exhaustive over the Website hub (`satisfies Record`): a page the registry
- * adds to the hub does not compile until it has a card, and a card for a page
- * the hub lost does not compile either. Href and title come from the registry.
+ * Href and title come from the registry.
  */
 const WEBSITE_PAGE_CARDS = {
   "club-identity": {
@@ -66,11 +75,9 @@ const WEBSITE_PAGE_CARDS = {
     icon: Images,
   },
 } as const satisfies Record<
-  Exclude<WebsitePageId, typeof WEBSITE_HUB_PAGE>,
+  WebsiteCardPageId,
   { description: string; icon: LucideIcon }
 >;
-
-type WebsiteCardPageId = keyof typeof WEBSITE_PAGE_CARDS;
 
 /** Each card's registry page beside its card. */
 const WEBSITE_CARDS = (Object.keys(WEBSITE_PAGE_CARDS) as WebsiteCardPageId[]).map(
