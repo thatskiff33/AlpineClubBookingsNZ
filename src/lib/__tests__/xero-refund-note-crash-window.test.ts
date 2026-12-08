@@ -38,7 +38,7 @@ const state = vi.hoisted(() => ({
   beforeEligibleRead: null as (() => void) | null,
   /** #4104: runs once after the next eligible-cash read. */
   afterEligibleRead: null as (() => void) | null,
-  resolved: { coveredCents: 0, correlationKeys: [] as string[], operationIds: [] as string[], unreadableOperationIds: [] as string[] },
+  resolved: { coveredCents: 0, correlationKeys: [] as string[], operationIds: [] as string[], unreadableOperationIds: [] as string[], countedRows: [] },
   /** Read the officer's resolved rows off the ledger through the real reader. */
   realResolved: false,
   /** Runs when a payment call fails, before it throws: a concurrent winner. */
@@ -616,7 +616,7 @@ beforeEach(() => {
   state.closeCovers = {};
   state.beforeEligibleRead = null;
   state.afterEligibleRead = null;
-  state.resolved = { coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [] };
+  state.resolved = { coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [], countedRows: [] };
   state.realResolved = false;
   state.onFailedPayment = null;
   state.onPayment = null;
@@ -860,7 +860,7 @@ describe("a refund note interrupted between the two persists (#3548)", () => {
 
   it("still pays when an officer resolved a DIFFERENT refund note on this payment by hand (INV-INT-025 is amount-based)", async () => {
     await firstAttemptDies("at-settlement");
-    state.resolved = { coveredCents: 2000, correlationKeys: ["payment:cmpayment0001xyz:refund-credit-note:2000:v2"], operationIds: ["op_other"], unreadableOperationIds: [] };
+    state.resolved = { coveredCents: 2000, correlationKeys: ["payment:cmpayment0001xyz:refund-credit-note:2000:v2"], operationIds: ["op_other"], unreadableOperationIds: [], countedRows: [] };
 
     await retry();
 
@@ -870,7 +870,7 @@ describe("a refund note interrupted between the two persists (#3548)", () => {
 
   it("leaves unpaid a note whose own operation an officer resolved by hand in Xero", async () => {
     await firstAttemptDies("at-settlement");
-    state.resolved = { coveredCents: 5000, correlationKeys: [NOTE_KEY_5000], operationIds: ["op_sibling"], unreadableOperationIds: [] };
+    state.resolved = { coveredCents: 5000, correlationKeys: [NOTE_KEY_5000], operationIds: ["op_sibling"], unreadableOperationIds: [], countedRows: [] };
 
     await retry();
 
@@ -883,7 +883,7 @@ describe("a refund note interrupted between the two persists (#3548)", () => {
 
   it("refuses loudly, and pays nothing, when a resolved note on the payment has no readable amount", async () => {
     await firstAttemptDies("at-settlement");
-    state.resolved = { coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: ["op_unreadable"] };
+    state.resolved = { coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: ["op_unreadable"], countedRows: [] };
 
     await expect(retry()).rejects.toThrow(/no readable amount/);
     expect(state.xero.createPaymentsCalls).toEqual([]);

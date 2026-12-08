@@ -28,9 +28,15 @@ import {
   liveCardRefundReversalCents,
   readPendingCardRefundReversalCents,
 } from "@/lib/xero-card-refund-reversal-outbox";
-import { sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
+import { sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 
-const resolved = { coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [] };
+const resolved: ResolvedRefundCreditNoteCoverage = {
+  coveredCents: 0,
+  correlationKeys: [],
+  operationIds: [],
+  unreadableOperationIds: [],
+  countedRows: [],
+};
 
 beforeEach(() => {
   state.grossLinkedCents = 0;
