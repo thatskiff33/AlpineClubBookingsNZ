@@ -156,12 +156,19 @@ test.describe("a passkey-only officer", () => {
       await adminContext.close();
     }
     // A Treasurer one day into grace: required, but not locked out yet.
-    await createDedicatedAccount(officer, { officer: true, graceStartedAt: daysAgo(1) });
+    // Details are already confirmed. The onboarding dialog would cover the
+    // passkey card, and filling its date of birth does not return before the
+    // test's own time limit, so the challenge this case exists for never starts.
+    await createDedicatedAccount(officer, {
+      officer: true,
+      graceStartedAt: daysAgo(1),
+      detailsConfirmed: true,
+    });
 
     await preparePasskeyPage(page);
     await submitLoginForm(page, officer.email, DEMO_PASSWORD, officerIp);
     await page.goto("/profile");
-    await completeMemberDetailsGateIfShown(page);
+    await expect(page.getByText("Confirm member details")).toHaveCount(0);
     // No factor held: a sign-in from the last five minutes is the proof, so
     // no dialog. Adding it can send this session to finish the challenge the
     // new passkey now owes, so the database says when it is saved.
@@ -182,7 +189,7 @@ test.describe("a passkey-only officer", () => {
     await page.getByRole("button", { name: "Use your passkey" }).click();
     // Bounded, so a refused passkey fails here rather than at the test timeout.
     await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
-    await completeMemberDetailsGateIfShown(page);
+    await expect(page.getByText("Confirm member details")).toHaveCount(0);
 
     // ── "Confirm it's you" offers the passkey and nothing else ──
     const proved = openConfirmDialog(page);

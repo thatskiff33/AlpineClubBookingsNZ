@@ -50,9 +50,21 @@ const OFFICER_ROLES = ["USER", "FINANCE_ADMIN"] as const;
  */
 export async function createDedicatedAccount(
   account: DedicatedAccount,
-  options: { officer: boolean; graceStartedAt?: Date | null },
+  options: {
+    officer: boolean;
+    graceStartedAt?: Date | null;
+    /**
+     * Write a complete, already-confirmed profile. The onboarding dialog
+     * covers every page until then, and a spec that has to click through it
+     * never reaches the control it came to use.
+     */
+    detailsConfirmed?: boolean;
+  },
 ): Promise<void> {
   const prisma = e2eDatabaseClient();
+  // A fixed instant, not the runner's clock: these are "already confirmed",
+  // never a club calendar day.
+  const confirmedAt = new Date("2026-01-15T00:00:00.000Z");
   try {
     // Deleting the member cascades its roles, factors and challenges.
     await prisma.member.deleteMany({
@@ -68,8 +80,36 @@ export async function createDedicatedAccount(
         passwordHash: await bcrypt.hash(DEMO_PASSWORD, 12),
         financeAccessLevel: options.officer ? "MANAGER" : "NONE",
         twoFactorGraceStartedAt: options.graceStartedAt ?? null,
+        ...(options.detailsConfirmed
+          ? {
+              phoneCountryCode: "64",
+              phoneAreaCode: "27",
+              phoneNumber: "5550199",
+              dateOfBirth: new Date("1985-03-14T00:00:00.000Z"),
+              streetAddressLine1: "12 Mountain Rd",
+              streetCity: "Alpine Village",
+              streetRegion: "Waikato",
+              streetPostalCode: "3420",
+              streetCountry: "New Zealand",
+              postalAddressLine1: "12 Mountain Rd",
+              postalCity: "Alpine Village",
+              postalRegion: "Waikato",
+              postalPostalCode: "3420",
+              postalCountry: "New Zealand",
+              profileCompletedAt: confirmedAt,
+              detailsConfirmedAt: confirmedAt,
+              onboardingConfirmedAt: confirmedAt,
+            }
+          : {}),
       },
     });
+    if (options.detailsConfirmed) {
+      // The self-reference cannot be set in the insert that creates the row.
+      await prisma.member.update({
+        where: { id: account.id },
+        data: { detailsConfirmedByMemberId: account.id },
+      });
+    }
     await ensureMemberAccessRoles(prisma, {
       memberId: account.id,
       roles: options.officer ? OFFICER_ROLES : ["USER"],
