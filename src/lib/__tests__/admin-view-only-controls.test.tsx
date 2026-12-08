@@ -115,7 +115,7 @@ import { InternetBankingSettingsPanel } from "@/components/admin/internet-bankin
 import { NotificationDeliveryPolicySettings } from "@/components/admin/email-settings/notification-delivery-policy-settings";
 // #1940 pass 3 panels (support / finance / bookings settings editors).
 import { AdminNotificationSettings } from "@/app/(admin)/admin/messages/notifications/notifications-settings";
-import AdminModulesPage from "@/app/(admin)/admin/modules/page";
+import AdminModulesPage from "@/app/(admin)/admin/settings/modules/page";
 import { MODULE_KEYS } from "@/config/modules";
 import { XeroRecordActivityPanel } from "@/components/admin/xero-record-activity-panel";
 import type { XeroRecordActivityData } from "@/lib/xero-record-types";

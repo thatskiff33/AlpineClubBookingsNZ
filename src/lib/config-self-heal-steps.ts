@@ -11,6 +11,7 @@ import {
 } from "@/lib/lodge-capacity";
 import type { ConfigSelfHealStep, SelfHealDb } from "@/lib/config-self-heal";
 import logger from "@/lib/logger";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * The registered config self-heal step DEFINITIONS (epic #1943 C1/C3/C4/C5, and
@@ -617,7 +618,7 @@ export const clubTimeZoneSelfHealStepDefinition: ConfigSelfHealStep<string> = {
           `and fixed offsets carry no daylight-saving rules, so no club's ` +
           `civil time can be read from one and there was nothing to preserve. ` +
           `If this club is not in ${decision.timeZone} an administrator must ` +
-          `set the club's timezone at /admin/club-time (or run pnpm run setup:wizard) ` +
+          `set the club's timezone at ${adminHref("club-time")} (or run pnpm run setup:wizard) ` +
           `— it decides which day a lodge night falls on. The setup checklist ` +
           `reports this step as a warning until somebody confirms it.`,
       );
