@@ -157,6 +157,29 @@ function table() {
       rows.push(row);
       return { ...row };
     },
+    async groupBy(args: { by: string[]; where?: unknown; _sum?: Record<string, boolean>; _count?: { _all?: boolean } }) {
+      const matched = rows.filter((row) => where(row, args.where));
+      const groups = new Map<string, Row[]>();
+      for (const row of matched) {
+        const key = args.by.map((field) => String(row[field])).join("\u0000");
+        const bucket = groups.get(key) ?? [];
+        bucket.push(row);
+        groups.set(key, bucket);
+      }
+      return [...groups.values()].map((bucket) => {
+        const out: Record<string, unknown> = {};
+        for (const field of args.by) out[field] = bucket[0]![field];
+        if (args._sum) {
+          const sum: Record<string, number> = {};
+          for (const field of Object.keys(args._sum)) {
+            sum[field] = bucket.reduce((total, row) => total + (typeof row[field] === "number" ? row[field] : 0), 0);
+          }
+          out._sum = sum;
+        }
+        if (args._count) out._count = { _all: bucket.length };
+        return out;
+      });
+    },
   };
 }
 
@@ -166,8 +189,15 @@ const payments = table();
 const refunds = table();
 const tasks = table();
 const recoveries = table();
+const transactions = table();
+const members = table();
+const audits = table();
+const locks: string[] = [];
 
 function executeRaw(template: TemplateStringsArray, ...values: unknown[]) {
+  const sql = template.join("?");
+  if (sql.includes("pg_advisory_xact_lock(1)")) locks.push("lock(1)");
+  else if (sql.includes("FOR NO KEY UPDATE")) locks.push(`payment:${String(values[0])}`);
   if (!isLinkMetadataMergeStatement(template)) return 1;
   const merge = readLinkMetadataMerge(values);
   const row = links.rows.find((candidate) => candidate.id === merge.linkId);
@@ -182,6 +212,9 @@ const memory = {
   xeroSyncOperation: operations,
   manualRefundTask: tasks,
   paymentRecoveryOperation: recoveries,
+  paymentTransaction: transactions,
+  member: members,
+  auditLog: audits,
   $executeRaw: executeRaw,
   $queryRaw: async () => {
     throw new Error("this test does not run raw reads");
@@ -204,6 +237,7 @@ const PAYMENT_ID = "pay-1";
 const REFUND_ID = "re_hist";
 const INTENT = "pi-1";
 const INVOICE_ID = "inv-1";
+const ACTOR = "officer-1";
 const SCOPE = { bookingId: "book-1", paymentId: PAYMENT_ID };
 
 function blank(columns: Record<string, unknown>, data: Record<string, unknown>): Row {
@@ -211,7 +245,8 @@ function blank(columns: Record<string, unknown>, data: Record<string, unknown>):
 }
 
 function reset() {
-  for (const model of [links, operations, payments, refunds, tasks, recoveries]) model.rows.length = 0;
+  for (const model of [links, operations, payments, refunds, tasks, recoveries, transactions, members, audits]) model.rows.length = 0;
+  locks.length = 0;
   harness.lockFail = false;
   harness.periodLockDate = null;
   harness.endOfYearLockDate = null;
@@ -220,13 +255,16 @@ function reset() {
   harness.getCreditNotes.mockReset();
   harness.getInvoice.mockReset();
   harness.getInvoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-sam" } }] } });
+  members.rows.push({ id: ACTOR } as Row);
   payments.rows.push(blank(LINK_COLUMNS, {
     id: PAYMENT_ID,
+    bookingId: SCOPE.bookingId,
     source: "INTERNET_BANKING",
+    refundedAmountCents: 5_000,
     xeroInvoiceId: INVOICE_ID,
     xeroInvoiceNumber: "INV-9",
     xeroRefundCreditNoteId: null,
-    booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
+    booking: { status: "CONFIRMED", member: { xeroContactId: "contact-sam" }, organisation: null },
   }));
   refunds.rows.push(blank(OPERATION_COLUMNS, {
     id: "refund-row",
@@ -359,14 +397,93 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(found.findings[0]?.summary).toContain("$50.00");
   });
 
-  it("ignores a refund made after the cutover, and a late capture", async () => {
-    refunds.rows[0]!.stripeCreatedAt = new Date("2026-07-01T00:00:00.000Z");
+  it("lists a refund made after the cutover and before #4493, and ignores one made once that fix had shipped", async () => {
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-08-01T00:00:00.000Z");
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-11-11T00:00:00.000Z");
     expect((await report()).findings).toEqual([]);
-    refunds.rows[0]!.stripeCreatedAt = new Date("2026-01-15T00:00:00.000Z");
+  });
+
+  it("ignores a late capture", async () => {
     tasks.rows.push(blank(OPERATION_COLUMNS, {
       id: "task-late", paymentId: PAYMENT_ID, lateCaptureApprovalIntentId: INTENT, reason: null, status: "OPEN",
+      kind: null, occurrenceKey: null, amountCents: null, reviewContext: null,
     }));
     expect((await report()).findings).toEqual([]);
+  });
+
+  it("names the capture's own receipt, ahead of the sweep's invoice", async () => {
+    transactions.rows.push(blank(OPERATION_COLUMNS, {
+      id: "pt-1", paymentId: PAYMENT_ID, stripePaymentIntentId: INTENT, amountCents: 5_000, status: "SUCCEEDED", kind: "ADDITIONAL", source: "STRIPE",
+    }));
+    addLink({
+      localModel: "PaymentTransaction", localId: "pt-1", xeroObjectType: "PAYMENT", xeroObjectId: "xero-receipt",
+      role: "ADDITIONAL_CAPTURE_PAYMENT", active: true, metadata: { invoiceId: "inv-own", leg: 0 },
+    });
+    const found = await report();
+    expect(found.findings[0]?.details).toMatchObject({ invoiceId: "inv-own" });
+  });
+
+  it("names the other covering notes on a missing note, and sizes the ask to the smaller gap", async () => {
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-part", xeroObjectNumber: "CN-PART",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 2_000, status: "AUTHORISED" },
+    });
+    const found = await report();
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    expect(found.findings[0]?.details).toMatchObject({ amountCents: 3_000 });
+    expect(found.findings[0]?.summary).toContain("CN-PART");
+    expect(found.actions).toHaveLength(1);
+  });
+
+  it("does not ask for a note when another note already covers the eligible cash and a late-capture refund would have inflated the old cap", async () => {
+    payments.rows[0]!.refundedAmountCents = 13_000;
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-canon", xeroObjectNumber: "CN-CANON",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
+    });
+    refunds.rows.push(blank(OPERATION_COLUMNS, {
+      id: "refund-late", paymentId: PAYMENT_ID, stripeRefundId: "re_late", stripePaymentIntentId: "pi-late",
+      amountCents: 8_000, status: "succeeded", stripeCreatedAt: new Date("2026-01-15T00:00:00.000Z"), createdAt: new Date("2026-01-15T00:00:00.000Z"),
+    }));
+    tasks.rows.push(blank(OPERATION_COLUMNS, {
+      id: "task-late", paymentId: PAYMENT_ID, lateCaptureApprovalIntentId: "pi-late", reason: null, status: "OPEN",
+      kind: null, occurrenceKey: null, amountCents: null, reviewContext: null,
+    }));
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings.map((finding) => finding.code)).toEqual(["HISTORICAL_CARD_REFUND_MAYBE_COVERED"]);
+  });
+
+  it("does not ask for a note when another note already covers the eligible cash and a superseded capture's refund would have inflated the old cap", async () => {
+    payments.rows[0]!.refundedAmountCents = 13_000;
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-canon", xeroObjectNumber: "CN-CANON",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
+    });
+    refunds.rows.push(blank(OPERATION_COLUMNS, {
+      id: "refund-super", paymentId: PAYMENT_ID, stripeRefundId: "re_super", stripePaymentIntentId: "pi-super",
+      amountCents: 8_000, status: "succeeded", stripeCreatedAt: new Date("2026-01-15T00:00:00.000Z"), createdAt: new Date("2026-01-15T00:00:00.000Z"),
+    }));
+    recoveries.rows.push(blank(OPERATION_COLUMNS, {
+      id: "rec-super", bookingId: SCOPE.bookingId, paymentId: null, type: "REFUND_SUPERSEDED_PAYMENT", paymentIntentId: "pi-super",
+      idempotencyKey: "superseded-pi-super", status: null, allocationPlan: null,
+    }));
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings.map((finding) => finding.code)).toEqual(["HISTORICAL_CARD_REFUND_MAYBE_COVERED"]);
+  });
+
+  it("treats a credit note whose amount cannot be read as maybe covered, with no action", async () => {
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-unread", xeroObjectNumber: "CN-UNREAD",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED" },
+    });
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(found.findings[0]?.summary).toContain("CN-UNREAD");
+    expect(found.findings[0]?.summary).toContain("cannot read");
   });
 
   it("says a refund on the lock date must be dated in an open period, in the locked-period sentence", async () => {
@@ -391,7 +508,7 @@ describe("historical card refunds on the booking repair (#5269)", () => {
   it("records the hand-made note, then a second run lists nothing and writes nothing more", async () => {
     const first = await report();
     const action = { ...first.actions[0]! };
-    await recordHistoricalCardRefundNote({ action, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST });
+    await record(action);
     expect(action.status).toBe("applied");
     expect(action.resultMessage).toContain("CN-1");
     expect(operations.rows).toHaveLength(1);
@@ -407,11 +524,23 @@ describe("historical card refunds on the booking repair (#5269)", () => {
         refundMethod: "card",
         creditsInvoiceId: INVOICE_ID,
       },
+      manuallyResolvedById: ACTOR,
     });
+    expect(locks).toEqual(["lock(1)", `payment:${PAYMENT_ID}`]);
+    expect(audits.rows).toEqual([
+      expect.objectContaining({
+        action: "xero.historical_card_refund_note.recorded",
+        category: "xero",
+        actorMemberId: ACTOR,
+        memberId: ACTOR,
+        targetId: SCOPE.bookingId,
+        outcome: "success",
+      }),
+    ]);
     expect(harness.reconcile).toHaveBeenCalledWith("cn-1");
     const again = await report();
     expect(again.findings).toEqual([]);
-    await recordHistoricalCardRefundNote({ action, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST });
+    await record(action);
     expect(action.status).toBe("skipped");
     expect(operations.rows).toHaveLength(1);
     const notes = links.rows.filter((row) => row.role === "REFUND_CREDIT_NOTE" && row.xeroObjectId === "cn-1");
@@ -421,8 +550,8 @@ describe("historical card refunds on the booking repair (#5269)", () => {
   it("refuses a note larger than the gap, one already recorded, a voided one, one on the wrong invoice, and a retired one", async () => {
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ total: 80 })] } });
     const oversized = await reportThenAction();
-    await expect(recordHistoricalCardRefundNote({ action: oversized, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toBeInstanceOf(ManualBookingPaymentError);
-    await expect(recordHistoricalCardRefundNote({ action: oversized, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/not at most/);
+    await expect(record(oversized)).rejects.toBeInstanceOf(ManualBookingPaymentError);
+    await expect(record(oversized)).rejects.toThrow(/not at most/);
     expect(operations.rows).toHaveLength(0);
 
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
@@ -430,21 +559,21 @@ describe("historical card refunds on the booking repair (#5269)", () => {
       localModel: "Payment", localId: "pay-other", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
       active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
     });
-    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/already recorded/);
+    await expect(record(await reportThenAction())).rejects.toThrow(/already recorded/);
     links.rows.pop();
 
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ status: "VOIDED" })] } });
-    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/voided/);
+    await expect(record(await reportThenAction())).rejects.toThrow(/voided/);
 
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ allocations: [{ invoice: { invoiceID: "inv-other" } }] })] } });
-    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/another invoice/);
+    await expect(record(await reportThenAction())).rejects.toThrow(/another invoice/);
 
     harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
     addLink({
       localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
       active: false, metadata: { retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
     });
-    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/cannot record this refund/);
+    await expect(record(await reportThenAction())).rejects.toThrow(/cannot record this refund/);
     expect(operations.rows).toHaveLength(0);
   });
 
@@ -457,23 +586,37 @@ describe("historical card refunds on the booking repair (#5269)", () => {
       return { body: { creditNotes: [liveNote()] } };
     });
     const found = await report();
-    await expect(
-      recordHistoricalCardRefundNote({ action: { ...found.actions[0]! }, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST }),
-    ).rejects.toThrow(/more than the .* still to record/);
+    await expect(record({ ...found.actions[0]! })).rejects.toThrow(/more than the .* still to record/);
     expect(operations.rows).toHaveLength(0);
   });
 
   it("requires exactly one historical action and the note's number, and a plain apply never supplies them", () => {
     const key = "record:historical-card-refund-note:re_hist:abc";
-    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key, `${key}-2`], creditNoteNumber: "CN-1" })).toThrow(/one historical/);
-    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "  " })).toThrow(/--credit-note-number/);
-    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [], creditNoteNumber: "CN-1" })).toThrow(/only used with one historical/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key, `${key}-2`], creditNoteNumber: "CN-1", actorMemberId: ACTOR })).toThrow(/one historical/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "  ", actorMemberId: ACTOR })).toThrow(/--credit-note-number/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "CN-1" })).toThrow(/--actor/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [], creditNoteNumber: "CN-1", actorMemberId: ACTOR })).toThrow(/only used with one historical/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [], creditNoteNumber: undefined, actorMemberId: ACTOR })).toThrow(/--actor/);
     expect(() => assertHistoricalCardRefundRecording({ apply: false, actionKeys: [], creditNoteNumber: undefined })).not.toThrow();
-    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "CN-1" })).not.toThrow();
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "CN-1", actorMemberId: ACTOR })).not.toThrow();
+  });
+
+  it("records nothing when the actor is not a member", async () => {
+    const action = await reportThenAction();
+    await record(action, "CN-1", "nobody");
+    expect(action.status).toBe("failed");
+    expect(action.resultMessage).toContain("nobody");
+    expect(operations.rows).toHaveLength(0);
+    expect(audits.rows).toHaveLength(0);
+    expect(locks).toEqual([]);
   });
 });
 
 async function reportThenAction() {
   const found = await report();
   return { ...found.actions[0]! };
+}
+
+function record(action: Awaited<ReturnType<typeof reportThenAction>>, creditNoteNumber = "CN-1", actorMemberId = ACTOR) {
+  return recordHistoricalCardRefundNote({ action, creditNoteNumber, format: CLUB_FORMAT_TEST, actorMemberId });
 }

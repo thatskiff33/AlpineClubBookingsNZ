@@ -1,12 +1,14 @@
-// #5269: card refunds on a bank-transfer payment that were made before the app
-// raised a credit note for each one (`madeSinceCardRefundNoteCutover`). The
-// booking repair lists them. It never creates the Xero note. Recording a note
-// the treasurer raised by hand is `xero-booking-repair-historical-card-refund-record.ts`.
+// #5269: card refunds on a bank-transfer payment that the app never gave a
+// credit note: made before the #4312 cutover, or after it but before #4493
+// (11 Nov 2026), when an app refund of a sweep-recorded capture was dropped
+// from the canonical note. The booking repair lists them. It never creates
+// the Xero note. Recording a note the treasurer raised by hand is
+// `xero-booking-repair-historical-card-refund-record.ts`.
 import { PaymentSource, type Prisma } from "@prisma/client";
 
 import { cardRefundNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover } from "@/lib/card-refund-own-note-share";
-import { readFailedRefundsAnsweredBy } from "@/lib/card-refund-resend-answer";
+import { invoiceACardRefundCredits } from "@/lib/card-refund-own-note";
+import { cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubCalendarDateOf } from "@/lib/club-time/instant";
 import type { ClubTimeZone } from "@/lib/club-time/types";
@@ -17,6 +19,7 @@ import { formatDateOnly } from "@/lib/date-only";
 import { findLateCapturePaymentIntents } from "@/lib/late-capture-xero-receipt";
 import logger from "@/lib/logger";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
+import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { stableDigest } from "@/lib/stable-digest";
 import { formatCents } from "@/lib/utils";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
@@ -24,7 +27,6 @@ import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisat
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
-import { sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 import type { BookingXeroRepairAction, BookingXeroRepairFinding } from "./xero-booking-repair-types";
 
 /** The action key a dry run prints. The digest is the figures the treasurer reviewed. */
@@ -33,10 +35,25 @@ export const HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX = "record:historical-card
 export const HISTORICAL_CARD_REFUND_MISSING_NOTE = "HISTORICAL_CARD_REFUND_MISSING_NOTE";
 const HISTORICAL_CARD_REFUND_MAYBE_COVERED = "HISTORICAL_CARD_REFUND_MAYBE_COVERED";
 
-type GapDb = Pick<
-  Prisma.TransactionClient,
-  "payment" | "paymentRefund" | "xeroObjectLink" | "xeroSyncOperation" | "manualRefundTask" | "paymentRecoveryOperation" | "$queryRaw"
->;
+/**
+ * #4493 merged at 10 Nov 2026 17:43:42 UTC (11 Nov in New Zealand, d6cde439e7).
+ * From the #4312 cutover until this instant, an app-door refund of a capture
+ * the credit-release sweep had recorded stayed in the canonical note and was
+ * dropped once that note existed. The app raised no note of its own.
+ */
+export const CREDIT_RELEASE_REFUND_NOTE_SINCE_SECONDS = Math.floor(Date.parse("2026-11-10T17:43:42.000Z") / 1000);
+
+type GapDb = Prisma.TransactionClient;
+
+/** A refund the app did not note: before the cutover, or in the window until #4493. One made at or after #4493 is the app's. */
+function missedBeforeAppRaisedItsNote(
+  refund: { stripeCreatedAt: Date | null; createdAt: Date },
+  cutoverSeconds: number | null,
+): boolean {
+  if (!madeSinceCardRefundNoteCutover(refund, cutoverSeconds)) return true;
+  const madeAt = refund.stripeCreatedAt ?? refund.createdAt;
+  return Math.floor(madeAt.getTime() / 1000) < CREDIT_RELEASE_REFUND_NOTE_SINCE_SECONDS;
+}
 
 interface HistoricalCardRefundOtherNote {
   creditNoteId: string;
@@ -54,7 +71,7 @@ export interface HistoricalCardRefundGap {
   refundAmountCents: number;
   /** This refund's amount less its own notes and less what a failed refund's note already answers. */
   ownGapCents: number;
-  /** Counted card refunds less active refund notes that can cover them. A bank hand-back or paid-another-way note is left out. */
+  /** Cash a refund note may answer, less notes that can cover a card refund. A bank hand-back or paid-another-way note is left out. */
   paymentGapCents: number;
   /** What a missing-note finding asks to record: the smaller of the two gaps. For a maybe-covered finding, the own gap. */
   amountCents: number;
@@ -98,7 +115,7 @@ export async function readHistoricalCardRefundGaps(
 ): Promise<HistoricalCardRefundGap[]> {
   const payment = await db.payment.findUnique({
     where: { id: scope.paymentId },
-    select: { source: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
+    select: { source: true, bookingId: true, refundedAmountCents: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
   });
   if (payment?.source !== PaymentSource.INTERNET_BANKING) return [];
 
@@ -112,10 +129,9 @@ export async function readHistoricalCardRefundGaps(
   // list. The cutover is read only to split those refunds, and reading it here
   // would abort the booking's ordinary findings when that read cannot run.
   if (counted.length === 0) return [];
-  const countedTotal = counted.reduce((sum, refund) => sum + refund.amountCents, 0);
   const cutoverSeconds = await cardRefundNoteCutoverSeconds(db);
   const historical = counted.filter(
-    (refund) => refund.stripePaymentIntentId !== null && !madeSinceCardRefundNoteCutover(refund, cutoverSeconds),
+    (refund) => refund.stripePaymentIntentId !== null && missedBeforeAppRaisedItsNote(refund, cutoverSeconds),
   );
   if (historical.length === 0) return [];
 
@@ -128,34 +144,42 @@ export async function readHistoricalCardRefundGaps(
   for (const refund of historical) {
     const intent = refund.stripePaymentIntentId!;
     if (lateCaptures.has(intent)) continue;
-    const invoiceId = globalInvoiceRead
+    // Only a capture the sweep recorded. The invoice named is the one the live
+    // note credits: the capture's own receipt when it has one, else the sweep's.
+    const sweepInvoiceId = globalInvoiceRead
       ? await readCreditReleaseReceiptInvoiceId(intent)
       : creditReleaseReceiptInvoiceId(await readCreditReleasePaymentLinks(intent, db));
+    if (!sweepInvoiceId) continue;
+    const invoiceId = await invoiceACardRefundCredits(intent, globalInvoiceRead ? undefined : db);
     if (!invoiceId) continue;
     candidates.push({ ...refund, invoiceId });
   }
   if (candidates.length === 0) return [];
 
+  const { eligibleCashCents } = await resolveRefundNoteEligibleCash(
+    { id: scope.paymentId, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents },
+    db,
+  );
   const notes = await activeRefundNotes(scope.paymentId, db);
   // A bank hand-back's note, or a paid-another-way close's, answers that bank
   // cash. Counting it here hid the card refund behind a note that does not cover it.
   const covering = notes.filter((note) => !note.answersBankRecord);
+  const unreadable = covering.some((note) => note.amountCents === null);
   const paymentCovered = covering.reduce((sum, note) => sum + (note.amountCents ?? 0), 0);
-  const paymentGapCents = countedTotal - paymentCovered;
+  const paymentGapCents = eligibleCashCents - paymentCovered;
   const decoration = options?.decorate ? await decorateLockAndZone() : null;
 
   const gaps: HistoricalCardRefundGap[] = [];
   for (const refund of candidates) {
-    const rowsWhere = cardRefundNoteRowsWhere(scope.paymentId, refund.stripeRefundId);
-    const ownCovered = await sumRefundCreditNoteCoverageOfRowsCents(scope.paymentId, rowsWhere, db);
-    const answered = await readFailedRefundsAnsweredBy(db, scope.paymentId, refund.stripeRefundId);
-    const ownGapCents = refund.amountCents - ownCovered - answered.coverCents;
+    const share = await readCardRefundNoteShare(db, scope.paymentId, refund.stripeRefundId, { skipCutover: true });
+    const ownGapCents = share?.uncoveredCents ?? 0;
     if (ownGapCents <= 0) continue;
     const ownNoteIds = await ownNoteIdsOf(scope.paymentId, refund.stripeRefundId, db);
     const hint = covering
       .filter((note) => !ownNoteIds.has(note.creditNoteId))
       .map(({ creditNoteId, creditNoteNumber, amountCents }) => ({ creditNoteId, creditNoteNumber, amountCents }));
-    const maybeCovered = paymentGapCents <= 0;
+    // An amount the app cannot read might already be this refund. Check it; do not raise another note.
+    const maybeCovered = unreadable || paymentGapCents <= 0;
     const amountCents = maybeCovered ? ownGapCents : Math.min(ownGapCents, paymentGapCents);
     const clubDate = decoration ? clubCalendarDateOf(refund.stripeCreatedAt ?? refund.createdAt, decoration.zone) : null;
     const periodLocked = decoration?.lockDateKnown === true && decoration.lockDate !== null && clubDate !== null && clubDate <= decoration.lockDate;
@@ -300,7 +324,7 @@ function gapSummary(gap: HistoricalCardRefundGap, format: ClubFormat): string {
   if (gap.code === HISTORICAL_CARD_REFUND_MAYBE_COVERED) {
     return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} may already be in another credit note on this payment (${noteList(gap.otherCreditNotes, format)}). Check those notes in Xero before raising another. Nothing will be recorded from here.${lock}`;
   }
-  return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} has no Xero credit note of its own. Raise a credit note for ${amount} against invoice ${invoice} in Xero, then record it with this action.${lock}`;
+  return `A card refund of ${formatCents(gap.refundAmountCents, format)} on ${when} has no Xero credit note of its own. Other credit notes on this payment: ${noteList(gap.otherCreditNotes, format)}. Raise a credit note for ${amount} against invoice ${invoice} in Xero, then record it with this action.${lock}`;
 }
 
 /**

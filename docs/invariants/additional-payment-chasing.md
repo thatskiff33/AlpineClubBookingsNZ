@@ -1633,9 +1633,8 @@ _Legacy: settles tasks raised before #4317._
   on its `PaymentRefund` row** (#4312, owner decision 24 Oct 2026). On an
   `INTERNET_BANKING` payment its note names the refund (`cardRefundId`) and
   answers its amount less its own notes (`readCardRefundNoteShare`), never the
-  canonical note (`INV-ADDPAY-020`). One key for row and Xero
-  (`cardRefundNoteKey`), so two writers share one row; a `perDelta` link.
-  The invoice it credits is read from the refund (`queueCardRefundOwnNotes`).
+  canonical note (`INV-ADDPAY-020`). One key (`cardRefundNoteKey`) for the row
+  and Xero; a `perDelta` link. Its invoice is `queueCardRefundOwnNotes`.
 - **Each writer asks where it first knows the refund.** A refund request's
   approval and replay, each refund, any outcome (`replayNotingEachRefund`,
   `INV-PAY-118`); any other replay, only re-sends whose failures were
@@ -1646,14 +1645,15 @@ _Legacy: settles tasks raised before #4317._
   (#4104). The replay marks the slice it sent with the refund it made
   (`madeRefundId`), compare-and-set; sized less the failures' own
   notes, the chain followed through marks (`cardRefundFailuresAnsweredBy`).
-  A dashboard refund is noted. A re-send never enters the canonical delta: one
+  A dashboard refund is noted in full. A re-send never enters the canonical delta: one
   recorded first is left to its row's replay, or marked on a dead row
   (`pairResendRecordedFirst`).
 - **Never for a historical refund.** Only a refund Stripe made since the
   marker migration finished qualifies (`madeSinceCardRefundNoteCutover`);
   none if the marker never finished, when the approval takes the one note. An
-  older one keeps its fold and the #4230 deploy note's list. The repair lists
-  those and records a hand-made note; it never raises one (#5269).
+  older one keeps its fold. The repair lists that refund, and one made after
+  the cutover but before #4493 (11 Nov 2026), and records a hand-made note;
+  it never raises one (#5269).
 - **No new term in a reader.** Coverage, gap, recount and the repair check
   (`INV-ADDPAY-043`) count its link; the hand-back cash reader never does. A voided one is
   never undone as a bank refund (`card-refund`, `INV-ADDPAY-042`).

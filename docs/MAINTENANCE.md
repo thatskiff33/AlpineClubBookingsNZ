@@ -1602,7 +1602,10 @@ Dry run makes only local reads and raises no invoice, email or contact.
 **Card refunds made before each one got its own note (#5269).** A refund of a
 card payment for credit already used in Xero, made before the app raised a
 credit note for each such refund, still leaves Xero showing that money as
-received. The dry run lists each one. It never creates the credit note.
+received. That includes a refund made after the October 2026 cutover and
+before 11 Nov 2026, when an app refund of a recorded capture was dropped from
+the main note and got none of its own. The dry run lists each one. It never
+creates the credit note.
 
 `HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
 invoice, the refund, the amount and the club date of a refund that has no
@@ -1613,14 +1616,18 @@ period. Then record the note you raised:
 
 ```bash
 pnpm run xero:booking-repair --booking <bookingId> --dry-run
-pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
 pnpm run xero:booking-repair --booking <bookingId> --dry-run
 ```
 
-Pass `--booking` for the booking the finding names. `--apply` also applies
-every other safe action on that booking and sends queued Xero work, so read
-the booking's whole dry run first. This action itself creates nothing in Xero.
-A plain `--apply` never records one of these, and a run records only one.
+Pass `--booking` for the booking the finding names, and `--actor` as the member
+id of the person recording the note. That id is stored on the row and in the
+audit log (`xero`). `--apply` also applies every other safe action on that
+booking and sends queued Xero work, so read the booking's whole dry run first.
+This action itself creates nothing in Xero. A plain `--apply` never records
+one of these, and a run records only one. The missing-note finding names any
+other credit notes already on the payment. A note whose amount cannot be read
+is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`, with no action.
 The key includes the figures from the dry run; if they have changed, apply
 writes nothing and the next dry run prints a new key. The second dry run no
 longer lists a refund once its note is recorded.

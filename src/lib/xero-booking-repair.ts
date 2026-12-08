@@ -32,8 +32,9 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { labelPaidBackRefundRequests } from "./xero-booking-repair-request-notes";
 import { classifyOrganiserBillingRepair, withOrganiserBillingFindings } from "./xero-booking-repair-organiser-billing";
-import { historicalCardRefundRepair } from "./xero-booking-repair-historical-card-refunds";
-import { assertHistoricalCardRefundRecording } from "./xero-booking-repair-historical-card-refund-record";
+import { prisma } from "@/lib/prisma";
+import { HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX, historicalCardRefundRepair } from "./xero-booking-repair-historical-card-refunds";
+import { assertHistoricalCardRefundRecording, refuseUnknownHistoricalCardRefundActor } from "./xero-booking-repair-historical-card-refund-record";
 
 const MAX_APPLY_PASSES = 3;
 
@@ -185,6 +186,8 @@ export async function runBookingXeroRepair(
   applyActionKeys?: string[];
   /** #5269: the Xero number of a credit note already raised by hand, for one historical card-refund action. */
   creditNoteNumber?: string;
+  /** #5269: the member recording that note. Required with the historical action. */
+  actorMemberId?: string;
   dependencies?: Partial<RepairDependencies>;
 }): Promise<BookingXeroRepairRunReport> {
   const scope = options?.scope ?? { all: true };
@@ -194,7 +197,11 @@ export async function runBookingXeroRepair(
     apply,
     actionKeys: [...forcedActionKeys],
     creditNoteNumber: options?.creditNoteNumber,
+    actorMemberId: options?.actorMemberId,
   });
+  if (apply && [...forcedActionKeys].some((key) => key.startsWith(HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX))) {
+    await refuseUnknownHistoricalCardRefundActor(options?.actorMemberId ?? "");
+  }
   if ([...forcedActionKeys].filter((key) => key.startsWith("queue:organiser-historical:")).length > 50) {
     throw new Error("Review and apply at most 50 historical organiser invoices per run.");
   }
@@ -231,6 +238,7 @@ export async function runBookingXeroRepair(
       format,
       forcedActionKeys,
       options?.creditNoteNumber,
+      options?.actorMemberId,
     );
     if (!hasStateChanges) {
       break;

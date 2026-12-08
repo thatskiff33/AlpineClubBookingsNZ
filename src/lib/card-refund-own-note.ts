@@ -101,8 +101,11 @@ export async function queueCardRefundOwnNotes(params: {
  * the invoice the credit-release sweep recorded when it has none (#4493).
  * The own note and the canonical delta both ask here (`INV-SSOT-001`).
  */
-export async function invoiceACardRefundCredits(paymentIntentId: string): Promise<string | null> {
-  return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId));
+export async function invoiceACardRefundCredits(
+  paymentIntentId: string,
+  store: Parameters<typeof findAdditionalCaptureReceiptInvoiceId>[1] = prisma,
+): Promise<string | null> {
+  return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId, store)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId, store));
 }
 
 /**

@@ -145,8 +145,17 @@ type ShareReader = Pick<
  * enqueue and the note's execution both ask, so a refund that failed, or a
  * historical one somehow asked for, completes as covered and raises nothing.
  * Null when the payment has no such refund row.
+ *
+ * `skipCutover` is the repair's reading of a refund the app never noted
+ * (#5269): the same uncovered figure, without the cutover gate that would
+ * report it as nothing to note.
  */
-export async function readCardRefundNoteShare(db: ShareReader, paymentId: string, stripeRefundId: string): Promise<CardRefundNoteShare | null> {
+export async function readCardRefundNoteShare(
+  db: ShareReader,
+  paymentId: string,
+  stripeRefundId: string,
+  options?: { skipCutover?: boolean },
+): Promise<CardRefundNoteShare | null> {
   const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
   const refund = await db.paymentRefund.findFirst({
     where: { paymentId, stripeRefundId },
@@ -156,7 +165,7 @@ export async function readCardRefundNoteShare(db: ShareReader, paymentId: string
   const qualifies =
     payment.source === PaymentSource.INTERNET_BANKING &&
     isRecordedRefundStatus(refund.status) &&
-    madeSinceCardRefundNoteCutover(refund, await cardRefundNoteCutoverSeconds(db));
+    (options?.skipCutover === true || madeSinceCardRefundNoteCutover(refund, await cardRefundNoteCutoverSeconds(db)));
   const amountCents = qualifies ? Math.max(0, refund.amountCents) : 0;
   const coveredCents = await sumRefundCreditNoteCoverageOfRowsCents(paymentId, cardRefundNoteRowsWhere(paymentId, stripeRefundId), db);
   const answeredCents = amountCents > 0 ? (await readFailedRefundsAnsweredBy(db, paymentId, stripeRefundId)).coverCents : 0;

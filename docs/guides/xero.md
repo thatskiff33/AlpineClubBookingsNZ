@@ -725,7 +725,9 @@ return it.
 ### Card refunds missed before each one got a credit note
 
 A card refund on a bank transfer that was made before the app raised a credit
-note for each one can still leave Xero showing the money as received. The
+note for each one can still leave Xero showing the money as received. That
+includes a refund made after the October 2026 cutover and before 11 Nov 2026,
+when an app refund of a recorded capture was dropped from the main note. The
 booking repair lists those refunds and does not create the note.
 
 ```bash
@@ -736,13 +738,16 @@ pnpm run xero:booking-repair --booking <bookingId> --dry-run
 Raise a credit note in Xero for the amount it names, against the invoice it
 names. When it says the date falls in a locked period, date the note in an
 open period. Then record the note you raised. A plain `--apply` does not do
-this, and one run records one note. Pass the booking the finding names.
+this, and one run records one note. Pass the booking the finding names, and
+`--actor` as the member id of the person recording it. The missing-note
+finding names any other credit notes already on the payment. A note whose
+amount cannot be read is listed to be checked, with no action.
 `--apply` also applies every other safe action on that booking and sends
 queued Xero work, so read that booking's whole dry run first. Recording the
 note creates nothing in Xero:
 
 ```bash
-pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
 ```
 
 Run the dry run again for that booking. That refund should no longer be listed.

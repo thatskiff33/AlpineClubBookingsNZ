@@ -356,6 +356,7 @@ async function applyQueuedAction(
   deps: RepairDependencies,
   format: ClubFormat,
   creditNoteNumber?: string,
+  actorMemberId?: string,
 ) {
   switch (action.type) {
     case "QUEUE_PRIMARY_INVOICE": {
@@ -605,7 +606,7 @@ async function applyQueuedAction(
         action.resultMessage = "Recording this credit note needs --credit-note-number. Nothing was recorded.";
         return;
       }
-      await recordHistoricalCardRefundNote({ action, creditNoteNumber, format });
+      await recordHistoricalCardRefundNote({ action, creditNoteNumber, format, actorMemberId: actorMemberId ?? "" });
       return;
   }
 }
@@ -619,6 +620,7 @@ export async function applyActionsForPass(
   // though they are not safeToAutoApply (from the dry-run report).
   forcedActionKeys?: Set<string>,
   creditNoteNumber?: string,
+  actorMemberId?: string,
 ) {
   let hasStateChanges = false;
 
@@ -633,7 +635,7 @@ export async function applyActionsForPass(
       }
 
       try {
-        await applyQueuedAction(action, deps, format, creditNoteNumber);
+        await applyQueuedAction(action, deps, format, creditNoteNumber, actorMemberId);
         const updatedStatus = action.status as XeroBookingRepairActionStatus;
         if (updatedStatus !== "failed" && updatedStatus !== "manual_review") {
           hasStateChanges = true;

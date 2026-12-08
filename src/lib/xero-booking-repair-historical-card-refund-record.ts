@@ -12,6 +12,7 @@ import {
   type VerifiedHandMadeRefundNote,
 } from "@/lib/bank-refund-void-answer";
 import { handMadeNoteAlreadyRecordedMessage } from "@/lib/bank-refund-void-follow-up-copy";
+import { createAuditLog } from "@/lib/audit";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -39,10 +40,12 @@ export function assertHistoricalCardRefundRecording(input: {
   apply: boolean;
   actionKeys: readonly string[];
   creditNoteNumber: string | undefined;
+  actorMemberId?: string | undefined;
 }): void {
   if (!input.apply) return;
   const keys = input.actionKeys.filter((key) => key.startsWith(HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX));
   const number = input.creditNoteNumber?.trim() ?? "";
+  const actor = input.actorMemberId?.trim() ?? "";
   if (keys.length > 1) {
     throw new Error("Record one historical card-refund credit note per run. Pass a single --apply-action key.");
   }
@@ -51,11 +54,27 @@ export function assertHistoricalCardRefundRecording(input: {
       "Recording a historical card-refund credit note needs --credit-note-number, the number of the credit note you raised in Xero.",
     );
   }
+  if (keys.length === 1 && actor.length === 0) {
+    throw new Error("Recording a historical card-refund credit note needs --actor, the member id of the person recording it.");
+  }
   if (keys.length === 0 && number.length > 0) {
     throw new Error(
-      "--credit-note-number is only used with one historical card-refund action (--apply --apply-action <key> --credit-note-number <number>).",
+      "--credit-note-number is only used with one historical card-refund action (--apply --apply-action <key> --credit-note-number <number> --actor <member id>).",
     );
   }
+  if (keys.length === 0 && actor.length > 0) {
+    throw new Error(
+      "--actor is only used with one historical card-refund action (--apply --apply-action <key> --credit-note-number <number> --actor <member id>).",
+    );
+  }
+}
+
+/** A historical recording names a real member. Checked before any other repair on the run is applied. */
+export async function refuseUnknownHistoricalCardRefundActor(actorMemberId: string): Promise<void> {
+  const id = actorMemberId.trim();
+  if (!id) return;
+  const member = await prisma.member.findUnique({ where: { id }, select: { id: true } });
+  if (!member) throw new Error(`No member has id ${id}: --actor must name a real member, so nothing was recorded.`);
 }
 
 function payloadString(payload: Record<string, unknown>, key: string): string | null {
@@ -72,7 +91,20 @@ export async function recordHistoricalCardRefundNote(input: {
   action: BookingXeroRepairAction;
   creditNoteNumber: string;
   format: ClubFormat;
+  actorMemberId: string;
 }): Promise<void> {
+  const actorMemberId = input.actorMemberId.trim();
+  if (!actorMemberId) {
+    input.action.status = "skipped";
+    input.action.resultMessage = "Recording this credit note needs --actor, the member id of the person recording it. Nothing was recorded.";
+    return;
+  }
+  const actor = await prisma.member.findUnique({ where: { id: actorMemberId }, select: { id: true } });
+  if (!actor) {
+    input.action.status = "failed";
+    input.action.resultMessage = `No member has id ${actorMemberId}: --actor must name a real member, so nothing was recorded.`;
+    return;
+  }
   const paymentId = payloadString(input.action.payload, "paymentId");
   const stripeRefundId = payloadString(input.action.payload, "stripeRefundId");
   if (!paymentId || !stripeRefundId || !input.action.key.startsWith(HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX)) {
@@ -118,7 +150,37 @@ export async function recordHistoricalCardRefundNote(input: {
       return { status: "skipped" as const, message: staleOrDoneMessage(again) };
     }
     await refuseNoteAlreadyRecorded(tx, paymentId, note);
-    const operationId = await insertResolvedRefundNoteRow(tx, { paymentId, stripeRefundId, invoiceId: again.invoiceId, note });
+    const operationId = await insertResolvedRefundNoteRow(tx, {
+      paymentId,
+      stripeRefundId,
+      invoiceId: again.invoiceId,
+      note,
+      actorMemberId,
+    });
+    await createAuditLog(
+      {
+        action: "xero.historical_card_refund_note.recorded",
+        memberId: actorMemberId,
+        actorMemberId,
+        targetId: scope.bookingId,
+        entityType: "XeroSyncOperation",
+        entityId: operationId,
+        category: "xero",
+        severity: "important",
+        outcome: "success",
+        summary: `Recorded credit note ${note.creditNoteNumber} for a card refund made before the app raised these notes. Nothing was created in Xero.`,
+        metadata: {
+          paymentId,
+          bookingId: scope.bookingId,
+          stripeRefundId,
+          creditNoteId: note.creditNoteId,
+          creditNoteNumber: note.creditNoteNumber,
+          amountCents: note.amountCents,
+          invoiceId: again.invoiceId,
+        },
+      },
+      tx,
+    );
     await writeHandMadeRefundNoteLink(tx, {
       paymentId,
       note,
@@ -153,10 +215,7 @@ function staleOrDoneMessage(gap: HistoricalCardRefundGap | null): string {
   return "The figures for this refund changed. Nothing was recorded. Run the dry run again and use the new action key.";
 }
 
-type GapDb = Pick<
-  Prisma.TransactionClient,
-  "payment" | "paymentRefund" | "xeroObjectLink" | "xeroSyncOperation" | "manualRefundTask" | "paymentRecoveryOperation" | "$queryRaw"
->;
+type GapDb = Prisma.TransactionClient;
 
 /** The missing-note gap for this refund, or null when its own notes already cover it or the payment's notes may. */
 async function readMissingGap(
@@ -194,7 +253,7 @@ async function refuseNoteAlreadyRecorded(
 
 async function insertResolvedRefundNoteRow(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; stripeRefundId: string; invoiceId: string; note: VerifiedHandMadeRefundNote },
+  input: { paymentId: string; stripeRefundId: string; invoiceId: string; note: VerifiedHandMadeRefundNote; actorMemberId: string },
 ): Promise<string> {
   const ownCoveredCents = await sumRefundCreditNoteCoverageOfRowsCents(
     input.paymentId,
@@ -222,6 +281,7 @@ async function insertResolvedRefundNoteRow(
       xeroObjectId: input.note.creditNoteId,
       xeroObjectNumber: input.note.creditNoteNumber,
       manuallyResolvedAt: now,
+      manuallyResolvedById: input.actorMemberId,
       manuallyResolvedReason: "Recorded from a credit note raised by hand in Xero for a card refund made before the app raised these notes.",
       replayable: false,
       startedAt: now,
