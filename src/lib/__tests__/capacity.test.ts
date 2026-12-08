@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "fs";
 import path from "path";
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, Prisma } from "@prisma/client";
 import { parseDateOnly } from "@/lib/date-only";
 import {
   capacityHoldingBookingFilter,
@@ -718,8 +718,9 @@ describe("multi-lodge capacity scoping", () => {
 
     expect(executeRaw).toHaveBeenCalledTimes(1);
     const [strings, ...values] = executeRaw.mock.calls[0];
-    expect(strings.join("?")).toContain("pg_advisory_xact_lock(hashtextextended(");
-    expect(values).toEqual([LODGE_A]);
+    const minted = Prisma.sql(strings, ...(values as Prisma.Sql[]));
+    expect(minted.sql).toContain("pg_advisory_xact_lock(hashtextextended(");
+    expect(minted.values).toEqual([LODGE_A]);
   });
 
   it("never acquires the capacity lock through $queryRaw", () => {

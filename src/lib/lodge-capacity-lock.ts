@@ -1,9 +1,8 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
+import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
-
-const LODGE_CAPACITY_HELD_ROW = z.object({ held: z.boolean() });
 
 export class LodgeCapacityLockNotHeldError extends Error {
   constructor(readonly lodgeId: string, readonly context: string) {
@@ -12,24 +11,19 @@ export class LodgeCapacityLockNotHeldError extends Error {
   }
 }
 
-/** Inspect the bigint key's unsigned high/low halves; never acquire a lock. */
+/** The one per-lodge capacity key (`INV-LOCK-002`). Acquire, try and the held check all use it. */
+function lodgeCapacityKey(lodgeId: string): Prisma.Sql {
+  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;
+}
+
+/** Inspect the lodge's bigint key without acquiring it. */
 export async function assertLodgeCapacityLockHeld(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
   lodgeId: string,
   context: string,
 ): Promise<void> {
-  const returned = await tx.$queryRaw`
-    SELECT EXISTS (
-      SELECT 1 FROM pg_catalog.pg_locks, (SELECT hashtextextended(${lodgeId}, 0) AS key) AS lodge
-      WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND mode = 'ExclusiveLock'
-        AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
-        AND classid = ((lodge.key >> 32) & 4294967295)::oid
-        AND objid = (lodge.key & 4294967295)::oid AND objsubid = 1
-    ) AS "held"
-  `;
-  const rows = decodeRawRows(returned, LODGE_CAPACITY_HELD_ROW, "lodge capacity lock held");
-  if (rows[0]?.held !== true) throw new LodgeCapacityLockNotHeldError(lodgeId, context);
+  const held = await isAdvisoryKeyHeldBySession(tx, { bigint: lodgeCapacityKey(lodgeId) }, "lodge capacity lock held");
+  if (!held) throw new LodgeCapacityLockNotHeldError(lodgeId, context);
 }
 
 /**
@@ -41,7 +35,7 @@ export async function acquireLodgeCapacityLock(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
   lodgeId: string,
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lodgeId}, 0))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lodgeCapacityKey(lodgeId)})`;
 }
 
 const LODGE_CAPACITY_TRY_LOCK_ROW = z.object({ acquired: z.boolean() });
@@ -61,7 +55,7 @@ export async function tryAcquireLodgeCapacityLock(
   lodgeId: string,
 ): Promise<boolean> {
   const returned = await tx.$queryRaw`
-    SELECT pg_try_advisory_xact_lock(hashtextextended(${lodgeId}, 0)) AS "acquired"
+    SELECT pg_try_advisory_xact_lock(${lodgeCapacityKey(lodgeId)}) AS "acquired"
   `;
   const [result] = decodeRawRows(
     returned,
