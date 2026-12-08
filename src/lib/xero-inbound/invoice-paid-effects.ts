@@ -1155,7 +1155,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           // above. The helper posts the restore's ledger line, and its unique
           // `restoredFromBookingId` makes a replay, or the orphan heal, a no-op.
           const creditRestoredCents = creditLedgerMemberId
-            ? await restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal)
+            ? await restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal ?? undefined)
             : 0;
           // #3611: the cash goes back as credit, so nothing is kept; a booking
           // already confirmed on the ledger (a mark-paid since reversed) has its
