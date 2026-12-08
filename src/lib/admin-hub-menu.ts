@@ -188,25 +188,18 @@ export function pageQueueBadges(
   features: FeatureFlags,
   matrix: AdminPermissionMatrix | undefined,
 ): ReadonlyMap<string, HubMenuBadge> {
-  const badges = new Map<string, { count: number; danger: boolean; failed: boolean }>();
+  const byPage = new Map<string, AdminWorkQueue[]>();
   for (const queue of visibleQueues(clubToday, features, matrix)) {
     const page = queuePage(queue, clubToday);
     if (!page) continue;
-    const current = badges.get(page.id) ?? { count: 0, danger: false, failed: false };
-    if (isAdminWorkQueueUnavailable(queue, counts)) {
-      current.failed = true;
-    } else {
-      const count = adminWorkQueueCount(queue, counts);
-      current.count += count;
-      if (count > 0 && queue.tone === "danger") current.danger = true;
-    }
-    badges.set(page.id, current);
+    const group = byPage.get(page.id);
+    if (group) group.push(queue);
+    else byPage.set(page.id, [queue]);
   }
   const shown = new Map<string, HubMenuBadge>();
-  for (const [id, badge] of badges) {
-    if (!badge.failed && badge.count > 0) {
-      shown.set(id, { count: badge.count, danger: badge.danger });
-    }
+  for (const [id, queues] of byPage) {
+    const badge = badgeFor(queues, counts, false);
+    if (badge) shown.set(id, badge);
   }
   return shown;
 }

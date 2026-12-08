@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { openAdminCommandPalette } from "@/lib/admin-command-palette-events";
-import { hubMenuModel } from "@/lib/admin-hub-menu";
+import { hubMenuModel, type HubMenuRow } from "@/lib/admin-hub-menu";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import { useClubTime } from "@/components/club-time-provider";
@@ -295,7 +295,7 @@ export function HubMenuLinks({
   );
 }
 
-export function HubMenuLinkList({
+function HubMenuLinkList({
   rows,
   pathname,
   homeCountsFailed,
@@ -303,7 +303,7 @@ export function HubMenuLinkList({
   onRetry,
   onNavigate,
 }: {
-  rows: ReturnType<typeof hubMenuModel>["rows"];
+  rows: readonly HubMenuRow[];
   pathname: string;
   homeCountsFailed: boolean;
   homeCountsPartial: boolean;
