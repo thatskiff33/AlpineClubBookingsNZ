@@ -27,6 +27,30 @@ export function isAccountCreditNotePayload(payload: Record<string, unknown>): bo
 }
 
 /**
+ * #4322 (`INV-PAY-128`): the key a payment-wide refund-note row carries when
+ * this release queued it. A payment-wide note names no card refund and no
+ * "Paid another way" close. That includes a bank transfer's canonical note:
+ * its callers no longer pass a refund of a capture the invoice never received,
+ * and the worker sizes the amount against `resolveRefundNoteEligibleCash`
+ * when it bills. Written at enqueue, and again on the executed payload, so it
+ * survives the handler's overwrite. A row that keeps the enqueue payload
+ * (a completion that bills nothing) keeps the key too. Such a note never
+ * answers one of those refunds. A note without it may have: an older release,
+ * or one that names a refund or a close.
+ */
+const NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY = "neverReceivedExcludedAtSizing" as const;
+
+/** #4322: the key to spread into a payment-wide refund-note payload. */
+export function neverReceivedSizingStamp(sizedByEligibleCash: boolean): { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]?: true } {
+  return sizedByEligibleCash ? { [NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY]: true } : {};
+}
+
+/** #4322: whether a stored refund-note payload, either shape, carries that key. */
+export function sizedWithoutNeverReceivedRefunds(payload: Record<string, unknown> | null): boolean {
+  return payload?.[NEVER_RECEIVED_EXCLUDED_AT_SIZING_KEY] === true;
+}
+
+/**
  * `INV-PAY-101`: the refund method a stored payload carries, as the cash-refund
  * builders take it. Both the enqueue-time shape and the execution-time shape
  * record it under the same key; account credit never reaches a cash builder, so
