@@ -840,6 +840,45 @@ club-wide module allows it; it just does not meet this rule. A required
 officer with an emailed code and a passkey, at a club with the module on, can
 no longer finish sign-in with the emailed code.
 
+## Admin role preview (#4812)
+
+A Full Admin can preview admin as one access role. The preview is view only
+and is off until admin hubs ship (`ADMIN_PREVIEW_LIVE`).
+
+### The cookie
+
+- Name `admin-preview-role`. HttpOnly, SameSite=Strict, Path=/, Secure in
+  production, Max-Age two hours.
+- Value `<start ms>.<role token>.<signature>`. The signature is an HMAC-SHA256
+  with the Auth.js secret over the member who started the preview, the start
+  time and the role. A cookie signed for another member, or with any part
+  changed, is ignored. So is one that is in the future or at least two hours
+  old, whatever the browser kept.
+- Honoured only for a member who is a Full Admin on a fresh read of their
+  roles, for a current role other than Full Admin with at least one admin
+  area. The role's levels are intersected with the member's own.
+- Cleared on Exit, when another role is chosen (the old one is audited as
+  stopped first), on a sign-out that actually deletes the session cookie, and
+  on a sign-in callback that issues a new session cookie.
+- `ADMIN_PREVIEW_STARTED` and `ADMIN_PREVIEW_STOPPED` audit rows are written
+  before the cookie changes.
+
+### What it cannot do
+
+- Write. `requireAdmin` and the finance API guard refuse every write before the
+  handler. Member, booking, payment, group, induction and lodge kiosk writes
+  that decide standing themselves call `refuseWhilePreviewing`, or go through
+  `checkLodgeAuth`, which refuses them. A census fails on a handler that names
+  a standing helper without one.
+- Widen the member. The preview's matrix is never above the member's.
+- Reach AI app (MCP) connections, which never read the cookie.
+
+### Accepted limits
+
+- Screens decide what to show from the previewed role; the routes still decide
+  what is allowed. A screen that reads roles another way than the two censuses
+  look for could show a control, and its route still refuses the write.
+
 ## AI app connections (ALP-653)
 
 Audience: Operator, Developer.
