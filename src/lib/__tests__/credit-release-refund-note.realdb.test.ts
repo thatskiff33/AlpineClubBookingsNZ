@@ -15,9 +15,15 @@
  *   through the harness's shared `@/lib/stripe` double, and the outbox worker
  *   against a fake Xero. No provider call.
  *
- * An intent a late-capture task owns still takes that route and gets no
- * credit-release note (#4380). Ordinary Vitest runs skip the file. CI's
- * `realdb-all` job runs it. It owns and cleans its own `race-4493-` fixtures.
+ * #4380: a late capture on a cancelled booking keeps its own refund-note route,
+ * and the sweep's payment is its receipt there (a link written since the
+ * cut-over, `notesRefunds`): one card note for the refunded cents. A payment
+ * the sweep recorded before then raises no note; the repair tool asks the
+ * treasurer to check it. The real sweep, with Xero faked, waits while the
+ * treasurer decides, records once they keep the money, and stands down where
+ * the cancel's clearing note took the booking invoice to nothing owed.
+ * Ordinary Vitest runs skip the file. CI's `realdb-all` job runs it. It owns
+ * and cleans its own `race-4493-` fixtures.
  */
 import type Stripe from "stripe";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,8 +64,8 @@ let eventSequence = 0;
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
-      await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID] } } });
-      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID] } } });
+      await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID, `${P}-cleared-task`] } } });
+      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, CARD_TXN_ID, BOOKING_ID, `${P}-cleared-task`] } } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
@@ -116,7 +122,12 @@ let eventSequence = 0;
     }, 60_000);
 
     /** The capture, and the sweep's link recording it against the booking invoice. */
-    async function capture(source: "INTERNET_BANKING" | "STRIPE", intent: string, options?: { canonicalNote?: boolean }) {
+    async function capture(
+      source: "INTERNET_BANKING" | "STRIPE",
+      intent: string,
+      options?: { canonicalNote?: boolean; cents?: number; notesRefunds?: boolean },
+    ) {
+      const cents = options?.cents ?? 4_000;
       await prisma.payment.create({
         data: {
           id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: 10_000, source, status: "SUCCEEDED",
@@ -128,15 +139,19 @@ let eventSequence = 0;
       await prisma.paymentTransaction.create({
         data: {
           id: CARD_TXN_ID, paymentId: PAYMENT_ID, kind: source === "STRIPE" ? "PRIMARY" : "ADDITIONAL",
-          source: "STRIPE", stripePaymentIntentId: intent, amountCents: 4_000, status: "SUCCEEDED",
+          source: "STRIPE", stripePaymentIntentId: intent, amountCents: cents, status: "SUCCEEDED",
         },
       });
-      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-xero-payment");
+      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
       await prisma.xeroObjectLink.create({
         data: {
           localModel: "PaymentTransaction", localId: CARD_TXN_ID, xeroObjectType: "PAYMENT",
           xeroObjectId: `${P}-xero-payment`, role: CREDIT_RELEASE_PAYMENT_ROLE,
-          metadata: { invoiceId: BOOKING_INVOICE, amountCents: 4_000, paymentIntentId: intent },
+          metadata: {
+            invoiceId: BOOKING_INVOICE, amountCents: cents, paymentIntentId: intent,
+            // #4380: a link the sweep wrote since the cut-over.
+            ...(options?.notesRefunds ? { notesRefunds: true } : {}),
+          },
         },
       });
       if (options?.canonicalNote) {
@@ -149,9 +164,9 @@ let eventSequence = 0;
       }
     }
 
-    function refund(id: string, intent: string, chargeId: string): Stripe.Refund {
+    function refund(id: string, intent: string, chargeId: string, cents = 4_000): Stripe.Refund {
       return {
-        id, object: "refund", amount: 4_000, currency: "nzd", status: "succeeded",
+        id, object: "refund", amount: cents, currency: "nzd", status: "succeeded",
         reason: "requested_by_customer", created: refundCreated, charge: chargeId, payment_intent: intent,
         metadata: { bookingId: BOOKING_ID, reason: "edit_financial_review" },
       } as unknown as Stripe.Refund;
@@ -164,7 +179,7 @@ let eventSequence = 0;
         id: `evt_${P}_${eventSequence}`, object: "event", type: "charge.refunded", request: null,
         data: {
           object: {
-            id: chargeId, object: "charge", payment_intent: intent, amount: 4_000,
+            id: chargeId, object: "charge", payment_intent: intent, amount: Math.max(4_000, ...refunds.map((row) => row.amount)),
             amount_refunded: refunds.reduce((sum, row) => sum + row.amount, 0),
             refunds: { data: refunds },
           },
@@ -286,10 +301,10 @@ let eventSequence = 0;
       expect(await noteRows()).toHaveLength(1);
     });
 
-    it("a late capture keeps its own route and gets no credit-release note", async () => {
+    it("#4380: a late capture the treasurer kept, which the sweep recorded, gets one card note on the sweep's invoice", async () => {
       const intent = "pi_race_4493_late";
       const chargeId = "ch_race_4493_late";
-      await capture("STRIPE", intent);
+      await capture("STRIPE", intent, { notesRefunds: true });
       await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
       await prisma.manualRefundTask.create({
         data: {
@@ -301,7 +316,224 @@ let eventSequence = 0;
       expect([...(await findLateCapturePaymentIntents([intent]))]).toEqual([intent]);
 
       await deliver(intent, chargeId, [refund("re_race_4493_late", intent, chargeId)]);
+      const [note] = await noteRows();
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "PENDING", cents: 4_000 })]);
+
+      await deliver(intent, chargeId, [refund("re_race_4493_late", intent, chargeId)]);
+      expect(await noteRows()).toHaveLength(1);
+
+      expect(await raiseQueuedNote(note!.id, `${P}-late-note`)).toEqual([4_000]);
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 4_000, allocationInvoiceId: BOOKING_INVOICE })]);
+    });
+
+    it("MUTATION #4380 (A4, the cut-over): a late capture the sweep recorded before this release raises no note for its refund - the repair tool asks the treasurer to check it", async () => {
+      const intent = "pi_race_4493_before";
+      const chargeId = "ch_race_4493_before";
+      // A link from before the cut-over: no `notesRefunds`.
+      await capture("STRIPE", intent);
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      await prisma.manualRefundTask.create({
+        data: {
+          id: `${P}-before-task`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, amountCents: 4_000, raisedAmountCents: 4_000,
+          kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, reason: `${P} held late capture`, status: "DISMISSED",
+        },
+      });
+      await deliver(intent, chargeId, [refund("re_race_4493_before", intent, chargeId)]);
       expect(await noteRows()).toEqual([]);
+      // Past the check's grace window: the nightly credit check raises none either.
+      await prisma.$executeRaw`UPDATE "Payment" SET "updatedAt" = ${new Date("2026-06-28T00:00:00.000Z")} WHERE id = ${PAYMENT_ID}`;
+      const { reconcileCreditBalances } = await import("@/lib/cron-credit-reconciliation");
+      await reconcileCreditBalances();
+      const { answerKeptLateCaptureRefunds } = await import("@/lib/kept-late-capture-change-receipt");
+      await answerKeptLateCaptureRefunds(intent);
+      await deliver(intent, chargeId, [refund("re_race_4493_before", intent, chargeId)]);
+      expect(await noteRows()).toEqual([]);
+      // The repair tool's reader names the refund for the treasurer to check, flagged as from before the cut-over.
+      const { readLateCaptureCardRefundsByHand } = await import("@/lib/late-capture-card-refund-by-hand");
+      await expect(readLateCaptureCardRefundsByHand(PAYMENT_ID, [intent])).resolves.toEqual(
+        new Map([[intent, expect.objectContaining({ byHandCents: 4_000, sweptBeforeCutover: true })]]),
+      );
+    });
+
+    it("#4380: a late capture the webhook refunded automatically, which the sweep had recorded: one note for the 5000 refunded, and nothing more", async () => {
+      const intent = "pi_race_4493_auto";
+      const chargeId = "ch_race_4493_auto";
+      await capture("STRIPE", intent, { cents: 5_000, notesRefunds: true });
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      const { cancelledBookingPrimaryPaymentRefundReason } = await import("@/lib/late-capture-reason-sentences");
+      await prisma.manualRefundTask.create({
+        data: {
+          bookingId: BOOKING_ID, paymentId: PAYMENT_ID, amountCents: 5_000, raisedAmountCents: 5_000,
+          kind: "AUTOMATIC_LATE_CAPTURE_RECORD", reason: cancelledBookingPrimaryPaymentRefundReason(intent), status: "DISMISSED",
+          completedAt: new Date(),
+        },
+      });
+      const made = refund("re_race_4493_auto", intent, chargeId, 5_000);
+
+      await deliver(intent, chargeId, [made]);
+      const [note] = await noteRows();
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "PENDING", cents: 5_000 })]);
+      await deliver(intent, chargeId, [made]);
+      expect(await noteRows()).toHaveLength(1);
+      expect(await raiseQueuedNote(note!.id, `${P}-auto-note`)).toEqual([5_000]);
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 5_000, allocationInvoiceId: BOOKING_INVOICE })]);
+
+      // The nightly credit check reads the payment's note gap: nothing left for it to ask.
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+      await expect(readRefundCreditNoteGap(payment)).resolves.toMatchObject({ uncoveredCents: 0 });
+      expect(await noteRows()).toHaveLength(1);
+    });
+
+    it("MUTATION #4380: the real sweep waits while the treasurer decides, records once they keep it, and a refund then gets one note on its invoice", async () => {
+      const intent = "pi_race_4493_sweep";
+      const chargeId = "ch_race_4493_sweep";
+      const { CREDIT_RELEASE_ASK_REASON } = await import("@/lib/credit-release-ask-keys");
+      const { CREDIT_RELEASE_PAYMENT_ROLE } = await import("@/lib/credit-release-payment-link");
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      await prisma.payment.create({
+        data: { id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: 10_000, source: "STRIPE", status: "SUCCEEDED", xeroInvoiceId: BOOKING_INVOICE },
+      });
+      // The member's card payment for credit used in Xero, captured after the cancel.
+      await prisma.paymentTransaction.create({
+        data: {
+          id: CARD_TXN_ID, paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: intent,
+          amountCents: 4_000, status: "SUCCEEDED", reason: CREDIT_RELEASE_ASK_REASON, createdAt: new Date("2026-06-30T00:00:00.000Z"),
+        },
+      });
+      await prisma.manualRefundTask.create({
+        data: {
+          id: `${P}-sweep-task`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, amountCents: 4_000, raisedAmountCents: 4_000,
+          kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, reason: `${P} held late capture`, status: "OPEN",
+        },
+      });
+      const paid: number[] = [];
+      const deps = {
+        readInvoiceBalance: async (invoiceId: string) => ({ invoiceId, status: "AUTHORISED", amountDueCents: 10_000, invoiceNumber: "INV-4380" }),
+        captureDate: async () => "2026-06-30",
+        createPayment: async (input: { localModel: string; localId: string; amountCents: number; role?: string; metadata?: unknown }) => {
+          paid.push(input.amountCents);
+          await prisma.xeroObjectLink.create({ data: {
+            localModel: input.localModel, localId: input.localId, xeroObjectType: "PAYMENT",
+            xeroObjectId: `${P}-sweep-payment`, role: input.role!, metadata: input.metadata as object,
+          } });
+          return `${P}-sweep-payment`;
+        },
+      };
+      const sweepLinks = () => prisma.xeroObjectLink.count({ where: { localId: CARD_TXN_ID, role: CREDIT_RELEASE_PAYMENT_ROLE, active: true } });
+      const { recordCreditReleasePayments } = await import("@/lib/credit-release-xero-payment");
+
+      await expect(recordCreditReleasePayments({ deps: deps as never })).resolves.toMatchObject({ recorded: 0, waiting: 1 });
+      expect(paid).toEqual([]);
+      expect(await sweepLinks()).toBe(0);
+
+      await prisma.manualRefundTask.update({ where: { id: `${P}-sweep-task` }, data: { status: "DISMISSED", completedAt: new Date() } });
+      await expect(recordCreditReleasePayments({ deps: deps as never })).resolves.toMatchObject({ recorded: 1, waiting: 0 });
+      expect(paid).toEqual([4_000]);
+      expect(await sweepLinks()).toBe(1);
+
+      await deliver(intent, chargeId, [refund("re_race_4493_sweep", intent, chargeId)]);
+      const [note] = await noteRows();
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "PENDING", cents: 4_000 })]);
+      expect(await raiseQueuedNote(note!.id, `${P}-sweep-note`)).toEqual([4_000]);
+      expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 4_000, allocationInvoiceId: BOOKING_INVOICE })]);
+      await expect(recordCreditReleasePayments({ deps: deps as never })).resolves.toMatchObject({ recorded: 0 });
+      expect(paid).toEqual([4_000]);
+    });
+
+    it("MUTATION #4380 (A3): the cancel's clearing note took the booking invoice to nothing owed - the sweep stands down, telling nobody, and records nothing there", async () => {
+      const intent = "pi_race_4493_cleared";
+      const { CREDIT_RELEASE_ASK_REASON } = await import("@/lib/credit-release-ask-keys");
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      await prisma.payment.create({
+        data: { id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: 10_000, source: "STRIPE", status: "PENDING", xeroInvoiceId: BOOKING_INVOICE },
+      });
+      await prisma.paymentTransaction.create({
+        data: {
+          id: CARD_TXN_ID, paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: intent,
+          amountCents: 4_000, status: "SUCCEEDED", reason: CREDIT_RELEASE_ASK_REASON, createdAt: new Date("2026-06-30T00:00:00.000Z"),
+        },
+      });
+      await prisma.manualRefundTask.create({
+        data: {
+          id: `${P}-cleared-task`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, amountCents: 4_000, raisedAmountCents: 4_000,
+          kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, reason: `${P} held late capture`, status: "DISMISSED",
+          completedAt: new Date("2026-06-30T12:00:00.000Z"),
+        },
+      });
+      // The cancel's clearing note, as `booking-cancel.ts` queues it, sent.
+      await prisma.xeroSyncOperation.create({
+        data: {
+          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Booking", localId: BOOKING_ID,
+          status: "SUCCEEDED", idempotencyKey: `${P}-clearing-note`, correlationKey: `${P}-clearing-note`,
+          requestPayload: { queueType: "MODIFICATION_CREDIT_NOTE", bookingId: BOOKING_ID, refundAmountCents: 10_000, bookingModificationId: null, clearsUnpaidInvoice: true },
+        },
+      });
+      const paid: number[] = [];
+      const balanceReads: string[] = [];
+      const deps = {
+        readInvoiceBalance: async (invoiceId: string) => {
+          balanceReads.push(invoiceId);
+          return { invoiceId, status: "PAID", amountDueCents: 0, invoiceNumber: "INV-4380" };
+        },
+        captureDate: async () => "2026-06-30",
+        createPayment: async (input: { amountCents: number }) => {
+          paid.push(input.amountCents);
+          return `${P}-never`;
+        },
+      };
+      const { recordCreditReleasePayments } = await import("@/lib/credit-release-xero-payment");
+      await expect(recordCreditReleasePayments({ deps: deps as never, now: new Date("2026-07-01T00:00:00.000Z") })).resolves.toMatchObject({
+        recorded: 0, held: 0, clearedAtCancel: 1,
+      });
+      expect(paid).toEqual([]);
+      expect(balanceReads).toEqual([]);
+      // The keep's readers agree: the sweep has no share, so the capture's own document records all of it.
+      const { readCreditReleaseCaptureShareAsSwept } = await import("@/lib/credit-release-capture-share");
+      await expect(readCreditReleaseCaptureShareAsSwept(intent)).resolves.toEqual({ ownCents: 0, held: false });
+
+      // MUTATION (delta review, M2; `INV-PAY-110`): that document is its own kept-capture invoice. Released
+      // credit names no change, so without the cleared-invoice route the keep queued nothing at all.
+      const keep = await import("@/lib/late-capture-kept-xero");
+      const plan = await prisma.$transaction(
+        (tx) => keep.planKeptLateCaptureXeroRecord({
+          manualRefundTaskId: `${P}-cleared-task`, bookingId: BOOKING_ID, paymentIntentId: intent,
+          clubZone: "Pacific/Auckland" as never, store: tx,
+        }),
+        { timeout: 20_000 },
+      );
+      expect(plan).toMatchObject({ kind: "kept-invoice-queued" });
+      const { XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE } = await import("@/lib/kept-late-capture-invoice-payload");
+      const kept = await prisma.xeroSyncOperation.findMany({
+        where: { queueType: XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE, localModel: "ManualRefundTask", localId: `${P}-cleared-task` },
+        select: { requestPayload: true },
+      });
+      expect(kept).toEqual([expect.objectContaining({ requestPayload: expect.objectContaining({ paymentIntentId: intent, capturedCents: 4_000 }) })]);
+      // Asked again (the repair tool's apply): the live row answers, so nothing is queued twice.
+      await prisma.$transaction(
+        (tx) => keep.planKeptLateCaptureXeroRecord({
+          manualRefundTaskId: `${P}-cleared-task`, bookingId: BOOKING_ID, paymentIntentId: intent,
+          clubZone: "Pacific/Auckland" as never, store: tx,
+        }),
+        { timeout: 20_000 },
+      );
+      expect(await prisma.xeroSyncOperation.count({ where: { queueType: XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE, localId: `${P}-cleared-task` } })).toBe(1);
+
+      // Delta review L4: once Xero holds it, a refund of the capture is sized beside that invoice by the
+      // sweep's own reading (none here, the invoice was cleared): all 4000, never short.
+      const { KEPT_LATE_CAPTURE_INVOICE_ROLE } = await import("@/lib/late-capture-kept-xero-rules");
+      await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "ManualRefundTask", localId: `${P}-cleared-task`, xeroObjectType: "INVOICE", xeroObjectId: `${P}-kept-invoice`,
+          role: KEPT_LATE_CAPTURE_INVOICE_ROLE, metadata: { amountCents: 4_000, paymentIntentId: intent },
+        },
+      });
+      const { readLateCaptureXeroReceipt } = await import("@/lib/late-capture-xero-receipt");
+      await expect(readLateCaptureXeroReceipt(intent)).resolves.toEqual({ kind: "recorded", invoiceId: `${P}-kept-invoice`, recordedCents: 4_000 });
+      await expect(recordCreditReleasePayments({ deps: deps as never, now: new Date("2026-07-01T00:00:00.000Z") })).resolves.toMatchObject({
+        recorded: 0, clearedAtCancel: 1,
+      });
+      expect(paid).toEqual([]);
     });
   },
 );

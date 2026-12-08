@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { isLateCaptureHandlerWrite } from "@/lib/cancellation-settled-money";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { prisma } from "@/lib/prisma";
@@ -51,4 +52,21 @@ export async function findCapturesLandedAfterCancellation(
   });
   for (const claim of claims ?? []) landed.add(claim.paymentIntentId);
   return landed;
+}
+
+/**
+ * #4380 (`INV-SSOT`): the same rule on one booking - the intents among these
+ * that landed after the cancel, where the booking is cancelled
+ * (`isLateCaptureRefundedBookingStatus`); none on any other booking, where a
+ * superseded intent's cancel claim says nothing about a late capture. The
+ * note-eligible cash (`resolveRefundNoteEligibleCash`) and the credit-release
+ * sweep, which waits for such a capture's record, both ask it.
+ */
+export async function findCapturesLandedAfterCancellationOnBooking(
+  bookingStatus: string | null | undefined,
+  paymentIntentIds: readonly string[],
+  store: Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation"> = prisma,
+): Promise<Set<string>> {
+  if (paymentIntentIds.length === 0 || !isLateCaptureRefundedBookingStatus(bookingStatus)) return new Set();
+  return findCapturesLandedAfterCancellation(paymentIntentIds, store);
 }

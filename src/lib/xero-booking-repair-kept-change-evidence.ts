@@ -52,7 +52,7 @@ export type KeptChangeCaptureRepairEvidence = {
    * #4381 (owner decision 28 Nov 2026): no live record of the capture's own,
    * and the credit-release sweep records or holds it
    * (`readLateCaptureRecordedElsewhere`). A close's waiting note follows once
-   * an invoice in Xero names the capture (#4380), so it is never recorded by
+   * the sweep records the capture, so it is never recorded by
    * hand.
    */
   creditReleaseSweep: boolean;
@@ -134,7 +134,7 @@ export async function loadKeptChangeCaptureEvidence(
           select: { metadata: true },
         }),
       ]);
-      const read = { paymentIntentId, changeId, bookingId: booking.id, primaryInvoiceId };
+      const read = { paymentIntentId, changeId, bookingId: booking.id, primaryInvoiceId, captureReason: capture.reason ?? null };
       const receiptStoodDown = reading.receiptRow?.stoodDown === true;
       const liveRecord = reading.liveKeptInvoice !== null || (reading.receiptRow !== null && !receiptStoodDown) || links.length > 0;
       const route = reading.decided?.route ?? keptChangeCaptureRoute(await readKeptChangeCaptureEvidence(store, read));
