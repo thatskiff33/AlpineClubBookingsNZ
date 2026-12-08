@@ -108,6 +108,10 @@ export async function readHistoricalCardRefundGaps(
     orderBy: [{ createdAt: "asc" }, { stripeRefundId: "asc" }],
   });
   const counted = refunds.filter((refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0);
+  // A bank payment with no recorded card refund has nothing for this pass to
+  // list. The cutover is read only to split those refunds, and reading it here
+  // would abort the booking's ordinary findings when that read cannot run.
+  if (counted.length === 0) return [];
   const countedTotal = counted.reduce((sum, refund) => sum + refund.amountCents, 0);
   const cutoverSeconds = await cardRefundNoteCutoverSeconds(db);
   const historical = counted.filter(
