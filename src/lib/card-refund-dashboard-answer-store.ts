@@ -7,7 +7,7 @@
  * this transaction. When the table is not on the client, every function here
  * does nothing, so a build from before the migration keeps today's hold.
  */
-import { Prisma, type PaymentRecoveryOperationStatus } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -32,7 +32,7 @@ import {
   OPEN_CARD_REFUND_OPERATION_WHERE,
   parseRefundAllocationPlan,
 } from "@/lib/open-card-refund-owed";
-import { isPaymentRecoveryOperationExhausted, MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
@@ -586,14 +586,25 @@ export async function undoDashboardRefundAnswer(input: {
         const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
         const written = await tx.paymentRecoveryOperation.updateMany({
           where: { id: operation.id, status: operation.status as PaymentRecoveryOperationStatus, attempts: operation.attempts, ...onPlanWhere(operation.allocationPlan) },
-          data: {
-            allocationPlan: cleared as unknown as Prisma.InputJsonValue,
-            ...(restoreHold
-              ? { status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError: "The Stripe refund link was undone, so automatic retries stay stopped." }
-              : {}),
-          },
+          data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },
         });
         if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+        if (restoreHold) {
+          const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
+          if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+          const { markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
+          const { getClubFormat } = await import("@/lib/club-format-settings");
+          const outcome = await markPaymentRecoveryOperationFailed({
+            operation: full,
+            message: "The Stripe refund link was undone, so automatic retries stay stopped.",
+            terminal: true,
+            nextRetryAt: full.nextRetryAt ?? new Date(0),
+            fromStatuses: [PaymentRecoveryOperationStatus.PENDING],
+            format: await getClubFormat(),
+            client: tx,
+          });
+          if (outcome !== "failed") throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+        }
       }
     }
     const undone = await table.updateMany({ where: { id: prior.id, undoneAt: null }, data: { undoneAt: new Date() } });

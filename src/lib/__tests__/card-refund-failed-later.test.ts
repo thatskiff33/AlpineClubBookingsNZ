@@ -43,6 +43,7 @@ type Row = {
   allocationPlan: unknown;
   paymentTransactionId: string | null;
   bookingId: string;
+  paymentId: string;
   paymentIntentId: string;
   createdAt: Date;
   succeededAt: Date | null;
@@ -61,6 +62,7 @@ function row(over: Partial<Row> = {}): Row {
     allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000 }],
     paymentTransactionId: null,
     bookingId: "booking-1",
+    paymentId: "pay-1",
     paymentIntentId: "pi_open",
     createdAt: RAISED_AT,
     succeededAt: null,
@@ -172,10 +174,13 @@ describe("with no row that counted it, one new row owes it", () => {
     });
     const rows = [closed];
     const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
-    const updateMany = vi.fn(async (args: { where: { status?: string }; data: Record<string, unknown> }) => {
-      if (args.where.status === "SUCCEEDED" && args.data.status === "FAILED") {
+    const updateMany = vi.fn(async (args: { where: { status?: string | { in?: string[] } }; data: Record<string, unknown> }) => {
+      const from = args.where.status;
+      const reopening = (typeof from === "string" ? from === "SUCCEEDED" : from?.in?.includes("SUCCEEDED")) && args.data.status === "FAILED";
+      if (reopening) {
         closed.status = "FAILED";
         closed.attempts = args.data.attempts as number;
+        closed.succeededAt = null;
       }
       return { count: 1 };
     });

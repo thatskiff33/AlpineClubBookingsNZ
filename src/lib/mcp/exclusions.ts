@@ -408,6 +408,10 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "POST /api/admin/bookings/import/preview",
       "POST /api/admin/bookings/import/confirm",
       "POST /api/admin/bookings/import/batches/[id]/reverse",
+      // Records which dashboard refund paid a debt. It asks the officer to
+      // prove who they are again, and it is not on the step-up list because
+      // that list is only routes that reach a watched money operation.
+      "POST /api/admin/payments/card-refunds/[id]/dashboard-answer",
     ],
   },
   // The finance area also holds the club's setup screens: fees, tax, bank

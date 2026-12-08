@@ -3,12 +3,12 @@
  * (INV-PAY-176). Runs inside the refund recorder's transaction, which already
  * holds the Payment row. No new lock.
  */
-import { Prisma } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
-import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 
 type AnswerTable = {
   findMany: (args: unknown) => Promise<unknown[]>;
@@ -54,6 +54,7 @@ export async function releaseDashboardAnswersForFailedRefunds(
 ): Promise<void> {
   const table = dashboardAnswerDelegate(tx);
   if (!table || refundIds.length === 0) return;
+  const { CLAIMABLE_PAYMENT_RECOVERY_STATUSES, markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
   const live = (await table.findMany({
     where: { stripeRefundId: { in: [...refundIds] }, undoneAt: null },
   })) as LiveAnswerRow[];
@@ -68,23 +69,26 @@ export async function releaseDashboardAnswersForFailedRefunds(
       if (operation) {
         bookingId = operation.bookingId;
         if (operation.status === "SUCCEEDED") {
-          await tx.paymentRecoveryOperation.updateMany({
-            where: { id: operation.id, status: "SUCCEEDED" },
-            data: {
-              status: "FAILED",
-              attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
-              nextRetryAt: null,
-              succeededAt: null,
-              lastError: `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`,
-            },
-          });
+          const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
+          if (full) {
+            await markPaymentRecoveryOperationFailed({
+              operation: full,
+              message: `Stripe refund ${answer.stripeRefundId} failed after it had been recorded as paying this debt.`,
+              terminal: true,
+              nextRetryAt: full.nextRetryAt ?? new Date(0),
+              fromStatuses: [PaymentRecoveryOperationStatus.SUCCEEDED],
+              format: await getClubFormat(),
+              client: tx,
+            });
+          }
         }
         if (options.clearMark && operation.status !== "PROCESSING") {
           const plan = parseRefundAllocationPlan(operation.allocationPlan);
           if (plan?.some((slice) => slice.madeRefundId === answer.stripeRefundId)) {
             const cleared = plan.map((slice) => withoutMark(slice, answer.stripeRefundId));
+            const status = operation.status === "SUCCEEDED" ? { in: [...CLAIMABLE_PAYMENT_RECOVERY_STATUSES] } : operation.status;
             await tx.paymentRecoveryOperation.updateMany({
-              where: { id: operation.id, status: operation.status === "SUCCEEDED" ? "FAILED" : operation.status },
+              where: { id: operation.id, status },
               data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },
             });
           }

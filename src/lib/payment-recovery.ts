@@ -1243,7 +1243,7 @@ async function alertPaymentRecoveryFailure(operation: PaymentRecoveryOperation, 
  */
 type PaymentRecoveryFailureOutcome = "failed" | "retry" | "gone";
 
-async function markPaymentRecoveryOperationFailed({
+export async function markPaymentRecoveryOperationFailed({
   operation,
   message,
   terminal,
@@ -1254,6 +1254,7 @@ async function markPaymentRecoveryOperationFailed({
   format,
   handBackAttempt = false,
   carriedAskChallenge,
+  client,
 }: {
   operation: PaymentRecoveryOperation;
   /** Recorded verbatim on `lastError`, and quoted in the exhaustion alert. */
@@ -1300,17 +1301,16 @@ async function markPaymentRecoveryOperationFailed({
    * with `terminal: false`, which it can never make terminal.
    */
   handBackAttempt?: boolean;
-  /**
-   * #4755: the carried ask's 3D Secure sighting to leave on the row (`null` clears it), written in
-   * this same fenced write. Omitted: the columns are left as they are.
-   */
+  /** #4755: the carried ask's 3D Secure sighting (`null` clears it), in this same write. Omitted: left as they are. */
   carriedAskChallenge?: CarriedAskChallengeSighting | null;
+  /** The status write joins this transaction when the caller already holds one. */
+  client?: Prisma.TransactionClient;
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
   const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt };
   const attemptFence = fromAttempts === undefined ? undefined : { attempts: fromAttempts, processingStartedAt: { not: null } };
-  const marked = await prisma.paymentRecoveryOperation.updateMany({
+  const marked = await (client ?? prisma).paymentRecoveryOperation.updateMany({
     where: {
       id: operation.id,
       status: { in: [...fromStatuses] },
@@ -1321,7 +1321,7 @@ async function markPaymentRecoveryOperationFailed({
       lastError: message,
       processingStartedAt: null,
       ...(terminal
-        ? { nextRetryAt: null, attempts: Math.max(operation.attempts, MAX_PAYMENT_RECOVERY_ATTEMPTS) }
+        ? { nextRetryAt: null, attempts: Math.max(operation.attempts, MAX_PAYMENT_RECOVERY_ATTEMPTS), ...(fromStatuses.includes(PaymentRecoveryOperationStatus.SUCCEEDED) ? { succeededAt: null } : {}) }
         : { nextRetryAt, ...(handBackAttempt ? { attempts: Math.max(operation.attempts - 1, 0) } : {}) }),
       ...(carriedAskChallenge === undefined ? {} : carriedAskChallengeColumns(carriedAskChallenge)),
     },

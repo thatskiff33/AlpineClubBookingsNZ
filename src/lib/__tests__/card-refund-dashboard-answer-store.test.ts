@@ -3,7 +3,8 @@
 // another refund is not a second candidate.
 import { describe, expect, it, vi } from "vitest";
 
-import { applyDashboardRefundAnswers } from "@/lib/card-refund-dashboard-answer-store";
+import { prisma } from "@/lib/prisma";
+import { answerDashboardRefund, applyDashboardRefundAnswers, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-store";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
 const CREATED = Math.floor(RAISED.getTime() / 1000) + 30;
@@ -154,5 +155,106 @@ describe("applyDashboardRefundAnswers", () => {
     });
     expect(result.plans.size).toBe(0);
     expect(tx.paymentRecoveryOperation.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("an officer's answer", () => {
+  function question() {
+    return {
+      id: "ans-1",
+      stripeRefundId: "re_dash",
+      amountCents: 4_000,
+      answered: false,
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      paymentRecoveryOperationId: null,
+      sliceIndex: null,
+    };
+  }
+
+  function withTransaction(tx: object) {
+    return vi.spyOn(prisma, "$transaction").mockImplementation(((fn: (client: object) => Promise<unknown>) => fn(tx)) as never);
+  }
+
+  it("marks the one slice of the debt they name, and does not send the card again", async () => {
+    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const { tx, updates, audits } = txFor([op], [question()]);
+    tx.paymentRecoveryOperation.findUnique = vi.fn(async () => op);
+    (tx as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw = vi.fn(async () => 1);
+    const spy = withTransaction(tx);
+    await answerDashboardRefund({
+      operationId: "op-1",
+      stripeRefundId: "re_dash",
+      actingMemberId: "member-1",
+      expectedOwedCents: 4_000,
+      paysNone: false,
+    });
+    expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ madeRefundId: "re_dash" }], status: "SUCCEEDED" } });
+    expect(audits[0]).toMatchObject({ data: { action: "booking-payment.card-refund.dashboard-answer", actorMemberId: "member-1" } });
+    spy.mockRestore();
+  });
+
+  it("records that the refund paid none of these debts, and leaves the row open", async () => {
+    const op = { ...operation({ idempotencyKey: "organiser_child_refund_mod_1" }), paymentId: "pay-1" };
+    const { tx, updates, audits } = txFor([op], [question()]);
+    tx.paymentRecoveryOperation.findUnique = vi.fn(async () => op);
+    (tx as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw = vi.fn(async () => 1);
+    const spy = withTransaction(tx);
+    await answerDashboardRefund({
+      operationId: "op-1",
+      stripeRefundId: "re_dash",
+      actingMemberId: "member-1",
+      expectedOwedCents: 4_000,
+      paysNone: true,
+    });
+    expect(updates).toHaveLength(0);
+    expect(audits[0]).toMatchObject({ data: { action: "booking-payment.card-refund.dashboard-answer" } });
+    spy.mockRestore();
+  });
+
+  it("refuses to pick one slice when two of the same amount are unmarked", async () => {
+    const op = {
+      ...operation({
+        idempotencyKey: "organiser_child_refund_mod_1",
+        amountCents: 8_000,
+        allocationPlan: [
+          { paymentTransactionId: "txn-1", amountCents: 4_000 },
+          { paymentTransactionId: "txn-1", amountCents: 4_000 },
+        ],
+      }),
+      paymentId: "pay-1",
+    };
+    const { tx } = txFor([op], [question()]);
+    tx.paymentRecoveryOperation.findUnique = vi.fn(async () => op);
+    (tx as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw = vi.fn(async () => 1);
+    const spy = withTransaction(tx);
+    await expect(
+      answerDashboardRefund({
+        operationId: "op-1",
+        stripeRefundId: "re_dash",
+        actingMemberId: "member-1",
+        expectedOwedCents: 8_000,
+        paysNone: false,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    spy.mockRestore();
+  });
+
+  it("undo of a re-armed row puts the hold back through the one terminal-failure transition", async () => {
+    const op = {
+      ...operation({ status: "PENDING", attempts: 0, idempotencyKey: "organiser_child_refund_mod_1" }),
+      paymentId: "pay-1",
+      nextRetryAt: null,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }],
+    };
+    const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
+    const { tx, updates } = txFor([op], [prior]);
+    tx.paymentRecoveryOperation.findUnique = vi.fn(async () => op);
+    (tx as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw = vi.fn(async () => 1);
+    const spy = withTransaction(tx);
+    await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1" });
+    const failed = updates.find((update) => JSON.stringify(update).includes("\"FAILED\""));
+    expect(failed).toMatchObject({ data: { status: "FAILED", nextRetryAt: null } });
+    spy.mockRestore();
   });
 });

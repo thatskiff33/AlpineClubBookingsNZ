@@ -4011,9 +4011,9 @@ model CardRefundDashboardAnswer {
   undoneAt                   DateTime?
   createdAt                  DateTime  @default(now())
 
-  payment            Payment                   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  paymentTransaction PaymentTransaction        @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
-  operation          PaymentRecoveryOperation? @relation(fields: [paymentRecoveryOperationId], references: [id], onDelete: Restrict)
+  payment            Payment                   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  paymentTransaction PaymentTransaction        @relation(fields: [paymentTransactionId], references: [id], onDelete: Cascade)
+  operation          PaymentRecoveryOperation? @relation(fields: [paymentRecoveryOperationId], references: [id], onDelete: Cascade)
   answeredBy         Member?                   @relation("CardRefundDashboardAnswerBy", fields: [answeredByMemberId], references: [id], onDelete: SetNull)
 
   @@index([paymentId])

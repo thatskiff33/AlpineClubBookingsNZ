@@ -2,6 +2,9 @@
 -- Old code never names this table. The partial unique index is one live row
 -- per Stripe refund; Prisma cannot express it, so it is also in
 -- prisma/partial-unique-indexes.tsv.
+-- The answer cannot outlive the payment, the charge, or the debt it names:
+-- those deletes take the row with them. The audit row stays. The member who
+-- answered is kept (SET NULL) when that member is removed.
 CREATE TABLE "CardRefundDashboardAnswer" (
     "id" TEXT NOT NULL,
     "paymentId" TEXT NOT NULL,
@@ -29,10 +32,10 @@ CREATE INDEX "CardRefundDashboardAnswer_answeredByMemberId_idx" ON "CardRefundDa
 
 CREATE UNIQUE INDEX "CardRefundDashboardAnswer_live_refund" ON "CardRefundDashboardAnswer" ("stripeRefundId") WHERE "undoneAt" IS NULL;
 
-ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "Payment"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "Payment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentTransactionId_fkey" FOREIGN KEY ("paymentTransactionId") REFERENCES "PaymentTransaction"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentTransactionId_fkey" FOREIGN KEY ("paymentTransactionId") REFERENCES "PaymentTransaction"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentRecoveryOperationId_fkey" FOREIGN KEY ("paymentRecoveryOperationId") REFERENCES "PaymentRecoveryOperation"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_paymentRecoveryOperationId_fkey" FOREIGN KEY ("paymentRecoveryOperationId") REFERENCES "PaymentRecoveryOperation"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE "CardRefundDashboardAnswer" ADD CONSTRAINT "CardRefundDashboardAnswer_answeredByMemberId_fkey" FOREIGN KEY ("answeredByMemberId") REFERENCES "Member"("id") ON DELETE SET NULL ON UPDATE CASCADE;
