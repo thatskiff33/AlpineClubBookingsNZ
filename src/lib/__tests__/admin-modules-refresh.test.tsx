@@ -23,7 +23,7 @@ vi.mock("@/components/confirm-its-you", () => ({
   fetchWithRecentAuth: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
 }));
 
-import AdminModulesPage from "@/app/(admin)/admin/modules/page";
+import AdminModulesPage from "@/app/(admin)/admin/settings/modules/page";
 
 function payload(waitlist = false) {
   return {

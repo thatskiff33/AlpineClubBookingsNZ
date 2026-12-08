@@ -48,17 +48,34 @@ function allMoved(pages: readonly AdminHubPage[] = ADMIN_PAGES): AdminHubPage[] 
 
 const concrete = (registryPath: string) => registryPath.replace(/\[[^\]/]+\]/g, "x123");
 
+/** The nine Club settings pages C12 part 2 (#4809) moved: old URL, hub URL. */
+const SETTINGS_PART_2 = [
+  ["/admin/modules", "/admin/settings/modules"],
+  ["/admin/security", "/admin/settings/security"],
+  ["/admin/access-roles", "/admin/settings/access-roles"],
+  ["/admin/privacy-retention", "/admin/settings/privacy-retention"],
+  ["/admin/club-time", "/admin/settings/club-time"],
+  ["/admin/club-format", "/admin/settings/club-format"],
+  ["/admin/environment", "/admin/settings/environment"],
+  ["/admin/config-transfer", "/admin/settings/config-transfer"],
+  ["/admin/integrations", "/admin/settings/integrations"],
+] as const;
+
 describe("activeAdminHref while the switch is off", () => {
-  it("PREMISE: the Website, Finance, Rules, Help & system, Messages & email, Bookings, Members and Lodge hubs and Club settings' setup pages and wizards have moved, nothing else has, and the sidebar still links the old URLs", () => {
+  it("PREMISE: the Website, Finance, Rules, Help & system, Messages & email, Bookings, Members, Lodge and Club settings hubs have moved, nothing else has, and the sidebar still links the old URLs", () => {
     const moved = ADMIN_PAGES.filter((page) => page.moved);
     expect(moved.length).toBeGreaterThan(0);
     expect(new Set(moved.map((page) => page.hub))).toEqual(
       new Set(["website", "finance", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
     expect(ADMIN_PAGES.filter((page) => page.hub === "lodge-ops" && !page.moved)).toEqual([]);
-    // C12 part 1 (#4809): only Club settings' setup pages and wizards.
-    expect(ADMIN_PAGES.filter((page) => page.hub === "settings" && page.moved)).toHaveLength(7);
+    // C12 (#4809): all sixteen Club settings pages, so only Home's is left.
+    expect(ADMIN_PAGES.filter((page) => page.hub === "settings" && page.moved)).toHaveLength(16);
+    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id)).toEqual(["dashboard"]);
     expect(SIDEBAR_HREFS).toContain("/admin/setup");
+    for (const href of SETTINGS_PART_2.map(([oldUrl]) => oldUrl)) {
+      expect(SIDEBAR_HREFS, href).toContain(href);
+    }
     expect(SIDEBAR_HREFS).toContain("/admin/appearance");
     expect(SIDEBAR_HREFS).toContain("/admin/payments");
     expect(SIDEBAR_HREFS).toContain("/admin/fees");
@@ -77,6 +94,19 @@ describe("activeAdminHref while the switch is off", () => {
     expect(SIDEBAR_HREFS.length).toBeGreaterThan(40);
     expect(SIDEBAR_HREFS.some((href) => href.includes("?"))).toBe(true);
   });
+
+  it.each(SETTINGS_PART_2)(
+    "lights the sidebar's %s link at that URL and at %s, and nothing else (C12 part 2 #4809)",
+    (oldUrl, hubUrl) => {
+      // Today's registry and today's sidebar: the link is still the old URL,
+      // and the page is one page at either address.
+      expect(activeAdminHref(oldUrl, SIDEBAR_HREFS)).toBe(oldUrl);
+      expect(activeAdminHref(hubUrl, SIDEBAR_HREFS)).toBe(oldUrl);
+      expect(activeAdminHref(`${hubUrl}/beneath`, SIDEBAR_HREFS)).toBe(oldUrl);
+      // A lookalike beside the page is not the page.
+      expect(activeAdminHref(`${hubUrl}-x`, SIDEBAR_HREFS)).toBe("");
+    },
+  );
 
   it("answers exactly as the sidebar did before C3, except a moved page's hub URL", () => {
     // A moved page's hub URL is the same page as its old URL. The pre-C3

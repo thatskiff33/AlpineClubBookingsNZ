@@ -1158,7 +1158,10 @@ describe("the boot advisory reaches the containers that serve traffic", () => {
     expect(args).toContain("decidedBy");
     expect(args).toContain("database-safer-override");
     expect(args).toContain("APP_ENVIRONMENT_ROLE=production");
-    expect(args).toContain("/admin/environment");
+    // It names Environment Safety's address from the admin page registry
+    // (C12 part 2 #4809), never a hand-typed copy that a hub move leaves behind.
+    expect(args).toContain('adminHref("environment")');
+    expect(args).not.toContain("/admin/environment");
     // The refused value is operator text and never goes in a log line.
     expect(args).not.toContain("declaration.raw");
   });
