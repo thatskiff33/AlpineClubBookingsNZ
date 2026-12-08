@@ -157,6 +157,7 @@ describe("discoverable passkey sign-in (#4614)", () => {
     mockPrisma.webAuthnChallenge.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.webAuthnChallenge.create.mockResolvedValue({ id: "challenge-row" });
     mockPrisma.webAuthnCredential.findUnique.mockResolvedValue(storedCredential);
+    mockPrisma.webAuthnCredential.findFirst.mockResolvedValue({ id: storedCredential.id });
     mockPrisma.webAuthnCredential.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.webAuthnCredential.count.mockResolvedValue(1);
     mockPrisma.member.findUnique.mockResolvedValue(member());
@@ -231,6 +232,30 @@ describe("discoverable passkey sign-in (#4614)", () => {
     );
     expect(sameOrigin.status).toBe(200);
     expect(mockApplyRateLimit).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a cross-site check before it can spend the limiter", async () => {
+    const crossSite = await verifyPost(
+      new Request("http://localhost/api/auth/passkey/verify", {
+        method: "POST",
+        headers: { "sec-fetch-site": "cross-site", "content-type": "text/plain" },
+        body: "x",
+      }),
+    );
+    expect(crossSite.status).toBe(400);
+    expect(await crossSite.json()).toEqual({ error: PASSKEY_SIGN_IN_FAILED });
+    expect(mockApplyRateLimit).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnChallenge.deleteMany).not.toHaveBeenCalled();
+
+    const foreignOrigin = await verifyPost(
+      new Request("http://localhost/api/auth/passkey/verify", {
+        method: "POST",
+        headers: { origin: "https://evil.example", "content-type": "text/plain" },
+        body: "x",
+      }),
+    );
+    expect(foreignOrigin.status).toBe(400);
+    expect(mockApplyRateLimit).not.toHaveBeenCalled();
   });
 
   it("answers every pre-proof refusal with one generic body", async () => {
@@ -443,11 +468,13 @@ describe("discoverable passkey sign-in (#4614)", () => {
   });
 
   it("issues no ticket when that passkey has already been removed", async () => {
-    mockPrisma.webAuthnCredential.findUnique
-      .mockResolvedValueOnce(storedCredential)
-      .mockResolvedValueOnce(null);
+    mockPrisma.webAuthnCredential.findFirst.mockResolvedValueOnce(null);
     expect(await verifyPasskeySignIn(assertion())).toEqual(GENERIC);
     expect(mockPrisma.webAuthnSignInTicket.create).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnCredential.findFirst).toHaveBeenCalledWith({
+      where: { id: "row-1", memberId: MEMBER },
+      select: { id: true },
+    });
   });
 
   it("issues a one-minute hashed ticket and lets the second present of it fail", async () => {
@@ -505,7 +532,7 @@ describe("discoverable passkey sign-in (#4614)", () => {
     });
     mockPrisma.webAuthnSignInTicket.deleteMany.mockResolvedValue({ count: 1 });
 
-    mockPrisma.webAuthnCredential.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.webAuthnCredential.findFirst.mockResolvedValueOnce(null);
     expect(await authorizePasskeyTicket(token.token)).toEqual({ ok: false, reason: "rejected" });
     expect(mockPrisma.member.update).not.toHaveBeenCalled();
 

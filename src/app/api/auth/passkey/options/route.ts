@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import {
   createPasskeySignInOptions,
-  passkeyOptionsRequestIsCrossSite,
+  passkeySignInRequestIsCrossSite,
   PASSKEY_SIGN_IN_FAILED,
 } from "@/lib/passkey-sign-in";
 
@@ -14,14 +14,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * read: the challenge is stored with a null member. Does not mint a session.
  */
 export async function POST(request: Request) {
-  try {
-    if (passkeyOptionsRequestIsCrossSite(request)) {
-      return NextResponse.json(
-        { error: PASSKEY_SIGN_IN_FAILED },
-        { status: 400, headers: NO_STORE },
-      );
-    }
-  } catch {
+  if (passkeySignInRequestIsCrossSite(request)) {
     return NextResponse.json(
       { error: PASSKEY_SIGN_IN_FAILED },
       { status: 400, headers: NO_STORE },

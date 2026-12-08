@@ -233,6 +233,50 @@ describe("passkey sign-in session (#4614)", () => {
     expect(signedIn).not.toHaveProperty("lastAuthenticatedAt");
   });
 
+  it("ends a later refresh when that passkey is gone and another remains", async () => {
+    mockCredentialFindFirst.mockResolvedValue(null);
+    const refreshed = await authConfig.callbacks.jwt?.({
+      token: {
+        id: "member-1",
+        role: "USER",
+        sessionIssuedAt: Date.now(),
+        passkeyCredentialId: "passkey-1",
+        twoFactorVerified: true,
+        twoFactorVerifiedByChallenge: true,
+        twoFactorChallengeKind: "PASSKEY",
+        signInSecondStep: "PASSKEY",
+        lastAuthenticatedAt: Date.now(),
+      },
+    } as never);
+    expect(refreshed).toEqual(
+      expect.objectContaining({
+        sessionInvalidated: true,
+        hasPasskey: true,
+        passkeyCredentialId: "passkey-1",
+      }),
+    );
+  });
+
+  it("keeps the issuing passkey id off the client session", async () => {
+    const token = await signIn("passkey", passkeyUser);
+    const session = await authConfig.callbacks.session?.({
+      session: {
+        user: { name: "Ada Lovelace", email: "member@example.com" },
+        expires: "2026-07-02T00:00:00.000Z",
+      },
+      token,
+    } as never);
+    expect(token).toEqual(expect.objectContaining({ passkeyCredentialId: "passkey-1" }));
+    expect(session?.user).not.toHaveProperty("passkeyCredentialId");
+  });
+
+  it("does not end a password session that recorded no issuing passkey", async () => {
+    mockCredentialFindFirst.mockResolvedValue(null);
+    const password = await signIn("credentials");
+    expect(password).toEqual(expect.objectContaining({ sessionInvalidated: false }));
+    expect(password).not.toHaveProperty("passkeyCredentialId");
+  });
+
   it("does not let a password sign-in or a client session update count as the passkey", async () => {
     const password = await signIn("credentials");
     expect(password).toEqual(

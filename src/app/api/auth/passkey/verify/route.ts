@@ -6,7 +6,11 @@ import {
   isWebhookBodyTooLargeError,
   readBoundedWebhookText,
 } from "@/lib/webhook-body";
-import { PASSKEY_SIGN_IN_FAILED, verifyPasskeySignIn } from "@/lib/passkey-sign-in";
+import {
+  passkeySignInRequestIsCrossSite,
+  PASSKEY_SIGN_IN_FAILED,
+  verifyPasskeySignIn,
+} from "@/lib/passkey-sign-in";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const MAX_BODY_BYTES = 16 * 1024;
@@ -24,6 +28,8 @@ function refused() {
  * does not mint a session.
  */
 export async function POST(request: Request) {
+  if (passkeySignInRequestIsCrossSite(request)) return refused();
+
   const rateLimited = await applyRateLimit(rateLimiters.passkeySignInVerify, request);
   if (rateLimited) return rateLimited;
 

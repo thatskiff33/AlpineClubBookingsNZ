@@ -699,10 +699,10 @@ for an email, and it does not send the member to a second page. For an
 officer who must use an app or a passkey, this sign-in is that challenge.
 
 **What.** The options request looks up no member and stores a two-minute
-challenge with no member on it. A cross-site options request is refused
-before it can spend the address limit. The check consumes that challenge
-before it loads the credential, and it requires the device to verify the
-person. The answer is a ticket that lasts one minute, names the passkey
+challenge with no member on it. A cross-site request for options or the
+check is refused before it can spend that route's address limit. The check
+consumes that challenge before it loads the credential, and it requires the
+device to verify the person. The answer is a ticket that lasts one minute, names the passkey
 that signed, and is stored only as a hash. The session is created from
 that ticket. Failures before a valid passkey all look the same, including
 a cancelled prompt, an unknown key, a two-factor lockout and a kiosk

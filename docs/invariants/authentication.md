@@ -397,8 +397,8 @@ This file holds only the rules.
   on `/login` asks the device for a discoverable passkey. Options
   (`POST /api/auth/passkey/options`) take no email and do not look up a member.
   The challenge is stored for two minutes with a null member. A cross-site
-  options request (`Sec-Fetch-Site: cross-site`, or an `Origin` other than this
-  site) is refused before the limiter.
+  options or check request (`Sec-Fetch-Site: cross-site`, or an `Origin` other
+  than this site) is refused before the limiter.
 - **Every refusal before a valid proof is one body,**
   `{"error":"PASSKEY_SIGN_IN_FAILED"}`. That covers a cancelled prompt, an
   unknown key, an expired challenge, a two-factor lockout, and an inactive,

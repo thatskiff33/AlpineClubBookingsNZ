@@ -110,10 +110,6 @@ export function readClientChallenge(response: unknown): string | null {
 }
 
 /**
- * Delete one unexpired challenge. Of two concurrent presents of the same
- * value, one delete matches the row.
- */
-/**
  * WebAuthn clone rule, shared by the second step and discoverable sign-in.
  * A counter that is not zero must strictly increase. The library applies
  * this before it checks the signature, so both ceremonies pass counter 0
@@ -123,6 +119,10 @@ export function webAuthnCounterWentBackwards(stored: number, reported: number): 
   return (reported > 0 || stored > 0) && reported <= stored;
 }
 
+/**
+ * Delete one unexpired challenge. Of two concurrent presents of the same
+ * value, one delete matches the row.
+ */
 export async function consumeWebAuthnChallenge(
   memberId: string | null,
   challenge: string,

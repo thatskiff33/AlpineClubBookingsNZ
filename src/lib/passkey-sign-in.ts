@@ -19,6 +19,7 @@ import { hashActionToken, isActionTokenFormat, issueActionToken } from "@/lib/ac
 import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
 import { lockMemberFactorRow } from "@/lib/officer-factor-reset";
 import { prisma } from "@/lib/prisma";
+import { issuingPasskeyStillHeld } from "@/lib/session-member-security";
 import {
   signInAccountRefusal,
   stampLastLogin,
@@ -125,23 +126,28 @@ export async function createPasskeySignInOptions() {
 }
 
 /**
- * True when the options request is from another site. Checked before the
- * address limiter so a no-cors POST cannot burn a lodge connection's budget.
- * No Origin and no cross-site fetch metadata is allowed through: a
- * same-origin browser POST carries one of them, and a non-browser caller is
- * still counted by the limiter.
+ * True when a passkey sign-in request is from another site. Both routes
+ * check this before their address limiter, so a no-cors POST cannot burn a
+ * lodge connection's budget. No Origin and no cross-site fetch metadata is
+ * allowed through: a same-origin browser POST carries one of them, and a
+ * non-browser caller is still counted by the limiter. A failure to read the
+ * relying party is refused.
  */
-export function passkeyOptionsRequestIsCrossSite(request: Request): boolean {
-  if (request.headers.get("sec-fetch-site") === "cross-site") return true;
-  const origin = request.headers.get("origin");
-  if (origin === null || origin === "") return false;
-  let presented: string;
+export function passkeySignInRequestIsCrossSite(request: Request): boolean {
   try {
-    presented = new URL(origin).origin;
+    if (request.headers.get("sec-fetch-site") === "cross-site") return true;
+    const origin = request.headers.get("origin");
+    if (origin === null || origin === "") return false;
+    let presented: string;
+    try {
+      presented = new URL(origin).origin;
+    } catch {
+      return true;
+    }
+    return presented !== webAuthnRelyingParty().origin;
   } catch {
     return true;
   }
-  return presented !== webAuthnRelyingParty().origin;
 }
 
 /**
@@ -178,18 +184,19 @@ export async function issuePasskeySignInTicket(input: {
   const expiresAt = new Date(Date.now() + PASSKEY_SIGN_IN_TICKET_TTL_MS);
   return prisma.$transaction(async (tx) => {
     await lockMemberFactorRow(tx, input.memberId);
-    const stillHeld = await tx.webAuthnCredential.findUnique({
-      where: { id: input.credentialRowId },
-      select: { id: true, memberId: true },
-    });
-    if (!stillHeld || stillHeld.memberId !== input.memberId) return null;
+    const stillHeld = await issuingPasskeyStillHeld(
+      input.memberId,
+      input.credentialRowId,
+      tx,
+    );
+    if (!stillHeld) return null;
     await tx.webAuthnSignInTicket.deleteMany({
       where: { expiresAt: { lte: new Date() } },
     });
     await tx.webAuthnSignInTicket.create({
       data: {
         memberId: input.memberId,
-        credentialId: stillHeld.id,
+        credentialId: input.credentialRowId,
         tokenHash: issued.tokenHash,
         expiresAt,
       },
@@ -295,11 +302,7 @@ export async function authorizePasskeyTicket(ticket: unknown): Promise<PasskeyTi
   if (typeof ticket !== "string") return { ok: false, reason: "rejected" };
   const claimed = await claimPasskeySignInTicket(ticket);
   if (!claimed) return { ok: false, reason: "rejected" };
-  const credential = await prisma.webAuthnCredential.findUnique({
-    where: { id: claimed.credentialId },
-    select: { id: true, memberId: true },
-  });
-  if (!credential || credential.memberId !== claimed.memberId) {
+  if (!(await issuingPasskeyStillHeld(claimed.memberId, claimed.credentialId))) {
     return { ok: false, reason: "rejected" };
   }
   const member = await prisma.member.findUnique({
@@ -313,6 +316,6 @@ export async function authorizePasskeyTicket(ticket: unknown): Promise<PasskeyTi
   if (!(await stampLastLogin(member.id))) return { ok: false, reason: "rejected" };
   return {
     ok: true,
-    user: toSessionUser(member, { passkeyCredentialId: credential.id }),
+    user: toSessionUser(member, { passkeyCredentialId: claimed.credentialId }),
   };
 }
