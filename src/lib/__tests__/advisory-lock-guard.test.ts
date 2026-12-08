@@ -2733,7 +2733,7 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
     expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeLessThan(mint.indexOf("memberCredit.create"));
 
-    // Each edit door, scoped to its own function: lock(1), the lodge key, the roster-date keys, then the
+    // Each edit door, scoped to its own function: lock(1), the lodge key, the roster-date and member-night keys, then the
     // owner's credit key, before applyPaymentAdjustments or any Payment write, and before the mint re-enters it.
     const at = (body: string, needle: string, label: string) => {
       const index = body.indexOf(needle);
@@ -2750,6 +2750,9 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
       expect(memberKey, file).toBeGreaterThan(at(door, "SELECT pg_advisory_xact_lock(1)", file));
       expect(memberKey, file).toBeGreaterThan(at(door, "await acquireLodgeCapacityLock(", file));
       expect(memberKey, file).toBeGreaterThan(at(door, roster, file));
+      // INV-LOCK-002: member-night keys before the member-credit key, where the door has the guard.
+      const nights = door.indexOf("await assertNoBookingMemberNightConflicts(");
+      if (nights !== -1) expect(memberKey, `${file}: credit key after the member-night keys`).toBeGreaterThan(nights);
       expect(memberKey, `${file}: member key before payment.`).toBeLessThan(at(door, "applyPaymentAdjustments(tx", file));
       for (const paymentWrite of ["tx.payment.upsert(", "tx.payment.update("]) {
         const write = door.indexOf(paymentWrite);

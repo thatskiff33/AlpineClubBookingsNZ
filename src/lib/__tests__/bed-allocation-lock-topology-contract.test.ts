@@ -384,7 +384,7 @@ describe("bed allocation lock topology", () => {
   // #4517 M5b review M1: an edit door's credit writers (the reduction mint, the paid-reduction give-back, the
   // clamp) re-enter the owner's credit key taken before any Payment write, as credit-note repairs order them.
   it.each([
-    ["the date change", "src/lib/booking-date-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates("]],
+    ["the date change", "src/lib/booking-date-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates(", "assertNoBookingMemberNightConflicts("]],
     ["the guest removal", "src/lib/booking-guest-removal-service.ts", ["acquireLodgeCapacityLock(", "removeGuestChoreAssignments(tx"]],
     ["the batch edit", "src/lib/booking-batch-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates("]],
     ["the edit review completion", "src/lib/manual-refund-task-resolution.ts", ["lockBookingRowForOwnerRead("]],

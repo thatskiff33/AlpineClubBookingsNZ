@@ -425,7 +425,6 @@ export async function modifyBookingDates({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
-    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
 
     // CT-4 (#2870), #3088: THE STORED DAY, NOT A ZONE PROJECTION OF IT. The
     // preview twin — the `editPolicy.today` gate in `modify-quote/route.ts` —
@@ -641,6 +640,7 @@ export async function modifyBookingDates({
       // edit policy, the change fee and the settlement tier above use.
       today: clubTodayDateOnly,
     }, format);
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // INV-LOCK-002: after the member-night keys, before applyPaymentAdjustments or any Payment write
 
     // #4317: every night is valued from stored data or priced fresh, so the
     // date change always prices (`INV-MOD-028`), and the headline moves only by
