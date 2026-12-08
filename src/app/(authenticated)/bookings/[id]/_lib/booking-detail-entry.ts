@@ -1,9 +1,8 @@
 import { hasAdminAccess } from "@/lib/access-roles";
-import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import { prisma } from "@/lib/prisma";
 import { loadBookingDetail, type BookingDetailRecord } from "./load-booking-detail";
 import {
-  canViewBookingsAsAdmin,
+  bookingDetailEntitlementFilter,
   removedBookingEntitledViewerWhere,
   type BookingDetailSession,
 } from "./booking-detail-viewer";
@@ -23,8 +22,9 @@ export type BookingDetailEntry =
  * A Full Admin keeps the record view of a removed booking, as before, and an
  * admin-area viewer (Booking Officer, read-only admin) still reads any live
  * booking. A plain member reads only a live booking they own or are a guest
- * on: the entitlement filter is part of the read itself, so a booking they may
- * not open loads nothing — not even its relations. Anybody who is not a Full
+ * on: `bookingDetailEntitlementFilter` is part of the read itself, so a booking
+ * they may not open loads nothing — not even its relations. The invoice
+ * download uses that same filter. Anybody who is not a Full
  * Admin then gets ONE narrow existence check, whose `where` already demands
  * that the viewer own the booking or be a guest on it: a hit is the only thing
  * that can turn "not found" into "removed".
@@ -44,10 +44,9 @@ export async function resolveBookingDetailEntry({
   session: BookingDetailSession;
 }): Promise<BookingDetailEntry> {
   const isAdmin = hasAdminAccess(session.user);
-  const readsAnyLiveBooking = isAdmin || canViewBookingsAsAdmin(session.user);
   const booking = await loadBookingDetail(id, {
     includeDeleted: isAdmin,
-    onlyIf: readsAnyLiveBooking ? undefined : bookingOwnerOrGuestWhere(session.user.id),
+    onlyIf: bookingDetailEntitlementFilter(session.user),
   });
   if (booking) return { kind: "FOUND", booking };
   if (isAdmin) return { kind: "NOT_FOUND" };
