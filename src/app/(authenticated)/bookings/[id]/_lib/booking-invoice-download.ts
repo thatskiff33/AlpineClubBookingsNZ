@@ -24,7 +24,11 @@ import type { RateLimitResult } from "@/lib/rate-limit";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { resolveAnchoredClubTax } from "@/lib/xero-tax-anchors";
 import { isXeroConnected } from "@/lib/xero-token-store";
-import { resolveBookingDetailViewer, type BookingDetailViewer } from "./booking-detail-viewer";
+import {
+  bookingDetailEntitlementFilter,
+  resolveBookingDetailViewer,
+  type BookingDetailViewer,
+} from "./booking-detail-viewer";
 import { renderGeneratedBookingInvoice } from "./booking-invoice-generated";
 import { renderBookingStatement } from "./booking-statement-render";
 import { loadBookingDetail, type BookingDetailRecord } from "./load-booking-detail";
@@ -41,11 +45,15 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * (`GENERATED`, `generatedBookingInvoiceOnOffer`, rendered by
  * `renderGeneratedBookingInvoice`); there are no credit notes. A booking in a
  * GST-registered period the club recorded is pointed at the club instead (owner
- * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The viewer is
- * resolved first. Someone who cannot see the booking's money
- * (`canSeeOwnerCredit`), and anyone asking for a removed booking, is not found
- * before the module flags are read, so a failed settings read cannot tell them
- * the booking exists. A removed booking is always cancelled and never on offer.
+ * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The read carries
+ * the booking page's entitlement filter (#5459). A plain member who neither
+ * owns the booking nor is a guest on it, and anyone asking for a removed
+ * booking, gets no row and no relations — the same read as an id that does not
+ * exist. The viewer is resolved on a row that did load. Someone who cannot see
+ * the booking's money (`canSeeOwnerCredit`), and a removed booking that is
+ * nonetheless in hand, is not found before the module flags are read, so a
+ * failed settings read cannot tell them the booking exists. A removed booking
+ * is always cancelled and never on offer.
  * For a viewer who may see a booking that is still there, the module flags and
  * the tax schedule are both read strictly: a failed read offers nothing, and
  * the download answers `SETTINGS_UNAVAILABLE`.
@@ -412,10 +420,19 @@ export async function prepareBookingInvoiceDownload(
   request: { ipAddress: string | null; chargeBookingLimit: () => Promise<RateLimitResult> },
   dependencies = downloadDependencies,
 ): Promise<BookingInvoiceDownload> {
-  const booking = await dependencies.loadBooking(bookingId);
+  // #5459: the entitlement filter is part of the read. A plain member's request
+  // for somebody else's id, and any request for a removed booking, misses here
+  // and loads no relations — the same read as an id that does not exist. The
+  // per-member limit already ran in the route; the per-booking limit stays
+  // below, after the offer.
+  const booking = await dependencies.loadBooking(bookingId, {
+    includeDeleted: false,
+    onlyIf: bookingDetailEntitlementFilter(session.user),
+  });
   if (!booking) return { kind: "NOT_FOUND" };
   const viewer = resolveBookingDetailViewer({ session, booking });
   // Before the module flags, so a settings outage cannot show a stranger this booking exists.
+  // A linked guest is admitted by the filter (they can open the page) and refused here.
   if (!viewer.canSeeOwnerCredit) return { kind: "NOT_FOUND" };
   // A removed booking is never on offer. The page treats it as not found for an
   // officer (#5266); 503 here would set a deleted id apart from one that never existed.
