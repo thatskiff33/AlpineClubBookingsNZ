@@ -111,12 +111,12 @@ export function resolveBookingDetailViewer({
 }
 
 /**
- * Whether this viewer reads ANY live booking on this page, read-only: the
- * bookings-area view grant (#1289). One spelling for the viewer rule above and
- * the page's read (`resolveBookingDetailEntry`), so the read never refuses a
- * viewer the page admits.
+ * Whether this viewer reads ANY live booking, read-only: the bookings-area
+ * view grant (#1289). One spelling, shared by the viewer rule above and
+ * `bookingDetailEntitlementFilter`. The page's read and the invoice download
+ * go through that filter; nothing outside this file calls this function.
  */
-export function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
+function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
   return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
 }
 

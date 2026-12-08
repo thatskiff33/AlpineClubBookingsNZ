@@ -512,6 +512,20 @@ describe("prepareBookingInvoiceDownload", () => {
       expect(officer.loadBooking.mock.calls[0]?.[1]?.onlyIf).toBeUndefined();
     });
 
+    it.each([
+      ["a read-only admin", "readonly-1", "ADMIN_READONLY"],
+      ["a full admin who is not on the booking", "admin-1", "ADMIN"],
+    ] as const)("loads the PDF for %s with no entitlement filter on the read", async (_label, id, role) => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session(id, role), INVOICE, request, d),
+      ).toMatchObject({ kind: "PDF" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({ includeDeleted: false });
+      expect(probe.loadBooking.mock.calls[0]?.[1]?.onlyIf).toBeUndefined();
+    });
+
     it("does not load a removed booking, for a full admin or the owner, on the same read as a missing id", async () => {
       const removedAt = new Date("2026-06-30T00:00:00.000Z");
       for (const [id, role] of [
