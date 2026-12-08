@@ -1,4 +1,5 @@
 import type { MemberMoneySide, Prisma } from "@prisma/client";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 
 /**
@@ -72,7 +73,7 @@ export async function countStripeFeeInputGstDatedBetween(
       account: "INPUT_GST",
       journal: {
         event: {
-          eventKey: { startsWith: eventKeyPrefixOf(memberMoneyEventKeys.stripeFee) },
+          eventKey: exactPrefix(eventKeyPrefixOf(memberMoneyEventKeys.stripeFee)),
           effectiveDate: { gte: from, lt: until },
         },
       },

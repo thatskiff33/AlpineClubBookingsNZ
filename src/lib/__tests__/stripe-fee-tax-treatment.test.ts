@@ -9,7 +9,25 @@
 import { StripeFeeTaxTreatment } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+type Treatment = "STRIPE_FEES" | "INPUT_GST";
+type Row = { id: string; enabled: boolean; payoutsFrom: Date | null; feeTaxTreatment: Treatment };
+
+const state = vi.hoisted(() => ({
+  row: null as Row | null,
+  audits: [] as Array<{ data: Record<string, unknown> }>,
+  updates: [] as Array<Record<string, unknown>>,
+  taxRows: [] as unknown[],
+  taxThrows: false,
+  zoneThrows: false,
+}));
+
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/club-time-zone-runtime", () => ({
+  readClubTimeZoneOutsideRequest: async () => {
+    if (state.zoneThrows) throw new Error("club time zone unread");
+    return "Pacific/Auckland";
+  },
+}));
 
 import {
   readStripeFeeTaxTreatment,
@@ -24,17 +42,6 @@ import {
   stripeFeeTaxTreatmentOn,
   stripePostingsEnableRefusal,
 } from "@/lib/stripe-fee-tax-treatment";
-
-type Treatment = "STRIPE_FEES" | "INPUT_GST";
-type Row = { id: string; enabled: boolean; payoutsFrom: Date | null; feeTaxTreatment: Treatment };
-
-const state = vi.hoisted(() => ({
-  row: null as Row | null,
-  audits: [] as Array<{ data: Record<string, unknown> }>,
-  updates: [] as Array<Record<string, unknown>>,
-  taxRows: [] as unknown[],
-  taxThrows: false,
-}));
 
 const tx = {
   stripeProviderPostingSettings: {
@@ -71,6 +78,7 @@ beforeEach(() => {
   state.row = null;
   state.taxRows = [];
   state.taxThrows = false;
+  state.zoneThrows = false;
   state.audits.splice(0);
   state.updates.splice(0);
 });
@@ -184,6 +192,18 @@ describe("Stripe fee tax treatment", () => {
     expect(state.row.feeTaxTreatment).toBe("STRIPE_FEES");
     expect(state.audits).toEqual([]);
     expect(STRIPE_FEE_TAX_DRAIN_REQUIRED_MESSAGE).toContain("previous version");
+  });
+
+  it("does not report a time-zone failure as an unreadable GST history", async () => {
+    state.zoneThrows = true;
+    await expect(saveStripeFeeTaxTreatment(db as never, {
+      treatment: "INPUT_GST",
+      confirmed: true,
+      actingMemberId: "member-1",
+      request,
+    })).rejects.toThrow("club time zone unread");
+    expect(state.row).toBeNull();
+    expect(state.audits).toEqual([]);
   });
 
   it("refuses input GST when the GST history cannot be read, and writes nothing", async () => {

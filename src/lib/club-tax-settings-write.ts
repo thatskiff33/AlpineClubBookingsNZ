@@ -261,11 +261,11 @@ async function anchoredChargeRefusal(
       where: { createdAt, queueType: { in: [...OPERATION_ANCHORED_QUEUE_TYPES] } },
     });
     // The fee's club date, not the booking's. `@db.Date` bounds, one journal read.
-    const stripeFeeInputGst = (await countStripeFeeInputGstDatedBetween(
+    const stripeFeeInputGst = await countStripeFeeInputGstDatedBetween(
       tx,
       dateOnlyInstantOf(range.from),
       dateOnlyInstantOf(range.until),
-    )) || 0;
+    );
     if (bookings + charges + subscriptions + xeroOperations + stripeFeeInputGst > 0) {
       return {
         refused: "charges-in-range",

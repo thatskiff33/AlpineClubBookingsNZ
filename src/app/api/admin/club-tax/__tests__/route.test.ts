@@ -136,6 +136,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.root.behaviour.clear();
   h.tx.behaviour.clear();
+  h.tx.behaviour.set("memberMoneyLine.count", () => 0);
   h.prisma.$transaction.mockImplementation(async (callback) => callback(h.tx.client));
   h.readXeroTaxRates.mockResolvedValue(RATES);
   h.flags.xeroIntegration = true;

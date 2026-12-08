@@ -72,7 +72,8 @@ export async function saveStripeFeeTaxTreatment(
   if (input.treatment === "INPUT_GST") {
     try {
       warning = await unregisteredTodayWarning(db);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof GstHistoryUnreadableError)) throw error;
       return { changed: false, refused: "gst-history-unreadable" };
     }
   }
@@ -84,14 +85,29 @@ export async function saveStripeFeeTaxTreatment(
 /**
  * Read before the settings transaction (`INV-LOCK-004`). A registered period
  * today needs no warning. A date the schedule does not cover is not a
- * registered period. A schedule that cannot be read throws; the save turns
- * that into `gst-history-unreadable`.
+ * registered period. Only a failure to read the schedule is
+ * `gst-history-unreadable`. A failure to read the club's time zone is raised
+ * as itself.
  */
+class GstHistoryUnreadableError extends Error {
+  constructor(cause: unknown) {
+    super("The club's GST history could not be read.");
+    this.name = "GstHistoryUnreadableError";
+    this.cause = cause;
+  }
+}
+
+async function loadGstSchedule(db: Pick<PrismaClient, "clubTaxSettings">) {
+  try {
+    return await loadClubTaxSchedule(db);
+  } catch (error) {
+    throw new GstHistoryUnreadableError(error);
+  }
+}
+
 async function unregisteredTodayWarning(db: Pick<PrismaClient, "clubTaxSettings">): Promise<string | undefined> {
-  const [zone, schedule] = await Promise.all([
-    readClubTimeZoneOutsideRequest(),
-    loadClubTaxSchedule(db),
-  ]);
+  const zone = await readClubTimeZoneOutsideRequest();
+  const schedule = await loadGstSchedule(db);
   const today = clubCalendarDateOf(requireInstant(new Date()), zone);
   let registered = false;
   try {
