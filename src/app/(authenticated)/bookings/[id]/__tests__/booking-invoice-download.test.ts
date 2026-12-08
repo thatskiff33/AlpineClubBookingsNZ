@@ -728,6 +728,35 @@ describe("prepareBookingInvoiceDownload", () => {
         expect(await response.json()).toEqual({ error: "Booking not found" });
       });
 
+      it("gives a booking officer 404, not 503, for a removed booking when the module flags cannot be read", async () => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const deleted = booking({ status: "CANCELLED", deletedAt: new Date("2026-06-30T00:00:00.000Z") });
+        const removed = await prepareBookingInvoiceDownload(
+          "ckbooking1234567",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => deleted) }),
+        );
+        const missing = await prepareBookingInvoiceDownload(
+          "missing",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => null) }),
+        );
+        expect(removed).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(removed);
+        expect(modules).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(removed, documentName);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Booking not found" });
+      });
+
       it.each([
         ["the owner", OWNER_ID, "USER"],
         ["a booking officer", "officer-1", "ADMIN_BOOKINGS"],

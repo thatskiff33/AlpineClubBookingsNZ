@@ -43,10 +43,12 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * GST-registered period the club recorded is pointed at the club instead (owner
  * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The viewer is
  * resolved first. Someone who cannot see the booking's money
- * (`canSeeOwnerCredit`) is not found before the module flags are read, so a
- * failed settings read cannot tell them the booking exists. For a viewer who
- * may, the module flags and the tax schedule are both read strictly: a failed
- * read offers nothing, and the download answers `SETTINGS_UNAVAILABLE`.
+ * (`canSeeOwnerCredit`), and anyone asking for a removed booking, is not found
+ * before the module flags are read, so a failed settings read cannot tell them
+ * the booking exists. A removed booking is always cancelled and never on offer.
+ * For a viewer who may see a booking that is still there, the module flags and
+ * the tax schedule are both read strictly: a failed read offers nothing, and
+ * the download answers `SETTINGS_UNAVAILABLE`.
  * Everything below about Xero applies only while the Xero module is on.
  *
  * WHICH INVOICE. Only the booking's primary Xero invoice (`Payment.xeroInvoiceId`),
@@ -415,6 +417,9 @@ export async function prepareBookingInvoiceDownload(
   const viewer = resolveBookingDetailViewer({ session, booking });
   // Before the module flags, so a settings outage cannot show a stranger this booking exists.
   if (!viewer.canSeeOwnerCredit) return { kind: "NOT_FOUND" };
+  // A removed booking is never on offer. The page treats it as not found for an
+  // officer (#5266); 503 here would set a deleted id apart from one that never existed.
+  if (booking.deletedAt) return { kind: "NOT_FOUND" };
   let modules: Awaited<ReturnType<typeof dependencies.modules>>;
   try {
     modules = await dependencies.modules();
