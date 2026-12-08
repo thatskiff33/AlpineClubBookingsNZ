@@ -31,6 +31,8 @@ export type AdminPageAdmission =
  * reached from one, or not at all.
  *
  * - `page`: a screen an officer opens on purpose.
+ * - `landing`: the hub's own root (C13 #4810). The hub menu links the hub here.
+ *   It is not a page inside itself: `isAdminMenuDestination` stays `kind === "page"`.
  * - `detail`: one record's screen, reached from its list: any `[param]` path,
  *   and a static path that names its record in the query and cannot open
  *   without it (`display/preview`, S2 #4797).
@@ -38,7 +40,7 @@ export type AdminPageAdmission =
  * - `stub`: a `page.tsx` that only redirects, kept so old links still work.
  * - `test`: a test-only probe that 404s in production.
  */
-export type AdminPageKind = "page" | "detail" | "print" | "stub" | "test";
+export type AdminPageKind = "page" | "landing" | "detail" | "print" | "stub" | "test";
 
 /** One page as a hub fragment writes it. Omitted fields take the defaults below. */
 export interface AdminHubPageInput {
@@ -86,8 +88,8 @@ export interface AdminHubPageInput {
   readonly anchors?: readonly string[];
   /**
    * The page IS its hub's root URL, instead of keeping its directory under the
-   * hub prefix. Only Home's dashboard does this; every other hub root is left
-   * for C13's hub landing page.
+   * hub prefix. Home's dashboard does this, and so does every other hub's
+   * landing (C13 #4810).
    */
   readonly landing?: true;
   /** Whether C4–C12 has moved the page's directory under its hub yet. */
@@ -127,6 +129,44 @@ export function isAdminMenuDestination(page: AdminHubPage): boolean {
 }
 
 /**
+ * A hub root other than Home (C13 #4810). Born at the hub path, so `moved`
+ * stays false and `buildAdminUrlRules` adds no redirect (`oldPath ===
+ * hubPath`). A premise that every page of a hub has moved counts the pages
+ * that had a directory to move, and leaves this out. Home's dashboard is
+ * `landing: true` with kind `page`, so it is not one of these.
+ */
+export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
+  return page.kind === "landing";
+}
+
+/** A path up to its first dynamic segment, so `[id]` covers a real value. */
+export function staticHead(path: string): string {
+  const segments = path.split("/");
+  const dynamic = segments.findIndex((segment) => segment.startsWith("["));
+  return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+}
+
+/** `pathname` equals `head`, or sits beneath it. The slash keeps a lookalike prefix out. */
+export function pathCovers(head: string, pathname: string): boolean {
+  return pathname === head || pathname.startsWith(`${head}/`);
+}
+
+/**
+ * The page owns `pathname` when it is the page, beneath the page's static
+ * head, or a directory above the page. `/admin/settings/stripe` owns the
+ * Stripe setup page; `/admin/finance/x123` owns nothing.
+ */
+export function pageOwnsPath(
+  page: Pick<AdminHubPage, "oldPath" | "hubPath">,
+  pathname: string,
+): boolean {
+  return [page.oldPath, page.hubPath].some((path) => {
+    if (pathCovers(staticHead(path), pathname)) return true;
+    return path === pathname || path.startsWith(`${pathname}/`);
+  });
+}
+
+/**
  * Identity at runtime; `const` keeps every id and path a literal type, which is
  * what lets `adminHref` refuse an unknown id at compile time.
  */
@@ -135,7 +175,7 @@ export function defineHub<const H extends AdminHubInput>(hub: H): H {
 }
 
 /** `/admin/<prefix>`, the root every one of the hub's paths sits under. */
-export function hubRoot(prefix: string): string {
+export function hubRoot(prefix: string): `/admin/${string}` {
   return `/admin/${prefix}`;
 }
 

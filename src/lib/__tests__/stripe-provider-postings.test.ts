@@ -70,6 +70,22 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     });
   });
 
+  it("asks the clock for a payout's own kind, so an unread GST history does not refuse it", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const fact = {
+      id: "po-1", type: "payout", reportingCategory: "payout", amountCents: -100, feeCents: 0, netCents: -100, currency: "nzd",
+      feeDetails: [], sourceId: null, paymentIntentId: null, stripeRefundId: null, payoutId: "po_1", stripeCreatedAt: at, kind: "PAYOUT",
+    } as StripeProviderFact;
+    const contextAt = vi.fn(() => ({ currency: "NZD" }));
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt });
+    mockRead.mockResolvedValue({ facts: [fact], truncated: false, journalledEventKeys: new Set(), reversedEventKeys: new Set() });
+    mockPost.mockResolvedValue({ replayed: false });
+    await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { payouts: 1 } });
+    expect(contextAt).toHaveBeenCalledWith(expect.anything(), "PAYOUT");
+  });
+
   it("does not count a replay as a new posting", async () => {
     const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
     const at = new Date("2026-07-01T00:00:00.000Z");

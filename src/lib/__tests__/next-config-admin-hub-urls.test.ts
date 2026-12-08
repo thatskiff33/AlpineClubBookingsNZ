@@ -12,7 +12,12 @@ import {
 import { prepareDestination } from "next/dist/shared/lib/router/utils/prepare-destination";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import { ASSET_NOT_FOUND_PATH, ASSET_NOT_FOUND_REWRITES } from "@/lib/asset-url-404";
-import { ADMIN_PAGES, ADMIN_RETIRED_PAGES, isInexactAdminPagePath } from "@/lib/admin-hubs";
+import {
+  ADMIN_PAGES,
+  ADMIN_RETIRED_PAGES,
+  isInexactAdminPagePath,
+} from "@/lib/admin-hubs";
+import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { toPosix } from "../../../scripts/audit/ts-call-site-scan";
 
@@ -76,6 +81,15 @@ async function location(nextConfig: NextConfig, url: string) {
     nextConfig,
   });
   return { status: response.status, location: getRedirectUrl(response) };
+}
+
+/**
+ * Pages a "every <hub> page has moved" premise counts. A root landing
+ * (`isHubRootLanding`) was born at the hub path: `moved` stays false, and
+ * `buildAdminUrlRules` adds no redirect because `oldPath === hubPath`.
+ */
+function pagesThatMove(hub: string) {
+  return ADMIN_PAGES.filter((page) => page.hub === hub && !isHubRootLanding(page));
 }
 
 /** `[name]` -> `:name`, the spelling `buildAdminUrlRules` hands to Next. */
@@ -303,7 +317,7 @@ describe("next.config.ts with the switch off", () => {
 describe("next.config.ts over the moved Finance hub", () => {
   // Finance moved for real in C5 (#4802); until then this block mocked the move.
   it("PREMISE: every Finance page has moved", () => {
-    const finance = ADMIN_PAGES.filter((page) => page.hub === "finance");
+    const finance = pagesThatMove("finance");
     expect(finance.length).toBeGreaterThan(0);
     expect(finance.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -366,7 +380,7 @@ describe("next.config.ts over the moved Finance hub", () => {
 describe("next.config.ts over the moved Rules hub", () => {
   // Fees & booking rules moved in C6 (#4803).
   it("PREMISE: every Fees & booking rules page has moved", () => {
-    const rules = ADMIN_PAGES.filter((page) => page.hub === "rules");
+    const rules = pagesThatMove("rules");
     expect(rules.length).toBeGreaterThan(0);
     expect(rules.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -398,7 +412,7 @@ describe("next.config.ts over the moved Rules hub", () => {
 describe("next.config.ts over the moved Help & system hub", () => {
   // Help & system moved in C7 (#4804).
   it("PREMISE: every Help & system page has moved", () => {
-    const system = ADMIN_PAGES.filter((page) => page.hub === "system");
+    const system = pagesThatMove("system");
     expect(system.length).toBeGreaterThan(0);
     expect(system.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -429,7 +443,7 @@ describe("next.config.ts over the moved Help & system hub", () => {
 describe("next.config.ts over the moved Messages & email hub", () => {
   // Messages & email moved in C8 (#4805).
   it("PREMISE: every Messages & email page has moved", () => {
-    const messages = ADMIN_PAGES.filter((page) => page.hub === "messages");
+    const messages = pagesThatMove("messages");
     expect(messages).toHaveLength(10);
     expect(messages.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -489,7 +503,7 @@ describe("next.config.ts over the moved Messages & email hub", () => {
 describe("next.config.ts over the moved Members hub", () => {
   // Members moved in C9 (#4806). The prefix is `membership`, not `members`.
   it("PREMISE: every Members page has moved", () => {
-    const members = ADMIN_PAGES.filter((page) => page.hub === "members");
+    const members = pagesThatMove("members");
     expect(members).toHaveLength(16);
     expect(members.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -582,7 +596,7 @@ describe("next.config.ts over the moved Members hub", () => {
 describe("next.config.ts over the moved Bookings hub", () => {
   // Bookings moved in C10 (#4807). The prefix is `booking-desk`, not `bookings`.
   it("PREMISE: every Bookings page has moved", () => {
-    const bookings = ADMIN_PAGES.filter((page) => page.hub === "bookings");
+    const bookings = pagesThatMove("bookings");
     expect(bookings).toHaveLength(9);
     expect(bookings.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -646,7 +660,7 @@ describe("next.config.ts over the moved Lodge hub (C11 #4808)", () => {
   // Every Lodge page moved under `/admin/lodge-ops`. The prefix is `lodge-ops`:
   // `/admin/lodge` is the kiosk, which moved to `/admin/lodge-ops/lodge`.
   it("PREMISE: every Lodge page has moved", () => {
-    const lodge = ADMIN_PAGES.filter((page) => page.hub === "lodge-ops");
+    const lodge = pagesThatMove("lodge-ops");
     expect(lodge.length).toBeGreaterThan(0);
     expect(lodge.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -696,7 +710,7 @@ describe("next.config.ts over the moved Club settings hub (C12 #4809)", () => {
   // Part 1 moved the setup pages and the four setup wizards, part 2 the other
   // nine pages.
   it("PREMISE: every Club settings page has moved", () => {
-    const settings = ADMIN_PAGES.filter((page) => page.hub === "settings");
+    const settings = pagesThatMove("settings");
     expect(settings).toHaveLength(16);
     expect(settings.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
@@ -717,10 +731,9 @@ describe("next.config.ts over the moved Club settings hub (C12 #4809)", () => {
   it("PREMISE: the sample is the nine pages part 2 moved, at their registry paths", () => {
     const part1 = ["setup", "setup-finance", "setup-foundations", "stripe-setup", "google-setup", "alpine-server-setup", "video-meetings-setup"];
     expect(
-      ADMIN_PAGES.filter((page) => page.hub === "settings" && !part1.includes(page.id)).map((page) => [
-        `${page.oldPath}?x=1`,
-        `${page.hubPath}?x=1`,
-      ]),
+      pagesThatMove("settings")
+        .filter((page) => !part1.includes(page.id))
+        .map((page) => [`${page.oldPath}?x=1`, `${page.hubPath}?x=1`]),
     ).toEqual(PART_2);
   });
 

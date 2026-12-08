@@ -178,6 +178,12 @@ const ADMISSION_HELPER_MUST_PERFORM = [
   "canAccessConsolidatedFeesPage",
   "getAdminRouteRequirement",
   "LEVEL_RANK",
+  // C13 #4810. The hub root and a path under it that no page owns are
+  // admission steps of `canOpenAdminPathWithMatrix`. The route map's own
+  // rule stays in `canOpenAdminPathByItsOwnRule`, which that function calls,
+  // and which the census's slice of it still contains.
+  "canOpenAdminPathByItsOwnRule",
+  "isUnderLandingWithoutPage",
 ] as const;
 
 /**

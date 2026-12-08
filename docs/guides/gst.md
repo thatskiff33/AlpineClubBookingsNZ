@@ -56,7 +56,8 @@ rate or Xero code on any date:
   counts how many have nights after the date.
 - A change to past dates is saved only if it ends before today and no booking,
   subscription, entrance fee or account credit grant was charged in the dates it
-  changes. Otherwise the page says how many were, and nothing is saved.
+  changes. A Stripe fee already recorded as input GST in those dates counts
+  too, on the fee's own date. Otherwise the page says how many were, and nothing is saved.
 
 To record a past gap in registration, add the period that follows the gap first,
 then the gap. For example, a club registered since 2010, unregistered from
@@ -80,3 +81,34 @@ page. See [Xero](xero.md#change-the-clubs-gst-treatment). The app does not read
 or compare Xero's own GST basis or return period settings.
 
 How it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
+
+## GST on Stripe fees
+
+Stripe adds GST to the fee it charges the club. This is separate from the GST
+in a member's price, which the periods above decide.
+
+On the same page, **GST on Stripe fees** says where that tax is recorded once
+the club starts recording Stripe fees in its journal. The starting choice, and
+the choice a club that has never set it has, keeps the tax inside the Stripe
+fees expense. A Full Admin can instead record it as input GST. A club not
+registered for GST cannot record input GST here: a fee whose own date falls in
+an unregistered period keeps that tax on the Stripe fees leg. Check the choice
+with the club's adviser before saving: the save asks for that confirmation, and
+warns when the period in force today is not GST-registered.
+
+Only a Full Admin can change it. Anyone with finance view can see it.
+
+Fees already in the journal stay as they were posted. Changing the choice
+affects fees recorded after the change. The card says whether those fees are
+being recorded. Recording starts off, and turning it on is a separate step;
+see [Maintenance](../MAINTENANCE.md). If recording is already on, saving input
+GST also asks you to confirm the previous version of the application has
+finished, because that version cannot read a journal line on the input-GST
+account.
+
+When the tax is recorded separately, set the Xero account **GST on Stripe
+fees** on the Xero account mappings screen before an export would send that
+leg. Leave it unset while the tax stays inside the fee. The Stripe clearing
+report names the account. When the journal already holds an input-GST leg and
+new fees keep the tax on the Stripe fees leg, it says so, and that a fee
+already posted to input GST still needs the code.

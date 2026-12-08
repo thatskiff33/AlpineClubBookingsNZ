@@ -2,13 +2,18 @@
  * The switch for Stripe fee and payout postings (#4520, review of #5777).
  * Absent row is off (`INV-CONFIG-001`): an upgrade posts nothing until someone
  * turns the switch on. The cron records that as `disabled`, not as a warning.
+ * The fee-tax treatment on the same row is written by
+ * `saveStripeFeeTaxTreatment`, which never sets `enabled`.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { requireInstant } from "@/lib/club-time";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "@/lib/member-money";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 
-const ID = "default";
+/** The one row. Absent means the postings are off and fee tax stays in the fee. */
+export const STRIPE_PROVIDER_POSTING_SETTINGS_ID = "default";
+
+const ID = STRIPE_PROVIDER_POSTING_SETTINGS_ID;
 
 type SettingsDb = Pick<PrismaClient, "stripeProviderPostingSettings"> | Pick<Prisma.TransactionClient, "stripeProviderPostingSettings">;
 

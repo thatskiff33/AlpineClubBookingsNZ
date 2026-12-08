@@ -212,7 +212,7 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
 // #4159 round 3: a race's completion reads the payment's Xero note coverage first - none here; the correction suite owns it.
 vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [] }),
+  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [], countedRows: [] }),
   sumRefundCreditNoteCoverageCents: async () => mocks.noteCoverage(),
 }));
 vi.mock("@/lib/capacity-race-refunded-total-correction", async (importOriginal) => ({

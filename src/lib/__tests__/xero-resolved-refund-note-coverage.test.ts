@@ -46,13 +46,27 @@ const link = (active: boolean, status: string): Link => ({ xeroObjectId: NOTE_ID
 describe("readResolvedRefundCreditNoteCoverage: a resolved row by its note's link (#4250)", () => {
   it("unlinked (the officer's hand-made note): covers its recorded amount", async () => {
     const coverage = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(READABLE, []));
-    expect(coverage).toEqual({ coveredCents: 25_000, correlationKeys: ["key-n1"], operationIds: ["row-n1"], unreadableOperationIds: [] });
+    expect(coverage).toEqual({
+      coveredCents: 25_000,
+      correlationKeys: ["key-n1"],
+      operationIds: ["row-n1"],
+      unreadableOperationIds: [],
+      countedRows: [{
+        operationId: "row-n1",
+        xeroObjectId: NOTE_ID,
+        xeroObjectNumber: null,
+        amountCents: 25_000,
+        handBackTaskId: null,
+        refundRequestId: null,
+      }],
+    });
   });
 
   it("a live link: adds nothing here, as the link already counts the note", async () => {
     const coverage = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(READABLE, [link(true, "AUTHORISED")]));
     expect(coverage.coveredCents).toBe(0);
     expect(coverage.operationIds).toEqual(["row-n1"]);
+    expect(coverage.countedRows).toEqual([]);
   });
 
   it("an inactive link Xero never recorded cancelled: still covers its recorded amount", async () => {
@@ -68,13 +82,13 @@ describe("readResolvedRefundCreditNoteCoverage: a resolved row by its note's lin
   ] as const)("MUTATION: a link recording the note %s (active: %s) - covers nothing; its id is reported, never its key", async (status, active) => {
     const coverage = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(READABLE, [link(active, status)]));
     // Review (money P2): a re-raise's key can equal the voided row's, so no key fence may see it.
-    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [], operationIds: ["row-n1"], unreadableOperationIds: [] });
+    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [], operationIds: ["row-n1"], unreadableOperationIds: [], countedRows: [] });
   });
 
   it("an unreadable amount: refused when the note may be live, never once Xero voided it", async () => {
     expect((await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(UNREADABLE, []))).unreadableOperationIds).toEqual(["row-n1"]);
     const voided = await readResolvedRefundCreditNoteCoverage(PAYMENT_ID, fakeDb(UNREADABLE, [link(false, "VOIDED")]));
-    expect(voided).toEqual({ coveredCents: 0, correlationKeys: [], operationIds: ["row-n1"], unreadableOperationIds: [] });
+    expect(voided).toEqual({ coveredCents: 0, correlationKeys: [], operationIds: ["row-n1"], unreadableOperationIds: [], countedRows: [] });
   });
 
   it("a legacy row whose payload says account credit is never reported, voided or not", async () => {
@@ -131,7 +145,7 @@ describe("a row's coverage is its own live, non-request note (#4265, #4258)", ()
       PAYMENT_ID,
       fakeDb(REQUEST_PAYLOAD, [], [{ id: "row-rq", correlationKey: REQUEST_KEY, requestPayload: REQUEST_PAYLOAD, xeroObjectId: NOTE_ID }]),
     );
-    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [REQUEST_KEY], operationIds: ["row-rq"], unreadableOperationIds: [] });
+    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [REQUEST_KEY], operationIds: ["row-rq"], unreadableOperationIds: [], countedRows: [] });
   });
 
   it("MUTATION: a refund request's row whose amount cannot be read refuses nothing - its amount is never read", async () => {
@@ -139,7 +153,7 @@ describe("a row's coverage is its own live, non-request note (#4265, #4258)", ()
       PAYMENT_ID,
       fakeDb(null, [], [{ id: "row-rq", correlationKey: REQUEST_KEY, requestPayload: null, xeroObjectId: null }]),
     );
-    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [REQUEST_KEY], operationIds: ["row-rq"], unreadableOperationIds: [] });
+    expect(coverage).toEqual({ coveredCents: 0, correlationKeys: [REQUEST_KEY], operationIds: ["row-rq"], unreadableOperationIds: [], countedRows: [] });
   });
 
   it("an ordinary resolved row beside it still covers its recorded amount", async () => {

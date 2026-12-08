@@ -117,6 +117,12 @@ const HAND_MADE_NOTE_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker:
 /** What the "already in Xero" check needs of the follow-up's payment: the invoice it credits, or the owner's contact. */
 export interface HandMadeNoteExpectation {
   expectedAmountCents: number;
+  /**
+   * `"exact"` (the default) requires the note's total to be the expected amount.
+   * `"at-most"` accepts a smaller live note, never a larger one (#5269: a
+   * historical card refund's hand-made note may cover only the gap still open).
+   */
+  amountRule?: "exact" | "at-most";
   /** The payment's Xero invoice: the note must belong to its contact and be allocated to no other invoice. */
   xeroInvoiceId: string | null;
   /** The booking owner's Xero contact, used when the payment has no invoice. */
@@ -126,10 +132,10 @@ export interface HandMadeNoteExpectation {
 /**
  * Read the hand-made note from Xero and check it. No transaction is open; the
  * caller passes the result into the completion. The note must be AUTHORISED
- * or PAID, a sales credit note for exactly the amount, for the payment's
- * contact (its Xero invoice's, else the booking owner's), and allocated to no
- * other invoice (review, money 3). Refuses with a 400/409 whose message the
- * treasurer reads.
+ * or PAID, a sales credit note for the amount (`amountRule`, exact unless the
+ * caller says at most), for the payment's contact (its Xero invoice's, else
+ * the booking owner's), and allocated to no other invoice (review, money 3).
+ * Refuses with a 400/409 whose message the treasurer reads.
  */
 export async function verifyHandMadeRefundNote(
   input: { creditNoteNumber: string; format: ClubFormat } & HandMadeNoteExpectation,
@@ -195,9 +201,18 @@ export async function verifyHandMadeRefundNote(
     throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
   }
   const amountCents = providerAmountToCents(note.total);
-  if (amountCents !== input.expectedAmountCents) {
+  const amountRule = input.amountRule ?? "exact";
+  const amountFits =
+    amountCents !== null &&
+    (amountRule === "at-most" ? amountCents > 0 && amountCents <= input.expectedAmountCents : amountCents === input.expectedAmountCents);
+  if (!amountFits) {
+    const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format);
+    const expected =
+      amountRule === "at-most"
+        ? `at most ${formatCents(input.expectedAmountCents, input.format)}`
+        : formatCents(input.expectedAmountCents, input.format);
     throw new ManualBookingPaymentError(
-      `Credit note ${number} is for ${amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format)} in Xero, not ${formatCents(input.expectedAmountCents, input.format)}, so it does not record this refund.`,
+      `Credit note ${number} is for ${shown} in Xero, not ${expected}, so it does not record this refund.`,
       409,
     );
   }

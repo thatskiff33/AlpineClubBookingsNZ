@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
  * Club settings. The four setup wizards (`stripe`, `google`, `alpine-server`,
@@ -10,7 +10,7 @@ import { defineHub } from "../define";
  * four wizards under `/admin/settings`; part 2 (#4809) moved the other nine
  * pages (`modules`, `security`, `access-roles`, `privacy-retention`,
  * `club-time`, `club-format`, `environment`, `config-transfer`,
- * `integrations`), so every page of this hub has moved.
+ * `integrations`), so every page of this hub but its landing has moved.
  *
  * `setup` holds only this hub's pages since S1 (#4796) retired the three that
  * belonged to other hubs (`setup/booking-rules`, `setup/cancellation`,
@@ -22,6 +22,15 @@ export const SETTINGS_HUB = defineHub({
   label: "Club settings",
   prefix: "settings",
   pages: [
+    {
+      id: "settings-landing",
+      label: "Club settings",
+      oldPath: hubRoot("settings"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "setup",
       label: "Setup",

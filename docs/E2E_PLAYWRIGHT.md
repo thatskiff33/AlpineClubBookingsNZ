@@ -1250,6 +1250,52 @@ every member who already holds an app or a passkey.
   written to the database; factors come through the product's own screens,
   because the two-factor secret census pins every writer of those columns.
 
+### 12. A session refresh can restore the cookie after it was cleared
+
+`/login` redirects a visitor who still has a session. Once a passkey-only
+officer saves a passkey, the next session read records that the passkey is
+now owed and that the password no longer counts as the proof. The read that
+sends the updated cookie is `GET /api/auth/session`: its handler runs
+`refreshSessionToken` and re-signs the session cookie onto the response.
+`SessionProvider` (`src/components/app-providers-client.tsx`) sends that GET
+when it has no client session yet, and again when the tab becomes visible.
+The profile's `router.refresh()` after the save does not send it. A
+server-component `auth()` drops `Set-Cookie`; `src/lib/session-refresh.ts`
+notes that a bare `auth()` never saves the token until the session endpoint
+re-encodes it. Passkey registration does not call `updateSession`
+(`src/lib/auth.ts`). The proxy's only `Set-Cookie` writers are the signed-in
+hint and the family-invite return address, and neither is this session. The
+refresh is the product doing what it should. The harness has to be anonymous
+before it reads the sign-in form.
+
+`submitLoginForm` used to clear cookies and then `goto("/login")`. The
+accessibility fixture scans the current page *before* `goto` navigates, and
+under load that scan lasts long enough for the refresh to apply `Set-Cookie`
+in the gap. The login request then carries the restored session, the server
+redirects to the passkey challenge, and `#email` is not on the page. The wait
+for it had no timeout of its own, so the failure was the test budget:
+`waiting for locator('#email')` until 180s, on all three attempts of E2E run
+48008889029 and on the retries of run 48021894078. One attempt of the second
+run got through the form, then called the confirm hook before hydration, and
+`window.__PW_CONFIRM__.open` was not assigned yet (`confirm dialog is not
+mounted`). The details dialog and the grace stamp were already settled; this
+is the refresh overlapping the scan.
+
+- **Leave the app, then clear cookies, then open `/login`.** `submitLoginForm`
+  does this. The blank page has no session refresh left to run, and the scan
+  on the way to `/login` finds a non-http URL and returns, so nothing can
+  `Set-Cookie` between the clear and the login request. The hop stays on the
+  same page, so a virtual authenticator attached to it remains. The email
+  wait is 15s and names the URL it landed on. It says the visit was redirected
+  only when that URL is an http page other than `/login`.
+- **Wait until the confirm host has attached `open`.** The host is in the root
+  layout and assigns the hook in an effect, after hydration. The URL and the
+  absence of the details dialog both pass on a streaming shell.
+  `passkey-second-factor.spec.ts` waits for the function with
+  `page.waitForFunction` inside the open, so a navigation that replaces the
+  page retries the wait, and still asserts that confirming with the passkey
+  is what lets the officer through.
+
 ### What is deliberately NOT the fix
 
 Bumping `retries`, widening a `toBeVisible` timeout, `page.waitForTimeout`, or
