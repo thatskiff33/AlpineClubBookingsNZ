@@ -194,7 +194,8 @@ describe("caller-held lock export census", () => {
   it("lets only the three lock modules import isAdvisoryKeyHeldBySession", () => {
     const allowed = new Set([SESSION_KEY_PROBE, ...SESSION_PROBE_IMPORTERS]);
     const mentions = (file: string) => blankLiterals(fs.readFileSync(file, "utf8")).includes("isAdvisoryKeyHeldBySession");
-    const outside = sources("src")
+    // scripts/ as well as src: a script can import the probe with a key it copied by hand.
+    const outside = ["src", "scripts"].flatMap((dir) => sources(dir))
       .map((file) => file.split(path.sep).join("/"))
       .filter((file) => !allowed.has(file) && mentions(file));
     expect(outside, "call the probe only from the module that owns the key (INV-LOCK-002)").toEqual([]);

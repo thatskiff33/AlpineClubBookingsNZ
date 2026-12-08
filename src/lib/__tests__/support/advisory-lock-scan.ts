@@ -172,17 +172,36 @@ function regionDeclaring(name: string, fileText: string): string | null {
 }
 
 /**
+ * A `?` that is a ternary (or `??`), not optional chaining (`?.`), an optional
+ * type (`?:`) or the second half of a `??` already counted.
+ */
+function hasChoice(region: string): boolean {
+  for (let index = 0; index < region.length; index += 1) {
+    if (region[index] !== "?") continue;
+    const next = region[index + 1];
+    if (next === "." || next === ":") continue;
+    return true;
+  }
+  return false;
+}
+
+/**
  * A same-file function is a scoped-key builder only when every `Prisma.sql`
- * fragment it contains is `hashtext` / `hashtextextended`. One fragment that is
- * the literal `1`, or a function this scan cannot find, is not: calling that
- * scoped would hide a global key inside the per-file count.
+ * fragment it contains is `hashtext` / `hashtextextended`, and nothing else in
+ * the function can emit a key those fragments do not show. A literal `1`, a
+ * `Prisma.raw`, a `Prisma.join`, a ternary or a second `return` stays
+ * unreadable: calling that scoped would hide a global key inside the per-file
+ * count. A function this scan cannot find is not a builder.
  */
 function builderIsScopedKey(name: string, fileText: string): boolean {
   const region = regionDeclaring(name, fileText);
   if (region === null) return false;
   const bodies = prismaSqlBodies(region);
   if (bodies === null || bodies.length === 0) return false;
-  return bodies.every((body) => SCOPED_KEY_SQL.test(body));
+  if (!bodies.every((body) => SCOPED_KEY_SQL.test(body))) return false;
+  if (/\bPrisma\s*\.\s*(?:raw|join)\b/.test(region)) return false;
+  if (hasChoice(region)) return false;
+  return (region.match(/\breturn\b/g)?.length ?? 0) <= 1;
 }
 
 /**
@@ -241,7 +260,8 @@ function followedScopedKey(normalised: string, fileText: string, argumentOffset:
  * remediation message is what tells the author to bump it. Three shapes are
  * recognised: the literal `1`, an inline `hashtext` / `hashtextextended` call,
  * and one interpolation of a same-file function whose every `Prisma.sql`
- * fragment is that call. Everything else is handed to a human.
+ * fragment is that call and which has no raw fragment, join, choice or second
+ * return. Everything else is handed to a human.
  */
 function classifyLockArgument(argument: string | null, fileText: string, argumentOffset: number): LockTier {
   if (argument === null) return "UNCLASSIFIED";

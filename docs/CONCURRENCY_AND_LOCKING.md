@@ -477,8 +477,10 @@ on their caller’s locks (`INV-LOCK-003`). The global check lives in
 (`assertMemberCreditLedgerLockHeld`, beside its key in
 `member-credit-ledger-lock.ts`) throws `MemberCreditLedgerLockNotHeldError`.
 All three ask one probe, `isAdvisoryKeyHeldBySession`
-(`advisory-key-held.ts`); only those three modules import it, and each passes
-the same key expression its acquire uses (`INV-LOCK-002`, `INV-SSOT-001`).
+(`advisory-key-held.ts`); only those three modules import it. The lodge and
+member-credit checks pass the same key expression their acquire uses. The
+global check passes the literal key 1, and that module does not acquire a lock
+(`INV-LOCK-002`, `INV-SSOT-001`).
 Only this session's granted, exclusive hold in this database counts, so another
 connection's hold, a shared hold, or a different key is refused. These checks
 acquire nothing. A key-only

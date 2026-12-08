@@ -2763,6 +2763,52 @@ describe("a same-file key builder stays a scoped key", () => {
     ].join("\n"))).toEqual(["UNCLASSIFIED"]);
   });
 
+  it.each([
+    [
+      "a raw fragment beside the hash",
+      [
+        "function key(id: string) {",
+        "  const hidden = Prisma.raw('1');",
+        "  return Prisma.sql`hashtextextended(${id}, 0)`;",
+        "}",
+      ],
+    ],
+    [
+      "a join of hash fragments",
+      [
+        "function key(id: string) {",
+        "  return Prisma.join([Prisma.sql`hashtextextended(${id}, 0)`]);",
+        "}",
+      ],
+    ],
+    [
+      "a ternary of two hash fragments",
+      [
+        "function key(id: string, other: string) {",
+        "  return flag ? Prisma.sql`hashtextextended(${id}, 0)` : Prisma.sql`hashtextextended(${other}, 0)`;",
+        "}",
+      ],
+    ],
+    [
+      "a second return of another hash fragment",
+      [
+        "function key(id: string, other: string) {",
+        "  if (flag) return Prisma.sql`hashtextextended(${id}, 0)`;",
+        "  return Prisma.sql`hashtextextended(${other}, 0)`;",
+        "}",
+      ],
+    ],
+  ])("does not count a builder with %s as scoped", (_shape, builder) => {
+    // Each shape's Prisma.sql fragments are hash calls, so reading only those
+    // fragments would call the lock scoped and hide whatever else the function emits.
+    expect(tiers([
+      ...builder,
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
   it("does not follow a binding that is not a plain call", () => {
     expect(tiers([
       "function lodgeCapacityKey(lodgeId: string) {",
