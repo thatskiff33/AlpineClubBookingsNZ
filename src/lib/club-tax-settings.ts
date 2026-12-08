@@ -139,7 +139,9 @@ export function clubTaxRateOfCode(code: string): number | null {
 
 /**
  * A period's shape as the schema's CHECKs hold it: a registered period names a
- * Xero code, an unregistered one none and records no GST return.
+ * Xero code, an unregistered one none. A GST return record on an unregistered
+ * period is not refused here: the reader drops it (`periodOfRow`) and the one
+ * writer never stores one, so old rows and imports keep loading.
  */
 export function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   requireTaxRate(period.taxRateBasisPoints);
@@ -149,9 +151,6 @@ export function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   }
   if (!period.gstRegistered && code !== null) {
     throw new Error(`The tax period from ${period.effectiveFrom} is not registered but names Xero tax type ${code}.`);
-  }
-  if (!period.gstRegistered && (period.returnFrequency !== null || period.accountingBasis !== null)) {
-    throw new Error(`The tax period from ${period.effectiveFrom} is not registered but records a GST return.`);
   }
   return period;
 }
@@ -190,14 +189,20 @@ export const CLUB_TAX_PERIOD_SELECT = {
 
 type StoredPeriod = Prisma.ClubTaxSettingsGetPayload<{ select: typeof CLUB_TAX_PERIOD_SELECT }>;
 
+/**
+ * A stored row as a period. The GST return record is read only on a registered
+ * period: an unregistered row, or one written before the columns existed, reads
+ * as "not recorded" rather than failing the whole schedule (ALP-757).
+ */
 function periodOfRow(row: StoredPeriod): ClubTaxPeriod {
+  const registered = row.gstRegistered;
   return requirePeriod({
     gstRegistered: row.gstRegistered,
     taxRateBasisPoints: row.taxRateBasisPoints,
     xeroTaxType: row.xeroTaxType,
     effectiveFrom: calendarDateOfDateOnlyInstant(row.effectiveFrom),
-    returnFrequency: row.returnFrequency,
-    accountingBasis: row.accountingBasis,
+    returnFrequency: registered ? (row.returnFrequency ?? null) : null,
+    accountingBasis: registered ? (row.accountingBasis ?? null) : null,
   });
 }
 

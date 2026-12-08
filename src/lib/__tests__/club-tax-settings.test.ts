@@ -71,12 +71,15 @@ describe("club tax settings", () => {
     expect(() => clubTaxTreatmentOn([period({ taxRateBasisPoints })], day("2026-07-01"))).toThrow(/basis points/);
   });
 
-  it("refuses a registered period with no Xero code, and an unregistered one with a code or a GST return record", () => {
+  it("refuses a registered period with no Xero code, and an unregistered one with a code", () => {
     expect(() => clubTaxTreatmentOn([period({ xeroTaxType: " " })], day("2026-07-01"))).toThrow(/names no Xero tax type/);
     expect(() => clubTaxTreatmentOn([period({ gstRegistered: false })], day("2026-07-01"))).toThrow(/not registered but names/);
+  });
+
+  it("never fails on a GST return record left on an unregistered period: it is not a treatment input", () => {
     const unregisteredWith = (overrides: Partial<ClubTaxPeriod>) => ({ ...unregistered("2010-10-01"), ...overrides });
-    expect(() => clubTaxTreatmentOn([unregisteredWith({ returnFrequency: "MONTHLY" })], day("2026-07-01"))).toThrow(/records a GST return/);
-    expect(() => clubTaxTreatmentOn([unregisteredWith({ accountingBasis: "PAYMENTS" })], day("2026-07-01"))).toThrow(/records a GST return/);
+    expect(clubTaxTreatmentOn([unregisteredWith({ returnFrequency: "MONTHLY", accountingBasis: "PAYMENTS" })], day("2026-07-01")))
+      .toEqual({ registered: false });
   });
 
   it("splits tax by registration and rate only: the return record never changes the treatment", () => {
@@ -128,6 +131,16 @@ describe("club tax settings", () => {
     it("refuses a stored row the CHECKs would not allow", async () => {
       await expect(loadClubTaxSchedule(db([row(CLUB_TAX_SETTINGS_ID, { gstRegistered: false, effectiveFrom: new Date("2010-10-01T00:00:00.000Z") })])))
         .rejects.toThrow(/not registered but names/);
+    });
+
+    it("reads an unregistered row carrying a GST return record, or a row from before the columns, as not recorded (ALP-757)", async () => {
+      const schedule = await loadClubTaxSchedule(db([
+        row(CLUB_TAX_SETTINGS_ID, { effectiveFrom: new Date("2010-10-01T00:00:00.000Z"), returnFrequency: "MONTHLY", accountingBasis: "INVOICE" }),
+        { id: "p1", gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: new Date("2026-01-01T00:00:00.000Z"), returnFrequency: "TWO_MONTHLY", accountingBasis: "PAYMENTS" },
+        { id: "p2", gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: new Date("2026-08-01T00:00:00.000Z") },
+      ]));
+      expect(schedule.map(({ returnFrequency, accountingBasis }) => [returnFrequency, accountingBasis]))
+        .toEqual([["MONTHLY", "INVOICE"], [null, null], [null, null]]);
     });
   });
 });
