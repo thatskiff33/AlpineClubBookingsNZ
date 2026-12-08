@@ -1599,13 +1599,12 @@ with no payment recorded and no card wait. The existing outbox worker sends it
 and the organiser notice; reconciliation records the organiser's transfer.
 Dry run makes only local reads and raises no invoice, email or contact.
 
-**Card refunds made before each one got its own note (#5269).** A refund of a
-card payment for credit already used in Xero, made before the app raised a
-credit note for each such refund, still leaves Xero showing that money as
-received. That includes a refund made after the October 2026 cutover and
-before 11 Nov 2026, when an app refund of a recorded capture was dropped from
-the main note and got none of its own. The dry run lists each one. It never
-creates the credit note.
+**Card refunds the app never gave a credit note (#5269).** A refund of a
+card payment for credit already used in Xero can still leave Xero showing
+that money as received when the app has no credit note for the refund. The
+dry run lists each one. It leaves out a refund the app has already noted, and
+one whose own note is still waiting to be sent. It never creates the credit
+note.
 
 `HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
 invoice, the refund, the amount and the club date of a refund that has no
@@ -1635,14 +1634,16 @@ The key includes the figures from the dry run; if they have changed, apply
 writes nothing and the next dry run prints a new key. The second dry run no
 longer lists a refund once its note is recorded.
 
-`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment,
-apart from a note raised for a bank refund, already add up to at least the
-card refunds, or an older refund on the payment uses what is still uncovered.
-The finding names those notes. If they already account for the refund, do
-nothing: another note would credit it twice. When it says to raise the older
-note first, do that and run the dry run again. A note raised for a bank refund
-does not hide a card refund that still has none of its own. The
-owner runs this command in production. An agent never does.
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+already add up to at least the card refunds, or an older refund on the payment
+uses what is still uncovered. A note for money paid another way counts, and so
+does a note recorded by hand that has no link. A note for a bank hand-back, or
+for a refund request, does not. The finding names the notes that count. If
+they already account for the refund, do nothing: another note would credit it
+twice. When it says to raise the older note first, do that and run the dry run
+again. A hand-back or a refund-request note does not hide a card refund that
+still has none of its own. The owner runs this command in production. An agent
+never does.
 
 **A supplementary invoice is only offered when the main invoice went out
 FIRST (#3199).** When a booking edit adds money the club normally raises a small

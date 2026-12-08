@@ -724,11 +724,11 @@ return it.
 
 ### Card refunds missed before each one got a credit note
 
-A card refund on a bank transfer that was made before the app raised a credit
-note for each one can still leave Xero showing the money as received. That
-includes a refund made after the October 2026 cutover and before 11 Nov 2026,
-when an app refund of a recorded capture was dropped from the main note. The
-booking repair lists those refunds and does not create the note.
+A card refund on a bank transfer that the app never gave a credit note can
+still leave Xero showing the money as received. The booking repair lists each
+one that has no note of its own. It leaves out a refund the app has already
+noted, and one whose own note is still waiting to be sent. It does not create
+the note.
 
 ```bash
 pnpm run xero:booking-repair --booking <bookingId> --dry-run
@@ -754,12 +754,14 @@ pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exac
 ```
 
 Run the dry run again for that booking. That refund should no longer be listed.
-`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment,
-apart from a note raised for a bank refund, may already cover the refund, or
-an older refund on the payment uses what is still uncovered. Check the notes
-it names. If they cover the refund, do nothing. When it says to raise the
-older note first, do that and run the dry run again. A note raised for a bank
-refund does not hide a card refund that still has none of its own. The owner
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+may already cover the refund, or an older refund on the payment uses what is
+still uncovered. A note for money paid another way counts, and so does a note
+recorded by hand that has no link. A note for a bank hand-back, or for a
+refund request, does not. Check the notes it names. If they cover the refund,
+do nothing. When it says to raise the older note first, do that and run the
+dry run again. A hand-back or a refund-request note does not hide a card
+refund that still has none of its own. The owner
 runs this in production. An agent never does. The same steps are in
 `docs/MAINTENANCE.md` under "Reconcile booking and Xero records".
 

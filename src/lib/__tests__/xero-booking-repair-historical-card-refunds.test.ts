@@ -227,6 +227,7 @@ db.$transaction = async (fn) => fn(db);
 Object.assign(harness.prisma, db);
 
 const { historicalCardRefundRepair } = await import("@/lib/xero-booking-repair-historical-card-refunds");
+const { resolveRefundNoteEligibleCash } = await import("@/lib/refund-note-eligible-cash");
 const { assertHistoricalCardRefundRecording, recordHistoricalCardRefundNote } = await import(
   "@/lib/xero-booking-repair-historical-card-refund-record"
 );
@@ -397,11 +398,27 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(found.findings[0]?.summary).toContain("$50.00");
   });
 
-  it("lists a refund made after the cutover and before #4493, and ignores one made once that fix had shipped", async () => {
-    refunds.rows[0]!.stripeCreatedAt = new Date("2026-08-01T00:00:00.000Z");
-    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+  it("lists a refund the app never noted, whenever it was made, and skips one whose own note is still queued", async () => {
     refunds.rows[0]!.stripeCreatedAt = new Date("2026-11-11T00:00:00.000Z");
+    refunds.rows[0]!.createdAt = new Date("2026-11-11T00:00:00.000Z");
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
+    addOperation({
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: PAYMENT_ID,
+      status: "PENDING",
+      queueType: "REFUND_CREDIT_NOTE",
+      manuallyResolvedAt: null,
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, cardRefundId: REFUND_ID },
+      correlationKey: `payment:${PAYMENT_ID}:refund-credit-note:card-refund:${REFUND_ID}:0:v3`,
+    });
     expect((await report()).findings).toEqual([]);
+    operations.rows[operations.rows.length - 1]!.status = "RUNNING";
+    expect((await report()).findings).toEqual([]);
+    operations.rows[operations.rows.length - 1]!.status = "FAILED";
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
   });
 
   it("ignores a late capture", async () => {
@@ -465,14 +482,85 @@ describe("historical card refunds on the booking repair (#5269)", () => {
     expect(covered.findings[0]?.summary).toContain("may already be");
   });
 
-  it("still lists a refund made before a cutover that finished after #4493, and ignores one made after that cutover", async () => {
+  it("does not ask for another note when a paid-another-way note already covers the cash that close added", async () => {
+    payments.rows[0]!.refundedAmountCents = 18_000;
+    refunds.rows[0]!.amountCents = 10_000;
+    tasks.rows.push(blank(OPERATION_COLUMNS, {
+      id: "task-paw",
+      paymentId: PAYMENT_ID,
+      kind: "CANCELLED_BOOKING_HAND_BACK",
+      status: "COMPLETED",
+      occurrenceKey: "card-refund-paid-another-way:op-paw",
+      amountCents: 8_000,
+      reviewContext: null,
+      reason: null,
+      lateCaptureApprovalIntentId: null,
+    }));
+    addOperation({
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: PAYMENT_ID,
+      queueType: "REFUND_CREDIT_NOTE",
+      xeroObjectId: "cn-paw",
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 8_000, paidAnotherWayTaskId: "task-paw" },
+    });
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-card", xeroObjectNumber: "CN-1",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 10_000, status: "AUTHORISED" },
+    });
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-paw", xeroObjectNumber: "CN-PAW",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 8_000, status: "AUTHORISED", paidAnotherWayTaskId: "task-paw" },
+    });
+    await expect(
+      resolveRefundNoteEligibleCash(
+        { id: PAYMENT_ID, bookingId: SCOPE.bookingId, refundedAmountCents: 18_000 },
+        memory as never,
+      ),
+    ).resolves.toMatchObject({ eligibleCashCents: 18_000 });
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(found.findings[0]?.summary).toContain("CN-PAW");
+    expect(found.findings[0]?.summary).not.toContain("Raise a credit note");
+  });
+
+  it("counts a note resolved by hand that has no link, and an unreadable resolved row is only a check", async () => {
+    addOperation({
+      direction: "OUTBOUND",
+      entityType: "CREDIT_NOTE",
+      operationType: "CREATE",
+      localModel: "Payment",
+      localId: PAYMENT_ID,
+      status: "FAILED",
+      queueType: "REFUND_CREDIT_NOTE",
+      manuallyResolvedAt: new Date("2026-03-01T00:00:00.000Z"),
+      xeroObjectId: "cn-resolved",
+      xeroObjectNumber: "CN-RESOLVED",
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 },
+      correlationKey: "resolved-key",
+      idempotencyKey: "resolved-key",
+    });
+    const covered = await report();
+    expect(covered.actions).toEqual([]);
+    expect(covered.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(covered.findings[0]?.summary).toContain("CN-RESOLVED");
+
+    operations.rows[0]!.requestPayload = { queueType: "REFUND_CREDIT_NOTE" };
+    operations.rows[0]!.xeroObjectNumber = "CN-UNREAD-RESOLVED";
+    const unreadable = await report();
+    expect(unreadable.actions).toEqual([]);
+    expect(unreadable.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(unreadable.findings[0]?.summary).toContain("cannot read");
+  });
+
+  it("still lists a refund made after the cutover when the app has no note for it", async () => {
     harness.cutoverSeconds = Math.floor(Date.parse("2026-12-01T00:00:00.000Z") / 1000);
-    refunds.rows[0]!.stripeCreatedAt = new Date("2026-11-15T00:00:00.000Z");
-    refunds.rows[0]!.createdAt = new Date("2026-11-15T00:00:00.000Z");
-    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
     refunds.rows[0]!.stripeCreatedAt = new Date("2026-12-02T00:00:00.000Z");
     refunds.rows[0]!.createdAt = new Date("2026-12-02T00:00:00.000Z");
-    expect((await report()).findings).toEqual([]);
+    expect((await report()).findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MISSING_NOTE");
   });
 
   it("names the other covering notes on a missing note, and sizes the ask to the smaller gap", async () => {

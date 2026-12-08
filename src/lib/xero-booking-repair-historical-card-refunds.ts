@@ -1,14 +1,13 @@
 // #5269: card refunds on a bank-transfer payment that the app never gave a
-// credit note: made before the #4312 cutover, or after it but before #4493
-// (11 Nov 2026), when an app refund of a sweep-recorded capture was dropped
-// from the canonical note. The booking repair lists them. It never creates
-// the Xero note. Recording a note the treasurer raised by hand is
-// `xero-booking-repair-historical-card-refund-record.ts`.
+// credit note. A refund the app noted has its own row, so the repair lists
+// what that row does not already cover, and skips one whose own note is still
+// queued. It never creates the Xero note. Recording a note the treasurer
+// raised by hand is `xero-booking-repair-historical-card-refund-record.ts`.
 import { PaymentSource, type Prisma } from "@prisma/client";
 
 import { cardRefundNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { invoiceACardRefundCredits } from "@/lib/card-refund-own-note";
-import { cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
 import type { ClubFormat } from "@/lib/club-format";
 import { clubCalendarDateOf } from "@/lib/club-time/instant";
 import type { ClubTimeZone } from "@/lib/club-time/types";
@@ -25,7 +24,8 @@ import { formatCents } from "@/lib/utils";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
-import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
+import { countsTowardRefundNoteCoverage, REFUND_CREDIT_NOTE_LINK_WHERE, refundNoteIdSets } from "@/lib/xero-refund-note-status";
+import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import type { BookingXeroRepairAction, BookingXeroRepairFinding } from "./xero-booking-repair-types";
 
@@ -35,25 +35,10 @@ export const HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX = "record:historical-card
 export const HISTORICAL_CARD_REFUND_MISSING_NOTE = "HISTORICAL_CARD_REFUND_MISSING_NOTE";
 const HISTORICAL_CARD_REFUND_MAYBE_COVERED = "HISTORICAL_CARD_REFUND_MAYBE_COVERED";
 
-/**
- * #4493 merged at 10 Nov 2026 17:43:42 UTC (11 Nov in New Zealand, d6cde439e7).
- * From the #4312 cutover until this instant, an app-door refund of a capture
- * the credit-release sweep had recorded stayed in the canonical note and was
- * dropped once that note existed. The app raised no note of its own.
- */
-export const CREDIT_RELEASE_REFUND_NOTE_SINCE_SECONDS = Math.floor(Date.parse("2026-11-10T17:43:42.000Z") / 1000);
-
 type GapDb = Prisma.TransactionClient;
 
-/** A refund the app did not note: before the cutover, or in the window until #4493. One made at or after #4493 is the app's. */
-function missedBeforeAppRaisedItsNote(
-  refund: { stripeCreatedAt: Date | null; createdAt: Date },
-  cutoverSeconds: number | null,
-): boolean {
-  if (!madeSinceCardRefundNoteCutover(refund, cutoverSeconds)) return true;
-  const madeAt = refund.stripeCreatedAt ?? refund.createdAt;
-  return Math.floor(madeAt.getTime() / 1000) < CREDIT_RELEASE_REFUND_NOTE_SINCE_SECONDS;
-}
+/** The app has asked Xero for this refund's own note and has not finished sending it. */
+const OWN_NOTE_STILL_QUEUED = ["PENDING", "RUNNING"] as const;
 
 interface HistoricalCardRefundOtherNote {
   creditNoteId: string;
@@ -71,7 +56,7 @@ export interface HistoricalCardRefundGap {
   refundAmountCents: number;
   /** This refund's amount less its own notes and less what a failed refund's note already answers. */
   ownGapCents: number;
-  /** Cash a refund note may answer, less notes that can cover a card refund. A bank hand-back or paid-another-way note is left out. Shared by every refund on the payment. */
+  /** Cash a refund note may answer, less the one coverage figure, leaving out a hand-back or a refund-request note. A paid-another-way note stays in. Shared by every refund on the payment. */
   paymentGapCents: number;
   /**
    * What a missing-note finding asks to record: this refund's own gap, or the
@@ -131,14 +116,15 @@ export async function readHistoricalCardRefundGaps(
     orderBy: [{ createdAt: "asc" }, { stripeRefundId: "asc" }],
   });
   const counted = refunds.filter((refund) => isRecordedRefundStatus(refund.status) && refund.amountCents > 0);
-  // A bank payment with no recorded card refund has nothing for this pass to
-  // list. The cutover is read only to split those refunds, and reading it here
-  // would abort the booking's ordinary findings when that read cannot run.
+  // A bank payment with no recorded card refund has nothing for this pass to list.
   if (counted.length === 0) return [];
-  const cutoverSeconds = await cardRefundNoteCutoverSeconds(db);
-  const historical = counted.filter(
-    (refund) => refund.stripePaymentIntentId !== null && missedBeforeAppRaisedItsNote(refund, cutoverSeconds),
-  );
+  const historical: typeof counted = [];
+  for (const refund of counted) {
+    if (refund.stripePaymentIntentId === null) continue;
+    // The app is about to send this refund's own note. Listing it would ask for a second one.
+    if (await ownRefundNoteStillQueued(scope.paymentId, refund.stripeRefundId, db)) continue;
+    historical.push(refund);
+  }
   if (historical.length === 0) return [];
 
   const lateCaptures = await findLateCapturePaymentIntents(
@@ -166,13 +152,14 @@ export async function readHistoricalCardRefundGaps(
     { id: scope.paymentId, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents },
     db,
   );
-  const notes = await activeRefundNotes(scope.paymentId, db);
-  // A bank hand-back's note, or a paid-another-way close's, answers that bank
-  // cash. Counting it here hid the card refund behind a note that does not cover it.
-  const covering = notes.filter((note) => !note.answersBankRecord);
-  const unreadable = covering.some((note) => note.amountCents === null);
-  const paymentCovered = covering.reduce((sum, note) => sum + (note.amountCents ?? 0), 0);
+  // The one coverage figure, then only the notes whose cash is not in that
+  // eligible figure (a hand-back, a refund request). A paid-another-way close
+  // that took a note is in the eligible figure, so its note stays in the cover.
+  const cover = await readCardRefundPaymentCover(scope.paymentId, db);
+  const unreadable = cover.unreadable;
+  const paymentCovered = cover.coveredCents;
   const paymentGapCents = eligibleCashCents - paymentCovered;
+  const covering = cover.notes;
   const decoration = options?.decorate ? await decorateLockAndZone() : null;
 
   // One payment has one remainder. Older refunds take it first, so the amounts
@@ -240,18 +227,37 @@ async function ownNoteIdsOf(paymentId: string, stripeRefundId: string, db: Pick<
   return new Set(rows.flatMap((row) => (row.xeroObjectId ? [row.xeroObjectId] : [])));
 }
 
-function namesBankRecord(value: unknown): boolean {
+/** A hand-back or a refund-request settlement. That cash is not in the eligible figure. A paid-another-way close is, so its note is not named here. */
+function namesCashOutsideEligible(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return (
     (typeof record.handBackTaskId === "string" && record.handBackTaskId.length > 0) ||
-    (typeof record.paidAnotherWayTaskId === "string" && record.paidAnotherWayTaskId.length > 0) ||
     (typeof record.refundRequestId === "string" && record.refundRequestId.length > 0)
   );
 }
 
-/** Credit notes whose create row, or hand-made link, names a bank refund rather than a card refund. */
-async function bankRecordCreditNoteIds(
+/** The app has this refund's own note queued or in flight, so the repair must not ask for another. */
+async function ownRefundNoteStillQueued(
+  paymentId: string,
+  stripeRefundId: string,
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
+): Promise<boolean> {
+  const row = await db.xeroSyncOperation.findFirst({
+    where: {
+      AND: [cardRefundNoteRowsWhere(paymentId, stripeRefundId), { status: { in: [...OWN_NOTE_STILL_QUEUED] }, manuallyResolvedAt: null }],
+    },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
+interface CoverNote extends HistoricalCardRefundOtherNote {
+  outsideEligibleCash: boolean;
+}
+
+/** Credit notes whose create row names a hand-back or a refund request, not a paid-another-way close. */
+async function outsideEligibleCreditNoteIds(
   paymentId: string,
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
 ): Promise<Set<string>> {
@@ -269,9 +275,7 @@ async function bankRecordCreditNoteIds(
   for (const row of rows) {
     if (!row.xeroObjectId) continue;
     const parsed = parsePaymentCreditNoteRetryInput(row);
-    if (parsed?.kind === "refund" && (parsed.handBackTaskId || parsed.paidAnotherWayTaskId || parsed.refundRequestId)) {
-      ids.add(row.xeroObjectId);
-    }
+    if (parsed?.kind === "refund" && (parsed.handBackTaskId || parsed.refundRequestId)) ids.add(row.xeroObjectId);
   }
   return ids;
 }
@@ -279,22 +283,82 @@ async function bankRecordCreditNoteIds(
 async function activeRefundNotes(
   paymentId: string,
   db: Pick<Prisma.TransactionClient, "xeroObjectLink" | "xeroSyncOperation">,
-): Promise<Array<HistoricalCardRefundOtherNote & { answersBankRecord: boolean }>> {
+): Promise<CoverNote[]> {
   const links = await db.xeroObjectLink.findMany({
     where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId, active: true },
     select: { xeroObjectId: true, xeroObjectNumber: true, metadata: true },
   });
-  const bankNoteIds = await bankRecordCreditNoteIds(paymentId, db);
-  const notes: Array<HistoricalCardRefundOtherNote & { answersBankRecord: boolean }> = [];
+  const outsideIds = await outsideEligibleCreditNoteIds(paymentId, db);
+  const notes: CoverNote[] = [];
   for (const link of links) {
     notes.push({
       creditNoteId: link.xeroObjectId,
       creditNoteNumber: link.xeroObjectNumber,
       amountCents: await recoverRefundCreditNoteLinkAmountCents(paymentId, link, db),
-      answersBankRecord: namesBankRecord(link.metadata) || bankNoteIds.has(link.xeroObjectId),
+      outsideEligibleCash: namesCashOutsideEligible(link.metadata) || outsideIds.has(link.xeroObjectId),
     });
   }
   return notes;
+}
+
+/**
+ * What refund notes already cover on this payment, on the one coverage figure
+ * (`readResolvedRefundCreditNoteCoverage` plus `sumRefundCreditNoteCoverageCents`),
+ * less a hand-back or a refund-request note. A paid-another-way note stays in,
+ * and so does a note resolved by hand that has no active link. An amount that
+ * figure cannot read is unreadable: the repair says maybe covered.
+ */
+async function readCardRefundPaymentCover(
+  paymentId: string,
+  db: GapDb,
+): Promise<{ coveredCents: number; unreadable: boolean; notes: HistoricalCardRefundOtherNote[] }> {
+  const resolved = await readResolvedRefundCreditNoteCoverage(paymentId, db);
+  const gross = await sumRefundCreditNoteCoverageCents(paymentId, resolved, db);
+  const links = await activeRefundNotes(paymentId, db);
+  const noted = await refundNoteIdSets(paymentId, db);
+  const rows = await db.xeroSyncOperation.findMany({
+    where: { ...paymentRefundNoteCreateRowsWhere(paymentId), manuallyResolvedAt: { not: null } },
+    select: {
+      id: true,
+      requestPayload: true,
+      responsePayload: true,
+      correlationKey: true,
+      idempotencyKey: true,
+      xeroObjectId: true,
+      xeroObjectNumber: true,
+    },
+  });
+  const resolvedNotes: CoverNote[] = [];
+  for (const row of rows) {
+    if (row.xeroObjectId && (noted.active.has(row.xeroObjectId) || noted.cancelled.has(row.xeroObjectId))) continue;
+    if (!countsTowardRefundNoteCoverage(row)) continue;
+    const parsed = parsePaymentCreditNoteRetryInput(row);
+    if (!parsed) {
+      resolvedNotes.push({
+        creditNoteId: row.xeroObjectId ?? row.id,
+        creditNoteNumber: row.xeroObjectNumber,
+        amountCents: null,
+        outsideEligibleCash: false,
+      });
+      continue;
+    }
+    if (parsed.kind !== "refund") continue;
+    resolvedNotes.push({
+      creditNoteId: row.xeroObjectId ?? row.id,
+      creditNoteNumber: row.xeroObjectNumber,
+      amountCents: parsed.amountCents,
+      outsideEligibleCash: Boolean(parsed.handBackTaskId || parsed.refundRequestId),
+    });
+  }
+  const outsideCents = [...links, ...resolvedNotes]
+    .filter((note) => note.outsideEligibleCash)
+    .reduce((sum, note) => sum + (note.amountCents ?? 0), 0);
+  const covering = [...links, ...resolvedNotes].filter((note) => !note.outsideEligibleCash);
+  return {
+    coveredCents: Math.max(0, gross - outsideCents),
+    unreadable: resolved.unreadableOperationIds.length > 0 || covering.some((note) => note.amountCents === null),
+    notes: covering.map(({ creditNoteId, creditNoteNumber, amountCents }) => ({ creditNoteId, creditNoteNumber, amountCents })),
+  };
 }
 
 /** The lock date as a club calendar day, or unknown when Xero could not be read. Never throws. */
