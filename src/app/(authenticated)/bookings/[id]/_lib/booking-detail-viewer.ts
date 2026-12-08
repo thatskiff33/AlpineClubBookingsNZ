@@ -120,6 +120,21 @@ export function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): bool
   return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
 }
 
+/**
+ * The #5459 entitlement filter for `loadBookingDetail`'s `onlyIf`.
+ *
+ * Undefined for a full admin or anyone with bookings-area view, who may open
+ * any live booking. For everyone else, the owner-or-guest filter, so a booking
+ * they may not open matches nothing and loads no relations. One spelling for
+ * the booking page (`resolveBookingDetailEntry`) and the invoice download.
+ */
+export function bookingDetailEntitlementFilter(
+  user: BookingDetailSession["user"],
+): Prisma.BookingWhereInput | undefined {
+  if (hasAdminAccess(user) || canViewBookingsAsAdmin(user)) return undefined;
+  return bookingOwnerOrGuestWhere(user.id);
+}
+
 export type BookingDetailViewer = ReturnType<typeof resolveBookingDetailViewer>;
 
 /**
