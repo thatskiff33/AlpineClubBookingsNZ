@@ -77,12 +77,8 @@ export async function DELETE(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
-  if (inactiveResponse) {
-    return inactiveResponse;
-  }
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
+  if (inactiveResponse) return inactiveResponse;
 
   const { id: bookingId, guestId } = await params;
   const ipAddress = getClientIp(request);

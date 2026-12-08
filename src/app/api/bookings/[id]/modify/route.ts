@@ -92,12 +92,8 @@ export async function PUT(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
-  if (inactiveResponse) {
-    return inactiveResponse;
-  }
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
+  if (inactiveResponse) return inactiveResponse;
 
   const { id: bookingId } = await params;
 

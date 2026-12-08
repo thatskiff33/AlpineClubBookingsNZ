@@ -121,9 +121,7 @@ export async function POST(request: NextRequest) {
       const previewRefusal = await refuseWhilePreviewing(session.user.id);
       if (previewRefusal) return previewRefusal;
       const inactiveResponse = await requireActiveSessionUser(session.user.id);
-      if (inactiveResponse && !isAuthorizedCron) {
-        return inactiveResponse;
-      }
+      if (inactiveResponse && !isAuthorizedCron) return inactiveResponse;
 
       if (!inactiveResponse) {
         isAdmin = hasAdminAccess(session.user);

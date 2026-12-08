@@ -2,10 +2,7 @@ import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
-import {
-  bookingOwner,
-  bookingOwnerProviderMetadata,
-} from "@/lib/booking-owner";
+import { bookingOwner, bookingOwnerProviderMetadata } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { getDefaultLodgeId } from "@/lib/lodges";

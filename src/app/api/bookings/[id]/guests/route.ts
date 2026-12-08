@@ -31,9 +31,7 @@ import {
 } from "@/lib/capacity";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
-import {
-  type SeasonRateData,
-} from "@/lib/pricing";
+import type { SeasonRateData } from "@/lib/pricing";
 import {
   assertMembershipTypeBookingAllowed,
   getMembershipTypeBookingPolicyErrorBody,

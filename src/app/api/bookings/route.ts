@@ -112,7 +112,6 @@ import {
   resolveFamilyPhase,
   type FamilyFirstOptions,
 } from "@/lib/member-guest-family-first";
-import { AdultMemberHostingRequiredError } from "@/lib/adult-member-hosting-refusal";
 import { requiresAdultSupervisionReview } from "@/lib/booking-review";
 import { hasPresentAdult } from "@/lib/adult-supervision";
 import {
@@ -136,7 +135,7 @@ import { clubTime } from "@/lib/club-time/server";
 import { resolveOptionalActiveLodgeId } from "@/lib/lodges";
 import { aggregatePolicyExceptionViolations } from "@/lib/booking-policy-exceptions";
 import { evaluateProposedAdultMemberHosting } from "@/lib/adult-member-hosting-proposed";
-import { buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
+import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import {
   hasAccessRole,
   hasAdminAccess,

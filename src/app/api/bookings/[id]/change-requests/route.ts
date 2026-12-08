@@ -152,10 +152,8 @@ export async function POST(
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) return inactiveResponse;
-  const previewRefusal = await refuseWhilePreviewing(session.user.id);
-  if (previewRefusal) return previewRefusal;
   // Issue #1313 (option A2): a Booking Officer (bookings:edit) resolves to ADMIN,
   // gaining the same authority and admin-on-behalf edit policy as a Full Admin;
   // member/read-only stay USER.
