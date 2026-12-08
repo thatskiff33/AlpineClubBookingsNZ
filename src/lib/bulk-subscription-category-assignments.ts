@@ -343,10 +343,10 @@ const STALE_PREVIEW_ERROR =
  * assignment and calls the single-member save with that member's own type and
  * apply-from and the preview token; one member's failure never aborts the rest.
  * Afterwards it writes ONE important-severity summary audit and runs ONE Xero
- * contact-group reconcile, for the current season only, over the members whose
- * age tier the save repaired — today's grouping follows membership type and
- * age tier, not category, so a category-only change has nothing to sync.
- * `changedMemberIds` is returned for a later grouping that does follow category.
+ * contact-group reconcile, for the current season only. While a subscription
+ * category is mapped to a Xero group (#5476) grouping follows category, so it
+ * covers every changed member; otherwise grouping follows only membership type
+ * and age tier, so it covers just the members whose age tier the save repaired.
  */
 export async function bulkSaveSubscriptionCategory(params: {
   ids: string[];
@@ -466,18 +466,21 @@ export async function bulkSaveSubscriptionCategory(params: {
   );
 
   let xeroReconcile: BulkSeasonalMembershipXeroReconcile | null = null;
-  if (ageTierRepairedMemberIds.length > 0) {
+  if (changedMemberIds.length > 0) {
     const currentSeasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
-    if (params.seasonYear === currentSeasonYear) {
-      const reconcileResult = await reconcileMembersXeroContactGroups(
-        ageTierRepairedMemberIds,
-        {
-          createdByMemberId: params.adminMemberId,
-          reason: "subscription_category_bulk",
-        },
-      );
+    const reconcileIds =
+      params.seasonYear !== currentSeasonYear
+        ? []
+        : (await db.xeroSubscriptionCategoryGroup.count()) > 0
+          ? changedMemberIds
+          : ageTierRepairedMemberIds;
+    if (reconcileIds.length > 0) {
+      const reconcileResult = await reconcileMembersXeroContactGroups(reconcileIds, {
+        createdByMemberId: params.adminMemberId,
+        reason: "subscription_category_bulk",
+      });
       xeroReconcile = {
-        attempted: ageTierRepairedMemberIds.length,
+        attempted: reconcileIds.length,
         succeeded: reconcileResult.processed,
         haltedByDailyLimit: reconcileResult.haltedByDailyLimit,
       };

@@ -31,6 +31,11 @@ type BankTransaction = {
 };
 /** #5204: part of an overpayment or prepayment applied to one invoice. */
 type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
+/**
+ * #5476: a contact group the club made in Xero. A deleted group keeps its id
+ * and its status reads DELETED, as in Xero; it takes no more contacts.
+ */
+type ContactGroup = { contactGroupID: string; name: string; status: "ACTIVE" | "DELETED"; contactIDs: string[] };
 
 export class XeroValidationError extends Error {
   readonly response;
@@ -38,6 +43,14 @@ export class XeroValidationError extends Error {
     super(message);
     this.name = "XeroValidationError";
     this.response = { statusCode: 400, body: { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred", Elements: [{ ValidationErrors: [{ Message: message }] }] } };
+  }
+}
+
+/** #5476: Xero's 404: the group, or the contact's membership of it, is not there. */
+export class XeroNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "XeroNotFoundError";
   }
 }
 
@@ -53,6 +66,7 @@ export class XeroFake {
   private cashCredits = new Map<string, CashCredit>();
   private cashAllocations = new Map<string, CashAllocation>();
   private bankTransactions = new Map<string, BankTransaction>();
+  private contactGroups = new Map<string, ContactGroup>();
   /** #5204: while set, Xero refuses to change an allocation, as after a lock date or a closed period. */
   private periodLocked = false;
   private write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
@@ -302,11 +316,54 @@ export class XeroFake {
     this.periodLocked = locked;
   }
 
+  /** #5476: the club makes a contact group in Xero by hand; the app never creates one. */
+  createContactGroup(name: string) {
+    const group: ContactGroup = { contactGroupID: `${this.idPrefix}contact-group-${this.contactGroups.size + 1}`, name, status: "ACTIVE", contactIDs: [] };
+    this.contactGroups.set(group.contactGroupID, group);
+    return structuredClone(group);
+  }
+
+  /** #5476: the club deletes the group in Xero. Its contacts leave it with it. */
+  deleteContactGroup(contactGroupID: string) {
+    const group = this.get(this.contactGroups, contactGroupID);
+    group.status = "DELETED";
+    group.contactIDs = [];
+  }
+
+  private activeGroup(contactGroupID: string) {
+    const group = this.contactGroups.get(contactGroupID);
+    if (!group || group.status !== "ACTIVE") throw new XeroNotFoundError("The resource you're looking for cannot be found");
+    return group;
+  }
+
+  /**
+   * #5476: add contacts to a group. A contact already in it stays in it once;
+   * a deleted or unknown group is Xero's 404.
+   */
+  addContactsToGroup(key: string, contactGroupID: string, contactIDs: string[]) {
+    return this.write(key, ["contact-group-add", contactGroupID, contactIDs], () => {
+      const group = this.activeGroup(contactGroupID);
+      for (const contactID of contactIDs) {
+        this.get(this.contacts, contactID);
+        if (!group.contactIDs.includes(contactID)) group.contactIDs.push(contactID);
+      }
+      return { contactGroupID, contactIDs };
+    });
+  }
+
+  /** #5476: Xero's DELETE takes no key; a contact not in the group is a 404. */
+  removeContactFromGroup(contactGroupID: string, contactID: string) {
+    const group = this.activeGroup(contactGroupID);
+    if (!group.contactIDs.includes(contactID)) throw new XeroNotFoundError("The resource you're looking for cannot be found");
+    group.contactIDs = group.contactIDs.filter((id) => id !== contactID);
+  }
+
   /** Snapshots are detached: a retained read can arrive after a later void. */
   snapshot() {
     return structuredClone({
       contacts: [...this.contacts.values()], cashCredits: [...this.cashCredits.values()], cashAllocations: [...this.cashAllocations.values()], payments: [...this.payments.values()], allocations: [...this.allocations.values()],
       bankTransactions: [...this.bankTransactions.values()],
+      contactGroups: [...this.contactGroups.values()],
       invoices: [...this.invoices.values()].map(i => ({ ...i, amountPaidCents: this.paid(i.invoiceID), amountCreditedCents: this.credited(i.invoiceID), amountDueCents: i.status === "VOIDED" ? 0 : i.totalCents - this.paid(i.invoiceID) - this.credited(i.invoiceID) })),
       creditNotes: [...this.creditNotes.values()].map(n => ({ ...n, remainingCreditCents: n.status === "VOIDED" ? 0 : this.remaining(n) })),
     });

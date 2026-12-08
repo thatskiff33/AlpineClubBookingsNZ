@@ -126,6 +126,14 @@ uncleared row pauses the overrides for every lodge, because the club has one
 Xero organisation and one GST return. A row names its booking, which
 identifies the lodge, but carries no lodge key and is never filtered by one.
 
+## Xero grouping by subscription category (#5476)
+
+`XeroSubscriptionCategoryGroup` is club-wide: it maps a club-wide
+`SubscriptionCategory` to a contact group in the club's one Xero
+organisation, beside the club-wide `XeroContactGroupRule` and
+`XeroGroupingSettings`. A member's group follows their category, which has
+no lodge, so the row carries no lodge key and is never filtered by one.
+
 ## Club-Wide Defaults With Per-Lodge Overrides
 
 `CancellationPolicy`, `MinimumStayPolicy`, and `BookingPeriod` gain a
