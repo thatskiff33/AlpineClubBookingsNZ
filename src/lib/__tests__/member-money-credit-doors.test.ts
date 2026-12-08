@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
   credits: [] as CreditRow[],
   events: [] as JournalEvent[],
   lines: [] as MoneyLine[],
-  obligations: new Map<string, { id: string }>(),
+  obligations: new Map<string, { id: string; debtorKind: string; memberId: string | null }>(),
   bookings: new Map<string, { lodgeId: string }>(),
 }));
 
@@ -76,7 +76,7 @@ interface Application {
   amountCents: number;
   reversesApplicationId: string | null;
   reversedBy: { id: string } | null;
-  sourceLine: { id: string; creditLotId: string | null };
+  sourceLine: { id: string; creditLotId: string | null; memberId: string | null };
   obligation: { obligationKey: string };
 }
 
@@ -131,7 +131,10 @@ const db = {
   },
   memberMoneyObligation: {
     findUnique: async ({ where }: { where: { obligationKey: string } }) => state.obligations.get(where.obligationKey) ?? null,
+    findFirst: async ({ where }: { where: { obligationKey: { startsWith: string } } }) =>
+      [...state.obligations.entries()].find(([key]) => key.startsWith(where.obligationKey.startsWith))?.[1] ?? null,
   },
+  memberMoneySourceLink: { findMany: async () => [] },
   booking: {
     findUnique: async ({ where }: { where: { id: string } }) => state.bookings.get(where.id) ?? null,
   },
@@ -166,8 +169,8 @@ function credit(row: Partial<CreditRow> & Pick<CreditRow, "id" | "memberId" | "a
   };
 }
 
-function charge(bookingId: string, lodgeId = "lodge-1") {
-  state.obligations.set(memberMoneyEventKeys.bookingCharge(bookingId), { id: `obligation-${bookingId}` });
+function charge(bookingId: string, lodgeId = "lodge-1", memberId = "m1") {
+  state.obligations.set(memberMoneyEventKeys.bookingCharge(bookingId), { id: `obligation-${bookingId}`, debtorKind: "MEMBER", memberId });
   state.bookings.set(bookingId, { lodgeId });
 }
 
@@ -188,7 +191,7 @@ function applicationEvent(rowId: string, bookingId: string, applications: Applic
 
 const openApp = (id: string, bookingId: string, cents: number, lotId = "lot-1"): Application => ({
   id, applicationKey: `credit:${id}|${id}|booking-charge:${bookingId}`, amountCents: cents, reversesApplicationId: null, reversedBy: null,
-  sourceLine: { id: `line-${id}`, creditLotId: lotId }, obligation: { obligationKey: memberMoneyEventKeys.bookingCharge(bookingId) },
+  sourceLine: { id: `line-${id}`, creditLotId: lotId, memberId: "m1" }, obligation: { obligationKey: memberMoneyEventKeys.bookingCharge(bookingId) },
 });
 
 beforeEach(() => {
@@ -286,7 +289,7 @@ describe("credit doors", () => {
       { ...openApp("app-reverse", bookingId, 10), reversesApplicationId: "app-a" },
       { ...openApp("app-reversed", bookingId, 10), reversedBy: { id: "later" } },
       { ...openApp("app-other", bookingId, 10), obligation: { obligationKey: "booking-charge:other" } },
-      { ...openApp("app-nolot", bookingId, 10), sourceLine: { id: "line-nolot", creditLotId: null } },
+      { ...openApp("app-nolot", bookingId, 10), sourceLine: { id: "line-nolot", creditLotId: null, memberId: "m1" } },
       { ...openApp("app-keep", bookingId, 20), applicationKey: "credit:app-keep|missing:keep|tail" },
     ]));
     state.events.push({ eventKey: memberMoneyEventKeys.credit("row-empty"), kind: "CREDIT_APPLICATION", origin: "APP", journal: null });
@@ -332,10 +335,10 @@ describe("credit doors", () => {
     expect(reversed).toHaveBeenCalledWith(db, journal, expect.objectContaining({ reversesJournalId: "j-c1", origin: "APP" }));
   });
 
-  it("after a charge, posts each still-unjournaled application once under the member lock, in member order", async () => {
+  it("after a charge, posts each still-unjournaled application of the charge's debtor once, every member locked in order", async () => {
     expect(await postUnjournaledBookingCreditApplications(db, inactive, "b1")).toBeUndefined();
     expect(await postUnjournaledBookingCreditApplications(db, journal, "b1")).toBeUndefined();
-    charge("b1");
+    charge("b1", "lodge-1", "m-a");
     lot("m-b", "lot-b", 5_000);
     lot("m-a", "lot-a", 5_000);
     state.credits.push(
@@ -346,7 +349,22 @@ describe("credit doors", () => {
     state.events.push({ eventKey: memberMoneyEventKeys.credit("done"), kind: "CREDIT_APPLICATION", origin: "APP", journal: null });
     await postUnjournaledBookingCreditApplications(db, journal, "b1");
     expect(locked.mock.calls.map((call) => call[0])).toEqual(["m-a", "m-b"]);
-    expect(posted.mock.calls.map((call) => (call[2] as { eventKey: string }).eventKey)).toEqual(["credit:pend-b", "credit:pend-a"]);
+    // m-b is not the charge's debtor (a merge or owner move): the store would refuse it, so it is skipped.
+    expect(posted.mock.calls.map((call) => (call[2] as { eventKey: string }).eventKey)).toEqual(["credit:pend-a"]);
+  });
+
+  it("skips a merged member: an application or give-back against the other member's charge or lines, and a superseded charge", async () => {
+    charge("b-merged", "lodge-1", "m-loser");
+    lot("m1", "lot-m", 5_000);
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-merged", reason: "apply" })).toBe("merged member");
+    charge("b-succeeded");
+    state.obligations.set(`${memberMoneyEventKeys.bookingCharge("b-succeeded")}|for|MEMBER|m1`, { id: "successor", debtorKind: "MEMBER", memberId: "m1" });
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a2", cents: 100, bookingId: "b-succeeded", reason: "apply" })).toBe("merged member");
+    charge("b-lines");
+    state.credits.push(credit({ id: "moved", memberId: "m1", amountCents: -500, type: "BOOKING_APPLIED", appliedToBookingId: "b-lines" }));
+    state.events.push(applicationEvent("moved", "b-lines", [{ ...openApp("app-loser", "b-lines", 500), sourceLine: { id: "line-loser", creditLotId: "lot-1", memberId: "m-loser" } }]));
+    expect(await postMemberCreditGiveBack(db, journal, { memberId: "m1", memberCreditId: "g1", cents: 100, bookingId: "b-lines", reason: "back" })).toBe("merged member");
+    expect(posted).not.toHaveBeenCalled();
   });
 });
 

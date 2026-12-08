@@ -1,4 +1,4 @@
-import type { CreditType, MemberMoneyOrigin, Prisma } from "@prisma/client";
+import type { CreditType, MemberMoneyDebtorKind, MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -7,12 +7,14 @@ import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
+import { restoreLinkProblems } from "./credit-caps";
 import type { CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
 import { planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
-import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys } from "./keys";
+import { CREDIT_EVENT_KEY_PREFIX, memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
+import { collectExceedsLiveCharge } from "./store";
 
 /**
  * THE APP'S CREDIT DOORS (#4517, Ledger M5b). The only production caller of `planCreditGrant`,
@@ -22,7 +24,10 @@ import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
  * the later back-post (M9). A cap refusal is never caught: it rolls the caller's credit write back.
  *
  * Lot slices are this module's, in `CREDIT_LOT_USE_ORDER` (`INV-MONEY-054`). The builders do not order.
- * A restore links each negative `BOOKING_APPLIED` row and no give-back (`INV-MONEY-055`).
+ * A restore links each negative `BOOKING_APPLIED` row and no give-back (`INV-MONEY-055`). The live-charge
+ * and restore-link skips ask the store's own rules (`collectExceedsLiveCharge`, `restoreLinkProblems`), so a
+ * skip cannot drift from what the store would refuse. After a member merge the journal still names the
+ * merged-away member, so a door that would spend, release or collect against that member's lines skips.
  */
 
 /** Why a credit row was left out of the journal. The census reports the same words. */
@@ -35,6 +40,7 @@ export const CREDIT_SKIP_REASONS = [
   "unposted grant",
   "unjournaled give-back",
   "over the live charge",
+  "merged member",
 ] as const;
 export type CreditSkipReason = (typeof CREDIT_SKIP_REASONS)[number];
 
@@ -67,12 +73,32 @@ async function creditRowsInUseOrder<S extends Prisma.MemberCreditSelect>(
   return db.memberCredit.findMany({ where, orderBy: [...CREDIT_LOT_USE_ORDER], select });
 }
 
-async function chargeObligationExists(db: Db, bookingId: string): Promise<boolean> {
-  const obligation = await db.memberMoneyObligation.findUnique({
-    where: { obligationKey: memberMoneyEventKeys.bookingCharge(bookingId) },
+/** The booking's root charge obligation: its debtor, and whether a member merge's successor has replaced it. */
+interface ChargeFact {
+  debtorKind: MemberMoneyDebtorKind;
+  memberId: string | null;
+  superseded: boolean;
+}
+
+async function chargeObligationFact(db: Db, bookingId: string): Promise<ChargeFact | null> {
+  const obligationKey = memberMoneyEventKeys.bookingCharge(bookingId);
+  const obligation = await db.memberMoneyObligation.findUnique({ where: { obligationKey }, select: { debtorKind: true, memberId: true } });
+  if (!obligation) return null;
+  const successor = await db.memberMoneyObligation.findFirst({
+    where: { obligationKey: { startsWith: memberMoneyApplicationKeys.successorPrefix(obligationKey) } },
     select: { id: true },
   });
-  return obligation !== null;
+  return { ...obligation, superseded: successor !== null };
+}
+
+/**
+ * An application collects the root charge, which must name the spending member. A merge leaves it
+ * naming the merged-away member until a collection posts a successor; the store refuses either.
+ */
+export function chargeDebtorSkip(charge: ChargeFact | null, memberId: string): "no charge obligation" | "merged member" | null {
+  if (!charge) return "no charge obligation";
+  if (charge.superseded || charge.debtorKind !== "MEMBER" || charge.memberId !== memberId) return "merged member";
+  return null;
 }
 
 async function bookingPlace(db: Db, bookingId: string): Promise<{ bookingId: string; lodgeId: string }> {
@@ -151,7 +177,11 @@ export function applicationCollectionSkip(input: {
   applicationCents: number;
 }): "unjournaled give-back" | "over the live charge" | null {
   if (input.unjournaledGiveBack) return "unjournaled give-back";
-  if (input.collectedCents + input.applicationCents > input.liveChargeCents) return "over the live charge";
+  if (collectExceedsLiveCharge({
+    beforeCents: input.collectedCents,
+    afterCents: input.collectedCents + input.applicationCents,
+    liveChargeCents: input.liveChargeCents,
+  })) return "over the live charge";
   return null;
 }
 
@@ -162,6 +192,8 @@ interface OpenApplication {
   sourceLineId: string;
   creditLotId: string;
   obligationKey: string;
+  /** The member the application's credit line names. A merge moves the row, never the line. */
+  memberId: string | null;
   /** The credit row whose journal posted it, for ordering keeps with the application they continue. */
   rowId: string;
 }
@@ -189,7 +221,7 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
     select: { eventKey: true, journal: { select: { applications: { select: {
       id: true, applicationKey: true, amountCents: true, reversesApplicationId: true,
       reversedBy: { select: { id: true } },
-      sourceLine: { select: { id: true, creditLotId: true } },
+      sourceLine: { select: { id: true, creditLotId: true, memberId: true } },
       obligation: { select: { obligationKey: true } },
     } } } } },
   });
@@ -204,7 +236,8 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
       if (!application.sourceLine.creditLotId) continue;
       open.push({
         id: application.id, applicationKey: application.applicationKey, amountCents: application.amountCents,
-        sourceLineId: application.sourceLine.id, creditLotId: application.sourceLine.creditLotId, obligationKey, rowId,
+        sourceLineId: application.sourceLine.id, creditLotId: application.sourceLine.creditLotId, obligationKey,
+        memberId: application.sourceLine.memberId, rowId,
       });
     }
   }
@@ -216,8 +249,17 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
   return open.sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
 }
 
-/** Release oldest open applications until `cents` is covered. The last, partial slice sets `keepCents`. */
-export function releasesForGiveBack(open: readonly OpenApplication[], cents: number): { releases: CreditRelease[] } | { skip: "over give-back" } {
+/**
+ * Release oldest open applications until `cents` is covered. The last, partial slice sets `keepCents`.
+ * An open application whose line names another member (a merge) skips the whole give-back: releasing
+ * it would return credit to `memberId` on a booking where the journal applied none of theirs.
+ */
+export function releasesForGiveBack(
+  open: readonly OpenApplication[],
+  cents: number,
+  memberId: string,
+): { releases: CreditRelease[] } | { skip: "over give-back" | "merged member" } {
+  if (open.some((application) => application.memberId !== memberId)) return { skip: "merged member" };
   let need = cents;
   const releases: CreditRelease[] = [];
   for (const application of open) {
@@ -234,49 +276,30 @@ export function releasesForGiveBack(open: readonly OpenApplication[], cents: num
   return { releases };
 }
 
-interface AppliedRowLink {
-  id: string;
-  /** A posted forward application of this member on this booking. A give-back is not one. */
-  restorable: boolean;
-}
+type RestoreLinks = { ids: string[] } | { skip: "unrestorable link" };
 
-/** Link every negative applying row, or none: one unrestorable row skips the restore. */
-export function restoreLinkIds(rows: readonly AppliedRowLink[]): { ids: string[] } | { skip: "unrestorable link" } {
-  if (rows.length === 0 || rows.some((row) => !row.restorable)) return { skip: "unrestorable link" };
-  return { ids: rows.map((row) => row.id) };
-}
-
-async function appliedRowLinks(db: Db, memberId: string, bookingId: string): Promise<AppliedRowLink[]> {
+/**
+ * Link every negative applying row, or none. The store's own rule decides (`restoreLinkProblems`):
+ * a give-back, an unposted row, another member's line or a row already restored skips the restore.
+ */
+async function restoreLinks(db: Db, memberId: string, bookingId: string): Promise<RestoreLinks> {
   const rows = await creditRowsInUseOrder(db, {
     memberId, appliedToBookingId: bookingId, type: "BOOKING_APPLIED", amountCents: { lt: 0 },
   }, { id: true });
-  if (rows.length === 0) return [];
-  const events = await db.memberMoneyEvent.findMany({
-    where: { eventKey: { in: rows.map((row) => memberMoneyEventKeys.credit(row.id)) } },
-    select: { eventKey: true, kind: true, journal: { select: {
-      applications: { where: { reversesApplicationId: { not: null } }, select: { id: true }, take: 1 },
-      lines: { where: { account: "MEMBER_CREDIT", side: "DEBIT", bookingId, memberId }, select: { id: true }, take: 1 },
-    } } },
-  });
-  const byKey = new Map(events.map((event) => [event.eventKey, event]));
-  return rows.map((row) => {
-    const event = byKey.get(memberMoneyEventKeys.credit(row.id));
-    const restorable = event?.kind === "CREDIT_APPLICATION"
-      && (event.journal?.applications.length ?? 0) === 0
-      && (event.journal?.lines.length ?? 0) > 0;
-    return { id: row.id, restorable };
-  });
+  if (rows.length === 0) return { skip: "unrestorable link" };
+  const ids = rows.map((row) => row.id);
+  return (await restoreLinkProblems(db, memberId, bookingId, ids)).length > 0 ? { skip: "unrestorable link" } : { ids };
 }
 
 /** One census walk shares these reads. A door call passes an empty cache. */
 interface ReadCache {
   lots: Map<string, Promise<LotFact[]>>;
   giveBack: Map<string, Promise<boolean>>;
-  charge: Map<string, Promise<boolean>>;
+  charge: Map<string, Promise<ChargeFact | null>>;
   collected: Map<string, Promise<number>>;
   live: Map<string, Promise<number>>;
   open: Map<string, Promise<OpenApplication[]>>;
-  links: Map<string, Promise<AppliedRowLink[]>>;
+  links: Map<string, Promise<RestoreLinks>>;
 }
 
 function emptyReadCache(): ReadCache {
@@ -312,7 +335,8 @@ async function collectedOnBooking(db: Db, bookingId: string): Promise<number> {
 
 /** Lots, then the two checks that must skip instead of refusing the caller's transaction. */
 async function drawApplication(db: Db, memberId: string, bookingId: string, cents: number, cache: ReadCache): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
-  if (!(await cachedCreditRead(cache.charge, bookingId, () => chargeObligationExists(db, bookingId)))) return { skip: "no charge obligation" };
+  const debtorSkip = chargeDebtorSkip(await cachedCreditRead(cache.charge, bookingId, () => chargeObligationFact(db, bookingId)), memberId);
+  if (debtorSkip) return { skip: debtorSkip };
   const drawn = slicesFromLots(await cachedCreditRead(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
   if ("skip" in drawn) return drawn;
   const block = applicationCollectionSkip({
@@ -342,7 +366,7 @@ export async function postMemberCreditGrant(
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
   if (input.rule === "R09") {
-    if (!(await chargeObligationExists(db, input.bookingId))) return skipped("no charge obligation", input.memberCreditId);
+    if (!(await chargeObligationFact(db, input.bookingId))) return skipped("no charge obligation", input.memberCreditId);
     const booking = await bookingPlace(db, input.bookingId);
     await postMemberMoneyEvent(db, posting, planCreditGrant({
       memberId: input.memberId, memberCreditId: input.memberCreditId, cents: input.cents, origin: "APP",
@@ -386,7 +410,7 @@ export async function postMemberCreditGiveBack(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
-  const drawn = releasesForGiveBack(await openApplications(db, input.memberId, input.bookingId), input.cents);
+  const drawn = releasesForGiveBack(await openApplications(db, input.memberId, input.bookingId), input.cents, input.memberId);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditGiveBack({
@@ -403,7 +427,7 @@ export async function postMemberCreditRestore(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
-  const linked = restoreLinkIds(await appliedRowLinks(db, input.memberId, input.bookingId));
+  const linked = await restoreLinks(db, input.memberId, input.bookingId);
   if ("skip" in linked) return skipped(linked.skip, input.restoreRowId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditRestore({
@@ -534,7 +558,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
 
 async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache): Promise<CreditSkipReason> {
   if (creditClass === "grant" && row.sourceBookingId) {
-    return (await cachedCreditRead(cache.charge, row.sourceBookingId, () => chargeObligationExists(db, row.sourceBookingId!)))
+    return (await cachedCreditRead(cache.charge, row.sourceBookingId, () => chargeObligationFact(db, row.sourceBookingId!)))
       ? "unposted grant" : "no charge obligation";
   }
   if (creditClass === "application" && row.appliedToBookingId) {
@@ -546,12 +570,13 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     const drawn = releasesForGiveBack(
       await cachedCreditRead(cache.open, key, () => openApplications(db, row.memberId, row.appliedToBookingId!)),
       row.amountCents,
+      row.memberId,
     );
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "restore" && row.restoredFromBookingId) {
     const key = `${row.memberId}\0${row.restoredFromBookingId}`;
-    const linked = restoreLinkIds(await cachedCreditRead(cache.links, key, () => appliedRowLinks(db, row.memberId, row.restoredFromBookingId!)));
+    const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, row.restoredFromBookingId!));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
   return "unposted grant";

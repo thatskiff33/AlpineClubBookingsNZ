@@ -5,7 +5,7 @@
  * cannot take still commits with no event. Ordinary Vitest runs skip the file. It uses the
  * guarded race database, like `booking-ledger-credit-sync.realdb.test.ts`.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -14,6 +14,8 @@ import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const MEMBER_ID = "m5b-member";
+/** The member a merge keeps. `MEMBER_ID` is the one merged away. */
+const WINNER_ID = "m5b-winner";
 const OFFICER_ID = "m5b-officer";
 const LODGE_ID = "m5b-lodge";
 const BOOKING_ID = "m5b-booking";
@@ -48,6 +50,7 @@ let memberMoneyEventKeys: typeof import("@/lib/member-money").memberMoneyEventKe
 let planBookingChargeEvent: typeof import("@/lib/member-money/internal/booking-charges").planBookingChargeEvent;
 let planCreditApplication: typeof import("@/lib/member-money/internal/credit-plan").planCreditApplication;
 let postUnjournaledBookingCreditApplications: typeof import("@/lib/member-money/doors").postUnjournaledBookingCreditApplications;
+let postMemberMergeTransfer: typeof import("@/lib/member-money/doors").postMemberMergeTransfer;
 
 async function creditEvents(id: string) {
   return prisma.memberMoneyEvent.findMany({
@@ -87,7 +90,7 @@ async function releaseMemberJournals(): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
       SELECT DISTINCT l."journalId", j."eventId" FROM "MemberMoneyLine" l
-      JOIN "MemberMoneyJournal" j ON j.id = l."journalId" WHERE l."memberId" = ${MEMBER_ID}`;
+      JOIN "MemberMoneyJournal" j ON j.id = l."journalId" WHERE l."memberId" IN (${MEMBER_ID}, ${WINNER_ID})`;
     if (rows.length === 0) return;
     const journals = rows.map((row) => row.journalId);
     const events = rows.map((row) => row.eventId);
@@ -107,7 +110,8 @@ async function clean(): Promise<void> {
   await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
   await releaseMemberJournals();
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
-  await prisma.memberCredit.deleteMany({ where: { OR: [{ memberId: MEMBER_ID }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] } });
+  await prisma.memberCredit.deleteMany({ where: { OR: [{ memberId: { in: [MEMBER_ID, WINNER_ID] } }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] } });
+  await prisma.booking.updateMany({ where: { id: BOOKING_ID }, data: { memberId: MEMBER_ID } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.openingCreditBatch.deleteMany({ where: { batchKey: "m5b-opening" } });
@@ -124,9 +128,9 @@ async function clean(): Promise<void> {
     ({ postMemberMoneyEvent, memberMoneyEventKeys } = await import("@/lib/member-money"));
     ({ planBookingChargeEvent } = await import("@/lib/member-money/internal/booking-charges"));
     ({ planCreditApplication } = await import("@/lib/member-money/internal/credit-plan"));
-    ({ postUnjournaledBookingCreditApplications } = await import("@/lib/member-money/doors"));
-    await prisma.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } }).catch(() => undefined);
-    for (const id of [MEMBER_ID, OFFICER_ID]) {
+    ({ postUnjournaledBookingCreditApplications, postMemberMergeTransfer } = await import("@/lib/member-money/doors"));
+    await prisma.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID, WINNER_ID] } } }).catch(() => undefined);
+    for (const id of [MEMBER_ID, OFFICER_ID, WINNER_ID]) {
       await prisma.member.create({
         data: { id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Credit", lastName: "Writer", ageTier: "ADULT" },
       });
@@ -147,8 +151,43 @@ async function clean(): Promise<void> {
     await prisma.payment.deleteMany({ where: { bookingId: BOOKING_ID } });
     await prisma.booking.deleteMany({ where: { id: BOOKING_ID } });
     await prisma.lodge.deleteMany({ where: { id: LODGE_ID } });
-    await prisma.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
+    await prisma.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID, WINNER_ID] } } });
   });
+
+  /**
+   * Hold the member's credit key on one connection; start `run` on another only once the key is held,
+   * then prove it waits on that advisory key (an ungranted advisory lock in `pg_locks`), and finishes
+   * only after the holder lets go.
+   */
+  async function expectBlockedByCreditKey(run: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<void> {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    let signalHeld: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { signalHeld = resolve; });
+    const holder = prisma.$transaction(async (tx) => {
+      await lockMemberCreditLedger(MEMBER_ID, tx);
+      signalHeld();
+      await hold;
+    }, { timeout: 20_000 });
+    await held;
+    let finished = false;
+    const waiter = prisma.$transaction(async (tx) => {
+      await run(tx);
+      finished = true;
+    }, { timeout: 20_000 });
+    let waiting = 0;
+    for (let attempt = 0; attempt < 100 && waiting === 0; attempt += 1) {
+      const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      waiting = row?.waiting ?? 0;
+      if (waiting === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(waiting, "the second connection waits on an advisory key").toBeGreaterThan(0);
+    expect(finished).toBe(false);
+    release();
+    await Promise.all([holder, waiter]);
+    expect(finished).toBe(true);
+  }
 
   it("posts a reduction grant once, and a later call with a new effectiveAt does not post it again", async () => {
     await postCharge(20_000);
@@ -235,24 +274,88 @@ async function clean(): Promise<void> {
       await credit.lockMemberCreditLedger(MEMBER_ID, tx);
       await credit.createCancellationCredit(tx, MEMBER_ID, 2_000, BOOKING_ID, undefined, journal);
     });
-    let release: () => void = () => undefined;
-    const hold = new Promise<void>((resolve) => { release = resolve; });
-    const holder = prisma.$transaction(async (tx) => {
-      await lockMemberCreditLedger(MEMBER_ID, tx);
-      await hold;
-    }, { timeout: 20_000 });
-    let finished = false;
-    const waiter = prisma.$transaction(async (tx) => {
-      await credit.applyCreditToBooking(MEMBER_ID, 100, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal });
-      finished = true;
-    }, { timeout: 20_000 });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(finished).toBe(false);
-    release();
-    await Promise.all([holder, waiter]);
-    expect(finished).toBe(true);
+    await expectBlockedByCreditKey((tx) => credit.applyCreditToBooking(MEMBER_ID, 100, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
     const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
     expect(await creditEvents(applied.id)).toHaveLength(1);
+  });
+
+  it("blocks a reduction mint on the member's credit key it now takes, and posts its grant once", async () => {
+    await postCharge(20_000);
+    await prisma.bookingModification.create({ data: { id: "m5b-mod", bookingId: BOOKING_ID, memberId: OFFICER_ID, modificationType: "GUEST_REMOVE", previousData: {}, newData: {} } });
+    await expectBlockedByCreditKey((tx) => credit.createBookingModificationCredit(MEMBER_ID, 1_500, BOOKING_ID, "m5b-mod", undefined, tx, undefined, journal));
+    const row = await prisma.memberCredit.findUniqueOrThrow({ where: { sourceBookingModificationId: "m5b-mod" }, select: { id: true } });
+    expect(await creditEvents(row.id)).toHaveLength(1);
+  });
+
+  it("blocks the after-charge hook on the member's credit key, and posts the pending application once", async () => {
+    // An opening lot posts with no charge; the application before the charge is left for the hook.
+    await prisma.openingCreditBatch.create({ data: { batchKey: "m5b-opening", totalCents: 4_000, rowCount: 1, negativeCreditCountAtPost: 0, postedById: OFFICER_ID } });
+    const batch = await prisma.openingCreditBatch.findUniqueOrThrow({ where: { batchKey: "m5b-opening" }, select: { id: true } });
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.postOpeningCreditRows(tx, {
+        batchId: batch.id, approvedById: OFFICER_ID, journal,
+        credits: [{ memberId: MEMBER_ID, amountCents: 4_000, description: "Opening balance" }],
+      });
+    });
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 1_000, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    await postCharge(20_000);
+    await expectBlockedByCreditKey((tx) => postUnjournaledBookingCreditApplications(tx, journal, BOOKING_ID));
+    const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
+    expect(await creditEvents(applied.id)).toHaveLength(1);
+  });
+
+  it("after a member merge, a give-back, an application and a restore still commit and post nothing", async () => {
+    await postCharge(20_000);
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+      await credit.createCancellationCredit(tx, MEMBER_ID, 2_000, BOOKING_ID, undefined, journal);
+      await credit.applyCreditToBooking(MEMBER_ID, 1_000, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal });
+    });
+    const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
+    expect(await creditEvents(applied.id)).toHaveLength(1);
+    // The merge as `member-merge.ts` leaves it: D4's receivable transfer, the rows and the booking on the winner,
+    // and the credit lines and the root charge still naming the merged-away member.
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await postMemberMergeTransfer(tx, journal, { fromMemberId: MEMBER_ID, toMemberId: WINNER_ID, actorMemberId: OFFICER_ID });
+      await tx.memberCredit.updateMany({ where: { memberId: MEMBER_ID }, data: { memberId: WINNER_ID } });
+      await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: WINNER_ID } });
+    });
+    await prisma.$transaction((tx) => credit.giveBackAppliedCredit({
+      memberId: WINNER_ID, bookingId: BOOKING_ID, format: CLUB_FORMAT_TEST, journal,
+      description: "Given back", giveBackCentsOf: () => 400,
+    }, tx));
+    const given = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { gt: 0 } }, select: { id: true } });
+    expect(await creditEvents(given.id)).toHaveLength(0);
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(WINNER_ID, 100, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    const second = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: -100 }, select: { id: true } });
+    expect(await creditEvents(second.id)).toHaveLength(0);
+    await prisma.$transaction((tx) => credit.restoreCreditFromBooking(WINNER_ID, BOOKING_ID, tx, undefined, undefined, journal));
+    const restore = await prisma.memberCredit.findUniqueOrThrow({ where: { restoredFromBookingId: BOOKING_ID }, select: { id: true } });
+    expect(await creditEvents(restore.id)).toHaveLength(0);
+  });
+
+  it("after a member merge, the keeper's own posted credit applied to the merged booking still commits and posts nothing", async () => {
+    // The keeper's lot is posted and its own; only the root charge still names the merged-away member.
+    await postCharge(20_000);
+    await prisma.openingCreditBatch.create({ data: { batchKey: "m5b-opening", totalCents: 2_000, rowCount: 1, negativeCreditCountAtPost: 0, postedById: OFFICER_ID } });
+    const batch = await prisma.openingCreditBatch.findUniqueOrThrow({ where: { batchKey: "m5b-opening" }, select: { id: true } });
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(WINNER_ID, tx);
+      await credit.postOpeningCreditRows(tx, {
+        batchId: batch.id, approvedById: OFFICER_ID, journal,
+        credits: [{ memberId: WINNER_ID, amountCents: 2_000, description: "Opening balance" }],
+      });
+    });
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await postMemberMergeTransfer(tx, journal, { fromMemberId: MEMBER_ID, toMemberId: WINNER_ID, actorMemberId: OFFICER_ID });
+      await tx.booking.update({ where: { id: BOOKING_ID }, data: { memberId: WINNER_ID } });
+    });
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(WINNER_ID, 500, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
+    expect(await creditEvents(applied.id)).toHaveLength(0);
   });
 
   it("spends a later posted lot after a give-back, which is not itself a lot", async () => {

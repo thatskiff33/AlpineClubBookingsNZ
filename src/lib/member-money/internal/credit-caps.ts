@@ -214,7 +214,8 @@ async function applicationLotProblems(db: Db, batch: BuiltBatch): Promise<string
   return problems;
 }
 
-async function restoreLinkProblems(db: Db, memberId: string, bookingId: string, appliedIds: readonly string[]): Promise<string[]> {
+/** Why a restore may not link these applied rows; empty when it may. The credit door skips on any (`INV-MONEY-055`). */
+export async function restoreLinkProblems(db: Db, memberId: string, bookingId: string, appliedIds: readonly string[]): Promise<string[]> {
   if (appliedIds.length === 0) return [];
   const problems: string[] = [];
   // A restore link is unique per applied row, so any posted one means the row is already restored.

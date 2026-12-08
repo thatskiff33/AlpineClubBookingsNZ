@@ -1541,7 +1541,11 @@ cannot take whole is left unjournaled, its `credit:<id>` or
 `credit-restore:<id>` key unused, and the booking-ledger census names why.
 An application also stays unjournaled when a give-back on that booking was
 never journaled, or when posting it would collect more than the live charge,
-so the confirmation is not refused. Nothing already written is back-posted.
+so the confirmation is not refused. After a member merge the journal still
+names the merged-away member, so an application whose charge names another
+debtor or has a successor, and a give-back over another member's posted
+application, are skipped too (`merged member`); a restore asks the store's
+own link rule and skips where it would refuse. Nothing already written is back-posted.
 Officer grants, outside spend, Xero repairs and member merge stay for M5c.
 
 ## 11. Proposed children, in shipping order

@@ -1,15 +1,15 @@
 /**
  * The credit door's skip decisions (#4517, M5b), pure: which lots an application may spend,
- * which posted applications a give-back may release, and which rows a restore may link.
+ * which posted applications a give-back may release, and which charge an application may collect.
  * What PostgreSQL then stores is `member-money-credit-writers.realdb.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { applicationCollectionSkip, releasesForGiveBack, restoreLinkIds, slicesFromLots } from "@/lib/member-money/internal/credit-posting";
+import { applicationCollectionSkip, chargeDebtorSkip, releasesForGiveBack, slicesFromLots } from "@/lib/member-money/internal/credit-posting";
 
 const lot = (id: string, posted: boolean, remaining: number) => ({ id, posted, remaining });
 const open = (id: string, cents: number) => ({
   id, applicationKey: `credit:row|${id}|booking-charge:b1`, amountCents: cents, sourceLineId: `line-${id}`,
-  creditLotId: "lot-1", obligationKey: "booking-charge:b1", rowId: "row",
+  creditLotId: "lot-1", obligationKey: "booking-charge:b1", memberId: "m1" as string | null, rowId: "row",
 });
 
 describe("credit door skip decisions", () => {
@@ -27,14 +27,17 @@ describe("credit door skip decisions", () => {
   });
 
   it("releases oldest open applications and sets keepCents on a partial last slice", () => {
-    const drawn = releasesForGiveBack([open("a", 40), open("b", 40)], 50);
+    const drawn = releasesForGiveBack([open("a", 40), open("b", 40)], 50, "m1");
     expect("releases" in drawn && drawn.releases.map((release) => [release.applicationId, release.keepCents])).toEqual([["a", 0], ["b", 30]]);
-    expect(releasesForGiveBack([open("a", 40)], 50)).toEqual({ skip: "over give-back" });
+    expect(releasesForGiveBack([open("a", 40)], 50, "m1")).toEqual({ skip: "over give-back" });
+    expect(releasesForGiveBack([{ ...open("a", 40), memberId: "merged-away" }, open("b", 40)], 10, "m1")).toEqual({ skip: "merged member" });
   });
 
-  it("links every applying row or none", () => {
-    expect(restoreLinkIds([{ id: "a", restorable: true }, { id: "b", restorable: true }])).toEqual({ ids: ["a", "b"] });
-    expect(restoreLinkIds([{ id: "a", restorable: true }, { id: "b", restorable: false }])).toEqual({ skip: "unrestorable link" });
-    expect(restoreLinkIds([])).toEqual({ skip: "unrestorable link" });
+  it("collects only against a root charge that names the spending member", () => {
+    expect(chargeDebtorSkip(null, "m1")).toBe("no charge obligation");
+    expect(chargeDebtorSkip({ debtorKind: "MEMBER", memberId: "m1", superseded: false }, "m1")).toBeNull();
+    expect(chargeDebtorSkip({ debtorKind: "MEMBER", memberId: "merged-away", superseded: false }, "m1")).toBe("merged member");
+    expect(chargeDebtorSkip({ debtorKind: "MEMBER", memberId: "m1", superseded: true }, "m1")).toBe("merged member");
+    expect(chargeDebtorSkip({ debtorKind: "ORGANISATION", memberId: null, superseded: false }, "m1")).toBe("merged member");
   });
 });
