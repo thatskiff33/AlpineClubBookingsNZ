@@ -699,18 +699,22 @@ for an email, and it does not send the member to a second page. For an
 officer who must use an app or a passkey, this sign-in is that challenge.
 
 **What.** The options request looks up no member and stores a two-minute
-challenge with no member on it. The check consumes that challenge before it
-loads the credential, and it requires the device to verify the person. The
-answer is a ticket that lasts one minute and is stored only as a hash. The
-session is created from that ticket. Failures before a valid passkey all
-look the same, including a cancelled prompt, an unknown key, and a kiosk
+challenge with no member on it. A cross-site options request is refused
+before it can spend the address limit. The check consumes that challenge
+before it loads the credential, and it requires the device to verify the
+person. The answer is a ticket that lasts one minute, names the passkey
+that signed, and is stored only as a hash. The session is created from
+that ticket. Failures before a valid passkey all look the same, including
+a cancelled prompt, an unknown key, a two-factor lockout and a kiosk
 account. An unverified email and a forced password change are named only
-after the passkey has already worked. The two routes share an address limit
-of 10 attempts per 15 minutes. That limit is not the password throttle.
-Keys already saved keep working as a second step; they are not registered
-again. This sign-in starts the five-minute "Confirm it's you" clock. A
-factor reset, and removing a passkey, deletes any ticket still outstanding.
-A backwards counter is recorded only after the signature has been accepted.
+after the passkey has already worked. Options and the check each allow 30
+attempts per 15 minutes per address. That limit is not the password
+throttle. Keys already saved keep working as a second step; they are not
+registered again. This sign-in starts the five-minute "Confirm it's you"
+clock. Deleting a passkey deletes the tickets it issued and ends the
+sessions that signed in with it. A factor reset does the same for every
+passkey on the account. A backwards counter is recorded only after the
+signature has been accepted.
 
 **Stated limits.** The ticket travels in the JSON response; only its hash
 is stored. The challenge itself is the plaintext the browser already holds,

@@ -5,6 +5,8 @@ const {
   mockUpdate,
   mockTicketFindUnique,
   mockTicketDeleteMany,
+  mockCredentialFindUnique,
+  mockCredentialFindFirst,
   mockLoadEffectiveModuleFlags,
   mockNextAuth,
 } = vi.hoisted(() => ({
@@ -12,6 +14,8 @@ const {
   mockUpdate: vi.fn(),
   mockTicketFindUnique: vi.fn(),
   mockTicketDeleteMany: vi.fn(),
+  mockCredentialFindUnique: vi.fn(),
+  mockCredentialFindFirst: vi.fn(),
   mockLoadEffectiveModuleFlags: vi.fn(),
   mockNextAuth: vi.fn(() => ({
     handlers: {},
@@ -43,7 +47,8 @@ vi.mock("@/lib/prisma", async () => {
       },
       webAuthnChallenge: { deleteMany: vi.fn(), create: vi.fn() },
       webAuthnCredential: {
-        findUnique: vi.fn(),
+        findUnique: mockCredentialFindUnique,
+        findFirst: mockCredentialFindFirst,
         updateMany: vi.fn(),
         count: vi.fn().mockResolvedValue(1),
       },
@@ -158,13 +163,15 @@ const signingInUser = {
   twoFactorMethod: null,
 };
 
-function signIn(provider: string) {
+function signIn(provider: string, user: Record<string, unknown> = signingInUser) {
   return authConfig.callbacks.jwt?.({
     token: {},
-    user: signingInUser,
+    user,
     account: { provider },
   } as never);
 }
+
+const passkeyUser = { ...signingInUser, passkeyCredentialId: "passkey-1" };
 
 describe("passkey sign-in session (#4614)", () => {
   beforeEach(() => {
@@ -172,12 +179,14 @@ describe("passkey sign-in session (#4614)", () => {
     officerClaimsOverride.claims = null;
     mockUpdate.mockResolvedValue({ id: "member-1" });
     mockTicketDeleteMany.mockResolvedValue({ count: 1 });
+    mockCredentialFindUnique.mockResolvedValue({ id: "passkey-1", memberId: "member-1" });
+    mockCredentialFindFirst.mockResolvedValue({ id: "passkey-1" });
     mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
     signedInMember();
   });
 
   it("records PASSKEY and both verified flags after the refresh, including a required officer", async () => {
-    const signedIn = await signIn("passkey");
+    const signedIn = await signIn("passkey", passkeyUser);
     expect(signedIn).toEqual(
       expect.objectContaining({
         twoFactorVerified: true,
@@ -197,7 +206,7 @@ describe("passkey sign-in session (#4614)", () => {
       shouldStampGrace: false,
     };
     mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: false });
-    const officer = await signIn("passkey");
+    const officer = await signIn("passkey", passkeyUser);
     expect(officer).toEqual(
       expect.objectContaining({
         twoFactorVerified: true,
@@ -207,6 +216,21 @@ describe("passkey sign-in session (#4614)", () => {
         lastAuthenticatedAt: Date.now(),
       }),
     );
+  });
+
+  it("ends the session and does not stamp PASSKEY when that passkey is already gone", async () => {
+    mockCredentialFindFirst.mockResolvedValue(null);
+    const signedIn = await signIn("passkey", passkeyUser);
+    expect(signedIn).toEqual(
+      expect.objectContaining({
+        sessionInvalidated: true,
+        twoFactorVerified: false,
+        twoFactorVerifiedByChallenge: false,
+        hasPasskey: true,
+      }),
+    );
+    expect(signedIn).not.toHaveProperty("signInSecondStep");
+    expect(signedIn).not.toHaveProperty("lastAuthenticatedAt");
   });
 
   it("does not let a password sign-in or a client session update count as the passkey", async () => {
@@ -272,6 +296,7 @@ describe("passkey sign-in session (#4614)", () => {
     mockTicketFindUnique.mockResolvedValue({
       id: "ticket-1",
       memberId: "member-1",
+      credentialId: "passkey-1",
       tokenHash: token.tokenHash,
       expiresAt: new Date(Date.now() + 60_000),
     });

@@ -389,9 +389,23 @@ describe("passkey ceremonies (#4617)", () => {
     vi.mocked(webauthnServer.verifyAuthenticationResponse).mockRejectedValueOnce(
       new Error("Response counter value 1 was lower than expected 4"),
     );
+    const thrown = await verifyPasskeyAssertion(MEMBER, assertion("challenge-throw"), ACTOR);
+    expect(thrown.ok).toBe(false);
+    expect(createAuditLog).not.toHaveBeenCalled();
+
+    createAuditLog.mockClear();
+    vi.mocked(webauthnServer.verifyAuthenticationResponse).mockResolvedValueOnce({
+      verified: true,
+      authenticationInfo: { newCounter: 1 },
+    } as never);
     const refused = await verifyPasskeyAssertion(MEMBER, assertion("challenge-back"), ACTOR);
     expect(refused.ok).toBe(false);
     expect(mockPrisma.webAuthnCredential.updateMany).not.toHaveBeenCalled();
+    expect(vi.mocked(webauthnServer.verifyAuthenticationResponse)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credential: expect.objectContaining({ counter: 0 }),
+      }),
+    );
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
@@ -476,7 +490,7 @@ describe("passkey ceremonies (#4617)", () => {
     ).resolves.toEqual({ ok: true });
     expect(mockAssert).not.toHaveBeenCalled();
     expect(mockPrisma.webAuthnSignInTicket.deleteMany).toHaveBeenCalledWith({
-      where: { memberId: MEMBER },
+      where: { credentialId: "row-1" },
     });
   });
 

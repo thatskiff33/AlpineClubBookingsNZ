@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
-import { createPasskeySignInOptions, PASSKEY_SIGN_IN_FAILED } from "@/lib/passkey-sign-in";
+import {
+  createPasskeySignInOptions,
+  passkeyOptionsRequestIsCrossSite,
+  PASSKEY_SIGN_IN_FAILED,
+} from "@/lib/passkey-sign-in";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -10,7 +14,21 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * read: the challenge is stored with a null member. Does not mint a session.
  */
 export async function POST(request: Request) {
-  const rateLimited = await applyRateLimit(rateLimiters.passkeySignIn, request);
+  try {
+    if (passkeyOptionsRequestIsCrossSite(request)) {
+      return NextResponse.json(
+        { error: PASSKEY_SIGN_IN_FAILED },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+  } catch {
+    return NextResponse.json(
+      { error: PASSKEY_SIGN_IN_FAILED },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
+  const rateLimited = await applyRateLimit(rateLimiters.passkeySignInOptions, request);
   if (rateLimited) return rateLimited;
 
   try {

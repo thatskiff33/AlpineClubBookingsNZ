@@ -1075,6 +1075,7 @@ model WebAuthnCredential {
   lastUsedAt   DateTime?
 
   member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  signInTickets WebAuthnSignInTicket[]
 
   @@index([memberId])
 }
@@ -1099,20 +1100,23 @@ model WebAuthnChallenge {
 }
 
 // One-minute ticket after a discoverable passkey has been checked (#4614).
-// Only the hash is stored. The sign-in deletes the row; the ticket alone
-// does not mint a session. Expired rows are removed when another ticket is
-// issued. A factor reset, or removing a passkey, deletes the member's
-// tickets. The row also dies with the member.
+// Only the hash is stored. The row names the credential that signed, and
+// dies with that credential, with the member, or when the sign-in spends it.
+// Expired rows are removed when another ticket is issued. The ticket alone
+// does not mint a session.
 model WebAuthnSignInTicket {
-  id        String   @id @default(cuid())
-  memberId  String
-  tokenHash String   @unique
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  memberId     String
+  credentialId String
+  tokenHash    String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member     Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  credential WebAuthnCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
 
   @@index([memberId])
+  @@index([credentialId])
   @@index([expiresAt])
 }
 

@@ -80,7 +80,8 @@ page, **Sign in with a passkey** asks your device for that passkey. You are
 not asked for a password, and you are not sent to a second page. If it does
 not work — including when you cancel the prompt — the page says it could not
 sign in and to try again or use your password. It does not say whether an
-account was found.
+account was found. Removing a passkey ends the sessions that signed in with
+that passkey.
 
 ### Alternative sign-in methods
 

@@ -420,8 +420,25 @@ export const rateLimiters = {
   verificationToken: { id: "verification-token", limit: 10, windowSeconds: 15 * 60 } as RateLimitConfig,
   /** Two-factor code verification and email-code sends: 10 attempts per 10 minutes */
   twoFactorVerify: { id: "two-factor-verify", limit: 10, windowSeconds: 10 * 60, authSensitive: true } as RateLimitConfig,
-  /** Discoverable passkey sign-in (#4614): 10 attempts per 15 minutes per address. Not the password throttle. */
-  passkeySignIn: { id: "passkey-sign-in", limit: 10, windowSeconds: 15 * 60, authSensitive: true } as RateLimitConfig,
+  /**
+   * Discoverable passkey sign-in options (#4614). Separate from the proof so
+   * one sign-in does not cost two of a shared budget, and the same 30 per 15
+   * minutes as login so a lodge connection is not exhausted by a handful of
+   * members. A cross-site options request is refused before this limiter.
+   */
+  passkeySignInOptions: {
+    id: "passkey-sign-in-options",
+    limit: 30,
+    windowSeconds: 15 * 60,
+    authSensitive: true,
+  } as RateLimitConfig,
+  /** Discoverable passkey sign-in proof (#4614). Same address budget as options, counted apart. Not the password throttle. */
+  passkeySignInVerify: {
+    id: "passkey-sign-in-verify",
+    limit: 30,
+    windowSeconds: 15 * 60,
+    authSensitive: true,
+  } as RateLimitConfig,
   /** Guest chore token routes: 20 hits per 15 minutes */
   guestChoreToken: { id: "guest-chore-token", limit: 20, windowSeconds: 15 * 60 } as RateLimitConfig,
   /** Booking .ics calendar download (fork #35): 30 hits per 15 minutes — a one-shot email download; the headroom absorbs mail-client link prefetchers and household re-clicks, and starves token guessing */

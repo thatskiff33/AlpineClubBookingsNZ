@@ -57,6 +57,22 @@ export async function loadSessionMemberSecurity(userId: string) {
 }
 
 /**
+ * Whether the passkey that started this session is still on the member.
+ * The refresh already loads one credential id for `hasPasskey`; this is the
+ * specific row, so removing one passkey ends only the sessions it started.
+ */
+export async function issuingPasskeyStillHeld(
+  memberId: string,
+  credentialRowId: string,
+): Promise<boolean> {
+  const row = await prisma.webAuthnCredential.findFirst({
+    where: { id: credentialRowId, memberId },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
+/**
  * Whether a session must end because of the member's login (#3603). Every
  * sign-in provider requires `canLogin: true`, so a member whose login is
  * switched off holds no session either. Two checks, both read from the

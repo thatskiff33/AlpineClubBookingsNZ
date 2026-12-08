@@ -24,7 +24,7 @@ function refused() {
  * does not mint a session.
  */
 export async function POST(request: Request) {
-  const rateLimited = await applyRateLimit(rateLimiters.passkeySignIn, request);
+  const rateLimited = await applyRateLimit(rateLimiters.passkeySignInVerify, request);
   if (rateLimited) return rateLimited;
 
   let text: string;

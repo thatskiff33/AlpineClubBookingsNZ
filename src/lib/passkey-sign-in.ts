@@ -17,19 +17,26 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 
 import { hashActionToken, isActionTokenFormat, issueActionToken } from "@/lib/action-tokens";
 import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
-import { isDeletedAccountRecord } from "@/lib/deleted-account";
-import logger from "@/lib/logger";
-import { isKioskSessionMember, type AppRole } from "@/lib/member-roles";
+import { lockMemberFactorRow } from "@/lib/officer-factor-reset";
 import { prisma } from "@/lib/prisma";
-import { isPrismaRecordNotFoundError } from "@/lib/prisma-errors";
+import {
+  signInAccountRefusal,
+  stampLastLogin,
+  toSessionUser,
+  type SignInAccountMember,
+} from "@/lib/sign-in-account";
 import { TWO_FACTOR_SESSION_CHALLENGE_TTL_MS } from "@/lib/two-factor";
+import { getActiveTwoFactorLockout } from "@/lib/two-factor-lockout";
 import { TWO_FACTOR_AUDIT_ACTIONS } from "@/lib/two-factor-audit";
 import { webAuthnRelyingParty } from "@/lib/webauthn-relying-party";
 import {
   auditPasskey,
   claimWebAuthnCounter,
+  consumeWebAuthnChallenge,
   readClientChallenge,
   readCredentialId,
+  storeChallenge,
+  webAuthnCounterWentBackwards,
 } from "@/lib/webauthn";
 
 const PASSKEY_SIGN_IN_TICKET_TTL_MS = 60 * 1000;
@@ -46,19 +53,7 @@ export type PasskeySignInResult =
   | { ok: false; status: 400; body: PasskeySignInFailureBody };
 
 export type PasskeyTicketDecision =
-  | {
-      ok: true;
-      user: {
-        id: string;
-        email: string;
-        name: string;
-        role: AppRole;
-        forcePasswordChange: boolean;
-        isEmailVerified: boolean;
-        twoFactorEnabled: boolean;
-        twoFactorMethod: "TOTP" | "EMAIL" | null;
-      };
-    }
+  | { ok: true; user: ReturnType<typeof toSessionUser> }
   | { ok: false; reason: "rejected" | "EMAIL_NOT_VERIFIED" | "PASSWORD_CHANGE_REQUIRED" };
 
 const PASSKEY_SIGN_IN_MEMBER_SELECT = {
@@ -74,13 +69,15 @@ const PASSKEY_SIGN_IN_MEMBER_SELECT = {
   forcePasswordChange: true,
   twoFactorEnabled: true,
   twoFactorMethod: true,
+  twoFactorLockedUntil: true,
   financeAccessLevel: true,
   accessRoles: { select: MEMBER_ACCESS_ROLE_SELECT },
 } satisfies Prisma.MemberSelect;
 
 type PasskeySignInMember = Prisma.MemberGetPayload<{
   select: typeof PASSKEY_SIGN_IN_MEMBER_SELECT;
-}>;
+}> &
+  SignInAccountMember;
 
 function passkeySignInRefused(): PasskeySignInResult {
   return { ok: false, status: 400, body: { error: PASSKEY_SIGN_IN_FAILED } };
@@ -94,27 +91,11 @@ function passkeySignInRefused(): PasskeySignInResult {
 function passkeyAccountRefusal(
   member: PasskeySignInMember | null,
 ): "rejected" | "EMAIL_NOT_VERIFIED" | "PASSWORD_CHANGE_REQUIRED" | null {
-  if (
-    !member ||
-    !member.active ||
-    member.canLogin !== true ||
-    isDeletedAccountRecord(member) ||
-    isKioskSessionMember(member)
-  ) {
-    return "rejected";
-  }
-  if (!member.emailVerified) return "EMAIL_NOT_VERIFIED";
-  if (member.forcePasswordChange) return "PASSWORD_CHANGE_REQUIRED";
-  return null;
-}
-
-/**
- * WebAuthn clone rule. A counter that is not zero must strictly increase.
- * The library applies this before it checks the signature, so this public
- * route applies it only after the signature has been accepted.
- */
-function counterWentBackwards(stored: number, reported: number): boolean {
-  return (reported > 0 || stored > 0) && reported <= stored;
+  const refusal = signInAccountRefusal(member, { refuseKiosk: true });
+  // A lockout is the same generic refusal as every other account that must
+  // not sign in. It is not a distinct code: this route must not say why.
+  if (refusal === null && getActiveTwoFactorLockout(member)) return "rejected";
+  return refusal;
 }
 
 /** A missing handle is accepted. A present one must be this member's id. */
@@ -128,18 +109,6 @@ function userHandleMatchesMember(response: unknown, memberId: string): boolean {
   return Buffer.from(handle, "base64url").equals(Buffer.from(memberId, "utf8"));
 }
 
-async function storeDiscoverableSignInChallenge(challenge: string) {
-  const expiresAt = new Date(Date.now() + TWO_FACTOR_SESSION_CHALLENGE_TTL_MS);
-  await prisma.$transaction([
-    prisma.webAuthnChallenge.deleteMany({
-      where: { memberId: null, expiresAt: { lte: new Date() } },
-    }),
-    prisma.webAuthnChallenge.create({
-      data: { memberId: null, challenge, purpose: "authentication", expiresAt },
-    }),
-  ]);
-}
-
 /**
  * Options for the sign-in button. No email, no member read, and no
  * allowCredentials list: the device offers a discoverable passkey.
@@ -151,28 +120,37 @@ export async function createPasskeySignInOptions() {
     userVerification: "required",
     timeout: TWO_FACTOR_SESSION_CHALLENGE_TTL_MS,
   });
-  await storeDiscoverableSignInChallenge(options.challenge);
+  await storeChallenge(null, options.challenge, "authentication");
   return options;
 }
 
-/** One winner of two concurrent presents of a null-member sign-in challenge. */
-export async function consumeDiscoverableSignInChallenge(challenge: string): Promise<boolean> {
-  const deleted = await prisma.webAuthnChallenge.deleteMany({
-    where: {
-      challenge,
-      memberId: null,
-      purpose: "authentication",
-      expiresAt: { gt: new Date() },
-    },
-  });
-  return deleted.count === 1;
+/**
+ * True when the options request is from another site. Checked before the
+ * address limiter so a no-cors POST cannot burn a lodge connection's budget.
+ * No Origin and no cross-site fetch metadata is allowed through: a
+ * same-origin browser POST carries one of them, and a non-browser caller is
+ * still counted by the limiter.
+ */
+export function passkeyOptionsRequestIsCrossSite(request: Request): boolean {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return true;
+  const origin = request.headers.get("origin");
+  if (origin === null || origin === "") return false;
+  let presented: string;
+  try {
+    presented = new URL(origin).origin;
+  } catch {
+    return true;
+  }
+  return presented !== webAuthnRelyingParty().origin;
 }
 
 /**
  * Delete one unexpired ticket. The hash is the only stored form. A second
  * present of the same ticket deletes nothing.
  */
-export async function claimPasskeySignInTicket(ticket: string): Promise<string | null> {
+export async function claimPasskeySignInTicket(
+  ticket: string,
+): Promise<{ memberId: string; credentialId: string } | null> {
   const trimmed = ticket.trim();
   if (!isActionTokenFormat(trimmed)) return null;
   const tokenHash = hashActionToken(trimmed);
@@ -181,7 +159,43 @@ export async function claimPasskeySignInTicket(ticket: string): Promise<string |
   const deleted = await prisma.webAuthnSignInTicket.deleteMany({
     where: { id: row.id, tokenHash, expiresAt: { gt: new Date() } },
   });
-  return deleted.count === 1 ? row.memberId : null;
+  return deleted.count === 1
+    ? { memberId: row.memberId, credentialId: row.credentialId }
+    : null;
+}
+
+/**
+ * Issue a ticket only while the signing credential still exists. The member
+ * factor lock is the same one a reset or a removal holds, so those writers
+ * cannot commit between the re-read and the insert. The credential foreign
+ * key then cascades the ticket if the row goes afterwards.
+ */
+export async function issuePasskeySignInTicket(input: {
+  memberId: string;
+  credentialRowId: string;
+}): Promise<string | null> {
+  const issued = issueActionToken();
+  const expiresAt = new Date(Date.now() + PASSKEY_SIGN_IN_TICKET_TTL_MS);
+  return prisma.$transaction(async (tx) => {
+    await lockMemberFactorRow(tx, input.memberId);
+    const stillHeld = await tx.webAuthnCredential.findUnique({
+      where: { id: input.credentialRowId },
+      select: { id: true, memberId: true },
+    });
+    if (!stillHeld || stillHeld.memberId !== input.memberId) return null;
+    await tx.webAuthnSignInTicket.deleteMany({
+      where: { expiresAt: { lte: new Date() } },
+    });
+    await tx.webAuthnSignInTicket.create({
+      data: {
+        memberId: input.memberId,
+        credentialId: stillHeld.id,
+        tokenHash: issued.tokenHash,
+        expiresAt,
+      },
+    });
+    return issued.token;
+  });
 }
 
 /**
@@ -190,7 +204,7 @@ export async function claimPasskeySignInTicket(ticket: string): Promise<string |
  */
 export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySignInResult> {
   const challenge = readClientChallenge(response);
-  if (!challenge || !(await consumeDiscoverableSignInChallenge(challenge))) {
+  if (!challenge || !(await consumeWebAuthnChallenge(null, challenge, "authentication"))) {
     return passkeySignInRefused();
   }
   const credentialId = readCredentialId(response);
@@ -226,7 +240,7 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
   }
 
   const reportedCounter = verified.authenticationInfo.newCounter;
-  if (counterWentBackwards(stored.counter, reportedCounter)) {
+  if (webAuthnCounterWentBackwards(stored.counter, reportedCounter)) {
     await auditPasskey({
       action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
       memberId: stored.memberId,
@@ -265,23 +279,12 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
     return { ok: false, status: 400, body: { code: refusal } };
   }
 
-  const stillHeld = await prisma.webAuthnCredential.findUnique({
-    where: { id: stored.id },
-    select: { id: true },
+  const ticket = await issuePasskeySignInTicket({
+    memberId: member.id,
+    credentialRowId: stored.id,
   });
-  if (!stillHeld) return passkeySignInRefused();
-
-  const issued = issueActionToken();
-  const expiresAt = new Date(Date.now() + PASSKEY_SIGN_IN_TICKET_TTL_MS);
-  await prisma.$transaction([
-    prisma.webAuthnSignInTicket.deleteMany({
-      where: { expiresAt: { lte: new Date() } },
-    }),
-    prisma.webAuthnSignInTicket.create({
-      data: { memberId: member.id, tokenHash: issued.tokenHash, expiresAt },
-    }),
-  ]);
-  return { ok: true, ticket: issued.token };
+  if (!ticket) return passkeySignInRefused();
+  return { ok: true, ticket };
 }
 
 /**
@@ -290,47 +293,26 @@ export async function verifyPasskeySignIn(response: unknown): Promise<PasskeySig
  */
 export async function authorizePasskeyTicket(ticket: unknown): Promise<PasskeyTicketDecision> {
   if (typeof ticket !== "string") return { ok: false, reason: "rejected" };
-  const memberId = await claimPasskeySignInTicket(ticket);
-  if (!memberId) return { ok: false, reason: "rejected" };
+  const claimed = await claimPasskeySignInTicket(ticket);
+  if (!claimed) return { ok: false, reason: "rejected" };
+  const credential = await prisma.webAuthnCredential.findUnique({
+    where: { id: claimed.credentialId },
+    select: { id: true, memberId: true },
+  });
+  if (!credential || credential.memberId !== claimed.memberId) {
+    return { ok: false, reason: "rejected" };
+  }
   const member = await prisma.member.findUnique({
-    where: { id: memberId },
+    where: { id: claimed.memberId },
     select: PASSKEY_SIGN_IN_MEMBER_SELECT,
   });
   const refusal = passkeyAccountRefusal(member);
   if (refusal !== null || !member) {
     return { ok: false, reason: refusal ?? "rejected" };
   }
-  // A factor reset deletes every passkey. A ticket created in that gap must
-  // not mint a session after the keys are gone.
-  const passkeys = await prisma.webAuthnCredential.count({
-    where: { memberId: member.id },
-  });
-  if (passkeys === 0) return { ok: false, reason: "rejected" };
-
-  try {
-    await prisma.member.update({
-      where: { id: member.id },
-      data: { lastLoginAt: new Date() },
-    });
-  } catch (error) {
-    if (isPrismaRecordNotFoundError(error)) return { ok: false, reason: "rejected" };
-    logger.warn(
-      { err: error, memberId: member.id },
-      "Failed to update member last login timestamp",
-    );
-  }
-
+  if (!(await stampLastLogin(member.id))) return { ok: false, reason: "rejected" };
   return {
     ok: true,
-    user: {
-      id: member.id,
-      email: member.email,
-      name: `${member.firstName} ${member.lastName}`,
-      role: member.role as AppRole,
-      forcePasswordChange: member.forcePasswordChange,
-      isEmailVerified: member.emailVerified,
-      twoFactorEnabled: member.twoFactorEnabled,
-      twoFactorMethod: member.twoFactorMethod,
-    },
+    user: toSessionUser(member, { passkeyCredentialId: credential.id }),
   };
 }

@@ -27,6 +27,7 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(),
       update: vi.fn(),
     },
+    $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(),
   };
   db.$transaction.mockImplementation(async (arg: unknown) => {
@@ -43,9 +44,15 @@ vi.mock("@/lib/audit", () => ({ createAuditLog }));
 vi.mock("@/lib/rate-limit", () => ({
   applyRateLimit: mockApplyRateLimit,
   rateLimiters: {
-    passkeySignIn: {
-      id: "passkey-sign-in",
-      limit: 10,
+    passkeySignInOptions: {
+      id: "passkey-sign-in-options",
+      limit: 30,
+      windowSeconds: 15 * 60,
+      authSensitive: true,
+    },
+    passkeySignInVerify: {
+      id: "passkey-sign-in-verify",
+      limit: 30,
       windowSeconds: 15 * 60,
       authSensitive: true,
     },
@@ -190,9 +197,40 @@ describe("discoverable passkey sign-in (#4614)", () => {
     expect(body.allowCredentials).toBeUndefined();
     expect(mockPrisma.member.findUnique).not.toHaveBeenCalled();
     expect(mockApplyRateLimit).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "passkey-sign-in" }),
+      expect.objectContaining({ id: "passkey-sign-in-options" }),
       expect.any(Request),
     );
+  });
+
+  it("refuses a cross-site options request before it can spend the limiter", async () => {
+    const crossSite = await optionsPost(
+      new Request("http://localhost/api/auth/passkey/options", {
+        method: "POST",
+        headers: { "sec-fetch-site": "cross-site" },
+      }),
+    );
+    expect(crossSite.status).toBe(400);
+    expect(await crossSite.json()).toEqual({ error: PASSKEY_SIGN_IN_FAILED });
+    expect(mockApplyRateLimit).not.toHaveBeenCalled();
+    expect(mockPrisma.webAuthnChallenge.create).not.toHaveBeenCalled();
+
+    const foreignOrigin = await optionsPost(
+      new Request("http://localhost/api/auth/passkey/options", {
+        method: "POST",
+        headers: { origin: "https://evil.example" },
+      }),
+    );
+    expect(foreignOrigin.status).toBe(400);
+    expect(mockApplyRateLimit).not.toHaveBeenCalled();
+
+    const sameOrigin = await optionsPost(
+      new Request("http://localhost/api/auth/passkey/options", {
+        method: "POST",
+        headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" },
+      }),
+    );
+    expect(sameOrigin.status).toBe(200);
+    expect(mockApplyRateLimit).toHaveBeenCalledTimes(1);
   });
 
   it("answers every pre-proof refusal with one generic body", async () => {
@@ -304,6 +342,7 @@ describe("discoverable passkey sign-in (#4614)", () => {
         financeAccessLevel: "NONE",
         accessRoles: [{ role: "LODGE" }],
       }),
+      member({ twoFactorLockedUntil: new Date(Date.now() + 60_000) }),
     ];
     for (const row of refused) {
       mockPrisma.member.findUnique.mockResolvedValue(row);
@@ -416,9 +455,10 @@ describe("discoverable passkey sign-in (#4614)", () => {
     expect(issued.ok).toBe(true);
     if (!issued.ok) return;
     const created = mockPrisma.webAuthnSignInTicket.create.mock.calls[0]?.[0] as {
-      data: { tokenHash: string; memberId: string; expiresAt: Date };
+      data: { tokenHash: string; memberId: string; credentialId: string; expiresAt: Date };
     };
     expect(created.data.memberId).toBe(MEMBER);
+    expect(created.data.credentialId).toBe("row-1");
     expect(created.data.tokenHash).toBe(hashActionToken(issued.ticket));
     expect(created.data.tokenHash).not.toBe(issued.ticket);
     expect(created.data.expiresAt).toEqual(new Date(Date.now() + 60_000));
@@ -440,10 +480,14 @@ describe("discoverable passkey sign-in (#4614)", () => {
     mockPrisma.webAuthnSignInTicket.findUnique.mockResolvedValue({
       id: "ticket-1",
       memberId: MEMBER,
+      credentialId: "row-1",
       tokenHash: token.tokenHash,
       expiresAt: new Date(Date.now() + 60_000),
     });
-    expect(await claimPasskeySignInTicket(token.token)).toBe(MEMBER);
+    expect(await claimPasskeySignInTicket(token.token)).toEqual({
+      memberId: MEMBER,
+      credentialId: "row-1",
+    });
     mockPrisma.webAuthnSignInTicket.deleteMany.mockResolvedValue({ count: 0 });
     expect(await claimPasskeySignInTicket(token.token)).toBeNull();
     expect(await claimPasskeySignInTicket("not-a-ticket")).toBeNull();
@@ -455,12 +499,13 @@ describe("discoverable passkey sign-in (#4614)", () => {
     mockPrisma.webAuthnSignInTicket.findUnique.mockResolvedValue({
       id: "ticket-1",
       memberId: MEMBER,
+      credentialId: "row-1",
       tokenHash: token.tokenHash,
       expiresAt: new Date(Date.now() + 60_000),
     });
     mockPrisma.webAuthnSignInTicket.deleteMany.mockResolvedValue({ count: 1 });
 
-    mockPrisma.webAuthnCredential.count.mockResolvedValueOnce(0);
+    mockPrisma.webAuthnCredential.findUnique.mockResolvedValueOnce(null);
     expect(await authorizePasskeyTicket(token.token)).toEqual({ ok: false, reason: "rejected" });
     expect(mockPrisma.member.update).not.toHaveBeenCalled();
 
@@ -476,6 +521,7 @@ describe("discoverable passkey sign-in (#4614)", () => {
         isEmailVerified: true,
         twoFactorEnabled: false,
         twoFactorMethod: null,
+        passkeyCredentialId: "row-1",
       },
     });
 
@@ -514,16 +560,25 @@ describe("discoverable passkey sign-in (#4614)", () => {
     expect(await authorizePasskeyTicket(42)).toEqual({ ok: false, reason: "rejected" });
   });
 
-  it("keeps the passkey limiter at 10 per 15 minutes, separate from the password throttle", async () => {
+  it("keeps options and verify on separate 30-per-15-minute limiters, not the password throttle", async () => {
     const actual = (await vi.importActual(
       "@/lib/rate-limit",
     )) as typeof import("@/lib/rate-limit");
-    expect(actual.rateLimiters.passkeySignIn).toEqual({
-      id: "passkey-sign-in",
-      limit: 10,
+    expect(actual.rateLimiters.passkeySignInOptions).toEqual({
+      id: "passkey-sign-in-options",
+      limit: 30,
       windowSeconds: 15 * 60,
       authSensitive: true,
     });
-    expect(actual.rateLimiters.passkeySignIn.id).not.toBe(actual.rateLimiters.login.id);
+    expect(actual.rateLimiters.passkeySignInVerify).toEqual({
+      id: "passkey-sign-in-verify",
+      limit: 30,
+      windowSeconds: 15 * 60,
+      authSensitive: true,
+    });
+    expect(actual.rateLimiters.passkeySignInOptions.id).not.toBe(actual.rateLimiters.login.id);
+    expect(actual.rateLimiters.passkeySignInVerify.id).not.toBe(
+      actual.rateLimiters.passkeySignInOptions.id,
+    );
   });
 });

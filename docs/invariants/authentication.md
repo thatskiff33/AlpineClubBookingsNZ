@@ -396,30 +396,30 @@ This file holds only the rules.
 - **A passkey saved on the profile can sign in by itself** (#4614). The button
   on `/login` asks the device for a discoverable passkey. Options
   (`POST /api/auth/passkey/options`) take no email and do not look up a member.
-  The challenge is stored for two minutes with a null member. Registration
-  already requires a resident key (`INV-AUTH-009`); saved keys are not registered
-  again.
+  The challenge is stored for two minutes with a null member. A cross-site
+  options request (`Sec-Fetch-Site: cross-site`, or an `Origin` other than this
+  site) is refused before the limiter.
 - **Every refusal before a valid proof is one body,**
   `{"error":"PASSKEY_SIGN_IN_FAILED"}`. That covers a cancelled prompt, an
-  unknown key, an expired challenge, and an inactive, deleted, login-disabled
-  or kiosk account. The kiosk test is `isKioskSessionMember`. An unverified
-  email and a forced password change are named only after the assertion has
-  been checked, as `EMAIL_NOT_VERIFIED` and `PASSWORD_CHANGE_REQUIRED`. A
-  failure issues no ticket.
-- **The check consumes the null-member challenge, then loads the credential,
-  then requires user verification.** A user handle, when the authenticator
-  sends one, must be that member's id. A missing handle is accepted. The
-  counter then advances by the same compare-and-set as the second step
-  (`INV-AUTH-009`). A backwards counter is recorded only after the signature
-  has been accepted.
-- **The session is minted from a one-minute ticket, stored only as a hash.**
-  A second present deletes nothing. Issuing a ticket deletes ones that have
-  already expired. A factor reset, or removing a passkey, deletes that
-  member's outstanding tickets. The verify route does not mint the
-  session. After `refreshSessionToken`, the `jwt` callback records kind
-  `PASSKEY` and sets both verified flags, so this sign-in is the officer
-  challenge as well as the club's second step (`INV-AUTH-012`). It does not
-  send anyone to `/login/verify`. It starts the five-minute clock
-  (`INV-AUTH-008`).
-- **The two routes share `passkeySignIn`:** 10 attempts per 15 minutes per
-  address, not the password budget (`INV-AUTH-004`).
+  unknown key, an expired challenge, a two-factor lockout, and an inactive,
+  deleted, login-disabled or kiosk account (`isKioskSessionMember`). An
+  unverified email and a forced password change are named only after the
+  assertion, as `EMAIL_NOT_VERIFIED` and `PASSWORD_CHANGE_REQUIRED`. A failure
+  issues no ticket.
+- **The check consumes the null-member challenge, loads the credential, then
+  requires user verification.** A user handle, when sent, must be that member's
+  id; a missing handle is accepted. The library is given counter 0.
+  `webAuthnCounterWentBackwards` is the rule here and for the second step
+  (`INV-AUTH-009`): a non-zero counter must strictly increase, and a backwards
+  one is recorded only after the signature.
+- **The session comes from a one-minute ticket.** Only its hash is stored, and
+  the row names the credential that signed. Issuing holds the member row lock.
+  A second present deletes nothing.
+  Deleting the credential cascades its tickets, and spending the ticket checks
+  that credential. Verify does not mint the session. After
+  `refreshSessionToken`, kind `PASSKEY` and both verified flags are set only
+  while that credential remains and the session was not ended. This is the
+  officer challenge (`INV-AUTH-012`). It skips `/login/verify` and starts the
+  five-minute clock (`INV-AUTH-008`). Removing that passkey ends the session.
+- **Options and the check have separate address limiters,** 30 per 15 minutes
+  each, not the password budget (`INV-AUTH-004`).

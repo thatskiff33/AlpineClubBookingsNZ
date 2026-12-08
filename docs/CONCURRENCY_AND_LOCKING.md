@@ -3078,7 +3078,10 @@ mispricing a booking.
   `verifyPasskeyRegistration`) takes it through `assertEnrolmentNotSuperseded`
   and refuses a session issued before the reset. `deletePasskey` takes it
   before counting what would remain, so two deletes cannot both remove a
-  required officer's last factors. Either order leaves no factor the old
+  required officer's last factors. `issuePasskeySignInTicket` takes it before
+  inserting a discoverable sign-in ticket and re-reads the credential, so a
+  reset or removal that commits first leaves no ticket, and one that commits
+  second cascades that credential's tickets. Either order leaves no factor the old
   session added. No advisory key and no other row lock in those transactions,
   so INV-LOCK-001 and INV-LOCK-002 are not engaged; the grace start is a
   separate set-if-null `UPDATE` with no lock, and an ahead reset writes that
@@ -3086,7 +3089,9 @@ mispricing a booking.
   satisfy, and only while the stored reset is still the one that refresh read.
   Proved on PostgreSQL by `officer-two-factor.realdb.test.ts` (one grace stamp;
   a reset closes a required officer's grace and leaves an ordinary member's
-  first grace owed; reset racing an enrolment).
+  first grace owed; reset racing an enrolment) and by `webauthn.realdb.test.ts`
+  (a credential delete under the held member row leaves the waiting ticket
+  insert with nothing to issue).
 
 #### Stored password cost upgrade (#5261)
 

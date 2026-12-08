@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { issueActionToken } from "@/lib/action-tokens";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy } from "@/lib/__tests__/support/race-lock-waits";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -142,8 +143,8 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
         },
       });
       const [first, second] = await Promise.all([
-        passkeySignIn.consumeDiscoverableSignInChallenge(challenge),
-        passkeySignIn.consumeDiscoverableSignInChallenge(challenge),
+        webauthn.consumeWebAuthnChallenge(null, challenge, "authentication"),
+        webauthn.consumeWebAuthnChallenge(null, challenge, "authentication"),
       ]);
       expect([first, second].filter(Boolean)).toHaveLength(1);
     });
@@ -163,13 +164,22 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
       ).toBe(false);
       const still = await prisma.webAuthnChallenge.findUnique({ where: { challenge } });
       expect(still?.memberId).toBeNull();
+      await prisma.webAuthnChallenge.deleteMany({ where: { challenge } });
     });
 
     it("lets one of two concurrent ticket claims succeed", async () => {
+      const credential = await prisma.webAuthnCredential.create({
+        data: {
+          memberId: MEMBER,
+          credentialId: `race-4614-ticket-${randomUUID()}`,
+          publicKey: Buffer.from("not-a-key"),
+        },
+      });
       const issued = issueActionToken();
       await prisma.webAuthnSignInTicket.create({
         data: {
           memberId: MEMBER,
+          credentialId: credential.id,
           tokenHash: issued.tokenHash,
           expiresAt: new Date(Date.now() + 60_000),
         },
@@ -178,7 +188,66 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
         passkeySignIn.claimPasskeySignInTicket(issued.token),
         passkeySignIn.claimPasskeySignInTicket(issued.token),
       ]);
-      expect([first, second].filter((id) => id === MEMBER)).toHaveLength(1);
+      expect([first, second].filter((row) => row?.memberId === MEMBER)).toHaveLength(1);
+    });
+
+    it("issues no ticket when a reset deletes the passkey while the member row is held", async () => {
+      const credential = await prisma.webAuthnCredential.create({
+        data: {
+          memberId: MEMBER,
+          credentialId: `race-4614-reset-${randomUUID()}`,
+          publicKey: Buffer.from("not-a-key"),
+        },
+      });
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let markHeld: (pid: number) => void = () => undefined;
+      const held = new Promise<number>((resolve) => {
+        markHeld = resolve;
+      });
+      const holder = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${MEMBER} FOR UPDATE`;
+        markHeld(await backendPid(tx));
+        await released;
+        await tx.webAuthnCredential.delete({ where: { id: credential.id } });
+      }, RACE_TRANSACTION_BUDGET);
+      const holderPid = await held;
+      const issued = passkeySignIn.issuePasskeySignInTicket({
+        memberId: MEMBER,
+        credentialRowId: credential.id,
+      });
+      await untilBlockedBy(prisma, [holderPid]);
+      release();
+      await holder;
+      expect(await issued).toBeNull();
+      expect(
+        await prisma.webAuthnSignInTicket.count({ where: { credentialId: credential.id } }),
+      ).toBe(0);
+    });
+
+    it("drops a ticket when its credential row is deleted", async () => {
+      const credential = await prisma.webAuthnCredential.create({
+        data: {
+          memberId: MEMBER,
+          credentialId: `race-4614-cascade-${randomUUID()}`,
+          publicKey: Buffer.from("not-a-key"),
+        },
+      });
+      const issued = issueActionToken();
+      await prisma.webAuthnSignInTicket.create({
+        data: {
+          memberId: MEMBER,
+          credentialId: credential.id,
+          tokenHash: issued.tokenHash,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      await prisma.webAuthnCredential.delete({ where: { id: credential.id } });
+      expect(
+        await prisma.webAuthnSignInTicket.count({ where: { memberId: MEMBER, credentialId: credential.id } }),
+      ).toBe(0);
     });
   },
 );
