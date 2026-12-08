@@ -28,6 +28,7 @@ import {
   formatOfficerGraceDeadline,
   officerGraceClosedByReset,
   officerGraceHasEnded,
+  officerGraceStartAfterAheadReset,
   officerTwoFactorGraceEnd,
 } from "@/lib/officer-two-factor-grace";
 import {
@@ -82,24 +83,10 @@ export function officerAssignmentsFromMember(member: {
   return (member.accessRoles ?? []).map(officerAssignmentFromAccessRole);
 }
 
-/**
- * Set the grace stamp once, with the database clock, only while it is still
- * null. A second refresh updates nothing. Returns the stamp now stored, which
- * may be the other refresh's. A reset of a required officer writes the stamp
- * itself if it was still null (`clearMemberSecondFactors`), so this never
- * opens grace after such a reset; a member reset before the rule reached them
- * still gets their first grace period here.
- */
-export async function stampOfficerGraceStart(memberId: string): Promise<{
+async function readOfficerGraceStamps(memberId: string): Promise<{
   graceStartedAt: Date | null;
   factorsResetAt: Date | null;
 }> {
-  await prisma.$executeRaw`
-    UPDATE "Member"
-    SET "twoFactorGraceStartedAt" = NOW()
-    WHERE "id" = ${memberId}
-      AND "twoFactorGraceStartedAt" IS NULL
-  `;
   const row = await prisma.member.findUnique({
     where: { id: memberId },
     select: { twoFactorGraceStartedAt: true, factorsResetAt: true },
@@ -108,6 +95,57 @@ export async function stampOfficerGraceStart(memberId: string): Promise<{
     graceStartedAt: row?.twoFactorGraceStartedAt ?? null,
     factorsResetAt: row?.factorsResetAt ?? null,
   };
+}
+
+/**
+ * Set the grace stamp once, with the app's clock (the database's NOW() in
+ * Pacific/Auckland would land 12 to 13 hours ahead in these UTC columns),
+ * only while it is still null. A second refresh updates nothing. Returns the
+ * stamp now stored, which may be the other refresh's. A reset of a required
+ * officer writes the stamp itself if it was still null
+ * (`clearMemberSecondFactors`), so this never opens grace after such a reset;
+ * a member reset before the rule reached them still gets their first grace
+ * period here.
+ */
+export async function stampOfficerGraceStart(
+  memberId: string,
+  at: Date = new Date(),
+): Promise<{
+  graceStartedAt: Date | null;
+  factorsResetAt: Date | null;
+}> {
+  await prisma.$executeRaw`
+    UPDATE "Member"
+    SET "twoFactorGraceStartedAt" = ${at}
+    WHERE "id" = ${memberId}
+      AND "twoFactorGraceStartedAt" IS NULL
+  `;
+  return readOfficerGraceStamps(memberId);
+}
+
+/**
+ * Write grace at `at` when it is still null, and the stored reset is still
+ * the ahead one this refresh read. A stamp already stored is left alone, so
+ * this never opens a fresh period. A reset that commits in between changes
+ * `factorsResetAt` and this update matches nothing. No lock: the same
+ * set-if-null shape as the stamp above.
+ */
+async function advanceOfficerGraceStart(
+  memberId: string,
+  at: Date,
+  factorsResetAt: Date,
+): Promise<{
+  graceStartedAt: Date | null;
+  factorsResetAt: Date | null;
+}> {
+  await prisma.$executeRaw`
+    UPDATE "Member"
+    SET "twoFactorGraceStartedAt" = ${at}
+    WHERE "id" = ${memberId}
+      AND "twoFactorGraceStartedAt" IS NULL
+      AND "factorsResetAt" = ${factorsResetAt}
+  `;
+  return readOfficerGraceStamps(memberId);
 }
 
 export async function resolveOfficerTwoFactorClaims(input: {
@@ -148,17 +186,44 @@ export async function resolveOfficerTwoFactorClaims(input: {
     zone: input.zone,
     now: input.now,
   };
+  const graceStartedAt = input.member.twoFactorGraceStartedAt ?? null;
+  const factorsResetAt = input.member.factorsResetAt ?? null;
   const preview = buildOfficerTwoFactorClaims({
     ...shared,
-    graceStartedAt: input.member.twoFactorGraceStartedAt ?? null,
-    factorsResetAt: input.member.factorsResetAt ?? null,
+    graceStartedAt,
+    factorsResetAt,
   });
+  // A reset still ahead of this clock has not happened. For a required
+  // officer who does not yet satisfy and has no grace stamp yet, place
+  // grace just after it, so a later refresh does not treat the catch-up as
+  // a reset that closed the period. A stamp already stored stays put.
+  // Anyone the rule does not require keeps a null stamp and still gets their
+  // first period when the rule reaches them (INV-AUTH-012).
+  const ahead = officerGraceStartAfterAheadReset({
+    now: input.now,
+    graceStartedAt,
+    factorsResetAt,
+  });
+  if (
+    ahead &&
+    factorsResetAt instanceof Date &&
+    input.releaseEnabled &&
+    preview.officerTwoFactorRequired &&
+    !preview.twoFactorSatisfiesOfficer
+  ) {
+    const stamped = await advanceOfficerGraceStart(input.member.id, ahead, factorsResetAt);
+    return buildOfficerTwoFactorClaims({
+      ...shared,
+      graceStartedAt: stamped.graceStartedAt,
+      factorsResetAt: stamped.factorsResetAt ?? factorsResetAt,
+    });
+  }
   if (!preview.shouldStampGrace || !input.releaseEnabled) return preview;
-  const stamped = await stampOfficerGraceStart(input.member.id);
+  const stamped = await stampOfficerGraceStart(input.member.id, input.now);
   return buildOfficerTwoFactorClaims({
     ...shared,
     graceStartedAt: stamped.graceStartedAt,
-    factorsResetAt: stamped.factorsResetAt ?? input.member.factorsResetAt ?? null,
+    factorsResetAt: stamped.factorsResetAt ?? factorsResetAt,
   });
 }
 
@@ -253,6 +318,7 @@ function reportGrace(
     officerGraceClosedByReset({
       graceStartedAt: member.twoFactorGraceStartedAt,
       factorsResetAt: member.factorsResetAt,
+      now,
     })
   ) {
     return "ended";

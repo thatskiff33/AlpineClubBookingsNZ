@@ -55,6 +55,17 @@ export const FINANCE_HUB = defineHub({
       moved: true,
     },
     {
+      // ALP-757: the club's GST registration history. Not gated on Xero: the
+      // journal and the app's own booking invoice read it with Xero off too.
+      // finance:view reads; changing it is Full Admin, enforced in its route.
+      id: "gst",
+      label: "GST",
+      oldPath: "/admin/gst",
+      area: "finance",
+      keywords: ["tax", "gst registration", "returns", "accounting basis"],
+      moved: true,
+    },
+    {
       id: "xero",
       label: "Xero Sync",
       oldPath: "/admin/xero",

@@ -773,6 +773,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/promo-codes": "bookings",
   "/admin/refund-requests": "finance",
   "/admin/reports": "finance",
+  "/admin/gst": "finance",
   "/admin/rooms-beds": "lodge",
   "/admin/roster": "lodge",
   "/admin/roster/[date]/print": "lodge",

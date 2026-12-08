@@ -1,7 +1,7 @@
 import { expect, test } from "./helpers/accessibility";
 
 import { formatBookingReference } from "../src/lib/booking-reference";
-import { storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import { BANK_REFUND_VOID_BOOKING_IDS, E2E_ADMIN } from "./helpers/fixtures";
 
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
@@ -20,6 +20,9 @@ test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
  * bare text, so a streamed template cannot double a match (flake invariant 2).
  */
 test("a treasurer answers a bank refund whose Xero credit note was voided, and it leaves the refund list", async ({ page }) => {
+  // Recording the answer is a listed step-up route (src/lib/step-up-routes.ts);
+  // the stored admin sign-in is stale.
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/payments");
   const queue = page.getByTestId("manual-refund-task-queue");
   await expect(queue.getByTestId("manual-refund-task-bank-refund-void-intro")).toBeVisible();

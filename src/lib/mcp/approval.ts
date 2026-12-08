@@ -69,6 +69,13 @@ export interface McpApprovingSignIn {
   readonly sessionIssuedAt: Date;
   /** True only when this sign-in passed a second-factor challenge. */
   readonly twoFactorVerified: boolean;
+  /**
+   * True only when that pass also answered a required officer's challenge
+   * (#4620, INV-AUTH-012). The session's own refresh has already refused an
+   * emailed-code pass for a required officer, so a verified officer session
+   * here passed with an app, a passkey or a recovery code.
+   */
+  readonly officerChallengeAnswered: boolean;
 }
 
 export type McpApproval =
@@ -111,6 +118,8 @@ export function mcpApprovingSignIn(user: McpApprovingUser): McpApprovingSignIn |
     sessionIssuedAt: new Date(user.sessionIssuedAt),
     // A challenge owed and passed, the module's or an officer's (ALP-810).
     twoFactorVerified: signInChallengeOwed(user) && user.twoFactorVerified === true,
+    officerChallengeAnswered:
+      user.officerSignInChallenge === true && user.twoFactorVerified === true,
   };
 }
 
@@ -141,6 +150,7 @@ export async function resolveMcpApproval(
     status: "ACTIVE",
     sessionIssuedAt: signIn.sessionIssuedAt,
     twoFactorVerified: signIn.twoFactorVerified,
+    officerChallengeAnswered: signIn.officerChallengeAnswered,
     client: { id: check.request.clientId, name: check.request.clientName },
     // Display values only; the refresh reads everything it decides on from the row.
     member: { email: user.email ?? "", firstName: user.name ?? "", lastName: "" },

@@ -32,6 +32,8 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: {
         findUnique: honourSelect(mockFindUnique, "Member"),
         findFirst: mockFindFirst,
@@ -1137,9 +1139,68 @@ describe("auth session refresh", () => {
       expect(unchallenged).toEqual(expect.objectContaining({ twoFactorVerified: false }));
 
       const challenged = await authConfig.callbacks.jwt?.({
-        token: { ...token, twoFactorVerifiedByChallenge: true },
+        token: { ...token, twoFactorVerifiedByChallenge: true, twoFactorChallengeKind: "TOTP" },
       } as never);
       expect(challenged).toEqual(expect.objectContaining({ twoFactorVerified: true }));
+    });
+
+    // #4620: the switch-on, or a new officer role, starts the officer's
+    // challenge mid-session. A pass with an emailed code under the club-wide
+    // module, or one whose step was never recorded, does not answer it.
+    for (const twoFactorChallengeKind of ["EMAIL", "EMAIL_ENROLMENT", undefined]) {
+      it(`asks again after a ${twoFactorChallengeKind ?? "unrecorded"} pass once the officer challenge is owed`, async () => {
+        signedInMember({ twoFactorEnabled: true, twoFactorMethod: "EMAIL", passkey: true });
+        mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
+        officerClaims(true);
+        const refreshed = await authConfig.callbacks.jwt?.({
+          token: {
+            id: "member-1",
+            sessionIssuedAt: Date.now(),
+            twoFactorVerified: true,
+            twoFactorVerifiedByChallenge: true,
+            twoFactorChallengeKind,
+          },
+        } as never);
+        expect(refreshed).toEqual(
+          expect.objectContaining({ twoFactorVerified: false, twoFactorVerifiedByChallenge: false }),
+        );
+      });
+    }
+
+    it("keeps an officer verified after the code that sets up their app", async () => {
+      // Setting up an app finishes sign-in; asking for that same app again
+      // straight away would prove nothing more.
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "TOTP" });
+      officerClaims(true);
+      mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+      const enrolled = await authConfig.callbacks.jwt?.({
+        token: { id: "member-1", sessionIssuedAt: Date.now() },
+        trigger: "update",
+        session: {
+          user: { twoFactorChallengeToken: `TOTP_ENROLMENT.${"ab".repeat(32)}` },
+        },
+      } as never);
+      expect(enrolled).toEqual(
+        expect.objectContaining({
+          twoFactorChallengeKind: "TOTP_ENROLMENT",
+          twoFactorVerified: true,
+        }),
+      );
+    });
+
+    it("keeps an emailed-code pass under the module while no officer challenge is owed", async () => {
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "EMAIL" });
+      mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
+      officerClaims(false);
+      const refreshed = await authConfig.callbacks.jwt?.({
+        token: {
+          id: "member-1",
+          sessionIssuedAt: Date.now(),
+          twoFactorVerifiedByChallenge: true,
+          twoFactorChallengeKind: "EMAIL",
+        },
+      } as never);
+      expect(refreshed).toEqual(expect.objectContaining({ twoFactorVerified: true }));
     });
 
     it("does not challenge an officer who has only an emailed code", async () => {

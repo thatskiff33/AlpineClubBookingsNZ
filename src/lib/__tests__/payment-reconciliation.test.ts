@@ -44,7 +44,7 @@ const mocks = vi.hoisted(() => ({
   reconcileHostingForSystemCancellation: vi.fn(async (...args: unknown[]) => {
     void args;
   }),
-  executeRaw: vi.fn(),
+  executeRaw: vi.fn<(strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>>(),
   bookingFindUnique: vi.fn(),
   bookingFindMany: vi.fn(),
   bookingUpdate: vi.fn(),
@@ -244,8 +244,8 @@ import { buildCapacityClaimFailedRefundRecoveryIdempotencyKey } from "@/lib/paym
 const tx = {
   // #4125: the capacity race's REFUNDED event commits with the recovery row's close.
   bookingEvent: { create: (...args: unknown[]) => bookingEvents.create(...args) },
-  $executeRaw: (...args: unknown[]) => mocks.executeRaw(...args),
-  $queryRaw: (...args: unknown[]) => mocks.executeRaw(...args),
+  $executeRaw: (strings: TemplateStringsArray, ...values: unknown[]) => mocks.executeRaw(strings, ...values),
+  $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => mocks.executeRaw(strings, ...values),
   lodge: {
     findFirst: (...args: unknown[]) => mocks.lodgeFindFirst(...args),
   },
@@ -793,10 +793,9 @@ describe("markBookingPaymentSucceeded", () => {
       paymentMethodId: "pm_1",
     });
 
-    const rawCalls = mocks.executeRaw.mock.calls.map((call) => {
-      const first = call[0] as unknown;
-      return Array.isArray(first) ? (first as string[]).join("|") : String(first);
-    });
+    const rawCalls = mocks.executeRaw.mock.calls.map(([strings, ...values]) =>
+      Prisma.sql(strings, ...values).sql,
+    );
     const globalIdx = rawCalls.findIndex((sql) =>
       sql.includes("pg_advisory_xact_lock(1)")
     );

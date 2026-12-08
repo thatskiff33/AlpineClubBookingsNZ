@@ -96,8 +96,25 @@ async function releaseMemberMoneyJournalForTeardown(tx: Prisma.TransactionClient
     )
     SELECT j.id AS "journalId", j."eventId" FROM "MemberMoneyJournal" j WHERE j.id IN (SELECT id FROM named)`;
   if (batches.length === 0) return;
-  const journals = batches.map((batch) => batch.journalId);
-  const events = batches.map((batch) => batch.eventId);
+  await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+}
+
+/**
+ * #4520 (M8 PR 2): batches that name no booking (a Stripe fee or payout, a synthetic capture), released by their
+ * event keys: every event whose key contains `fragment` (a suite's own id prefix), with its journal. Same rules as
+ * above: teardown only, as the database owner.
+ */
+export async function releaseMemberMoneyEventsForTeardown(db: Pick<PrismaClient, "$transaction">, fragment: string): Promise<void> {
+  if (fragment.length < 8) throw new Error("A teardown fragment must name the suite's own ids");
+  await db.$transaction(async (tx) => {
+    const batches = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
+      SELECT j.id AS "journalId", e.id AS "eventId" FROM "MemberMoneyEvent" e JOIN "MemberMoneyJournal" j ON j."eventId" = e.id
+      WHERE strpos(e."eventKey", ${fragment}::text) > 0`;
+    if (batches.length > 0) await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+  });
+}
+
+async function deleteMemberMoneyBatches(tx: Prisma.TransactionClient, journals: string[], events: string[]): Promise<void> {
   await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
   // #4516 (M4c): a reservation names its obligation and its funding batch, and a release its reservation.
   const reservations = tx.$queryRaw<{ id: string }[]>`SELECT r.id FROM "MemberMoneyRefundReservation" r

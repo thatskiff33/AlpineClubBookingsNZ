@@ -7,6 +7,7 @@ import { createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { buildConfigExport } from "@/lib/config-transfer/export";
 import { requireFullAdminForConfigTransfer } from "@/lib/config-transfer/route-helpers";
+import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { configTransferErrorResponse } from "@/lib/config-transfer/route-error";
 import { CONFIG_TRANSFER_CATEGORIES } from "@/lib/config-transfer/manifest";
 import { clubTime } from "@/lib/club-time/server";
@@ -23,6 +24,10 @@ const bodySchema = z.object({
 export async function POST(request: Request) {
   const guard = await requireFullAdminForConfigTransfer();
   if (!guard.ok) return guard.response;
+  // Door codes can ride in the bundle. The whole export asks: the check has
+  // to run before the body, so it cannot depend on includeDoorCodes (INV-AUTH-010).
+  const recent = await requireRecentAuth();
+  if (!recent.ok) return recent.response;
 
   const json = await parseJsonRequestBody(request);
   if (!json.ok) return json.response;

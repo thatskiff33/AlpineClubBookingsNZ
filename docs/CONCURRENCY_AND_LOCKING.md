@@ -473,14 +473,25 @@ Exports ending in `LockHeld` or `LocksHeld` inspect `pg_locks` before relying
 on their caller’s locks (`INV-LOCK-003`). The global check lives in
 `global-lock-held.ts`; the lodge check lives beside the single key mint in
 `lodge-capacity-lock.ts`. A missing key throws `GlobalLockNotHeldError` or
-`LodgeCapacityLockNotHeldError`. These checks acquire nothing. A key-only
+`LodgeCapacityLockNotHeldError`; the member credit-ledger check
+(`assertMemberCreditLedgerLockHeld`, beside its key in
+`member-credit-ledger-lock.ts`) throws `MemberCreditLedgerLockNotHeldError`.
+All three ask one probe, `isAdvisoryKeyHeldBySession`
+(`advisory-key-held.ts`); only those three modules import it. The lodge and
+member-credit checks pass the same key expression their acquire uses. The
+global check passes the literal key 1, and that module does not acquire a lock
+(`INV-LOCK-002`, `INV-SSOT-001`).
+Only this session's granted, exclusive hold in this database counts, so another
+connection's hold, a shared hold, or a different key is refused. These checks
+acquire nothing. A key-only
 lookup may precede the lodge check; mutable state is still re-read afterward.
 The member-merge sweep checks its supplied lodge keys without requiring global.
 The export census prevents an unchecked entrypoint from being added, and
 `lock-held-writer-refusal.test.ts` proves each writer checks the lodge its own
 rows sit in. The real-PostgreSQL proof of the probe,
 `bed-allocation-lock-held.realdb.test.ts`, runs in the required migration
-drift job.
+drift job; `advisory-key-held.realdb.test.ts` holds each key on a second
+connection and proves all three checks refuse it.
 
 ### Fresh reads after waiting on locks
 
@@ -1062,6 +1073,24 @@ each payout's composition from Stripe first, then one `READ ONLY`
 Stripe clearing legs. All proven against real PostgreSQL by
 `stripe-balance-evidence-sync.realdb.test.ts` and
 `stripe-clearing-report.realdb.test.ts`.
+
+**The fee and payout postings (#4520, M8 PR 2)** are lock-free too. The
+payments cron's `stripe-provider-postings` task (`postStripeProviderFacts`)
+reads its candidates outside any transaction, then posts each R16 or R17 in its
+own short `prisma.$transaction` through `postMemberMoneyEvent`, with no Stripe
+call. `INV-LOCK-001`: the batches touch no booking, capacity, member-night or
+credit state and carry no revenue component, so no `lock(1)`, lodge or member
+key. `INV-LOCK-002`: no key, so no order. `INV-LOCK-003`: no new row-lock
+statement. The claim is the unique event key per balance transaction
+(`stripe-fee:<txn>`, `stripe-payout:<txn>`, `stripe-payout-return:<txn>`): an
+identical replay returns the posted batch with `replayed: true`. A racing run
+that loses the insert waits in `createMany` (`skipDuplicates`) and then replays
+the same way, so both runs can succeed. A run counts a fact as posted only when
+`replayed` is false, and the event still exists once. The existence checks (an R06 or R12 before a fee, an R17 before its
+return) read committed, immutable events, so a lost race only defers a posting
+to the next run. Neighbours reconciled: #5767 (the sweep this reads), M4b #4791
+(R06), M4c #4820 (R12), M4d #4998. Proven by
+`stripe-provider-postings.realdb.test.ts`.
 
 ## The lock families
 
@@ -3042,8 +3071,9 @@ mispricing a booking.
   by a re-read. The officer factor reset (`clearMemberSecondFactors`, from the
   Full Admin route and `pnpm run auth:reset-factors`) takes it, clears every
   factor and stamps `factorsResetAt` and `sessionsRevokedAt` (and, for a
-  required officer once officer sign-in is on, a missing grace stamp, in the
-  same `UPDATE`). Each enrolment
+  required officer once officer sign-in is on, sets grace to the earlier of
+  its current stamp and the reset, so a missing stamp is written and a stamp
+  that sits after the reset is pulled back, in the same `UPDATE`). Each enrolment
   writer (`enrollTwoFactor`, `replaceRecoveryCodes`,
   `verifyPasskeyRegistration`) takes it through `assertEnrolmentNotSuperseded`
   and refuses a session issued before the reset. `deletePasskey` takes it
@@ -3051,10 +3081,12 @@ mispricing a booking.
   required officer's last factors. Either order leaves no factor the old
   session added. No advisory key and no other row lock in those transactions,
   so INV-LOCK-001 and INV-LOCK-002 are not engaged; the grace start is a
-  separate set-if-null `UPDATE` with no lock. Proved on PostgreSQL by
-  `officer-two-factor.realdb.test.ts` (one grace stamp; a reset closes a
-  required officer's grace and leaves an ordinary member's first grace owed;
-  reset racing an enrolment).
+  separate set-if-null `UPDATE` with no lock, and an ahead reset writes that
+  stamp only while it is still null, for a required officer who does not yet
+  satisfy, and only while the stored reset is still the one that refresh read.
+  Proved on PostgreSQL by `officer-two-factor.realdb.test.ts` (one grace stamp;
+  a reset closes a required officer's grace and leaves an ordinary member's
+  first grace owed; reset racing an enrolment).
 
 #### Stored password cost upgrade (#5261)
 

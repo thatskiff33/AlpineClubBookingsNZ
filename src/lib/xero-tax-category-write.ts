@@ -19,7 +19,7 @@ import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } fr
  * Xero cannot be read the mapping is refused, never saved on a guess.
  *
  * SERIALIZABLE, AND NO ADVISORY LOCK (`INV-LOCK-001`): one table plus its audit
- * row, the `scheduleClubTaxChange` shape. A sender reads the mapping outside
+ * row, the `saveClubTaxPeriod` shape. A sender reads the mapping outside
  * its own transaction and either finds the old code or the new one; both were
  * valid when saved. The connection is re-read inside the transaction so a
  * reconnect to another organisation between the Xero read and the write cannot
@@ -97,7 +97,7 @@ export async function mapXeroTaxCategory({
           action: "XERO_TAX_CATEGORY_MAPPED",
           actor: { memberId: actingMemberId },
           entity: { type: "XeroTaxCategoryMapping", id: category },
-          // Installation configuration, like CLUB_TAX_TREATMENT_SCHEDULED.
+          // Installation configuration, like CLUB_TAX_PERIOD_SAVED.
           category: "admin",
           severity: "important",
           outcome: "success",

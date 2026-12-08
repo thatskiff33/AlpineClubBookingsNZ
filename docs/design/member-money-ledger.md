@@ -127,8 +127,9 @@ delivered D3's setting and split; [#4632](https://github.com/thatskiff33/AlpineC
 made every fresh revenue leg resolve it the same way Xero's own documents do.
 `ClubTaxSettings` is a schedule of dated periods — GST registration, the rate
 in basis points and the Xero tax type each applies from — with one writer
-behind Full Admin (`club-tax-settings-write.ts`) and append-only history: a
-change only ever adds a period starting in the future. With no row beyond the
+behind Full Admin (`club-tax-settings-write.ts`) that never changes a charge's
+treatment: a change to today's treatment starts in the future, and a past one
+covers only dates no charge anchors in (ALP-757). With no row beyond the
 baseline, the club is registered at 1500 basis points from 1 October 2010,
 which is the GST-inclusive 15% treatment the Xero documents already render.
 `splitTaxInclusiveGross` derives tax = round-half-up(gross × rate ÷ (10000 +
@@ -423,8 +424,8 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R13 | Card refund refused or failed later; recovery and Stripe events | Before a counted refund exists: release the reservation, no cash posting. After R12: reverse the actual cash batch once. An attributed refund reverses Dr Stripe clearing, Cr RP; an unmatched refund reverses Dr Stripe clearing, Cr unapplied AR. Reverse any intervening attribution/reclassification as well, so only an actually answered obligation reopens. Follow #4361's hold and exact-answer rules; no automatic re-send after a paid-another-way close. A Xero event cannot restore Stripe-refunded truth. |
 | R14 | Bank hand-back, cash hand-back, refund request completion, paid-another-way full/part close; task resolution | Dr RP, Cr Bank/Cash for only the completed/evidenced transfer, with exact task, refund obligation and close-share identity. An unpaid credit note or task creation does not post this. A part close says what happens to the rest, as the officer chooses with no default (owner, 2 Nov 2026): the club keeps it, and a close-out clears it into a retained booking charge once; or it is still owed, and the obligation stays open for a later refund or close, which settles only that rest. |
 | R15 | Group organiser settlement/refund; `group-settlement`, organiser child refund executor | R06/R07 records one organiser receipt. Exact frozen child shares apply it to each child's R01 obligation; transfers between internal debtor accounts have equal Dr/Cr AR legs. Child edit/cancel refunds create and settle child RP obligations from the one original instrument. Sum of shares/refunds cannot exceed the source receipt/entitlement. Never repeat the full receipt per child or credit a separate invoice for an organiser-paid child. |
-| R16 | Stripe processing/refund fee and fee reversal; provider balance transaction | Dr Stripe fees, Cr Stripe clearing for actual fee evidence, keyed to balance-transaction component; reverse on actual provider reversal. Fee tax, if any, follows evidenced/configured tax treatment, not the booking tax assumption. Pending fee discovery does not delay the gross receipt. |
-| R17 | Stripe payout/return of payout affecting member clearing | Dr Bank, Cr Stripe clearing for the evidenced transfer, opposite on return. Not revenue or another member payment. Post only the transfer needed to reconcile this clearing subledger; general bank reconciliation remains in Xero. |
+| R16 | Stripe processing/refund fee and fee reversal; provider balance transaction | Dr Stripe fees, Cr Stripe clearing for actual fee evidence, one batch per balance transaction with a leg per fee component (M8 PR 2, `stripe-fee:<txn>`); a fee Stripe gives back posts the other way. Fee tax, if any, follows evidenced/configured tax treatment, not the booking tax assumption. Pending fee discovery does not delay the gross receipt. |
+| R17 | Stripe payout/return of payout affecting member clearing | Dr Bank, Cr Stripe clearing for the evidenced transfer, opposite on return. Not revenue or another member payment. Post only the transfer needed to reconcile this clearing subledger; general bank reconciliation remains in Xero. M8 PR 2 posts the whole paid payout as the lane's interim choice (8 Dec 2026), an open question for the owner, and that question gates turning the postings on. A payout posts only when it was created on or after the instant frozen the first time the postings are turned on; that instant does not move. Each is dated at Stripe's creation of the payout, not its bank arrival. |
 | R18 | Subscription confirmation/approval billing, family invoice, annual components; membership billing | Dr AR to the frozen billing recipient, Cr subscription/component revenue/GST from immutable `MembershipSubscriptionChargeComponent` rows. Coverage does not multiply the charge. `NO_INVOICE`/exempt zero outcomes record explicit zero events. Receipt/reversal is R07/R08, not a new subscription charge. Joining fees use R19. |
 | R19 | Joining fee or configured member fee due; nomination/fee invoice worker | Dr AR, Cr joining-fee or fee revenue/GST, from the authoritative fee resolution and unique charge identity. Preserve type/tier, exemptions and existing member-unique joining-fee reference/adoption rules. A retry cannot resolve a new fee and bill it again. |
 | R20 | Membership cancellation/unpaid subscription void or approved charge correction | Reverse only the waived/unpaid charge components under the existing cancellation decision. Paid money is retained unless existing policy explicitly refunds it; any approved refund follows R05/R09/R12/R14. A Xero void of the invoice alone is a document fact and a task for an app-owned charge, not permission to waive it. Subscription paid-up/access policy stays in its own resolver. |
@@ -1198,9 +1199,9 @@ closed the gap this section originally flagged: Xero's own renders now read
 the same schedule, through the same reader and renderer as the journal
 (`docs/xero/ARCHITECTURE.md#tax-treatment`, `INV-CONFIG-007`), so the two can
 no longer disagree, and `club-tax-settings-write.ts` is the one writer a Full
-Admin reaches to schedule a future change (`club-tax-settings-one-writer-census.test.ts`
+Admin reaches to record a period (`club-tax-settings-one-writer-census.test.ts`
 holds every other path to reads). A club that is not GST-registered can now
-have that recorded from the admin card on `/admin/finance/xero`.
+have that recorded on `/admin/finance/gst`.
 
 **Which GST is of record when the two round differently** (#5208, owner
 decision 18 Nov 2026, Option A): the journal's. It splits a component once;
@@ -1460,6 +1461,34 @@ cannot vouch for the range. Fee and payout postings (R16/R17), the FEE plan kind
 and account coding are M8 PR 2. The fixtures are hand-written; the
 owner-captured sandbox recordings this row's dependency names are still owed
 before the postings go live.
+
+**M8 PR 2: Stripe fees and payouts posted (#4520).** The payments cron's
+`stripe-provider-postings` task, after the evidence sweep and recorded on its
+own row so a refused posting never marks the sweep's record, posts R16 and R17
+from the stored evidence (`stripe-provider-postings.ts`, `INV-MONEY-056`). The
+job ships off: `StripeProviderPostingSettings` with no row, or `enabled` false,
+makes that cron row record `disabled` and post nothing, and that is not a
+warning. It stays off until the owner-captured sandbox recordings the M8 PR 1b
+paragraph says are still owed before the postings go live, and until the owner
+settles whether a payout is posted whole and the fee-GST treatment is confirmed. Stripe's `tax` component stays on the fee leg until that confirmation; a setting for a different treatment is not in this change. R16
+is a `FEE` batch keyed `stripe-fee:<txn>`: one Stripe fees leg per
+`fee_details` component, either side (a refund can give a fee back), against
+one Stripe clearing leg, only once the item's R06 or R12 is in the journal.
+Stripe's `tax` component stays a fee leg, with no separate input-GST leg (taken from Sekreton ALP-223's recorded plan; not verified at source). R17 is a
+provider-fact `TRANSFER`, `stripe-payout:<txn>` once the payout's head is PAID
+(manual payouts too, and only a payout created on or after the instant frozen
+the first time the postings are turned on, which does not move), `stripe-payout-return:<txn>` for its return once that
+R17 is posted. The bank leg carries the payout's amount, so a fee Stripe charged on
+the payout itself stays in the clearing report, not the bank. Each fact is
+posted at Stripe's own creation time, in its own short transaction, with no
+advisory lock; the event key is the only claim. Disputes (#4911), payments the
+app did not create (Payment Link payments are listed, not journalled; taken from Sekreton ALP-223's recorded plan, not verified at source) and
+fees charged on their own post nothing. The clearing report matches a posted
+R16 to its transaction's fee and a posted R17 or return to the payout's own
+transaction, adds fees and payouts to the journal roll, and shows the Xero
+coding of each leg kind; Bank's `memberReceiptsBankAccount` is not a setting
+until the interim Xero poster (#4997) or M13 first sends a payout. That poster
+follows these postings (taken from Sekreton ALP-223's recorded plan; not verified at source).
 
 ### M5a member-credit engine
 

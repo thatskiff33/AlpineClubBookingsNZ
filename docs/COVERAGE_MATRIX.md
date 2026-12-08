@@ -127,6 +127,7 @@ For what an officer sees and does on each screen, use the
 | `finance` | overview | — (hub landing, C13 #4810; 404 while the hubs switch is off). The top-bar Finance link opens `/finance`. | — (not an operator surface) | — |
 | `food-orders` | lodge | `multi-lodge/lodge-scoping-contract.md` (FoodOrder scoping), `SECURITY-ATTACK-SURFACE.md` (member routes `/food-order`, `/food-orders` and their API) | [guide](guides/food-orders.md) | — (foodOrders module, off by default; outside #2050) |
 | `google` | finance | [`guides/security.md`](guides/security.md) (Google sign-in credentials, verified in-app before the module can be enabled), [`guides/integrations.md`](guides/integrations.md) | [guide](guides/integrations.md) (`google/setup` wizard) | — (epic #2030; postdates #2050) |
+| `gst` | finance | `xero/ARCHITECTURE.md` ([tax treatment](xero/ARCHITECTURE.md#tax-treatment): the dated GST schedule and its one writer, ALP-757; finance view to read, Full Admin to change through `api/admin/club-tax`), [`invariants/product-configuration.md`](invariants/product-configuration.md) (`INV-CONFIG-007`) | [guide](guides/gst.md) | — (ALP-757; postdates #2050) |
 | `health` | support | — | [guide](guides/health.md) (Integration readiness section, S1 #4796) | 4 |
 | `hut-leaders` | lodge | `ARCHITECTURE.md` (hut-leader auto-assign cron), `invariants/booking-dates-and-capacity.md` (`INV-DATE-031`: night cover, school-night kinds #3819) | [guide](guides/hut-leaders.md) | 3 |
 | `image-manager` | content | — | [guide](guides/image-manager.md) | 4 |
@@ -183,7 +184,7 @@ For what an officer sees and does on each screen, use the
 
 ## Summary
 
-- **96** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__` and `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private). Each hub root (`booking-desk`, `rules`, `finance`, `membership`, `lodge-ops`, `website`, `messages`, `system`, `settings`) is a landing, an overview area of its own (C13 #4810); the directory still holds the areas that moved into it. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
+- **97** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__` and `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private). Each hub root (`booking-desk`, `rules`, `finance`, `membership`, `lodge-ops`, `website`, `messages`, `system`, `settings`) is a landing, an overview area of its own (C13 #4810); the directory still holds the areas that moved into it. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
 - **2** areas are already served by a **feature hub** (`display` → lobby-display,
   `lodges` → multi-lodge). #2050 should extend, not duplicate, those hubs.
 - **13** areas have **no reference coverage** beyond their operator guide

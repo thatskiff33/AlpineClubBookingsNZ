@@ -79,7 +79,10 @@ export type SignInSecondStep = "TOTP" | "PASSKEY" | "EMAIL" | "RECOVERY";
 
 /**
  * Record a sign-in challenge consume on the token (INV-AUTH-008). The kind is
- * the hashed token's prefix, never a client field. An app or passkey writes
+ * the hashed token's prefix, never a client field. Every kind, enrolment codes
+ * included, is kept as `twoFactorChallengeKind`, which decides whether the pass
+ * answers a required officer's challenge that starts later in the session
+ * (`passedChallengeStillStands`, #4620, INV-AUTH-012). An app or passkey writes
  * both proof times. An emailed code writes only `lastEmailCodeProvedAt`, which
  * counts for changing factors only while the member holds no app and no
  * passkey (`enrolmentProofOutcome`), and is never a step-up. A recovery code
@@ -90,6 +93,7 @@ export function recordSignInSecondStep(
   token: Record<string, unknown>,
   kind: string | null,
 ): void {
+  token.twoFactorChallengeKind = kind;
   const proof = recentAuthSignInProofFromChallengeKind(kind);
   if (proof === null || !isSignInSecondStep(kind)) return;
   token.signInSecondStep = kind;

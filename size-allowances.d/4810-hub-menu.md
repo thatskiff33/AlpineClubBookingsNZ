@@ -4,7 +4,7 @@ The hub-root admission rule, and the two sidebar edits this issue is allowed
 to make, both sit in files that were already over the domain-module budget.
 
 file: src/components/admin-sidebar.tsx
-lines: 1013
+lines: 1014
 reason: the palette's landing entries and the hub-menu call are the only
   edits this issue may make in the sidebar, and another lane owns the Full
   Admin flags in the same file. Lifting the search index out would move code

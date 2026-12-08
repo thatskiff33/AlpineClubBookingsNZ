@@ -87,6 +87,10 @@ const ORACLE_ROUTE_AREAS: ReadonlyArray<{
       "/admin/reports",
       "/admin/subscriptions",
       "/admin/fee-configuration",
+      // GST (ALP-757), added after C2: a new directory, so its reviewed answer
+      // is here. Finance, like its hub: finance:view reads the schedule and
+      // finance:edit posts; saving a period is Full Admin, enforced in its API.
+      "/admin/gst",
     ],
   },
   {

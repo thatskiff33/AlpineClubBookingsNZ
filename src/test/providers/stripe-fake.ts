@@ -98,7 +98,7 @@ export class StripeFake {
       refunds: { data: refunds, has_more: false } };
   }
 
-  private createRefund(id: string, amount: number, status: Refund["status"], origin: Refund["origin"]) {
+  private createRefund(id: string, amount: number, status: Refund["status"], origin: Refund["origin"], feeReturned = 0) {
     this.cents(amount);
     const intent = this.intent(id);
     if (intent.status !== "succeeded") throw new StripeFakeError("payment_intent_unexpected_state", "PaymentIntent has not been captured");
@@ -106,7 +106,9 @@ export class StripeFake {
     if (amount > intent.amount_received - reserved) throw new StripeFakeError(reserved === intent.amount_received ? "charge_already_refunded" : "amount_too_large", "Refund exceeds unrefunded capture");
     const refund: Refund = { id: `${this.idPrefix}refund-${this.refunds.size + 1}`, charge: `charge-${id}`, payment_intent: id, amount, status, origin, created: this.now() };
     this.refunds.set(refund.id, refund);
-    this.move("refund", "refund", -amount, refund.id);
+    // #4520: Stripe can give part of its fee back on a refund, a negative fee on the refund's transaction.
+    this.move("refund", "refund", -amount, refund.id, feeReturned === 0 ? []
+      : [{ type: "stripe_fee", amount: -feeReturned, currency: "nzd", description: "Stripe processing fees", application: null }]);
     this.emit("refund.created", refund);
     this.emit("charge.refunded", this.refundedCharge(intent));
     return refund;
@@ -114,6 +116,12 @@ export class StripeFake {
 
   refund(key: string, id: string, amount: number, status: "pending" | "succeeded" = "succeeded") {
     return this.write(key, ["refund", id, amount, status], () => this.createRefund(id, amount, status, "api"));
+  }
+
+  /** A refund on which Stripe gives `feeReturned` cents of its fee back (#4520). */
+  refundReturningFee(key: string, id: string, amount: number, feeReturned: number) {
+    this.cents(feeReturned);
+    return this.write(key, ["refund", id, amount, "succeeded", feeReturned], () => this.createRefund(id, amount, "succeeded", "api", feeReturned));
   }
 
   dashboardRefund(id: string, amount: number) {
