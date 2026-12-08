@@ -23,7 +23,6 @@ import {
   parseInviteAuditDetails as parseInviteAuditDetailsHelper,
 } from "@/lib/admin-member-detail-helpers";
 import { resolveInternalReturnPath } from "@/lib/internal-return-path";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
 import {
   canAdminRequestMembershipCancellation,
   isNonMemberRole,
@@ -31,7 +30,7 @@ import {
 import { defaultMembershipTypeNameForRole } from "@/lib/membership-types";
 import { toast } from "sonner";
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback";
-import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access";
 import { useXeroStatus } from "@/hooks/use-xero-status";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { useMembershipTypeOptions } from "@/hooks/use-membership-type-options";
@@ -670,7 +669,8 @@ export default function MemberDetailPage({
   }, [loading, member, openSection]);
 
   const isSelf = session?.user?.id === id;
-  const actorIsFullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  // The previewed role during a role preview (#4812).
+  const actorIsFullAdmin = useEffectiveIsFullAdmin();
 
   const xeroRecoveryAlert = (
     <FocusedActionError

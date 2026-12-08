@@ -1,13 +1,9 @@
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
-import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
 import {
   canAccessConsolidatedFeesPage,
-  emptyAdminPermissionMatrix,
-  getAdminPermissionMatrix,
   getFirstAccessibleAdminHref,
 } from "@/lib/admin-permissions";
+import { effectiveAdminPermission } from "@/lib/effective-admin-permission";
 import { feesSectionEditAccess } from "./_components/fees-access";
 import { FeesPageClient } from "./_components/fees-page-client";
 
@@ -16,32 +12,19 @@ import { FeesPageClient } from "./_components/fees-page-client";
 // braces. The permission matrix is resolved server-side (definition-backed roles
 // live in the DB) so each section receives the right per-area edit flag.
 export default async function FeesPage() {
-  const session = await auth();
-  if (!session?.user) {
+  // The previewed role during a role preview (#4812), which is view only.
+  const effective = await effectiveAdminPermission();
+  if (!effective) {
     redirect("/login");
   }
 
-  const member = await prisma.member.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      canLogin: true,
-      accessRoles: { select: MEMBER_ACCESS_ROLE_SELECT },
-    },
-  });
-
-  const permissionMatrix = member
-    ? getAdminPermissionMatrix(member)
-    : emptyAdminPermissionMatrix();
-
-  if (!canAccessConsolidatedFeesPage(permissionMatrix)) {
-    redirect(
-      (member && getFirstAccessibleAdminHref(member)) ?? "/dashboard",
-    );
+  if (!canAccessConsolidatedFeesPage(effective.matrix)) {
+    redirect(getFirstAccessibleAdminHref(effective.input) ?? "/dashboard");
   }
 
-  const { hutFeesCanEdit, financeCanEdit } =
-    feesSectionEditAccess(permissionMatrix);
+  const { hutFeesCanEdit, financeCanEdit } = effective.previewing
+    ? { hutFeesCanEdit: false, financeCanEdit: false }
+    : feesSectionEditAccess(effective.matrix);
 
   return (
     <FeesPageClient

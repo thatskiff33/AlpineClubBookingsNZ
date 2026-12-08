@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { useSession } from "next-auth/react"
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles"
 import { RefreshCw, Upload } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { FocusedActionError } from "@/components/focused-action-error"
@@ -20,7 +18,7 @@ import {
 } from "@/components/admin/member-password-action-button"
 import { toast } from "sonner"
 import { useScrollToFeedback } from "@/hooks/use-scroll-to-feedback"
-import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
+import { useAdminAreaEditAccess, useEffectiveIsFullAdmin } from "@/hooks/use-admin-area-edit-access"
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code"
 import { useMembershipTypeOptions } from "@/hooks/use-membership-type-options"
 import { useSubscriptionCategoryOptions } from "@/hooks/use-subscription-category-options"
@@ -64,9 +62,9 @@ interface MembersResponse {
 }
 
 export default function MembersPage() {
-  const { data: session } = useSession()
   const canEditMembership = useAdminAreaEditAccess("membership")
-  const actorIsFullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user))
+  // The previewed role during a role preview (#4812).
+  const actorIsFullAdmin = useEffectiveIsFullAdmin()
   const {
     search,
     setSearch,
