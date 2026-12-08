@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  isXeroGroupingActive,
+  planMemberGroupingAxes,
   resolveMemberGrouping,
   planMemberGroupingSync,
   type XeroGroupingRule,
 } from "@/lib/xero-member-grouping";
+import { resolveCategoryGrouping, type XeroCategoryGroupMapping } from "@/lib/xero-category-grouping";
 
 // ---------------------------------------------------------------------------
 // Rule fixtures
@@ -451,5 +454,122 @@ describe("Tokoroa semantic preservation (migrated tier-only rules, zero diff)", 
     const plan = planFor("ADULT", ["youth_group"]);
     expect(plan.groupToAdd?.id).toBe("adult_group");
     expect(plan.groupIdsToRemove).toEqual(["youth_group"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Subscription-category axis (#5476)
+// ---------------------------------------------------------------------------
+
+const categoryMappings: XeroCategoryGroupMapping[] = [
+  { subscriptionCategoryId: "cat-couple", isIndividual: false, groupId: "couple_group", groupName: "Couples" },
+  { subscriptionCategoryId: "cat-family", isIndividual: false, groupId: "family_group", groupName: "Families" },
+  { subscriptionCategoryId: "cat-individual", isIndividual: true, groupId: "single_group", groupName: "Singles" },
+];
+
+describe("isXeroGroupingActive (#5476)", () => {
+  it("is active when a mode is set or any category is mapped, and only then", () => {
+    expect(isXeroGroupingActive({ mode: "NONE", categoryMappings: [] })).toBe(false);
+    expect(isXeroGroupingActive({ mode: "NONE", categoryMappings })).toBe(true);
+    expect(isXeroGroupingActive({ mode: "MEMBERSHIP_TYPE", categoryMappings: [] })).toBe(true);
+  });
+});
+
+describe("resolveCategoryGrouping (#5476)", () => {
+  it("is off, and plans nothing, while no category is mapped", () => {
+    const resolution = resolveCategoryGrouping({ subscriptionCategoryId: "cat-couple", mappings: [] });
+    expect(resolution.skippedReason).toBe("category_grouping_off");
+    const plan = planMemberGroupingSync({ resolution, currentGroupIds: ["couple_group"] });
+    expect(plan.isNoop).toBe(true);
+  });
+
+  it("places a member in their category's group and takes them out of other categories' groups", () => {
+    const resolution = resolveCategoryGrouping({ subscriptionCategoryId: "cat-couple", mappings: categoryMappings });
+    const plan = planMemberGroupingSync({ resolution, currentGroupIds: ["family_group", "hand_made_group"] });
+    expect(plan.groupToAdd).toEqual({ id: "couple_group", name: "Couples" });
+    // A group the club made by hand is never in the universe, so never removed.
+    expect(plan.groupIdsToRemove).toEqual(["family_group"]);
+  });
+
+  it("reads a null category as Individual", () => {
+    const resolution = resolveCategoryGrouping({ subscriptionCategoryId: null, mappings: categoryMappings });
+    expect(resolution.managedGroup?.id).toBe("single_group");
+  });
+
+  it("takes a member whose category has no group out of every mapped group, adding none", () => {
+    const resolution = resolveCategoryGrouping({ subscriptionCategoryId: "cat-unmapped", mappings: categoryMappings });
+    const plan = planMemberGroupingSync({ resolution, currentGroupIds: ["couple_group", "single_group"] });
+    expect(plan.groupToAdd).toBeNull();
+    expect(plan.groupIdsToRemove.sort()).toEqual(["couple_group", "single_group"]);
+  });
+
+  it("names a group two categories share once in the universe and keeps either category's member in it", () => {
+    const shared = categoryMappings.map((mapping) =>
+      mapping.subscriptionCategoryId === "cat-family" ? { ...mapping, groupId: "couple_group" } : mapping,
+    );
+    const resolution = resolveCategoryGrouping({ subscriptionCategoryId: "cat-family", mappings: shared });
+    expect(resolution.managedUniverse.sort()).toEqual(["couple_group", "single_group"]);
+    expect(planMemberGroupingSync({ resolution, currentGroupIds: ["couple_group"] }).isNoop).toBe(true);
+  });
+});
+
+describe("planMemberGroupingAxes (#5476)", () => {
+  const typeRules = [managed({ ageTiers: ["ADULT"], groupId: "adult_group" }), managed({ ageTiers: ["YOUTH"], groupId: "youth_group" })];
+  const typeResolution = (mode: "NONE" | "MEMBERSHIP_TYPE_AND_AGE") =>
+    resolveMemberGrouping({ mode, membershipTypeId: null, ageTier: "ADULT", activeRules: typeRules });
+  const off = resolveCategoryGrouping({ subscriptionCategoryId: null, mappings: [] });
+
+  it("is exactly the type axis's plan while no category is mapped", () => {
+    const plan = planMemberGroupingAxes({
+      typeResolution: typeResolution("MEMBERSHIP_TYPE_AND_AGE"),
+      categoryResolution: off,
+      currentGroupIds: ["youth_group", "couple_group"],
+    });
+    expect(plan.groupsToAdd.map((group) => group.id)).toEqual(["adult_group"]);
+    expect(plan.groupIdsToRemove).toEqual(["youth_group"]);
+  });
+
+  it("adds one group per axis, type first, and removes from both axes", () => {
+    const plan = planMemberGroupingAxes({
+      typeResolution: typeResolution("MEMBERSHIP_TYPE_AND_AGE"),
+      categoryResolution: resolveCategoryGrouping({ subscriptionCategoryId: "cat-couple", mappings: categoryMappings }),
+      currentGroupIds: ["youth_group", "family_group"],
+    });
+    expect(plan.groupsToAdd.map((group) => group.id)).toEqual(["adult_group", "couple_group"]);
+    expect(plan.groupIdsToRemove.sort()).toEqual(["family_group", "youth_group"]);
+    expect(plan.isNoop).toBe(false);
+  });
+
+  it("groups by category alone under NONE, never touching type groups", () => {
+    const plan = planMemberGroupingAxes({
+      typeResolution: typeResolution("NONE"),
+      categoryResolution: resolveCategoryGrouping({ subscriptionCategoryId: null, mappings: categoryMappings }),
+      currentGroupIds: ["youth_group", "couple_group"],
+    });
+    expect(plan.groupsToAdd.map((group) => group.id)).toEqual(["single_group"]);
+    expect(plan.groupIdsToRemove).toEqual(["couple_group"]);
+  });
+
+  it("never removes a group the other axis keeps the member in", () => {
+    // The route refuses one group on both axes; the merge holds even so.
+    const plan = planMemberGroupingAxes({
+      typeResolution: typeResolution("MEMBERSHIP_TYPE_AND_AGE"),
+      categoryResolution: resolveCategoryGrouping({
+        subscriptionCategoryId: "cat-couple",
+        mappings: [...categoryMappings, { subscriptionCategoryId: "cat-x", isIndividual: false, groupId: "adult_group", groupName: null }],
+      }),
+      currentGroupIds: ["adult_group", "couple_group"],
+    });
+    expect(plan.groupIdsToRemove).toEqual([]);
+    expect(plan.isNoop).toBe(true);
+  });
+
+  it("is a no-op once the member sits in both expected groups", () => {
+    const plan = planMemberGroupingAxes({
+      typeResolution: typeResolution("MEMBERSHIP_TYPE_AND_AGE"),
+      categoryResolution: resolveCategoryGrouping({ subscriptionCategoryId: "cat-couple", mappings: categoryMappings }),
+      currentGroupIds: ["adult_group", "couple_group"],
+    });
+    expect(plan.isNoop).toBe(true);
   });
 });

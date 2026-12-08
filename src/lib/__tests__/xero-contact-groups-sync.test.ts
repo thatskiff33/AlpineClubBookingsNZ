@@ -123,7 +123,7 @@ describe("syncManagedXeroContactGroupForMember (mode-driven engine)", () => {
     mocks.completeMemberContactOperation.mockResolvedValue(undefined);
     mocks.failXeroSyncOperation.mockResolvedValue({});
     mocks.refreshXeroContactCachesFromContact.mockResolvedValue(undefined);
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: [], categoryMappings: [], yearEndMonth: 3 });
     mocks.memberFindUnique.mockResolvedValue({
       id: "member_1",
       ageTier: "ADULT",
@@ -147,7 +147,7 @@ describe("syncManagedXeroContactGroupForMember (mode-driven engine)", () => {
   });
 
   it("NONE mode is a total no-op and never calls Xero", async () => {
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [], categoryMappings: [], yearEndMonth: null });
     mocks.resolveMemberGroupingForMember.mockResolvedValue(
       resolution({ mode: "NONE", skippedReason: "grouping_mode_none" }),
     );
@@ -300,7 +300,7 @@ describe("triggerMemberXeroContactGroupSync (best-effort)", () => {
     vi.clearAllMocks();
     mocks.callXeroApi.mockImplementation(async (runner: () => unknown) => runner());
     mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: xeroClient(), tenantId: "t1" });
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [], categoryMappings: [], yearEndMonth: null });
     mocks.resolveMemberGroupingForMember.mockResolvedValue(
       resolution({ mode: "NONE", skippedReason: "grouping_mode_none" }),
     );

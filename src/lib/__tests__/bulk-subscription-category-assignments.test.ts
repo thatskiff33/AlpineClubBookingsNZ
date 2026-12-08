@@ -128,6 +128,8 @@ function makeDb(members: Record<string, MemberConfig>) {
     };
 
   const db: any = {
+    // #5476: no category mapped to a Xero group unless a test says so.
+    xeroSubscriptionCategoryGroup: { count: vi.fn(async () => 0) },
     member: {
       findUnique: vi.fn(async ({ where }: any) => {
         const cfg = members[where.id];
@@ -298,7 +300,8 @@ describe("bulk subscription category (#5248)", () => {
       .find((data: any) => data.action === SUBSCRIPTION_CATEGORY_BULK_CHANGE_ACTION);
     expect(summary).toMatchObject({ severity: "important", metadata: { outcomeCounts: { changed: 2 } } });
 
-    // A category-only change does not move Xero grouping today.
+    // With no category mapped to a Xero group, a category-only change does
+    // not move Xero grouping (#5476 maps one in the test below).
     expect(mockTriggerGroupSync).not.toHaveBeenCalled();
     expect(mockReconcileGroups).not.toHaveBeenCalled();
   });
@@ -456,7 +459,7 @@ describe("bulk subscription category (#5248)", () => {
     expect(db.auditLog.create).not.toHaveBeenCalled();
   });
 
-  it("reconciles Xero grouping only for members whose age tier the save repaired", async () => {
+  it("reconciles Xero grouping only for members whose age tier the save repaired, while no category is mapped", async () => {
     const { db } = makeDb({
       "m-plain": { typeId: "full" },
       // N/A on a type that does not allow it: the save restores a person tier.
@@ -469,6 +472,21 @@ describe("bulk subscription category (#5248)", () => {
     expect(body.changedMemberIds).toEqual(["m-plain", "m-drift"]);
     expect(mockReconcileGroups).toHaveBeenCalledTimes(1);
     expect(mockReconcileGroups).toHaveBeenCalledWith(["m-drift"], {
+      createdByMemberId: "admin-1",
+      reason: "subscription_category_bulk",
+    });
+  });
+
+  it("reconciles every changed member once, as a batch, while a category is mapped to a Xero group (#5476)", async () => {
+    const { db } = makeDb({ "m-1": { typeId: "full" }, "m-2": { typeId: "full", categoryId: "cat-family" } });
+    db.xeroSubscriptionCategoryGroup.count.mockResolvedValue(1);
+    const tokens = await tokensFor(db, ["m-1", "m-2"], "cat-couple");
+
+    await save(db, ["m-1", "m-2"], "cat-couple", tokens);
+
+    expect(mockTriggerGroupSync).not.toHaveBeenCalled();
+    expect(mockReconcileGroups).toHaveBeenCalledTimes(1);
+    expect(mockReconcileGroups).toHaveBeenCalledWith(["m-1", "m-2"], {
       createdByMemberId: "admin-1",
       reason: "subscription_category_bulk",
     });

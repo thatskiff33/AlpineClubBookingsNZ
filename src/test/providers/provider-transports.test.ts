@@ -165,6 +165,26 @@ describe("provider transport mapping", () => {
     await expect(xero.accountingApi.getContacts(tenantId, undefined, 'Name="member-a"')).rejects.toThrow("does not model");
   });
 
+  it("maps contact groups: a contact's groups on its own read, adds, removes and Xero's 404s (#5476)", async () => {
+    const fake = new XeroFake(); const { xero, tenantId } = xeroTransport(fake);
+    const c = fake.createContact("contact", "member-a");
+    const couple = fake.createContactGroup("Couple");
+    const gone = fake.createContactGroup("Old");
+    fake.deleteContactGroup(gone.contactGroupID);
+    await xero.accountingApi.createContactGroupContacts(tenantId, couple.contactGroupID, { contacts: [{ contactID: c.contactID }] }, "add-key");
+    expect((await xero.accountingApi.getContact(tenantId, c.contactID)).body.contacts![0].contactGroups).toMatchObject([{ contactGroupID: couple.contactGroupID, name: "Couple", status: "ACTIVE" }]);
+    // Only a single-contact read carries groups, as Xero's list does not.
+    expect((await xero.accountingApi.getContacts(tenantId)).body.contacts![0].contactGroups).toBeUndefined();
+    const listed = (await xero.accountingApi.getContactGroups(tenantId)).body.contactGroups!;
+    expect(listed.map(g => [g.name, g.status])).toEqual([["Couple", "ACTIVE"], ["Old", "DELETED"]]);
+    expect((await xero.accountingApi.getContactGroup(tenantId, couple.contactGroupID)).body.contactGroups![0].contacts).toMatchObject([{ contactID: c.contactID, name: "member-a" }]);
+    const added = xero.accountingApi.createContactGroupContacts(tenantId, gone.contactGroupID, { contacts: [{ contactID: c.contactID }] }, "late-key");
+    await expect(added.catch(getXeroErrorStatusCode)).resolves.toBe(404);
+    await xero.accountingApi.deleteContactGroupContact(tenantId, couple.contactGroupID, c.contactID);
+    await expect(xero.accountingApi.deleteContactGroupContact(tenantId, couple.contactGroupID, c.contactID).catch(getXeroErrorStatusCode)).resolves.toBe(404);
+    expect((await xero.accountingApi.getContact(tenantId, c.contactID)).body.contacts![0].contactGroups).toEqual([]);
+  });
+
   it("pages lists as Xero does, so the app's paging loops end", async () => {
     const fake = new XeroFake(); const { xero, tenantId } = xeroTransport(fake);
     const c = fake.createContact("contact", "member-a");
