@@ -2548,7 +2548,9 @@ per currency:
 `coding` names the Xero account each leg kind is sent to: Stripe clearing
 (`stripeBankAccount`), Stripe fees (`stripeFees`, unset unless the club chose
 one), GST on Stripe fees (`stripeFeeInputGst`, used only when the club posts
-that tax separately; otherwise the report says the account is not used) and
+that tax separately; otherwise the report says later fees keep the tax on
+the Stripe fees leg, and that a fee already posted to this account still
+needs its Xero code) and
 Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
 the treasurer before any export sends fees or payouts to Xero.
 

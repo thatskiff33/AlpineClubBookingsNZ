@@ -311,6 +311,10 @@ function stripe(fake: StripeFake) {
     expect(nzd.proof.disagreements.filter((d) => d.transactionIds.some((id) => id.startsWith(P)))).toEqual([]);
     expect(nzd.journalOnlyLegs.filter((leg) => leg.eventKey.includes(P))).toEqual([]);
     expect(result.coding.STRIPE_FEES.mappingKey).toBe("stripeFees");
-    expect(result.coding.INPUT_GST).toMatchObject({ mappingKey: "stripeFeeInputGst", note: expect.stringMatching(/not used/) });
+    expect(result.coding.INPUT_GST).toMatchObject({
+      mappingKey: "stripeFeeInputGst",
+      note: expect.stringMatching(/from now on/),
+    });
+    expect(result.coding.INPUT_GST.note).toMatch(/already posted/);
   });
 });
