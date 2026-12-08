@@ -62,13 +62,14 @@ import {
 } from "./google-oauth";
 import { getGoogleOAuthConfig, recordGoogleVerified } from "./google-config";
 import { adminHref } from "./admin-hubs";
-import { isDeletedAccountRecord } from "./deleted-account";
 import {
   claimPasswordAttempt,
   clearPasswordAttempts,
   normaliseSignInEmail,
 } from "./login-throttle";
 import { LOGIN_THROTTLED_CODE } from "./login-throttle-policy";
+import { authorizePasskeyTicket } from "./passkey-sign-in";
+import { signInAccountRefusal, stampLastLogin, toSessionUser } from "./sign-in-account";
 
 class EmailNotVerifiedError extends CredentialsSignin {
   override code = "EMAIL_NOT_VERIFIED";
@@ -160,6 +161,8 @@ declare module "next-auth" {
     twoFactorEnabled: boolean;
     twoFactorMethod: "TOTP" | "EMAIL" | null;
     hasPasskey?: boolean;
+    /** WebAuthnCredential row id for a passkey sign-in. Copied onto the token only. */
+    passkeyCredentialId?: string;
   }
 }
 
@@ -261,7 +264,10 @@ export const authConfig = {
         // erased account cannot sign in even with `active: true`.
         // Still burns the dummy compare, so the refusal is timing-identical to
         // an unknown email and cannot be used to enumerate deleted accounts.
-        if (!member || !member.active || isDeletedAccountRecord(member)) {
+        // A forced password change is not a refusal here: the change page needs
+        // this session. Magic-link and passkey refuse it.
+        const refusal = signInAccountRefusal(member, { refuseKiosk: false });
+        if (!member || refusal === "rejected") {
           await burnDummyPasswordCompare(password);
           return null;
         }
@@ -276,7 +282,7 @@ export const authConfig = {
         await clearPasswordAttempts(email);
 
         // Block unverified members from creating a session
-        if (!member.emailVerified) {
+        if (refusal === "EMAIL_NOT_VERIFIED") {
           throw new EmailNotVerifiedError();
         }
 
@@ -286,28 +292,8 @@ export const authConfig = {
           storedHash: member.passwordHash,
         });
 
-        try {
-          await prisma.member.update({
-            where: { id: member.id },
-            data: { lastLoginAt: new Date() },
-          });
-        } catch (error) {
-          logger.warn(
-            { err: error, memberId: member.id },
-            "Failed to update member last login timestamp"
-          );
-        }
-
-        return {
-          id: member.id,
-          email: member.email,
-          name: `${member.firstName} ${member.lastName}`,
-          role: member.role,
-          forcePasswordChange: member.forcePasswordChange,
-          isEmailVerified: member.emailVerified,
-          twoFactorEnabled: member.twoFactorEnabled,
-          twoFactorMethod: member.twoFactorMethod,
-        };
+        if (!(await stampLastLogin(member.id))) return null;
+        return toSessionUser(member);
       },
     }),
     // Passwordless magic-link sign-in (#2034). Additive to the password
@@ -378,45 +364,19 @@ export const authConfig = {
         // (Half B of #2620 will), so any unexpired link the erased member was
         // sent stays redeemable the moment `active` goes back to true. Refuse on
         // the canonical deletion predicate, independently of `active`.
-        if (!member || !member.active || isDeletedAccountRecord(member)) {
-          return null;
-        }
-
         // Block unverified members — magic link must never be an
         // email-verification bypass (owner decision, #2030).
-        if (!member.emailVerified) {
-          throw new EmailNotVerifiedError();
-        }
-
         // Refuse while a forced password change is pending: signing in here
         // would strand the member on /change-password (which needs the current
         // password). Point them at Forgot password, which clears the flag.
-        if (member.forcePasswordChange) {
+        const refusal = signInAccountRefusal(member, { refuseKiosk: false });
+        if (!member || refusal === "rejected") return null;
+        if (refusal === "EMAIL_NOT_VERIFIED") throw new EmailNotVerifiedError();
+        if (refusal === "PASSWORD_CHANGE_REQUIRED") {
           throw new MagicLinkPasswordChangeRequiredError();
         }
-
-        try {
-          await prisma.member.update({
-            where: { id: member.id },
-            data: { lastLoginAt: new Date() },
-          });
-        } catch (error) {
-          logger.warn(
-            { err: error, memberId: member.id },
-            "Failed to update member last login timestamp"
-          );
-        }
-
-        return {
-          id: member.id,
-          email: member.email,
-          name: `${member.firstName} ${member.lastName}`,
-          role: member.role,
-          forcePasswordChange: member.forcePasswordChange,
-          isEmailVerified: member.emailVerified,
-          twoFactorEnabled: member.twoFactorEnabled,
-          twoFactorMethod: member.twoFactorMethod,
-        };
+        if (!(await stampLastLogin(member.id))) return null;
+        return toSessionUser(member);
       },
     }),
     // Google OAuth sign-in via profile-initiated linking (#2035, #2087). The
@@ -427,6 +387,29 @@ export const authConfig = {
     // resolve, and omitted otherwise (buildRequestAuthConfig). See
     // buildGoogleProvider for the frozen #2035 profile()/link semantics.
     buildGoogleProvider({}),
+    // Discoverable passkey sign-in (#4614). The ticket was issued only after
+    // the assertion was checked. This provider mints the session; the verify
+    // route does not. Placed after Google so providers[2] stays Google.
+    Credentials({
+      id: "passkey",
+      name: "passkey",
+      credentials: {
+        ticket: { label: "Ticket", type: "text" },
+      },
+      async authorize(credentials) {
+        const decision = await authorizePasskeyTicket(credentials?.ticket);
+        if (!decision.ok) {
+          if (decision.reason === "EMAIL_NOT_VERIFIED") {
+            throw new EmailNotVerifiedError();
+          }
+          if (decision.reason === "PASSWORD_CHANGE_REQUIRED") {
+            throw new MagicLinkPasswordChangeRequiredError();
+          }
+          return null;
+        }
+        return decision.user;
+      },
+    }),
   ],
   callbacks: {
     // Gate + disambiguate every Google round-trip. Non-Google providers are
@@ -581,6 +564,9 @@ export const authConfig = {
       // member reload below, so the stamp waits until then.
       const passwordSignIn =
         Boolean(user) && account?.provider === "credentials";
+      // A passkey used as the whole sign-in (#4614). The refresh below clears
+      // the verified flags when a challenge is owed, so they are set after it.
+      const passkeySignIn = Boolean(user) && account?.provider === "passkey";
       if (user) {
         token.role = user.role;
         token.accessRoles = [];
@@ -592,6 +578,9 @@ export const authConfig = {
         token.twoFactorVerified = false;
         token.twoFactorVerifiedByChallenge = false;
         token.hasPasskey = user.hasPasskey === true;
+        if (typeof user.passkeyCredentialId === "string") {
+          token.passkeyCredentialId = user.passkeyCredentialId;
+        }
         token.twoFactorEnrolled = isSecondFactorEnrolled({
           twoFactorEnabled: user.twoFactorEnabled === true,
           hasPasskey: user.hasPasskey === true,
@@ -654,6 +643,21 @@ export const authConfig = {
         passwordSignIn,
       });
 
+      if (
+        passkeySignIn &&
+        token.hasPasskey === true &&
+        token.sessionInvalidated !== true
+      ) {
+        // Kind PASSKEY is both steps, including a required officer's challenge
+        // (#4620). Set after the refresh, which clears these flags on sign-in.
+        // A reset or a removed passkey that landed during this request leaves
+        // the flags clear: the refresh has already ended the session or seen
+        // that no passkey remains.
+        recordSignInSecondStep(token, "PASSKEY");
+        token.twoFactorVerified = true;
+        token.twoFactorVerifiedByChallenge = true;
+      }
+
       return token;
     },
     async session({ session, token }) {
@@ -677,7 +681,7 @@ export const authConfig = {
 } satisfies NextAuthConfig;
 
 /**
- * The always-present providers (password + magic-link Credentials). Derived from
+ * The always-present providers (password, magic-link and passkey Credentials). Derived from
  * the static config by IDENTITY — every provider that is NOT the Google OAuth
  * provider — so they are defined exactly once and a future provider inserted
  * ahead of Google can never be silently dropped (a positional slice would).

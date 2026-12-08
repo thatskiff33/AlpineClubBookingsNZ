@@ -6594,6 +6594,7 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 
 ```text
 password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+passkey button (no password) -> both steps done, kind PASSKEY; not sent to /login/verify (INV-AUTH-016)
 no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
@@ -6712,7 +6713,7 @@ gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
-  factors cleared, sessions ended, factorsResetAt = now (the app clock), member emailed;
+  factors cleared, sessions ended, outstanding passkey sign-in tickets deleted, factorsResetAt = now (the app clock), member emailed;
   a required officer's missing grace stamp is set to the same instant
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
@@ -6784,6 +6785,45 @@ the conditional-claim single-use race, expired/tampered rejection, the
 archived/dependent and forcePasswordChange refusals, the unverified block, that
 the emailed link's HTML never persists in `EmailLog`, and that a 2FA-enrolled
 member still lands on `/login/verify`.
+
+## Passkey sign-in lifecycle
+
+A passkey saved on the profile signs the member in alone (#4614,
+`INV-AUTH-016`). No email is collected. The passkey is both steps, so a
+required officer is not asked again.
+
+```text
+POST /api/auth/passkey/options -> no member lookup; cross-site refused before the limiter
+  two-minute challenge stored with memberId null
+device prompt -> discoverable passkey, user verification required
+POST /api/auth/passkey/verify:
+  body over 16 KiB, or not JSON -> PASSKEY_SIGN_IN_FAILED (no ticket)
+  claim the unexpired null-member challenge (one of two concurrent claims wins) -> else the same generic body
+  load the credential by id, verify the assertion (library counter 0) -> else the same generic body
+  a present user handle must equal that member id; a missing handle is accepted
+  a backwards counter is audited only after the signature is accepted, then refused
+  counter compare-and-set -> a lost counter is audited and refused
+  inactive, deleted, canLogin off, kiosk, or two-factor lockout -> the same generic body, no ticket
+  email not verified -> EMAIL_NOT_VERIFIED (only after the proof)
+  forcePasswordChange -> PASSWORD_CHANGE_REQUIRED (only after the proof)
+  under the member factor lock, the credential row is already gone -> the same generic body, no ticket
+  else issue a 60-second ticket naming that credential; only the hash is stored; already-expired tickets are deleted
+signIn("passkey", { ticket }) -> deleteMany of that hash while unexpired must delete one row
+  that credential must still belong to the member; the same account gates run again
+  lastLoginAt update is warn-only, except a missing member (P2025) returns null
+jwt, after refreshSessionToken -> kind PASSKEY and both verified flags only while that
+  credential is still held and the session was not ended; five-minute clock starts
+  removing that passkey ends the session; landing skips /login/verify
+```
+
+To verify: `passkey-sign-in.test.ts` (no member read, one generic body,
+special codes only after proof, user handle, counter, ticket replay, account
+gates), `passkey-sign-in-auth.test.ts` (kind PASSKEY and both flags after
+refresh, including a required officer; a password sign-in or a client session
+update cannot), `webauthn.realdb.test.ts` (one winner of two null-member
+challenge claims and of two ticket claims; a member-bound claim leaves the
+null row; a reset that deletes the passkey under the member lock leaves no ticket),
+and `login-form-passkey.test.tsx`.
 
 ## Google Sign-In Lifecycle (profile-initiated linking)
 
@@ -6867,7 +6907,7 @@ ACTIVE -> REVOKED (app-revoked): app presents either token to /api/mcp/oauth/rev
 ACTIVE -> REVOKED (code-reuse): a used code is presented again, or the code's usedAt claim is lost
 ACTIVE -> REVOKED (refresh-reuse): a used refresh token is presented again, or its usedAt claim is lost
 ACTIVE -> EXPIRED (session-ended): on use or token issue, the session refresh ends the approving sign-in
-  (password changed, login disabled, maximum session age passed, member gone)
+  (password changed, login disabled, maximum session age passed, member gone, or the approving passkey removed)
 member deleted or merged away -> the member's connections are deleted with the row (no status written)
 module off -> no transition: requests answer 404 and the connection stays ACTIVE
 club policy refuses the holder (officers off, members off, unverified, kiosk) -> no transition: each use is refused until it allows them again

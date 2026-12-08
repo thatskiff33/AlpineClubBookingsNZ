@@ -33,6 +33,7 @@ import {
 import {
   getTokenSessionIssuedAtMs,
   isRevokedMemberSession,
+  issuingPasskeyStillHeld,
   loadSessionMemberSecurity,
 } from "./session-member-security";
 import { loadEffectiveModuleFlags } from "./module-settings";
@@ -179,10 +180,22 @@ export async function refreshSessionToken(
           "Ending a session that has reached its maximum age (#4611)",
         );
       }
+      // A passkey sign-in carries the credential row that started it. Once
+      // that row is gone, the session ends even if another passkey remains.
+      const issuingPasskeyGone =
+        typeof token.passkeyCredentialId === "string" &&
+        !(await issuingPasskeyStillHeld(token.id, token.passkeyCredentialId));
+      if (issuingPasskeyGone) {
+        logger.debug(
+          { memberId: token.id },
+          "Ending a session whose passkey has been removed (#4614)",
+        );
+      }
       token.sessionInvalidated =
         token.sessionInvalidated === true ||
         isRevokedMemberSession(member, sessionIssuedAt, token.id) ||
-        pastMaxAge;
+        pastMaxAge ||
+        issuingPasskeyGone;
       token.twoFactorRequired = twoFactorRequired;
       token.officerTwoFactorRequired = officerClaims.officerTwoFactorRequired;
       token.twoFactorSatisfiesOfficer = officerClaims.twoFactorSatisfiesOfficer;

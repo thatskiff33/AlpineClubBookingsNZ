@@ -139,6 +139,37 @@ test("password then passkey, then the confirm dialog", async ({ page }) => {
   await expect(proved).resolves.toBe(true);
 });
 
+test("signs in from the passkey button with no password and no second page", async ({ page }) => {
+  const buttonIp = "10.50.61.46";
+  await preparePasskeyPage(page);
+  const enrolsAtSignIn = !(await readFactorState(enrollee)).twoFactorEnabled;
+  await loginPersona(page, enrollee.email, buttonIp);
+  await completeMemberDetailsGateIfShown(page);
+
+  await page.goto("/profile");
+  await page.getByRole("button", { name: "Add passkey" }).click();
+  const confirm = page.getByRole("dialog", { name: CONFIRM_DIALOG });
+  if (enrolsAtSignIn) {
+    await expect(confirm).toBeVisible();
+    const stored = readStoredTwoFactor(enrollee.email);
+    expect(stored, "loginPersona stores the secret it enrolled").toBeTruthy();
+    await confirm.getByLabel("Authenticator code").fill(await acceptableTotpCode(stored!.secret));
+    await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(confirm).toBeHidden();
+  }
+  await expect(page.getByText("Passkey", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: enrollee.firstName }).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await page.waitForURL(/\/login/);
+
+  // loginPersona already set this page's address to buttonIp. A second
+  // setExtraHTTPHeaders would be another blanket forwarded-for, which the
+  // booking-create isolation census allows only inside submitLoginForm.
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
+});
+
 // #4620: an officer whose ONLY factor is a passkey. The club-wide module (on
 // in this stack) makes every member enrol an app or an emailed code at sign-in
 // and nothing removes one, so this case turns the module off for its own run,

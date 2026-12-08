@@ -219,6 +219,7 @@ function grantForSession(overrides: Partial<McpGrantForSession> = {}): McpGrantF
     sessionIssuedAt: new Date("2026-06-30T00:00:00.000Z"),
     twoFactorVerified: false,
     officerChallengeAnswered: false,
+    passkeyCredentialId: null,
     client: { id: "client-1", name: "Example Assistant" },
     member: { email: "ana@example.test", firstName: "Ana", lastName: "Reid" },
     ...overrides,

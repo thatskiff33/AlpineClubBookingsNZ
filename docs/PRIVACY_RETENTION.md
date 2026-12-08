@@ -206,6 +206,7 @@ kinds stay as they were either way:
 | `SessionReauthChallenge` | Proof a signed-in member just confirmed who they are | Until used or expired (two minutes); deleted with the member | Delete on use, expiry housekeeping, or member erasure |
 | `WebAuthnCredential` | Passkey public key, name and use counter | While the member keeps the passkey; deleted with the member | Delete when the member removes it, or on member erasure |
 | `WebAuthnChallenge` | Single-use passkey challenge | Two minutes; deleted with the member | Delete on use, expiry housekeeping, or member erasure |
+| `WebAuthnSignInTicket` | One-minute passkey sign-in ticket (hash only) | 60 seconds; deleted with the member | Delete on use, expiry housekeeping, or member erasure |
 | `MemberApplication` | Application, family and nominator information | Rejected: default 1 year after reviewedAt, configurable, only when enabled; other statuses kept for application / membership administration | Delete eligible rejected applications; keep other applications |
 | `NominationToken` | Applicant nomination and nominator identity | Application administration; removed with deleted application | Delete with application |
 | `PartnerInviteToken` | Invitation recipient, inviter and family link | Until expired / confirmed under existing invitation cleanup | Delete through existing invitation cleanup |

@@ -69,6 +69,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   SessionReauthChallenge: SECRET,
   WebAuthnCredential: SECRET,
   WebAuthnChallenge: SECRET,
+  WebAuthnSignInTicket: SECRET,
   MemberApplication: "applications",
   NominationToken: SECRET,
   PartnerInviteToken: SECRET,
