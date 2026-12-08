@@ -2,7 +2,7 @@ import { LineAmountTypes, ObjectSerializer, type LineItem, type XeroClient } fro
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { invoiceWire } from "./round-trip-harness";
 import { strictTestClient } from "./transport-client";
-import { XeroFake, XeroValidationError } from "./xero-fake";
+import { XeroFake, XeroNotFoundError, XeroValidationError } from "./xero-fake";
 
 /**
  * An in-memory Xero session over `XeroFake` (#4908). The app reaches it only
@@ -26,6 +26,10 @@ import { XeroFake, XeroValidationError } from "./xero-fake";
  * lines alike (#5473). `recalculateTaxNext` makes the next create or update
  * ignore sent amounts, as a Xero that did not keep them would. An update may
  * rewrite lines but never the document's total.
+ *
+ * Contact groups (#5476) are made and deleted by the club in Xero, so the fake
+ * does that and the transport only reads them and adds or removes contacts; a
+ * deleted group, or removing a contact not in a group, is Xero's 404.
  *
  * Not modelled: currencies, auth, rate limits beyond what `failNext` injects,
  * payment dates, the organisation record and email. Anything absent from the
@@ -114,6 +118,7 @@ export function xeroTransport(fake: XeroFake) {
     }
     let built: object;
     try { built = build(); } catch (error) {
+      if (error instanceof XeroNotFoundError) throw reject({ statusCode: 404, body: { Message: error.message } });
       if (!(error instanceof XeroValidationError)) throw error;
       throw reject({ statusCode: 400, body: {
         ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred",
@@ -214,6 +219,9 @@ export function xeroTransport(fake: XeroFake) {
   const bankTransactions = () => fake.snapshot().bankTransactions.map(bankTransactionWire);
   // The stored input goes first so the fake's identity always wins.
   const contacts = () => fake.snapshot().contacts.map(c => ({ ...contactInputs.get(c.contactID), ContactID: c.contactID, Name: c.memberId, ContactStatus: "ACTIVE" }));
+  // #5476: groups as Xero lists them; only a single-contact read carries a contact's groups.
+  const groupWire = (g: Snapshot["contactGroups"][number]) => ({ ContactGroupID: g.contactGroupID, Name: g.name, Status: g.status });
+  const groupsOf = (contactID: string) => fake.snapshot().contactGroups.filter(g => g.contactIDs.includes(contactID)).map(groupWire);
   const contactsWhere = (where?: string) => {
     if (where === undefined) return () => true;
     const email = /^EmailAddress="([^"]*)"$/.exec(where);
@@ -255,7 +263,27 @@ export function xeroTransport(fake: XeroFake) {
       return { Invoices: invoices().filter(i => i.InvoiceID === id) };
     }),
     getContact: (...[, id]: Args<"getContact">) =>
-      call("Contacts", () => ({ Contacts: contacts().filter(c => c.ContactID === id) })),
+      call("Contacts", () => ({ Contacts: contacts().filter(c => c.ContactID === id).map(c => ({ ...c, ContactGroups: groupsOf(c.ContactID) })) })),
+    getContactGroups: (...[, where]: Args<"getContactGroups">) => call("ContactGroups", () => {
+      if (where !== undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+      return { ContactGroups: fake.snapshot().contactGroups.map(groupWire) };
+    }),
+    getContactGroup: (...[, id]: Args<"getContactGroup">) => call("ContactGroups", () => {
+      const state = fake.snapshot();
+      const group = state.contactGroups.find(g => g.contactGroupID === id);
+      if (!group) throw new XeroNotFoundError("The resource you're looking for cannot be found");
+      const names = new Map(contacts().map(c => [c.ContactID, c.Name]));
+      return { ContactGroups: [{ ...groupWire(group), Contacts: group.contactIDs.map(contactID => ({ ContactID: contactID, Name: names.get(contactID) })) }] };
+    }),
+    createContactGroupContacts: (...[, id, body, idempotencyKey]: Args<"createContactGroupContacts">) => call("Contacts", () => {
+      const contactIDs = (body.contacts ?? []).map(c => c.contactID ?? "");
+      fake.addContactsToGroup(key(idempotencyKey), id, contactIDs);
+      return { Contacts: contactIDs.map(contactID => ({ ContactID: contactID })) };
+    }, "createContactGroupContacts"),
+    deleteContactGroupContact: (...[, id, contactID]: Args<"deleteContactGroupContact">) => call("any", () => {
+      fake.removeContactFromGroup(id, contactID);
+      return {};
+    }),
     getContacts: (...[, , where, , iDs, page, , , searchTerm, pageSize]: Args<"getContacts">) => call("Contacts", () => {
       const matches = contactsWhere(where);
       const term = searchTerm?.toLowerCase();
@@ -340,7 +368,7 @@ export function xeroTransport(fake: XeroFake) {
     /** The next call of this operation is refused before anything is written, e.g. a 429; other calls go through. */
     failBeforeApply(operation: "createInvoices" | "createCreditNotes", failure: XeroHttpFailure) { beforeApplyFailures.set(operation, failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
-    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions" | "createContactGroupContacts", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
     /** The next call of this operation writes, then its reply waits until the returned function is called: a request still in flight while another runs. */
     holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes"): () => void {
       let release = () => {};
