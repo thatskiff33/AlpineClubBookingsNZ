@@ -15,6 +15,7 @@ import {
   postMemberCreditGrant,
   postMemberCreditGrantReversal,
   postMemberCreditRestore,
+  lockUnjournaledCreditApplicationMembers,
   postUnjournaledBookingCreditApplications,
 } from "@/lib/member-money/internal/credit-posting";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
@@ -351,6 +352,18 @@ describe("credit doors", () => {
     expect(locked.mock.calls.map((call) => call[0])).toEqual(["m-a", "m-b"]);
     // m-b is not the charge's debtor (a merge or owner move): the store would refuse it, so it is skipped.
     expect(posted.mock.calls.map((call) => (call[2] as { eventKey: string }).eventKey)).toEqual(["credit:pend-a"]);
+  });
+
+  it("locks every child's pending credit members once, sorted across the bookings", async () => {
+    state.credits.push(
+      credit({ id: "child-1", memberId: "m-b", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "c1" }),
+      credit({ id: "child-2", memberId: "m-a", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "c2" }),
+      credit({ id: "child-2b", memberId: "m-b", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "c2" }),
+    );
+    await lockUnjournaledCreditApplicationMembers(db, inactive, ["c1", "c2"]);
+    expect(locked).not.toHaveBeenCalled();
+    await lockUnjournaledCreditApplicationMembers(db, journal, ["c1", "c2"]);
+    expect(locked.mock.calls.map((call) => call[0])).toEqual(["m-a", "m-b"]);
   });
 
   it("skips a merged member: an application or give-back against the other member's charge or lines, and a superseded charge", async () => {

@@ -14,11 +14,13 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "share-line" })),
   postBookingLedgerJournal: vi.fn(async () => null),
   postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  lockUnjournaledCreditApplicationMembers: vi.fn(async () => {}),
 }));
 // #4627: the journal half runs on PostgreSQL (`booking-ledger-journal.realdb.test.ts`), not on these fake stores.
 vi.mock("@/lib/member-money/doors", () => ({
   postBookingLedgerJournal: mocks.postBookingLedgerJournal,
   postUnjournaledBookingCreditApplications: mocks.postUnjournaledBookingCreditApplications,
+  lockUnjournaledCreditApplicationMembers: mocks.lockUnjournaledCreditApplicationMembers,
 }));
 vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.openNonCancellationHandBackCents }));
 vi.mock("@/lib/booking-ledger-cancellation-sync", () => ({ postCancellationLedgerLines: mocks.postCancellationLedgerLines }));
@@ -153,6 +155,10 @@ describe("postGroupSettlementLedgerLines", () => {
     expect(mocks.postBookingLedgerJournal).toHaveBeenCalledWith(store, journal, expect.objectContaining({
       bookingId: "bad", event: { kind: "confirmation" }, postingKeys: [],
     }));
+    // Both children's credit members are locked once, sorted, before either child's R01.
+    expect(mocks.lockUnjournaledCreditApplicationMembers).toHaveBeenCalledExactlyOnceWith(store, journal, ["good", "bad"]);
+    expect(mocks.lockUnjournaledCreditApplicationMembers.mock.invocationCallOrder[0]!)
+      .toBeLessThan(mocks.postBookingLedgerJournal.mock.invocationCallOrder[0]!);
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledTimes(2);
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "good");
     expect(mocks.postUnjournaledBookingCreditApplications).toHaveBeenCalledWith(store, journal, "bad");

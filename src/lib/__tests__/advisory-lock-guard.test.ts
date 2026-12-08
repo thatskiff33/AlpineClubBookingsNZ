@@ -2775,7 +2775,13 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
 
     const hook = source("src/lib/member-money/internal/credit-posting.ts");
     const applications = between(hook, "export async function postUnjournaledBookingCreditApplications", "export async function listUnjournaledCreditRows");
-    expect(at(applications, "await lockMemberCreditLedger(memberId, db)", "hook")).toBeGreaterThan(0);
+    expect(at(applications, "await lockCreditMembersSorted(db, pending)", "hook")).toBeGreaterThan(0);
+
+    // A group settlement posts several children's R01s: every child's credit members, sorted once, before the first.
+    const group = between(source("src/lib/booking-ledger-group-settlement-sync.ts"), "export async function postGroupSettlementLedgerLines(", "export async function postGroupSettlementRefundLedgerLine(");
+    const groupKeys = at(group, "await lockUnjournaledCreditApplicationMembers(", "group settlement");
+    expect(groupKeys).toBeLessThan(at(group, "await postBookingLedgerJournal(", "group settlement"));
+    expect(groupKeys).toBeLessThan(at(group, "await postUnjournaledBookingCreditApplications(", "group settlement"));
   });
 });
 

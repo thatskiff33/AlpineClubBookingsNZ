@@ -460,6 +460,42 @@ export async function postMemberCreditGrantReversal(
   return null;
 }
 
+/** Applying rows on these bookings with no `credit:<id>` event, in `CREDIT_LOT_USE_ORDER`. */
+async function unjournaledApplicationRows(db: Db, bookingIds: readonly string[]) {
+  const rows = await creditRowsInUseOrder(db, {
+    appliedToBookingId: { in: [...bookingIds] }, type: "BOOKING_APPLIED", amountCents: { lt: 0 },
+  }, { id: true, memberId: true, amountCents: true, appliedToBookingId: true });
+  if (rows.length === 0) return [];
+  const posted = await db.memberMoneyEvent.findMany({
+    where: { eventKey: { in: rows.map((row) => memberMoneyEventKeys.credit(row.id)) } },
+    select: { eventKey: true },
+  });
+  const have = new Set(posted.map((event) => event.eventKey));
+  return rows.filter((row) => !have.has(memberMoneyEventKeys.credit(row.id)));
+}
+
+/** Each member's credit-ledger key once, in one sorted order (`INV-LOCK-002`). */
+async function lockCreditMembersSorted(db: Db, rows: readonly { memberId: string }[]): Promise<void> {
+  for (const memberId of [...new Set(rows.map((row) => row.memberId))].sort(compareOrdinal)) {
+    await lockMemberCreditLedger(memberId, db);
+  }
+}
+
+/**
+ * Take, once and sorted, the credit-ledger key of every member with an unjournaled application on
+ * these bookings (`INV-LOCK-002`). A caller posting several bookings' R01s takes them all before the
+ * first, so the per-booking hook below only re-enters keys already held, never one out of order.
+ */
+export async function lockUnjournaledCreditApplicationMembers(
+  db: Db,
+  context: BookingJournalContext,
+  bookingIds: readonly string[],
+): Promise<void> {
+  if (!active(context) || bookingIds.length === 0) return;
+  const pending = await unjournaledApplicationRows(db, bookingIds);
+  await lockCreditMembersSorted(db, pending);
+}
+
 /**
  * After an R01: post this booking's applying rows the apply door left unjournaled because the
  * charge did not exist yet. Same rows, one event each; a retry finds the event and posts nothing
@@ -471,20 +507,9 @@ export async function postUnjournaledBookingCreditApplications(
   bookingId: string,
 ): Promise<void> {
   if (!active(context)) return;
-  const rows = await creditRowsInUseOrder(db, {
-    appliedToBookingId: bookingId, type: "BOOKING_APPLIED", amountCents: { lt: 0 },
-  }, { id: true, memberId: true, amountCents: true });
-  if (rows.length === 0) return;
-  const posted = await db.memberMoneyEvent.findMany({
-    where: { eventKey: { in: rows.map((row) => memberMoneyEventKeys.credit(row.id)) } },
-    select: { eventKey: true },
-  });
-  const have = new Set(posted.map((event) => event.eventKey));
-  const pending = rows.filter((row) => !have.has(memberMoneyEventKeys.credit(row.id)));
+  const pending = await unjournaledApplicationRows(db, [bookingId]);
   if (pending.length === 0) return;
-  for (const memberId of [...new Set(pending.map((row) => row.memberId))].sort(compareOrdinal)) {
-    await lockMemberCreditLedger(memberId, db);
-  }
+  await lockCreditMembersSorted(db, pending);
   for (const row of pending) {
     await postMemberCreditApplication(db, context, {
       memberId: row.memberId, memberCreditId: row.id, cents: -row.amountCents, bookingId,
