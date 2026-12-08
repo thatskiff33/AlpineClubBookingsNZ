@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "@/lib/member-money";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import {
   assertPayoutStartOnOrAfterFirstCapture,
   disableStripeProviderPostings,
@@ -104,7 +105,7 @@ describe("assertPayoutStartOnOrAfterFirstCapture", () => {
     return {
       memberMoneyEvent: {
         findFirst: async (args: { where: { eventKey: { startsWith: string } } }) => {
-          expect(args.where.eventKey.startsWith).toBe(eventKeyPrefixOf(memberMoneyEventKeys.capture));
+          expect(args.where.eventKey).toEqual(exactPrefix(eventKeyPrefixOf(memberMoneyEventKeys.capture)));
           return at ? { effectiveAt: at } : null;
         },
       },

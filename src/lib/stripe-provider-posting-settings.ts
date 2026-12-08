@@ -6,6 +6,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { requireInstant } from "@/lib/club-time";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "@/lib/member-money";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 
 const ID = "default";
 
@@ -35,7 +36,7 @@ type CaptureLookup = Pick<PrismaClient, "memberMoneyEvent">;
  */
 export async function assertPayoutStartOnOrAfterFirstCapture(db: CaptureLookup, from: Date): Promise<void> {
   const first = await db.memberMoneyEvent.findFirst({
-    where: { eventKey: { startsWith: eventKeyPrefixOf(memberMoneyEventKeys.capture) } },
+    where: { eventKey: exactPrefix(eventKeyPrefixOf(memberMoneyEventKeys.capture)) },
     orderBy: { effectiveAt: "asc" },
     select: { effectiveAt: true },
   });
