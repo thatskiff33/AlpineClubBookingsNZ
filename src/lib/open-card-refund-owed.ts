@@ -383,9 +383,7 @@ function operationSlices(operation: CardRefundOperationRow): CardRefundSlice[] {
 function sliceTakes(slice: CardRefundSlice, refund: RecordedCardRefundRow, leftCents: number): boolean {
   if (slice.madeRefundId || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
-  return slice.exact
-    ? leftCents === refund.amountCents && refund.amountCents === slice.amountCents
-    : true;
+  return slice.exact ? leftCents === refund.amountCents && exactAmountOnSameCharge(slice, refund) : true;
 }
 
 /** When Stripe made a refund: its own time where recorded, else when the app recorded it. */
@@ -393,9 +391,22 @@ function stripeMadeAt(refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeC
   return refund.stripeCreatedAt ?? refund.createdAt;
 }
 
+/** Unix seconds, floored. Stripe dates a refund in whole seconds. The one floor. */
+export function flooredUnixSeconds(at: Date): number {
+  return Math.floor(at.getTime() / 1000);
+}
+
 /** An instant floored to its whole second: Stripe dates a refund in whole seconds. */
 function flooredToSecond(at: Date): number {
-  return Math.floor(at.getTime() / 1000) * 1000;
+  return flooredUnixSeconds(at) * 1000;
+}
+
+/** Same charge and exactly the same amount: the owed figure's exact-slice match. */
+export function exactAmountOnSameCharge(
+  slice: { paymentTransactionId: string; amountCents: number },
+  refund: { paymentTransactionId: string; amountCents: number },
+): boolean {
+  return slice.paymentTransactionId === refund.paymentTransactionId && slice.amountCents === refund.amountCents;
 }
 
 /**
