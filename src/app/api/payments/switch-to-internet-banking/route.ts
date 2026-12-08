@@ -11,6 +11,7 @@ import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { CreatePaymentIntentSchema } from "@/types/payments";
@@ -93,6 +94,8 @@ export async function POST(request: NextRequest) {
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   const json = await parseJsonRequestBody(request);
   if (!json.ok) return json.response;

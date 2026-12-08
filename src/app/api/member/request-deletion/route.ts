@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimiters, getClientIp } from "@/lib/rate-limit";
@@ -32,6 +33,8 @@ export async function POST(request: NextRequest) {
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   // Admins cannot self-delete
   if (hasAdminAccess(session.user)) {

@@ -650,6 +650,48 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     why: "The menu preference is not an area (C14 #4811). Any admitted officer may reach the route; a non-POST verb then answers 405. The path falls through to the overview catch-all, which is not the gate. While hubs are off every verb answers 404 before this check.",
   },
   {
+    pathname: "/api/admin/preview-role",
+    method: "GET",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Preview is a Full Admin control. The path falls through to the overview catch-all, which is not the gate. While hubs are off every verb answers 404 before this check. A finance-only officer is not admitted.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "POST",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Starting a view-only preview is Full Admin. The path falls through to the overview catch-all, which is not the gate. While hubs are off the handler answers 404 before this check.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "PUT",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "PATCH",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "DELETE",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Ending a view-only preview is Full Admin. The path falls through to the overview catch-all, which is not the gate. While hubs are off the handler answers 404 before this check.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "HEAD",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "OPTIONS",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
     pathname: "/api/admin/xero/member-grouping",
     method: "POST",
     gate: "finance:view",

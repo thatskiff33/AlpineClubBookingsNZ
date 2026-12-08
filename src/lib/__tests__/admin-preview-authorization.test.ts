@@ -1,0 +1,465 @@
+/**
+ * View-only role preview, with hubs treated as on.
+ *
+ * Three probes are aimed at a deletion: the two-hour boundary, the Full Admin
+ * re-read, and the write refusal. Each fails if that check is taken out.
+ */
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockFindUnique, mockFindMany, mockAuth, mockAudit, cookieJar, requestHeaders } =
+  vi.hoisted(() => ({
+    mockFindUnique: vi.fn(),
+    mockFindMany: vi.fn(),
+    mockAuth: vi.fn(),
+    mockAudit: vi.fn(),
+    cookieJar: { value: null as string | null },
+    requestHeaders: { value: new Headers() },
+  }));
+
+vi.mock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: true }));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name === "admin-preview-role" && cookieJar.value
+        ? { value: cookieJar.value }
+        : undefined,
+  }),
+  headers: async () => requestHeaders.value,
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    member: { findUnique: mockFindUnique },
+    accessRoleDefinition: { findMany: mockFindMany },
+  },
+}));
+
+vi.mock("@/lib/auth", () => ({
+  auth: mockAuth,
+  handlers: {
+    GET: vi.fn(),
+    POST: vi.fn(async () => Response.json({ url: "http://localhost/signed-out" })),
+  },
+}));
+
+vi.mock("@/lib/audit", () => ({
+  createStructuredAuditLog: mockAudit,
+  getAuditRequestContext: () => ({ ipAddress: null, userAgent: null }),
+}));
+
+import { POST as authPost } from "@/app/api/auth/[...nextauth]/route";
+import { DELETE, POST } from "@/app/api/admin/preview-role/route";
+import { DEFAULT_ACCESS_ROLE_DEFINITIONS } from "@/lib/access-role-definitions";
+import {
+  ADMIN_PREVIEW_MAX_AGE_SECONDS,
+  ADMIN_PREVIEW_ROLE_COOKIE,
+  decideHonouredAdminPreview,
+  judgePreviewCookie,
+  PREVIEW_VIEW_ONLY_MESSAGE,
+  readHonouredAdminPreview,
+} from "@/lib/admin-preview";
+import {
+  getAdminPermissionMatrix,
+  getFirstAccessibleAdminHref,
+  isPreviewBlockedWrite,
+  isPreviewControlPath,
+} from "@/lib/admin-permissions";
+import { guardAdminLayout } from "@/lib/admin-layout-guard";
+import { requireAdmin } from "@/lib/session-guards";
+import { FULL_ADMIN } from "@/lib/__tests__/helpers/admin-sweep-grids";
+
+const MAX_AGE_MS = ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000;
+
+const definitions = DEFAULT_ACCESS_ROLE_DEFINITIONS.map((row) => ({
+  ...row,
+  requiresTwoFactor: null,
+}));
+
+function cookie(token: string, ageMs: number): string {
+  return `${new Date().getTime() - ageMs}.${token}`;
+}
+
+function setRequest(pathname: string, method: string) {
+  requestHeaders.value = new Headers({
+    "x-pathname": pathname,
+    "x-request-method": method,
+  });
+}
+
+const fullAdminMatrix = getAdminPermissionMatrix({
+  canLogin: true,
+  accessRoles: ["ADMIN"],
+});
+
+describe("judgePreviewCookie", () => {
+  it("rejects a cookie that is exactly two hours old and accepts one millisecond newer", () => {
+    const now = new Date();
+    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS), now).ok).toBe(false);
+    expect(judgePreviewCookie(cookie("FINANCE_USER", MAX_AGE_MS - 1), now).ok).toBe(true);
+  });
+
+  it("rejects a future, malformed, or empty cookie", () => {
+    const now = new Date();
+    expect(judgePreviewCookie(cookie("FINANCE_USER", -1), now).ok).toBe(false);
+    expect(judgePreviewCookie("not-a-cookie", now).ok).toBe(false);
+    expect(judgePreviewCookie(null, now).ok).toBe(false);
+  });
+});
+
+describe("decideHonouredAdminPreview", () => {
+  const now = new Date();
+
+  it("does nothing for someone who is not a Full Admin", () => {
+    expect(
+      decideHonouredAdminPreview({
+        hubsLive: true,
+        cookie: cookie("FINANCE_USER", 1_000),
+        now,
+        actorIsFullAdmin: false,
+        actorMatrix: fullAdminMatrix,
+        definitions,
+      }),
+    ).toBeNull();
+  });
+
+  it("clamps the preview to the actor, so an actor with no finance cannot gain it", () => {
+    const noFinance = { ...fullAdminMatrix, finance: "none" as const };
+    expect(
+      decideHonouredAdminPreview({
+        hubsLive: true,
+        cookie: cookie("FINANCE_USER", 1_000),
+        now,
+        actorIsFullAdmin: true,
+        actorMatrix: noFinance,
+        definitions,
+      }),
+    ).toBeNull();
+  });
+
+  it("honours a finance viewer as view of finance and nothing else", () => {
+    const preview = decideHonouredAdminPreview({
+      hubsLive: true,
+      cookie: cookie("FINANCE_USER", 1_000),
+      now,
+      actorIsFullAdmin: true,
+      actorMatrix: fullAdminMatrix,
+      definitions,
+    });
+    expect(preview?.token).toBe("FINANCE_USER");
+    expect(preview?.matrix.finance).toBe("view");
+    expect(preview?.matrix.bookings).toBe("none");
+  });
+
+  it("ignores the Full Admin token and an all-none role", () => {
+    const none = {
+      ...definitions[0],
+      id: "ardef_none",
+      key: "none",
+      systemRole: null,
+      label: "None",
+      overviewLevel: "NONE" as const,
+      bookingsLevel: "NONE" as const,
+      membershipLevel: "NONE" as const,
+      financeLevel: "NONE" as const,
+      lodgeLevel: "NONE" as const,
+      contentLevel: "NONE" as const,
+      supportLevel: "NONE" as const,
+    };
+    expect(
+      decideHonouredAdminPreview({
+        hubsLive: true,
+        cookie: cookie("ADMIN", 1_000),
+        now,
+        actorIsFullAdmin: true,
+        actorMatrix: fullAdminMatrix,
+        definitions,
+      }),
+    ).toBeNull();
+    expect(
+      decideHonouredAdminPreview({
+        hubsLive: true,
+        cookie: cookie("ardef_none", 1_000),
+        now,
+        actorIsFullAdmin: true,
+        actorMatrix: fullAdminMatrix,
+        definitions: [...definitions, none],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("readHonouredAdminPreview", () => {
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    cookieJar.value = null;
+    mockFindMany.mockResolvedValue(definitions);
+  });
+
+  it("does not read the member when the cookie has expired", async () => {
+    cookieJar.value = cookie("FINANCE_USER", MAX_AGE_MS);
+    await expect(readHonouredAdminPreview("member-1")).resolves.toBeNull();
+    expect(mockFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("does not load role definitions when the member is no longer a Full Admin", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    mockFindUnique.mockResolvedValue({
+      ...FULL_ADMIN.member,
+      role: "USER",
+      accessRoles: [{ role: "USER", roleDefinitionId: null, roleDefinition: null }],
+    });
+    await expect(readHonouredAdminPreview("member-1")).resolves.toBeNull();
+    expect(mockFindUnique).toHaveBeenCalledOnce();
+    expect(mockFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("requireAdmin during a preview", () => {
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    mockAuth.mockReset();
+    cookieJar.value = cookie("ADMIN_BOOKINGS", 1_000);
+    requestHeaders.value = new Headers();
+    mockFindMany.mockResolvedValue(definitions);
+    mockFindUnique.mockResolvedValue(FULL_ADMIN.member);
+    mockAuth.mockResolvedValue({
+      user: {
+        id: "member-1",
+        name: "Ada Admin",
+        email: "ada@example.com",
+        role: "ADMIN",
+        canLogin: true,
+        accessRoles: ["ADMIN"],
+      },
+    });
+  });
+
+  it("refuses a write the previewed role would otherwise be allowed to make", async () => {
+    setRequest("/api/admin/bookings", "POST");
+    const result = await requireAdmin({
+      permission: { area: "bookings", level: "edit" },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({
+        error: PREVIEW_VIEW_ONLY_MESSAGE,
+      });
+    }
+  });
+
+  it("treats the Xero connect GET as a write", async () => {
+    expect(isPreviewBlockedWrite("GET", "/api/admin/xero/connect")).toBe(true);
+    setRequest("/api/admin/xero/connect", "GET");
+    const result = await requireAdmin({
+      permission: { area: "finance", level: "edit" },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.response.status).toBe(403);
+  });
+
+  it("narrows a safe read to the previewed role", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    setRequest("/api/admin/payments", "GET");
+    const allowed = await requireAdmin({
+      permission: { area: "finance", level: "view" },
+    });
+    expect(allowed.ok).toBe(true);
+    if (allowed.ok) {
+      expect(allowed.session.user.id).toBe("member-1");
+      expect(allowed.session.user.adminPermissionMatrix?.bookings).toBe("none");
+      expect(allowed.session.user.accessRoles).not.toContain("ADMIN");
+    }
+
+    setRequest("/api/admin/members", "GET");
+    const denied = await requireAdmin({
+      permission: { area: "membership", level: "view" },
+    });
+    expect(denied.ok).toBe(false);
+  });
+
+  it("still accepts the preview control itself", async () => {
+    expect(isPreviewControlPath("/api/admin/preview-role")).toBe(true);
+    expect(isPreviewControlPath("/api/admin/preview-role/extra")).toBe(false);
+    setRequest("/api/admin/preview-role", "POST");
+    const result = await requireAdmin({ permission: false });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.session.user.accessRoles).toContain("ADMIN");
+    }
+  });
+
+  it("fails closed when the request method and path were not stamped", async () => {
+    requestHeaders.value = new Headers();
+    const result = await requireAdmin({ permission: false });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.response.status).toBe(403);
+  });
+});
+
+describe("guardAdminLayout during a preview", () => {
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    mockAuth.mockReset();
+    mockFindMany.mockResolvedValue(definitions);
+    mockFindUnique.mockResolvedValue(FULL_ADMIN.member);
+    mockAuth.mockResolvedValue({
+      user: {
+        id: "member-1",
+        name: "Ada Admin",
+        email: "ada@example.com",
+        role: "ADMIN",
+        canLogin: true,
+        accessRoles: ["ADMIN"],
+      },
+    });
+  });
+
+  it("sends a finance preview away from a membership page", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    setRequest("/admin/members", "GET");
+    const result = await guardAdminLayout();
+    expect(result.outcome).toBe("redirect");
+    if (result.outcome === "redirect") {
+      const preview = decideHonouredAdminPreview({
+        hubsLive: true,
+        cookie: cookieJar.value,
+        now: new Date(),
+        actorIsFullAdmin: true,
+        actorMatrix: fullAdminMatrix,
+        definitions,
+      });
+      expect(preview).not.toBeNull();
+      expect(result.destination).toBe(
+        getFirstAccessibleAdminHref({
+          canLogin: true,
+          accessRoles: preview!.subject.accessRoles,
+          adminPermissionMatrix: preview!.matrix,
+        }) ?? "/admin/dashboard",
+      );
+    }
+  });
+
+  it("admits a booking-officer preview onto the bookings page as that role", async () => {
+    cookieJar.value = cookie("ADMIN_BOOKINGS", 1_000);
+    setRequest("/admin/bookings", "GET");
+    const result = await guardAdminLayout();
+    expect(result.outcome).toBe("admitted");
+    if (result.outcome === "admitted") {
+      expect(result.isFullAdmin).toBe(false);
+      expect(result.actorIsFullAdmin).toBe(true);
+      expect(result.member.id).toBe("member-1");
+      expect(result.permissionMatrix.bookings).not.toBe("none");
+    }
+  });
+});
+
+describe("preview route", () => {
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    mockAuth.mockReset();
+    mockAudit.mockReset();
+    cookieJar.value = null;
+    setRequest("/api/admin/preview-role", "POST");
+    mockFindMany.mockResolvedValue(definitions);
+    mockFindUnique.mockResolvedValue(FULL_ADMIN.member);
+    mockAuth.mockResolvedValue({
+      user: {
+        id: "member-1",
+        name: "Ada Admin",
+        email: "ada@example.com",
+        role: "ADMIN",
+        canLogin: true,
+        accessRoles: ["ADMIN"],
+      },
+    });
+    mockAudit.mockResolvedValue(undefined);
+  });
+
+  it("writes the start audit before it sets the cookie", async () => {
+    const source = await import("node:fs").then((fs) =>
+      fs.readFileSync("src/app/api/admin/preview-role/route.ts", "utf8"),
+    );
+    const post = source.slice(
+      source.indexOf("export async function POST"),
+      source.indexOf("export async function DELETE"),
+    );
+    expect(post.indexOf("await createStructuredAuditLog")).toBeGreaterThan(-1);
+    expect(post.indexOf("await createStructuredAuditLog")).toBeLessThan(
+      post.indexOf("applyAdminPreviewCookie"),
+    );
+
+    const response = await POST(
+      new Request("http://localhost/api/admin/preview-role", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ roleToken: "FINANCE_USER" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "ADMIN_PREVIEW_STARTED",
+        category: "admin",
+        severity: "info",
+        summary: "Preview as Finance Viewer started",
+      }),
+    );
+    const set = response.cookies.get(ADMIN_PREVIEW_ROLE_COOKIE)?.value ?? "";
+    expect(set.endsWith(".FINANCE_USER")).toBe(true);
+  });
+
+  it("clears a stray cookie on DELETE without an audit when nothing is previewed", async () => {
+    setRequest("/api/admin/preview-role", "DELETE");
+    const response = await DELETE(new Request("http://localhost/api/admin/preview-role", {
+      method: "DELETE",
+    }));
+    expect(response.status).toBe(200);
+    expect(mockAudit).not.toHaveBeenCalled();
+    expect(response.cookies.get(ADMIN_PREVIEW_ROLE_COOKIE)?.value).toBe("");
+  });
+});
+
+describe("sign-out", () => {
+  beforeEach(() => {
+    mockAuth.mockReset();
+    mockAudit.mockReset();
+    mockFindUnique.mockReset();
+    mockFindMany.mockReset();
+    cookieJar.value = null;
+    mockAudit.mockResolvedValue(undefined);
+    mockFindMany.mockResolvedValue(definitions);
+  });
+
+  it("leaves a session check alone", async () => {
+    const response = await authPost(
+      new NextRequest("http://localhost/api/auth/session", { method: "POST" }),
+    );
+    expect(response.ok).toBe(true);
+    expect(mockAuth).not.toHaveBeenCalled();
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("admin-preview-role");
+  });
+
+  it("audits a honoured preview and clears the cookie after a successful sign-out", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    mockFindUnique.mockResolvedValue(FULL_ADMIN.member);
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+    const response = await authPost(
+      new NextRequest("http://localhost/api/auth/signout", { method: "POST" }),
+    );
+    expect(response.ok).toBe(true);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "ADMIN_PREVIEW_STOPPED",
+        summary: "Preview ended",
+      }),
+    );
+    expect(response.headers.get("set-cookie") ?? "").toContain("admin-preview-role");
+  });
+});

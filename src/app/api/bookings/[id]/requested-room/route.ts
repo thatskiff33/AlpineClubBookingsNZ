@@ -7,6 +7,7 @@ import {
   requestedRoomWriteErrorResponse,
   writeRequestedRoom,
 } from "@/lib/requested-room-write";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { requestedRoomUpdateSchema } from "@/lib/booking-detail-edit-schemas";
@@ -56,6 +57,8 @@ export async function PUT(
   }
   const inactiveResponse = await requireActiveSessionUser(session.user.id);
   if (inactiveResponse) return inactiveResponse;
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
   const disabled = await requireRoomRequestsEnabled();
   if (disabled) return disabled;
 
@@ -95,6 +98,8 @@ export async function DELETE(
   }
   const inactiveResponse = await requireActiveSessionUser(session.user.id);
   if (inactiveResponse) return inactiveResponse;
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
   const disabled = await requireRoomRequestsEnabled();
   if (disabled) return disabled;
 

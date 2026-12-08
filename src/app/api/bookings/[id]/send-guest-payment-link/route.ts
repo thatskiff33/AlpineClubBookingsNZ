@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { issueSplitGuestPaymentLink } from "@/lib/payment-link-split-guest";
@@ -39,6 +40,8 @@ export async function POST(
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   const { id } = await params;
   const booking = await prisma.booking.findUnique({

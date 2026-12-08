@@ -10,6 +10,7 @@ import {
 } from "@/lib/induction";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSession } from "@/lib/session-guards";
 
 const signOffSchema = z.object({
@@ -27,6 +28,8 @@ export async function POST(
 ) {
   const guard = await requireActiveSession();
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.session.user.id);
+  if (previewRefusal) return previewRefusal;
   const { id } = await params;
 
   const jsonBody = await parseJsonRequestBody(req, { error: "Invalid JSON" });

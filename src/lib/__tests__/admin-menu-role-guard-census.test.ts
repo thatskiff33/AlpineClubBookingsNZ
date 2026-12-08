@@ -103,7 +103,7 @@ describe("the admin layout reads the menu only while hubs are on", () => {
 
   it("calls resolveAdminMenu only in the hubs-live branch, and reads the cookie once there", () => {
     expect(source).toMatch(
-      /const menu = ADMIN_HUBS_LIVE\s*\?\s*resolveAdminMenu\(/,
+      /const menu =\s*ADMIN_HUBS_LIVE && !preview\s*\?\s*resolveAdminMenu\(/,
     );
     expect(source.match(/resolveAdminMenu\(/g)).toEqual(["resolveAdminMenu("]);
     expect(source.match(/cookies\(\)/g)).toEqual(["cookies()"]);
@@ -118,6 +118,8 @@ describe("the admin layout reads the menu only while hubs are on", () => {
     expect(palette).not.toContain("menuHubKeys");
     expect(palette).not.toContain("menuRoles");
     expect(palette).not.toContain("selectedMenuRole");
-    expect(source).toContain("menuHubKeys={menu?.hubKeys}");
+    expect(source).toContain(
+      "menuHubKeys={preview ? hubsForRoleMatrix(permissionMatrix) : menu?.hubKeys}",
+    );
   });
 });

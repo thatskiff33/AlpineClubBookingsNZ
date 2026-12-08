@@ -20,6 +20,7 @@ import {
 } from "@/lib/xero-operation-outbox";
 import { sendBookingConfirmedEmail } from "@/lib/email";
 import logger from "@/lib/logger";
+import { refuseWhilePreviewing } from "@/lib/admin-preview";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   handleMemberGuestAddRefusal,
@@ -72,6 +73,8 @@ export async function POST(
   if (inactiveResponse) {
     return inactiveResponse;
   }
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
   const isAdmin = hasAdminAccess(session.user);
   // Finding 2 (privacy re-review of MG3 #2308): confirming a draft re-checks the
   // booking's STORED guests, which can raise the collapsed refusal about a
