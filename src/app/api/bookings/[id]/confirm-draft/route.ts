@@ -20,6 +20,7 @@ import {
 } from "@/lib/xero-operation-outbox";
 import { sendBookingConfirmedEmail } from "@/lib/email";
 import logger from "@/lib/logger";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   handleMemberGuestAddRefusal,
@@ -68,7 +69,7 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }

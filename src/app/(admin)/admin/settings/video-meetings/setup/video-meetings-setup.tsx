@@ -1,8 +1,8 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useState } from "react";
-import { useSession } from "next-auth/react";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -22,7 +22,6 @@ import {
 } from "@/components/ui/select";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
-import { isFullAdmin } from "@/lib/access-roles";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -175,14 +174,11 @@ export function VideoMeetingsSetup({
 }: VideoMeetingsSetupProps) {
   const clubTime = useClubTime();
   const canEditFinance = useAdminAreaEditAccess("finance");
-  const { data: session } = useSession();
+  const effectiveFullAdmin = useEffectiveIsFullAdmin();
   const canEdit =
     canEditFinance === undefined
       ? undefined
-      : canEditFinance &&
-        Boolean(
-          session?.user && isFullAdmin(session.user),
-        );
+      : canEditFinance && effectiveFullAdmin;
 
   const [status, setStatus] = useState(initialStatus);
   const [settingsUpdatedAt, setSettingsUpdatedAt] = useState(

@@ -22,6 +22,15 @@ import {
   hasAdminPortalAccess,
   hasFinanceManagerAccess,
 } from "@/lib/admin-permissions";
+import {
+  ADMIN_PREVIEW_LIVE,
+  loadAdminPreviewOptions,
+  previewPermissionInput,
+  readHonouredAdminPreview,
+} from "@/lib/admin-preview";
+import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
+import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
+import { clubTime } from "@/lib/club-time/server";
 
 export default async function FinanceLayout({
   children,
@@ -30,12 +39,20 @@ export default async function FinanceLayout({
 }) {
   const member = await requireFinanceViewer("/finance");
   const fullName = `${member.firstName} ${member.lastName}`.trim() || "Member";
-  const isManager = hasFinanceManagerAccess(member);
+  const preview = await readHonouredAdminPreview(member.id);
+  const subject = preview ? previewPermissionInput(preview) : null;
+  const effective = subject ?? member;
+  const isManager = hasFinanceManagerAccess(effective);
   // The admin sidebar's role panels (#108): menu display only, filtered item by
   // item exactly as on /admin; every admin page still runs its own guard.
-  const permissionMatrix = getAdminPermissionMatrix(member);
+  // A preview uses the previewed role's panels and does not add hub links.
+  const permissionMatrix = preview ? preview.matrix : getAdminPermissionMatrix(member);
+  const showingAsFullAdmin = preview ? false : isFullAdmin(member);
   const actorIsFullAdmin = isFullAdmin(member);
-  const adminNavPanels = resolveMemberAdminNavPanels(member);
+  const adminNavPanels = resolveMemberAdminNavPanels(effective);
+  const previewOptions =
+    ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
+  const endsAtLabel = preview ? (await clubTime()).instantTime(preview.endsAt) : null;
   const [effectiveModules, lodgeCapacity, theme, clubIdentity] = await Promise.all([
     loadEffectiveModuleFlags(),
     getDefaultLodgeCapacity(),
@@ -72,21 +89,37 @@ export default async function FinanceLayout({
           surface="staff"
         />
         <HelpWidgetProvider>
+        <AdminPreviewFrame matrix={preview ? permissionMatrix : null}>
         <div className="flex flex-1 flex-col md:flex-row">
         <AdminSidebar
           features={effectiveModules}
           permissionMatrix={permissionMatrix}
-          isFullAdmin={actorIsFullAdmin}
+          isFullAdmin={showingAsFullAdmin}
           panels={adminNavPanels}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
         />
         <AdminCommandPalette
           features={effectiveModules}
           permissionMatrix={permissionMatrix}
-          isFullAdmin={actorIsFullAdmin}
+          isFullAdmin={showingAsFullAdmin}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
         />
         <main className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          {ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? (
+            <AdminPreviewBar
+              options={previewOptions}
+              active={
+                preview && endsAtLabel
+                  ? {
+                      token: preview.token,
+                      label: preview.label,
+                      endsAtLabel,
+                      endsAtMs: preview.endsAt.getTime(),
+                    }
+                  : null
+              }
+            />
+          ) : null}
           <div className="mb-8 flex flex-col gap-3 rounded-2xl border bg-card p-6 text-card-foreground shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">
@@ -115,6 +148,7 @@ export default async function FinanceLayout({
           llmEnabled={llmEnabled}
           chatEndpoint="/api/help/chat"
         />
+        </AdminPreviewFrame>
         </HelpWidgetProvider>
       </div>
     </AppProviders>

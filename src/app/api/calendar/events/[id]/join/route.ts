@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSession } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
@@ -21,6 +22,8 @@ export async function POST(
 ) {
   const guard = await requireActiveSession();
   if (!guard.ok) return guard.response;
+  const previewRefusal = await refuseWhilePreviewing(guard.session.user.id);
+  if (previewRefusal) return previewRefusal;
 
   if (!(await canManageCalendarEvents(guard.session.user))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

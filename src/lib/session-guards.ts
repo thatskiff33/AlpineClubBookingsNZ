@@ -13,9 +13,17 @@ import {
   getAdminRouteRequirement,
   hasAdminAreaAccess,
   hasAdminPortalAccess,
+  isPreviewBlockedWrite,
+  isPreviewControlPath,
   type AdminAccessRequirement,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
+import {
+  previewPermissionInput,
+  previewViewOnlyResponse,
+  readHonouredAdminPreview,
+  readProxyStampedRequest,
+} from "@/lib/admin-preview";
 import { getRequiredFeaturesForPath } from "@/config/feature-routes";
 import {
   REQUEST_METHOD_HEADER,
@@ -208,6 +216,80 @@ function factorGateResponse(params: {
   return destination ? twoFactorRequiredResponse() : null;
 }
 
+type PreviewOverlay =
+  | { kind: "none" }
+  | { kind: "refuse"; response: NextResponse }
+  | { kind: "narrow"; accessRoles: AppAccessRole[]; matrix: AdminPermissionMatrix };
+
+/**
+ * After the actor has already been admitted, apply a honoured preview.
+ *
+ * No preview: the session stays the actor's. The preview control itself is
+ * exempt so its POST and DELETE still run. Every other write is refused
+ * before the handler, including a handler's own step-up. A safe read is
+ * admitted only when the previewed role meets the same gate, and the session
+ * handed back carries that role's matrix rather than the actor's.
+ */
+async function applyHonouredAdminPreview(
+  memberId: string,
+  options: RequireAdminOptions,
+  requirement: AdminAccessRequirement | null,
+): Promise<PreviewOverlay> {
+  const preview = await readHonouredAdminPreview(memberId);
+  if (!preview) return { kind: "none" };
+
+  const stamped = await readProxyStampedRequest();
+  // Only the preview control, which calls requireAdmin({ permission: false }),
+  // keeps its own writes. An explicit area permission never takes that
+  // exemption. The proxy overwrites both headers on the routes it runs on;
+  // elsewhere a client can send its own, which is why a write outside the
+  // matcher must also call refuseWhilePreviewing.
+  if (
+    stamped &&
+    options.permission === false &&
+    isPreviewControlPath(stamped.pathname)
+  ) {
+    return { kind: "none" };
+  }
+
+  const explicitArea = typeof options.permission === "object" && options.permission !== null;
+  if (!stamped) {
+    // Admin and finance routes are stamped by the proxy. No stamp means this
+    // route is outside that matcher. Its writes call refuseWhilePreviewing.
+    // A read with an explicit view-level area is admitted on the subject's
+    // gate below. Anything else fails closed: the method is unknown, an edit
+    // requirement means the route writes, and permission:false is Full Admin
+    // only, which a preview never is.
+    if (!explicitArea || requirement?.level !== "view") {
+      return { kind: "refuse", response: previewViewOnlyResponse() };
+    }
+  } else if (isPreviewBlockedWrite(stamped.method, stamped.pathname)) {
+    return { kind: "refuse", response: previewViewOnlyResponse() };
+  }
+
+  const subject = previewPermissionInput(preview);
+  const allowed = requirement
+    ? hasAdminAreaAccess(subject, requirement)
+    : options.permission === "any-admin"
+      ? hasAdminPortalAccess(subject)
+      : hasAdminAccess(subject);
+  if (!allowed) {
+    return {
+      kind: "refuse",
+      response: options.forbiddenResponse?.() ?? forbiddenResponse(),
+    };
+  }
+
+  return {
+    kind: "narrow",
+    accessRoles: sessionAccessRoleClaim({
+      accessRoles: preview.subject.accessRoles,
+      canLogin: true,
+    }),
+    matrix: preview.matrix,
+  };
+}
+
 async function inferAdminAccessRequirement(
   options: RequireAdminOptions,
 ): Promise<AdminAccessRequirement | null> {
@@ -315,6 +397,15 @@ export async function requireAdmin(
     return { ok: false, response: factorGate };
   }
 
+  const overlay = await applyHonouredAdminPreview(
+    session.user.id,
+    options,
+    requirement,
+  );
+  if (overlay.kind === "refuse") {
+    return { ok: false, response: overlay.response };
+  }
+
   return {
     ok: true,
     session: {
@@ -322,13 +413,20 @@ export async function requireAdmin(
         ...(session.user as SessionUser),
         // DB-verified roles so downstream separation-of-duties checks
         // (issue #1012) never trust a stale JWT claim — cleared, like the
-        // matrix below, when login is disabled (#3603).
-        accessRoles: sessionAccessRoleClaim(member),
+        // matrix below, when login is disabled (#3603). A honoured preview
+        // replaces both with the previewed role; the id above stays the actor.
+        accessRoles:
+          overlay.kind === "narrow"
+            ? overlay.accessRoles
+            : sessionAccessRoleClaim(member),
         canLogin: member.canLogin,
         // DB-verified matrix for the same reason (#1367): downstream area
         // checks on this user resolve from the rows this guard just read
         // (definitions joined), not the JWT-carried snapshot.
-        adminPermissionMatrix: getAdminPermissionMatrix(member),
+        adminPermissionMatrix:
+          overlay.kind === "narrow"
+            ? overlay.matrix
+            : getAdminPermissionMatrix(member),
       },
     },
   };

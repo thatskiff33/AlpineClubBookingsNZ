@@ -1415,6 +1415,9 @@ const OVERVIEW_CATCH_ALL_ALLOWLIST: string[] = [
   // The role-menu preference (C14 #4811). The path falls through to overview;
   // the handler's own gate is any admitted admin, and the cookie is not access.
   "/api/admin/menu-role",
+  // View-only role preview (C15 #4812). The path falls through to overview;
+  // the handler's own gate is Full Admin, and the cookie is not access.
+  "/api/admin/preview-role",
 ];
 
 describe("admin API authorization matrix (issue #1132)", { timeout: CENSUS_TIMEOUT_MS }, () => {

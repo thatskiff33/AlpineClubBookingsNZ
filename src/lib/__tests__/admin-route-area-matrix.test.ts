@@ -64,9 +64,12 @@ for (const { rawPath, resolverPath } of routes) {
 //   - pending-counts: the cross-area badge aggregate.
 //   - menu-role: the sidebar preference (C14 #4811). The catch-all is not the
 //     gate; the handler admits any admin and answers 404 while hubs are off.
+//   - preview-role: view-only role preview (C15 #4812). The catch-all is not
+//     the gate; the handler is Full Admin only and answers 404 while hubs are off.
 const OVERVIEW_ALLOWLIST = [
   "/api/admin/pending-counts",
   "/api/admin/menu-role",
+  "/api/admin/preview-role",
 ] as const;
 
 // Frozen snapshot of the COMPLETE /api/admin route -> area assignment, derived
@@ -83,6 +86,8 @@ const OVERVIEW_ALLOWLIST = [
 //   - /api/admin/pending-counts -> overview (the cross-area badge aggregate).
 //   - /api/admin/menu-role -> overview (the sidebar preference; the handler's
 //     any-admin check is the gate, not this catch-all).
+//   - /api/admin/preview-role -> overview (the preview control; the handler's
+//     Full Admin check is the gate, not this catch-all).
 //   - member-prefix finance carve-outs (credits, xero-link/push/unlink) ->
 //     finance via SPECIAL_ROUTE_AREA_PATTERNS, not membership.
 const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
@@ -493,6 +498,9 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/payments/manual-refund-tasks/[id]/reduce-by-lost-dispute": "finance",
   "/api/admin/payments/manual-refund-tasks/[id]/account-credit": "finance",
   "/api/admin/pending-counts": "overview",
+  // View-only role preview (C15 #4812). The path has no area of its own, so it
+  // lands on the overview catch-all; the handler's Full Admin check is the gate.
+  "/api/admin/preview-role": "overview",
   "/api/admin/privacy-hosting": "content",
   "/api/admin/privacy-retention": "support",
   "/api/admin/promo-codes": "bookings",

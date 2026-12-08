@@ -6,6 +6,7 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { checkRateLimit, getClientIp, rateLimiters } from "@/lib/rate-limit";
 import { sendAdminBookingChangeRequestAlert } from "@/lib/email";
@@ -55,6 +56,8 @@ export async function POST(
   }
   const inactiveResponse = await requireActiveSessionUser(session.user.id);
   if (inactiveResponse) return inactiveResponse;
+  const previewRefusal = await refuseWhilePreviewing(session.user.id);
+  if (previewRefusal) return previewRefusal;
   const actorRole = bookingManagementAuthorizationRole(memberOnlySessionUser(req, session.user));
   const isAdmin = actorRole === "ADMIN";
 

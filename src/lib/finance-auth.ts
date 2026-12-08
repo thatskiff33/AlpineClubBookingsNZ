@@ -5,7 +5,14 @@ import {
   hasLodgeAccess,
   type AccessRoleAssignmentInput,
 } from "@/lib/access-roles";
-import { hasFinanceViewerAccess } from "@/lib/admin-permissions";
+import {
+  getFirstAccessibleAdminHref,
+  hasFinanceViewerAccess,
+} from "@/lib/admin-permissions";
+import {
+  previewPermissionInput,
+  readHonouredAdminPreview,
+} from "@/lib/admin-preview";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import { buildLoginPath } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/prisma";
@@ -85,6 +92,14 @@ export async function requireFinanceViewer(
       redirect("/lodge/kiosk");
     }
     redirect("/dashboard");
+  }
+
+  const preview = await readHonouredAdminPreview(member.id);
+  if (preview) {
+    const subject = previewPermissionInput(preview);
+    if (!hasFinanceViewerAccess(subject)) {
+      redirect(getFirstAccessibleAdminHref(subject) ?? "/admin/dashboard");
+    }
   }
 
   return member;

@@ -1,11 +1,11 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { ArrowRightLeft, Download, Upload, AlertTriangle, ShieldAlert } from "lucide-react";
 
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
 import { useClubTime } from "@/components/club-time-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -97,7 +97,7 @@ export default function ConfigTransferPage() {
   // (CT-4, #2870; INV-CONFIG-002).
   const clubTime = useClubTime();
   const { data: session } = useSession();
-  const fullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  const fullAdmin = useEffectiveIsFullAdmin();
 
   const [selected, setSelected] = useState<Set<ConfigTransferCategory>>(
     () => new Set(["site-content", "club-settings", "lodge-config"]),

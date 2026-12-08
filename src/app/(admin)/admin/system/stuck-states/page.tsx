@@ -33,8 +33,7 @@ import {
   type BoundClubTime,
 } from "@/lib/club-time";
 import { clubTime as resolveClubTime } from "@/lib/club-time/server";
-import { auth } from "@/lib/auth";
-import { hasAdminAreaAccess } from "@/lib/admin-permissions";
+import { effectiveAdminAreaAccess } from "@/lib/effective-admin-permission";
 import {
   getStuckStateDashboard,
   type StuckStateDomain,
@@ -197,17 +196,19 @@ export default async function AdminStuckStatesPage() {
   // gate them separately on membership:view — the same permission the members
   // admin requires. Mirrors the in-page permission read on /admin/bookings.
   // Fail closed: no session ⇒ no names.
-  const session = await auth();
-  const viewerCanViewMembership = session?.user
-    ? hasAdminAreaAccess(session.user, { area: "membership", level: "view" })
-    : false;
+  // During a role preview (#4812), the previewed role's.
+  const viewerCanViewMembership = await effectiveAdminAreaAccess({
+    area: "membership",
+    level: "view",
+  });
   // #3372 (owner, 7 Oct 2026): the card refunds Stripe gave up on, with their
   // "Paid another way" close. Each names a booking and the money it still owes,
   // so the list is finance information: shown to finance:view, closed at
   // finance:edit (the panel's own gate and the route's). Fail closed.
-  const viewerCanViewFinance = session?.user
-    ? hasAdminAreaAccess(session.user, { area: "finance", level: "view" })
-    : false;
+  const viewerCanViewFinance = await effectiveAdminAreaAccess({
+    area: "finance",
+    level: "view",
+  });
   // #3924 round 5 (concurrency F2): and the closes Stripe paid as well - the
   // member was paid back twice - under the same finance:view gate.
   // #4162 (`INV-ADDPAY-042`): voided bank refund notes no follow-up could

@@ -7,6 +7,7 @@ import {
   requestedRoomWriteErrorResponse,
   writeRequestedRoom,
 } from "@/lib/requested-room-write";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { requestedRoomUpdateSchema } from "@/lib/booking-detail-edit-schemas";
@@ -54,7 +55,7 @@ export async function PUT(
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) return inactiveResponse;
   const disabled = await requireRoomRequestsEnabled();
   if (disabled) return disabled;
@@ -93,7 +94,7 @@ export async function DELETE(
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) return inactiveResponse;
   const disabled = await requireRoomRequestsEnabled();
   if (disabled) return disabled;

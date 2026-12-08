@@ -3,6 +3,7 @@ import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { GroupBookingError } from "@/lib/group-booking";
 import { createGroupSettlementIntent } from "@/lib/group-settlement";
@@ -39,7 +40,9 @@ export async function POST(
   if (!session) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse =
+    (await requireActiveSessionUser(session.user.id)) ??
+    (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }

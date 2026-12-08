@@ -278,6 +278,24 @@ export function mergeAdminPermissionMatrices(
 }
 
 /**
+ * The lesser level in each area. A role preview uses this so the previewed
+ * role cannot outrank the Full Admin who started it.
+ */
+export function intersectAdminPermissionMatrices(
+  actor: AdminPermissionMatrix,
+  subject: AdminPermissionMatrix,
+): AdminPermissionMatrix {
+  const matrix = cloneEmptyMatrix();
+  for (const area of ADMIN_PERMISSION_AREAS) {
+    const actorLevel = actor[area.key];
+    const subjectLevel = subject[area.key];
+    matrix[area.key] =
+      LEVEL_RANK[subjectLevel] < LEVEL_RANK[actorLevel] ? subjectLevel : actorLevel;
+  }
+  return matrix;
+}
+
+/**
  * PrivilegeCheckInput extended with the matrix a JWT session carries (#1367).
  * `session.user.accessRoles` is enum-only (definition-backed custom roles
  * have `role: null` and vanish from it), so the auth `jwt` callback embeds
@@ -464,14 +482,34 @@ export function getAdminRouteRequirement(
 
   if (!route) return null;
 
-  const forcedEdit = EDIT_ON_GET_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  );
-
   return {
     area: route.area,
-    level: forcedEdit || methodRequiresEdit(method) ? "edit" : "view",
+    level: isPreviewBlockedWrite(method, normalized) ? "edit" : "view",
   };
+}
+
+/**
+ * The preview control. Exact path only: a child does not inherit the
+ * exemption, and the query string is ignored. `requireAdmin` skips the
+ * preview overlay here so a Full Admin can start and end a preview.
+ */
+export const ADMIN_PREVIEW_CONTROL_PATH = "/api/admin/preview-role";
+
+export function isPreviewControlPath(pathname: string): boolean {
+  return normalizePathname(pathname) === ADMIN_PREVIEW_CONTROL_PATH;
+}
+
+/**
+ * A request the preview must refuse. Every method other than GET, HEAD and
+ * OPTIONS, plus the Xero connect and callback GETs, which already count as
+ * edits. `getAdminRouteRequirement` uses this for its edit level, so the two
+ * cannot list those prefixes separately.
+ */
+export function isPreviewBlockedWrite(
+  method: string | null | undefined,
+  pathname: string,
+): boolean {
+  return isUnderAnyPath(pathname, EDIT_ON_GET_PREFIXES) || methodRequiresEdit(method);
 }
 
 /**

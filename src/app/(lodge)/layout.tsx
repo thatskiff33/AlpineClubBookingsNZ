@@ -2,6 +2,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppProviders } from "@/components/app-providers";
 import { LodgePinSessionProvider } from "@/components/lodge-pin-session";
+import { AdminPreviewNotice } from "@/components/admin/admin-preview-notice";
+import { readPreviewNotice } from "@/lib/admin-preview-refusal";
 import { auth } from "@/lib/auth";
 import { getCachedClubIdentity } from "@/lib/public-layout-config";
 import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
@@ -85,6 +87,9 @@ export default async function LodgeLayout({
   const liveClubIdentity = { ...clubIdentity, lodgeCapacity };
   const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
 
+  // #4812: a role preview refuses writes here too; the notice says why.
+  const previewNotice = await readPreviewNotice(session.user.id);
+
   return (
     <AppProviders clubIdentity={liveClubIdentity} nonce={nonce}>
       <div
@@ -94,6 +99,12 @@ export default async function LodgeLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
+        {previewNotice ? (
+          <AdminPreviewNotice
+            label={previewNotice.label}
+            endsAtLabel={previewNotice.endsAtLabel}
+          />
+        ) : null}
         <LodgePinSessionProvider initialActive={pinSessionActive}>
           {children}
         </LodgePinSessionProvider>

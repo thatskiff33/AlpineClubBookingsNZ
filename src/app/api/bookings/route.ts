@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { auth } from "@/lib/auth";
 import { BOOKING_LODGE_REQUIRED_CODE } from "@/lib/booking-lodge-scope";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -111,7 +112,6 @@ import {
   resolveFamilyPhase,
   type FamilyFirstOptions,
 } from "@/lib/member-guest-family-first";
-import { AdultMemberHostingRequiredError } from "@/lib/adult-member-hosting-refusal";
 import { requiresAdultSupervisionReview } from "@/lib/booking-review";
 import { hasPresentAdult } from "@/lib/adult-supervision";
 import {
@@ -135,7 +135,7 @@ import { clubTime } from "@/lib/club-time/server";
 import { resolveOptionalActiveLodgeId } from "@/lib/lodges";
 import { aggregatePolicyExceptionViolations } from "@/lib/booking-policy-exceptions";
 import { evaluateProposedAdultMemberHosting } from "@/lib/adult-member-hosting-proposed";
-import { buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
+import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import {
   hasAccessRole,
   hasAdminAccess,
@@ -248,7 +248,7 @@ export async function POST(request: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
   if (inactiveResponse) {
     return inactiveResponse;
   }

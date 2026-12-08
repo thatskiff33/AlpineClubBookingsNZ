@@ -96,8 +96,11 @@ describe("lodge layout authentication", () => {
       .children;
 
     // The shell now injects the club theme <style> ahead of the page children
-    // (#2102), so children is [themeStyle, page].
-    const shellChildren = (layoutShell.props as { children: unknown[] }).children;
+    // (#2102), so children is [themeStyle, page]. The role-preview notice
+    // (#4812) sits between them and is null when nothing is previewed.
+    const shellChildren = (layoutShell.props as { children: unknown[] }).children.filter(
+      (child) => child !== null,
+    );
     const [themeStyle, pageChildren] = shellChildren as [
       ReactElement<{ "data-site-style"?: string }>,
       unknown,

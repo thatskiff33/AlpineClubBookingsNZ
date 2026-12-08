@@ -12,8 +12,7 @@ import {
   parseAdminPostTab,
 } from "@/lib/club-posts-admin";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { auth } from "@/lib/auth";
-import { hasAdminAreaAccess } from "@/lib/admin-permissions";
+import { effectiveAdminAreaAccess } from "@/lib/effective-admin-permission";
 
 export const metadata = {
   title: "Message board",
@@ -40,10 +39,11 @@ export default async function AdminMessageBoardPage({
   // This checks the AREA: `view` to open the screen, while every write route
   // separately requires `edit` — so a view-only admin reads the board and is
   // refused by the API as well as by the disabled controls.
-  const session = await auth();
-  const canView =
-    session?.user &&
-    hasAdminAreaAccess(session.user, { area: "membership", level: "view" });
+  // The previewed role during a role preview (#4812).
+  const canView = await effectiveAdminAreaAccess({
+    area: "membership",
+    level: "view",
+  });
   if (!canView) {
     notFound();
   }

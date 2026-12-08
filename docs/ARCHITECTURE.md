@@ -946,7 +946,7 @@ Use these ownership boundaries when adding new code:
 | Policy rules | `src/lib/policies/` | Pricing, age-tier, cancellation, change-fee, minimum-stay, member-credit, and booking-route decisions live as testable policy helpers. |
 | Operational Xero | `src/lib/xero-*.ts` | Import the focused module that owns the behavior. The `src/lib/xero.ts` compatibility facade was retired in #4930, and the module-graph census fails any import of it. |
 | Admin/member services | `src/lib/admin-member-xero-actions.ts`, `src/lib/member-serialization.ts`, `src/lib/member-lifecycle-actions.ts`, `src/lib/membership-cancellation-*.ts` | Shared admin/member request wrappers, DTO shape, lifecycle actions, and cancellation workflows live outside page files. |
-| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. C12 part 1 (#4809) moved the setup pages and the four setup wizards under `/admin/settings`, and part 2 the other nine Club settings pages (`modules`, `security`, `access-roles`, `privacy-retention`, `club-time`, `club-format`, `environment`, `config-transfer`, `integrations`), the switch still off; every Club settings page now lives under its hub. C13 (#4810) gives every hub but Home a landing at its root. A hub root admits when a page of that hub would open on its own area: a named any-admin page, a finance page filed under another hub, and the fee console or Rooms & Beds OR admission do not open a root. The hub menu and that page list only the pages an officer can already open, and a hub is in the menu only when its root would open. Relative imports only, so `next.config.ts` can load it. |
+| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. C12 part 1 (#4809) moved the setup pages and the four setup wizards under `/admin/settings`, and part 2 the other nine Club settings pages (`modules`, `security`, `access-roles`, `privacy-retention`, `club-time`, `club-format`, `environment`, `config-transfer`, `integrations`), the switch still off; every Club settings page now lives under its hub. C13 (#4810) gives every hub but Home a landing at its root. C15 (#4812) adds a view-only Preview as role, switched by `ADMIN_PREVIEW_LIVE` (`src/lib/admin-preview-release.ts`), the registry's one preview importer; see [Role preview](#role-preview-c15-4812). A hub root admits when a page of that hub would open on its own area: a named any-admin page, a finance page filed under another hub, and the fee console or Rooms & Beds OR admission do not open a root. The hub menu and that page list only the pages an officer can already open, and a hub is in the menu only when its root would open. Relative imports only, so `next.config.ts` can load it. |
 | Business logic | `src/lib/` | Keep money in integer cents, dates as New Zealand date-only lodge nights, and external calls outside long database transactions where practical. |
 | Database | `prisma/schema.prisma`, `prisma/migrations/` | Schema changes must include deployable migrations and respect the blue/green migration policy. |
 | Operations | `scripts/`, `deploy/`, Compose files | Deployment helpers should be reusable by forks through environment overrides. |
@@ -2153,6 +2153,36 @@ The source of truth is `prisma/schema.prisma`. Key domains are:
 - Organisations: `Organisation` and `OrganisationContact`, the records a
   school's identity lives in. Added and linked but read by nothing yet — see
   "Organisations, and the school that is currently a person" below.
+
+#### Role preview (C15 #4812)
+
+A Full Admin can view admin as one access role, view only, behind
+`ADMIN_PREVIEW_LIVE` (`src/lib/admin-preview-release.ts`, which reads
+`ADMIN_HUBS_LIVE`). `readHonouredAdminPreview` in `src/lib/admin-preview.ts` is
+the only reader of the cookie. It honours one only for a Full Admin on a fresh
+read of their roles, and intersects the role's matrix with theirs, so a preview
+never widens the person behind it.
+
+- `requireAdmin` narrows the session it hands back to the previewed role and
+  refuses every write (any method but GET, HEAD and OPTIONS, plus the Xero
+  connect GETs) before the handler. The finance API guard does the same. The
+  preview control `/api/admin/preview-role` is the one exemption.
+- Both read the method and path through `readProxyStampedRequest`. The proxy
+  stamps them on every admin and finance route; an unstamped request fails
+  closed, except that `requireAdmin` still admits an explicit view-level read.
+- Any write outside those guards that decides admin, officer or kiosk standing
+  for itself calls `refuseWhilePreviewing` (`src/lib/admin-preview-refusal.ts`)
+  in the handler. `checkLodgeAuth` refuses every kiosk write itself.
+  `admin-preview-write-census.test.ts` fails on a handler that names a standing
+  helper without one.
+- Screens show controls for the previewed role at view level:
+  `effectiveAdminPermission` and its siblings in
+  `src/lib/effective-admin-permission.ts` on the server, the hooks in
+  `src/hooks/use-admin-area-edit-access.ts` and `useEffectiveIsFullAdmin` in
+  the browser. `admin-preview-page-census.test.ts` fails on an admin or finance
+  screen that passes the session's own roles to a role helper.
+- The admin layout shows the picker and the bar. The member and lodge layouts
+  show a one-line notice with Exit (`readPreviewNotice`).
 
 ### Member money journal (#4513)
 

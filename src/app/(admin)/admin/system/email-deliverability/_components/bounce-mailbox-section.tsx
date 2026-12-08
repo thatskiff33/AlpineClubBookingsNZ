@@ -1,7 +1,7 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useState } from "react";
-import { useSession } from "next-auth/react";
 
 import { useClubTime } from "@/components/club-time-provider";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
@@ -22,7 +22,6 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { isFullAdmin } from "@/lib/access-roles";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -113,9 +112,9 @@ function BounceMailboxLastCheck({ status }: { status: BounceMailboxStatus | null
  */
 export function BounceMailboxSection() {
   const canEditSupport = useAdminAreaEditAccess("support");
-  const { data: session } = useSession();
+  const effectiveFullAdmin = useEffectiveIsFullAdmin();
   const canEdit =
-    canEditSupport === undefined ? undefined : canEditSupport && Boolean(session?.user && isFullAdmin(session.user));
+    canEditSupport === undefined ? undefined : canEditSupport && effectiveFullAdmin;
   const [status, setStatus] = useState<BounceMailboxStatus | null>(null);
   const [confirmingTurnOff, setConfirmingTurnOff] = useState(false);
   const [turningOff, setTurningOff] = useState(false);

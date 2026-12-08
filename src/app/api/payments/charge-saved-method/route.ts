@@ -22,6 +22,7 @@ import {
 } from "@/lib/xero-operation-outbox";
 import { auth } from "@/lib/auth";
 import { isValidCronSecret } from "@/lib/cron-auth";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { z } from "zod";
 import logger from "@/lib/logger";
@@ -117,10 +118,10 @@ export async function POST(request: NextRequest) {
     const session = await auth();
 
     if (session?.user?.id) {
+      const previewRefusal = await refuseWhilePreviewing(session.user.id);
+      if (previewRefusal) return previewRefusal;
       const inactiveResponse = await requireActiveSessionUser(session.user.id);
-      if (inactiveResponse && !isAuthorizedCron) {
-        return inactiveResponse;
-      }
+      if (inactiveResponse && !isAuthorizedCron) return inactiveResponse;
 
       if (!inactiveResponse) {
         isAdmin = hasAdminAccess(session.user);
