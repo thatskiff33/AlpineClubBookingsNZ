@@ -466,7 +466,10 @@ export function addKeptChangeCaptureFinding({
     type: "QUEUE_KEPT_LATE_CAPTURE_RECORD",
     description: words(found.route === "receipt"
         ? "Record the kept card payment as a payment on the Xero invoice that bills its booking change, capped at what Xero shows still due. The keep's own decision runs again under its locks first, so it is recorded once."
-        : "Queue the Xero invoice, paid from the Stripe account on the capture day, that records a kept card payment for a booking change nothing in Xero bills. The keep's own decision runs again under its locks first, so it is recorded once."),
+        : found.changeId === null
+          ? // #4380 (`INV-PAY-110`): released credit on a booking invoice the cancel cleared, which the sweep leaves alone.
+            "Queue the Xero invoice, paid from the Stripe account on the capture day, that records a kept card payment for released credit on a booking whose Xero invoice the cancellation cleared. The keep's own decision runs again under its locks first, so it is recorded once."
+          : "Queue the Xero invoice, paid from the Stripe account on the capture day, that records a kept card payment for a booking change nothing in Xero bills. The keep's own decision runs again under its locks first, so it is recorded once."),
     safeToAutoApply: true,
     payload: {
       manualRefundTaskId: kept.taskId,
@@ -480,7 +483,9 @@ export function addKeptChangeCaptureFinding({
     severity: "critical",
     summary: words(found.route === "receipt"
         ? "A treasurer kept a late card payment for a booking change on this cancelled booking, and Xero does not record it: the booking's Xero invoice still shows that change as owing though Stripe holds the money."
-        : "A treasurer kept a late card payment for a booking change on this cancelled booking, and Xero does not record it: nothing in Xero bills that change, so the kept-payment invoice records it."),
+        : found.changeId === null
+          ? "A treasurer kept a late card payment for released credit on this cancelled booking, and Xero does not record it: the cancellation cleared the booking's Xero invoice, so the kept-payment invoice records it."
+          : "A treasurer kept a late card payment for a booking change on this cancelled booking, and Xero does not record it: nothing in Xero bills that change, so the kept-payment invoice records it."),
     safeToAutoApply: true,
     details,
     actionKeys: [action.key],

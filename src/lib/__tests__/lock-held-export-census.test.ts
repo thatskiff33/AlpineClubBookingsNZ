@@ -9,6 +9,8 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 const INSPECTORS = new Map([
   ["src/lib/global-lock-held.ts", "assertGlobalLockHeld"],
   ["src/lib/lodge-capacity-lock.ts", "assertLodgeCapacityLockHeld"],
+  // #4517 (M5a): the member credit-ledger key's inspector, which the member-money store calls.
+  ["src/lib/member-credit-ledger-lock.ts", "assertMemberCreditLedgerLockHeld"],
 ]);
 
 // The only helpers trusted to read nothing but a lodge key (INV-LOCK-003).

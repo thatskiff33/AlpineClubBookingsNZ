@@ -171,16 +171,18 @@ interface PlanCommon {
 }
 
 /**
- * CHARGE and ADJUSTMENT carry legs; ZERO records an explicit zero-money event.
- * FEE (#4520, R16) is a Stripe fee and a TRANSFER whose source is a provider
- * fact is R17; each has a fixed shape (`providerFactShapeProblems`).
+ * CHARGE and ADJUSTMENT carry legs, as do the receipt, refund, transfer, fee and
+ * member-credit kinds (the credit plans are built in `credit-plan.ts`); ZERO
+ * records an explicit zero-money event. FEE (#4520, R16) is a Stripe fee and a
+ * TRANSFER whose source is a provider fact is R17; each has a fixed shape
+ * (`providerFactShapeProblems`).
  * The database allows a REVERSAL only as an exact copy of a whole batch, which
  * `reverseMemberMoneyJournal` posts; a correction of some components is an
  * ADJUSTMENT whose revenue legs name them.
  */
 export type MemberMoneyPlan =
   | (PlanCommon & {
-      kind: "CHARGE" | "ADJUSTMENT" | "RECEIPT" | "REFUND_OBLIGATION" | "REFUND" | "TRANSFER" | "FEE";
+      kind: "CHARGE" | "ADJUSTMENT" | "RECEIPT" | "REFUND_OBLIGATION" | "REFUND" | "TRANSFER" | "CREDIT_GRANT" | "CREDIT_APPLICATION" | "CREDIT_RESTORE" | "FEE";
       obligations?: readonly MemberMoneyObligationPlan[];
       legs: readonly MemberMoneyLegPlan[];
     })
@@ -289,7 +291,8 @@ export interface BuiltBatch {
   applications: BuiltApplication[];
 }
 
-const blank = (value: unknown): boolean => typeof value !== "string" || value.trim().length === 0;
+/** A missing, non-string or whitespace-only identity. */
+export const blank = (value: unknown): boolean => typeof value !== "string" || value.trim().length === 0;
 const cents = (value: number): boolean => Number.isSafeInteger(value) && value > 0 && value <= MAX_INTEGER_CENTS;
 const sourceKey = (source: MemberMoneySource): string => `${source.kind}\u0000${source.id}\u0000${source.version}`;
 const untaxed = { grossCents: null, netCents: null, taxCents: null, taxCode: null } as const;

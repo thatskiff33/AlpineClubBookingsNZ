@@ -122,9 +122,10 @@ async function withLateCaptureCardRefundsByHand(
     if (intents.length === 0) continue;
     const byHand = await deps.readLateCaptureCardRefundsByHand(payment.id, intents);
     context.lateCaptureCardRefundsByHand = new Map(
-      [...byHand].map(([intent, { byHandCents, mayBeInXeroCents, aboveRecordedCents }]) => [
+      [...byHand].map(([intent, { byHandCents, mayBeInXeroCents, aboveRecordedCents, sweptBeforeCutover }]) => [
         intent,
         {
+          ...(sweptBeforeCutover ? { sweptBeforeCutover } : {}),
           cents: byHandCents,
           amountLabel: formatCents(byHandCents, format),
           mayBeInXeroCents,

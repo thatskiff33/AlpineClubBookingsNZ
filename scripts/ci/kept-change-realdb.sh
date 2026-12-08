@@ -110,6 +110,8 @@ files=(
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
   src/test/providers/xero-slice-document-journal-tax.realdb.test.ts
   src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts
+  # #4517 (M5a): the member-credit engine's lot caps, member key and linked restores.
+  src/lib/__tests__/member-money-credit.realdb.test.ts
   # #5069: the Stripe balance evidence sweep stores once under a race; the clearing report reads one snapshot and writes nothing.
   src/lib/__tests__/stripe-balance-evidence-sync.realdb.test.ts
   src/lib/__tests__/stripe-clearing-report.realdb.test.ts

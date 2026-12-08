@@ -291,7 +291,7 @@ function recomputePaymentSummary(payment: any) {
 }
 
 /** #3924 round 14: a capture's by-hand card refunds - cents alone, or with the share a note sent without a reply may answer. */
-type CardByHand = number | { byHandCents: number; mayBeInXeroCents: number; aboveRecordedCents?: number };
+type CardByHand = number | { byHandCents: number; mayBeInXeroCents: number; aboveRecordedCents?: number; sweptBeforeCutover?: true };
 
 function createDependencies(state: {
   bookings: any[];
@@ -648,6 +648,9 @@ function createDependencies(state: {
       },
       // #3187: the settled charge shares a parked booking edit's money lives on.
       manualRefundTask: {
+        // #4380: the credit-release share's late-capture reading finds no approval task here,
+        // so it reads the ledger as it stands, as before.
+        findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockImplementation(async ({ where }: any) =>
           where?.occurrenceKey?.in
             ? (state.paidAnotherWayCloses ?? []).filter((close) => where.occurrenceKey.in.includes(close.occurrenceKey))
@@ -6953,7 +6956,7 @@ describe("runBookingXeroRepair", () => {
             actions: [],
             details: expect.objectContaining({ noRefundNote: "credit-release-sweep", closeAmountCents: 6000 }),
           });
-          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that credit is released \(#4380\)\. Do not record it by hand in Xero/);
+          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that payment is recorded\. Do not record it by hand in Xero/);
           expect(sweepWaitFinding(bookingReport)?.summary).not.toMatch(/Record .* as a refund by hand/);
 
           // Once its note was asked for, nothing is named.
@@ -7299,6 +7302,26 @@ describe("runBookingXeroRepair", () => {
       expect(card?.summary).toMatch(/record the \$100\.00 refunded to the card by hand in Xero\. This finding is report-only and keeps appearing/);
       expect(bookingReport.actions).toEqual([]);
       expect(deps.readLateCaptureCardRefundsByHand).toHaveBeenCalledWith("payment_1", ["pi_kept"]);
+    });
+
+    // #4380 (A4): a capture the credit-release sweep recorded before this
+    // release noted its refunds: the treasurer checks what was recorded by hand.
+    it("MUTATION A4: a capture the sweep recorded before the cut-over asks the treasurer to check its card refunds, not to record them blind", async () => {
+      const refunded = keptBooking(
+        { refundedAmountCents: 10000, status: "REFUNDED" },
+        { refundedAmountCents: 10000, status: "REFUNDED" },
+      );
+      const { bookingReport } = await run(refunded, "COMPLETED", [], {
+        pi_kept: { byHandCents: 10000, mayBeInXeroCents: 0, sweptBeforeCutover: true },
+      });
+      const card = bookingReport.findings.find((finding) => finding.code === "LATE_CAPTURE_CARD_REFUND_RECORD_BY_HAND");
+      expect(card).toMatchObject({
+        details: { paymentId: "payment_1", paymentIntentId: "pi_kept", recordByHandCents: 10000, sweptBeforeCutover: true },
+      });
+      expect(card?.summary).toMatch(
+        /recorded in Xero by the app before it raised refund notes for such payments, so it raises none for the card refunds of it now: check whether the \$100\.00 refunded to the card was recorded by hand in Xero, and record any part that was not\./,
+      );
+      expect(card?.summary).not.toMatch(/resolved by hand/);
     });
 
     // Round 14: a capture whose only card refunds a note sent without a reply

@@ -160,6 +160,12 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // state. `pg_locks` is a catalog view no Prisma model covers; its one boolean
   // is schema-decoded before the store decides.
   "src/lib/global-lock-held.ts": 1,
+  // #4517 (M5a, INV-LOCK-001): whether this transaction holds a member's credit-
+  // ledger key, asked by the member-money store before it reads a credit lot.
+  // `pg_locks` is a catalog view no Prisma model covers; the columns it names
+  // (locktype, pid, granted, mode, database, classid, objid, objsubid) are that
+  // view's own, and its one boolean is schema-decoded before the store decides.
+  "src/lib/member-credit-ledger-lock.ts": 1,
   // Server role attributes are not Prisma models; decoded before readiness uses them.
   "src/lib/setup-readiness-db.ts": 1,
 };

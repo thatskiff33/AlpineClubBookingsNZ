@@ -9,6 +9,8 @@ import type { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { memberMoneyEventKeys, MemberMoneyPlanError, type MemberMoneyPlan } from "@/lib/member-money";
 import { GlobalLockNotHeldError } from "@/lib/global-lock-held";
+import { MemberCreditLedgerLockNotHeldError } from "@/lib/member-credit-ledger-lock";
+import { planCreditOutsideSpend } from "@/lib/member-money/internal/credit-plan";
 import { buildMemberMoneyBatch } from "@/lib/member-money/internal/plan";
 import { writeMemberMoneyBatch } from "@/lib/member-money/internal/store";
 import { bookingChargePlan, memberMoneyTestContext } from "./support/member-money-fixtures";
@@ -27,7 +29,7 @@ const leg = (side: "CREDIT" | "DEBIT") => ({ account: "BOOKING_REVENUE", chargeI
   grossCents: 11500, netCents: 10000, taxCents: 1500, taxCode: "GST_INCLUSIVE_1500BP", bookingId: null, lodgeId: null });
 
 /** A transaction whose event lookups answer in turn, holding lock(1) unless told otherwise. */
-function fakeTx(lookups: unknown[], { lockHeld = true, componentHasLegs = true } = {}) {
+function fakeTx(lookups: unknown[], { lockHeld = true, componentHasLegs = true, postedCredit = 0 } = {}) {
   const writes: string[] = [];
   const write = (table: string) => ({ createMany: async () => { writes.push(table); return { count: 1 }; } });
   const tx = {
@@ -40,6 +42,8 @@ function fakeTx(lookups: unknown[], { lockHeld = true, componentHasLegs = true }
     memberMoneyLine: {
       findMany: async () => [leg("CREDIT"), leg("DEBIT")],
       findFirst: async () => (componentHasLegs ? { id: "earlier-leg" } : null),
+      // What a credit lot already holds: one CREDIT total.
+      groupBy: async () => [{ side: "CREDIT", _sum: { amountCents: postedCredit } }],
       ...write("line"),
     },
     memberMoneyObligation: { findMany: async () => [], ...write("obligation") },
@@ -81,5 +85,24 @@ describe("writeMemberMoneyBatch", () => {
     const { tx, writes } = fakeTx([null], { lockHeld: false });
     await expect(writeMemberMoneyBatch(tx, draft)).rejects.toBeInstanceOf(GlobalLockNotHeldError);
     expect(writes).toEqual([]);
+  });
+
+  describe("member credit (#4517, M5a)", () => {
+    const spend = buildMemberMoneyBatch(memberMoneyTestContext(), planCreditOutsideSpend({ memberId: "member-1", origin: "XERO", reason: "spent outside",
+      memberCreditId: "spend-1", slices: [{ creditLotId: "lot-1", cents: 500 }] }));
+
+    it("refuses a batch that moves member credit unless the caller holds the member's key, before writing", async () => {
+      const { tx, writes } = fakeTx([null], { lockHeld: false, postedCredit: 500 });
+      await expect(writeMemberMoneyBatch(tx, spend)).rejects.toBeInstanceOf(MemberCreditLedgerLockNotHeldError);
+      expect(writes).toEqual([]);
+    });
+
+    it("refuses a debit its lot cannot hold (C5), and posts one it can", async () => {
+      const short = fakeTx([null, null], { postedCredit: 499 });
+      await expect(writeMemberMoneyBatch(short.tx, spend)).rejects.toThrow(/C5_credit_lot_cap: lot lot-1 of member member-1/);
+      expect(short.writes).toEqual([]);
+      const enough = fakeTx([null], { postedCredit: 500 });
+      await expect(writeMemberMoneyBatch(enough.tx, spend)).resolves.toMatchObject({ replayed: false });
+    });
   });
 });

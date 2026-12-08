@@ -433,3 +433,20 @@ describe("the Stripe provider facts' shapes (#4520, M8 PR 2)", () => {
     expect(problems(transfer([leg("MEMBER_RECEIVABLE", "DEBIT", 100), leg("MEMBER_RECEIVABLE", "CREDIT", 100)], "BOOKING"))).toEqual([]);
   });
 });
+
+describe("member-credit kinds (#4517, M5a)", () => {
+  const credit = (leg: Partial<{ creditLotId: string; debtor: typeof MEMBER }>): MemberMoneyPlan => ({
+    kind: "CREDIT_GRANT", eventKey: memberMoneyEventKeys.credit("c1"), origin: "OFFICER", reason: "grant",
+    source: { kind: "CREDIT", id: "c1", version: "1" },
+    legs: [
+      { type: "amount", account: "GOODWILL", side: "DEBIT", amountCents: 100, evidence: {} },
+      { type: "amount", account: "MEMBER_CREDIT", side: "CREDIT", amountCents: 100, evidence: {}, ...leg },
+    ],
+  });
+
+  it("carries legs for a credit kind, and still needs each credit leg's lot and member", () => {
+    expect(buildMemberMoneyBatch(context, credit({ creditLotId: "c1", debtor: MEMBER })).event.kind).toBe("CREDIT_GRANT");
+    expect(problems(credit({ debtor: MEMBER }))).toEqual(["leg 1 (MEMBER_CREDIT) needs a credit lot and a member debtor"]);
+    expect(problems(credit({ creditLotId: "c1" }))).toContain("leg 1 (MEMBER_CREDIT) needs a credit lot and a member debtor");
+  });
+});

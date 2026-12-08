@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   cardByHand: vi.fn(),
   cardMayBeInXero: 0,
   cardAboveRecorded: 0,
+  sweepLinks: [] as Array<{ metadata: Record<string, unknown> }>,
 }));
 
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
@@ -41,6 +42,8 @@ vi.mock("@/lib/prisma", () => ({
     xeroObjectLink: {
       findFirst: async ({ where }: { where: { role?: string } }) =>
         where.role === "SUPPLEMENTARY_INVOICE" ? state.changeLink : state.keptLink,
+      // #4380: the credit-release sweep's links, none unless a case says so.
+      findMany: async () => state.sweepLinks,
     },
     xeroSyncOperation: {
       findMany: async ({ where }: { where: { queueType?: string } }) =>
@@ -210,6 +213,24 @@ describe.each(RESOLVED_ROWS)("round 11: %s", (_label, arrange, invoiceId) => {
     await expect(readLateCaptureCardRefundsByHand("payment_1", ["pi_late"])).resolves.toEqual(
       new Map([["pi_late", { byHandCents: 0, mayBeInXeroCents: 24000, aboveRecordedCents: 0 }]]),
     );
+  });
+});
+
+describe("#4380 cut-over: a late capture the credit-release sweep recorded before this release", () => {
+  it("MUTATION A4: its card refunds are named for the treasurer to check, flagged, and no note is raised", async () => {
+    state.sweepLinks = [{ metadata: { invoiceId: "inv_booking", amountCents: 24000, paymentIntentId: "pi_late" } }];
+    try {
+      await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "resolved-by-hand", sweptBeforeCutover: true });
+      await expect(readLateCaptureCardRefundsByHand("payment_1", ["pi_late"])).resolves.toEqual(
+        new Map([["pi_late", { byHandCents: 24000, mayBeInXeroCents: 0, aboveRecordedCents: 0, sweptBeforeCutover: true }]]),
+      );
+      // One written since: the app's own receipt, so its card note answers and nothing is named.
+      state.sweepLinks = [{ metadata: { invoiceId: "inv_booking", amountCents: 24000, paymentIntentId: "pi_late", notesRefunds: true } }];
+      await expect(readLateCaptureXeroReceipt("pi_late")).resolves.toEqual({ kind: "recorded", invoiceId: "inv_booking", recordedCents: 24000 });
+      await expect(readLateCaptureCardRefundsByHand("payment_1", ["pi_late"])).resolves.toEqual(new Map());
+    } finally {
+      state.sweepLinks = [];
+    }
   });
 });
 

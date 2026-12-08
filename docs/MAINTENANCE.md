@@ -1892,7 +1892,9 @@ entered by hand in Xero would then be recorded twice. So:
 A payment whose ledger row names no booking change (even where an unpaid
 invoice names the payment), or one on a booking paid by internet banking, is
 reported `manual_review` and never applied: record it
-by hand in Xero. The tool cannot acknowledge a finding, so these come back on
+by hand in Xero. The exception (#4380) is a payment for released credit on a
+booking whose Xero invoice the cancellation cleared: the tool queues its own
+kept-payment invoice, as for any other kept payment nothing in Xero bills. The tool cannot acknowledge a finding, so these come back on
 every run after you have recorded them; that is expected, not a sign the hand
 entry failed. A payment another writer already records (the credit-release
 sweep, say) raises no finding. One on a booking whose payment row lacks its
@@ -1938,7 +1940,8 @@ planned none - the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND`
 with what was paid back: record that refund by hand in Xero against the
 invoice that records the payment. It is report-only and keeps appearing after
 you do. Where the credit-release sweep holds the payment, the close keeps
-waiting for its note, which is queued once that credit is released (#4380):
+waiting for its note, which is queued once the sweep records the payment
+(#4380; the sweep records it after the close, as it was captured):
 the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`, also
 report-only, and the dialog says the same. Do not record that refund by hand,
 or the note that follows credits it a second time. A close made
@@ -2013,7 +2016,12 @@ invoice resolved before the app sent it, and a close whose note row exists.
 Record those by hand in Xero, except a card note sent with no reply, which it
 names apart for you to check in Xero first (round 14), as the kept invoice's
 finding does. Each capture is named by one record-by-hand finding at most, and
-by none when the app raises its card note. One exception (#4383): where the
+by none when the app raises its card note. Since #4380 the same finding names
+the card refunds of a late card payment for released credit that the app
+recorded on the booking's invoice before that release: the app raised no note
+for them then and raises none now. Its wording asks you to check whether each
+was recorded by hand and record only what was not (the release's after-deploy
+step). One exception (#4383): where the
 app recorded only part of a late card payment in Xero (its invoice had less
 room than the payment, and the receipt's alert told you about the rest), its
 refund note stops at that part, and the same finding names the refund above it
@@ -2541,7 +2549,7 @@ from before that adds nothing, so start the range on or after that date.
 evidence sweep, the `stripe-provider-postings` job posts each stored fee on a
 member capture or refund whose own entry is in the journal (R16), each payout
 Stripe says is paid (R17, a manual payout too) and each return of a posted
-payout, once (`INV-MONEY-054`). A payout created before the journal's first
+payout, once (`INV-MONEY-056`). A payout created before the journal's first
 card capture entry is never posted, so back-filling old evidence with
 `member-money:stripe-evidence --since` posts no old payouts; the report lists
 them. Background Jobs shows it as "Stripe fee and
