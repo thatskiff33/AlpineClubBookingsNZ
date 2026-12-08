@@ -13,6 +13,7 @@ import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * THE MONTHLY DIAGNOSTICS BUDGET, shown and edited (AID-7, #2378, owner decision 3).
@@ -193,7 +194,7 @@ export function DiagnosticsBudgetCard({
           off.
         </p>
         <p className="mt-2">
-          <Link className="underline" href="/admin/modules">
+          <Link className="underline" href={adminHref("modules")}>
             Open Feature modules
           </Link>
         </p>

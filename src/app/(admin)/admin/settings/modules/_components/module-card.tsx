@@ -71,11 +71,11 @@ function readinessLabel(status: ModuleReadinessStatus) {
 const MODULE_SETUP_HREFS: Partial<Record<ModuleKey, string>> = {
   xeroIntegration: adminHref("xero-setup"),
   googleLogin: adminHref("google-setup"),
-  analytics: "/admin/integrations",
+  analytics: adminHref("integrations"),
   // The Alpine Central Server setup lives on the Integrations hub (as a card
   // opening its setup wizard); the module's "Set up" affordance points
   // at the hub, matching the analytics pattern.
-  alpineCentralServer: "/admin/integrations",
+  alpineCentralServer: adminHref("integrations"),
 };
 
 

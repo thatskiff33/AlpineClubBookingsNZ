@@ -49,7 +49,7 @@ vi.mock("@/lib/xero-organisation", () => ({
   getXeroConnectedOrganisation: mocks.getXeroConnectedOrganisation,
 }));
 
-import ClubFormatPage from "@/app/(admin)/admin/club-format/page";
+import ClubFormatPage from "@/app/(admin)/admin/settings/club-format/page";
 import { accessRoleDefinitionGrid } from "@/lib/__tests__/helpers/access-role-definition-grid";
 import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
 import type { ReactElement, ReactNode } from "react";

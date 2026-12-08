@@ -24,6 +24,7 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
+import { adminHref } from "@/lib/admin-hubs";
 
 const LOAD_FALLBACK = "Failed to load these settings";
 const SAVE_FALLBACK = "Failed to save";
@@ -153,7 +154,7 @@ export function MaintenanceSettingsSection({
               Maintenance reports is switched off, so none of this is in use. You
               can still set it up here; turn the module on under{" "}
               <Link
-                href="/admin/modules"
+                href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
                 Admin › Modules

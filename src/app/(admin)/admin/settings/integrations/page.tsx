@@ -116,7 +116,7 @@ export default async function IntegrationsHubPage() {
   */
   const showAnalyticsCard =
     features.analytics &&
-    canViewAdminHrefWithMatrix(permissionMatrix, "/admin/integrations");
+    canViewAdminHrefWithMatrix(permissionMatrix, adminHref("integrations"));
 
   return (
     <AdminHubPage

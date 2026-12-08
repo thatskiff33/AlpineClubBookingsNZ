@@ -1,6 +1,7 @@
 import { BackLink } from "@/components/admin/back-link";
 import { getAiAssistantSetupState } from "@/lib/ai-assistant-config";
 import { AiAssistantClient } from "./ai-assistant-client";
+import { adminLink } from "@/lib/admin-hubs";
 
 // AI help assistant admin surface (epic #2094 C4). Registered under the
 // `support` permission area (admin-permissions.ts) and hard-gated on the
@@ -15,7 +16,7 @@ export default async function AiAssistantPage() {
 
   return (
     <div className="max-w-4xl">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold text-foreground">
         AI help assistant
       </h1>

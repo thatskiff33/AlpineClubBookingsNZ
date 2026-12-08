@@ -6,7 +6,7 @@ import { XeroSetupWizard } from "../setup/xero-setup-wizard"
 import type { XeroWizardServerConfig } from "../setup/use-xero-wizard-context"
 import { WebhookAmberBadge } from "./webhook-amber-badge"
 import { useXeroConnection } from "../_hooks/use-xero-connection"
-import { adminHref } from "@/lib/admin-hubs";
+import { adminHref, adminLink } from "@/lib/admin-hubs";
 
 /**
  * Xero Setup page body (#2080/#2081). The guided wizard is the whole setup
@@ -26,7 +26,7 @@ export function XeroSetupPageClient({
 
   return (
     <div className="max-w-6xl p-6">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold">Xero Setup</h1>
       <p className="mb-2 text-muted-foreground">
         Connect Xero, configure account and item mappings, and run one-time contact import and linking.
