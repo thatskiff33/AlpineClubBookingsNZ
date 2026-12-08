@@ -74,7 +74,6 @@ import {
   BOOKING_REQUEST_VERIFICATION_TTL_MS,
   BookingRequestError,
   buildMemberWholeLodgePlaceholderGuests,
-  HELD_BOOKING_GUEST_ORDER_BY,
   isMemberWholeLodgeRequest,
   linkedGuestMemberMap,
   parseBookingRequestGuests,
@@ -82,6 +81,7 @@ import {
   splitPriceAcrossGuests,
   type BookingRequestGuest,
 } from "@/lib/booking-request";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import {
   buildApprovalGuestCreates,
@@ -1114,7 +1114,7 @@ export async function approveSchoolBookingRequest(input: {
             where: { bookingId: held!.id },
             select: { id: true, memberId: true, firstName: true, lastName: true, ageTier: true,
               rateMembershipTypeId: true, stayStart: true, stayEnd: true, nights: { select: { id: true, stayDate: true, priceCents: true } } },
-            orderBy: HELD_BOOKING_GUEST_ORDER_BY,
+            orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
           });
           if (heldGuests.some((guest) => guest.stayStart.getTime() !== request.checkIn.getTime() || guest.stayEnd.getTime() !== request.checkOut.getTime())) {
             throw new BookingRequestError("The held guest stays changed after acceptance. Review the terms before approving.", 409);

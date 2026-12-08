@@ -8,6 +8,16 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 
 /**
+ * The order a combined invoice lists its children. `id` alone: a booking id
+ * does not tie, so heap order cannot swap two joiners' blocks of lines. The
+ * line builder and the manifest's fallback (a stored request that names no
+ * children) both read it.
+ */
+export const GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER = {
+  id: "asc",
+} as const satisfies Prisma.BookingOrderByWithRelationInput;
+
+/**
  * The children a stored combined-invoice CREATE request billed
  * (`operationRecord.childBookingIds`), or null for a request written before
  * #4525 recorded them. The one reader of that key (`INV-SSOT`).

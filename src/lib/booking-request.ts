@@ -36,6 +36,7 @@ import { reconcileAdultMemberHostingReviewWithSiblings } from "@/lib/adult-membe
 import { isHostingCoverageParticipantRetry } from "@/lib/adult-member-hosting-queue-participants";
 import { logAudit } from "@/lib/audit";
 import { cancelBooking } from "@/lib/booking-cancel";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { isPendingSchoolAdultsWriteEnabled } from "@/lib/pending-school-adults-gate";
 import { recordBookingEvent } from "@/lib/booking-events";
 import {
@@ -1695,8 +1696,6 @@ export interface ReassignHeldBookingGuestsResult {
   displacedMemberIds: string[];
 }
 
-export const HELD_BOOKING_GUEST_ORDER_BY = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.BookingGuestOrderByWithRelationInput[];
-
 export async function reassignHeldBookingGuests(
   tx: Prisma.TransactionClient,
   bookingId: string,
@@ -1727,7 +1726,7 @@ export async function reassignHeldBookingGuests(
       lastName: true,
       ageTier: true,
     },
-    orderBy: HELD_BOOKING_GUEST_ORDER_BY,
+    orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
   });
 
   // The consent decision for the INCOMING list, taken once for both branches so
