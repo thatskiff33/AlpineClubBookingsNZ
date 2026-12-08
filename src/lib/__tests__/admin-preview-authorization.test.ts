@@ -40,7 +40,16 @@ vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
   handlers: {
     GET: vi.fn(),
-    POST: vi.fn(async () => Response.json({ url: "http://localhost/signed-out" })),
+    POST: vi.fn(async () =>
+      Response.json(
+        { url: "http://localhost/signed-out" },
+        {
+          headers: {
+            "set-cookie": "authjs.session-token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+          },
+        },
+      ),
+    ),
   },
 }));
 
@@ -258,13 +267,31 @@ describe("requireAdmin during a preview", () => {
   });
 
   it("treats the Xero connect GET as a write", async () => {
+    // Treasurer holds finance edit, so only the write refusal can stop this.
+    cookieJar.value = cookie("FINANCE_ADMIN", 1_000);
     expect(isPreviewBlockedWrite("GET", "/api/admin/xero/connect")).toBe(true);
     setRequest("/api/admin/xero/connect", "GET");
     const result = await requireAdmin({
       permission: { area: "finance", level: "edit" },
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.response.status).toBe(403);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({
+        error: PREVIEW_VIEW_ONLY_MESSAGE,
+      });
+    }
+  });
+
+  it("keeps a route's own forbidden response for a read the previewed role lacks", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    setRequest("/api/admin/members", "GET");
+    const result = await requireAdmin({
+      permission: { area: "membership", level: "view" },
+      forbiddenResponse: () => Response.json({ error: "Unauthorised" }, { status: 401 }) as never,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.response.status).toBe(401);
   });
 
   it("narrows a safe read to the previewed role", async () => {
@@ -299,10 +326,30 @@ describe("requireAdmin during a preview", () => {
   });
 
   it("fails closed when the request method and path were not stamped", async () => {
+    // Booking Officer has admin portal access, so "any-admin" would admit a
+    // read; only the unstamped refusal answers "view only".
     requestHeaders.value = new Headers();
-    const result = await requireAdmin({ permission: false });
+    const result = await requireAdmin({ permission: "any-admin" });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.response.status).toBe(403);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({
+        error: PREVIEW_VIEW_ONLY_MESSAGE,
+      });
+    }
+  });
+
+  it("refuses an unstamped edit-level requirement even when the role holds it", async () => {
+    requestHeaders.value = new Headers();
+    const result = await requireAdmin({
+      permission: { area: "bookings", level: "edit" },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      await expect(result.response.json()).resolves.toEqual({
+        error: PREVIEW_VIEW_ONLY_MESSAGE,
+      });
+    }
   });
 
   it("admits an unstamped read the previewed role is allowed to make", async () => {
@@ -478,6 +525,22 @@ describe("preview route", () => {
     expect(set.endsWith(".FINANCE_USER")).toBe(true);
   });
 
+  it("records the end of the current preview when switching straight to another role", async () => {
+    cookieJar.value = cookie("ADMIN_BOOKINGS", 1_000);
+    const response = await POST(
+      new Request("http://localhost/api/admin/preview-role", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ roleToken: "FINANCE_USER" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockAudit.mock.calls.map(([entry]) => entry.action)).toEqual([
+      "ADMIN_PREVIEW_STOPPED",
+      "ADMIN_PREVIEW_STARTED",
+    ]);
+  });
+
   it("clears a stray cookie on DELETE without an audit when nothing is previewed", async () => {
     setRequest("/api/admin/preview-role", "DELETE");
     const response = await DELETE(new Request("http://localhost/api/admin/preview-role", {
@@ -530,7 +593,10 @@ describe("sign-out", () => {
     vi.mocked(handlers.POST).mockResolvedValueOnce(
       new Response(null, {
         status: 302,
-        headers: { location: "http://localhost/" },
+        headers: [
+          ["location", "http://localhost/"],
+          ["set-cookie", "__Secure-authjs.session-token.0=; Path=/; Max-Age=0"],
+        ],
       }),
     );
     cookieJar.value = cookie("FINANCE_USER", 1_000);
@@ -552,6 +618,37 @@ describe("sign-out", () => {
       new NextRequest("http://localhost/api/auth/signout", { method: "POST" }),
     );
     expect(response.ok).toBe(true);
+    expect(response.headers.get("set-cookie") ?? "").toContain("admin-preview-role");
+  });
+
+  it("leaves the preview alone when Auth.js refuses the sign-out", async () => {
+    // A missing CSRF token answers 302 to the error page, session untouched.
+    vi.mocked(handlers.POST).mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://localhost/api/auth/error?error=MissingCSRF" },
+      }),
+    );
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    mockFindUnique.mockResolvedValue(FULL_ADMIN.member);
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+    const response = await authPost(
+      new NextRequest("http://localhost/api/auth/signout", { method: "POST" }),
+    );
+    expect(response.status).toBe(302);
+    expect(mockAudit).not.toHaveBeenCalled();
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("admin-preview-role");
+  });
+
+  it("still signs out when the preview cannot be read first", async () => {
+    cookieJar.value = cookie("FINANCE_USER", 1_000);
+    mockFindUnique.mockRejectedValueOnce(new Error("database unavailable"));
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+    const response = await authPost(
+      new NextRequest("http://localhost/api/auth/signout", { method: "POST" }),
+    );
+    expect(response.ok).toBe(true);
+    expect(mockAudit).not.toHaveBeenCalled();
     expect(response.headers.get("set-cookie") ?? "").toContain("admin-preview-role");
   });
 });

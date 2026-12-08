@@ -250,8 +250,9 @@ async function applyHonouredAdminPreview(
   const stamped = Boolean(method && pathname);
   // Only the preview control, which calls requireAdmin({ permission: false }),
   // keeps its own writes. An explicit area permission never takes that
-  // exemption, so a client-supplied path cannot skip the overlay on a route
-  // the proxy does not stamp.
+  // exemption. The proxy overwrites both headers on the routes it runs on;
+  // elsewhere a client can send its own, which is why a write outside the
+  // matcher must also call refuseWhilePreviewing.
   if (
     stamped &&
     options.permission === false &&
@@ -265,10 +266,11 @@ async function applyHonouredAdminPreview(
   if (!stamped) {
     // Admin and finance routes are stamped by the proxy. No stamp means this
     // route is outside that matcher. Its writes call refuseWhilePreviewing.
-    // A read with an explicit area is admitted on the subject's gate below.
-    // Anything else fails closed: the method is unknown, and permission:false
-    // is Full Admin only, which a preview never is.
-    if (!explicitArea) {
+    // A read with an explicit view-level area is admitted on the subject's
+    // gate below. Anything else fails closed: the method is unknown, an edit
+    // requirement means the route writes, and permission:false is Full Admin
+    // only, which a preview never is.
+    if (!explicitArea || requirement?.level !== "view") {
       return { kind: "refuse", response: previewViewOnlyResponse() };
     }
   } else if (isPreviewBlockedWrite(method, pathname ?? "")) {
@@ -281,7 +283,12 @@ async function applyHonouredAdminPreview(
     : options.permission === "any-admin"
       ? hasAdminPortalAccess(subject)
       : hasAdminAccess(subject);
-  if (!allowed) return { kind: "refuse", response: forbiddenResponse() };
+  if (!allowed) {
+    return {
+      kind: "refuse",
+      response: options.forbiddenResponse?.() ?? forbiddenResponse(),
+    };
+  }
 
   return {
     kind: "narrow",

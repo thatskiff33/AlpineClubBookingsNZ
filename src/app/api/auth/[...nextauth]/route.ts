@@ -5,6 +5,7 @@ import { AUTH_RATE_LIMIT_EXEMPT_ACTIONS, authRateLimitedResponse } from "@/lib/a
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { responseWithAdminPreviewCookie, readHonouredAdminPreview } from "@/lib/admin-preview";
 import { createStructuredAuditLog, getAuditRequestContext } from "@/lib/audit";
+import { SESSION_COOKIE_NAME_PATTERN } from "@/lib/auth-diagnostics";
 import logger from "@/lib/logger";
 
 export const { GET } = handlers;
@@ -27,18 +28,26 @@ export async function POST(request: NextRequest) {
   // and sign-out while hubs are off, are unchanged.
   let actorId: string | null = null;
   let preview: Awaited<ReturnType<typeof readHonouredAdminPreview>> = null;
+  // A failed read must not stop the sign-out: it only loses the stop audit.
   if (signingOut && ADMIN_HUBS_LIVE) {
-    const session = await auth();
-    actorId = session?.user?.id ?? null;
-    if (actorId) preview = await readHonouredAdminPreview(actorId);
+    try {
+      const session = await auth();
+      actorId = session?.user?.id ?? null;
+      if (actorId) preview = await readHonouredAdminPreview(actorId);
+    } catch (error) {
+      logger.error({ err: error }, "Failed to read a role preview before sign-out");
+    }
   }
 
   const response = await handlers.POST(request);
   // Auth.js answers 200 for the client sign-out and 302 for the confirm-page
-  // form. Either one has already cleared the session, so both must clear the
-  // preview cookie. A failed audit must not throw that response away: the
-  // session cookie is only removed if this response is returned.
-  if (!signingOut || !ADMIN_HUBS_LIVE || response.status >= 400) return response;
+  // form, and also 302 or 200 when it refuses one (a missing CSRF token).
+  // Only a response that clears the session cookie ends the preview. A failed
+  // audit must not throw that response away: the session cookie is only
+  // removed if this response is returned.
+  if (!signingOut || !ADMIN_HUBS_LIVE || !clearsSessionCookie(response)) {
+    return response;
+  }
 
   if (preview && actorId) {
     try {
@@ -56,4 +65,16 @@ export async function POST(request: NextRequest) {
     }
   }
   return responseWithAdminPreviewCookie(response, "", 0);
+}
+
+/** Whether Auth.js's response deletes the session cookie (or one of its chunks). */
+function clearsSessionCookie(response: Response): boolean {
+  return response.headers.getSetCookie().some((header) => {
+    const [pair = ""] = header.split(";");
+    const separator = pair.indexOf("=");
+    if (separator <= 0) return false;
+    const name = pair.slice(0, separator).trim();
+    const value = pair.slice(separator + 1).trim();
+    return SESSION_COOKIE_NAME_PATTERN.test(name) && value === "";
+  });
 }

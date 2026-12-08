@@ -24,6 +24,8 @@ export type AdminPreviewBarActive = {
   readonly endsAtMs: number;
 };
 
+const RETRY_AFTER_END_MS = 5_000;
+
 /**
  * The Full Admin's preview control. Choosing a role posts it and refreshes.
  * Exit deletes it. When the end time arrives the page refreshes so the
@@ -43,11 +45,14 @@ export function AdminPreviewBar({
 
   useEffect(() => {
     if (!active) return;
-    // One refresh per end time. A browser clock that is ahead of the server
-    // would otherwise refresh, see the same end time, and refresh again.
-    if (refreshedFor.current === active.endsAtMs) return;
+    // A browser clock ahead of the server refreshes before the server stops
+    // honouring the preview, and gets the same end time back. Try again a
+    // little later rather than at once, and never give up while it shows.
     const endsAtMs = active.endsAtMs;
-    const delay = Math.max(0, endsAtMs - new Date().getTime());
+    const delay =
+      refreshedFor.current === endsAtMs
+        ? RETRY_AFTER_END_MS
+        : Math.max(0, endsAtMs - new Date().getTime());
     const timer = setTimeout(() => {
       refreshedFor.current = endsAtMs;
       router.refresh();
@@ -87,7 +92,9 @@ export function AdminPreviewBar({
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">Preview as role</p>
           <Select
-            value={active?.token}
+            // "" keeps the picker controlled after Exit, so it shows the
+            // placeholder and the same role can be chosen again.
+            value={active?.token ?? ""}
             onValueChange={(token) => {
               void send("POST", token);
             }}
@@ -105,7 +112,15 @@ export function AdminPreviewBar({
             </SelectContent>
           </Select>
         </div>
-        {active ? (
+      </div>
+      {active ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-info/20 bg-info-muted p-4 text-sm text-info"
+        >
+          <span>
+            Previewing as {active.label} · ends at {active.endsAtLabel} ·
+          </span>
           <Button
             type="button"
             variant="outline"
@@ -117,11 +132,6 @@ export function AdminPreviewBar({
           >
             Exit
           </Button>
-        ) : null}
-      </div>
-      {active ? (
-        <div role="alert" className="rounded-md border border-info/20 bg-info-muted p-4 text-sm text-info">
-          Previewing as {active.label} · ends at {active.endsAtLabel} · Exit
         </div>
       ) : null}
       {error ? (

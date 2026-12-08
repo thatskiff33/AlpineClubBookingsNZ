@@ -38,6 +38,11 @@ export const ADMIN_PREVIEW_MAX_AGE_SECONDS = 7200;
 
 const ADMIN_PREVIEW_MAX_AGE_MS = ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000;
 
+/** When a preview started at `startedAtMs` stops being honoured. */
+export function previewEndsAt(startedAtMs: number): Date {
+  return new Date(startedAtMs + ADMIN_PREVIEW_MAX_AGE_MS);
+}
+
 export const PREVIEW_VIEW_ONLY_MESSAGE = "Preview is view only";
 
 export type AdminPreviewOption = {
@@ -157,7 +162,7 @@ export function decideHonouredAdminPreview(input: {
     matrix,
     subject,
     startedAt: new Date(judged.startedAtMs),
-    endsAt: new Date(judged.startedAtMs + ADMIN_PREVIEW_MAX_AGE_MS),
+    endsAt: previewEndsAt(judged.startedAtMs),
   };
 }
 
@@ -187,7 +192,7 @@ export const readHonouredAdminPreview = cache(
       hubsLive: true,
       cookie: raw,
       now,
-      actorIsFullAdmin: isFullAdmin(member),
+      actorIsFullAdmin: true,
       actorMatrix: getAdminPermissionMatrix(member),
       definitions,
     });

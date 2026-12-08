@@ -15,7 +15,9 @@ import {
   ADMIN_PREVIEW_MAX_AGE_SECONDS,
   adminPreviewOptions,
   applyAdminPreviewCookie,
+  previewEndsAt,
   readHonouredAdminPreview,
+  type HonouredAdminPreview,
 } from "@/lib/admin-preview";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { createStructuredAuditLog, getAuditRequestContext } from "@/lib/audit";
@@ -42,6 +44,23 @@ async function unsupportedMethod(): Promise<NextResponse> {
   return new NextResponse(null, {
     status: 405,
     headers: { Allow: "POST, DELETE" },
+  });
+}
+
+/** The stop row, written before the cookie that ends or replaces `preview` changes. */
+async function auditPreviewStopped(
+  request: Request,
+  memberId: string,
+  preview: HonouredAdminPreview,
+): Promise<void> {
+  await createStructuredAuditLog({
+    action: "ADMIN_PREVIEW_STOPPED",
+    category: "admin",
+    severity: "info",
+    summary: "Preview ended",
+    actor: { memberId },
+    metadata: { token: preview.token, label: preview.label },
+    request: getAuditRequestContext(request),
   });
 }
 
@@ -82,8 +101,12 @@ export async function POST(request: Request) {
   );
   if (!option) return invalid();
 
+  // Switching straight from one role to another ends the first preview.
+  const current = await readHonouredAdminPreview(guard.session.user.id);
+  if (current) await auditPreviewStopped(request, guard.session.user.id, current);
+
   const now = new Date();
-  const endsAt = new Date(now.getTime() + ADMIN_PREVIEW_MAX_AGE_SECONDS * 1000);
+  const endsAt = previewEndsAt(now.getTime());
   await createStructuredAuditLog({
     action: "ADMIN_PREVIEW_STARTED",
     category: "admin",
@@ -114,17 +137,7 @@ export async function DELETE(request: Request) {
   if (!guard.ok) return guard.response;
 
   const preview = await readHonouredAdminPreview(guard.session.user.id);
-  if (preview) {
-    await createStructuredAuditLog({
-      action: "ADMIN_PREVIEW_STOPPED",
-      category: "admin",
-      severity: "info",
-      summary: "Preview ended",
-      actor: { memberId: guard.session.user.id },
-      metadata: { token: preview.token, label: preview.label },
-      request: getAuditRequestContext(request),
-    });
-  }
+  if (preview) await auditPreviewStopped(request, guard.session.user.id, preview);
 
   const response = NextResponse.json({ ok: true });
   applyAdminPreviewCookie(response, "", 0);
