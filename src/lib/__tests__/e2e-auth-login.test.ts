@@ -290,7 +290,7 @@ describe("settled E2E persona sign-in (#4020)", () => {
     const browser = mockPage("/change-password");
     const order: string[] = [];
     const clearCookies = vi.fn(async () => { order.push("clearCookies"); });
-    browser.page.context = (() => ({ clearCookies })) as Page["context"];
+    browser.page.context = (() => ({ clearCookies })) as unknown as Page["context"];
     vi.mocked(browser.page.goto).mockImplementation(async (url: string) => {
       order.push(`goto:${url}`);
       if (url !== "about:blank") browser.navigate(new URL(url, "http://local.test").pathname);
