@@ -42,8 +42,9 @@ vi.mock("@/lib/prisma", () => ({
     payment: { findUnique: async () => ({ booking: { status: state.bookingStatus } }) },
     paymentTransaction: {
       findUnique: async () => ({ amountCents: state.captureCents }),
-      findMany: async ({ where }: { where: { stripePaymentIntentId: { in: string[] } } }) =>
-        where.stripePaymentIntentId.in.map((intent) => ({
+      // #4380: the sweep's share is asked by payment (no released credit here); the marked intents by intent.
+      findMany: async ({ where }: { where: { stripePaymentIntentId?: { in: string[] } } }) =>
+        (where.stripePaymentIntentId?.in ?? []).map((intent) => ({
           stripePaymentIntentId: intent,
           reason: state.markedIntents.includes(intent) ? "cancelled_booking_late_capture" : null,
         })),
@@ -77,6 +78,8 @@ vi.mock("@/lib/prisma", () => ({
               ? { metadata: { invoiceId: "inv_primary" } }
               : null
             : (state.keptLinks.find((l) => l.localId === where.localId) ?? null),
+      // #4380: no credit-release sweep link.
+      findMany: async () => [],
     },
     xeroSyncOperation: {
       // Round 10: the kept receipt's resolved rows are read with their invoice id.

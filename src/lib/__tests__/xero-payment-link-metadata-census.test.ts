@@ -96,7 +96,8 @@ const KNOWN_WRITE_SITES: Record<string, string[]> = {
     "receiptLegMetadata(leg, index, input.paymentIntentId)",
     "receiptLegMetadata(leg, index, input.paymentIntentId)",
   ],
-  "src/lib/credit-release-xero-payment.ts": ["{ amountCents, invoiceId, paymentIntentId }"],
+  // #4380: the cut-over stamp (`notesRefunds`) beside the cents.
+  "src/lib/credit-release-xero-payment.ts": ["{ amountCents, invoiceId, notesRefunds, paymentIntentId }"],
   "src/lib/xero-card-refund-reversal-invoice.ts": ["{ amountCents, bookingId, closeTaskId, invoiceId }"],
   "src/lib/xero-kept-late-capture-invoice.ts": ["{ amountCents, invoiceId }"],
   "src/lib/xero-refund-note-settlement.ts": ["{ amountCents, creditNoteId, invoiceId }"],

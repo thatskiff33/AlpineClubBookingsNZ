@@ -2,10 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 
-const mocks = vi.hoisted(() => ({ prisma: {} }));
+const mocks = vi.hoisted(() => ({ prisma: {}, receiptOwed: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/kept-late-capture-change-receipt", () => ({ lateCaptureReceiptOwed: mocks.receiptOwed }));
 
-import { creditReleaseSweptCents, readCreditReleaseCaptureShare } from "@/lib/credit-release-capture-share";
+import {
+  creditReleaseSweptCents,
+  readCreditReleaseCaptureShare,
+  readCreditReleaseCaptureShareAsCaptured,
+  readCreditReleaseCaptureShareAsSwept,
+} from "@/lib/credit-release-capture-share";
 
 /*
   #4253 (`INV-ADDPAY-046`): how much of one capture the credit-release sweep records, so the
@@ -69,6 +75,125 @@ describe("readCreditReleaseCaptureShare", () => {
   });
 });
 
+/*
+  #4380 (`INV-PAY-110`): the refund-note cap sizes the capture's own receipt, which was planned
+  net of the share BEFORE any refund. The live share reads nothing once the refund lands.
+*/
+describe("readCreditReleaseCaptureShareAsCaptured (#4380)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    store.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1" });
+  });
+
+  const chain = (status: string) => [
+    ask({ id: "r1" }),
+    ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status, stripePaymentIntentId: "pi_edit" }),
+  ];
+
+  it.each([["REFUNDED"], ["PARTIALLY_REFUNDED"]])(
+    "MUTATION: a capture since %s still reads the share it landed with, where the live share reads none",
+    async (status) => {
+      store.paymentTransaction.findMany.mockResolvedValue(chain(status));
+      await expect(readCreditReleaseCaptureShare("pi_edit", store as never)).resolves.toMatchObject({ ownCents: 0 });
+      await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    },
+  );
+
+  it("reads as the live share for a capture nothing was refunded from, and nothing for a request never paid", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue(chain("SUCCEEDED"));
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    store.paymentTransaction.findMany.mockResolvedValue(chain("FAILED"));
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 0, held: false });
+  });
+
+  it("restores only the capture asked about: another capture's refund still ends its own chain", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue([
+      ask({ id: "r0", status: "REFUNDED", stripePaymentIntentId: "pi_other" }),
+      ...chain("REFUNDED"),
+    ]);
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_other", store as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+  });
+
+  it("stays held where the chain's carrying cannot be traced", async () => {
+    store.paymentTransaction.findMany.mockResolvedValue([
+      ask({ id: "r1" }),
+      ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 1_000, status: "REFUNDED", stripePaymentIntentId: "pi_edit" }),
+    ]);
+    await expect(readCreditReleaseCaptureShareAsCaptured("pi_edit", store as never)).resolves.toEqual({ ownCents: 0, held: true });
+  });
+});
+
+describe("readCreditReleaseCaptureShareAsSwept (#4380: the one rule the sweep and the recorder share)", () => {
+  const swept = {
+    paymentTransaction: { findUnique: vi.fn(), findMany: vi.fn() },
+    manualRefundTask: { findUnique: vi.fn() },
+    xeroSyncOperation: { findMany: vi.fn() },
+    paymentRecoveryOperation: {},
+    xeroObjectLink: { findMany: vi.fn() },
+  };
+  const chain = (status: string) => [
+    ask({ id: "r1" }),
+    ask({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status, stripePaymentIntentId: "pi_edit" }),
+  ];
+  function capture(status: string) {
+    swept.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1", status, amountCents: 6_500 });
+    swept.paymentTransaction.findMany.mockResolvedValue(chain(status));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    swept.manualRefundTask.findUnique.mockResolvedValue({ bookingId: "bk-1" });
+    swept.xeroSyncOperation.findMany.mockResolvedValue([]);
+    swept.xeroObjectLink.findMany.mockResolvedValue([]);
+    mocks.receiptOwed.mockResolvedValue(false);
+  });
+
+  it("MUTATION A1: a refunded late capture that still owes its receipt reads the share it landed with", async () => {
+    capture("REFUNDED");
+    mocks.receiptOwed.mockResolvedValue(true);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // Owing nothing - refunded and gone - it reads the live share: none.
+    mocks.receiptOwed.mockResolvedValue(false);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 0, held: false });
+  });
+
+  it("asks nothing of a capture still held in full: the live share", async () => {
+    capture("SUCCEEDED");
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    expect(mocks.receiptOwed).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION A3: none where the cancel's clearing note took the booking invoice to nothing owed, whatever the ledger says", async () => {
+    capture("SUCCEEDED");
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 0, held: false });
+    // A note scoped to one review task clears part of a paid invoice: not this.
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true, reviewTaskId: "review-1" } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // No approval task: not a late capture, so no clearing note is read.
+    swept.manualRefundTask.findUnique.mockResolvedValue(null);
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+  });
+
+  it("MUTATION (lane delta review): on a cleared invoice, what the sweep's links already record, so a keep never bills it twice", async () => {
+    capture("SUCCEEDED");
+    swept.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: { clearsUnpaidInvoice: true } }]);
+    // An older release recorded 4,000 of the capture before the clearing note reached Xero.
+    swept.xeroObjectLink.findMany.mockResolvedValue([
+      { metadata: { invoiceId: "inv-1", amountCents: 4_000, paymentIntentId: "pi_edit" } },
+    ]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 4_000, held: false });
+    // A link with no figure is read as all of the capture (fail closed), never more than it.
+    swept.xeroObjectLink.findMany.mockResolvedValue([
+      { metadata: { invoiceId: "inv-1", paymentIntentId: "pi_edit" } },
+      { metadata: { invoiceId: "inv-1", amountCents: 4_000, paymentIntentId: "pi_edit" } },
+    ]);
+    await expect(readCreditReleaseCaptureShareAsSwept("pi_edit", swept as never)).resolves.toEqual({ ownCents: 6_500, held: false });
+  });
+});
+
 describe("creditReleaseSweptCents (#4494)", () => {
   it("MUTATION: is all of the net cash for a capture the sweep holds - it has no plan item, so its own share is 0", () => {
     expect(creditReleaseSweptCents({ ownCents: 0, held: true }, 5_000)).toBe(5_000);
@@ -91,8 +216,7 @@ describe("creditReleaseShareFromPlan (#4494 fix round, the one fold)", () => {
         { askRowId: "a2", ownCents: 2_500, capturedByRowId: "c1", capturedByIntentId: "pi_1" },
         { askRowId: "a3", ownCents: 9_999, capturedByRowId: "c2", capturedByIntentId: "pi_2" },
       ],
-      unexplainedRowIds: ["a0"],
-      unexplainedCaptureIntentIds: ["pi_1"],
+      unexplainedRows: [{ askRowId: "a0", capturedByIntentId: "pi_1" }],
     };
     expect(creditReleaseShareFromPlan(plan, "pi_1")).toEqual({ ownCents: 3_500, held: true });
     expect(creditReleaseShareFromPlan(plan, "pi_2")).toEqual({ ownCents: 9_999, held: false });

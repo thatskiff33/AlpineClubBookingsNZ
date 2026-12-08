@@ -993,8 +993,8 @@ describe("review finding source/schema contracts", () => {
       repairBlock,
       "repairAccountCreditAllocationBusinessState: takes lockMemberCreditLedger"
     ).toContain("lockMemberCreditLedger(");
-    const memberCredit = readRepoFile("src/lib/member-credit.ts");
-    expect(memberCredit).toContain('"member-credit-ledger"');
+    const memberCreditKey = readRepoFile("src/lib/member-credit-ledger-lock.ts");
+    expect(memberCreditKey).toContain('"member-credit-ledger"');
 
     // (6) #1887 integrates with #1881's later lock topology: cancel and IB
     // expiry take global booking/money first, then the member-ledger lock, and

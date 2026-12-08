@@ -69,6 +69,8 @@ vi.mock("@/lib/prisma", () => {
       },
       paymentTransaction: {
         findUnique: async () => ({ amountCents: 8000 }),
+        // #4380: the capture collected no released credit, so the sweep has no share of it.
+        findMany: async () => [],
       },
       manualRefundTask: {
         findUnique: async () => ({ id: "task_late" }),

@@ -23,7 +23,7 @@ const RECEIPT_PAYMENT = "race-4435-receipt-payment";
 let prisma: PrismaClient;
 let worker: typeof import("@/lib/additional-capture-xero-receipt");
 let claim: typeof import("@/lib/xero-operation-claim");
-let sweep: typeof import("@/lib/credit-release-xero-payment");
+let sweep: typeof import("@/lib/credit-release-payment-link");
 let receipt: typeof import("@/lib/additional-capture-receipt-link");
 
 async function clean() {
@@ -45,7 +45,7 @@ async function clean() {
     ({ prisma } = await import("@/lib/prisma"));
     worker = await import("@/lib/additional-capture-xero-receipt");
     claim = await import("@/lib/xero-operation-claim");
-    sweep = await import("@/lib/credit-release-xero-payment");
+    sweep = await import("@/lib/credit-release-payment-link");
     receipt = await import("@/lib/additional-capture-receipt-link");
     await clean();
   }, 120_000);

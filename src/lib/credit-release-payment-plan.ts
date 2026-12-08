@@ -3,6 +3,7 @@ import { PaymentSource, PaymentStatus } from "@prisma/client";
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
+import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 
 /**
  * WHICH CARD CAPTURES PAID FOR CREDIT-RELEASE MONEY, AND HOW MUCH OF EACH
@@ -50,11 +51,11 @@ export type CreditReleasePaymentPlan = {
   items: CreditReleasePaymentItem[];
   /**
    * Credit-release rows a capture followed whose carrying cannot be traced, and
-   * rows a PARTIALLY refunded capture holds (what the club kept is not guessed).
+   * rows a PARTIALLY refunded capture holds (what the club kept is not guessed),
+   * each with the capture it belongs to: no other Xero writer records that
+   * capture either.
    */
-  unexplainedRowIds: string[];
-  /** The captures those rows belong to: no other Xero writer records them either. */
-  unexplainedCaptureIntentIds: string[];
+  unexplainedRows: Array<{ askRowId: string; capturedByIntentId: string }>;
 };
 
 /** Captured and not given back in full: money the club holds. */
@@ -62,10 +63,26 @@ export function isHeldCapture(status: PaymentStatus): boolean {
   return status === PaymentStatus.SUCCEEDED || status === PaymentStatus.PARTIALLY_REFUNDED;
 }
 
+/**
+ * #4380 (`INV-PAY-110`, `INV-PAY-144`): THE LEDGER AS THESE CAPTURES LANDED,
+ * whatever was refunded since - each named capture's row read as SUCCEEDED. A
+ * refund turns the row REFUNDED or PARTIALLY_REFUNDED and the plan below then
+ * drops or holds it. The one spelling (`INV-SSOT`) for the readers that must
+ * not lose it: the as-captured share (`readCreditReleaseCaptureShareAsCaptured`),
+ * and the sweep's plan for a late capture that still owes its receipt after
+ * its refund (`readCreditReleaseLateCaptureReading`).
+ */
+export function ledgerRowsAsCaptured(rows: readonly AskLedgerRow[], paymentIntentIds: ReadonlySet<string>): AskLedgerRow[] {
+  return rows.map((row) =>
+    row.stripePaymentIntentId !== null && paymentIntentIds.has(row.stripePaymentIntentId) && isCapturedTransactionStatus(row.status)
+      ? { ...row, status: PaymentStatus.SUCCEEDED }
+      : row,
+  );
+}
+
 export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): CreditReleasePaymentPlan {
   const items: CreditReleasePaymentItem[] = [];
-  const unexplainedRowIds: string[] = [];
-  const unexplainedCaptureIntentIds = new Set<string>();
+  const unexplainedRows: CreditReleasePaymentPlan["unexplainedRows"] = [];
   let chain: AskLedgerRow[] = [];
 
   for (const row of rows) {
@@ -92,8 +109,7 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       // A capture partly given back holds an amount nobody has worked out for this money:
       // fail closed, as for a chain that cannot be traced.
       if (!carriedThrough || row.status !== PaymentStatus.SUCCEEDED) {
-        unexplainedRowIds.push(ask.id);
-        unexplainedCaptureIntentIds.add(row.stripePaymentIntentId as string);
+        unexplainedRows.push({ askRowId: ask.id, capturedByIntentId: row.stripePaymentIntentId as string });
       } else {
         items.push({
           askRowId: ask.id,
@@ -104,7 +120,7 @@ export function planCreditReleasePayments(rows: readonly AskLedgerRow[]): Credit
       }
     });
   }
-  return { items, unexplainedRowIds, unexplainedCaptureIntentIds: [...unexplainedCaptureIntentIds] };
+  return { items, unexplainedRows };
 }
 
 /**
@@ -121,6 +137,6 @@ export function creditReleaseShareFromPlan(
     ownCents: plan.items
       .filter((item) => item.capturedByIntentId === paymentIntentId)
       .reduce((sum, item) => sum + item.ownCents, 0),
-    held: plan.unexplainedCaptureIntentIds.includes(paymentIntentId),
+    held: plan.unexplainedRows.some((row) => row.capturedByIntentId === paymentIntentId),
   };
 }
