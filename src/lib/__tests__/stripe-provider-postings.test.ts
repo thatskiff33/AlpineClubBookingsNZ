@@ -22,7 +22,7 @@ vi.mock("@/lib/stripe-balance-classification", async () => {
   return { ...actual, readStripeClassificationIds: async () => ({ unrecognisedPaymentIds: new Set(), disputeIds: new Set() }) };
 });
 
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { MemberMoneyPlanError, MemberMoneyPostingConflictError, memberMoneyEventKeys } from "@/lib/member-money";
 import { postStripeProviderFacts } from "@/lib/stripe-provider-postings";
 import type { StripeProviderFact } from "@/lib/member-money/internal/provider-facts";
 
@@ -68,5 +68,33 @@ describe("postStripeProviderFacts while the switch is off (#4520)", () => {
     await expect(postStripeProviderFacts({ limit: 1 })).resolves.toMatchObject({
       outcome: "posted", posted: { fees: 1 }, skipsOrRefusalsFilledWindow: true, skipped: [{ id: "skip-1" }],
     });
+  });
+
+  it("names a plan refusal and still posts the next fact", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const fact = (id: string) => ({ id, type: "charge", reportingCategory: "charge", amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd", feeDetails: [], sourceId: null, paymentIntentId: "pi_1", stripeRefundId: null, payoutId: null, stripeCreatedAt: at, kind: "FEE" }) as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockResolvedValue({ facts: [fact("bad"), fact("good")], truncated: false, journalledEventKeys: new Set([capture]), reversedEventKeys: new Set() });
+    mockPost.mockRejectedValueOnce(new MemberMoneyPlanError(["does not sum"])).mockResolvedValueOnce({ replayed: false });
+    await expect(postStripeProviderFacts()).resolves.toMatchObject({ outcome: "posted", posted: { fees: 1 }, refused: [{ id: "bad" }] });
+  });
+
+  it("posts the later fact and then raises a bug, a conflict stays a refusal", async () => {
+    const payoutsFrom = new Date("2026-06-01T00:00:00.000Z");
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    const capture = memberMoneyEventKeys.capture("pi_1");
+    const fact = (id: string) => ({ id, type: "charge", reportingCategory: "charge", amountCents: 100, feeCents: 10, netCents: 90, currency: "nzd", feeDetails: [], sourceId: null, paymentIntentId: "pi_1", stripeRefundId: null, payoutId: null, stripeCreatedAt: at, kind: "FEE" }) as StripeProviderFact;
+    mockSwitch.mockResolvedValue({ enabled: true, payoutsFrom });
+    mockClock.mockResolvedValue({ inactive: null, currency: "NZD", contextAt: () => ({ currency: "NZD" }) });
+    mockRead.mockResolvedValue({ facts: [fact("bug"), fact("good"), fact("clash")], truncated: false, journalledEventKeys: new Set([capture]), reversedEventKeys: new Set() });
+    mockPost
+      .mockRejectedValueOnce(new TypeError("boom"))
+      .mockResolvedValueOnce({ replayed: false })
+      .mockRejectedValueOnce(new MemberMoneyPostingConflictError("stripe-fee:clash", ["different"]));
+    await expect(postStripeProviderFacts()).rejects.toThrow(TypeError);
+    expect(mockPost).toHaveBeenCalledTimes(3);
   });
 });

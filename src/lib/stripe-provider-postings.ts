@@ -15,10 +15,12 @@
  * on its own are left to the clearing report, never posted here. Each fact posts
  * in its own short transaction with no Stripe call and no lock: its event key is
  * the only claim, so a second run, or a racing one, posts nothing twice. A
- * refusal or a conflict is named in the result and the run goes on.
+ * plan refusal or a conflict is named in the result and the run goes on. Any other
+ * error is raised after the facts already posted, so the cron row records a failure.
  */
 import { prisma } from "@/lib/prisma";
 import { requireInstant } from "@/lib/club-time";
+import { MemberMoneyPlanError, MemberMoneyPostingConflictError } from "@/lib/member-money";
 import {
   postStripeProviderFact,
   readStripeProviderFactCandidates,
@@ -64,6 +66,7 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
   const skipped: Array<{ id: string; class: StripeBalanceClass }> = [];
   const refused: Array<{ id: string; problem: string }> = [];
   const excluded: string[] = [];
+  const fatal: unknown[] = [];
   let postedCount = 0;
   let examined = 0;
   let truncated = false;
@@ -100,11 +103,15 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
         const at = requireInstant(fact.stripeCreatedAt);
         await prisma.$transaction((tx) => postStripeProviderFact(tx, clock.contextAt(at), fact));
       } catch (error) {
-        // Caught outside the transaction, which has rolled back: one fact's refusal never stops the others.
-        refused.push({ id: fact.id, problem: error instanceof Error ? error.message : String(error) });
+        // A plan refusal or a conflict rolls back that fact and the run goes on. Anything else
+        // (a timeout, a deadlock, a bug) is raised after this loop so the cron row is a failure.
         excluded.push(fact.id);
-        skipsOrRefusals += 1;
-        continue;
+        if (error instanceof MemberMoneyPlanError || error instanceof MemberMoneyPostingConflictError) {
+          refused.push({ id: fact.id, problem: error.message });
+          skipsOrRefusals += 1;
+          continue;
+        }
+        fatal.push(error);
       }
       postedCount += 1;
       if (fact.kind === "FEE") posted.fees += 1;
@@ -121,5 +128,7 @@ export async function postStripeProviderFacts({ limit = 500 }: { limit?: number 
       break;
     }
   }
+  if (fatal.length === 1) throw fatal[0];
+  if (fatal.length > 1) throw new AggregateError(fatal, `${fatal.length} Stripe fee or payout postings failed`);
   return { outcome: "posted", candidates: examined, truncated, skipsOrRefusalsFilledWindow, posted, skipped, refused };
 }

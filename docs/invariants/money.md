@@ -1356,7 +1356,9 @@ postings were turned on (that instant does not move), and its return the opposit
 that R17. A dispute, a payment the app did not create
 and a fee charged on its own post nothing. The plan builder refuses any other
 shape for a FEE or a provider-fact TRANSFER: no debtor, obligation or
-application. Each fact posts in its own short transaction with no lock; a
-refusal is named in the run's result and never stops the others. Pins:
+application. Each fact posts in its own short transaction with no lock. A plan
+refusal or a conflict is named in the run's result and the run goes on; any
+other error is raised after the facts already posted, and that cron row records
+a failure. Pins:
 `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
 `stripe-clearing-report.test.ts`.
