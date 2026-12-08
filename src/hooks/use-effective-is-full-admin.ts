@@ -1,7 +1,7 @@
 "use client";
 
 import { useSession } from "next-auth/react";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
+import { isFullAdmin } from "@/lib/access-roles";
 import { useAdminPreviewMatrix } from "@/components/admin/admin-preview-provider";
 
 /**
@@ -17,5 +17,5 @@ export function useEffectiveIsFullAdmin(): boolean {
   const preview = useAdminPreviewMatrix();
   const { data: session } = useSession();
   if (preview) return false;
-  return isFullAdmin(sessionPrivilegeInput(session?.user));
+  return session?.user ? isFullAdmin(session.user) : false;
 }

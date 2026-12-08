@@ -23,7 +23,10 @@ import {
   type AccessRoleDefinitionRecord,
 } from "@/lib/access-role-definitions";
 import { ADMIN_PREVIEW_LIVE } from "@/lib/admin-preview-release";
-import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-refusal";
+import {
+  PREVIEW_VIEW_ONLY_MESSAGE,
+  previewPermissionInput,
+} from "@/lib/admin-preview-refusal";
 import {
   getAdminPermissionMatrix,
   hasAnyAdminAreaFromMatrix,
@@ -39,7 +42,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { requireAuthSecret } from "@/lib/runtime-config";
 
-export { ADMIN_PREVIEW_LIVE, PREVIEW_VIEW_ONLY_MESSAGE };
+export { ADMIN_PREVIEW_LIVE, PREVIEW_VIEW_ONLY_MESSAGE, previewPermissionInput };
 
 /** Cookie name. HttpOnly, SameSite=Strict, Path=/, two hours. */
 export const ADMIN_PREVIEW_ROLE_COOKIE = "admin-preview-role";
@@ -70,17 +73,6 @@ export type HonouredAdminPreview = {
   readonly startedAt: Date;
   readonly endsAt: Date;
 };
-
-/** The permission input guards and pages should use for this preview. */
-export function previewPermissionInput(
-  preview: HonouredAdminPreview,
-): AdminPermissionInput {
-  return {
-    canLogin: true,
-    accessRoles: preview.subject.accessRoles,
-    adminPermissionMatrix: preview.matrix,
-  };
-}
 
 type CookieVerdict =
   | { readonly ok: false }

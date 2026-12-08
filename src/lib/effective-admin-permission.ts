@@ -26,10 +26,9 @@ import {
 } from "@/lib/admin-permissions";
 import {
   previewPermissionInput,
-  readHonouredAdminPreview,
-} from "@/lib/admin-preview";
+  readHonouredPreview,
+} from "@/lib/admin-preview-refusal";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 
 export type EffectiveAdminPermission = {
   /** The signed-in member. A preview never replaces this identity. */
@@ -50,24 +49,21 @@ function viewOnly(matrix: AdminPermissionMatrix): AdminPermissionMatrix {
   return intersectAdminPermissionMatrices(ceiling, matrix);
 }
 
+type EffectiveInput = Pick<EffectiveAdminPermission, "actorId" | "input" | "previewing">;
+
+/** The actor's own input, or the previewed role's at view level. */
 async function withPreview(
   actorId: string,
   actor: AdminPermissionInput,
-): Promise<EffectiveAdminPermission> {
-  const preview = await readHonouredAdminPreview(actorId);
-  if (!preview) {
-    return {
-      actorId,
-      input: actor,
-      matrix: getAdminPermissionMatrix(actor),
-      previewing: false,
-    };
-  }
-  const matrix = viewOnly(preview.matrix);
+): Promise<EffectiveInput> {
+  const preview = await readHonouredPreview(actorId);
+  if (!preview) return { actorId, input: actor, previewing: false };
   return {
     actorId,
-    input: { ...previewPermissionInput(preview), adminPermissionMatrix: matrix },
-    matrix,
+    input: {
+      ...previewPermissionInput(preview),
+      adminPermissionMatrix: viewOnly(preview.matrix),
+    },
     previewing: true,
   };
 }
@@ -82,12 +78,16 @@ export const effectiveAdminPermission = cache(
     const session = await auth();
     const actorId = session?.user?.id;
     if (!actorId) return null;
+    // Loaded here, not at the top, so a page that only reads the session
+    // claim does not pull Prisma in.
+    const { prisma } = await import("@/lib/prisma");
     const member = await prisma.member.findUnique({
       where: { id: actorId },
       select: MEMBER_PRIVILEGE_CHECK_SELECT,
     });
     if (!member) return null;
-    return withPreview(actorId, member);
+    const effective = await withPreview(actorId, member);
+    return { ...effective, matrix: getAdminPermissionMatrix(effective.input) };
   },
 );
 
@@ -96,7 +96,7 @@ export const effectiveAdminPermission = cache(
  * that read the session rather than the member. Null when nobody is signed in.
  */
 export const effectiveSessionAdminPermission = cache(
-  async (): Promise<EffectiveAdminPermission | null> => {
+  async (): Promise<EffectiveInput | null> => {
     const session = await auth();
     const user = session?.user;
     if (!user?.id) return null;
