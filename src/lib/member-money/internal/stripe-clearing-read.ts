@@ -38,7 +38,7 @@ const KIND_OF_PREFIX: ReadonlyArray<[string, StripeClearingLeg["kind"]]> = [
  * The journal side of classification, from the legs: the events that moved clearing, and the events a reversal
  * journal reversed. The one derivation, for the report and its tests.
  */
-export function journalKeysOfStripeClearingLegs(legs: readonly StripeClearingLeg[]) {
+export function journalKeysOfStripeClearingLegs(legs: readonly { eventKey: string; reversesEventKey: string | null }[]) {
   return {
     journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)) as ReadonlySet<string>,
     reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))) as ReadonlySet<string>,

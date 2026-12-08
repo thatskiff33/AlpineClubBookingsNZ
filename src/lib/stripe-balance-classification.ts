@@ -79,6 +79,7 @@ export type StripeBalanceClassification = { class: StripeBalanceClass; journal: 
 const CHARGE_TYPES = new Set(["charge", "payment"]);
 const REFUND_TYPES = new Set(["refund", "payment_refund"]);
 const REFUND_FAILURE_TYPES = new Set(["refund_failure", "payment_failure_refund"]);
+const PAYOUT_TYPES = new Set(["payout"]);
 const PAYOUT_FAILURE_TYPES = new Set(["payout_failure", "payout_cancel"]);
 const DISPUTE_CATEGORIES = new Set(["dispute", "dispute_reversal"]);
 
@@ -89,6 +90,7 @@ const DISPUTE_CATEGORIES = new Set(["dispute", "dispute_reversal"]);
 export const STRIPE_TRANSACTION_TYPES = {
   capture: [...CHARGE_TYPES] as readonly string[],
   refund: [...REFUND_TYPES, ...REFUND_FAILURE_TYPES] as readonly string[],
+  payout: [...PAYOUT_TYPES] as readonly string[],
   payoutFailure: [...PAYOUT_FAILURE_TYPES] as readonly string[],
 };
 
@@ -136,7 +138,7 @@ export function classifyStripeBalanceTransaction(
   const is = (cls: StripeBalanceClass, journal: StripeBalanceJournalMatch | null = null): StripeBalanceClassification => ({ class: cls, journal, fee });
 
   if (DISPUTE_CATEGORIES.has(reportingCategory) || (sourceId && context.disputeIds.has(sourceId))) return is("DISPUTE");
-  if (type === "payout") return is("PAYOUT", own(memberMoneyEventKeys.stripePayout));
+  if (PAYOUT_TYPES.has(type)) return is("PAYOUT", own(memberMoneyEventKeys.stripePayout));
   if (PAYOUT_FAILURE_TYPES.has(type)) return is("PAYOUT_FAILURE", own(memberMoneyEventKeys.stripePayoutReturn));
   if (type === "adjustment") return is("ADJUSTMENT");
 
