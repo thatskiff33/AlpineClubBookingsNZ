@@ -1198,11 +1198,11 @@ export async function saveSeasonalMembershipAssignment(params: {
     })();
   }
 
-  // Best-effort Xero contact-group re-sync on a membership-type change (E8,
-  // #1934). Grouping resolves at the CURRENT season year, so only a change to
-  // the current season's assignment can alter a member's effective grouping —
+  // Best-effort Xero contact-group re-sync on a type or category change (E8
+  // #1934, #5476). Grouping resolves at the CURRENT season year, so only a
+  // change to the current season's assignment can alter a member's grouping —
   // future-season edits are left for their own trigger/bulk run. Non-fatal,
-  // idempotent, and a no-op unless grouping is enabled.
+  // idempotent, and a no-op unless grouping is active.
   if (
     params.seasonYear === currentSeasonYear &&
     !params.skipXeroContactGroupSync
