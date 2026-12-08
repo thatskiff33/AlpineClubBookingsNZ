@@ -27,6 +27,7 @@ import { prisma } from "@/lib/prisma";
 import { FEE_ON_PRIMARY_INVOICE_PATH } from "@/lib/booking-finished-stay-correction";
 import { SETTLED_AGAINST_PRIMARY_INVOICE_PATH } from "@/lib/booking-primary-invoice-claim";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 
 /**
@@ -50,8 +51,9 @@ export async function readBookingForPrimaryInvoice(bookingId: string) {
         where: { id: bookingId },
         include: {
           // Per-night rows (issue #713) so non-contiguous stays produce one line
-          // item per contiguous run.
-          guests: { include: { nights: true } },
+          // item per contiguous run. Guest order is the document order: the
+          // journal's GST is shared across lines in this order.
+          guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } },
           payment: true,
           importRow: { select: { amountCents: true } },
           promoRedemptions: { include: { promoCode: true, allocations: true } },

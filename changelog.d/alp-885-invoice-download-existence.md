@@ -1,0 +1,2 @@
+- **Downloading another member's invoice no longer takes longer for a real booking than for one that does not exist.**
+  The download used to load the whole booking, then say it was not found, so a signed-in member could tell a real booking id from a made-up one by how long the answer took. It now uses the same check as the booking page, and loads the booking only for someone allowed to open it. The answer is still "not found", and the download limits are unchanged. Nothing to do after upgrading.
