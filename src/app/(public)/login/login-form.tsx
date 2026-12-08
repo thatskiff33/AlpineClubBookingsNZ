@@ -17,13 +17,8 @@ import {
   buildFamilyInviteLoginPath,
 } from "@/lib/family-invite-return-address";
 import { ADDRESS_THROTTLED_CODE, ADDRESS_THROTTLED_MESSAGE, LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
-import { startAuthentication } from "@simplewebauthn/browser";
 import { MagicLinkRequestForm } from "./magic-link-request-form";
-
-const PASSKEY_FAILED =
-  "Couldn't sign in with a passkey. Try again, or use your password.";
-const PASSKEY_WAIT =
-  "Too many sign-in attempts. Please wait a few minutes and try again.";
+import { usePasskeySignIn } from "./passkey-sign-in-controls";
 
 // The login query params (verified / verifyError / emailChanged / callbackUrl)
 // are read on the server and passed in as props. Reading them here via
@@ -48,6 +43,42 @@ function oauthErrorMessage(error: string): string {
       return "We couldn't sign you in with Google. Please sign in with your password or contact the club.";
     default:
       return "Could not sign in with Google. Please try again or use your password.";
+  }
+}
+
+// Post-auth landing (#2090): the credential form resolves the destination
+// AFTER sign-in — once the session cookie exists — because it depends on the
+// member's landing preference and admin role default, neither known at render
+// time. An explicit deep-link callbackUrl (if any) is forwarded so it can win
+// per D-D4. Any failure falls back to the pre-auth-sanitised redirectTo.
+async function resolvePostAuthLanding(input: {
+  explicitCallbackUrl?: string;
+  familyInviteReturnNonce?: string;
+  redirectTo: string;
+}): Promise<string> {
+  // A hung resolver must never strand the user on a spinner: abort after a
+  // short timeout and fall back to the pre-auth-sanitised redirectTo (the same
+  // fallback the catch below uses for any network failure).
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const params = new URLSearchParams();
+    if (input.explicitCallbackUrl) {
+      params.set("callbackUrl", input.explicitCallbackUrl);
+    }
+    appendFamilyInviteReturnParam(params, input.familyInviteReturnNonce);
+    const query = params.toString();
+    const response = await fetch(
+      `/api/auth/post-login-landing${query ? `?${query}` : ""}`,
+      { credentials: "same-origin", signal: controller.signal },
+    );
+    if (!response.ok) return input.redirectTo;
+    const body = (await response.json()) as { path?: string };
+    return typeof body.path === "string" && body.path ? body.path : input.redirectTo;
+  } catch {
+    return input.redirectTo;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -92,46 +123,23 @@ export function LoginForm({
   const [loading, setLoading] = useState(false);
   const focusReturn = useActionFocusReturn();
   const [emailNotVerified, setEmailNotVerified] = useState(false);
-  const [passkeyNotice, setPasskeyNotice] = useState<
-    "failed" | "unverified" | "password" | null
-  >(null);
   const [resendLoading, setResendLoading] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
   // #2264 — the example address sits below the box, not greyed inside it where
   // it reads as an address already entered.
   const emailHint = useFieldHint();
-
-  // Post-auth landing (#2090): the credential form resolves the destination
-  // AFTER sign-in — once the session cookie exists — because it depends on the
-  // member's landing preference and admin role default, neither known at render
-  // time. An explicit deep-link callbackUrl (if any) is forwarded so it can win
-  // per D-D4. Any failure falls back to the pre-auth-sanitised redirectTo.
-  async function resolvePostAuthLanding(): Promise<string> {
-    // A hung resolver must never strand the user on a spinner: abort after a
-    // short timeout and fall back to the pre-auth-sanitised redirectTo (the same
-    // fallback the catch below uses for any network failure).
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const params = new URLSearchParams();
-      if (explicitCallbackUrl) {
-        params.set("callbackUrl", explicitCallbackUrl);
-      }
-      appendFamilyInviteReturnParam(params, familyInviteReturnNonce);
-      const query = params.toString();
-      const response = await fetch(
-        `/api/auth/post-login-landing${query ? `?${query}` : ""}`,
-        { credentials: "same-origin", signal: controller.signal },
-      );
-      if (!response.ok) return redirectTo;
-      const body = (await response.json()) as { path?: string };
-      return typeof body.path === "string" && body.path ? body.path : redirectTo;
-    } catch {
-      return redirectTo;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
+  const passkey = usePasskeySignIn({
+    loading,
+    setLoading,
+    setError,
+    clearSiblingFailure: () => setEmailNotVerified(false),
+    resolveLanding: () =>
+      resolvePostAuthLanding({
+        explicitCallbackUrl,
+        familyInviteReturnNonce,
+        redirectTo,
+      }),
+  });
 
   // Build the 2FA detour URL (verify/enroll) when the challenge is still open,
   // else null. Determinism note (#2090): the detour's callbackUrl carries ONLY a
@@ -182,7 +190,7 @@ export function LoginForm({
     if (loading) return;
     setError("");
     setEmailNotVerified(false);
-    setPasskeyNotice(null);
+    passkey.clearNotice();
     setResendSuccess(false);
     focusReturn.capture();
     setLoading(true);
@@ -232,100 +240,18 @@ export function LoginForm({
         // to it.
         const twoFactorPath = await resolveTwoFactorPath();
         window.location.assign(
-          twoFactorPath ?? (await resolvePostAuthLanding()),
+          twoFactorPath ??
+            (await resolvePostAuthLanding({
+              explicitCallbackUrl,
+              familyInviteReturnNonce,
+              redirectTo,
+            })),
         );
       }
     } catch {
       setError("Something went wrong. Please try again.");
       setLoading(false);
       focusReturn.release();
-    }
-  }
-
-  async function signInWithPasskey() {
-    if (loading) return;
-    setError("");
-    setEmailNotVerified(false);
-    setPasskeyNotice(null);
-    setLoading(true);
-    try {
-      const optionsResponse = await fetch("/api/auth/passkey/options", {
-        method: "POST",
-        credentials: "same-origin",
-      });
-      if (optionsResponse.status === 429) {
-        setError(PASSKEY_WAIT);
-        setLoading(false);
-        return;
-      }
-      if (!optionsResponse.ok) {
-        setPasskeyNotice("failed");
-        setLoading(false);
-        return;
-      }
-      const options: unknown = await optionsResponse.json();
-      const assertion = await startAuthentication({
-        optionsJSON: options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
-      });
-      const verifyResponse = await fetch("/api/auth/passkey/verify", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ response: assertion }),
-      });
-      if (verifyResponse.status === 429) {
-        setError(PASSKEY_WAIT);
-        setLoading(false);
-        return;
-      }
-      const verifyBody = (await verifyResponse.json().catch(() => null)) as {
-        ticket?: string;
-        error?: string;
-        code?: string;
-      } | null;
-      if (verifyBody?.code === "EMAIL_NOT_VERIFIED") {
-        setPasskeyNotice("unverified");
-        setLoading(false);
-        return;
-      }
-      if (verifyBody?.code === "PASSWORD_CHANGE_REQUIRED") {
-        setPasskeyNotice("password");
-        setLoading(false);
-        return;
-      }
-      if (!verifyResponse.ok || typeof verifyBody?.ticket !== "string") {
-        setPasskeyNotice("failed");
-        setLoading(false);
-        return;
-      }
-      const result = await signIn("passkey", {
-        ticket: verifyBody.ticket,
-        redirect: false,
-      });
-      if (result?.code === "EMAIL_NOT_VERIFIED" || result?.error === "EMAIL_NOT_VERIFIED") {
-        setPasskeyNotice("unverified");
-        setLoading(false);
-        return;
-      }
-      if (
-        result?.code === "PASSWORD_CHANGE_REQUIRED" ||
-        result?.error === "PASSWORD_CHANGE_REQUIRED"
-      ) {
-        setPasskeyNotice("password");
-        setLoading(false);
-        return;
-      }
-      if (result?.error) {
-        setPasskeyNotice("failed");
-        setLoading(false);
-        return;
-      }
-      // The passkey is both steps, so this does not ask /login/verify.
-      // loading stays true through the navigation.
-      window.location.assign(await resolvePostAuthLanding());
-    } catch {
-      setPasskeyNotice("failed");
-      setLoading(false);
     }
   }
 
@@ -394,32 +320,7 @@ export function LoginForm({
             <Alert variant="error">{error}</Alert>
           )}
 
-          {passkeyNotice === "failed" && (
-            <Alert variant="error">{PASSKEY_FAILED}</Alert>
-          )}
-
-          {passkeyNotice === "unverified" && (
-            <Alert variant="warning" title="Please verify your email">
-              <p>
-                Check your inbox for a verification email. Click the link to verify your account.
-              </p>
-            </Alert>
-          )}
-
-          {passkeyNotice === "password" && (
-            <Alert variant="warning" title="Set a new password to continue">
-              <p>
-                Your account needs a password change before you can sign in. Use{" "}
-                <Link
-                  href="/forgot-password"
-                  className="font-medium underline-offset-4 hover:underline"
-                >
-                  Forgot password
-                </Link>{" "}
-                to set a new one, then sign in.
-              </p>
-            </Alert>
-          )}
+          {passkey.notices}
 
           {emailNotVerified && (
             <Alert variant="warning" title="Please verify your email">
@@ -492,15 +393,7 @@ export function LoginForm({
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? "Signing in..." : "Sign in"}
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            disabled={loading}
-            onClick={() => void signInWithPasskey()}
-          >
-            Sign in with a passkey
-          </Button>
+          {passkey.button}
 
           <p className="text-sm text-center text-muted-foreground">
             Didn&apos;t get your account setup or invite email? Check your spam

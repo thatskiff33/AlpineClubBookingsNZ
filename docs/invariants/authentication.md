@@ -190,8 +190,7 @@ This file holds only the rules.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
   still owed.** An email factor is not. An authenticator-app sign-in writes
-  it, as does the passkey button alone (kind `PASSKEY`,
-  `INV-AUTH-016`). Enrolment writes no proof time.
+  it, as does the passkey alone (`INV-AUTH-016`). Enrolment writes no proof time.
   An emailed link, Google, a recovery code and an emailed code do not; none
   clears an existing stamp. The `jwt` callback in
   [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
