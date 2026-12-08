@@ -22,7 +22,11 @@ const { db, modules, buildSession, requireActiveSession, checkLimit, audit, auth
     requireActiveSession: vi.fn(),
     checkLimit: vi.fn(),
     audit: vi.fn(),
-    approvingPasskey: vi.fn(async () => null as string | null),
+    approvingPasskey: vi.fn(
+      async (): Promise<
+        { kind: "read"; credentialId: string | null } | { kind: "unreadable" }
+      > => ({ kind: "read", credentialId: null }),
+    ),
   }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -46,7 +50,8 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAudit: audit }));
 vi.mock("@/lib/mcp/approving-passkey", () => ({
-  readApprovingPasskeyCredentialId: approvingPasskey,
+  APPROVING_SIGN_IN_UNREADABLE_MESSAGE: "We couldn't confirm your sign-in.",
+  readApprovingPasskey: approvingPasskey,
 }));
 vi.mock("@/lib/audit", () => ({ getAuditRequestContext: () => ({ ip: "203.0.113.9" }) }));
 
@@ -131,7 +136,7 @@ beforeEach(() => {
   requireActiveSession.mockResolvedValue({ ok: true, session: { user: memberUser } });
   checkLimit.mockResolvedValue({ success: true });
   audit.mockResolvedValue(undefined);
-  approvingPasskey.mockResolvedValue(null);
+  approvingPasskey.mockResolvedValue({ kind: "read", credentialId: null });
 });
 
 // ---------------------------------------------------------------------------
@@ -358,10 +363,18 @@ const approve = (scope: "READ" | "READ_WRITE" = "READ", params: object = authori
 
 describe("POST /api/member/mcp-grants", () => {
   it("records the passkey that signed in, so removing it ends the connection", async () => {
-    approvingPasskey.mockResolvedValue("cred-row");
+    approvingPasskey.mockResolvedValue({ kind: "read", credentialId: "cred-row" });
     const response = await POST(decisionRequest(approve()));
     expect(response.status).toBe(200);
     expect(store.state.grants[0]).toMatchObject({ passkeyCredentialId: "cred-row" });
+  });
+
+  it("refuses, storing nothing, when the sign-in cookie cannot be read", async () => {
+    approvingPasskey.mockResolvedValue({ kind: "unreadable" });
+    const response = await POST(decisionRequest(approve()));
+    expect(response.status).toBe(403);
+    expect(store.state.grants).toHaveLength(0);
+    expect(store.state.codes).toHaveLength(0);
   });
 
   it("records an approval and sends the browser back to the app with a single-use code", async () => {

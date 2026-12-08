@@ -1,32 +1,38 @@
 import "server-only";
 
 import { headers } from "next/headers";
-import { getToken } from "next-auth/jwt";
 
 import { getAppBaseUrl } from "@/lib/app-url";
-import { getAuthSecret } from "@/lib/runtime-config";
+import { requireAuthSecret } from "@/lib/runtime-config";
+import { readSessionCookie } from "@/lib/session-cookie";
 
 /**
- * The credential row of the browser sign-in approving an AI app connection.
- * It lives on the JWT only, never on the client session, so the approval
- * screen and its route read the cookie here. Null for every other sign-in.
+ * The approving sign-in's passkey, read from the JWT cookie: it lives on the
+ * JWT only, never on the client session. `credentialId` is null for every
+ * sign-in that was not a passkey. "unreadable" means the cookie that `auth()`
+ * just accepted did not decode here; the approval must then be refused, not
+ * stored without the passkey, or removing that passkey would not end the
+ * connection.
  */
-export async function readApprovingPasskeyCredentialId(): Promise<string | null> {
+export type ApprovingPasskey =
+  | { readonly kind: "read"; readonly credentialId: string | null }
+  | { readonly kind: "unreadable" };
+
+/** Shown when the approving sign-in's cookie cannot be read. */
+export const APPROVING_SIGN_IN_UNREADABLE_MESSAGE =
+  "We couldn't confirm your sign-in. Reload the page and try again.";
+
+export async function readApprovingPasskey(): Promise<ApprovingPasskey> {
+  let read;
   try {
-    const cookie = (await headers()).get("cookie");
-    if (!cookie) return null;
-    const secure = getAppBaseUrl().startsWith("https:");
-    const cookieName = `${secure ? "__Secure-" : ""}authjs.session-token`;
-    const token = await getToken({
-      req: { headers: new Headers({ cookie }) },
-      secret: getAuthSecret(),
-      cookieName,
-      salt: cookieName,
+    read = await readSessionCookie((await headers()).get("cookie"), {
+      secret: requireAuthSecret(),
+      requestUrl: new URL(getAppBaseUrl()),
     });
-    return typeof token?.passkeyCredentialId === "string" && token.passkeyCredentialId.length > 0
-      ? token.passkeyCredentialId
-      : null;
   } catch {
-    return null;
+    return { kind: "unreadable" };
   }
+  if (read.status !== "decoded") return { kind: "unreadable" };
+  const id = read.claims.passkeyCredentialId;
+  return { kind: "read", credentialId: typeof id === "string" && id.length > 0 ? id : null };
 }

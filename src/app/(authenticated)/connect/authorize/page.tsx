@@ -3,7 +3,10 @@ import { notFound, redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { auth } from "@/lib/auth";
 import { mcpAuthorizeParamsFromQuery, resolveMcpApproval } from "@/lib/mcp/approval";
-import { readApprovingPasskeyCredentialId } from "@/lib/mcp/approving-passkey";
+import {
+  APPROVING_SIGN_IN_UNREADABLE_MESSAGE,
+  readApprovingPasskey,
+} from "@/lib/mcp/approving-passkey";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 
 import { ApprovalForm } from "./approval-form";
@@ -41,10 +44,14 @@ export default async function ConnectAuthorizePage({
   }
 
   const params = mcpAuthorizeParamsFromQuery(await searchParams);
-  const approval = await resolveMcpApproval(params, {
-    ...session.user,
-    passkeyCredentialId: await readApprovingPasskeyCredentialId(),
-  });
+  const passkey = await readApprovingPasskey();
+  const approval =
+    passkey.kind === "unreadable"
+      ? { kind: "refuse" as const, message: APPROVING_SIGN_IN_UNREADABLE_MESSAGE }
+      : await resolveMcpApproval(params, {
+          ...session.user,
+          passkeyCredentialId: passkey.credentialId,
+        });
 
   if (approval.kind === "redirect") {
     redirect(approval.location);

@@ -9,7 +9,10 @@ import {
   mcpApprovalDecisionSchema,
   resolveMcpApproval,
 } from "@/lib/mcp/approval";
-import { readApprovingPasskeyCredentialId } from "@/lib/mcp/approving-passkey";
+import {
+  APPROVING_SIGN_IN_UNREADABLE_MESSAGE,
+  readApprovingPasskey,
+} from "@/lib/mcp/approving-passkey";
 import { recordMcpAudit } from "@/lib/mcp/audit";
 import { listMcpConnectionsForMember } from "@/lib/mcp/grants";
 import { mcpConnectionMayNotManage, mcpModuleOffResponse } from "@/lib/mcp/http";
@@ -70,9 +73,15 @@ export async function POST(request: Request) {
   const limit = await checkRateLimit(rateLimiters.mcpApprove, user.id);
   if (!limit.success) return rateLimitedResponse(limit);
 
+  // A cookie that does not decode here would store the grant without its
+  // passkey, so removing that passkey would not end it: refuse instead.
+  const passkey = await readApprovingPasskey();
+  if (passkey.kind === "unreadable") {
+    return NextResponse.json({ error: APPROVING_SIGN_IN_UNREADABLE_MESSAGE }, { status: 403 });
+  }
   const approval = await resolveMcpApproval(parsed.data.params, {
     ...user,
-    passkeyCredentialId: await readApprovingPasskeyCredentialId(),
+    passkeyCredentialId: passkey.credentialId,
   });
   if (approval.kind === "refuse") {
     return NextResponse.json({ error: approval.message }, { status: 403 });

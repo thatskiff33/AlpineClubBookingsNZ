@@ -146,7 +146,9 @@ only the rules.
   approved from a passkey stores that credential's row id, not as a foreign
   key, and `buildMcpGrantSession` copies it onto the token. Removing that
   passkey ends the connection the same way, even when another passkey remains
-  (`INV-AUTH-016`). A password or magic-link approval stores none.
+  (`INV-AUTH-016`). A password or magic-link approval stores none. An
+  approval whose session cookie does not decode is refused, never stored
+  without its passkey.
 - **`lastAuthenticatedAt` is never set on a connection's session.** Whenever
   `requireRecentAuth` reads the session (`INV-AUTH-008`), it refuses a
   connection. Fresh-proof routes are also permanent exclusions
