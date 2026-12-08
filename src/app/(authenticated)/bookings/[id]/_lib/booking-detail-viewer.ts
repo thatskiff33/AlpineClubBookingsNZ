@@ -113,8 +113,9 @@ export function resolveBookingDetailViewer({
 /**
  * Whether this viewer reads ANY live booking, read-only: the bookings-area
  * view grant (#1289). One spelling, shared by the viewer rule above and
- * `bookingDetailEntitlementFilter`. The page's read and the invoice download
- * go through that filter; nothing outside this file calls this function.
+ * `bookingDetailEntitlementFilter`. The page's read, the invoice download and
+ * the supplementary-invoice observation read go through that filter; nothing
+ * outside this file calls this function.
  */
 function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
   return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
@@ -126,7 +127,8 @@ function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
  * Undefined for a full admin or anyone with bookings-area view, who may open
  * any live booking. For everyone else, the owner-or-guest filter, so a booking
  * they may not open matches nothing and loads no relations. One spelling for
- * the booking page (`resolveBookingDetailEntry`) and the invoice download.
+ * the booking page (`resolveBookingDetailEntry`), the invoice download and
+ * the supplementary-invoice observation read.
  */
 export function bookingDetailEntitlementFilter(
   user: BookingDetailSession["user"],

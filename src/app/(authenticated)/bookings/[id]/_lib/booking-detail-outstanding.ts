@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import type { requireActiveSessionUser } from "@/lib/session-guards";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
-import { sessionAccessRoleClaim } from "@/lib/access-roles";
+import { hasAdminAccess, sessionAccessRoleClaim } from "@/lib/access-roles";
 import { getAdminPermissionMatrix } from "@/lib/admin-permissions";
 import { additionalAskCause } from "@/lib/additional-ask-cause";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -18,7 +18,7 @@ import { createInvoiceObservationCursor, readInvoiceObservationCursor } from "@/
 import { getClubFormat } from "@/lib/club-format-settings";
 import { stableDigest } from "@/lib/stable-digest";
 import { loadBookingDetail } from "./load-booking-detail";
-import { resolveBookingDetailViewer } from "./booking-detail-viewer";
+import { bookingDetailEntitlementFilter, resolveBookingDetailViewer } from "./booking-detail-viewer";
 
 /** No render cache: each provider/action boundary re-reads current authority. */
 const stateDependencies = {
@@ -29,13 +29,20 @@ const stateDependencies = {
 export async function loadBookingOutstandingState(bookingId: string, actorId: string, reads = stateDependencies) {
   const session = await reads.session();
   if (!session || session.user.id !== actorId || await reads.active(actorId, { sessionUser: session.user })) return null;
-  const [booking, member] = await Promise.all([
-    loadBookingDetail(bookingId),
-    prisma.member.findUnique({ where: { id: actorId }, select: MEMBER_PRIVILEGE_CHECK_SELECT }),
-  ]);
-  if (!booking || !member) return null;
+  // Roles come from this read, not the session. A stale admin claim must not skip
+  // the filter below and load a booking this member may not open.
+  const member = await prisma.member.findUnique({ where: { id: actorId }, select: MEMBER_PRIVILEGE_CHECK_SELECT });
+  if (!member) return null;
   const currentSession = { ...session, user: { ...session.user, canLogin: member.canLogin,
     accessRoles: sessionAccessRoleClaim(member), adminPermissionMatrix: getAdminPermissionMatrix(member) } };
+  // The booking page's filter is part of the read (#5459). A plain member's
+  // request for somebody else's id, and a non-admin's request for a removed
+  // booking, misses here and loads no relations — the same read as an unknown id.
+  const booking = await loadBookingDetail(bookingId, {
+    includeDeleted: hasAdminAccess(currentSession.user),
+    onlyIf: bookingDetailEntitlementFilter(currentSession.user),
+  });
+  if (!booking) return null;
   const viewer = resolveBookingDetailViewer({ session: currentSession, booking });
   if ((!viewer.canManageBooking && !viewer.isLinkedGuestViewer && !viewer.canViewAsAdmin) || (booking.deletedAt && !viewer.isAdmin)) return null;
   const collectable = viewer.canSeeOwnerCredit &&

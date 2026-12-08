@@ -24,8 +24,9 @@ export type BookingDetailEntry =
  * booking. A plain member reads only a live booking they own or are a guest
  * on: `bookingDetailEntitlementFilter` is part of the read itself, so a booking
  * they may not open loads nothing — not even its relations. The invoice
- * download uses that same filter. Anybody who is not a Full
- * Admin then gets ONE narrow existence check, whose `where` already demands
+ * download and the supplementary-invoice observation read use that same
+ * filter. Anybody who is not a Full Admin then gets ONE narrow existence
+ * check, whose `where` already demands
  * that the viewer own the booking or be a guest on it: a hit is the only thing
  * that can turn "not found" into "removed".
  *
