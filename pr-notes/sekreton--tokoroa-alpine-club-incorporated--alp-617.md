@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-Lane review (8 Dec 2026, #4322) widened the plan: the primary invoice's link save also stores the captures its build read as refunded in full (`paymentIntentIdsRefundedAtBuild`, `xero-primary-invoice-fee-at-link.ts`, `xero-primary-invoice-fee-gap.ts`), so the classifier can tell a duplicate refunded before the invoice from one the invoice received; the refund-note gap reader carries `neverReceivedExcludedCents` to the repair tool's several-notes check (`xero-admin-health.ts`, `xero-booking-repair-refund-note-coverage.ts`, `xero-booking-repair-types.ts`); and the over-note reader returns null only where a payment-wide note not stamped `neverReceivedExcludedAtSizing` was queued or completed at or after a skipped refund (a later touch of the row is not that). The link save always writes `paymentIntentIdsRefundedAtBuild`, empty too; the timestamp fallback runs only where it is absent. Review of that stamp (8 Dec 2026, #4322) marks every payment-wide note at enqueue, including a bank transfer's canonical note (`xero-operation-outbox.ts`). A close and a card refund's own note are not marked. The worker still writes the key again when it sizes the amount against the note-eligible cash (`xero-credit-notes.ts`, `xero-payment-credit-note-payload.ts`).
+None
 
 ## Concurrency And Lock Impact
 
