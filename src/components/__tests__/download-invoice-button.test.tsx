@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * #5066: the booking page's invoice control and its invoice account card
  * render the page's offer, and nothing else — Xero's invoice (slice 1) or, with
- * Xero off, the app's generated one (slice 2).
+ * Xero off, the app's generated one (slice 2). #5292: the statement download
+ * sits on the card beside Xero's invoice only.
  */
 const mocks = vi.hoisted(() => ({ toastError: vi.fn(), save: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
@@ -132,6 +133,7 @@ describe("BookingEditor renders the offer it is handed", () => {
     );
     expect(screen.getByRole("heading", { level: 2, name: "Invoice and credits" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download credit note CN-0007" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download statement" })).toBeInTheDocument();
   });
 
   it("with Xero off, offers the generated invoice's download and its account card, with no credit notes (#5066 slice 2)", async () => {
@@ -146,6 +148,8 @@ describe("BookingEditor renders the offer it is handed", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Invoice and credits" })).toBeInTheDocument();
     expect(screen.getByLabelText("Booking account summary")).toHaveTextContent("Account credit applied$50.00");
     expect(screen.queryByText("Credit notes")).toBeNull();
+    // The statement sits beside Xero's invoice only (#5292).
+    expect(screen.queryByRole("button", { name: "Download statement" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Download invoice" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(response, "invoice.pdf"));
     expect(fetchMock).toHaveBeenCalledWith("/api/bookings/bk-1/invoice");
@@ -166,7 +170,7 @@ describe("BookingEditor renders the offer it is handed", () => {
 
 describe("BookingInvoiceAccountCard", () => {
   it("shows the summary from the app's own records, in the club's money format", () => {
-    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={ACCOUNT} />);
+    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={ACCOUNT} offersStatement={false} />);
     const summary = screen.getByLabelText("Booking account summary");
     expect(summary).toHaveTextContent("Booking total$450.00");
     expect(summary).toHaveTextContent("Account credit applied$50.00");
@@ -183,7 +187,7 @@ describe("BookingInvoiceAccountCard", () => {
       summary: { totalCents: 45_000, changeFeeCents: 5_000, creditAppliedCents: 0, paidCents: 55_000, keptCents: 5_000, balanceCents: 0, balanceWhen: "NOW" },
       invoiceUpdateNotice: null,
     };
-    const { rerender } = render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={account} />);
+    const { rerender } = render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={account} offersStatement={false} />);
     const summary = screen.getByLabelText("Booking account summary");
     expect(summary).toHaveTextContent("Booking total$450.00");
     expect(summary).toHaveTextContent("Change fees$50.00");
@@ -192,6 +196,7 @@ describe("BookingInvoiceAccountCard", () => {
       <BookingInvoiceAccountCard
         bookingId="bk-1"
         creditNotes={[]}
+        offersStatement={false}
         account={{ ...account, summary: { ...account.summary, paidCents: 0, keptCents: 0, balanceCents: 50_000, balanceWhen: "AFTER_REVIEW" } }}
       />,
     );
@@ -204,6 +209,7 @@ describe("BookingInvoiceAccountCard", () => {
       <BookingInvoiceAccountCard
         bookingId="bk-1"
         creditNotes={[]}
+        offersStatement={false}
         account={{ ...ACCOUNT, invoiceUpdateNotice: notice }}
       />,
     );
@@ -217,7 +223,7 @@ describe("BookingInvoiceAccountCard", () => {
       CREDIT_NOTE,
       { creditNoteId: "xero-cn-2", creditNoteNumber: null, kind: "REFUND" as const },
     ];
-    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={notes} account={ACCOUNT} />);
+    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={notes} account={ACCOUNT} offersStatement={false} />);
     expect(screen.getByRole("heading", { level: 3, name: "Credit notes" })).toBeInTheDocument();
     expect(screen.getByText("For a change to the booking")).toBeInTheDocument();
     expect(screen.getByText("For a refund")).toBeInTheDocument();
@@ -227,9 +233,29 @@ describe("BookingInvoiceAccountCard", () => {
     expect(screen.getByRole("button", { name: "Download credit note" })).toBeInTheDocument();
   });
 
+  it("offers the statement only when told to, downloading it from its own route (#5292)", async () => {
+    const response = new Response("%PDF", { status: 200 });
+    fetchMock.mockResolvedValue(response);
+    const { rerender } = render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={ACCOUNT} offersStatement={false} />);
+    expect(screen.queryByRole("button", { name: "Download statement" })).toBeNull();
+    rerender(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={ACCOUNT} offersStatement />);
+    fireEvent.click(screen.getByRole("button", { name: "Download statement" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(response, "statement.pdf"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/bookings/bk-1/invoice/statement");
+  });
+
+  it("says a statement's 404 means the page is stale", async () => {
+    fetchMock.mockResolvedValue(Response.json({ error: "Booking not found" }, { status: 404 }));
+    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[]} account={ACCOUNT} offersStatement />);
+    fireEvent.click(screen.getByRole("button", { name: "Download statement" }));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("This statement is no longer available from this page; please refresh."),
+    );
+  });
+
   it("says a credit note's 404 means the page is stale", async () => {
     fetchMock.mockResolvedValue(Response.json({ error: "Booking not found" }, { status: 404 }));
-    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[CREDIT_NOTE]} account={ACCOUNT} />);
+    render(<BookingInvoiceAccountCard bookingId="bk-1" creditNotes={[CREDIT_NOTE]} account={ACCOUNT} offersStatement={false} />);
     fireEvent.click(screen.getByRole("button", { name: "Download credit note CN-0007" }));
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith("This credit note is no longer available from this page; please refresh."),

@@ -369,3 +369,111 @@ describe("XeroMemberGroupingPage heading outline (#5216)", () => {
     expectSoundOutline(H1);
   });
 });
+
+describe("groups by subscription category (#5476)", () => {
+  const categories = [
+    { id: "cat-individual", name: "Individual", isActive: true, isBuiltIn: true },
+    { id: "cat-couple", name: "Couple", isActive: true, isBuiltIn: false },
+  ];
+  const groups = [
+    { id: "g_adults", name: "Adults group", contactCount: 4 },
+    { id: "g_couples", name: "Couples group", contactCount: 2 },
+  ];
+  const adultsRule: Rule = {
+    id: "rule-1", membershipTypeId: null, membershipTypeName: null, ageTiers: ["ADULT"], mode: "MANAGED",
+    groupId: "g_adults", groupName: "Adults group", isActive: true, sortOrder: 0,
+  };
+
+  /** The picker in a category's row (the Select mock drops the trigger the label points at). */
+  function categorySelect(name: string) {
+    const label = screen.getByText(name, { selector: "label" });
+    return label.parentElement!.querySelector("select") as HTMLSelectElement;
+  }
+
+  it("stages a mapping behind Edit / Save, offering only groups no rule uses, and Cancel posts nothing", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== GROUPING_URL) throw new Error(`Unexpected fetch: ${String(input)}`);
+      if ((init?.method ?? "GET") === "POST") posted.push(JSON.parse(String(init?.body)));
+      const last = posted.at(-1);
+      return jsonResponse(baseConfig({
+        groups,
+        rules: [adultsRule],
+        subscriptionCategories: categories,
+        categoryGroups: last?.action === "set-category-group"
+          ? [{ subscriptionCategoryId: "cat-couple", groupId: "g_couples", groupName: "Couples group" }]
+          : [],
+      }));
+    });
+
+    await renderLoaded();
+    await screen.findByRole("heading", { level: 2, name: "Groups by subscription category" });
+    const couple = categorySelect("Couple");
+    expect([...couple.options].map((option) => option.textContent)).toEqual(["No group", "Couples group"]);
+    // Read-only until Edit: no control saves on its own.
+    expect(couple).toBeDisabled();
+
+    // Cancel reverts the staged choice and posts nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Edit groups by subscription category" }));
+    fireEvent.change(categorySelect("Couple"), { target: { value: "g_couples" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel editing groups by subscription category" }));
+    expect(categorySelect("Couple").value).toBe("__no_group__");
+    expect(posted).toHaveLength(0);
+
+    // Save sends one request per changed category.
+    fireEvent.click(screen.getByRole("button", { name: "Edit groups by subscription category" }));
+    fireEvent.change(categorySelect("Couple"), { target: { value: "g_couples" } });
+    expect(posted).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      action: "set-category-group", subscriptionCategoryId: "cat-couple", groupId: "g_couples", groupName: "Couples group",
+    });
+    await screen.findByText("Saved the subscription category groups");
+    expect(categorySelect("Couple").value).toBe("g_couples");
+    expect(categorySelect("Couple")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit groups by subscription category" }));
+    fireEvent.change(categorySelect("Couple"), { target: { value: "__no_group__" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ action: "clear-category-group", subscriptionCategoryId: "cat-couple" });
+  });
+
+  it("shows a mapped group the Xero group list no longer has as no longer in Xero", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(baseConfig({
+      groups,
+      subscriptionCategories: categories,
+      categoryGroups: [{ subscriptionCategoryId: "cat-couple", groupId: "g_gone", groupName: "Old couples" }],
+    })));
+    await renderLoaded();
+    expect(await screen.findByText(/Group no longer in Xero/)).toHaveTextContent("Old couples");
+    expect(categorySelect("Couple").value).toBe("g_gone");
+    expect(screen.getAllByText(/Group no longer in Xero/)).toHaveLength(1);
+  });
+
+  it("shows the server's refusal and keeps the editor open", async () => {
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? "GET") === "POST"
+        ? new Response(JSON.stringify({ error: "That Xero group is not in the club's Xero group list." }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          })
+        : jsonResponse(baseConfig({ groups, subscriptionCategories: categories, categoryGroups: [] })),
+    );
+    await renderLoaded();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit groups by subscription category" }));
+    fireEvent.change(categorySelect("Couple"), { target: { value: "g_couples" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("That Xero group is not in the club's Xero group list.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("labels Individual as the members with no category", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(baseConfig({ groups, subscriptionCategories: categories, categoryGroups: [] })));
+    await renderLoaded();
+    expect(screen.getByText("members with no category")).toBeInTheDocument();
+    expect(categorySelect("Individual").value).toBe("__no_group__");
+  });
+});
+

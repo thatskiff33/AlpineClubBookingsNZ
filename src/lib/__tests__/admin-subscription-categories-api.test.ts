@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   subscriptionCategoryDelete: vi.fn(),
   auditLogCreate: vi.fn(),
   transaction: vi.fn(),
+  categoryGroupFindUnique: vi.fn(),
   buildStructuredAuditLogCreateArgs: vi.fn((event) => ({ data: event })),
   getAuditRequestContext: vi.fn(() => ({
     id: "req-1",
@@ -133,8 +134,10 @@ describe("Admin subscription categories API", () => {
           delete: mocks.subscriptionCategoryDelete,
         },
         auditLog: { create: mocks.auditLogCreate },
+        xeroSubscriptionCategoryGroup: { findUnique: mocks.categoryGroupFindUnique },
       }),
     );
+    mocks.categoryGroupFindUnique.mockResolvedValue(null);
   });
 
   // #4496 review (recommended): category writes need membership EDIT; a
@@ -292,6 +295,24 @@ describe("Admin subscription categories API", () => {
     expect(response.status).toBe(200);
     expect(body.ok).toBe(true);
     expect(mocks.subscriptionCategoryDelete).toHaveBeenCalledWith({ where: { id: "cat-custom" } });
+  });
+
+  // #5476: deleting a category drops its Xero group mapping with it.
+  it("names a dropped Xero group mapping in the delete audit", async () => {
+    mocks.subscriptionCategoryFindUnique.mockResolvedValue(
+      subscriptionCategory({ id: "cat-custom", isBuiltIn: false }),
+    );
+    mocks.categoryGroupFindUnique.mockResolvedValue({ groupId: "g-couples", groupName: "Couples" });
+
+    const response = await deleteSubscriptionCategory(
+      request("http://localhost/api/admin/subscription-categories/cat-custom", null, "DELETE"),
+      params("cat-custom"),
+    );
+
+    expect(response.status).toBe(200);
+    const audit = mocks.auditLogCreate.mock.calls.at(-1)?.[0];
+    expect(JSON.stringify(audit)).toContain("droppedXeroContactGroup");
+    expect(JSON.stringify(audit)).toContain("g-couples");
   });
 
   it("blocks deleting a category that still has member assignments", async () => {
