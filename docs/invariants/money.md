@@ -1318,11 +1318,11 @@ cancellation or reduction credited to account debits the receivable or the
 refund debt, never both, and that reduction credit is not posted a second
 time. A row the door cannot take whole posts no event, so `credit:<id>` or
 `credit-restore:<id>` stays unused for back-post, including over the live
-charge and an unjournaled give-back. See the [member-money ledger](../design/member-money-ledger.md).
+charge and an unjournaled give-back.
 Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
-`member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
-`member-money-store.test.ts`.
+`member-money-credit-doors.test.ts`, `member-money-credit.realdb.test.ts`,
+`member-money-credit-writers.realdb.test.ts`, `member-money-store.test.ts`.
 
 ## INV-MONEY-055
 

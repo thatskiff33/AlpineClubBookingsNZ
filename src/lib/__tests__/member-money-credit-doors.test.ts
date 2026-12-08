@@ -18,6 +18,7 @@ import {
   postUnjournaledBookingCreditApplications,
 } from "@/lib/member-money/internal/credit-posting";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
+import { matchesWhere, type WhereInput } from "./support/prisma-where";
 
 const state = vi.hoisted(() => ({
   live: new Map<string, number>(),
@@ -99,38 +100,22 @@ interface MoneyLine {
   amountCents: number;
 }
 
-function matches(row: unknown, where: unknown): boolean {
-  if (where == null || typeof where !== "object") return row === where;
-  const record = (row ?? {}) as Record<string, unknown>;
-  return Object.entries(where as Record<string, unknown>).every(([key, condition]) => {
-    if (key === "OR") return (condition as unknown[]).some((branch) => matches(row, branch));
-    if (key === "AND") return (condition as unknown[]).every((branch) => matches(row, branch));
-    if (key === "NOT") return !matches(row, condition);
-    const value = record[key];
-    if (condition !== null && typeof condition === "object") {
-      const check = condition as { gt?: number; lt?: number; in?: unknown[]; not?: unknown; is?: unknown };
-      if ("gt" in check) return typeof value === "number" && value > check.gt!;
-      if ("lt" in check) return typeof value === "number" && value < check.lt!;
-      if ("in" in check) return check.in!.includes(value);
-      if ("not" in check) return value !== check.not;
-      if ("is" in check) return value != null && matches(value, check.is);
-    }
-    return value === condition;
-  });
+function rowMatches(row: object, where: unknown): boolean {
+  return matchesWhere(row, (where ?? {}) as WhereInput);
 }
 
 function projectEvent(event: JournalEvent, select: { journal?: { select?: { applications?: { where?: unknown; take?: number; select?: Record<string, boolean> }; lines?: { where?: unknown; take?: number; select?: Record<string, boolean> } } } } | undefined) {
   const journalSelect = select?.journal?.select;
   let applications = event.journal?.applications ?? [];
   const applicationQuery = journalSelect?.applications;
-  if (applicationQuery?.where) applications = applications.filter((application) => matches(application, applicationQuery.where));
+  if (applicationQuery?.where) applications = applications.filter((application) => rowMatches(application, applicationQuery.where));
   if (applicationQuery?.take) applications = applications.slice(0, applicationQuery.take);
   if (applicationQuery?.select && !applicationQuery.select.applicationKey) {
     applications = applications.map((application) => ({ id: application.id }) as Application);
   }
   let lines = event.journal?.lines ?? [];
   const lineQuery = journalSelect?.lines;
-  if (lineQuery?.where) lines = lines.filter((line) => matches(line, lineQuery.where));
+  if (lineQuery?.where) lines = lines.filter((line) => rowMatches(line, lineQuery.where));
   if (lineQuery?.take) lines = lines.slice(0, lineQuery.take);
   return {
     eventKey: event.eventKey,
@@ -142,7 +127,7 @@ function projectEvent(event: JournalEvent, select: { journal?: { select?: { appl
 
 const db = {
   memberCredit: {
-    findMany: async ({ where }: { where?: unknown } = {}) => state.credits.filter((row) => matches(row, where ?? {})),
+    findMany: async ({ where }: { where?: unknown } = {}) => state.credits.filter((row) => rowMatches(row, where ?? {})),
   },
   memberMoneyObligation: {
     findUnique: async ({ where }: { where: { obligationKey: string } }) => state.obligations.get(where.obligationKey) ?? null,
@@ -153,7 +138,7 @@ const db = {
   memberMoneyLine: {
     groupBy: async ({ where }: { where: unknown }) => {
       const groups = new Map<string, { creditLotId: string | null; side: string; amountCents: number }>();
-      for (const line of state.lines.filter((row) => matches(row, where))) {
+      for (const line of state.lines.filter((row) => rowMatches(row, where))) {
         const key = `${line.creditLotId}|${line.side}`;
         const group = groups.get(key) ?? { creditLotId: line.creditLotId, side: line.side, amountCents: 0 };
         group.amountCents += line.amountCents;
@@ -277,6 +262,17 @@ describe("credit doors", () => {
     expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBeNull();
     expect(posted).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "CREDIT_APPLICATION", eventKey: "credit:a1" });
+  });
+
+  it("spends a later posted lot when a journaled give-back sits ahead of it", async () => {
+    charge("b-handed");
+    state.credits.push(credit({ id: "handed", memberId: "m1", amountCents: 500, type: "BOOKING_APPLIED", appliedToBookingId: "b-handed" }));
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("handed"), kind: "CREDIT_GIVE_BACK", origin: "APP", journal: { id: "j-handed", reversedBy: null, applications: [], lines: [] } });
+    lot("m1", "later-grant", 500);
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a-later", cents: 100, bookingId: "b-handed", reason: "apply" })).toBeNull();
+    const plan = posted.mock.calls[0]![2] as { kind: string; eventKey: string; legs: Array<{ account: string; creditLotId?: string }> };
+    expect(plan).toMatchObject({ kind: "CREDIT_APPLICATION", eventKey: "credit:a-later" });
+    expect(plan.legs.filter((leg) => leg.account === "MEMBER_CREDIT").map((leg) => leg.creditLotId)).toEqual(["later-grant"]);
   });
 
   it("gives credit back onto the application it releases, oldest first, and skips a give-back the journal cannot cover", async () => {
