@@ -1,4 +1,4 @@
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -27,12 +27,21 @@ import { eachDateOnlyInRange, parseDateOnly } from "@/lib/date-only";
 const CLUB_TODAY_DATE_ONLY = new Date("2026-07-01T00:00:00.000Z");
 const NORMALIZED_GUEST_NIGHTS = Symbol("normalizedGuestNights");
 
+/**
+ * The id a lock call binds. A lodge key arrives as a nested fragment
+ * (`hashtextextended(<lodge id>, 0)`); flattening yields that id. A bare
+ * `pg_advisory_xact_lock(1)` binds nothing.
+ */
+function boundLockId(strings: TemplateStringsArray, ...values: unknown[]): unknown {
+  return Prisma.sql(strings, ...values).values.find((value) => typeof value === "string");
+}
+
 describe("partner-share lock prefix", () => {
   it("deduplicates and sorts lodge then member locks behind the global lock", async () => {
     const events: unknown[] = [];
     const executeRaw = vi.fn(
-      async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-        events.push(values[0] ?? "global");
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        events.push(boundLockId(strings, ...values) ?? "global");
         return 1;
       },
     );
@@ -100,8 +109,8 @@ describe("member-merge partner-share lodge prefix (#2595)", () => {
   }) {
     const events: unknown[] = [];
     const executeRaw = vi.fn(
-      async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-        events.push(values[0] ?? "global");
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        events.push(boundLockId(strings, ...values) ?? "global");
         return 1;
       },
     );
@@ -203,8 +212,8 @@ describe("member-merge partner-share lodge prefix (#2595)", () => {
       guestNightLodgeIds: ["lodge-a", "lodge-m"],
     });
     const tried: string[] = [];
-    tx.$queryRaw = vi.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-      tried.push(String(values[0]));
+    tx.$queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      tried.push(String(boundLockId(strings, ...values)));
       return [{ acquired: true }];
     });
 
@@ -229,9 +238,10 @@ describe("member-merge partner-share lodge prefix (#2595)", () => {
       guestNightLodgeIds: ["lodge-b", "lodge-a"],
     });
     const tried: string[] = [];
-    tx.$queryRaw = vi.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-      tried.push(String(values[0]));
-      return [{ acquired: values[0] !== "lodge-b" }];
+    tx.$queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const lodgeId = boundLockId(strings, ...values);
+      tried.push(String(lodgeId));
+      return [{ acquired: lodgeId !== "lodge-b" }];
     });
 
     await expect(
@@ -1554,9 +1564,11 @@ describe("custodian bed holds block the reconcile planner (#2286)", () => {
       db: db as any,
     });
 
-    const lockedKeys = db.$executeRaw.mock.calls.flatMap((call: any[]) =>
-      call.slice(1),
-    );
+    const lockedKeys = db.$executeRaw.mock.calls.flatMap((call: readonly unknown[]) => {
+      const [strings, ...values] = call;
+      if (!Array.isArray(strings) || !("raw" in strings)) return [];
+      return Prisma.sql(strings, ...values).values.filter((value) => typeof value === "string");
+    });
     expect(lockedKeys).toEqual(["lodge-alpha", "lodge-zulu"]);
   });
 

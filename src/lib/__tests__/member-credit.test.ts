@@ -502,10 +502,10 @@ describe("member-credit helpers", () => {
       const { restoreCreditFromBooking } = await import("@/lib/member-credit");
       await restoreCreditFromBooking("member-1", "booking-locked", prisma as any);
 
-      const lockCall = vi.mocked(prisma.$executeRaw).mock.calls.findIndex((call) => {
-        const [strings, ...values] = call as unknown[];
-        if (!Array.isArray(strings)) return false;
-        const bound = Prisma.sql(strings as TemplateStringsArray, ...(values as Prisma.Sql[])).values;
+      const lockCall = vi.mocked(prisma.$executeRaw).mock.calls.findIndex(([strings, ...values]) => {
+        // `Array.isArray` would narrow the tagged template to `any[]`, which cannot be passed to `Prisma.sql`.
+        if (!("raw" in strings)) return false;
+        const bound = Prisma.sql(strings, ...values).values;
         return bound.includes("member-credit-ledger") && bound.includes("member-1");
       });
       expect(lockCall).toBeGreaterThanOrEqual(0);
