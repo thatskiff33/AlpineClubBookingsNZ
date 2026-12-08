@@ -76,6 +76,8 @@ export interface McpApprovingSignIn {
    * here passed with an app, a passkey or a recovery code.
    */
   readonly officerChallengeAnswered: boolean;
+  /** The credential row when this sign-in was a passkey. Null otherwise. */
+  readonly passkeyCredentialId: string | null;
 }
 
 export type McpApproval =
@@ -110,6 +112,8 @@ export interface McpApprovingUser {
   readonly twoFactorRequired?: boolean;
   readonly officerSignInChallenge?: boolean;
   readonly twoFactorVerified?: boolean;
+  /** Set only for a passkey sign-in. Never read from the client session. */
+  readonly passkeyCredentialId?: string | null;
 }
 
 export function mcpApprovingSignIn(user: McpApprovingUser): McpApprovingSignIn | null {
@@ -120,6 +124,10 @@ export function mcpApprovingSignIn(user: McpApprovingUser): McpApprovingSignIn |
     twoFactorVerified: signInChallengeOwed(user) && user.twoFactorVerified === true,
     officerChallengeAnswered:
       user.officerSignInChallenge === true && user.twoFactorVerified === true,
+    passkeyCredentialId:
+      typeof user.passkeyCredentialId === "string" && user.passkeyCredentialId.length > 0
+        ? user.passkeyCredentialId
+        : null,
   };
 }
 
@@ -151,6 +159,7 @@ export async function resolveMcpApproval(
     sessionIssuedAt: signIn.sessionIssuedAt,
     twoFactorVerified: signIn.twoFactorVerified,
     officerChallengeAnswered: signIn.officerChallengeAnswered,
+    passkeyCredentialId: signIn.passkeyCredentialId,
     client: { id: check.request.clientId, name: check.request.clientName },
     // Display values only; the refresh reads everything it decides on from the row.
     member: { email: user.email ?? "", firstName: user.name ?? "", lastName: "" },

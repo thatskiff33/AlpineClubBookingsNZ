@@ -1791,7 +1791,8 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer
-  // (`assertEnrolmentNotSuperseded`) and by `deletePasskey`, then re-read. No
+  // (`assertEnrolmentNotSuperseded`), by `deletePasskey` and by
+  // `issuePasskeySignInTicket`, then re-read. No
   // advisory key, never after another row lock in those transactions. See
   // docs/CONCURRENCY_AND_LOCKING.md -> "Second-factor member row".
   "src/lib/officer-factor-reset.ts": 1,

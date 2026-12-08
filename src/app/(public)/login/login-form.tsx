@@ -18,6 +18,7 @@ import {
 } from "@/lib/family-invite-return-address";
 import { ADDRESS_THROTTLED_CODE, ADDRESS_THROTTLED_MESSAGE, LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
 import { MagicLinkRequestForm } from "./magic-link-request-form";
+import { usePasskeySignIn } from "./passkey-sign-in-controls";
 
 // The login query params (verified / verifyError / emailChanged / callbackUrl)
 // are read on the server and passed in as props. Reading them here via
@@ -42,6 +43,42 @@ function oauthErrorMessage(error: string): string {
       return "We couldn't sign you in with Google. Please sign in with your password or contact the club.";
     default:
       return "Could not sign in with Google. Please try again or use your password.";
+  }
+}
+
+// Post-auth landing (#2090): the credential form resolves the destination
+// AFTER sign-in — once the session cookie exists — because it depends on the
+// member's landing preference and admin role default, neither known at render
+// time. An explicit deep-link callbackUrl (if any) is forwarded so it can win
+// per D-D4. Any failure falls back to the pre-auth-sanitised redirectTo.
+async function resolvePostAuthLanding(input: {
+  explicitCallbackUrl?: string;
+  familyInviteReturnNonce?: string;
+  redirectTo: string;
+}): Promise<string> {
+  // A hung resolver must never strand the user on a spinner: abort after a
+  // short timeout and fall back to the pre-auth-sanitised redirectTo (the same
+  // fallback the catch below uses for any network failure).
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const params = new URLSearchParams();
+    if (input.explicitCallbackUrl) {
+      params.set("callbackUrl", input.explicitCallbackUrl);
+    }
+    appendFamilyInviteReturnParam(params, input.familyInviteReturnNonce);
+    const query = params.toString();
+    const response = await fetch(
+      `/api/auth/post-login-landing${query ? `?${query}` : ""}`,
+      { credentials: "same-origin", signal: controller.signal },
+    );
+    if (!response.ok) return input.redirectTo;
+    const body = (await response.json()) as { path?: string };
+    return typeof body.path === "string" && body.path ? body.path : input.redirectTo;
+  } catch {
+    return input.redirectTo;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -91,38 +128,18 @@ export function LoginForm({
   // #2264 — the example address sits below the box, not greyed inside it where
   // it reads as an address already entered.
   const emailHint = useFieldHint();
-
-  // Post-auth landing (#2090): the credential form resolves the destination
-  // AFTER sign-in — once the session cookie exists — because it depends on the
-  // member's landing preference and admin role default, neither known at render
-  // time. An explicit deep-link callbackUrl (if any) is forwarded so it can win
-  // per D-D4. Any failure falls back to the pre-auth-sanitised redirectTo.
-  async function resolvePostAuthLanding(): Promise<string> {
-    // A hung resolver must never strand the user on a spinner: abort after a
-    // short timeout and fall back to the pre-auth-sanitised redirectTo (the same
-    // fallback the catch below uses for any network failure).
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const params = new URLSearchParams();
-      if (explicitCallbackUrl) {
-        params.set("callbackUrl", explicitCallbackUrl);
-      }
-      appendFamilyInviteReturnParam(params, familyInviteReturnNonce);
-      const query = params.toString();
-      const response = await fetch(
-        `/api/auth/post-login-landing${query ? `?${query}` : ""}`,
-        { credentials: "same-origin", signal: controller.signal },
-      );
-      if (!response.ok) return redirectTo;
-      const body = (await response.json()) as { path?: string };
-      return typeof body.path === "string" && body.path ? body.path : redirectTo;
-    } catch {
-      return redirectTo;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
+  const passkey = usePasskeySignIn({
+    loading,
+    setLoading,
+    setError,
+    clearSiblingFailure: () => setEmailNotVerified(false),
+    resolveLanding: () =>
+      resolvePostAuthLanding({
+        explicitCallbackUrl,
+        familyInviteReturnNonce,
+        redirectTo,
+      }),
+  });
 
   // Build the 2FA detour URL (verify/enroll) when the challenge is still open,
   // else null. Determinism note (#2090): the detour's callbackUrl carries ONLY a
@@ -170,8 +187,10 @@ export function LoginForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setEmailNotVerified(false);
+    passkey.clearNotice();
     setResendSuccess(false);
     focusReturn.capture();
     setLoading(true);
@@ -221,7 +240,12 @@ export function LoginForm({
         // to it.
         const twoFactorPath = await resolveTwoFactorPath();
         window.location.assign(
-          twoFactorPath ?? (await resolvePostAuthLanding()),
+          twoFactorPath ??
+            (await resolvePostAuthLanding({
+              explicitCallbackUrl,
+              familyInviteReturnNonce,
+              redirectTo,
+            })),
         );
       }
     } catch {
@@ -296,6 +320,8 @@ export function LoginForm({
             <Alert variant="error">{error}</Alert>
           )}
 
+          {passkey.notices}
+
           {emailNotVerified && (
             <Alert variant="warning" title="Please verify your email">
               <p>
@@ -367,6 +393,7 @@ export function LoginForm({
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? "Signing in..." : "Sign in"}
           </Button>
+          {passkey.button}
 
           <p className="text-sm text-center text-muted-foreground">
             Didn&apos;t get your account setup or invite email? Check your spam

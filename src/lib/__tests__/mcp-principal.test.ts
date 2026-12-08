@@ -14,6 +14,7 @@ const {
   mockMemberFindUnique,
   mockSettingsFindUnique,
   mockGrantFindUnique,
+  mockCredentialFindFirst,
   mockLoadEffectiveModuleFlags,
   mockCookieAuth,
   requestHeaders,
@@ -22,6 +23,7 @@ const {
   mockMemberFindUnique: vi.fn(),
   mockSettingsFindUnique: vi.fn(),
   mockGrantFindUnique: vi.fn(),
+  mockCredentialFindFirst: vi.fn(),
   mockLoadEffectiveModuleFlags: vi.fn(),
   mockCookieAuth: vi.fn(),
   requestHeaders: new Map<string, string>(),
@@ -70,6 +72,7 @@ vi.mock("@/lib/prisma", async () => {
         findUnique: honourSelect(mockSettingsFindUnique, "LoginSecuritySetting"),
       },
       mcpGrant: { findUnique: mockGrantFindUnique },
+      webAuthnCredential: { findFirst: mockCredentialFindFirst },
     },
   };
 });
@@ -140,6 +143,7 @@ function grantRow(overrides: Record<string, unknown> = {}) {
     sessionIssuedAt: new Date(Date.now() - HOUR_MS),
     twoFactorVerified: false,
     officerChallengeAnswered: false,
+    passkeyCredentialId: null,
     client: { id: "client-1", name: "Claude" },
     member: { email: "ada@example.test", firstName: "Ada", lastName: "Lovelace" },
     ...overrides,
@@ -156,6 +160,7 @@ beforeEach(() => {
   mockMemberFindUnique.mockResolvedValue(memberRow());
   mockSettingsFindUnique.mockResolvedValue(null);
   mockGrantFindUnique.mockResolvedValue(grantRow());
+  mockCredentialFindFirst.mockResolvedValue({ id: "cred-row" });
   mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: false });
   mockCookieAuth.mockResolvedValue(null);
 });
@@ -296,6 +301,28 @@ describe("auth() for a request carrying the principal header", () => {
       grantRow({ sessionIssuedAt: new Date(Date.now() - 8 * HOUR_MS) }),
     );
     expect(await auth()).toBeNull();
+  });
+
+  it("is signed out when the passkey that approved it is gone, even if another remains", async () => {
+    mockMemberFindUnique.mockResolvedValue(
+      memberRow({ webAuthnCredentials: [{ id: "other-passkey" }] }),
+    );
+    mockCredentialFindFirst.mockResolvedValue(null);
+    mockGrantFindUnique.mockResolvedValue(grantRow({ passkeyCredentialId: "cred-row" }));
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    expect(await auth()).toBeNull();
+    expect(mockCredentialFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "cred-row", memberId: "member-1" } }),
+    );
+  });
+
+  it("keeps a password approval when no passkey is recorded on it", async () => {
+    mockCredentialFindFirst.mockResolvedValue(null);
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    expect((await auth())?.user.id).toBe("member-1");
+    expect(mockCredentialFindFirst).not.toHaveBeenCalled();
   });
 
   it("is signed out when the member's login is switched off", async () => {

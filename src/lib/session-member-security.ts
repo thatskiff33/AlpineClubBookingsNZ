@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import { isDeletedAccountRecord } from "@/lib/deleted-account";
 import logger from "@/lib/logger";
@@ -54,6 +56,24 @@ export async function loadSessionMemberSecurity(userId: string) {
     ...member,
     hasPasskey: Array.isArray(webAuthnCredentials) && webAuthnCredentials.length > 0,
   };
+}
+
+/**
+ * Whether this credential row is still this member's. The refresh uses it to
+ * end only the sessions that passkey started. Issuing and spending a sign-in
+ * ticket use the same read, the ticket issue passing its transaction so the
+ * read sits under the member row lock.
+ */
+export async function issuingPasskeyStillHeld(
+  memberId: string,
+  credentialRowId: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+): Promise<boolean> {
+  const row = await db.webAuthnCredential.findFirst({
+    where: { id: credentialRowId, memberId },
+    select: { id: true },
+  });
+  return row !== null;
 }
 
 /**

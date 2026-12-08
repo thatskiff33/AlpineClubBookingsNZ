@@ -63,6 +63,16 @@ export const explicitPublicApiRoutes = {
     reason:
       "Magic-link sign-in request endpoint with non-enumerating behavior (always {success:true}) and rate limiting; mints a token only for an active, verified member while the module is enabled.",
   },
+  "src/app/api/auth/passkey/options/route.ts": {
+    boundary: "public",
+    reason:
+      "Discoverable passkey sign-in options (#4614). No session and no member lookup. A cross-site request is refused before the address limiter. The verify route consumes that challenge before the credential, requires user verification, and stores the ticket only as a hash of a row that names the credential. Options use passkeySignInOptions (30 per 15 minutes). Neither route mints a session.",
+  },
+  "src/app/api/auth/passkey/verify/route.ts": {
+    boundary: "public",
+    reason:
+      "Discoverable passkey sign-in check (#4614). A cross-site request is refused before the address limiter. The challenge is consumed before the credential is loaded, user verification is required, and the one-minute ticket is stored only as a hash of a row that names the credential. passkeySignInVerify allows 30 per 15 minutes per address, counted apart from options. Does not mint a session.",
+  },
   "src/app/api/auth/password-policy/route.ts": {
     boundary: "public",
     reason:
