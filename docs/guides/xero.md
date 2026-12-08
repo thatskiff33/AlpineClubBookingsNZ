@@ -756,30 +756,16 @@ return it.
 
 ### Change the club's GST treatment
 
-The **GST / tax treatment** card on **Finance → Xero** shows how the club's
-prices are taxed on Xero documents and in the member-money journal: whether the
-club is GST-registered, the rate, and the Xero tax code. Prices members pay
-never change; only how much of each price is GST does.
-
-1. A Full Admin chooses **Edit**, sets the new treatment and a **Takes effect
-   from** date (tomorrow at the earliest), ticks the confirmation, and saves.
-   Other officers see the card read-only.
-2. A GST-registered treatment is checked against Xero's tax rates before it is
-   saved, so the tax code must be active in Xero and usable on revenue. If Xero
-   cannot be read, the change waits until the connection works. A
-   registration is saved even while the **Opening Credits** account is mapped
-   and **Exempt** has no usable rate; the health check then warns, and spent
-   opening credits wait until Exempt is mapped. On a card booking, the
-   booking's Xero invoice operation fails instead; retry it from the **Xero
-   Operations** list once Exempt is mapped.
-3. Bookings, subscriptions and entrance fees made on or after the date use the
-   new treatment. A booking already made keeps the treatment in force when it
-   was made for its whole life, including later edits, credit notes and
-   refunds; the card counts how many have nights after the date. A place in a
-   group booking takes the organiser's booking's treatment, as the group's
-   combined invoice does. Nothing already in Xero or the journal changes.
-4. A scheduled change can be cancelled before it starts. Saving and cancelling
-   are both in the audit log.
+The club's GST registration, rate and Xero tax code for each period are on
+**Finance → GST**, which **Finance → Xero** links to: see the [GST
+guide](gst.md). With Xero on, a GST-registered period whose rate or code
+changes is checked against Xero's tax rates before it is saved, so the tax code
+must be active in Xero and usable on revenue; if Xero cannot be read, the
+change waits until the connection works. A registration is saved even while
+the **Opening Credits** account is mapped and **Exempt** has no usable rate;
+the health check then warns, and spent opening credits wait until Exempt is
+mapped. On a card booking, the booking's Xero invoice operation fails instead;
+retry it from the **Xero Operations** list once Exempt is mapped.
 
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
@@ -834,7 +820,7 @@ Xero organisation provides, so the app never assumes a Xero tax code:
 
 | Category | Where its Xero tax rate comes from | Used by |
 | --- | --- | --- |
-| Sales tax on income | The **GST / tax treatment** card above, read-only here | Bookings, subscriptions, fees and their credit notes |
+| Sales tax on income | The **Finance → GST** page, read-only here | Bookings, subscriptions, fees and their credit notes |
 | Sales tax on expenses | This card | Nothing yet |
 | Exempt | This card | A spent opening credit coded to the Opening Credits liability account |
 | Zero rated | This card | Nothing yet |
@@ -878,8 +864,8 @@ from a copy it keeps for up to 15 minutes (`CACHE_TTL_MS` in
 minutes after a rate is changed or archived in Xero, the app can still send a
 line with that rate. Once the copy is renewed, a line with that rate is no
 longer sent: it waits in the Xero queue or, on a card booking, the booking's
-invoice operation fails, as described above. This card, the **GST / tax
-treatment** card and the Xero health check also read a copy of that age, so
+invoice operation fails, as described above. This card, the **Finance → GST**
+page and the Xero health check also read a copy of that age, so
 they can take as long to show the change. A save does not use a copy: mapping
 a category on this card, saving a GST-registered treatment, and the Exempt
 check made when the **Opening Credits** account is saved each read Xero's
@@ -935,7 +921,7 @@ keeps the pause on until it is checked too. How it works:
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
 | Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
-| GST / tax treatment | Schedule a change to GST registration, rate or Xero tax code from a future date | Full Admin only; checked against Xero; bookings already made keep their treatment |
+| GST (Finance → GST) | Record the club's GST periods: registration, rate, Xero tax code and GST return record | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment ([guide](gst.md)) |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
 | Members with no Xero contact | Dry run over unlinked members, then create or link in small batches | Finance edit to create; needs a Contact Sync first; schools and ambiguous rows are never acted on; the batch size is shown on the button |

@@ -1,3 +1,4 @@
+import { GstAccountingBasis, GstReturnFrequency } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -5,8 +6,9 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { countBookingsKeepingTreatmentFrom, readClubTaxAdminState } from "@/lib/club-tax-admin-state";
 import { MAX_TAX_RATE_BASIS_POINTS } from "@/lib/club-tax-settings";
 import {
-  cancelScheduledClubTaxChange,
-  scheduleClubTaxChange,
+  deleteClubTaxPeriod,
+  saveClubTaxPeriod,
+  type ClubTaxWriteOutcome,
   type ClubTaxWriteRefusal,
 } from "@/lib/club-tax-settings-write";
 import { parseCalendarDate } from "@/lib/club-time";
@@ -15,8 +17,8 @@ import { isSingletonUpsertContention } from "@/lib/prisma-errors";
 import { requireAdmin } from "@/lib/session-guards";
 
 /**
- * The club's GST / tax treatment (#4632; `INV-CONFIG-007`), behind the "GST /
- * tax treatment" card on the Xero page.
+ * The club's GST / tax schedule (#4632, ALP-757; `INV-CONFIG-007`), behind the
+ * schedule on the Finance GST page.
  *
  * FINANCE READS; ONLY A FULL ADMIN CHANGES (the #3596 precedent: any admin who
  * may see club-wide money facts reads them, and changing how a club's money is
@@ -27,9 +29,10 @@ import { requireAdmin } from "@/lib/session-guards";
  * Xero document and journal leg, so it is not a finance editor's call.
  *
  * THE CONFIRMATION IS ENFORCED HERE, not only in the card: the card is not the
- * only caller. The rules on WHAT may change — future dates only, never the
- * baseline or a started period, a Xero code Xero carries — and the transaction
- * are `club-tax-settings-write.ts`, the one writer.
+ * only caller. The rules on WHAT may change (a treatment change starts
+ * tomorrow, or covers a closed past range no charge anchors in; a Xero code
+ * Xero carries when Xero is on) and the transaction are
+ * `club-tax-settings-write.ts`, the one writer.
  */
 
 /*
@@ -69,28 +72,65 @@ export async function GET(request: Request) {
   return NextResponse.json({ state, keepingOldTreatment });
 }
 
-const scheduleSchema = z
+const saveSchema = z
   .object({
     gstRegistered: z.boolean(),
     taxRateBasisPoints: z.number().int().min(0).max(MAX_TAX_RATE_BASIS_POINTS),
     xeroTaxType: z.string().max(50).nullable(),
     effectiveFrom: calendarDate,
+    returnFrequency: z.enum(GstReturnFrequency).nullable(),
+    accountingBasis: z.enum(GstAccountingBasis).nullable(),
+    /** The start date of the period being edited; absent or null adds a period. */
+    replacing: calendarDate.nullable().optional(),
     confirmed: z.boolean().optional(),
   })
   .strict();
 
-const cancelSchema = z.object({ effectiveFrom: calendarDate, confirmed: z.boolean().optional() }).strict();
+const deleteSchema = z.object({ effectiveFrom: calendarDate, confirmed: z.boolean().optional() }).strict();
 
 const UNCONFIRMED_MESSAGE =
   "Changing how the club is taxed has to be confirmed before it is saved: tick that you understand what it changes.";
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 function refusalResponse(refusal: ClubTaxWriteRefusal) {
   switch (refusal.refused) {
     case "not-future":
       return NextResponse.json(
-        { error: `A change can start on ${refusal.earliest} at the earliest. A date that has started is history and cannot change.` },
+        {
+          error: `That would change the tax on today or later from a date that has started. A change to today's treatment can start on ${refusal.earliest} at the earliest. To record a past change, first add the period that follows it, so the change ends before today.`,
+        },
         { status: 400 },
       );
+    case "charges-in-range": {
+      const counts = new Intl.ListFormat("en-NZ", { type: "conjunction" }).format([
+        refusal.bookings > 0 ? plural(refusal.bookings, "booking", "bookings") : null,
+        refusal.subscriptionCharges > 0 ? plural(refusal.subscriptionCharges, "subscription charge", "subscription charges") : null,
+        refusal.subscriptions > 0 ? plural(refusal.subscriptions, "subscription", "subscriptions") : null,
+        refusal.xeroOperations > 0
+          ? plural(refusal.xeroOperations, "entrance fee or account credit Xero document", "entrance fee or account credit Xero documents")
+          : null,
+      ].filter((count) => count !== null));
+      return NextResponse.json(
+        {
+          error: `That would change the tax from ${refusal.from} to ${refusal.until}, but ${counts} were made in that time and keep the treatment they were made under. Past tax can only change where nothing was charged.`,
+          bookings: refusal.bookings,
+          subscriptionCharges: refusal.subscriptionCharges,
+          subscriptions: refusal.subscriptions,
+          xeroOperations: refusal.xeroOperations,
+        },
+        { status: 409 },
+      );
+    }
+    case "return-record-missing":
+      return NextResponse.json(
+        { error: "Choose how often the club files GST returns, and its accounting basis, for a GST-registered period." },
+        { status: 400 },
+      );
+    case "xero-code-missing":
+      return NextResponse.json({ error: "Choose the Xero tax code a GST-registered club's sales carry." }, { status: 400 });
     case "xero-code":
       return NextResponse.json({ error: refusal.message }, { status: 400 });
     case "xero-unreadable":
@@ -98,22 +138,37 @@ function refusalResponse(refusal: ClubTaxWriteRefusal) {
         { error: "Xero's tax rates could not be read, so the code cannot be checked. Check the Xero connection and try again." },
         { status: 503 },
       );
-    case "already-scheduled":
+    case "date-taken":
       return NextResponse.json(
-        { error: "A change is already scheduled from that date. Cancel it first, then schedule the new one." },
+        { error: "Another period already starts on that date. Edit that period instead." },
+        { status: 409 },
+      );
+    case "out-of-order":
+      return NextResponse.json(
+        { error: "The first period must start before every other period. Choose an earlier date, or a later one for this period." },
         { status: 409 },
       );
     case "unchanged":
       return NextResponse.json(
-        { error: "That is already the club's tax treatment on that date, so there is nothing to change." },
+        { error: "That is already the club's tax treatment and GST return record on that date, so there is nothing to save." },
         { status: 400 },
       );
     case "not-found":
-      return NextResponse.json({ error: "No change is scheduled from that date." }, { status: 404 });
+      return NextResponse.json({ error: "No tax period starts on that date." }, { status: 404 });
+    case "baseline":
+      return NextResponse.json(
+        { error: "The first period cannot be deleted: every later date needs a treatment. Edit it instead." },
+        { status: 409 },
+      );
+    case "stale":
+      return NextResponse.json(
+        { error: "The tax schedule changed while this was being saved. Reload the page and try again." },
+        { status: 409 },
+      );
   }
 }
 
-async function answerWrite(run: () => Promise<Awaited<ReturnType<typeof scheduleClubTaxChange>>>) {
+async function answerWrite(run: () => Promise<ClubTaxWriteOutcome>) {
   try {
     const outcome = await run();
     if ("refused" in outcome) return refusalResponse(outcome);
@@ -134,15 +189,13 @@ export async function PUT(request: Request) {
   const jsonBody = await parseJsonRequestBody(request, { error: "Invalid JSON" });
   if (!jsonBody.ok) return jsonBody.response;
   const body = jsonBody.body;
-  const parsed = scheduleSchema.safeParse(body);
+  const parsed = saveSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   if (parsed.data.confirmed !== true) return NextResponse.json({ error: UNCONFIRMED_MESSAGE }, { status: 400 });
-  const { confirmed: _confirmed, ...change } = parsed.data;
-  if (change.gstRegistered && !change.xeroTaxType?.trim()) {
-    return NextResponse.json({ error: "Choose the Xero tax code a GST-registered club's sales carry." }, { status: 400 });
-  }
+  const { confirmed: _confirmed, replacing, ...input } = parsed.data;
 
-  return answerWrite(() => scheduleClubTaxChange({ change, actingMemberId: guard.session.user.id, request }));
+  return answerWrite(() =>
+    saveClubTaxPeriod({ input, replacing: replacing ?? null, actingMemberId: guard.session.user.id, request }));
 }
 
 export async function DELETE(request: Request) {
@@ -152,12 +205,12 @@ export async function DELETE(request: Request) {
   const jsonBody = await parseJsonRequestBody(request, { error: "Invalid JSON" });
   if (!jsonBody.ok) return jsonBody.response;
   const body = jsonBody.body;
-  const parsed = cancelSchema.safeParse(body);
+  const parsed = deleteSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   if (parsed.data.confirmed !== true) {
-    return NextResponse.json({ error: "Cancelling a scheduled tax change has to be confirmed." }, { status: 400 });
+    return NextResponse.json({ error: "Deleting a tax period has to be confirmed." }, { status: 400 });
   }
 
   return answerWrite(() =>
-    cancelScheduledClubTaxChange({ effectiveFrom: parsed.data.effectiveFrom, actingMemberId: guard.session.user.id, request }));
+    deleteClubTaxPeriod({ effectiveFrom: parsed.data.effectiveFrom, actingMemberId: guard.session.user.id, request }));
 }

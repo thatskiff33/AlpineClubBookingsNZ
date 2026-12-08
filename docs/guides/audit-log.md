@@ -202,7 +202,7 @@ There are eleven, and each one belongs to exactly one AI Diagnostics area:
 
 | Category | What records there | Who can correlate it in AI Diagnostics |
 | --- | --- | --- |
-| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
+| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, the club's GST periods, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
 | `security` | Credentials, password and magic-link policy, PIN login, sign-in problems, AI Diagnostics use itself, and **sending a member a password reset or a setup invite**. Bulk role changes used to record here and are now `admin`, with the member-page equivalent | Support only |
 | `system` | Setup, backups, platform-level events | Support only |
 | `booking` | Member-facing and automatic booking events, **and the booking rules themselves** — booking policies, booking periods, age tiers, seasons and promotional codes | Support **+ Bookings** |
