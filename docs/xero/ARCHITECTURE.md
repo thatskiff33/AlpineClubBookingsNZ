@@ -3182,7 +3182,13 @@ document automatically** — that judgement stays with the operator.
    `status unknown`. For each payment whose active coverage diverges from the
    **cash refund-note target** — the provider-backed cash evidence of
    INV-PAY-050 (#2902) less refunds of late captures Xero never received
-   (`resolveRefundNoteEligibleCash`, `INV-PAY-110`, #3635), shown beside the
+   and (#4322) of any other capture the booking's invoice never received
+   (`findCapturesXeroNeverReceived`; a duplicate refunded before the invoice's
+   build is one, by the link's `paymentIntentIdsRefundedAtBuild`, written on
+   every new link, empty too, or for an older link without it by every refund
+   predating the create's queueing)
+   (`resolveRefundNoteEligibleCash`,
+   `INV-PAY-110`, #3635), shown beside the
    raw refunded mirror with the rule that produced it (`provider-ledger` /
    `legacy-mirror`) — the report lists
    every refund-note link (active/inactive, recorded or payload-recovered
@@ -3454,7 +3460,8 @@ What it counts as paid back, each answered by a refund note when all is well:
 
 Stated limits, all listing a payment rather than missing one: a link written
 before amounts were recorded counts as nothing; a refund of a late capture Xero
-never received deliberately has no note (`INV-PAY-110`); a review refunded by
+never received, or (#4322) of any capture the booking's invoice never received,
+deliberately has no note (`INV-PAY-110`); a review refunded by
 card counts twice (its task and its card refund), and one the booking was
 cancelled after was answered by the edit's note; an edit's Stripe card refund is answered by that payment's refund note, which
 this query counts (#3993); a bank or cash hand-back is still a modification

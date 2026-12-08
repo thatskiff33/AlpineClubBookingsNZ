@@ -33,6 +33,9 @@ const state = vi.hoisted(() => ({
 
 const RESOLVED_AT = new Date("2026-06-20T00:00:00.000Z");
 
+// #4322: no capture here is one the booking's invoice never received; the
+// classifier has its own suite and the real-PostgreSQL proof.
+vi.mock("@/lib/captures-xero-never-received", () => ({ findCapturesXeroNeverReceived: async () => new Map() }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     manualRefundTask: {
