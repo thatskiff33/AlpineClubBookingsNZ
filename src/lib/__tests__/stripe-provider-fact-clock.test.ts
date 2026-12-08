@@ -34,7 +34,7 @@ vi.mock("@/lib/club-format-settings", () => ({
   getClubFormat: async () => ({ currencyCode: "NZD", locale: "en-NZ" }),
 }));
 vi.mock("@/lib/member-money/internal/post", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/member-money/internal/post")>("@/lib/member-money/internal/post");
+  const actual = (await vi.importActual("@/lib/member-money/internal/post")) as typeof import("@/lib/member-money/internal/post");
   return { ...actual, postMemberMoneyEvent: (...args: unknown[]) => mockPostEvent(...args) };
 });
 
