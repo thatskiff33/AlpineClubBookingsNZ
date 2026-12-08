@@ -1,10 +1,10 @@
 /**
  * What one Stripe balance transaction is, to the member-money journal (#5069,
  * Ledger M8 PR 1b). The ONE home of the classification (`INV-SSOT`): the
- * clearing report reads it, and M8 PR 2's fee and payout postings are to read
- * it, never a copy.
+ * clearing report reads it, and M8 PR 2's fee and payout postings (#4520,
+ * `stripe-provider-postings.ts`) decide what to post from it, never a copy.
  *
- * Pure, and by Stripe id only: a transaction is matched to the journal through
+ * Pure but for `readStripeClassificationIds`, its one read, and by Stripe id only: a transaction is matched to the journal through
  * the event key its own ids name (`capture:<intent>` for an R06 capture,
  * `refund:<refund>` for an R12 refund, from `memberMoneyEventKeys`), to a
  * payment the app did not create through an `UnrecognisedStripePayment` row's
@@ -24,8 +24,15 @@
  * - `DISPUTE` (#4911 handles disputes), `PAYOUT`, `PAYOUT_FAILURE` (a payout
  *   the bank returned or Stripe cancelled), `ADJUSTMENT`, and `OTHER` (a Stripe
  *   fee charged on its own, or anything else).
+ *
+ * #4520 (M8 PR 2): a payout is matched to its R17 (`stripe-payout:<txn>`) and a
+ * payout returned to the return of it (`stripe-payout-return:<txn>`), each by the
+ * transaction's own id; and any transaction's fee to its R16
+ * (`stripe-fee:<txn>`), reported beside the class as `fee`. The classes are
+ * unchanged.
  */
 import { memberMoneyEventKeys } from "@/lib/member-money";
+import type { Prisma } from "@prisma/client";
 import type { StripeBalanceEvidenceRow } from "@/lib/stripe-balance-evidence";
 
 export const STRIPE_BALANCE_CLASSES = [
@@ -43,7 +50,7 @@ export const STRIPE_BALANCE_CLASSES = [
 export type StripeBalanceClass = (typeof STRIPE_BALANCE_CLASSES)[number];
 
 /** The stored fields classification reads: types and Stripe ids, never money or time. */
-export type StripeBalanceFacts = Pick<StripeBalanceEvidenceRow, "type" | "reportingCategory" | "sourceId" | "paymentIntentId" | "stripeRefundId">;
+export type StripeBalanceFacts = Pick<StripeBalanceEvidenceRow, "id" | "type" | "reportingCategory" | "sourceId" | "paymentIntentId" | "stripeRefundId">;
 
 /** What the database knows, by id. Each set holds only Stripe ids or journal event keys. */
 export interface StripeBalanceClassificationContext {
@@ -63,13 +70,49 @@ export interface StripeBalanceClassificationContext {
  */
 export type StripeBalanceJournalMatch = { eventKey: string; reversal: boolean };
 
-export type StripeBalanceClassification = { class: StripeBalanceClass; journal: StripeBalanceJournalMatch | null };
+/**
+ * `journal` is the item's own entry (an R06, R12, R17 or the return of an R17); `fee` is the R16 that posted the fee
+ * Stripe kept on this transaction, when the journal holds one.
+ */
+export type StripeBalanceClassification = { class: StripeBalanceClass; journal: StripeBalanceJournalMatch | null; fee: StripeBalanceJournalMatch | null };
 
 const CHARGE_TYPES = new Set(["charge", "payment"]);
 const REFUND_TYPES = new Set(["refund", "payment_refund"]);
 const REFUND_FAILURE_TYPES = new Set(["refund_failure", "payment_failure_refund"]);
+const PAYOUT_TYPES = new Set(["payout"]);
 const PAYOUT_FAILURE_TYPES = new Set(["payout_failure", "payout_cancel"]);
 const DISPUTE_CATEGORIES = new Set(["dispute", "dispute_reversal"]);
+
+/**
+ * The Stripe types a capture, a refund (or a refund failed later) and a payout returned carry, for a reader that must
+ * narrow by type in SQL before it classifies (#4520). Read off the sets above, never copied.
+ */
+export const STRIPE_TRANSACTION_TYPES = {
+  capture: [...CHARGE_TYPES] as readonly string[],
+  refund: [...REFUND_TYPES, ...REFUND_FAILURE_TYPES] as readonly string[],
+  payout: [...PAYOUT_TYPES] as readonly string[],
+  payoutFailure: [...PAYOUT_FAILURE_TYPES] as readonly string[],
+};
+
+/**
+ * The `UnrecognisedStripePayment` and `StripeDispute` ids among `ids` (intent, charge or source ids), as the
+ * classification context holds them: the one read the clearing report and the fee and payout postings share.
+ */
+export async function readStripeClassificationIds(
+  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute">,
+  ids: readonly string[],
+): Promise<Pick<StripeBalanceClassificationContext, "unrecognisedPaymentIds" | "disputeIds">> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return { unrecognisedPaymentIds: new Set(), disputeIds: new Set() };
+  const unrecognised = await db.unrecognisedStripePayment.findMany({
+    where: { OR: [{ stripePaymentIntentId: { in: wanted } }, { stripeChargeId: { in: wanted } }] }, select: { stripePaymentIntentId: true, stripeChargeId: true },
+  });
+  const disputes = await db.stripeDispute.findMany({ where: { stripeDisputeId: { in: wanted } }, select: { stripeDisputeId: true } });
+  return {
+    unrecognisedPaymentIds: new Set(unrecognised.flatMap((row) => [row.stripePaymentIntentId, row.stripeChargeId].filter((id): id is string => Boolean(id)))),
+    disputeIds: new Set(disputes.map((row) => row.stripeDisputeId)),
+  };
+}
 
 /** A key builder refuses an id it could not tell apart from another; such an id matches no journal event. */
 function keyOf(build: (id: string) => string, id: string | null | undefined): string | null {
@@ -85,12 +128,18 @@ export function classifyStripeBalanceTransaction(
   facts: StripeBalanceFacts,
   context: StripeBalanceClassificationContext,
 ): StripeBalanceClassification {
-  const is = (cls: StripeBalanceClass, journal: StripeBalanceJournalMatch | null = null): StripeBalanceClassification => ({ class: cls, journal });
-  const { type, reportingCategory, sourceId, paymentIntentId, stripeRefundId } = facts;
+  const { id, type, reportingCategory, sourceId, paymentIntentId, stripeRefundId } = facts;
+  /** An event the journal holds, by the key this transaction's own id names, or null. */
+  const own = (build: (id: string) => string): StripeBalanceJournalMatch | null => {
+    const eventKey = keyOf(build, id);
+    return eventKey && context.journalledEventKeys.has(eventKey) ? { eventKey, reversal: false } : null;
+  };
+  const fee = own(memberMoneyEventKeys.stripeFee);
+  const is = (cls: StripeBalanceClass, journal: StripeBalanceJournalMatch | null = null): StripeBalanceClassification => ({ class: cls, journal, fee });
 
   if (DISPUTE_CATEGORIES.has(reportingCategory) || (sourceId && context.disputeIds.has(sourceId))) return is("DISPUTE");
-  if (type === "payout") return is("PAYOUT");
-  if (PAYOUT_FAILURE_TYPES.has(type)) return is("PAYOUT_FAILURE");
+  if (PAYOUT_TYPES.has(type)) return is("PAYOUT", own(memberMoneyEventKeys.stripePayout));
+  if (PAYOUT_FAILURE_TYPES.has(type)) return is("PAYOUT_FAILURE", own(memberMoneyEventKeys.stripePayoutReturn));
   if (type === "adjustment") return is("ADJUSTMENT");
 
   // A journal match wins over an `UnrecognisedStripePayment` row: an intent the app created but could not match at

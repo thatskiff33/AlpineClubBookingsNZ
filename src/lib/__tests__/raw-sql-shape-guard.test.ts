@@ -120,6 +120,11 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // (documentRole, legacyKey) index, and the scan is one role's manifests, one
   // per primary invoice, paged 100 at a time.
   "src/lib/member-money/internal/primary-invoice-manifest.ts": 1,
+  // #4520 (M8 PR 2): the Stripe fee and payout candidates, an anti-join on the
+  // event key each fact would post (a computed key Prisma cannot join on). It
+  // returns only ids and kinds, decoded by `decodeRawRows`; the rows are read
+  // through the model. Each probe uses `MemberMoneyEvent.eventKey`'s unique index.
+  "src/lib/member-money/internal/provider-facts.ts": 1,
   // #4042: a group organiser hand-back's alert lease reads the database's own
   // `now()` - no Prisma model exposes the server clock, and stamping the lease
   // with each replica's clock would let a skewed one take over a live lease.

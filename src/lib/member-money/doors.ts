@@ -62,3 +62,7 @@ export { recordFailedLaterRefundReversalManifest } from "./internal/refund-note-
 export { recordCombinedGroupInvoiceManifest, releaseCombinedGroupInvoiceManifest } from "./internal/combined-group-invoice-manifest";
 // #4525 review: the payments cycle's sweep that releases a combined invoice's cover once its VOID has ended it.
 export { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "./internal/combined-group-invoice-manifest";
+
+// #4520 (M8 PR 2): Stripe fees (R16) and payouts (R17) from the balance evidence, each fact in its own short transaction.
+export { readStripeProviderFactCandidates, postStripeProviderFact, type StripeProviderFact } from "./internal/provider-facts";
+export { resolveStripeProviderFactClock } from "./internal/door-context";

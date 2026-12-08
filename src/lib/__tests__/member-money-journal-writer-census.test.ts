@@ -115,12 +115,17 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
   },
   // #5069 (M8 PR 1b): Stripe balance transactions matched to the journal by event key, and the clearing report.
   "src/lib/stripe-balance-classification.ts": {
-    reason: "classifies a Stripe balance transaction by the R06/R12 event key its ids name (the key builders; no read or write)",
+    reason: "classifies a Stripe balance transaction by the R06/R12/R16/R17 event key its ids name (the key builders; no read or write)",
     importOnly: false,
   },
   "src/lib/stripe-clearing-report.ts": {
     reason: "the read-only clearing report reads every Stripe clearing leg in its READ ONLY snapshot",
     importOnly: true,
+  },
+  // #4520: the switch refuses a payout start before the journal's first capture. It reads that event and posts nothing.
+  "src/lib/stripe-provider-posting-settings.ts": {
+    reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
+    importOnly: false,
   },
 };
 /**
@@ -183,6 +188,8 @@ const DOORS: Record<string, string> = {
   "src/lib/xero-group-settlement-invoices.ts": "M13: the combined group invoice's export manifest, after a kept bind, and replayed on its already-bound returns",
   "src/lib/xero-group-settlement-invoice-voids.ts": "M13: a combined group invoice's coverage released once Xero holds it void or holds no such invoice",
   "src/lib/payments-cron-runner.ts": "M13: the payments cycle's sweep releasing a combined invoice's coverage once its finished VOID ended it",
+  // #4520 (M8 PR 2): R16 and R17 from the stored Stripe balance evidence, each fact in its own short transaction.
+  "src/lib/stripe-provider-postings.ts": "R16 Stripe fees and R17 payouts and their returns, from the balance evidence, by the classification",
   // #4517 (M5b): the app's credit writers, through the credit doors. Outside spend, officer grants and merge stay out (M5c).
   "src/lib/member-credit.ts": "R09 grants, R10 applications, give-backs and restores, and an opening batch's R11 grants and their reversals",
   "src/lib/member-credit-age-up.ts": "R11 goodwill for an age-up credit, tagged age-up, with no person's approval",
@@ -255,8 +262,8 @@ const BOUNDARY = "src/lib/member-money/";
 const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
-/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), and M13's invoice, edit credit note, refund-note, capture-receipt, failed-later reversal and combined group invoice manifests (#4525). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications)\b/;
+/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), and M5b's credit doors (#4517). */
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's

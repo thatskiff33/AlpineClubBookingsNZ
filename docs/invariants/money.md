@@ -1341,3 +1341,27 @@ rows are never restored again. The verifier reports
 application, or a booking whose credit returned exceeds what was applied.
 Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`.
+
+## INV-MONEY-056
+
+The journal records a Stripe fee (R16) and a payout (R17) only from stored
+balance evidence, by the balance transaction's own id: `stripe-fee:<txn>`,
+`stripe-payout:<txn>`, `stripe-payout-return:<txn>`, never an amount or a time,
+so each posts once however often it is read. R16 posts the fee Stripe kept on
+a member capture or refund only once that item's R06 or R12 is in the journal,
+in the journal's currency: one Stripe fees leg per `fee_details` component,
+either side, against one Stripe clearing leg. Stripe's `tax` component is a fee
+leg, never member GST, and the postings stay off until that fee-GST treatment
+is confirmed. A different treatment is not a setting yet. R17 posts Dr Bank, Cr Stripe clearing for a payout's
+amount once its stored head is PAID, a manual payout included, and only when
+the payout was created on or after the instant frozen the first time these
+postings were turned on (that instant does not move), and its return the opposite only after
+that R17. A dispute, a payment the app did not create
+and a fee charged on its own post nothing. The plan builder refuses any other
+shape for a FEE or a provider-fact TRANSFER: no debtor, obligation or
+application. Each fact posts in its own short transaction with no lock. A plan
+refusal or a conflict is named in the run's result and the run goes on; any
+other error is raised after the facts already posted, and that cron row records
+a failure. Pins:
+`stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
+`stripe-clearing-report.test.ts`.

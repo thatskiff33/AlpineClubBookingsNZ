@@ -100,6 +100,7 @@
     "member-money:refund-reservations": "tsx --conditions=react-server scripts/member-money-refund-reservations.ts",
     "member-money:stripe-clearing": "tsx --conditions=react-server scripts/member-money-stripe-clearing.ts",
     "member-money:stripe-evidence": "tsx --conditions=react-server scripts/member-money-stripe-evidence.ts",
+    "member-money:stripe-postings": "tsx --conditions=react-server scripts/member-money-stripe-postings.ts",
     "member-money:verify": "tsx scripts/verify-member-money-journal.ts",
     "db:provision-roles": "tsx scripts/provision-database-roles.ts",
     "db:push": "prisma db push",

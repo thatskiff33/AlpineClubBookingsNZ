@@ -8,15 +8,16 @@ import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
  *
  * `kind` says what moved clearing, decided here beside the key builders so no
  * caller parses an event key: an R06 capture (`capture:<intent>`), an R12
- * refund (`refund:<refund>`), or anything else (a reversal of either, a capture
- * keyed by its row, a kept capture). `reversesEventKey` names the event a
+ * refund (`refund:<refund>`), an R16 fee (`stripe-fee:<txn>`, #4520), an R17
+ * payout or its return (`stripe-payout:<txn>`, `stripe-payout-return:<txn>`), or
+ * anything else (a reversal of any, a capture keyed by its row, a kept capture). `reversesEventKey` names the event a
  * reversal journal reversed, so a refund Stripe failed later can be matched to
  * the reversal of its R12.
  */
 export interface StripeClearingLeg {
   eventKey: string;
   reversesEventKey: string | null;
-  kind: "CAPTURE" | "REFUND" | "OTHER";
+  kind: "CAPTURE" | "REFUND" | "FEE" | "PAYOUT" | "OTHER";
   effectiveAt: Date;
   /** The journal's currency, as the journal stores it. */
   currency: string;
@@ -24,14 +25,20 @@ export interface StripeClearingLeg {
   amountCents: number;
 }
 
-const CAPTURE_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.capture);
-const REFUND_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.refund);
+/** Each prefix names one kind; none is a prefix of another (`stripe-payout:` is not of `stripe-payout-return:`). */
+const KIND_OF_PREFIX: ReadonlyArray<[string, StripeClearingLeg["kind"]]> = [
+  [eventKeyPrefixOf(memberMoneyEventKeys.capture), "CAPTURE"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.refund), "REFUND"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.stripeFee), "FEE"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.stripePayout), "PAYOUT"],
+  [eventKeyPrefixOf(memberMoneyEventKeys.stripePayoutReturn), "PAYOUT"],
+];
 
 /**
  * The journal side of classification, from the legs: the events that moved clearing, and the events a reversal
  * journal reversed. The one derivation, for the report and its tests.
  */
-export function journalKeysOfStripeClearingLegs(legs: readonly StripeClearingLeg[]) {
+export function journalKeysOfStripeClearingLegs(legs: readonly { eventKey: string; reversesEventKey: string | null }[]) {
   return {
     journalledEventKeys: new Set(legs.filter((leg) => !leg.reversesEventKey).map((leg) => leg.eventKey)) as ReadonlySet<string>,
     reversedEventKeys: new Set(legs.flatMap((leg) => (leg.reversesEventKey ? [leg.reversesEventKey] : []))) as ReadonlySet<string>,
@@ -57,7 +64,7 @@ export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, 
   return lines.map(({ side, amountCents, journal }) => {
     const eventKey = journal.event.eventKey;
     const reversesEventKey = journal.reverses?.event.eventKey ?? null;
-    const kind = reversesEventKey ? "OTHER" : eventKey.startsWith(CAPTURE_PREFIX) ? "CAPTURE" : eventKey.startsWith(REFUND_PREFIX) ? "REFUND" : "OTHER";
+    const kind = reversesEventKey ? "OTHER" : KIND_OF_PREFIX.find(([prefix]) => eventKey.startsWith(prefix))?.[1] ?? "OTHER";
     return { eventKey, reversesEventKey, kind, effectiveAt: journal.event.effectiveAt, currency: journal.currency, side, amountCents };
   });
 }
