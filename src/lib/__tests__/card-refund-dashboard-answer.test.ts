@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  decideDashboardRefunds,
+  dashboardRefundsHolding,
+  type DashboardDebtView,
+  type DashboardRefundView,
+  type LiveDashboardAnswer,
+} from "@/lib/card-refund-dashboard-answer";
+
+const CHARGE = "txn-charge";
+const RAISED = Date.parse("2026-06-30T12:00:00.750Z");
+const SECOND = Math.floor(RAISED / 1000);
+
+function refund(over: Partial<DashboardRefundView> = {}): DashboardRefundView {
+  return {
+    id: "re_dash",
+    amountCents: 4_000,
+    createdSeconds: SECOND,
+    outsideAppCounted: true,
+    refused: false,
+    ...over,
+  };
+}
+
+function debt(over: Partial<DashboardDebtView> = {}): DashboardDebtView {
+  return {
+    operationId: "op-1",
+    raisedAtMs: RAISED,
+    amountCents: 4_000,
+    slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: CHARGE }],
+    ...over,
+  };
+}
+
+function decide(
+  refunds: DashboardRefundView[],
+  debts: DashboardDebtView[],
+  existing: LiveDashboardAnswer[] = [],
+) {
+  return decideDashboardRefunds({ chargeId: CHARGE, refunds, debts, existing });
+}
+
+describe("one dashboard refund, one debt", () => {
+  it("adopts the unmarked slice when the amounts match and the refund is not before the debt", () => {
+    expect(decide([refund()], [debt()]).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: 0 });
+    // The same whole second as the raise still counts: the hold's comparison, not a later instant.
+    expect(decide([refund({ createdSeconds: SECOND })], [debt({ raisedAtMs: SECOND * 1000 + 999 })]).get("re_dash")).toEqual({
+      kind: "adopt",
+      operationId: "op-1",
+      sliceIndex: 0,
+    });
+  });
+
+  it("ignores a refund from before the debt, and it holds nobody", () => {
+    const early = refund({ createdSeconds: SECOND - 1 });
+    const decisions = decide([early], [debt()]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ignore" });
+    expect(dashboardRefundsHolding([early], [debt()], decisions).size).toBe(0);
+  });
+
+  it("asks, and does not adopt, when the amount is not the slice's", () => {
+    const partial = refund({ amountCents: 1_000 });
+    const decisions = decide([partial], [debt()]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+    expect(dashboardRefundsHolding([partial], [debt()], decisions).get("op-1")).toEqual(["re_dash"]);
+  });
+
+  it("does not adopt a slice already marked, and still asks while the debt is in the window", () => {
+    const marked = debt({ slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: CHARGE, markedRefundId: "re_other" }] });
+    expect(decide([refund()], [marked]).get("re_dash")).toEqual({ kind: "ask" });
+  });
+
+  it("ignores an app refund and a refused refund", () => {
+    expect(decide([refund({ outsideAppCounted: false })], [debt()]).get("re_dash")).toEqual({ kind: "ignore" });
+    expect(decide([refund({ refused: true, outsideAppCounted: false })], [debt()]).get("re_dash")).toEqual({ kind: "ignore" });
+  });
+
+  it("adopts the whole debt when it has no slice on this charge (an organiser plan names the child)", () => {
+    const organiser = debt({ slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: "child-key" }] });
+    expect(decide([refund()], [organiser]).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: null });
+  });
+
+  it("adopts the one slice of the matching amount and leaves the other", () => {
+    const two = debt({
+      amountCents: 6_000,
+      slices: [
+        { index: 0, amountCents: 2_000, paymentTransactionId: CHARGE },
+        { index: 1, amountCents: 4_000, paymentTransactionId: CHARGE },
+      ],
+    });
+    expect(decide([refund()], [two]).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: 1 });
+  });
+});
+
+describe("several debts or refunds are never ordered into a match", () => {
+  it("two equal debts are a question, including when they were raised in the same second", () => {
+    const first = debt({ operationId: "op-later-id", raisedAtMs: RAISED + 10 });
+    const second = debt({ operationId: "op-earlier-id", raisedAtMs: RAISED });
+    const decisions = decide([refund({ createdSeconds: SECOND + 1 })], [first, second]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+    const holding = dashboardRefundsHolding([refund({ createdSeconds: SECOND + 1 })], [first, second], decisions);
+    expect(holding.get("op-later-id")).toEqual(["re_dash"]);
+    expect(holding.get("op-earlier-id")).toEqual(["re_dash"]);
+  });
+
+  it("two equal refunds are not paired onto the one debt", () => {
+    const first = refund({ id: "re_a" });
+    const second = refund({ id: "re_b", createdSeconds: SECOND + 5 });
+    const decisions = decide([first, second], [debt()]);
+    expect(decisions.get("re_a")).toEqual({ kind: "ask" });
+    expect(decisions.get("re_b")).toEqual({ kind: "ask" });
+  });
+
+  it("two slices of the same amount on one debt are a question", () => {
+    const twins = debt({
+      slices: [
+        { index: 0, amountCents: 4_000, paymentTransactionId: CHARGE },
+        { index: 1, amountCents: 4_000, paymentTransactionId: CHARGE },
+      ],
+    });
+    expect(decide([refund()], [twins]).get("re_dash")).toEqual({ kind: "ask" });
+  });
+
+  it("a refund already answered is kept, and the other equal refund does not take that same debt", () => {
+    const kept = refund({ id: "re_kept" });
+    const open = refund({ id: "re_open" });
+    const existing: LiveDashboardAnswer[] = [{ stripeRefundId: "re_kept", answered: true, operationId: "op-1", sliceIndex: 0 }];
+    const decisions = decide([kept, open], [debt()], existing);
+    expect(decisions.get("re_kept")).toEqual({ kind: "keep" });
+    expect(decisions.get("re_open")).toEqual({ kind: "ask" });
+  });
+
+  it("an answer that a refund paid nothing does not take a debt away from another refund", () => {
+    const existing: LiveDashboardAnswer[] = [{ stripeRefundId: "re_none", answered: true, operationId: null, sliceIndex: null }];
+    expect(decide([refund()], [debt()], existing).get("re_dash")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: 0 });
+  });
+
+  it("an open question stays a question even when it has since become the only match", () => {
+    const existing: LiveDashboardAnswer[] = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }];
+    expect(decide([refund()], [debt()], existing).get("re_dash")).toEqual({ kind: "ask" });
+  });
+
+  it("a repeated id keeps the first decision", () => {
+    const decisions = decide([refund({ amountCents: 1_000 }), refund()], [debt()]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+  });
+});
+
+describe("an adopt holds nobody", () => {
+  it("does", () => {
+    const rows = [refund()];
+    const debts = [debt()];
+    expect(dashboardRefundsHolding(rows, debts, decide(rows, debts)).size).toBe(0);
+  });
+});
