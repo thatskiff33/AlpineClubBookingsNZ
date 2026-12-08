@@ -237,9 +237,10 @@ This file holds only the rules.
   with `deleteMany` before the signature is checked, and the claim succeeds
   only when one row is deleted.
 - **A backwards counter is refused and audited, and the stored counter stays.**
-  The stored counter is passed into verification. Zero followed by zero
-  succeeds. A higher counter is saved with `updateMany` where the id and the
-  counter still equal the verified value; a lost claim is refused and audited.
+  The library is given counter 0; the shared rule runs only after the
+  signature (`INV-AUTH-016`). Zero followed by zero succeeds. A higher
+  counter is saved with `updateMany` where the id and the counter still equal
+  the verified value; a lost claim is refused and audited.
   Audit metadata is the passkey name or credential id and the two counters,
   never the public key.
 
@@ -415,11 +416,12 @@ This file holds only the rules.
 - **The session comes from a one-minute ticket.** Only its hash is stored, and
   the row names the credential that signed. Issuing holds the member row lock.
   A second present deletes nothing.
-  Deleting the credential cascades its tickets, and spending the ticket checks
-  that credential. Verify does not mint the session. After
-  `refreshSessionToken`, kind `PASSKEY` and both verified flags are set only
-  while that credential remains and the session was not ended. This is the
-  officer challenge (`INV-AUTH-012`). It skips `/login/verify` and starts the
-  five-minute clock (`INV-AUTH-008`). Removing that passkey ends the session.
+  Deleting the credential cascades its tickets. Verify does not mint the
+  session. Spending it checks that credential. After `refreshSessionToken`,
+  kind `PASSKEY` and both verified flags
+  are set only while that credential remains. This is the officer challenge
+  and starts the five-minute clock (`INV-AUTH-012`, `INV-AUTH-008`), and it
+  skips `/login/verify`. Removing that passkey ends the session and an AI app
+  connection it approved (`INV-MCP-005`).
 - **Options and the check have separate address limiters,** 30 per 15 minutes
   each, not the password budget (`INV-AUTH-004`).

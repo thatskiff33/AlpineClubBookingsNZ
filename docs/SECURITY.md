@@ -711,8 +711,9 @@ after the passkey has already worked. Options and the check each allow 30
 attempts per 15 minutes per address. That limit is not the password
 throttle. Keys already saved keep working as a second step; they are not
 registered again. This sign-in starts the five-minute "Confirm it's you"
-clock. Deleting a passkey deletes the tickets it issued and ends the
-sessions that signed in with it. A factor reset does the same for every
+clock. Deleting a passkey deletes the tickets it issued, ends the
+sessions that signed in with it, and ends an AI app connection that
+sign-in approved. A factor reset does the same for every
 passkey on the account. A backwards counter is recorded only after the
 signature has been accepted.
 

@@ -10528,6 +10528,11 @@ model McpGrant {
   /// a required officer's older connection is refused until they connect it
   /// again.
   officerChallengeAnswered Boolean @default(false)
+  /// WebAuthnCredential row of a passkey sign-in that approved this connection
+  /// (#4614). Null for every other sign-in, and for a connection approved
+  /// before the column. Not a foreign key: the id has to remain after the
+  /// credential is deleted so a later refresh can see that it is gone.
+  passkeyCredentialId String?
   /// When an officer approved this connection on the screen that says the
   /// app can also act as an officer (ALP-719, owner decision #5305 item 1).
   /// Null for a member's approval and for any approval given before that

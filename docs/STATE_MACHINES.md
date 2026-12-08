@@ -6877,7 +6877,7 @@ ACTIVE -> REVOKED (app-revoked): app presents either token to /api/mcp/oauth/rev
 ACTIVE -> REVOKED (code-reuse): a used code is presented again, or the code's usedAt claim is lost
 ACTIVE -> REVOKED (refresh-reuse): a used refresh token is presented again, or its usedAt claim is lost
 ACTIVE -> EXPIRED (session-ended): on use or token issue, the session refresh ends the approving sign-in
-  (password changed, login disabled, maximum session age passed, member gone)
+  (password changed, login disabled, maximum session age passed, member gone, or the approving passkey removed)
 member deleted or merged away -> the member's connections are deleted with the row (no status written)
 module off -> no transition: requests answer 404 and the connection stays ACTIVE
 club policy refuses the holder (officers off, members off, unverified, kiosk) -> no transition: each use is refused until it allows them again

@@ -25,6 +25,8 @@ const LABEL = "WebAuthn passkey (#4617)";
 const MEMBER = "race-4617-member";
 
 let prisma: PrismaClient;
+/** Sees lock waits. The holder client has one connection, so it cannot observe itself. */
+let observer: PrismaClient;
 let webauthn: typeof import("@/lib/webauthn");
 let passkeySignIn: typeof import("@/lib/passkey-sign-in");
 
@@ -47,7 +49,12 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
       const own = new URL(url.toString());
       own.searchParams.set("application_name", "race-4617");
       prisma = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) });
-      await prisma.$connect();
+      const watching = new URL(RACE_DB_URL);
+      watching.searchParams.set("application_name", "race-4617-observer");
+      observer = new SeparatePrismaClient({
+        adapter: createPrismaPgAdapter(watching.toString()),
+      });
+      await Promise.all([prisma.$connect(), observer.$connect()]);
       webauthn = await import("@/lib/webauthn");
       passkeySignIn = await import("@/lib/passkey-sign-in");
 
@@ -71,6 +78,7 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
         await prisma.member.deleteMany({ where: { id: MEMBER } }).catch(() => undefined);
         await prisma.$disconnect().catch(() => undefined);
       }
+      if (observer) await observer.$disconnect().catch(() => undefined);
     });
 
     it("lets one of two concurrent challenge claims succeed", async () => {
@@ -218,10 +226,16 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
         memberId: MEMBER,
         credentialRowId: credential.id,
       });
-      await untilBlockedBy(prisma, [holderPid]);
-      release();
-      await holder;
-      expect(await issued).toBeNull();
+      let ticket: string | null = null;
+      try {
+        // The holder owns the one-connection client, so the wait is read elsewhere.
+        await untilBlockedBy(observer, [holderPid]);
+      } finally {
+        release();
+        await holder;
+        ticket = await issued;
+      }
+      expect(ticket).toBeNull();
       expect(
         await prisma.webAuthnSignInTicket.count({ where: { credentialId: credential.id } }),
       ).toBe(0);

@@ -142,7 +142,11 @@ only the rules.
   [`session-refresh.ts`](../../src/lib/session-refresh.ts), so a disabled
   login, a newer password, the maximum session age (`INV-AUTH-007`), role
   changes and the two-factor rules reach a connection by the same code. A
-  connection whose sign-in has ended is ended `session-ended`.
+  connection whose sign-in has ended is ended `session-ended`. A connection
+  approved from a passkey stores that credential's row id, not as a foreign
+  key, and `buildMcpGrantSession` copies it onto the token. Removing that
+  passkey ends the connection the same way, even when another passkey remains
+  (`INV-AUTH-016`). A password or magic-link approval stores none.
 - **`lastAuthenticatedAt` is never set on a connection's session.** Whenever
   `requireRecentAuth` reads the session (`INV-AUTH-008`), it refuses a
   connection. Fresh-proof routes are also permanent exclusions

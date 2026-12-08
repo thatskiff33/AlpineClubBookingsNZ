@@ -9,6 +9,7 @@ import {
   mcpApprovalDecisionSchema,
   resolveMcpApproval,
 } from "@/lib/mcp/approval";
+import { readApprovingPasskeyCredentialId } from "@/lib/mcp/approving-passkey";
 import { recordMcpAudit } from "@/lib/mcp/audit";
 import { listMcpConnectionsForMember } from "@/lib/mcp/grants";
 import { mcpConnectionMayNotManage, mcpModuleOffResponse } from "@/lib/mcp/http";
@@ -69,7 +70,10 @@ export async function POST(request: Request) {
   const limit = await checkRateLimit(rateLimiters.mcpApprove, user.id);
   if (!limit.success) return rateLimitedResponse(limit);
 
-  const approval = await resolveMcpApproval(parsed.data.params, user);
+  const approval = await resolveMcpApproval(parsed.data.params, {
+    ...user,
+    passkeyCredentialId: await readApprovingPasskeyCredentialId(),
+  });
   if (approval.kind === "refuse") {
     return NextResponse.json({ error: approval.message }, { status: 403 });
   }
@@ -91,6 +95,7 @@ export async function POST(request: Request) {
       sessionIssuedAt: approval.signIn.sessionIssuedAt,
       twoFactorVerified: approval.signIn.twoFactorVerified,
       officerChallengeAnswered: approval.signIn.officerChallengeAnswered,
+      passkeyCredentialId: approval.signIn.passkeyCredentialId,
       officerConsent,
     });
   } catch (err) {
