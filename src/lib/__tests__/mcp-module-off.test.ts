@@ -28,6 +28,7 @@ const { modules, touched, auth, guards, limits, recentAuth } = vi.hoisted(() => 
     requireActiveSession: vi.fn(),
     requireActiveSessionUser: vi.fn(),
     requireAdmin: vi.fn(),
+    TWO_FACTOR_REQUIRED_ERROR: "Two-factor verification required",
   },
   limits: { applyRateLimit: vi.fn(), checkRateLimit: vi.fn() },
   recentAuth: vi.fn(),

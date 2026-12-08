@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * would override an environment variable the club never touched.
  */
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({

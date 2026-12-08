@@ -16,6 +16,9 @@ const { mockAuth, mockRequireActiveSessionUser, mockGetXeroConsentUrl, mockHandl
     },
   }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
 }));

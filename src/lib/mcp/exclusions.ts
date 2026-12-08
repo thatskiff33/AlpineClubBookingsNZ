@@ -480,11 +480,12 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   },
   // AI Diagnostics answers a question with its own model.
   { reason: "site-helper", routes: ["POST /api/admin/ai-diagnostics/ask"] },
-  // Configuration bundles are zip files uploaded and downloaded.
+  // Configuration bundles are zip files. The export is on the fresh-proof list
+  // because it can include door codes. Planning and resealing do not hand the
+  // codes out.
   {
     reason: "needs-browser",
     routes: [
-      "POST /api/admin/config-transfer/export",
       "POST /api/admin/config-transfer/plan",
       "POST /api/admin/config-transfer/reseal",
     ],

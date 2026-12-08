@@ -3042,8 +3042,9 @@ mispricing a booking.
   by a re-read. The officer factor reset (`clearMemberSecondFactors`, from the
   Full Admin route and `pnpm run auth:reset-factors`) takes it, clears every
   factor and stamps `factorsResetAt` and `sessionsRevokedAt` (and, for a
-  required officer once officer sign-in is on, a missing grace stamp, in the
-  same `UPDATE`). Each enrolment
+  required officer once officer sign-in is on, sets grace to the earlier of
+  its current stamp and the reset, so a missing stamp is written and a stamp
+  that sits after the reset is pulled back, in the same `UPDATE`). Each enrolment
   writer (`enrollTwoFactor`, `replaceRecoveryCodes`,
   `verifyPasskeyRegistration`) takes it through `assertEnrolmentNotSuperseded`
   and refuses a session issued before the reset. `deletePasskey` takes it
@@ -3051,10 +3052,12 @@ mispricing a booking.
   required officer's last factors. Either order leaves no factor the old
   session added. No advisory key and no other row lock in those transactions,
   so INV-LOCK-001 and INV-LOCK-002 are not engaged; the grace start is a
-  separate set-if-null `UPDATE` with no lock. Proved on PostgreSQL by
-  `officer-two-factor.realdb.test.ts` (one grace stamp; a reset closes a
-  required officer's grace and leaves an ordinary member's first grace owed;
-  reset racing an enrolment).
+  separate set-if-null `UPDATE` with no lock, and an ahead reset writes that
+  stamp only while it is still null, for a required officer who does not yet
+  satisfy, and only while the stored reset is still the one that refresh read.
+  Proved on PostgreSQL by `officer-two-factor.realdb.test.ts` (one grace stamp;
+  a reset closes a required officer's grace and leaves an ordinary member's
+  first grace owed; reset racing an enrolment).
 
 #### Stored password cost upgrade (#5261)
 

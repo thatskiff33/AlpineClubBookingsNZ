@@ -13,6 +13,9 @@ const recoveryMocks = vi.hoisted(() => ({
   findMemberContactChangeMergeBlocker: vi.fn().mockResolvedValue(null),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     accessRoleDefinition: {

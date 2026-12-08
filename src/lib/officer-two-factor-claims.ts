@@ -13,6 +13,7 @@ import {
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
 import type { ClubTimeZone } from "@/lib/club-time";
+import { answersOfficerChallenge } from "@/lib/two-factor-challenge";
 import {
   officerGraceClosedByReset,
   officerGraceHasEnded,
@@ -75,6 +76,7 @@ export function buildOfficerTwoFactorClaims(input: {
   const closedByReset = officerGraceClosedByReset({
     graceStartedAt: input.graceStartedAt,
     factorsResetAt: input.factorsResetAt,
+    now: input.now,
   });
   if (closedByReset && input.factorsResetAt) {
     return {
@@ -149,6 +151,26 @@ export function signInChallengeOwed(user: {
   officerSignInChallenge?: boolean | null;
 }): boolean {
   return user.twoFactorRequired === true || user.officerSignInChallenge === true;
+}
+
+/**
+ * Whether a challenge this session passed earlier still stands at a refresh
+ * (#4620, INV-AUTH-012). The officer challenge can start mid-session: when
+ * officer sign-in is switched on, or a member becomes a required officer. A
+ * session that passed only the module's challenge with an emailed code, or
+ * before the session recorded which challenge it passed, has not answered
+ * it, so the refresh asks again rather than carrying the old pass forward.
+ * An AI app connection has no kind: it carries `officerChallengeAnswered`,
+ * recorded from the approving session (`McpGrant`).
+ */
+export function passedChallengeStillStands(input: {
+  officerSignInChallenge?: boolean | null;
+  twoFactorChallengeKind?: unknown;
+  officerChallengeAnswered?: unknown;
+}): boolean {
+  if (input.officerSignInChallenge !== true) return true;
+  if (input.officerChallengeAnswered === true) return true;
+  return answersOfficerChallenge(input.twoFactorChallengeKind);
 }
 
 /**

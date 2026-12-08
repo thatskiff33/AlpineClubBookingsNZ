@@ -10,7 +10,7 @@ import {
 } from "@/lib/family-invite-return-address";
 import { resolvePostLoginLandingPath } from "@/lib/post-login-landing";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
-import { memberHoldsRetiredRecoveryCodes } from "@/lib/two-factor";
+import { answersOfficerChallenge, memberHoldsRetiredRecoveryCodes } from "@/lib/two-factor";
 import { TwoFactorVerifyPanel } from "../two-factor-panels";
 
 export const metadata: Metadata = {
@@ -108,7 +108,11 @@ export default async function TwoFactorVerifyPage({
       enrolledMethod={session.user.twoFactorMethod}
       hasPasskey={session.user.hasPasskey === true}
       // An officer's challenge takes only an app, a passkey or a recovery code.
-      emailAccepted={session.user.officerSignInChallenge !== true}
+      emailAccepted={
+        session.user.officerSignInChallenge === true
+          ? answersOfficerChallenge("EMAIL")
+          : true
+      }
       recoveryCodesRetired={await memberHoldsRetiredRecoveryCodes(session.user.id)}
     />
   );

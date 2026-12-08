@@ -1,6 +1,6 @@
 import { type APIRequestContext, type BrowserContext, expect, test } from "../helpers/accessibility";
 
-import { loginPersona } from "../helpers/auth";
+import { loginPersona, proveRecentAuth } from "../helpers/auth";
 import { E2E_ADMIN, SECOND_LODGE, WAITLISTER } from "../helpers/fixtures";
 import {
   cancelMemberBookingsOnDate,
@@ -237,6 +237,9 @@ test("an exception raised at the second lodge is approved and executed AT that l
   // The queue reports the lodge the proposal was FROZEN against, not the club default.
   expect(queued?.lodgeId).toBe(lodgeBId);
 
+  // A listed step-up route (src/lib/step-up-routes.ts): the beforeAll sign-in
+  // may be more than five minutes old by now, so prove it again.
+  await proveRecentAuth(admin, E2E_ADMIN.email);
   const approved = await admin.patch(
     `/api/admin/booking-exception-requests/${request.id}`,
     {
