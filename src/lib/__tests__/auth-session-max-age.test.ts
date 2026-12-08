@@ -107,6 +107,7 @@ vi.mock("@/lib/two-factor", async (importOriginal) => {
   return {
     consumeTwoFactorSessionChallenge: mockConsumeTwoFactorSessionChallenge,
     twoFactorChallengeProofKind: actual.twoFactorChallengeProofKind,
+    answersOfficerChallenge: actual.answersOfficerChallenge,
   };
 });
 

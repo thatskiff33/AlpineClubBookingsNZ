@@ -66,7 +66,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       // The shipped compose file runs PostgreSQL in Pacific/Auckland, and these
       // columns are timestamp-without-zone, so a stamp taken from the
       // database's NOW() is stored as that zone's wall clock and reads back
-      // hours ahead (#4620). A startup `options` parameter on the URL does not
+      // 12 to 13 hours ahead (#4620). A startup `options` parameter on the URL does not
       // reach the pooled connection the shared race run actually writes on.
       // Set the zone on every checkout of the writer's own pool, then re-import
       // the writers against that client. The proof is the stored instant, not
@@ -209,7 +209,7 @@ let twoFactor: typeof import("@/lib/two-factor");
     });
 
     // #4620: the columns hold UTC without a zone. A stamp taken from the
-    // database's NOW() in a Pacific/Auckland session lands hours ahead, and a
+    // database's NOW() in a Pacific/Auckland session lands 12 to 13 hours ahead, and a
     // reset that far ahead refuses every new session until then.
     it("stamps the reset and the grace start at the app's instant, whatever the database's zone", async () => {
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
@@ -244,7 +244,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
       expect(stamped.factorsResetAt).toBeInstanceOf(Date);
       expect(stamped.graceStartedAt?.getTime()).toBe(stamped.factorsResetAt?.getTime());
-      expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(true);
+      expect(officerGrace.officerGraceClosedByReset({ ...stamped, now: new Date() })).toBe(true);
     });
 
     it("stamps no grace for a Full Admin reset under the module while officer sign-in is off", async () => {
@@ -267,7 +267,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       // Switch-on comes later than the reset; the frozen clock would not move.
       vi.setSystemTime(new Date(Date.now() + 60_000));
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
-      expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(false);
+      expect(officerGrace.officerGraceClosedByReset({ ...stamped, now: new Date() })).toBe(false);
     });
 
     it("keeps an earlier grace stamp when a required officer is reset", async () => {
@@ -280,7 +280,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       });
       const after = await officer.stampOfficerGraceStart(MEMBER);
       expect(after.graceStartedAt?.getTime()).toBe(first.graceStartedAt?.getTime());
-      expect(officerGrace.officerGraceClosedByReset(after)).toBe(true);
+      expect(officerGrace.officerGraceClosedByReset({ ...after, now: new Date() })).toBe(true);
     });
 
     it("still owes first grace to a member reset before the rule reached them", async () => {
@@ -300,7 +300,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
       expect(stamped.graceStartedAt).toBeInstanceOf(Date);
-      expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(false);
+      expect(officerGrace.officerGraceClosedByReset({ ...stamped, now: new Date() })).toBe(false);
     });
 
     it("leaves no factor when a reset races an enrolment from an older session", async () => {

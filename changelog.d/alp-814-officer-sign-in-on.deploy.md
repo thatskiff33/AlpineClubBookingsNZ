@@ -4,7 +4,9 @@ operator
 
 ## What to do
 
-Before the deploy, tell every Full Admin and every officer whose role can edit Finance or Support & System that from this release they must set up an authenticator app or a passkey, and that they have a grace period (14 days unless the club changed it under Admin, Login & Security) before the admin pages are held back until they do.
+Before or during the deploy, tell every Full Admin and every officer whose role can edit Finance or Support & System that from this release they must set up an authenticator app or a passkey, and that they have a grace period (14 days unless the club changed it under Admin, Login & Security) before the admin pages are held back until they do.
+
+A factor reset stored 12 to 13 hours ahead, from the hours before the deploy or from the old colour while it drains, does not cut that grace period short.
 
 Officers who already have an app or a passkey will be asked for it on their next request after the deploy, and at every sign-in from then on. An AI app they connected before the deploy stops working until they connect it again. Destructive admin actions will ask "Confirm it's you" when their last sign-in or confirmation is more than five minutes old.
 

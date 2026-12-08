@@ -183,7 +183,8 @@ What officers see after the deploy:
   their next request after the deploy, and an AI app connection they approved
   earlier must be approved again, after that app or passkey check.
 - **"Confirm it's you" before destructive admin actions** (restores,
-  credentials, roles, erasure, refunds, the member export and the others listed
+  credentials, roles, erasure, refunds, the member export, the configuration
+  export and the others listed
   in [Confirm it's you](SECURITY.md#confirm-its-you-4616)) when their last
   sign-in or confirmation is more than five minutes old. Before adding or
   removing a sign-in factor, every member, officer or not, confirms with an

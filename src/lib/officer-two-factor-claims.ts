@@ -13,7 +13,7 @@ import {
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
 import type { ClubTimeZone } from "@/lib/club-time";
-import type { TwoFactorChallengeProof } from "@/lib/two-factor";
+import { answersOfficerChallenge } from "@/lib/two-factor";
 import {
   officerGraceClosedByReset,
   officerGraceHasEnded,
@@ -76,6 +76,7 @@ export function buildOfficerTwoFactorClaims(input: {
   const closedByReset = officerGraceClosedByReset({
     graceStartedAt: input.graceStartedAt,
     factorsResetAt: input.factorsResetAt,
+    now: input.now,
   });
   if (closedByReset && input.factorsResetAt) {
     return {
@@ -153,18 +154,6 @@ export function signInChallengeOwed(user: {
 }
 
 /**
- * The session challenges that answer a required officer's challenge: their
- * app (including the code that sets one up), their passkey, or a recovery
- * code standing in for a lost one. An emailed code never does (INV-AUTH-012).
- */
-const OFFICER_CHALLENGE_KINDS = [
-  "TOTP",
-  "TOTP_ENROLMENT",
-  "PASSKEY",
-  "RECOVERY",
-] as const satisfies readonly TwoFactorChallengeProof[];
-
-/**
  * Whether a challenge this session passed earlier still stands at a refresh
  * (#4620, INV-AUTH-012). The officer challenge can start mid-session: when
  * officer sign-in is switched on, or a member becomes a required officer. A
@@ -181,7 +170,7 @@ export function passedChallengeStillStands(input: {
 }): boolean {
   if (input.officerSignInChallenge !== true) return true;
   if (input.officerChallengeAnswered === true) return true;
-  return (OFFICER_CHALLENGE_KINDS as readonly unknown[]).includes(input.twoFactorChallengeKind);
+  return answersOfficerChallenge(input.twoFactorChallengeKind);
 }
 
 /**

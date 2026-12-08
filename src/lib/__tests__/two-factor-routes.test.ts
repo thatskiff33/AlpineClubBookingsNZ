@@ -73,6 +73,8 @@ vi.mock("@/lib/email", () => ({
 }));
 
 vi.mock("@/lib/two-factor", () => ({
+  answersOfficerChallenge: (kind: unknown) =>
+    kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   createTwoFactorEmailCode: mocks.createTwoFactorEmailCode,
   enrollTwoFactor: mocks.enrollTwoFactor,
   recordTwoFactorFailure: mocks.recordTwoFactorFailure,

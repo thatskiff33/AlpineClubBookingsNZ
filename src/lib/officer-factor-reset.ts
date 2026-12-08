@@ -149,7 +149,7 @@ export async function clearMemberSecondFactors(params: {
     // The app's instant, read under the member's lock: these columns hold UTC
     // without a zone, and the database's NOW() is written in its own time zone
     // (Pacific/Auckland in the shipped compose file), which would put the
-    // reset hours ahead and refuse every new session until then (#4620).
+    // reset 12 to 13 hours ahead and refuse every new session until then (#4620).
     const resetAt = new Date();
     await tx.$executeRaw`
       UPDATE "Member"

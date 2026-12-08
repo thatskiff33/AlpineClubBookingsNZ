@@ -37,6 +37,28 @@ export const MCP_CONNECTION_REFUSAL_MESSAGES: Record<McpConnectionRefusal, strin
 export const MCP_APP_NOT_APPROVED_MESSAGE =
   "This app is no longer on the club's list of approved AI apps.";
 
+/** An older connection refused because the officer challenge is still unanswered. */
+export const MCP_CHALLENGE_RECONNECT_MESSAGE =
+  "Connect the app again from the club website.";
+
+const ACCOUNT_NEEDS_ATTENTION_MESSAGE =
+  "This account needs attention on the club website before the app can be used.";
+
+/** Matches `twoFactorRequiredResponse` in session-guards.ts. */
+const TWO_FACTOR_REQUIRED_ERROR = "Two-factor verification required";
+
+async function grantBlockedMessage(
+  blocked: Response,
+  user: Session["user"],
+): Promise<string> {
+  if (user.officerSignInChallenge !== true || user.twoFactorVerified === true) {
+    return ACCOUNT_NEEDS_ATTENTION_MESSAGE;
+  }
+  const body = (await blocked.clone().json().catch(() => null)) as { error?: unknown } | null;
+  if (body?.error === TWO_FACTOR_REQUIRED_ERROR) return MCP_CHALLENGE_RECONNECT_MESSAGE;
+  return ACCOUNT_NEEDS_ATTENTION_MESSAGE;
+}
+
 /**
  * The reason this person may not hold a connection, or null when they may.
  * A forced password change and an unmet two-factor requirement are not asked
@@ -84,7 +106,7 @@ export async function resolveMcpGrantUse(grant: McpGrantForSession): Promise<Mcp
   if (blocked) {
     return {
       ok: false,
-      message: "This account needs attention on the club website before the app can be used.",
+      message: await grantBlockedMessage(blocked, built.session.user),
     };
   }
 

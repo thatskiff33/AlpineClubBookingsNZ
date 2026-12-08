@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
 import { memberHasStoredPasskey } from "@/lib/webauthn";
 import {
+  answersOfficerChallenge,
   clearTwoFactorLockout,
   createTwoFactorSessionChallenge,
   getActiveTwoFactorLockout,
@@ -152,9 +153,12 @@ export async function getTwoFactorStatusPayload(
   return {
     required: signInChallengeOwed(session.user),
     verified: session.user.twoFactorVerified,
-    // False while an officer's challenge is owed: only an app, a passkey or
-    // a recovery code completes it (ALP-810).
-    emailAccepted: session.user.officerSignInChallenge !== true,
+    // False while an officer's challenge is owed and this kind does not answer
+    // it. An emailed code does not (ALP-810, INV-AUTH-012).
+    emailAccepted:
+      session.user.officerSignInChallenge === true
+        ? answersOfficerChallenge("EMAIL")
+        : true,
     enrolled: isSecondFactorEnrolled({
       twoFactorEnabled: member.twoFactorEnabled,
       hasPasskey,

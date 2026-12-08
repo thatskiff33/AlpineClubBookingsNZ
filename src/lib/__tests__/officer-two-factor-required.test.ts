@@ -13,6 +13,7 @@ import {
 import {
   officerGraceClosedByReset,
   officerGraceHasEnded,
+  officerGraceStartAfterAheadReset,
   officerTwoFactorGraceEnd,
   officerGraceDeadlineDate,
   formatOfficerGraceDeadline,
@@ -307,20 +308,106 @@ describe("officer grace (#4618)", () => {
   it("does not start another grace period after a reset", () => {
     const started = new Date("2026-03-01T23:00:00.000Z");
     const reset = new Date("2026-06-01T00:00:00.000Z");
+    const now = FROZEN_NOW;
     expect(
-      officerGraceClosedByReset({ graceStartedAt: started, factorsResetAt: reset }),
+      officerGraceClosedByReset({ graceStartedAt: started, factorsResetAt: reset, now }),
     ).toBe(true);
     // A required officer's reset writes a null stamp with the reset's own
-    // NOW(), so the two are equal and grace is closed.
+    // instant, so the two are equal and grace is closed.
     expect(
-      officerGraceClosedByReset({ graceStartedAt: reset, factorsResetAt: reset }),
+      officerGraceClosedByReset({ graceStartedAt: reset, factorsResetAt: reset, now }),
     ).toBe(true);
     expect(
-      officerGraceClosedByReset({ graceStartedAt: reset, factorsResetAt: started }),
+      officerGraceClosedByReset({ graceStartedAt: reset, factorsResetAt: started, now }),
     ).toBe(false);
     expect(
-      officerGraceClosedByReset({ graceStartedAt: null, factorsResetAt: null }),
+      officerGraceClosedByReset({ graceStartedAt: null, factorsResetAt: null, now }),
     ).toBe(false);
+  });
+
+  it("treats a reset still ahead of now as not having happened", () => {
+    const ahead = new Date(FROZEN_NOW.getTime() + 13 * 60 * 60 * 1000);
+    expect(
+      officerGraceClosedByReset({
+        graceStartedAt: FROZEN_NOW,
+        factorsResetAt: ahead,
+        now: FROZEN_NOW,
+      }),
+    ).toBe(false);
+    // The same instant still closes.
+    expect(
+      officerGraceClosedByReset({
+        graceStartedAt: FROZEN_NOW,
+        factorsResetAt: FROZEN_NOW,
+        now: FROZEN_NOW,
+      }),
+    ).toBe(true);
+
+    const placed = officerGraceStartAfterAheadReset({
+      now: FROZEN_NOW,
+      graceStartedAt: FROZEN_NOW,
+      factorsResetAt: ahead,
+    });
+    expect(placed?.getTime()).toBe(ahead.getTime() + 1);
+    expect(
+      officerGraceStartAfterAheadReset({
+        now: FROZEN_NOW,
+        graceStartedAt: null,
+        factorsResetAt: ahead,
+      })?.getTime(),
+    ).toBe(ahead.getTime() + 1);
+    expect(
+      officerGraceStartAfterAheadReset({
+        now: ahead,
+        graceStartedAt: FROZEN_NOW,
+        factorsResetAt: ahead,
+      }),
+    ).toBeNull();
+
+    // Once the clock passes the old stamp, grace that starts after it is the
+    // full period, not a close at the reset.
+    const after = buildOfficerTwoFactorClaims({
+      releaseEnabled: true,
+      policyEnabled: true,
+      graceDays: 14,
+      kiosk: false,
+      canLogin: true,
+      assignments: [assignment("ADMIN", null, null, null)],
+      twoFactorEnabled: true,
+      twoFactorMethod: "EMAIL",
+      hasPasskey: false,
+      graceStartedAt: placed,
+      factorsResetAt: ahead,
+      zone: ZONE,
+      now: new Date(ahead.getTime() + 60_000),
+    });
+    expect(after.shouldStampGrace).toBe(false);
+    expect(after.officerTwoFactorGraceEndsAt).toBe(
+      officerTwoFactorGraceEnd({ startedAt: placed!, graceDays: 14, zone: ZONE }).getTime(),
+    );
+    expect(officerClaimsAreGated(after, new Date(ahead.getTime() + 60_000))).toBe(false);
+
+    // And while the stamp is still ahead, the period is the 14 days from the
+    // grace already on the row, not the reset instant.
+    const during = buildOfficerTwoFactorClaims({
+      releaseEnabled: true,
+      policyEnabled: true,
+      graceDays: 14,
+      kiosk: false,
+      canLogin: true,
+      assignments: [assignment("ADMIN", null, null, null)],
+      twoFactorEnabled: true,
+      twoFactorMethod: "EMAIL",
+      hasPasskey: false,
+      graceStartedAt: FROZEN_NOW,
+      factorsResetAt: ahead,
+      zone: ZONE,
+      now: FROZEN_NOW,
+    });
+    expect(during.officerTwoFactorGraceEndsAt).toBe(
+      officerTwoFactorGraceEnd({ startedAt: FROZEN_NOW, graceDays: 14, zone: ZONE }).getTime(),
+    );
+    expect(officerClaimsAreGated(during, FROZEN_NOW)).toBe(false);
   });
 
   // #4618 review: an ordinary member reset before any officer role still gets
@@ -328,7 +415,7 @@ describe("officer grace (#4618)", () => {
   it("gives a member reset before promotion their first grace period", () => {
     const reset = new Date("2026-03-01T00:00:00.000Z");
     expect(
-      officerGraceClosedByReset({ graceStartedAt: null, factorsResetAt: reset }),
+      officerGraceClosedByReset({ graceStartedAt: null, factorsResetAt: reset, now: FROZEN_NOW }),
     ).toBe(false);
 
     const promoted = {

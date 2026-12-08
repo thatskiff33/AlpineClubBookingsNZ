@@ -10,9 +10,9 @@
 
   Officers who hold an app or a passkey are asked for it at every sign-in,
   even where two-factor sign-in is off for the rest of the club. Restores,
-  credentials, roles, erasure, refunds, the member export and the other
-  listed admin actions ask "Confirm it's you" when the last sign-in or
-  confirmation is more than five minutes old. Before adding or removing a
+  credentials, roles, erasure, refunds, the member export, the configuration
+  export and the other listed admin actions ask "Confirm it's you" when the
+  last sign-in or confirmation is more than five minutes old. Before adding or removing a
   sign-in factor, every member confirms with an app or passkey they already
   hold, or, holding neither, must have signed in within the last five minutes.
 
@@ -21,7 +21,7 @@
   `pnpm run auth:reset-factors -- --member <email>` on the server. See
   [Upgrading](../docs/UPGRADING.md) before you deploy.
 
-  Fixed: after a factor reset the member could not sign in again for about
+  Fixed: after a factor reset the member could not sign in again for 12 to
   13 hours, because the reset was time-stamped in the database's New Zealand
   time and read back as UTC. The reset and the start of an officer's grace
   period now use the app's clock.

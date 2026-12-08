@@ -31,18 +31,47 @@ export function clampOfficerTwoFactorGraceDays(value: unknown): number {
 
 /**
  * A reset does not start another grace period. True when a reset is recorded
- * at or after the grace stamp. A reset of a required officer writes the stamp
- * in the same transaction if it was still null, so the two are equal and
- * grace is closed. With no stamp the rule had not reached the member when they
- * were reset, so their first grace period is still owed: not closed.
+ * at or after the grace stamp, and that reset is not still ahead of `now`.
+ * A reset of a required officer writes the stamp in the same transaction if
+ * it was still null, so the two are equal and grace is closed. With no stamp
+ * the rule had not reached the member when they were reset, so their first
+ * grace period is still owed: not closed.
+ *
+ * A stamp later than `now` has not happened. The previous release wrote the
+ * database's `NOW()` in Pacific/Auckland into these UTC columns, so a reset
+ * just before this deploy, or on the old colour while it drains, reads 12 to
+ * 13 hours ahead (standard time or daylight time). Closing grace on that
+ * stamp would end it in those hours.
  */
 export function officerGraceClosedByReset(input: {
   graceStartedAt: Date | null;
   factorsResetAt: Date | null;
+  now: Date;
 }): boolean {
   if (!(input.factorsResetAt instanceof Date)) return false;
   if (!(input.graceStartedAt instanceof Date)) return false;
+  if (input.factorsResetAt.getTime() > input.now.getTime()) return false;
   return input.factorsResetAt.getTime() >= input.graceStartedAt.getTime();
+}
+
+/**
+ * Where grace has to start so a reset that is still ahead of `now` does not
+ * close it once the clock catches up. One millisecond after that reset: the
+ * reset then stays before grace started, and the officer keeps the full
+ * period. Null when the reset is absent or no longer ahead, and when grace
+ * is already after it.
+ */
+export function officerGraceStartAfterAheadReset(input: {
+  now: Date;
+  graceStartedAt: Date | null;
+  factorsResetAt: Date | null;
+}): Date | null {
+  if (!(input.factorsResetAt instanceof Date)) return null;
+  if (input.factorsResetAt.getTime() <= input.now.getTime()) return null;
+  const afterReset = new Date(input.factorsResetAt.getTime() + 1);
+  if (!(input.graceStartedAt instanceof Date)) return afterReset;
+  if (input.graceStartedAt.getTime() <= input.factorsResetAt.getTime()) return afterReset;
+  return null;
 }
 
 /** The exclusive end of grace. Days of 0 return the stamp itself. */

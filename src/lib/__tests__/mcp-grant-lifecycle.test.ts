@@ -45,6 +45,7 @@ import { DELETE as memberDelete } from "@/app/api/member/mcp-grants/[id]/route";
 import {
   MCP_APP_NOT_APPROVED_MESSAGE,
   MCP_CONNECTION_REFUSAL_MESSAGES,
+  MCP_CHALLENGE_RECONNECT_MESSAGE,
   resolveMcpGrantUse,
 } from "@/lib/mcp/connection-gate";
 import type { McpGrantForSession } from "@/lib/mcp/grant-session";
@@ -269,9 +270,39 @@ describe("resolveMcpGrantUse", () => {
       Response.json({ error: "Password change required" }, { status: 403 }),
     );
     const use = await resolveMcpGrantUse(grantForSession());
-    expect(use.ok).toBe(false);
+    expect(use).toEqual({
+      ok: false,
+      message: "This account needs attention on the club website before the app can be used.",
+    });
     // Not an end: the member can put it right and the connection works again.
     expect(grantById("a")?.status).toBe("ACTIVE");
+  });
+
+  it("tells a required officer to connect again when the approval did not answer the challenge", async () => {
+    buildSession.mockResolvedValue(
+      sessionFor({ officerSignInChallenge: true, twoFactorVerified: false }),
+    );
+    guards.requireActiveSessionUser.mockResolvedValue(
+      Response.json({ error: "Two-factor verification required" }, { status: 403 }),
+    );
+    await expect(resolveMcpGrantUse(grantForSession())).resolves.toEqual({
+      ok: false,
+      message: MCP_CHALLENGE_RECONNECT_MESSAGE,
+    });
+    expect(grantById("a")?.status).toBe("ACTIVE");
+  });
+
+  it("keeps the generic notice when that officer is stopped for another reason", async () => {
+    buildSession.mockResolvedValue(
+      sessionFor({ officerSignInChallenge: true, twoFactorVerified: false }),
+    );
+    guards.requireActiveSessionUser.mockResolvedValue(
+      Response.json({ error: "Password change required" }, { status: 403 }),
+    );
+    await expect(resolveMcpGrantUse(grantForSession())).resolves.toEqual({
+      ok: false,
+      message: "This account needs attention on the club website before the app can be used.",
+    });
   });
 
   it.each([

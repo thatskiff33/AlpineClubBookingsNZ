@@ -16,8 +16,9 @@ configure the `magicLink` and `googleLogin` modules you enable on
 [disclosure policy](../../SECURITY.md) for the wider security posture.
 
 Destructive admin actions — restore, credentials, roles, erasure, refunds, the
-member export, and the others listed with them — ask "Confirm it's you" when
-your last sign-in or confirmation is more than five minutes old. You enter the
+member export, the configuration export, and the others listed with them — ask
+"Confirm it's you" when your last sign-in or confirmation is more than five
+minutes old. You enter the
 code from your authenticator app, use your passkey, or type your password if
 you have neither. There is nothing to configure here, and the five minutes is
 not a setting. Adding or removing your own sign-in factor asks for your app or

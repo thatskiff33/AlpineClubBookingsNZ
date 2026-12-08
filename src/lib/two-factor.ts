@@ -405,6 +405,21 @@ const TWO_FACTOR_CHALLENGE_PROOFS = [
 
 export type TwoFactorChallengeProof = (typeof TWO_FACTOR_CHALLENGE_PROOFS)[number];
 
+/**
+ * Kinds that answer a required officer's sign-in challenge (INV-AUTH-012).
+ * An emailed code does not, including the code that sets one up.
+ */
+const OFFICER_CHALLENGE_ANSWERS = [
+  "TOTP",
+  "TOTP_ENROLMENT",
+  "PASSKEY",
+  "RECOVERY",
+] as const satisfies readonly TwoFactorChallengeProof[];
+
+export function answersOfficerChallenge(kind: unknown): boolean {
+  return (OFFICER_CHALLENGE_ANSWERS as readonly unknown[]).includes(kind);
+}
+
 function isTwoFactorChallengeProof(value: unknown): value is TwoFactorChallengeProof {
   return (TWO_FACTOR_CHALLENGE_PROOFS as readonly unknown[]).includes(value);
 }
