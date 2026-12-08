@@ -176,4 +176,3 @@ export function useCanOpenAdminPath(pathname: string): boolean | undefined {
 
   return canOpenAdminPath(session.user, pathname);
 }
-
