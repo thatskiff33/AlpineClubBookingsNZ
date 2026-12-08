@@ -9613,6 +9613,24 @@ queued on the advisory lock, ending with one record of the note; and the void
 path - the inbound void of the recorded note retires its link, coverage drops to
 $0 and the nightly follow-up undoes the refund and asks once.
 
+**A historical card refund the app never noted (#5269).** The same order
+records a credit note the treasurer has already raised in Xero for a card
+refund made before the app raised one itself
+(`recordHistoricalCardRefundNote`, in
+`xero-booking-repair-historical-card-refund-record.ts`). The Xero check
+(`verifyHandMadeRefundNote`, the note's amount at most the gap still to
+record) runs before the transaction. Inside it: `lock(1)` first, then the
+Payment row (`lockPaymentForRefundedTotal`), then the gap re-read. A note
+larger than what is left, a create row or a link that already records that
+note, or this payment's own link retired because Xero did not hold it, throws
+and writes nothing. A gap that has closed, or an action key whose figures
+have changed, writes nothing. The write is a succeeded, manually resolved
+refund-note row and the link (`writeHandMadeRefundNoteLink`). A Xero lock
+date cannot block it: nothing is created in Xero. After the commit the note
+is read once more (`reconcileHandMadeNoteAfterRecording`), outside any lock.
+No new advisory key. Registered site `recordHistoricalCardRefundNote#1`,
+beside `claimResolveRecordingRefundNote#1`.
+
 **The create's own late answer (#4426).** The create whose row this resolve
 records can still be waiting on Xero: a create stalled past the stale
 threshold, an officer pressed Mark failed, then Resolve by hand. Its Xero call

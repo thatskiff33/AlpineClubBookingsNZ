@@ -722,6 +722,32 @@ first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
 credit the app's records show still applied in Xero with nothing left to
 return it.
 
+### Card refunds missed before each one got a credit note
+
+A card refund on a bank transfer that was made before the app raised a credit
+note for each one can still leave Xero showing the money as received. The
+booking repair lists those refunds and does not create the note.
+
+```bash
+pnpm run xero:booking-repair --dry-run
+```
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` is a refund with no note of its own.
+Raise a credit note in Xero for the amount it names, against the invoice it
+names. When it says the date falls in a locked period, date the note in an
+open period. Then record the note you raised. A plain `--apply` does not do
+this, and one run records one note:
+
+```bash
+pnpm run xero:booking-repair --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
+```
+
+Run the dry run again. That refund should no longer be listed.
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means the payment's other credit notes
+may already cover the refund. Check the notes it names. If they do, do
+nothing. The owner runs this in production. An agent never does. The same
+steps are in `docs/MAINTENANCE.md` under "Reconcile booking and Xero records".
+
 ### Manage auto-grouping (Xero member grouping)
 
 1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the

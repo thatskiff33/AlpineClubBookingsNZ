@@ -1652,7 +1652,9 @@ _Legacy: settles tasks raised before #4317._
 - **Never for a historical refund.** Only a refund Stripe made since the
   marker migration finished qualifies (`madeSinceCardRefundNoteCutover`);
   none if the marker never finished, when the approval takes the one note. An
-  older one keeps its fold and the #4230 deploy note's list.
+  older one keeps its fold and the #4230 deploy note's list. The repair tool
+  lists those older refunds and records a credit note raised by hand; it
+  never raises one (#5269).
 - **No new term in a reader.** Coverage, gap, recount and the repair check
   (`INV-ADDPAY-043`) count its link; the hand-back cash reader never does. A voided one is
   never undone as a bank refund (`card-refund`, `INV-ADDPAY-042`).

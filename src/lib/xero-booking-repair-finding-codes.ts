@@ -79,6 +79,11 @@ export const XERO_BOOKING_REPAIR_FINDING_CODES = [
   "CASH_CREDIT_RETURN_FAILED",
   "CASH_CREDIT_SPEND_UNCONFIRMED",
   "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED",
+  // #5269 (`INV-ADDPAY-047`): a card refund on a bank transfer made before the
+  // app raised a note for each one. Report only when another note may already
+  // cover the payment; otherwise an officer records a note they raised by hand.
+  "HISTORICAL_CARD_REFUND_MAYBE_COVERED",
+  "HISTORICAL_CARD_REFUND_MISSING_NOTE",
 ] as const;
 
 export type XeroBookingRepairFindingCode =

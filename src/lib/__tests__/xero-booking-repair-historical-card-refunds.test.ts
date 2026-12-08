@@ -1,0 +1,446 @@
+/**
+ * #5269: a card refund on a bank transfer made before the app raised a note
+ * for each one. The repair lists it, and recording a note the treasurer
+ * already raised in Xero writes once and then lists nothing.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { applyLinkMetadataMerge, isLinkMetadataMergeStatement, readLinkMetadataMerge } from "./support/xero-link-metadata-merge-double";
+import { matchesWhere, type WhereInput } from "./support/prisma-where";
+
+const harness = vi.hoisted(() => ({
+  getCreditNotes: vi.fn(),
+  getInvoice: vi.fn(),
+  cutoverSeconds: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000),
+  lockFail: false,
+  periodLockDate: null as Date | null,
+  endOfYearLockDate: null as Date | null,
+  reconcile: vi.fn(async () => ({})),
+  prisma: {} as Record<string, unknown>,
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: harness.prisma }));
+vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/xero-api-client", () => ({
+  getAuthenticatedXeroClient: vi.fn(async () => ({
+    xero: { accountingApi: { getCreditNotes: harness.getCreditNotes, getInvoice: harness.getInvoice } },
+    tenantId: "tenant",
+  })),
+  callXeroApi: (call: () => unknown) => call(),
+}));
+vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: (id: string) => harness.reconcile(id) }));
+vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: vi.fn() }));
+vi.mock("@/lib/card-refund-own-note-share", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/card-refund-own-note-share");
+  return { ...actual, cardRefundNoteCutoverSeconds: async () => harness.cutoverSeconds };
+});
+vi.mock("@/lib/xero-organisation", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/xero-organisation");
+  return {
+    ...actual,
+    getXeroLockDates: async () => {
+      if (harness.lockFail) throw new Error("xero down");
+      return { periodLockDate: harness.periodLockDate, endOfYearLockDate: harness.endOfYearLockDate };
+    },
+  };
+});
+vi.mock("@/lib/club-time-zone-runtime", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/club-time-zone-runtime");
+  const { requireClubTimeZone } = await import("@/lib/club-time/zone");
+  return { ...actual, readClubTimeZoneOutsideRequest: async () => requireClubTimeZone("Pacific/Auckland") };
+});
+
+type Row = Record<string, unknown> & { id: string };
+
+const LINK_COLUMNS = {
+  localModel: null, localId: null, xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null,
+  role: null, active: true, metadata: null, createdAt: null as Date | null,
+};
+const OPERATION_COLUMNS = {
+  direction: null, entityType: null, operationType: null, localModel: null, localId: null, status: null, queueType: null,
+  requestPayload: null, responsePayload: null, correlationKey: null, idempotencyKey: null, xeroObjectType: null,
+  xeroObjectId: null, xeroObjectNumber: null, manuallyResolvedAt: null, manuallyResolvedReason: null,
+  manuallyResolvedById: null, replayable: null, startedAt: null, completedAt: null, createdAt: null as Date | null,
+};
+
+function table() {
+  const rows: Row[] = [];
+  let seq = 0;
+  const nextId = () => `row-${++seq}`;
+  const project = (row: Row, select?: Record<string, unknown>): Record<string, unknown> => {
+    if (!select) return { ...row };
+    const out: Record<string, unknown> = {};
+    for (const [key, spec] of Object.entries(select)) {
+      if (spec === true) out[key] = row[key];
+      else if (spec && typeof spec === "object" && "select" in spec) {
+        const child = row[key];
+        out[key] = child && typeof child === "object" ? project(child as Row, (spec as { select: Record<string, unknown> }).select) : child ?? null;
+      }
+    }
+    return out;
+  };
+  const sort = (matched: Row[], orderBy: unknown): Row[] => {
+    const orders = Array.isArray(orderBy) ? orderBy : [orderBy];
+    return [...matched].sort((left, right) => {
+      for (const item of orders) {
+        const [key, dir] = Object.entries(item as Record<string, string>)[0]!;
+        const av = left[key];
+        const bv = right[key];
+        if (av === bv) continue;
+        const a = av instanceof Date ? av.getTime() : av;
+        const b = bv instanceof Date ? bv.getTime() : bv;
+        const less = (a as number) < (b as number) || (typeof a === "string" && typeof b === "string" && a < b);
+        const cmp = less ? -1 : 1;
+        return dir === "desc" ? -cmp : cmp;
+      }
+      return 0;
+    });
+  };
+  const where = (row: Row, filter: unknown) => !filter || matchesWhere(row, filter as WhereInput);
+  return {
+    rows,
+    async findMany(args: { where?: unknown; select?: Record<string, unknown>; orderBy?: unknown } = {}) {
+      let matched = rows.filter((row) => where(row, args.where));
+      if (args.orderBy) matched = sort(matched, args.orderBy);
+      return matched.map((row) => project(row, args.select));
+    },
+    async findFirst(args: { where?: unknown; select?: Record<string, unknown>; orderBy?: unknown } = {}) {
+      const [first] = await this.findMany(args);
+      return first ?? null;
+    },
+    async findUnique(args: { where: unknown; select?: Record<string, unknown> }) {
+      const found = rows.filter((row) => where(row, args.where));
+      return found[0] ? project(found[0], args.select) : null;
+    },
+    async findUniqueOrThrow(args: { where: unknown; select?: Record<string, unknown> }) {
+      const found = await this.findUnique(args);
+      if (!found) throw new Error("record not found");
+      return found;
+    },
+    async count(args: { where?: unknown } = {}) {
+      return rows.filter((row) => where(row, args.where)).length;
+    },
+    async create(args: { data: Record<string, unknown>; select?: Record<string, unknown> }) {
+      const row = { id: nextId(), createdAt: new Date(), ...args.data } as Row;
+      rows.push(row);
+      return project(row, args.select);
+    },
+    async createMany(args: { data: Record<string, unknown>[]; skipDuplicates?: boolean }) {
+      let count = 0;
+      for (const data of args.data) {
+        const row = { id: nextId(), createdAt: new Date(), ...data } as Row;
+        if (args.skipDuplicates) {
+          const key = ["localModel", "localId", "xeroObjectType", "xeroObjectId", "role"];
+          const exists = rows.some((existing) => key.every((part) => existing[part] === row[part]));
+          if (exists) continue;
+        }
+        rows.push(row);
+        count += 1;
+      }
+      return { count };
+    },
+    async updateMany(args: { where: unknown; data: Record<string, unknown> }) {
+      let count = 0;
+      for (const row of rows) {
+        if (!where(row, args.where)) continue;
+        Object.assign(row, args.data);
+        count += 1;
+      }
+      return { count };
+    },
+    async upsert(args: { where: unknown; create: Record<string, unknown>; update: Record<string, unknown> }) {
+      const found = rows.find((row) => where(row, args.where));
+      if (found) {
+        Object.assign(found, args.update);
+        return { ...found };
+      }
+      const row = { id: nextId(), createdAt: new Date(), ...args.create } as Row;
+      rows.push(row);
+      return { ...row };
+    },
+  };
+}
+
+const links = table();
+const operations = table();
+const payments = table();
+const refunds = table();
+const tasks = table();
+const recoveries = table();
+
+function executeRaw(template: TemplateStringsArray, ...values: unknown[]) {
+  if (!isLinkMetadataMergeStatement(template)) return 1;
+  const merge = readLinkMetadataMerge(values);
+  const row = links.rows.find((candidate) => candidate.id === merge.linkId);
+  if (row) row.metadata = applyLinkMetadataMerge(row.metadata, merge);
+  return 1;
+}
+
+const memory = {
+  payment: payments,
+  paymentRefund: refunds,
+  xeroObjectLink: links,
+  xeroSyncOperation: operations,
+  manualRefundTask: tasks,
+  paymentRecoveryOperation: recoveries,
+  $executeRaw: executeRaw,
+  $queryRaw: async () => {
+    throw new Error("this test does not run raw reads");
+  },
+};
+const db = memory as typeof memory & {
+  $transaction: (fn: (tx: typeof memory) => Promise<unknown>) => Promise<unknown>;
+};
+db.$transaction = async (fn) => fn(db);
+Object.assign(harness.prisma, db);
+
+const { historicalCardRefundRepair } = await import("@/lib/xero-booking-repair-historical-card-refunds");
+const { assertHistoricalCardRefundRecording, recordHistoricalCardRefundNote } = await import(
+  "@/lib/xero-booking-repair-historical-card-refund-record"
+);
+const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+const { ManualBookingPaymentError } = await import("@/lib/manual-booking-payment-error");
+
+const PAYMENT_ID = "pay-1";
+const REFUND_ID = "re_hist";
+const INTENT = "pi-1";
+const INVOICE_ID = "inv-1";
+const SCOPE = { bookingId: "book-1", paymentId: PAYMENT_ID };
+
+function blank(columns: Record<string, unknown>, data: Record<string, unknown>): Row {
+  return { id: "unused", ...columns, ...data } as Row;
+}
+
+function reset() {
+  for (const model of [links, operations, payments, refunds, tasks, recoveries]) model.rows.length = 0;
+  harness.lockFail = false;
+  harness.periodLockDate = null;
+  harness.endOfYearLockDate = null;
+  harness.cutoverSeconds = Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000);
+  harness.reconcile.mockClear();
+  harness.getCreditNotes.mockReset();
+  harness.getInvoice.mockReset();
+  harness.getInvoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-sam" } }] } });
+  payments.rows.push(blank(LINK_COLUMNS, {
+    id: PAYMENT_ID,
+    source: "INTERNET_BANKING",
+    xeroInvoiceId: INVOICE_ID,
+    xeroInvoiceNumber: "INV-9",
+    xeroRefundCreditNoteId: null,
+    booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
+  }));
+  refunds.rows.push(blank(OPERATION_COLUMNS, {
+    id: "refund-row",
+    paymentId: PAYMENT_ID,
+    stripeRefundId: REFUND_ID,
+    stripePaymentIntentId: INTENT,
+    amountCents: 5_000,
+    status: "succeeded",
+    stripeCreatedAt: new Date("2026-01-15T00:00:00.000Z"),
+    createdAt: new Date("2026-01-15T00:00:00.000Z"),
+  }));
+  links.rows.push(blank(LINK_COLUMNS, {
+    id: "sweep",
+    localModel: "Payment",
+    localId: PAYMENT_ID,
+    xeroObjectType: "PAYMENT",
+    xeroObjectId: "xero-pay",
+    role: "CREDIT_RELEASE_PAYMENT",
+    active: true,
+    metadata: { invoiceId: INVOICE_ID, amountCents: 5_000, paymentIntentId: INTENT, notesRefunds: true },
+    createdAt: new Date("2026-01-16T00:00:00.000Z"),
+  }));
+}
+
+function liveNote(over: Record<string, unknown> = {}) {
+  return {
+    creditNoteID: "cn-1",
+    creditNoteNumber: "CN-1",
+    status: "AUTHORISED",
+    type: "ACCRECCREDIT",
+    total: 50,
+    updatedDateUTC: new Date("2026-02-01T00:00:00.000Z"),
+    contact: { contactID: "contact-sam" },
+    allocations: [{ invoice: { invoiceID: INVOICE_ID } }],
+    ...over,
+  };
+}
+
+function addLink(data: Record<string, unknown>) {
+  links.rows.push(blank(LINK_COLUMNS, { id: `link-${links.rows.length}`, createdAt: new Date(), ...data }));
+}
+
+function addOperation(data: Record<string, unknown>) {
+  operations.rows.push(blank(OPERATION_COLUMNS, { id: `op-${operations.rows.length}`, createdAt: new Date(), ...data }));
+}
+
+async function report() {
+  return historicalCardRefundRepair(SCOPE, memory as never, CLUB_FORMAT_TEST);
+}
+
+describe("historical card refunds on the booking repair (#5269)", () => {
+  beforeEach(() => {
+    reset();
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
+  });
+
+  it("lists a missed refund as a missing note, with the booking, invoice, amount and club date", async () => {
+    const found = await report();
+    expect(found.findings).toHaveLength(1);
+    expect(found.findings[0]).toMatchObject({
+      code: "HISTORICAL_CARD_REFUND_MISSING_NOTE",
+      safeToAutoApply: false,
+      details: {
+        bookingId: "book-1",
+        paymentId: PAYMENT_ID,
+        stripeRefundId: REFUND_ID,
+        invoiceId: INVOICE_ID,
+        invoiceNumber: "INV-9",
+        amountCents: 5_000,
+        refundAmountCents: 5_000,
+        clubDate: "2026-01-15",
+        periodLocked: false,
+      },
+    });
+    expect(found.actions).toHaveLength(1);
+    expect(found.actions[0]?.safeToAutoApply).toBe(false);
+    expect(found.actions[0]?.key).toMatch(/^record:historical-card-refund-note:re_hist:/);
+  });
+
+  it("lists nothing once the refund has a note of its own", async () => {
+    addOperation({
+      direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID,
+      xeroObjectId: "cn-own", requestPayload: { cardRefundId: REFUND_ID, queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 },
+      correlationKey: "own",
+    });
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-own", xeroObjectNumber: "CN-OWN",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
+    });
+    expect((await report()).findings).toEqual([]);
+  });
+
+  it("reports a payment whose other notes already cover the refund, with no action", async () => {
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-canon", xeroObjectNumber: "CN-CANON",
+      role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
+    });
+    const found = await report();
+    expect(found.actions).toEqual([]);
+    expect(found.findings).toHaveLength(1);
+    expect(found.findings[0]?.code).toBe("HISTORICAL_CARD_REFUND_MAYBE_COVERED");
+    expect(found.findings[0]?.summary).toContain("CN-CANON");
+    expect(found.findings[0]?.summary).toContain("$50.00");
+  });
+
+  it("ignores a refund made after the cutover, and a late capture", async () => {
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-07-01T00:00:00.000Z");
+    expect((await report()).findings).toEqual([]);
+    refunds.rows[0]!.stripeCreatedAt = new Date("2026-01-15T00:00:00.000Z");
+    tasks.rows.push(blank(OPERATION_COLUMNS, {
+      id: "task-late", paymentId: PAYMENT_ID, lateCaptureApprovalIntentId: INTENT, reason: null, status: "OPEN",
+    }));
+    expect((await report()).findings).toEqual([]);
+  });
+
+  it("says a refund on the lock date must be dated in an open period, in the locked-period sentence", async () => {
+    harness.periodLockDate = new Date("2026-01-15T00:00:00.000Z");
+    const found = await report();
+    expect(found.findings[0]?.details).toMatchObject({ periodLocked: true, clubDate: "2026-01-15" });
+    expect(found.findings[0]?.summary).toContain("Xero refused because the date falls in a period that has been locked.");
+    expect(found.findings[0]?.summary).toContain("Date the credit note in an open period.");
+    harness.periodLockDate = new Date("2026-01-14T00:00:00.000Z");
+    const open = await report();
+    expect(open.findings[0]?.details).toMatchObject({ periodLocked: false });
+    expect(open.findings[0]?.summary).not.toContain("locked");
+  });
+
+  it("still lists the refund when the lock date cannot be read", async () => {
+    harness.lockFail = true;
+    const found = await report();
+    expect(found.findings[0]?.details).toMatchObject({ periodLocked: false, lockDateKnown: false });
+    expect(found.findings[0]?.summary).toContain("lock date could not be read");
+  });
+
+  it("records the hand-made note, then a second run lists nothing and writes nothing more", async () => {
+    const first = await report();
+    const action = { ...first.actions[0]! };
+    await recordHistoricalCardRefundNote({ action, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST });
+    expect(action.status).toBe("applied");
+    expect(action.resultMessage).toContain("CN-1");
+    expect(operations.rows).toHaveLength(1);
+    expect(operations.rows[0]).toMatchObject({
+      status: "SUCCEEDED",
+      queueType: "REFUND_CREDIT_NOTE",
+      xeroObjectId: "cn-1",
+      replayable: false,
+      requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, cardRefundId: REFUND_ID, refundMethod: "card" },
+    });
+    expect(harness.reconcile).toHaveBeenCalledWith("cn-1");
+    const again = await report();
+    expect(again.findings).toEqual([]);
+    await recordHistoricalCardRefundNote({ action, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST });
+    expect(action.status).toBe("skipped");
+    expect(operations.rows).toHaveLength(1);
+    const notes = links.rows.filter((row) => row.role === "REFUND_CREDIT_NOTE" && row.xeroObjectId === "cn-1");
+    expect(notes).toHaveLength(1);
+  });
+
+  it("refuses a note larger than the gap, one already recorded, a voided one, one on the wrong invoice, and a retired one", async () => {
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ total: 80 })] } });
+    const oversized = await reportThenAction();
+    await expect(recordHistoricalCardRefundNote({ action: oversized, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toBeInstanceOf(ManualBookingPaymentError);
+    await expect(recordHistoricalCardRefundNote({ action: oversized, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/not at most/);
+    expect(operations.rows).toHaveLength(0);
+
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
+    addLink({
+      localModel: "Payment", localId: "pay-other", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
+      active: true, metadata: { amountCents: 5_000, status: "AUTHORISED" },
+    });
+    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/already recorded/);
+    links.rows.pop();
+
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ status: "VOIDED" })] } });
+    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/voided/);
+
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote({ allocations: [{ invoice: { invoiceID: "inv-other" } }] })] } });
+    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/another invoice/);
+
+    harness.getCreditNotes.mockResolvedValue({ body: { creditNotes: [liveNote()] } });
+    addLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-1", role: "REFUND_CREDIT_NOTE",
+      active: false, metadata: { retiredNotFoundInXero: { tenantId: "tenant", actorId: "officer" } },
+    });
+    await expect(recordHistoricalCardRefundNote({ action: await reportThenAction(), creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST })).rejects.toThrow(/cannot record this refund/);
+    expect(operations.rows).toHaveLength(0);
+  });
+
+  it("refuses, inside the lock, a note that no longer fits because the gap shrank", async () => {
+    harness.getCreditNotes.mockImplementation(async () => {
+      addLink({
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn-canon", xeroObjectNumber: "CN-CANON",
+        role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 4_000, status: "AUTHORISED" },
+      });
+      return { body: { creditNotes: [liveNote()] } };
+    });
+    const found = await report();
+    await expect(
+      recordHistoricalCardRefundNote({ action: { ...found.actions[0]! }, creditNoteNumber: "CN-1", format: CLUB_FORMAT_TEST }),
+    ).rejects.toThrow(/more than the .* still to record/);
+    expect(operations.rows).toHaveLength(0);
+  });
+
+  it("requires exactly one historical action and the note's number, and a plain apply never supplies them", () => {
+    const key = "record:historical-card-refund-note:re_hist:abc";
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key, `${key}-2`], creditNoteNumber: "CN-1" })).toThrow(/one historical/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "  " })).toThrow(/--credit-note-number/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [], creditNoteNumber: "CN-1" })).toThrow(/only used with one historical/);
+    expect(() => assertHistoricalCardRefundRecording({ apply: false, actionKeys: [], creditNoteNumber: undefined })).not.toThrow();
+    expect(() => assertHistoricalCardRefundRecording({ apply: true, actionKeys: [key], creditNoteNumber: "CN-1" })).not.toThrow();
+  });
+});
+
+async function reportThenAction() {
+  const found = await report();
+  return { ...found.actions[0]! };
+}

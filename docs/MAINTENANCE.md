@@ -1599,6 +1599,35 @@ with no payment recorded and no card wait. The existing outbox worker sends it
 and the organiser notice; reconciliation records the organiser's transfer.
 Dry run makes only local reads and raises no invoice, email or contact.
 
+**Card refunds made before each one got its own note (#5269).** A refund of a
+card payment for credit already used in Xero, made before the app raised a
+credit note for each such refund, still leaves Xero showing that money as
+received. The dry run lists each one. It never creates the credit note.
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
+invoice, the refund, the amount and the club date of a refund that has no
+note of its own, and an amount still uncovered on the payment. Raise that
+credit note in Xero yourself, against that invoice, for that amount. When the
+finding says the date falls in a locked period, date the note in an open
+period. Then record the note you raised:
+
+```bash
+pnpm run xero:booking-repair --dry-run
+pnpm run xero:booking-repair --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>'
+pnpm run xero:booking-repair --dry-run
+```
+
+A plain `--apply` never records one of these, and a run records only one.
+The key includes the figures from the dry run; if they have changed, apply
+writes nothing and the next dry run prints a new key. The second dry run no
+longer lists a refund once its note is recorded.
+
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means the payment's credit notes
+already add up to at least everything refunded on it. The finding names those
+notes. If they already account for the refund, do nothing: another note would
+credit it twice. The owner runs this command in production. An agent never
+does.
+
 **A supplementary invoice is only offered when the main invoice went out
 FIRST (#3199).** When a booking edit adds money the club normally raises a small
 extra Xero invoice for the difference, and whether that is right depends on
