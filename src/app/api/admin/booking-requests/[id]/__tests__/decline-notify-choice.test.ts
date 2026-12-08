@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
   serializeBookingRequestForAdmin: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.requireAdmin }));
 vi.mock("@/lib/booking-request", () => {
   // The route uses `err instanceof BookingRequestError`; a minimal class keeps

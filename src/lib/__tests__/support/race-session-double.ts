@@ -16,7 +16,24 @@ const registry = globalThis as typeof globalThis & { __raceSession?: { current: 
 
 export const raceSession: { current: RaceSession | null } = (registry.__raceSession ??= { current: null });
 
-/** The `vi.mock("@/lib/auth")` body every session-driving race suite shares. */
+/**
+ * The `vi.mock("@/lib/auth")` body every session-driving race suite shares.
+ *
+ * Officer sign-in is on (#4620), so a listed admin route asks for a proof
+ * from the last five minutes (`requireRecentAuth`, INV-AUTH-010). An
+ * installed session reads as one that confirmed it's them just now unless
+ * the suite sets `lastAuthenticatedAt` itself: these suites prove money and
+ * lifecycle races, and the step-up refusal has its own tests.
+ */
 export function raceAuthDouble() {
-  return { auth: () => Promise.resolve(raceSession.current) };
+  return {
+    auth: () => {
+      const session = raceSession.current;
+      if (session === null) return Promise.resolve(null);
+      return Promise.resolve({
+        ...session,
+        user: { lastAuthenticatedAt: Date.now(), ...session.user },
+      });
+    },
+  };
 }

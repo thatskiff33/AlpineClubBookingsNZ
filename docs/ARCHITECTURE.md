@@ -2086,10 +2086,11 @@ reset button that posts to `/api/admin/security/two-factor-reset/[memberId]`.
 Both writes go through `fetchWithRecentAuth` and are in `STEP_UP_ROUTES`. The
 rule lives in `second-factor-enrolment.ts`; the session claims in
 `officer-two-factor-claims.ts`; the gate in `two-factor-gate.ts`; the reset in
-`officer-factor-reset.ts`. All of it is inert while `OFFICER_SIGN_IN_ENFORCED`
-is false, except the reset button and its route, which follow
-`factorResetAvailable` (`factor-reset-availability.ts`): the club-wide
-two-factor module on, or the switch on.
+`officer-factor-reset.ts`. `OFFICER_SIGN_IN_ENFORCED` is true (#4620) and is
+the one-line rollback: set false, all of it is inert except the reset button
+and its route, which follow `factorResetAvailable`
+(`factor-reset-availability.ts`): the club-wide two-factor module on, or the
+switch on.
 
 Browser-facing API routes treat an unexpected exception as operator-only
 diagnostic data: the complete error is sent to the structured logger, while the

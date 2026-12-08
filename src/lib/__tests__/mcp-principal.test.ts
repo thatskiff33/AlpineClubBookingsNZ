@@ -40,6 +40,21 @@ vi.mock("next-auth", () => ({
   CredentialsSignin: class extends Error {},
 }));
 
+// #4620: lets one test stand in a required officer's refresh claims; every
+// other test uses the real resolver.
+const officerClaimsOverride = vi.hoisted(() => ({
+  claims: null as null | Record<string, unknown>,
+}));
+vi.mock("@/lib/officer-two-factor", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/officer-two-factor");
+  return {
+    ...actual,
+    resolveOfficerTwoFactorClaims: async (
+      input: Parameters<typeof actual.resolveOfficerTwoFactorClaims>[0],
+    ) => officerClaimsOverride.claims ?? actual.resolveOfficerTwoFactorClaims(input),
+  };
+});
+
 vi.mock("next/headers", () => ({
   headers: async () => ({ get: (name: string) => requestHeaders.get(name) ?? null }),
 }));
@@ -48,6 +63,8 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: { findUnique: honourSelect(mockMemberFindUnique, "Member") },
       loginSecuritySetting: {
         findUnique: honourSelect(mockSettingsFindUnique, "LoginSecuritySetting"),
@@ -122,6 +139,7 @@ function grantRow(overrides: Record<string, unknown> = {}) {
     status: "ACTIVE",
     sessionIssuedAt: new Date(Date.now() - HOUR_MS),
     twoFactorVerified: false,
+    officerChallengeAnswered: false,
     client: { id: "client-1", name: "Claude" },
     member: { email: "ada@example.test", firstName: "Ada", lastName: "Lovelace" },
     ...overrides,
@@ -133,6 +151,7 @@ function presentPrincipal(value: string) {
 }
 
 beforeEach(() => {
+  officerClaimsOverride.claims = null;
   requestHeaders.clear();
   mockMemberFindUnique.mockResolvedValue(memberRow());
   mockSettingsFindUnique.mockResolvedValue(null);
@@ -221,6 +240,33 @@ describe("auth() for a request carrying the principal header", () => {
 
     mockGrantFindUnique.mockResolvedValue(grantRow({ twoFactorVerified: true }));
     expect((await auth())?.user.twoFactorVerified).toBe(true);
+  });
+
+  // #4620 (INV-AUTH-012): a connection has no challenge kind of its own, so a
+  // required officer's connection stands only on what its approval recorded.
+  it("keeps a required officer's connection only when its approval answered the officer challenge", async () => {
+    officerClaimsOverride.claims = {
+      officerTwoFactorRequired: true,
+      twoFactorSatisfiesOfficer: true,
+      officerSignInChallenge: true,
+      officerTwoFactorGraceEndsAt: null,
+      shouldStampGrace: false,
+    };
+    mockMemberFindUnique.mockResolvedValue(
+      memberRow({ twoFactorEnabled: true, twoFactorMethod: "TOTP" }),
+    );
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    mockGrantFindUnique.mockResolvedValue(
+      grantRow({ twoFactorVerified: true, officerChallengeAnswered: true }),
+    );
+    expect((await auth())?.user.twoFactorVerified).toBe(true);
+
+    // Approved after an emailed-code pass, or before the column existed.
+    mockGrantFindUnique.mockResolvedValue(
+      grantRow({ twoFactorVerified: true, officerChallengeAnswered: false }),
+    );
+    expect((await auth())?.user.twoFactorVerified).toBe(false);
   });
 
   it.each(["REVOKED", "EXPIRED"])("is signed out once the connection is %s", async (status) => {

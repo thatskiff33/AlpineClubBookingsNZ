@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
+import { raceSession } from "./support/race-session-double";
 
 /** The shared doubles: the LAST file to register a factory wins, so every realdb file registers these same ones. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -222,6 +223,8 @@ let harnessRole: { restore: () => void } | undefined;
       const { bindClubFormat } = await import("@/lib/club-format-bound");
       const xero = await import("@/lib/xero-token-store");
       const guard = vi.spyOn(guards, "requireAdmin").mockResolvedValue({ ok: true, session: { user: { id: MEMBER_ID } } } as never);
+      // The route's "Confirm it's you" check (#4620) reads the session itself.
+      raceSession.current = { user: { id: MEMBER_ID } };
       const format = vi.spyOn(formatServer, "clubFormat").mockResolvedValue(bindClubFormat(CLUB_FORMAT_TEST));
       const connected = vi.spyOn(xero, "isXeroConnected").mockResolvedValue(false);
       try {
@@ -236,6 +239,7 @@ let harnessRole: { restore: () => void } | undefined;
         );
         return { status: response.status, body: await response.json().catch(() => null) };
       } finally {
+        raceSession.current = null;
         guard.mockRestore();
         format.mockRestore();
         connected.mockRestore();

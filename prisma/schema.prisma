@@ -557,8 +557,9 @@ model Member {
   // it treats passwordChangedAt, so re-enabling login never revives one.
   sessionsRevokedAt       DateTime?
   // #4618: the first time the officer requirement reached this member. Null
-  // until then. A reset does not clear it; a later factorsResetAt means grace
-  // is already over and is not started again.
+  // until then. A reset of a required officer writes it when it is null, and
+  // pulls a stamp that sits after the reset back to that reset, so grace is
+  // closed and is not started again. Anyone else keeps their stamp.
   twoFactorGraceStartedAt DateTime?
   // #4618: when an administrator or the operator cleared this member's factors.
   factorsResetAt          DateTime?
@@ -10495,6 +10496,12 @@ model McpGrant {
   sessionIssuedAt   DateTime
   /// Whether that browser session had passed its two-factor challenge.
   twoFactorVerified Boolean        @default(false)
+  /// Whether that pass also answered a required officer's challenge: an app,
+  /// a passkey or a recovery code, never an emailed code (#4620,
+  /// INV-AUTH-012). False on every connection approved before the column, so
+  /// a required officer's older connection is refused until they connect it
+  /// again.
+  officerChallengeAnswered Boolean @default(false)
   /// When an officer approved this connection on the screen that says the
   /// app can also act as an officer (ALP-719, owner decision #5305 item 1).
   /// Null for a member's approval and for any approval given before that
