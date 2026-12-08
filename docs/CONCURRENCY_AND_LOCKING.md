@@ -8765,10 +8765,13 @@ worker's behaviour; this protection applies only to attempts on the new code.
 
 A dashboard refund's exact answer (INV-PAY-176) is written in its own
 transaction after that provider read, under `lockPaymentForRefundedTotal`
-only (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`). It marks the plan with the
-same compare-and-set as the slice-key mark, including status, attempts and
-`processingStartedAt` when the row is PROCESSING. A lost claim writes
-nothing. No new advisory key and no `lock(1)`.
+only (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`). It never marks a PROCESSING
+row, whoever reads the listing: that runner's claim already read its plan, so
+the refund stays a question and the row holds. Any other row is marked with a
+compare-and-set on status, attempts and the plan read, so a claim taken in
+between makes the write lose and nothing is written. Before sending, the
+preflight also holds on any live answer for the row whose mark is not on the
+plan it is about to send. No new advisory key and no `lock(1)`.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the

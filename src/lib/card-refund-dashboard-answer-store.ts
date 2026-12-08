@@ -244,14 +244,15 @@ export async function applyDashboardRefundAnswers(
       decisions.set(refundId, { kind: "ask" });
       continue;
     }
-    // The runner's own attempt still holds (INV-PAY-145): marking this slice
-    // would close the row instead of stopping the send (#4368). A failed-later
+    // Any row a runner holds is in flight (INV-PAY-145), whoever reads the
+    // listing: the claim already read its plan, so a mark written now would not
+    // stop that send and the card would be refunded twice (#4368). A failed-later
     // re-send's mark would make that failure's note cover the dashboard refund,
     // so the dashboard money would not be credited (#4312). Both stay a question.
     const currentPlan = plans.get(operation.id) ?? parseRefundAllocationPlan(operation.allocationPlan);
     const candidateSlice = decision.sliceIndex === null ? undefined : currentPlan?.[decision.sliceIndex];
     const answersAFailure = candidateSlice ? cardRefundSliceFailedRefundIds(operation, candidateSlice).length > 0 : false;
-    if (operation.id === input.inFlightOperationId || answersAFailure) {
+    if (operation.status === "PROCESSING" || operation.id === input.inFlightOperationId || answersAFailure) {
       decisions.set(refundId, { kind: "ask" });
       continue;
     }
@@ -275,17 +276,12 @@ export async function applyDashboardRefundAnswers(
     const operation = operations.find((row) => row.id === operationId);
     if (!operation) continue;
     const allMarked = plan.length > 0 && plan.every((slice) => Boolean(slice.madeRefundId));
-    const succeed =
-      allMarked &&
-      operation.id !== input.inFlightOperationId &&
-      operation.status !== "PROCESSING" &&
-      isPaymentRecoveryOperationExhausted(operation);
+    const succeed = allMarked && isPaymentRecoveryOperationExhausted(operation);
     const written = await tx.paymentRecoveryOperation.updateMany({
       where: {
         id: operation.id,
         status: operation.status as PaymentRecoveryOperationStatus,
         attempts: operation.attempts,
-        ...(operation.status === "PROCESSING" ? { processingStartedAt: operation.processingStartedAt } : {}),
         ...onPlanWhere(operation.allocationPlan),
       },
       data: {
@@ -450,13 +446,17 @@ export async function settleListedDashboardRefunds(input: {
 }
 
 export async function liveAnsweredRefundId(client: object, operationId: string): Promise<string | null> {
+  return (await liveAnsweredRefundIds(client, operationId))[0] ?? null;
+}
+
+/** Every Stripe refund a live answer records as paying this debt. */
+export async function liveAnsweredRefundIds(client: object, operationId: string): Promise<string[]> {
   const table = dashboardAnswerDelegate(client);
-  if (!table) return null;
+  if (!table) return [];
   const rows = (await table.findMany({
     where: { paymentRecoveryOperationId: operationId, undoneAt: null, answered: true },
-    take: 1,
   })) as Array<{ stripeRefundId: string }>;
-  return rows[0]?.stripeRefundId ?? null;
+  return rows.map((row) => row.stripeRefundId);
 }
 
 /** Stripe's whole second for each recorded refund, the same clock the candidate rule uses. */

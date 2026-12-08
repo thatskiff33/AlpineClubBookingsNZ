@@ -110,6 +110,19 @@ describe("applyDashboardRefundAnswers", () => {
     expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
   });
 
+  it("asks, and does not mark, a row another worker's claim holds, when the webhook reads the listing", async () => {
+    const { tx, updates, created } = txFor([operation({ status: "PROCESSING", attempts: 2, processingStartedAt: new Date(RAISED.getTime() + 60_000) })]);
+    const result = await applyDashboardRefundAnswers(tx, {
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      refunds: [refund()],
+    });
+    expect(updates).toHaveLength(0);
+    expect(result.adoptedByOperation.size).toBe(0);
+    expect(result.holdingByOperation.get("op-1")).toEqual(["re_dash"]);
+    expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
+  });
+
   it("does not mark a failed-later re-send, so the failed refund's note does not cover the dashboard refund", async () => {
     const { tx, updates, created } = txFor([operation({ idempotencyKey: "card_refund_failed_later_re_failed" })]);
     const result = await applyDashboardRefundAnswers(tx, {

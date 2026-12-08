@@ -10,7 +10,7 @@ import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
-import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
+import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
@@ -195,6 +195,13 @@ export async function preflightCardRefundResend({
           unexpected.push(refund.id);
         }
       }
+    }
+    // An answer another writer recorded before this claim, whose mark is not on
+    // the plan this runner is about to send, means the refund already paid a
+    // slice this runner would send again (INV-PAY-176). The read is after the
+    // settle, so a failed settle still holds on a stored answer.
+    for (const refundId of await liveAnsweredRefundIds(prisma, operation.id)) {
+      if (!updatedPlan.some((slice) => slice.madeRefundId === refundId) && !unexpected.includes(refundId)) unexpected.push(refundId);
     }
     // Conclusive evidence must hold the row even if another charge's read
     // would fail. No further provider reads are needed to refuse every slice.
