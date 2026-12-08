@@ -125,8 +125,6 @@ interface NavSection {
     href: string;
     label: string;
     icon: typeof LayoutDashboard;
-    /** Shown only to Full Admins (e.g. access-role management). */
-    fullAdminOnly?: boolean;
     /**
      * Custom visibility predicate replacing the single-area prefix check. Used
      * by the consolidated /admin/fees console (#1933, E7), whose admission is OR
@@ -346,16 +344,9 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
       // Chores is lodge-scoped (#130, ADR-005) — reached via the lodge hub's
       // "Chores" card, not a standalone sidebar entry. The command palette
       // offers it (S2 #4797); the page picks a lodge itself.
-      { ...adminLink("access-roles"), icon: Shield, fullAdminOnly: true },
-      { ...adminLink("config-transfer"), icon: ArrowRightLeft, fullAdminOnly: true },
-      {
-        // The one persisted IANA club timezone (CT-1 #2989, epic #2988). Full
-        // Admin like Access Roles and Export & Import beside it, and the route
-        // enforces that itself.
-        ...adminLink("club-time"),
-        icon: Globe,
-        fullAdminOnly: true,
-      },
+      { ...adminLink("access-roles"), icon: Shield },
+      { ...adminLink("config-transfer"), icon: ArrowRightLeft },
+      { ...adminLink("club-time"), icon: Globe },
       {
         // The one persisted currency and locale (#3563). UNLIKE its Full-Admin
         // neighbours, any admin sees it (#3596): all may VIEW, only a Full Admin
@@ -364,14 +355,7 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
         ...adminLink("club-format"),
         icon: Coins,
       },
-      {
-        // Is this the club's live site or a copy (ENV-SAFETY 1 #3034, epic
-        // #2986)? Full Admin like Access Roles, Export & Import and Club Time
-        // Zone beside it, and the route enforces that itself.
-        ...adminLink("environment"),
-        icon: ServerCog,
-        fullAdminOnly: true,
-      },
+      { ...adminLink("environment"), icon: ServerCog },
       { ...adminLink("committee"), icon: UsersRound },
     ],
   },
@@ -400,17 +384,18 @@ export function getVisibleAdminNavSections(
         .filter(
           (item) =>
             isFeatureHrefVisible(item.href, features) &&
-            (!item.fullAdminOnly || isFullAdmin) &&
+            // The registry's flag for this href's page. A nav item has no flag of its own.
+            (!menuPageForHref(item.href)?.fullAdminOnly || isFullAdmin) &&
             (!permissionMatrix ||
               (item.orAccess
                 ? item.orAccess(permissionMatrix)
                 : canViewAdminHrefWithMatrix(permissionMatrix, item.href))),
         )
         .map((item) => {
-          const id = PAGE_ID_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
-          return id
-            ? { ...item, label: adminPageLabel({ id, label: item.label }, { hutLeaderLabel }) }
-            : item;
+          // The href whole, query included: a queue deep link must keep its own
+          // label rather than take the name of the page it filters.
+          const page = MENU_PAGE_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
+          return page ? { ...item, label: adminPageLabel(page, { hutLeaderLabel }) } : item;
         }),
     }))
     .filter((section) => section.items.length > 0);
@@ -428,10 +413,20 @@ export function adminPageLabel(
   return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
-/** A page's old path -> its registry id, so a sidebar link finds `adminPageLabel`. */
-const PAGE_ID_BY_OLD_PATH: ReadonlyMap<string, string> = new Map(
-  ADMIN_MENU_DESTINATIONS.map(({ page }) => [page.oldPath, page.id]),
+/**
+ * Menu pages by old path. `canonicalAdminPathname` makes a moved page's hub
+ * path and its old path the same key. The Full Admin lookup strips a query
+ * first, so a queue deep link follows the page it opens; the label lookup
+ * does not, so that link keeps the queue's own name.
+ */
+const MENU_PAGE_BY_OLD_PATH: ReadonlyMap<string, AdminHubPage> = new Map(
+  ADMIN_MENU_DESTINATIONS.map(({ page }) => [page.oldPath, page]),
 );
+
+function menuPageForHref(href: string): AdminHubPage | undefined {
+  const path = href.split(/[?#]/)[0] ?? href;
+  return MENU_PAGE_BY_OLD_PATH.get(canonicalAdminPathname(path));
+}
 
 /** A single searchable entry in the admin feature palette (#2092). */
 export interface AdminFeatureSearchEntry {

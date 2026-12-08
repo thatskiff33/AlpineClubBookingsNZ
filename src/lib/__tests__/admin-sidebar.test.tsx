@@ -262,9 +262,9 @@ describe("AdminSidebar", () => {
       The rendered component, not just the pure seam above: the layout hands
       `AdminSidebar` the same matrix and Full-Admin flag the pure seam takes, so
       this is the link a finance-only admin actually meets. The two admission
-      entries (`ANY_ADMIN_ADMISSION_PATHS`) appear with no `fullAdminOnly` or
-      `orAccess` flag of their own (81c2b5d11); the Full-Admin neighbours stay
-      away from the same admin.
+      entries (`ANY_ADMIN_ADMISSION_PATHS`) are shown by the page's own rule
+      (81c2b5d11); the Full-Admin neighbours stay away because the registry
+      marks them `fullAdminOnly`.
     */
     render(
       <AdminSidebar

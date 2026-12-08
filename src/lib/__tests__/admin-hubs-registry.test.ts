@@ -363,6 +363,16 @@ describe("each entry's admission is what today's code gives its old path", () =>
         .sort(),
     ).toEqual(fullAdminOnly.sort());
   });
+
+  it("does not hand-set fullAdminOnly on a sidebar link", () => {
+    // The visibility test above still passes if a second flag is written beside
+    // `adminLink` and then ignored. This fails on that second definition: a
+    // property or an optional field named `fullAdminOnly` in the sidebar.
+    const source = stripComments(
+      fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8"),
+    );
+    expect(source).not.toMatch(/fullAdminOnly\s*\??\s*:/);
+  });
 });
 
 interface PrefixCensusSources {

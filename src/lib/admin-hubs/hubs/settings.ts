@@ -79,6 +79,8 @@ export const SETTINGS_HUB = defineHub({
       moved: true,
     },
     {
+      // The one persisted IANA club timezone (CT-1 #2989, epic #2988).
+      // Full Admin only: the route enforces that, and the menu reads this flag.
       id: "club-time",
       label: "Club Time Zone",
       oldPath: "/admin/club-time",
@@ -103,6 +105,8 @@ export const SETTINGS_HUB = defineHub({
       moved: true,
     },
     {
+      // Is this the club's live site or a copy (ENV-SAFETY 1 #3034, epic
+      // #2986)? Full Admin only: the route enforces that, and the menu reads this flag.
       id: "environment",
       label: "Environment Safety",
       oldPath: "/admin/environment",
