@@ -48,6 +48,7 @@
  * balancing line.
  */
 import { ageTierLabel } from "@/lib/age-tier-name";
+import type { DocumentStay } from "@/lib/booking-document-pdf";
 import {
   buildGuestInvoiceLines,
   guestInvoiceLineAmountCents,
@@ -205,7 +206,7 @@ export interface BookingInvoiceData {
   bookingReference: string;
   notYetApproved: boolean;
   billTo: string;
-  stay: { checkIn: string; checkOut: string; nights: number; guests: number };
+  stay: DocumentStay;
   lines: BookingInvoiceLine[];
   /** The booking's worth: its price plus its recorded change fee. */
   totalCents: number;
@@ -226,6 +227,25 @@ function guestCategory(
 ): string {
   const tier = ageTierLabel(guest.ageTier, (key) => input.ageTierLabels.get(key));
   return `${tier} · ${describeGuestRateMembershipLabel(input.rateMembershipLabelResolver, guest)}`;
+}
+
+/**
+ * The stay as a booking document prints it — the club's long dates, the
+ * nights and the guest count — for the generated invoice and the statement
+ * (#5292) alike (`INV-SSOT`).
+ */
+export function bookingDocumentStay(input: {
+  checkIn: Date;
+  checkOut: Date;
+  guestCount: number;
+  format: ClubDateFormat;
+}): DocumentStay {
+  return {
+    checkIn: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkIn), input.format),
+    checkOut: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkOut), input.format),
+    nights: getStayNights(input.checkIn, input.checkOut).length,
+    guests: input.guestCount,
+  };
 }
 
 export function buildBookingInvoiceData(input: BookingInvoiceInput): BookingInvoiceData {
@@ -259,12 +279,7 @@ export function buildBookingInvoiceData(input: BookingInvoiceInput): BookingInvo
     bookingReference: formatBookingReference(input.bookingId),
     notYetApproved: input.notYetApproved,
     billTo: input.billToName,
-    stay: {
-      checkIn: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkIn), input.format),
-      checkOut: formatClubLongWeekdayDate(calendarDateOfDateOnlyInstant(input.checkOut), input.format),
-      nights: plan.stayNights,
-      guests: input.guests.length,
-    },
+    stay: bookingDocumentStay({ checkIn: input.checkIn, checkOut: input.checkOut, guestCount: input.guests.length, format: input.format }),
     lines,
     totalCents: summary.totalCents + summary.changeFeeCents,
     accountRows: bookingInvoiceAccountRows(summary),

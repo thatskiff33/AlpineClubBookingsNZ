@@ -5,6 +5,11 @@ import type {
   XeroGroupingContext,
   XeroGroupingRule,
 } from "@/lib/xero-member-grouping";
+import {
+  resolveCategoryGrouping,
+  type CategoryGroupingResolution,
+  type XeroCategoryGroupMapping,
+} from "@/lib/xero-category-grouping";
 
 const mocks = vi.hoisted(() => ({
   cursorFindUnique: vi.fn(),
@@ -12,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   membershipCacheFindMany: vi.fn(),
   loadXeroGroupingContext: vi.fn(),
   resolveMemberGroupingsForMembers: vi.fn(),
+  resolveCategoryGroupingsForMembers: vi.fn(),
   syncManagedXeroContactGroupForMember: vi.fn(),
   dryRunFindUnique: vi.fn(),
   dryRunCreate: vi.fn(),
@@ -42,6 +48,14 @@ vi.mock("@/lib/xero-member-grouping", async (importActual) => {
   };
 });
 
+vi.mock("@/lib/xero-category-grouping", async (importActual) => {
+  const actual = (await importActual()) as typeof import("@/lib/xero-category-grouping");
+  return {
+    ...actual,
+    resolveCategoryGroupingsForMembers: mocks.resolveCategoryGroupingsForMembers,
+  };
+});
+
 vi.mock("@/lib/xero-contact-groups", () => ({
   syncManagedXeroContactGroupForMember: mocks.syncManagedXeroContactGroupForMember,
 }));
@@ -59,6 +73,15 @@ import {
   type MemberGroupingSnapshot,
 } from "@/lib/xero-member-grouping-resync";
 import { XeroDailyLimitError } from "@/lib/xero-api-client";
+
+// The category axis is off unless a test maps a category (#5476).
+const categoryOff = resolveCategoryGrouping({ subscriptionCategoryId: null, mappings: [] });
+beforeEach(() => {
+  mocks.resolveCategoryGroupingsForMembers.mockImplementation(
+    async ({ memberIds }: { memberIds: string[] }) =>
+      new Map<string, CategoryGroupingResolution>(memberIds.map((id) => [id, categoryOff])),
+  );
+});
 
 /**
  * Build a persisted-dry-run record (as prisma.xeroMemberGroupingDryRun.findUnique
@@ -112,6 +135,8 @@ function seedTwoMismatchesOneCorrectOneNoContact() {
   mocks.loadXeroGroupingContext.mockResolvedValue({
     mode: "MEMBERSHIP_TYPE_AND_AGE",
     activeRules: [],
+    categoryMappings: [],
+    yearEndMonth: 3,
   });
   mocks.cursorFindUnique.mockResolvedValue({ lastSuccessfulSyncAt: new Date("2026-07-16T00:00:00Z") });
   mocks.memberFindMany.mockResolvedValue([
@@ -148,7 +173,7 @@ describe("getXeroMemberGroupingSnapshot", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("reports cacheReady=false when the cache has never refreshed", async () => {
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules: [], categoryMappings: [], yearEndMonth: 3 });
     mocks.cursorFindUnique.mockResolvedValue(null);
     const snap = await getXeroMemberGroupingSnapshot();
     expect(snap.cacheReady).toBe(false);
@@ -156,7 +181,7 @@ describe("getXeroMemberGroupingSnapshot", () => {
   });
 
   it("is an empty diff under NONE mode (never touches Xero)", async () => {
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [], categoryMappings: [], yearEndMonth: null });
     mocks.cursorFindUnique.mockResolvedValue({ lastSuccessfulSyncAt: new Date() });
     const snap = await getXeroMemberGroupingSnapshot();
     expect(snap.mode).toBe("NONE");
@@ -292,7 +317,7 @@ describe("runXeroMemberGroupingBulkResyncChunk", () => {
   }
 
   it("is a no-op under NONE mode (short-circuits before the freshness check)", async () => {
-    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [] });
+    mocks.loadXeroGroupingContext.mockResolvedValue({ mode: "NONE", activeRules: [], categoryMappings: [], yearEndMonth: null });
     const res = await runXeroMemberGroupingBulkResyncChunk({ dryRunId: "dr1" });
     expect(res.done).toBe(true);
     expect(res.processed).toBe(0);
@@ -560,7 +585,7 @@ describe("computeXeroGroupingRulesFingerprint — migration byte-identity (D-B5)
   }
 
   function ctx(activeRules: XeroGroupingRule[]): XeroGroupingContext {
-    return { mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules, yearEndMonth: 3 };
+    return { mode: "MEMBERSHIP_TYPE_AND_AGE", activeRules, categoryMappings: [], yearEndMonth: 3 };
   }
 
   it("migrated NULL 'Any age' rule ([] tiers) is byte-identical to the old scalar-null fingerprint", () => {
@@ -692,5 +717,100 @@ describe("recordXeroMemberGroupingDryRun (#1961)", () => {
       createdByMemberId: "admin_1",
     });
     expect(dryRunId).toBe("dr_persisted");
+  });
+});
+
+describe("grouping by subscription category in the dry run and bulk re-sync (#5476)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const mappings: XeroCategoryGroupMapping[] = [
+    { subscriptionCategoryId: "cat-couple", isIndividual: false, groupId: "g_couple", groupName: "Couples" },
+    { subscriptionCategoryId: "cat-individual", isIndividual: true, groupId: "g_single", groupName: "Singles" },
+  ];
+  const noneResolution: MemberGroupingResolution = {
+    mode: "NONE",
+    managedGroup: null,
+    acceptedGroupIds: [],
+    managedUniverse: [],
+    skippedReason: "grouping_mode_none",
+  };
+
+  function seedCategoryOnly() {
+    mocks.loadXeroGroupingContext.mockResolvedValue({
+      mode: "NONE",
+      activeRules: [],
+      categoryMappings: mappings,
+      yearEndMonth: 3,
+    });
+    mocks.cursorFindUnique.mockResolvedValue({ lastSuccessfulSyncAt: new Date("2026-07-16T00:00:00Z") });
+    mocks.memberFindMany.mockResolvedValue([
+      { id: "m1", firstName: "A", lastName: "A", email: "a@x", ageTier: "ADULT", xeroContactId: "c1" },
+      { id: "m2", firstName: "B", lastName: "B", email: "b@x", ageTier: "ADULT", xeroContactId: "c2" },
+    ]);
+    // m1 is a couple sitting in Singles; m2 is an Individual already in Singles.
+    mocks.membershipCacheFindMany.mockResolvedValue([
+      { contactId: "c1", contactGroupId: "g_single", group: { name: "Singles" } },
+      { contactId: "c2", contactGroupId: "g_single", group: { name: "Singles" } },
+    ]);
+    mocks.resolveMemberGroupingsForMembers.mockResolvedValue(
+      new Map([["m1", noneResolution], ["m2", noneResolution]]),
+    );
+    mocks.resolveCategoryGroupingsForMembers.mockResolvedValue(
+      new Map([
+        ["m1", resolveCategoryGrouping({ subscriptionCategoryId: "cat-couple", mappings })],
+        ["m2", resolveCategoryGrouping({ subscriptionCategoryId: null, mappings })],
+      ]),
+    );
+  }
+
+  it("plans category moves with no grouping mode set, naming the category group", async () => {
+    seedCategoryOnly();
+    const snap = await getXeroMemberGroupingSnapshot();
+    expect(snap.mismatches).toEqual([
+      expect.objectContaining({
+        memberId: "m1",
+        managedGroup: null,
+        addGroupId: null,
+        categoryGroup: { id: "g_couple", name: "Couples" },
+        categoryAddGroupId: "g_couple",
+        removeGroupIds: ["g_single"],
+      }),
+    ]);
+    expect(snap.addCount).toBe(1);
+    expect(snap.removeCount).toBe(1);
+    // getContact + category add + remove + refresh.
+    expect(snap.estimatedXeroCalls).toBe(4);
+  });
+
+  it("re-syncs the planned members even though the mode is NONE", async () => {
+    seedCategoryOnly();
+    const snap = await getXeroMemberGroupingSnapshot();
+    mocks.dryRunFindUnique.mockResolvedValue(freshRecordFor(snap));
+    mocks.dryRunUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.syncManagedXeroContactGroupForMember.mockResolvedValue({
+      addedGroupIds: ["g_couple"],
+      removedGroupIds: ["g_single"],
+    });
+    const res = await runXeroMemberGroupingBulkResyncChunk({ dryRunId: "dr1" });
+    expect(mocks.syncManagedXeroContactGroupForMember.mock.calls.map((call) => call[0])).toEqual(["m1"]);
+    expect(res.added).toBe(1);
+  });
+
+  it("moves the rules fingerprint when a category is mapped or re-pointed, not when a group is renamed", async () => {
+    const base: XeroGroupingContext = { mode: "NONE", activeRules: [], categoryMappings: [], yearEndMonth: null };
+    const mapped: XeroGroupingContext = { mode: "NONE", activeRules: [], categoryMappings: mappings, yearEndMonth: 3 };
+    const repointed: XeroGroupingContext = {
+      ...mapped,
+      categoryMappings: mappings.map((mapping) => ({ ...mapping, groupId: `${mapping.groupId}_2` })),
+    };
+    const fingerprints = new Set([base, mapped, repointed].map(computeXeroGroupingRulesFingerprint));
+    expect(fingerprints.size).toBe(3);
+    // A display-name change alone is not a decision input.
+    expect(
+      computeXeroGroupingRulesFingerprint({
+        ...mapped,
+        categoryMappings: mappings.map((mapping) => ({ ...mapping, groupName: "Renamed" })),
+      }),
+    ).toBe(computeXeroGroupingRulesFingerprint(mapped));
   });
 });

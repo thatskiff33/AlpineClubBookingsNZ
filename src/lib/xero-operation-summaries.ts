@@ -544,7 +544,9 @@ function summarizeContactGroupSync(
     // fact in this panel is a shortened id already.
     .add("Member", shortId(req?.memberId))
     .add("Age tier", readString(req?.ageTier))
-    .add("Default group", readString(asRecord(req?.defaultGroup)?.name));
+    .add("Default group", readString(asRecord(req?.defaultGroup)?.name))
+    // #5476: present only while a subscription category is mapped.
+    .add("Category group", readString(asRecord(req?.categoryGroup)?.name));
 
   const added = Array.isArray(res?.addedGroupIds) ? res.addedGroupIds.length : null;
   const removed = Array.isArray(res?.removedGroupIds)

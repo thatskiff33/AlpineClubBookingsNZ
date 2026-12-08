@@ -41,12 +41,14 @@ import { stableDigest } from "@/lib/stable-digest";
 import { XeroDailyLimitError } from "@/lib/xero-api-client";
 import { syncManagedXeroContactGroupForMember } from "@/lib/xero-contact-groups";
 import {
+  isXeroGroupingActive,
   loadXeroGroupingContext,
-  planMemberGroupingSync,
+  planMemberGroupingAxes,
   resolveMemberGroupingsForMembers,
   type XeroGroupingContext,
   type XeroGroupRef,
 } from "@/lib/xero-member-grouping";
+import { resolveCategoryGroupingsForMembers } from "@/lib/xero-category-grouping";
 
 // Staleness authority for the snapshot: the FULL rebuild cursor. The shared
 // CONTACT_GROUP_CACHE cursor is also bumped by per-contact reconciliation
@@ -137,6 +139,10 @@ function fingerprintAgeTiers(ageTiers: AgeTier[]): AgeTier | AgeTier[] | null {
  * unchanged). Any add/edit/toggle/delete of an active rule, or a mode switch,
  * moves this fingerprint. Derived from a single already-loaded context so the
  * fingerprint and the plan it guards observe the same rule snapshot.
+ *
+ * Category mappings (#5476) join the digest only when there is at least one,
+ * so a club that maps none keeps the fingerprint its recorded dry-runs hold;
+ * mapping, re-pointing or clearing a category moves it.
  */
 export function computeXeroGroupingRulesFingerprint(
   context: XeroGroupingContext,
@@ -154,13 +160,21 @@ export function computeXeroGroupingRulesFingerprint(
     )
     .map((tuple) => JSON.stringify(tuple))
     .sort();
-  return stableDigest([context.mode, rules]);
+  if (context.categoryMappings.length === 0) {
+    return stableDigest([context.mode, rules]);
+  }
+  const categories = context.categoryMappings
+    .map((mapping) => JSON.stringify([mapping.subscriptionCategoryId, mapping.groupId]))
+    .sort();
+  return stableDigest([context.mode, rules, categories]);
 }
 
 /**
  * Stable digest of the concrete planned add/remove operations (per member,
  * remove-ids sorted, ordered by member id). Two dry-runs with the same planned
- * changes produce the same digest regardless of iteration order.
+ * changes produce the same digest regardless of iteration order. A planned
+ * category add (#5476) is a fourth element only where there is one, so a
+ * plan with none digests as it always has.
  */
 function computePlannedDigest(mismatches: MemberGroupingDiffEntry[]): string {
   const ops = mismatches
@@ -170,6 +184,7 @@ function computePlannedDigest(mismatches: MemberGroupingDiffEntry[]): string {
           entry.memberId,
           entry.addGroupId,
           [...entry.removeGroupIds].sort(),
+          ...(entry.categoryAddGroupId ? [entry.categoryAddGroupId] : []),
         ] as const,
     )
     // Ordinal (#3252): this order decides the bytes of a stored dry-run digest
@@ -186,6 +201,13 @@ export interface MemberGroupingDiffEntry {
   xeroContactId: string;
   managedGroup: XeroGroupRef | null;
   addGroupId: string | null;
+  /**
+   * The group the member's subscription category places them in, and its
+   * planned add (#5476). Additive: both null while no category is mapped.
+   * `removeGroupIds` covers both axes.
+   */
+  categoryGroup: XeroGroupRef | null;
+  categoryAddGroupId: string | null;
   removeGroupIds: string[];
 }
 
@@ -225,6 +247,8 @@ export interface MemberGroupingSnapshot {
   /** Digest of the full planned add/remove operations (before any limit slice). */
   plannedDigest: string;
   activeRuleCount: number;
+  /** Subscription categories mapped to a Xero group (#5476); 0 = that axis is off. */
+  categoryGroupCount: number;
   membersConsidered: number;
   mismatchCount: number;
   addCount: number;
@@ -245,10 +269,16 @@ function memberName(member: { firstName: string; lastName: string; email: string
 
 /**
  * Pure per-member Xero-call estimate for a planned change: getContact +
- * (add?1:0) + removes + a post-write getContact refresh.
+ * one per add (type and category) + removes + a post-write getContact refresh.
  */
 function estimateCallsFor(entry: MemberGroupingDiffEntry): number {
-  return 1 + (entry.addGroupId ? 1 : 0) + entry.removeGroupIds.length + 1;
+  return (
+    1 +
+    (entry.addGroupId ? 1 : 0) +
+    (entry.categoryAddGroupId ? 1 : 0) +
+    entry.removeGroupIds.length +
+    1
+  );
 }
 
 /**
@@ -273,6 +303,7 @@ export async function getXeroMemberGroupingSnapshot(options?: {
   const base = {
     mode: context.mode,
     activeRuleCount: context.activeRules.length,
+    categoryGroupCount: context.categoryMappings.length,
     rulesFingerprint: computeXeroGroupingRulesFingerprint(context),
   };
 
@@ -300,8 +331,9 @@ export async function getXeroMemberGroupingSnapshot(options?: {
 
   const lastRefreshedAt = cursor.lastSuccessfulSyncAt.toISOString();
 
-  // NONE mode: the sync is a total no-op, so there is never a diff.
-  if (context.mode === "NONE") {
+  // Inactive grouping (mode NONE and no category mapped): the sync is a total
+  // no-op, so there is never a diff.
+  if (!isXeroGroupingActive(context)) {
     return {
       ...base,
       cacheReady: true,
@@ -382,6 +414,10 @@ export async function getXeroMemberGroupingSnapshot(options?: {
     members: withContact.map((member) => ({ id: member.id, ageTier: member.ageTier })),
     context,
   });
+  const categoryResolutions = await resolveCategoryGroupingsForMembers({
+    memberIds: withContact.map((member) => member.id),
+    context,
+  });
 
   const mismatches: MemberGroupingDiffEntry[] = [];
   const informational: MemberGroupingInformationalEntry[] = [];
@@ -391,15 +427,17 @@ export async function getXeroMemberGroupingSnapshot(options?: {
 
   for (const member of withContact) {
     const resolution = resolutions.get(member.id);
-    if (!resolution) continue;
+    const categoryResolution = categoryResolutions.get(member.id);
+    if (!resolution || !categoryResolution) continue;
     const currentGroupIds = groupIdsByContactId.get(member.xeroContactId) ?? [];
 
     // Parked members (no matching rule, e.g. NOT_APPLICABLE organisations)
-    // get no add/remove plan — but when they sit in managed-universe groups
-    // they are surfaced informationally, matching the retired age-tier
-    // snapshot and the runbook's "expected residue". The bulk re-sync never
-    // touches them (it iterates `mismatches` only).
-    if (resolution.skippedReason) {
+    // get no type-axis add/remove plan — but when they sit in managed-universe
+    // groups they are surfaced informationally, matching the retired age-tier
+    // snapshot and the runbook's "expected residue". With no category mapped
+    // the bulk re-sync never touches them (it iterates `mismatches` only); a
+    // mapped category still groups them on its own axis (#5476).
+    if (resolution.skippedReason && resolution.skippedReason !== "grouping_mode_none") {
       const universe = new Set(resolution.managedUniverse);
       const unexpectedManagedGroups = currentGroupIds
         .filter((id) => universe.has(id))
@@ -415,11 +453,12 @@ export async function getXeroMemberGroupingSnapshot(options?: {
           unexpectedManagedGroups,
         });
       }
-      continue;
+      if (categoryResolution.skippedReason) continue;
     }
 
-    const plan = planMemberGroupingSync({
-      resolution,
+    const plan = planMemberGroupingAxes({
+      typeResolution: resolution,
+      categoryResolution,
       currentGroupIds,
     });
     if (plan.isNoop) continue;
@@ -430,12 +469,15 @@ export async function getXeroMemberGroupingSnapshot(options?: {
       memberEmail: member.email,
       ageTier: member.ageTier,
       xeroContactId: member.xeroContactId,
-      managedGroup: plan.managedGroup,
-      addGroupId: plan.groupToAdd?.id ?? null,
+      managedGroup: plan.typePlan.managedGroup,
+      addGroupId: plan.typePlan.groupToAdd?.id ?? null,
+      categoryGroup: categoryResolution.managedGroup,
+      categoryAddGroupId: plan.categoryPlan.groupToAdd?.id ?? null,
       removeGroupIds: plan.groupIdsToRemove,
     };
     mismatches.push(entry);
     if (entry.addGroupId) addCount += 1;
+    if (entry.categoryAddGroupId) addCount += 1;
     removeCount += entry.removeGroupIds.length;
     estimatedXeroCalls += estimateCallsFor(entry);
   }
@@ -698,9 +740,9 @@ export async function runXeroMemberGroupingBulkResyncChunk(
     haltedByDailyLimit: false,
   };
 
-  // NONE mode never touches Xero — a total no-op with no plan to review, so it
-  // short-circuits before any freshness check (there is nothing to gate).
-  if (context.mode === "NONE") {
+  // Inactive grouping never touches Xero — a total no-op with no plan to
+  // review, so it short-circuits before any freshness check (nothing to gate).
+  if (!isXeroGroupingActive(context)) {
     return result;
   }
 
