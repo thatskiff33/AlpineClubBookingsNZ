@@ -5028,8 +5028,7 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-One live answer per Stripe dashboard refund. The hold on re-sending clears
-for that answer, and never by a time-and-amount tie-break.
+One live answer per Stripe dashboard refund. Never by time and amount.
 
 - One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
   null). A second live row is refused by the partial unique index.
@@ -5040,7 +5039,7 @@ for that answer, and never by a time-and-amount tie-break.
   as a whole only when no other debt has a slice here. Any other off-charge
   plan, and a plan with no slices, is not guessed.
   Two debts, two refunds, or two equal slices: one open question, never ordered
-  by id or timestamp. An amount mismatch asks. A refund created before every
+  by id, time or amount. An amount mismatch asks. A refund created before every
   open debt is ignored and does not hold. An existing unanswered row stays a
   question. An existing answered row is kept. "Pays none" does not block
   another refund from adopting a different debt.
@@ -5048,11 +5047,12 @@ for that answer, and never by a time-and-amount tie-break.
   re-queues the row. Undo is refused once the row is SUCCEEDED or while it is
   PROCESSING. Undo clears the mark, leaves a question, and restores a
   re-queued row's hold.
-- A later failure of that refund undoes the answer. A SUCCEEDED row is reopened
-  to FAILED at the attempt cap, mark kept, before the failed-later owner is
-  found, so the debt is re-planned. A refund that will not be re-planned only
-  undoes the answer.
+- A later failure undoes the answer. A SUCCEEDED row reopens to FAILED at the
+  attempt cap, mark kept, before the failed-later owner is found. One that
+  will not be re-planned only undoes the answer.
 - The writer takes only the Payment row (`lockPaymentForRefundedTotal`). No new
   advisory key and no `lock(1)`. A lost plan claim writes nothing.
 - The hold on re-sending (INV-PAY-145) clears for a refund this answer adopts.
+  The runner's own attempt, and a debt that re-sends a refund Stripe already
+  failed, stay a question.
 - Pinned by `card-refund-dashboard-answer.test.ts`.

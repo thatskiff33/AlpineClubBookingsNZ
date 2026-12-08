@@ -1007,14 +1007,8 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
     return;
   }
 
-  // Before the note is sized, so an exact dashboard answer is not credited again (INV-PAY-176).
-  // A failure still queues the note: the refund is already on the ledger, and a
-  // retry counts nothing new, so this is the only chance to ask for the note.
-  try {
-    await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds });
-  } catch (error) {
-    logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs (INV-PAY-176)");
-  }
+  // Before the note is sized, so an exact answer is not credited again. A failure still queues the note (INV-PAY-176).
+  await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds }).catch((error) => logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs (INV-PAY-176)"));
 
   logger.info(
     {

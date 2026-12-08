@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { prisma } from "@/lib/prisma";
-import { answerDashboardRefund, applyDashboardRefundAnswers, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-store";
+import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
+import { applyDashboardRefundAnswers } from "@/lib/card-refund-dashboard-answer-store";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
 const CREATED = Math.floor(RAISED.getTime() / 1000) + 30;
@@ -75,16 +76,29 @@ describe("applyDashboardRefundAnswers", () => {
     expect(audits).toHaveLength(1);
   });
 
-  it("does not close the row the runner is sending", async () => {
-    const { tx, updates } = txFor([operation()]);
-    await applyDashboardRefundAnswers(tx as never, {
+  it("asks, and does not mark, the row the runner is sending, so the hold still stops that send", async () => {
+    const { tx, updates, created } = txFor([operation()]);
+    const result = await applyDashboardRefundAnswers(tx as never, {
       paymentId: "pay-1",
       paymentTransactionId: "txn-1",
       refunds: [refund()],
       inFlightOperationId: "op-1",
     });
-    expect(updates[0]).toMatchObject({ data: { allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] } });
-    expect((updates[0] as { data: { status?: string } }).data.status).toBeUndefined();
+    expect(updates).toHaveLength(0);
+    expect(result.holdingByOperation.get("op-1")).toEqual(["re_dash"]);
+    expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
+  });
+
+  it("does not mark a failed-later re-send, so the failed refund's note does not cover the dashboard refund", async () => {
+    const { tx, updates, created } = txFor([operation({ idempotencyKey: "card_refund_failed_later_re_failed" })]);
+    const result = await applyDashboardRefundAnswers(tx as never, {
+      paymentId: "pay-1",
+      paymentTransactionId: "txn-1",
+      refunds: [refund()],
+    });
+    expect(updates).toHaveLength(0);
+    expect(result.adoptedByOperation.size).toBe(0);
+    expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
   });
 
   it("asks, and writes no plan, when two debts match the same refund", async () => {

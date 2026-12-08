@@ -1211,28 +1211,16 @@ async function alertPaymentRecoveryFailure(operation: PaymentRecoveryOperation, 
   }, format);
 }
 
-/** The exhaustion email. Callers that mark a row inside a transaction send this after commit. */
-export async function alertExhaustedPaymentRecoveryOperation(
-  operation: PaymentRecoveryOperation,
-  message: string,
-  format: ClubFormat,
-): Promise<void> {
-  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) =>
-    logger.error(
-      { err: alertError, operationId: operation.id },
-      "Failed to send payment recovery failure alert",
-    ),
-  );
+/** Officer email for an exhausted row. A caller inside a transaction sends this after commit. */
+export async function alertExhaustedPaymentRecoveryOperation(operation: PaymentRecoveryOperation, message: string, format: ClubFormat): Promise<void> {
+  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) => logger.error({ err: alertError, operationId: operation.id }, "Failed to send payment recovery failure alert"));
 }
 
 /**
  * THE ONE PLACE A `PaymentRecoveryOperation` BECOMES `FAILED` (#3220,
  * `INV-PAY-056`, `INV-SSOT`).
  *
- * Before this function there were three of them - the worker's own catch, and
- * the stale-`PROCESSING` reaper's two arms - each spelling out its own status
- * write, its own `nextRetryAt` policy and its own idea of whether the row was
- * finished. The pre-decision review on #3220 counted the module's references to
+ * Before this function there were three of them, each with its own status write, retry policy and idea of finished. The pre-decision review on #3220 counted the module's references to
  * `PaymentRecoveryOperationStatus.FAILED` and found six, which is why the issue
  * says six; three of those are `where` filters that READ the status and cannot
  * be a transition (they are named constants now, immediately below). What
@@ -1320,11 +1308,7 @@ export async function markPaymentRecoveryOperationFailed({
   carriedAskChallenge?: CarriedAskChallengeSighting | null;
   /** The status write joins this transaction when the caller already holds one. */
   client?: Prisma.TransactionClient;
-  /**
-   * Skip the officer email in this call. The caller sends
-   * `alertExhaustedPaymentRecoveryOperation` after its transaction commits, so
-   * a rolled-back claim does not email and the owed figure is the committed one.
-   */
+  /** When set, the caller emails with alertExhaustedPaymentRecoveryOperation after its transaction commits. */
   deferAlert?: boolean;
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither

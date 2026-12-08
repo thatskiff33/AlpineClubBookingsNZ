@@ -6,7 +6,7 @@ import logger from "@/lib/logger";
 import { requireAdmin } from "@/lib/session-guards";
 import { nonNegativeCentsSchema } from "@/lib/cents-schema";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
-import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-store";
+import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 

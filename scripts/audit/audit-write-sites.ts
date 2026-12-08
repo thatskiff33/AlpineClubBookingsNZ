@@ -409,7 +409,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/capacity-race-refunded-total-correction.ts::capacityRaceChargeForHandBack#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.capacity-race.refunded-total-corrected"},
   "src/lib/card-refund-dashboard-answer-release.ts::releaseDashboardAnswersForFailedRefunds#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.dashboard-answer-undo"},
   "src/lib/card-refund-dashboard-answer-store.ts::auditAnswer#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.dashboard-answer"},
-  "src/lib/card-refund-dashboard-answer-store.ts::undoDashboardRefundAnswer#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.dashboard-answer-undo"},
+  "src/lib/card-refund-dashboard-answer-officer.ts::undoDashboardRefundAnswer#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.dashboard-answer-undo"},
   "src/lib/card-refund-dead-row-actions.ts::closeCardRefundNothingLeftOwed#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.nothing-left-owed"},
   "src/lib/card-refund-dead-row-actions.ts::tryDeadCardRefundAgain#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.try-card-again"},
   "src/lib/card-refund-dead-row-repair.ts::repairDeadCardRefund#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) change.kind === \"owed-lowered\" ? \"booking-payment.card-refund.developer-repair-owed-lowered\" : \"booking-payment.card-refund.developer-repair-closed\""},
