@@ -30,7 +30,6 @@ import { bookingOwner } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { giveBackPaidReductionCredit } from "@/lib/booking-modify-credit-give-back";
-import type { BookingJournalContext } from "@/lib/member-credit";
 import type { PaidReductionCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 import { NO_FOLDED_WAITING_ASKS, type FoldedWaitingAsks } from "@/lib/unpaid-ask-offset-marker";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -52,7 +51,7 @@ import { type BookingModificationSettlementMethod, type LoadedBookingForLifecycl
 import { type GuestPlan } from "@/lib/booking-modify-plan";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 import {
-  clampAppliedCreditToBookingPrice,
+  clampAppliedCreditToBookingPrice, type BookingJournalContext,
   deriveBookingAppliedCreditCents,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
@@ -189,8 +188,7 @@ export async function applyPaymentAdjustments(
     settlementOptions,
     settlementMethod,
     todayAtClub,
-    format,
-    journal,
+    format, journal,
     appliedCreditReturnedByCaller = false,
     reductionUntiered = false,
     changeFeeRecordedByCaller = false,
@@ -206,9 +204,7 @@ export async function applyPaymentAdjustments(
     /** #3809: the club's day, the tier boundary of a credit-paid booking's give-back. */
     todayAtClub: CalendarDate;
     /** #3809: resolved before the transaction, for the give-back's ledger lock. */
-    format: ClubFormat;
-    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
-    journal?: BookingJournalContext;
+    format: ClubFormat; journal?: BookingJournalContext;
     /**
      * #3827 (owner decision D-3813-5): the caller returns the applied credit
      * itself, in full and untiered - a guest's acceptance re-price, which is not
@@ -284,9 +280,8 @@ export async function applyPaymentAdjustments(
           reductionCents: -netAmountCents,
           cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
           todayAtClub,
-          format,
+          format, journal,
           untiered: reductionUntiered,
-          journal,
         })
       : null;
   const xeroRefundAmountCents =
@@ -478,8 +473,7 @@ export async function applyLifecycleTransitions(
     newCheckIn,
     newFinalPriceCents,
     feeRecordedByThisEditCents,
-    format,
-    journal,
+    format, journal,
     guestsForPricing,
     skipBookingLifecycleRules,
     reviewUpdate,
@@ -496,9 +490,7 @@ export async function applyLifecycleTransitions(
      * Doors that record no fee pass 0.
      */
     feeRecordedByThisEditCents: number;
-    format: ClubFormat;
-    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
-    journal?: BookingJournalContext;
+    format: ClubFormat; journal?: BookingJournalContext;
     guestsForPricing: Array<{ isMember: boolean }>;
     skipBookingLifecycleRules: boolean;
     reviewUpdate?: GuestPlan["reviewUpdate"];

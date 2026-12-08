@@ -1279,8 +1279,7 @@ async function settleBookingPaymentInTransaction(
             giveBackCentsOf: (appliedCreditCents) =>
               appliedCreditCents - mirrorCreditAppliedCents,
             description: `Applied credit returned: booking ${storedShortBookingId(booking.id)} was paid in full by card`,
-            format: settlement.format,
-            journal,
+            format: settlement.format, journal,
           },
           tx
         ));

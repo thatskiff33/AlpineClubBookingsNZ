@@ -783,8 +783,7 @@ export async function removeBookingGuestInTransaction({
     settlementOptions,
     settlementMethod,
     todayAtClub,
-    format,
-    journal,
+    format, journal,
   });
 
   // Run the same lifecycle transitions the batch path applies (#1041):
@@ -801,8 +800,7 @@ export async function removeBookingGuestInTransaction({
     newFinalPriceCents,
     // A removal records no change fee on an unpaid payment (`INV-PAY-119`).
     feeRecordedByThisEditCents: 0,
-    format,
-    journal,
+    format, journal,
     guestsForPricing,
     skipBookingLifecycleRules:
       actorRole === "ADMIN" && !usesActiveBookingEditLifecycle(booking.status),

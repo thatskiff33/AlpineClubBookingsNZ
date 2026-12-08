@@ -1715,9 +1715,7 @@ async function performBookingCancellation(
             restoreMemberId,
             bookingId,
             tx,
-            money.creditToRestoreCents,
-            undefined,
-            journal,
+            money.creditToRestoreCents, undefined, journal,
           )
         : 0;
     }

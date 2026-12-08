@@ -1318,7 +1318,7 @@ member's own money Dr `BANK` (received in the bank) or `STRIPE_CLEARING`
 revenue or GST. A cancellation or reduction credited to account (R09) debits
 the receivable or the refund debt, never both. A row the door cannot take whole
 posts no event, so its `credit:<id>` or `credit-restore:<id>` key stays unused
-for the later back-post. Pins:
+for back-post. Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
 `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
 `member-money-store.test.ts`.
