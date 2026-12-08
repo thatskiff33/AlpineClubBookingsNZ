@@ -224,8 +224,9 @@ export function resolveStayRangesOrApiError<Guest extends LiveGuestStayRow>(args
  * shared code reads but a door does not load is a compile error rather than a
  * cast that hides it. A field added here reaches all four doors.
  *
- * Guest order is deliberately absent: only the batch door orders guests, and it
- * adds that `orderBy` over this include itself.
+ * Guest order is deliberately absent: the batch door adds
+ * `BOOKING_GUESTS_IN_DOCUMENT_ORDER` over this include. The quote, the booking
+ * page and the Xero invoice reads use that same constant.
  */
 export const EDIT_DOOR_BOOKING_INCLUDE = {
   guests: {

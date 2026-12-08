@@ -37,6 +37,7 @@ import { bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import type { LineItem } from "xero-node";
 import { xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
 import {
@@ -159,7 +160,8 @@ export async function loadModificationDocumentCodingContext(
           promoCode: { select: { code: true, xeroItemCode: true, xeroAccountCode: true } },
         },
       },
-      guests: { select: { ageTier: true, isMember: true, rateMembershipTypeId: true } },
+      // firstGuest codes a promo line; it is the earliest guest, not whichever row the scan met first.
+      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], select: { ageTier: true, isMember: true, rateMembershipTypeId: true } },
     },
   });
   const [incomeMapping, refundMapping, itemCodeResolver, seasonType] = await Promise.all([
