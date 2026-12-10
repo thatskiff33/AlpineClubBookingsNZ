@@ -938,6 +938,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | Module | Owns |
 | --- | --- |
 | `xero-config` | Resolves the operational connection **from the encrypted DB store** (#2079): client id/secret and webhook key via `IntegrationCredential`, and the redirect URI from `NEXTAUTH_URL` (the wrapped token-encryption key it used to generate was retired by #3806). No `XERO_*` credential env vars are read; legacy vars are detected and flagged. |
+| `xero-granted-scopes` | `readXeroScopeGrant`: which accounting scopes the stored connection was granted, read from the access token's `scope` claim (#4997). A connection made before a scope joined `xero-config`'s request keeps its old grant until it is reconnected; the Operational Xero setup step names what is missing. An unreadable grant is "unknown", never "granted". |
 | `xero-oauth` | Consent URL, OAuth callback (`handleXeroCallback`), client construction, disconnect (revoke + clear tokens). |
 | `xero-oauth-state` | CSRF state cookie for the OAuth round-trip. |
 | `xero-token-store` | Token persistence: the only copy in the encrypted credential store (`xero-oauth` / `token-set`, #3454); the `XeroConnection` row and its **refresh lease** (`claimXeroTokenRefreshLease`) so concurrent instances don't double-refresh; losers wait for the lease deadline and re-read. |
@@ -1695,6 +1696,29 @@ answer cannot be adopted). Since #4624 that branch writes the same row with
 id, and raises `admin-unmatched-app-stripe-payment` under the same once-ever
 key. Nothing is queued to the outbox and the booking is not settled: the money
 is the booking's, matched or refunded by a person. `INV-INT-033`.
+
+### Spend Money, Receive Money and bank transfers (#4997)
+
+Money that moves without an invoice goes through one wrapper,
+`xero-bank-transactions.ts` (`INV-SSOT-001`): `createXeroSpendReceive` (a
+SPEND or RECEIVE bank transaction, tax-inclusive lines each carrying the tax
+the caller passes as Xero's explicit `TaxAmount`), `createXeroBankTransfer`,
+and `findXeroSpendReceiveByReference` / `findXeroBankTransfersByReference`,
+which match an exact reference and nothing else, never an amount or a date.
+Every create is sent through `callXeroApi` under the caller's idempotency key;
+the wrapper picks no date, key, account or tax code. A create Xero refused for
+a locked period becomes `XeroPeriodLockedRefusal` only when the refusal is
+certain: a 4xx validation refusal in Xero's lock wording, with no earlier try
+in the same call unanswered (`isDefiniteXeroPeriodLockRefusal`). Anything less
+certain is rethrown as Xero gave it, so the caller retries under the same key
+and date. It needs the `accounting.banktransactions` scope, which the app
+requests since #4997; a connection made before needs a reconnect.
+
+Nothing calls the wrapper yet. Its first callers are the Stripe fee and payout
+poster (#4997's second pull request: each fee as Spend Money from
+`stripeBankAccount`, each payout as a transfer to the payout bank account) and
+the Receive Money for mapped Stripe payments the app did not create (#4621).
+Neither writes a second wrapper.
 
 ## Flow 2 — Inbound reconciliation (webhooks + incremental cursors)
 

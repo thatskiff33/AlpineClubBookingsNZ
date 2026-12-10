@@ -2766,6 +2766,12 @@ OAuth scopes:
 - `accounting.reports.balancesheet.read`
 - `accounting.reports.banksummary.read`
 
+The operational connection also needs `accounting.banktransactions`, Xero's
+scope for Spend Money, Receive Money and bank transfers (#4997). The app asks
+for it since #4997; a connection made before keeps its old grant, and
+**Admin > Setup**'s Operational Xero step says "Reconnect Xero" until it is
+reconnected.
+
 Before reconnecting, update the Xero developer app allowed scopes to include the
 exact app request. The redirect URI is **derived from `NEXTAUTH_URL`**
 (`{origin}/api/admin/xero/callback`) — there is no `XERO_REDIRECT_URI` env var
