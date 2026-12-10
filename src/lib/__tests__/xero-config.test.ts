@@ -100,7 +100,7 @@ describe("xero-config (DB-only resolution — #2079)", () => {
         "offline_access",
       ]),
     );
-    // Xero's broad scope is refused for apps made since March 2026.
+    // Xero's broad scope is refused for apps made since March 2026 (expected; unconfirmed until the owner's sandbox capture).
     expect(scopes).not.toContain("accounting.transactions");
     expect(scopes).not.toContain("accounting.reports.read");
     expect(scopes).toEqual(

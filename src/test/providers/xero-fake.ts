@@ -1,4 +1,5 @@
 import { CLUB_CURRENCY_FALLBACK } from "@/lib/club-format";
+import { isCalendarDate } from "@/lib/club-time";
 
 import { createReplayWriter } from "./replay-write";
 
@@ -342,12 +343,12 @@ export class XeroFake {
 
   /** #4997: set (or clear, with null) the organisation's lock date, as the treasurer does in Xero's settings. */
   setLockDate(date: string | null) {
-    if (date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("A lock date is YYYY-MM-DD");
+    if (date !== null && !isCalendarDate(date)) throw new Error("A lock date is YYYY-MM-DD");
     this.lockDate = date;
   }
 
   private assertOpen(date: string) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new XeroValidationError("A valid date must be specified");
+    if (!isCalendarDate(date)) throw new XeroValidationError("A valid date must be specified");
     // Synthetic wording; the owner's sandbox capture (docs/TESTING.md) pins Xero's own.
     if (this.lockDate !== null && date <= this.lockDate) throw new XeroValidationError(`The document date cannot be on or before the lock date (${this.lockDate})`);
   }
