@@ -379,8 +379,12 @@ function operationSlices(operation: CardRefundOperationRow): CardRefundSlice[] {
   return [{ paymentTransactionId: "", amountCents: operation.amountCents, exact: true, filledCents: 0 }];
 }
 
-/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own. */
-function sliceTakes(slice: CardRefundSlice, refund: RecordedCardRefundRow, leftCents: number): boolean {
+/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own. The dashboard-answer match reads it too (INV-PAY-176). */
+export function sliceTakes(
+  slice: Pick<CardRefundSlice, "madeRefundId" | "paymentTransactionId" | "filledCents" | "amountCents" | "exact">,
+  refund: Pick<RecordedCardRefundRow, "paymentTransactionId" | "amountCents">,
+  leftCents: number,
+): boolean {
   if (slice.madeRefundId || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
   return slice.exact
@@ -393,9 +397,14 @@ function stripeMadeAt(refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeC
   return refund.stripeCreatedAt ?? refund.createdAt;
 }
 
-/** An instant floored to its whole second: Stripe dates a refund in whole seconds. */
+/** An instant's whole second, as Stripe dates a refund. The one floor every card-refund window reads. */
+export function stripeSecondOf(at: Date): number {
+  return Math.floor(at.getTime() / 1000);
+}
+
+/** An instant floored to its whole second, in milliseconds. */
 function flooredToSecond(at: Date): number {
-  return Math.floor(at.getTime() / 1000) * 1000;
+  return stripeSecondOf(at) * 1000;
 }
 
 /**
