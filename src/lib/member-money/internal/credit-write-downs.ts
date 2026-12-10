@@ -1,0 +1,240 @@
+import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
+import { compareOrdinal } from "@/lib/ordinal-order";
+import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
+import { planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
+import {
+  activePosting,
+  lotFacts,
+  lotRemaining,
+  skipped,
+  slicesFromLots,
+  writeDownReversalSource,
+  type CreditOrigin,
+  type CreditSkipReason,
+} from "./credit-posting";
+import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
+import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys } from "./keys";
+import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
+import type { MemberMoneyPosting } from "./store";
+
+/**
+ * M5C'S CREDIT WRITE-DOWNS AND THE MERGE TRANSFER (#4517, Ledger M5c; design R11 debit, R22, D4). The doors for
+ * an officer's deduction, an outside spend and the undoing of either, and member merge's credit transfer. Like
+ * `credit-posting.ts`, each checks what the store would refuse first and returns a skip reason
+ * (`CREDIT_SKIP_REASONS`) instead, so the legacy credit write it follows always commits. Lots come from
+ * `lotFacts` in `CREDIT_LOT_USE_ORDER`, or from the one lot the caller names (`INV-MONEY-054`).
+ */
+
+type Db = Prisma.TransactionClient;
+const active = activePosting;
+
+/** The lot's own journal remaining for this member, as a one-slice spend, or why it cannot take `cents`. */
+async function sliceOfLot(db: Db, memberId: string, creditLotId: string, cents: number): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
+  return (await lotRemaining(db, memberId, creditLotId)) >= cents ? { slices: [{ creditLotId, cents }] } : { skip: "over remaining" };
+}
+
+/**
+ * R22 (#4517, M5c): credit spent in Xero outside the app, written down from the one lot the note funded.
+ * Skipped (`over remaining`) when the journal holds less on that lot for this member than the write-down.
+ * `afterGiveBack` is the outcome of the give-back this write-down follows (the converge releases the
+ * booking's credit first): a skipped one skips it too (`unjournaled give-back`), so the journal never burns
+ * credit it still holds applied to the booking.
+ */
+export async function postMemberCreditOutsideSpend(
+  db: Db,
+  context: BookingJournalContext,
+  input: {
+    memberId: string; memberCreditId: string; creditLotId: string; cents: number; reason: string; actorMemberId?: string | null;
+    afterGiveBack?: CreditSkipReason | null;
+  } & CreditOrigin,
+): Promise<CreditSkipReason | null> {
+  const posting = active(context);
+  if (!posting || input.cents <= 0) return null;
+  if (input.afterGiveBack) return skipped("unjournaled give-back", input.memberCreditId);
+  const drawn = await sliceOfLot(db, input.memberId, input.creditLotId, input.cents);
+  if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
+  await postMemberMoneyEvent(db, posting, planCreditOutsideSpend({
+    memberId: input.memberId, memberCreditId: input.memberCreditId, origin: input.origin ?? "XERO", reason: input.reason,
+    actorMemberId: input.actorMemberId, slices: drawn.slices,
+  }));
+  return null;
+}
+
+/**
+ * Which lots an officer's deduction row takes from, as `reserveNotedCreditDeduction` wrote it: a noted
+ * line's own source lot, the lots that carry a converted Xero document, or the member's other lots (no
+ * note, no document) in `CREDIT_LOT_USE_ORDER`.
+ */
+export type CreditDeductionLots =
+  | { kind: "lot"; creditLotId: string }
+  | { kind: "cash"; xeroCashCreditId: string }
+  | { kind: "noteless" };
+
+function deductionLotWhere(lots: CreditDeductionLots): Prisma.MemberCreditWhereInput {
+  if (lots.kind === "lot") return { id: lots.creditLotId };
+  if (lots.kind === "cash") return { xeroCashCreditId: lots.xeroCashCreditId };
+  return { xeroCreditNoteId: null, xeroCashCreditId: null };
+}
+
+/**
+ * R11 debit (#4517, M5c): one row of an officer's approved deduction, written down from the lots that row
+ * names (`CreditDeductionLots`) against its documented counterpart. Skipped when the journal cannot fund it.
+ */
+export async function postMemberCreditDeduction(
+  db: Db,
+  context: BookingJournalContext,
+  input: { memberId: string; memberCreditId: string; cents: number; lots: CreditDeductionLots; approval: CreditOfficerApproval; reason: string },
+): Promise<CreditSkipReason | null> {
+  const posting = active(context);
+  if (!posting || input.cents <= 0) return null;
+  const drawn = slicesFromLots(await lotFacts(db, input.memberId, deductionLotWhere(input.lots)), input.cents);
+  if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
+  await postMemberMoneyEvent(db, posting, planCreditDeduction({
+    memberId: input.memberId, memberCreditId: input.memberCreditId, origin: "OFFICER", reason: input.reason,
+    approval: input.approval, slices: drawn.slices,
+  }));
+  return null;
+}
+
+/**
+ * Which posted write-downs a reversal undoes: named rows, or every deduction row of one approval request
+ * except the named ones, which must add up to `cents` (a cancelled deduction's noteless restore covers its
+ * noteless and converted-document rows together, and only the journal still links those rows to the request).
+ */
+export type CreditWriteDowns =
+  | { rowIds: readonly string[] }
+  | { memberId: string; approvalRequestId: string; exceptRowIds: readonly string[]; cents: number };
+
+/** The write-down rows' posted batches, or null when the journal never took one of them. */
+async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<{ rowId: string; journalId: string; reversed: boolean }[] | null> {
+  if ("rowIds" in writeDowns) {
+    const events = await db.memberMoneyEvent.findMany({
+      where: { eventKey: { in: writeDowns.rowIds.map((id) => memberMoneyEventKeys.credit(id)) } },
+      select: { eventKey: true, journal: { select: { id: true, reversedBy: { select: { id: true } } } } },
+    });
+    const journals = new Map(events.map((event) => [event.eventKey, event.journal]));
+    const found = writeDowns.rowIds.map((rowId) => ({ rowId, journal: journals.get(memberMoneyEventKeys.credit(rowId)) }));
+    if (found.some((row) => !row.journal)) return null;
+    return found.map(({ rowId, journal }) => ({ rowId, journalId: journal!.id, reversed: journal!.reversedBy !== null }));
+  }
+  const lines = await db.memberMoneyLine.findMany({
+    where: {
+      account: "MEMBER_CREDIT", side: "DEBIT", memberId: writeDowns.memberId,
+      AND: [{ evidence: { path: ["deduction"], equals: true } }, { evidence: { path: ["approval", "requestId"], equals: writeDowns.approvalRequestId } }],
+      journal: { event: { kind: "ADJUSTMENT" } },
+    },
+    select: { amountCents: true, journal: { select: { id: true, reversedBy: { select: { id: true } }, event: { select: { eventKey: true } } } } },
+  });
+  const batches = new Map<string, { rowId: string; journalId: string; reversed: boolean; cents: number }>();
+  for (const line of lines) {
+    const rowId = line.journal.event.eventKey.slice(CREDIT_EVENT_KEY_PREFIX.length);
+    if (writeDowns.exceptRowIds.includes(rowId)) continue;
+    const batch = batches.get(line.journal.id) ?? { rowId, journalId: line.journal.id, reversed: line.journal.reversedBy !== null, cents: 0 };
+    batch.cents += line.amountCents;
+    batches.set(line.journal.id, batch);
+  }
+  const found = [...batches.values()].sort((a, b) => compareOrdinal(a.rowId, b.rowId));
+  return found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents ? found : null;
+}
+
+/**
+ * A write-down undone (#4517, M5c): the exact whole-batch reversal of each write-down's posted batch,
+ * recorded against the row that undoes them (`writeDownReversalSource`). All or none: a write-down the
+ * journal never took skips the lot (`unposted write-down`); one already reversed is not reversed again.
+ * A reversal can never return more than its write-down took.
+ */
+export async function postMemberCreditWriteDownReversal(
+  db: Db,
+  context: BookingJournalContext,
+  input: { restoreRowId: string; writeDowns: CreditWriteDowns; reason: string; actorMemberId?: string | null; origin: MemberMoneyOrigin },
+): Promise<CreditSkipReason | null> {
+  const posting = active(context);
+  if (!posting) return null;
+  const journals = await writeDownJournals(db, input.writeDowns);
+  if (!journals) return skipped("unposted write-down", input.restoreRowId);
+  for (const journal of journals) {
+    if (journal.reversed) continue;
+    await reverseMemberMoneyJournal(db, posting, {
+      reversesJournalId: journal.journalId, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId,
+      source: writeDownReversalSource(input.restoreRowId, journal.rowId),
+    });
+  }
+  return null;
+}
+
+/**
+ * An outside spend Xero shows undone (#4517, M5c; design R22: "an undone spend is the exact reverse"). Reverses
+ * the newest unreversed R22 batches on this lot, one lot each, only when their totals equal `cents` exactly;
+ * anything else is `partial un-spend`, because a reversal is whole and must never return more than was spent.
+ */
+export async function postMemberCreditOutsideSpendUndo(
+  db: Db,
+  context: BookingJournalContext,
+  input: { memberId: string; restoreRowId: string; creditLotId: string; cents: number; reason: string } & CreditOrigin,
+): Promise<CreditSkipReason | null> {
+  const posting = active(context);
+  if (!posting || input.cents <= 0) return null;
+  const lines = await db.memberMoneyLine.findMany({
+    where: {
+      account: "MEMBER_CREDIT", side: "DEBIT", memberId: input.memberId, creditLotId: input.creditLotId,
+      evidence: { path: ["rule"], equals: "R22" }, journal: { reversedBy: null, event: { kind: "ADJUSTMENT" } },
+    },
+    select: { amountCents: true, journal: { select: { id: true, event: { select: { eventKey: true, recordedAt: true } },
+      lines: { where: { account: "MEMBER_CREDIT" }, select: { id: true } } } } },
+  });
+  // Newest first; a batch that touches another lot is never part of an exact match on this one.
+  const batches = lines
+    .filter((line) => line.journal.lines.length === 1)
+    .sort((a, b) => b.journal.event.recordedAt.getTime() - a.journal.event.recordedAt.getTime() || compareOrdinal(b.journal.id, a.journal.id));
+  const chosen: { journalId: string; rowId: string }[] = [];
+  let total = 0;
+  for (const batch of batches) {
+    if (total >= input.cents) break;
+    total += batch.amountCents;
+    chosen.push({ journalId: batch.journal.id, rowId: batch.journal.event.eventKey.slice(CREDIT_EVENT_KEY_PREFIX.length) });
+  }
+  if (total !== input.cents) return skipped("partial un-spend", input.restoreRowId);
+  for (const batch of chosen) {
+    await reverseMemberMoneyJournal(db, posting, {
+      reversesJournalId: batch.journalId, origin: input.origin ?? "XERO", reason: input.reason,
+      source: writeDownReversalSource(input.restoreRowId, batch.rowId),
+    });
+  }
+  return null;
+}
+
+/**
+ * D4 for credit (#4517, M5c): after a merge has moved the merged-away member's `MemberCredit` rows to the
+ * survivor, under both members' credit-ledger keys, move what the journal still holds on each such lot to
+ * the survivor, so the survivor's lot remaining equals the merged-away member's. A lot whose row did not
+ * move (none here names it), or that the journal holds nothing on, stays. Applications, give-backs and
+ * restores already posted stay on the merged-away member, so their bookings' per-booking nets do not move.
+ */
+export async function postMemberCreditMergeTransfer(
+  tx: Db,
+  context: BookingJournalContext,
+  input: { fromMemberId: string; toMemberId: string; actorMemberId: string },
+): Promise<MemberMoneyPosting | null> {
+  // Merge refuses before its transaction while the journal is inactive, as for the receivable transfer.
+  if (isBookingJournalInactive(context)) throw new Error("A member merge cannot post its credit transfer while the journal is inactive (#4517).");
+  const posted = await tx.memberMoneyEvent.findUnique({
+    where: { eventKey: memberMoneyEventKeys.mergeCredit(input.fromMemberId, input.toMemberId) }, select: { id: true },
+  });
+  if (posted) return null;
+  const lines = await tx.memberMoneyLine.groupBy({
+    by: ["creditLotId", "side"],
+    where: { account: "MEMBER_CREDIT", memberId: input.fromMemberId, creditLotId: { not: null } },
+    _sum: { amountCents: true },
+  });
+  const remaining = new Map<string, number>();
+  for (const line of lines) {
+    const signed = (line.side === "CREDIT" ? 1 : -1) * (line._sum.amountCents ?? 0);
+    remaining.set(line.creditLotId!, (remaining.get(line.creditLotId!) ?? 0) + signed);
+  }
+  const held = [...remaining].filter(([, cents]) => cents > 0).map(([creditLotId]) => creditLotId);
+  if (held.length === 0) return null;
+  const moved = await tx.memberCredit.findMany({ where: { id: { in: held }, memberId: input.toMemberId }, select: { id: true } });
+  const lots = moved.map((row) => ({ creditLotId: row.id, cents: remaining.get(row.id)! })).sort((a, b) => compareOrdinal(a.creditLotId, b.creditLotId));
+  const plan = planCreditMergeTransfer({ ...input, lots });
+  return plan ? postMemberMoneyEvent(tx, context, plan) : null;
+}

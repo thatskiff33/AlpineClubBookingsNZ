@@ -444,9 +444,10 @@ describe("member money journal writer and reader boundaries (#4513, #4627)", () 
   it("names every credit plan only from the posting door, outside spend included since M5c (#4517)", () => {
     const textOf = (file: string) => stripComments(readFileSync(join(ROOT, file), "utf8"));
     const names = (pattern: RegExp) => productionSourceFiles(ROOT).filter((file) => file !== `${BOUNDARY}internal/credit-plan.ts` && pattern.test(textOf(file)));
-    expect(names(/\bplanCredit(?:Grant|Application|GiveBack|Restore|Deduction|MergeTransfer)\b/), "M5b and M5c post through credit-posting.ts")
+    expect(names(/\bplanCredit(?:Grant|Application|GiveBack|Restore)\b/), "M5b posts through credit-posting.ts")
       .toEqual([`${BOUNDARY}internal/credit-posting.ts`]);
-    expect(names(/\bplanCreditOutsideSpend\b/), "M5c: R22 is called, and only by the credit door").toEqual([`${BOUNDARY}internal/credit-posting.ts`]);
+    expect(names(/\bplanCredit(?:Deduction|MergeTransfer|OutsideSpend)\b/), "M5c: R11 debits, R22 and the merge transfer, only from the write-down doors")
+      .toEqual([`${BOUNDARY}internal/credit-write-downs.ts`]);
     expect("await postMemberMoneyEvent(tx, context, planCreditRestore(input));").toMatch(/\bplanCreditRestore\b/);
   }, CENSUS_TIMEOUT_MS);
 

@@ -11,18 +11,20 @@ import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-mo
 import {
   listUnjournaledCreditRows,
   postMemberCreditApplication,
-  postMemberCreditDeduction,
   postMemberCreditGiveBack,
   postMemberCreditGrant,
   postMemberCreditGrantReversal,
-  postMemberCreditMergeTransfer,
-  postMemberCreditOutsideSpend,
-  postMemberCreditOutsideSpendUndo,
   postMemberCreditRestore,
-  postMemberCreditWriteDownReversal,
   lockUnjournaledCreditApplicationMembers,
   postUnjournaledBookingCreditApplications,
 } from "@/lib/member-money/internal/credit-posting";
+import {
+  postMemberCreditDeduction,
+  postMemberCreditMergeTransfer,
+  postMemberCreditOutsideSpend,
+  postMemberCreditOutsideSpendUndo,
+  postMemberCreditWriteDownReversal,
+} from "@/lib/member-money/internal/credit-write-downs";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { matchesWhere, type WhereInput } from "./support/prisma-where";
 

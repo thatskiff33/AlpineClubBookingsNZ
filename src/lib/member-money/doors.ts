@@ -17,20 +17,22 @@ export { postBookingLedgerJournal, postMemberMergeTransfer, postPendingBookingJo
 // #4517 (M5b): the app's credit writers. M5c adds officer deductions, outside spend, write-down reversals and the merge's credit transfer.
 export {
   postMemberCreditApplication,
-  postMemberCreditDeduction,
   postMemberCreditGiveBack,
   postMemberCreditGrant,
   postMemberCreditGrantReversal,
+  postMemberCreditRestore,
+  postUnjournaledBookingCreditApplications,
+  lockUnjournaledCreditApplicationMembers,
+} from "./internal/credit-posting";
+export {
+  postMemberCreditDeduction,
   postMemberCreditMergeTransfer,
   postMemberCreditOutsideSpend,
   postMemberCreditOutsideSpendUndo,
-  postMemberCreditRestore,
   postMemberCreditWriteDownReversal,
-  postUnjournaledBookingCreditApplications,
-  lockUnjournaledCreditApplicationMembers,
   type CreditDeductionLots,
   type CreditWriteDowns,
-} from "./internal/credit-posting";
+} from "./internal/credit-write-downs";
 // #4628 (M3c): a bank-transfer booking's charge before settlement, planned by the legacy side.
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext } from "./internal/door-context";

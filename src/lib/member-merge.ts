@@ -1877,13 +1877,11 @@ export async function executeMemberMerge(params: {
       select: { id: true },
     })).map((booking) => booking.id);
 
-    // #4876: nulls, collision resolvers, relation moves, the booking-owner
-    // check and the hosting plan run in the same savepoint as the participant
-    // lock (`withMemberMergeParticipantRows`). They only write through `tx`.
-    // If a Member row is busy, or one of the captured bookings is (#4860), the
-    // savepoint rolls back, so merge waits for that one row holding none of the
-    // rows it just wrote, then tries the whole attempt again. Counts and the
-    // plan below are the successful attempt's only.
+    // #4876: nulls, collision resolvers, relation moves, the booking-owner check and the hosting plan run in the
+    // same savepoint as the participant lock (`withMemberMergeParticipantRows`). They only write through `tx`.
+    // If a Member row is busy, or one of the captured bookings is (#4860), the savepoint rolls back, so merge waits
+    // for that one row holding none of the rows it just wrote, then tries the whole attempt again (a busy credit key,
+    // #4517, likewise, without waiting on it). Counts and the plan below are the successful attempt's only.
     // 1) Null self-relation cycles value-conditionally (#2437). 2) Resolve
     // collisions. 3) Moves, self-relations bounded to the token's ids (#2437)
     // and never the master's own row (#2445). The plan's owners join the lock.
@@ -1917,10 +1915,7 @@ export async function executeMemberMerge(params: {
           }
           throw error;
         }
-        // #4517 (M5c): both members' credit-ledger keys, sorted, tried and never waited on, after the
-        // lodge keys and before any row moves (global -> lodge -> member). A busy key rolls this attempt
-        // back to its savepoint, keys and moves together, and the wrapper tries again.
-        await tryLockMemberCreditLedgers([masterId, loserId], tx);
+        await tryLockMemberCreditLedgers([masterId, loserId], tx); // #4517: after the lodge keys, before any move; busy retries
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(
@@ -1983,13 +1978,7 @@ export async function executeMemberMerge(params: {
       if (error instanceof MemberMergeBookingOwnershipDriftError) {
         throw bookingOwnershipDrift();
       }
-      if (error instanceof MemberCreditLedgerBusyError) {
-        throw new MemberMergeError(
-          "A member's credit is being changed right now. Nothing was saved. Try again in a moment.",
-          409,
-          "merge_credit_ledger_busy",
-        );
-      }
+      if (error instanceof MemberCreditLedgerBusyError) throw new MemberMergeError("A member's credit is being changed right now. Nothing was saved. Try again in a moment.", 409, "merge_credit_ledger_busy");
       if (error instanceof HostingCoverageParticipantRetryError) {
         throw new MemberMergeError(
           "Hosting coverage participants changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
@@ -2023,17 +2012,13 @@ export async function executeMemberMerge(params: {
       );
     }
 
-    // #4627 (D4, owner decision 28 Oct 2026): the explicit journal transfer of
-    // every receivable balance the duplicate still carries, to the survivor.
-    // HERE, not earlier: after the owner move above, so any door that posted to
-    // the duplicate before it committed is in the balances read now (its booking
-    // row lock made this move wait), and every door after it reads the survivor
-    // as owner; and under the sorted `Member … FOR UPDATE` set, so nothing can
-    // re-point a booking back. It posts no revenue, so it needs no `lock(1)`,
-    // which merge deliberately does not take (see the lodge-key note above).
+    // #4627 (D4, owner decision 28 Oct 2026): the explicit journal transfer of every receivable balance the duplicate
+    // still carries, to the survivor. HERE, not earlier: after the owner move above, so any door that posted to the
+    // duplicate before it committed is in the balances read now (its booking row lock made this move wait), and every
+    // door after it reads the survivor as owner; and under the sorted `Member … FOR UPDATE` set, so nothing can re-point
+    // a booking back. It posts no revenue, so it needs no `lock(1)`, which merge deliberately does not take (see the
+    // lodge-key note above). #4517 (M5c): then each moved credit lot's journal remaining, under both credit keys.
     await postMemberMergeTransfer(tx, journal, { fromMemberId: loserId, toMemberId: masterId, actorMemberId });
-    // #4517 (M5c): D4 for credit. The duplicate's `MemberCredit` rows moved to the survivor in the attempt
-    // above, under both credit-ledger keys it still holds; what the journal holds on each moved lot follows.
     await postMemberCreditMergeTransfer(tx, journal, { fromMemberId: loserId, toMemberId: masterId, actorMemberId });
 
     // Member rows precede coverage-owner keys in the #2597 order. Blocking is
