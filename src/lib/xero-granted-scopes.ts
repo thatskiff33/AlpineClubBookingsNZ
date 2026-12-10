@@ -15,6 +15,7 @@
  * refuses. A token that cannot be read that way is "unknown", never
  * "granted". The token is never logged, returned or stored by this module.
  */
+import { XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES } from "@/lib/xero-config";
 import { loadXeroTokens } from "@/lib/xero-token-store";
 
 /** The scopes listed in a Xero access token's `scope` claim, or null when the token does not carry one. */
@@ -55,4 +56,20 @@ export async function readXeroScopeGrant(required: readonly string[]): Promise<X
   if (!granted) return { state: "unknown" };
   const missing = required.filter((scope) => !granted.has(scope));
   return missing.length === 0 ? { state: "granted" } : { state: "missing", missing };
+}
+
+/**
+ * The accounting scopes the app asks for that the connection lacks; empty
+ * when none are, or when the grant cannot be read. Never throws.
+ */
+export async function missingXeroAccountingScopes(): Promise<string[]> {
+  const grant = await readXeroScopeGrant(XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES).catch(() => null);
+  return grant?.state === "missing" ? grant.missing : [];
+}
+
+/** The setup step's reconnect message for scopes the connection lacks, or null when none are missing. */
+export function xeroReconnectForScopesMessage(missing: readonly string[]): string | null {
+  if (missing.length === 0) return null;
+  const them = missing.length === 1 ? "it" : "them";
+  return `Reconnect Xero: this connection was made before the app asked for ${missing.join(", ")}, so Xero refuses what needs ${them}. Add ${them} to the Xero app's allowed scopes first, then reconnect from the in-app setup (Admin > Xero > Setup).`;
 }

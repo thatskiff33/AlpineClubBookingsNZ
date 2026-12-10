@@ -95,6 +95,97 @@ const withLineTax = (document: Record<string, unknown>, recalculate: boolean): R
   }) };
 };
 
+/** What a method family needs from the session: its request runner, key minting, one-document guard and tax switch. */
+type TransportTools = {
+  call: <T>(model: string, build: () => object, operation?: string) => Promise<T>;
+  key: (value?: string) => string;
+  one: <T>(items: T[] | undefined) => T;
+  takeRecalculate: () => boolean;
+};
+
+/**
+ * Bank transactions and bank transfers: the receive overpayment (#5527), Spend
+ * and Receive Money and transfers (#4997), as Xero sends and lists them.
+ */
+function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }: TransportTools) {
+  const spendReceiveInputs = new Map<string, Record<string, unknown>>();
+  // #5527: receive-overpayment bank transactions, as Xero lists them.
+  const bankTransactionWire = (t: Snapshot["bankTransactions"][number]) => ({
+    BankTransactionID: t.bankTransactionID, OverpaymentID: t.overpaymentID, Type: "RECEIVE-OVERPAYMENT",
+    Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
+    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode, LineAmountTypes: "NoTax",
+  });
+  // #4997: Spend Money and Receive Money, with each line's tax as the create kept it.
+  const spendReceiveWire = (t: Snapshot["spendReceiveTransactions"][number]) => {
+    const input = spendReceiveInputs.get(t.bankTransactionID) ?? {};
+    const lines = (input.LineItems as Array<Record<string, unknown>> | undefined) ?? [];
+    const taxCents = lines.reduce((sum, line) => sum + cents(line.TaxAmount ?? 0), 0);
+    return {
+      ...input, BankTransactionID: t.bankTransactionID, Type: t.type,
+      Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
+      Status: t.status, Total: t.totalCents / 100, TotalTax: taxCents / 100, SubTotal: (t.totalCents - taxCents) / 100,
+      IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode,
+    };
+  };
+  const bankTransactions = () => [
+    ...fake.snapshot().bankTransactions.map(bankTransactionWire),
+    ...fake.snapshot().spendReceiveTransactions.map(spendReceiveWire),
+  ];
+  // #4997: bank transfers as Xero lists them.
+  const bankTransferWire = (t: Snapshot["bankTransfers"][number]) => ({
+    BankTransferID: t.bankTransferID, FromBankAccount: { Code: t.fromBankAccountCode }, ToBankAccount: { Code: t.toBankAccountCode },
+    Amount: t.amountCents / 100, Date: t.date, Reference: t.reference,
+    FromBankTransactionID: t.fromBankTransactionID, ToBankTransactionID: t.toBankTransactionID,
+    FromIsReconciled: false, ToIsReconciled: false, CurrencyRate: 1,
+  });
+  const bankTransfers = () => fake.snapshot().bankTransfers.map(bankTransferWire);
+  const referenceWhere = (where?: string) => {
+    if (where === undefined) return () => true;
+    const reference = /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
+    if (reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+    return (item: { Reference?: string }) => item.Reference === reference;
+  };
+
+  return {
+    createBankTransactions: (...[, body, , , idempotencyKey]: Args<"createBankTransactions">) => call("BankTransactions", () => {
+      const input = one(body.bankTransactions);
+      const type = String(input.type);
+      if (type === "SPEND" || type === "RECEIVE") {
+        // #4997: Spend Money and Receive Money.
+        const transaction = fake.createSpendReceiveTransaction(key(idempotencyKey), {
+          type, contactID: input.contact?.contactID ?? "", bankAccountCode: input.bankAccount?.code ?? "",
+          totalCents: linesTotalCents(input), date: String(input.date ?? ""), reference: input.reference ?? "",
+        });
+        const recalculate = takeRecalculate();
+        // A replay returns the original document, so only the first request's lines are kept.
+        if (!spendReceiveInputs.has(transaction.bankTransactionID)) spendReceiveInputs.set(transaction.bankTransactionID, withLineTax(ObjectSerializer.serialize(input, "BankTransaction"), recalculate));
+        return { BankTransactions: [spendReceiveWire(transaction)] };
+      }
+      if (type !== "RECEIVE-OVERPAYMENT") throw new Error("Only receive-overpayment, spend and receive bank transactions are modelled");
+      const transaction = fake.createReceiveOverpayment(
+        key(idempotencyKey), input.contact?.contactID ?? "", input.bankAccount?.code ?? "", linesTotalCents(input), String(input.date ?? ""), input.reference ?? "",
+      );
+      return { BankTransactions: [bankTransactionWire(transaction)] };
+    }, "createBankTransactions"),
+    getBankTransactions: (...[, , where]: Args<"getBankTransactions">) =>
+      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(referenceWhere(where)) })),
+    getBankTransaction: (...[, id]: Args<"getBankTransaction">) =>
+      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(t => t.BankTransactionID === id) })),
+    createBankTransfer: (...[, body, idempotencyKey]: Args<"createBankTransfer">) => call("BankTransfers", () => {
+      const input = one(body.bankTransfers);
+      const transfer = fake.createBankTransfer(key(idempotencyKey), {
+        fromBankAccountCode: input.fromBankAccount?.code ?? "", toBankAccountCode: input.toBankAccount?.code ?? "",
+        amountCents: cents(input.amount), date: String(input.date ?? ""), reference: input.reference ?? "",
+      });
+      return { BankTransfers: [bankTransferWire(transfer)] };
+    }, "createBankTransfer"),
+    getBankTransfers: (...[, , where]: Args<"getBankTransfers">) =>
+      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(referenceWhere(where)) })),
+    getBankTransfer: (...[, id]: Args<"getBankTransfer">) =>
+      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(t => t.BankTransferID === id) })),
+  } satisfies Partial<Record<keyof Api, unknown>>;
+}
+
 export function xeroTransport(fake: XeroFake) {
   let sequence = 0;
   const key = (value?: string) => value ?? `transport:${++sequence}`;
@@ -105,7 +196,6 @@ export function xeroTransport(fake: XeroFake) {
   const invoiceInputs = new Map<string, Record<string, unknown>>();
   const contactInputs = new Map<string, Record<string, unknown>>();
   const noteInputs = new Map<string, Record<string, unknown>>();
-  const spendReceiveInputs = new Map<string, Record<string, unknown>>();
   let recalculateTax = false;
 
   // xero-node rejects a non-2xx reply with a JSON string, not an Error or object.
@@ -214,42 +304,6 @@ export function xeroTransport(fake: XeroFake) {
     const status = /^Status=="([A-Z]+)"$/.exec(where)?.[1];
     if (status === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
     return (c: { Status: string }) => c.Status === status;
-  };
-  // #5527: receive-overpayment bank transactions, as Xero lists them.
-  const bankTransactionWire = (t: Snapshot["bankTransactions"][number]) => ({
-    BankTransactionID: t.bankTransactionID, OverpaymentID: t.overpaymentID, Type: "RECEIVE-OVERPAYMENT",
-    Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
-    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode, LineAmountTypes: "NoTax",
-  });
-  // #4997: Spend Money and Receive Money, with each line's tax as the create kept it.
-  const spendReceiveWire = (t: Snapshot["spendReceiveTransactions"][number]) => {
-    const input = spendReceiveInputs.get(t.bankTransactionID) ?? {};
-    const lines = (input.LineItems as Array<Record<string, unknown>> | undefined) ?? [];
-    const taxCents = lines.reduce((sum, line) => sum + cents(line.TaxAmount ?? 0), 0);
-    return {
-      ...input, BankTransactionID: t.bankTransactionID, Type: t.type,
-      Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
-      Status: t.status, Total: t.totalCents / 100, TotalTax: taxCents / 100, SubTotal: (t.totalCents - taxCents) / 100,
-      IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode,
-    };
-  };
-  const bankTransactions = () => [
-    ...fake.snapshot().bankTransactions.map(bankTransactionWire),
-    ...fake.snapshot().spendReceiveTransactions.map(spendReceiveWire),
-  ];
-  // #4997: bank transfers as Xero lists them.
-  const bankTransferWire = (t: Snapshot["bankTransfers"][number]) => ({
-    BankTransferID: t.bankTransferID, FromBankAccount: { Code: t.fromBankAccountCode }, ToBankAccount: { Code: t.toBankAccountCode },
-    Amount: t.amountCents / 100, Date: t.date, Reference: t.reference,
-    FromBankTransactionID: t.fromBankTransactionID, ToBankTransactionID: t.toBankTransactionID,
-    FromIsReconciled: false, ToIsReconciled: false, CurrencyRate: 1,
-  });
-  const bankTransfers = () => fake.snapshot().bankTransfers.map(bankTransferWire);
-  const referenceWhere = (where?: string) => {
-    if (where === undefined) return () => true;
-    const reference = /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
-    if (reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
-    return (item: { Reference?: string }) => item.Reference === reference;
   };
   // The stored input goes first so the fake's identity always wins.
   const contacts = () => fake.snapshot().contacts.map(c => ({ ...contactInputs.get(c.contactID), ContactID: c.contactID, Name: c.memberId, ContactStatus: "ACTIVE" }));
@@ -370,42 +424,7 @@ export function xeroTransport(fake: XeroFake) {
     createPrepaymentAllocations: (...[, id, body, , idempotencyKey]: Args<"createPrepaymentAllocations">) => allocateCash(id, body, idempotencyKey),
     deleteOverpaymentAllocations: (...[, id, allocationID]: Args<"deleteOverpaymentAllocations">) => deleteCash(id, allocationID),
     deletePrepaymentAllocations: (...[, id, allocationID]: Args<"deletePrepaymentAllocations">) => deleteCash(id, allocationID),
-    createBankTransactions: (...[, body, , , idempotencyKey]: Args<"createBankTransactions">) => call("BankTransactions", () => {
-      const input = one(body.bankTransactions);
-      const type = String(input.type);
-      if (type === "SPEND" || type === "RECEIVE") {
-        // #4997: Spend Money and Receive Money.
-        const transaction = fake.createSpendReceiveTransaction(key(idempotencyKey), {
-          type, contactID: input.contact?.contactID ?? "", bankAccountCode: input.bankAccount?.code ?? "",
-          totalCents: linesTotalCents(input), date: String(input.date ?? ""), reference: input.reference ?? "",
-        });
-        const recalculate = takeRecalculate();
-        // A replay returns the original document, so only the first request's lines are kept.
-        if (!spendReceiveInputs.has(transaction.bankTransactionID)) spendReceiveInputs.set(transaction.bankTransactionID, withLineTax(ObjectSerializer.serialize(input, "BankTransaction"), recalculate));
-        return { BankTransactions: [spendReceiveWire(transaction)] };
-      }
-      if (type !== "RECEIVE-OVERPAYMENT") throw new Error("Only receive-overpayment, spend and receive bank transactions are modelled");
-      const transaction = fake.createReceiveOverpayment(
-        key(idempotencyKey), input.contact?.contactID ?? "", input.bankAccount?.code ?? "", linesTotalCents(input), String(input.date ?? ""), input.reference ?? "",
-      );
-      return { BankTransactions: [bankTransactionWire(transaction)] };
-    }, "createBankTransactions"),
-    getBankTransactions: (...[, , where]: Args<"getBankTransactions">) =>
-      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(referenceWhere(where)) })),
-    getBankTransaction: (...[, id]: Args<"getBankTransaction">) =>
-      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(t => t.BankTransactionID === id) })),
-    createBankTransfer: (...[, body, idempotencyKey]: Args<"createBankTransfer">) => call("BankTransfers", () => {
-      const input = one(body.bankTransfers);
-      const transfer = fake.createBankTransfer(key(idempotencyKey), {
-        fromBankAccountCode: input.fromBankAccount?.code ?? "", toBankAccountCode: input.toBankAccount?.code ?? "",
-        amountCents: cents(input.amount), date: String(input.date ?? ""), reference: input.reference ?? "",
-      });
-      return { BankTransfers: [bankTransferWire(transfer)] };
-    }, "createBankTransfer"),
-    getBankTransfers: (...[, , where]: Args<"getBankTransfers">) =>
-      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(referenceWhere(where)) })),
-    getBankTransfer: (...[, id]: Args<"getBankTransfer">) =>
-      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(t => t.BankTransferID === id) })),
+    ...bankTransactionApi(fake, { call, key, one, takeRecalculate }),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {

@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const loadXeroTokens = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/xero-token-store", () => ({ loadXeroTokens }));
 
-import { readXeroScopeGrant, xeroAccessTokenScopes } from "@/lib/xero-granted-scopes";
+import { missingXeroAccountingScopes, readXeroScopeGrant, xeroAccessTokenScopes } from "@/lib/xero-granted-scopes";
+import { XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES } from "@/lib/xero-config";
 
 // Built here, not pasted: a JWT-shaped string with the claim under test, unsigned.
 const token = (claims: Record<string, unknown>) =>
@@ -53,5 +54,18 @@ describe("readXeroScopeGrant", () => {
     expect(await readXeroScopeGrant(REQUIRED)).toEqual({ state: "unknown" });
     loadXeroTokens.mockResolvedValue(null);
     expect(await readXeroScopeGrant(REQUIRED)).toEqual({ state: "not-connected" });
+  });
+});
+
+describe("missingXeroAccountingScopes", () => {
+  it("names the bank-transactions scope for a connection granted everything else the app asks for", async () => {
+    const before = XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES.filter((scope) => scope !== "accounting.banktransactions");
+    loadXeroTokens.mockResolvedValue(stored(token({ scope: ["openid", "offline_access", ...before] })));
+    expect(await missingXeroAccountingScopes()).toEqual(["accounting.banktransactions"]);
+  });
+
+  it("names nothing when the grant cannot be read", async () => {
+    loadXeroTokens.mockResolvedValue(stored("opaque-token"));
+    expect(await missingXeroAccountingScopes()).toEqual([]);
   });
 });
