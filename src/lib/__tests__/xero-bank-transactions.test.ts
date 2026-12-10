@@ -19,7 +19,9 @@ vi.mock("@/lib/xero-api-usage", async (original) => ({
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 const { setXeroClientForTests, resetXeroClientForTests } = await import("@/lib/xero-test-client-override");
 const { resetXeroRateLimitStateForTests } = await import("@/lib/xero-api-client");
-const { markXeroErrorAfterUnansweredTry } = await import("@/lib/xero-json");
+const { markXeroErrorAfterUnansweredTry, responseNamesXeroDocument, responseProvesXeroRefusedCreate } = await import("@/lib/xero-json");
+const { BASELINE_XERO_TAX_RENDERING, xeroTaxRenderingOf } = await import("@/lib/xero-tax-rendering");
+const UNREGISTERED = xeroTaxRenderingOf({ registered: false });
 const {
   createXeroBankTransfer,
   createXeroSpendReceive,
@@ -40,7 +42,8 @@ const read = { workflow: "test" };
 // The issue's worked example: a $3.20 Stripe fee with $0.42 GST inside it.
 const fee = (changes: Partial<SpendReceiveInput> = {}): SpendReceiveInput => ({
   kind: "SPEND", contactId, bankAccountCode: "606", date: "2026-11-03", reference: "txn_fee_1 2026-11-03",
-  lines: [{ description: "Stripe fee", accountCode: "404", amountCents: 320, taxType: "INPUT2", taxAmountCents: 42 }],
+  rendering: BASELINE_XERO_TAX_RENDERING,
+  lines: [{ description: "Stripe fee", accountCode: "404", amountCents: 320, taxCategory: "SALES_TAX_ON_EXPENSES", mappedTaxType: "INPUT2", taxAmountCents: 42 }],
   ...changes,
 });
 const payout = (changes: Partial<TransferInput> = {}): TransferInput => ({
@@ -70,10 +73,19 @@ describe("Spend Money and Receive Money", () => {
 
   it("keeps a sent tax amount even where Xero's own rounding would differ, and sends a no-GST line with none", async () => {
     // 15% of $3.21 inclusive rounds to $0.42; Stripe said $0.41, and that is what is claimed.
-    const odd = await createXeroSpendReceive(fee({ reference: "txn_fee_2 2026-11-03", lines: [{ description: "Stripe fee", accountCode: "404", amountCents: 321, taxType: "INPUT2", taxAmountCents: 41 }] }), write("odd"));
+    const odd = await createXeroSpendReceive(fee({ reference: "txn_fee_2 2026-11-03", lines: [{ ...fee().lines[0], amountCents: 321, taxAmountCents: 41 }] }), write("odd"));
     expect(odd.totalTaxCents).toBe(41);
-    const none = await createXeroSpendReceive(fee({ reference: "txn_fee_3 2026-11-03", lines: [{ description: "Stripe fee", accountCode: "404", amountCents: 320, taxType: "NONE", taxAmountCents: 0 }] }), write("none"));
+    const none = await createXeroSpendReceive(fee({ reference: "txn_fee_3 2026-11-03", lines: [{ ...fee().lines[0], mappedTaxType: "NONE", taxAmountCents: 0 }] }), write("none"));
     expect(none).toMatchObject({ totalCents: 320, totalTaxCents: 0 });
+  });
+
+  it("sends an unregistered club's document as NoTax, with no tax type or tax on any line", async () => {
+    const record = await createXeroSpendReceive(fee({ rendering: UNREGISTERED, lines: [{ ...fee().lines[0], mappedTaxType: null, taxAmountCents: 0 }] }), write("unregistered"));
+    expect(record).toMatchObject({ totalCents: 320, totalTaxCents: 0 });
+    const [held] = (await session.xero.accountingApi.getBankTransaction(session.tenantId, record.bankTransactionId)).body.bankTransactions!;
+    expect(String(held!.lineAmountTypes)).toBe(String(UNREGISTERED.lineAmountTypes));
+    expect(held!.lineItems![0]!.taxType).toBeUndefined();
+    expect(held!.lineItems![0]!.taxAmount ?? 0).toBe(0);
   });
 
   it("sends a fee Stripe gave back as Receive Money into the clearing account", async () => {
@@ -93,8 +105,8 @@ describe("Spend Money and Receive Money", () => {
   it("is refused when the same key comes back with other lines, and an unknown tax type writes nothing", async () => {
     await createXeroSpendReceive(fee(), write("key-1"));
     const line = fee().lines[0];
-    await expect(createXeroSpendReceive(fee({ lines: [{ ...line, taxType: "NONE", taxAmountCents: 0 }] }), write("key-1"))).rejects.toThrow(/different parameters/);
-    await expect(createXeroSpendReceive(fee({ reference: "txn_fee_9 2026-11-03", lines: [{ ...line, taxType: "BOGUS" }] }), write("key-2"))).rejects.toThrow();
+    await expect(createXeroSpendReceive(fee({ lines: [{ ...line, mappedTaxType: "NONE", taxAmountCents: 0 }] }), write("key-1"))).rejects.toThrow(/different parameters/);
+    await expect(createXeroSpendReceive(fee({ reference: "txn_fee_9 2026-11-03", lines: [{ ...line, mappedTaxType: "BOGUS" }] }), write("key-2"))).rejects.toThrow();
     expect(fake.snapshot().spendReceiveTransactions).toHaveLength(1);
     expect(await findXeroSpendReceiveByReference("txn_fee_9 2026-11-03", read)).toEqual([]);
   });
@@ -117,13 +129,23 @@ describe("Spend Money and Receive Money", () => {
     expect(redated).toMatchObject({ date: "2026-11-04", reference: "txn_fee_1 2026-11-03" });
   });
 
+  it("does not type a lock-worded refusal that follows a retried 5xx inside the same call", async () => {
+    // The first try may have created the document; only the second was refused.
+    fake.setLockDate("2026-11-03");
+    session.failNext({ statusCode: 503 });
+    const error = await caught(createXeroSpendReceive(fee(), write("after-5xx")));
+    expect(error).not.toBeInstanceOf(XeroPeriodLockedRefusal);
+    expect(isDefiniteXeroPeriodLockRefusal(error)).toBe(false);
+  });
+
   it("refuses a malformed request before anything reaches Xero", async () => {
     const before = fake.snapshot();
     const line = fee().lines[0];
     for (const bad of [
       fee({ lines: [{ ...line, taxAmountCents: 321 }] }),
       fee({ lines: [{ ...line, amountCents: 3.5 }] }),
-      fee({ lines: [{ ...line, taxType: " " }] }),
+      fee({ lines: [{ ...line, mappedTaxType: null }] }),
+      fee({ rendering: UNREGISTERED, lines: [{ ...line, taxAmountCents: 1 }] }),
       fee({ reference: 'txn "quoted"' }),
       fee({ reference: "txn_fee_1 2026-11-03 " }),
       fee({ reference: "txn_fee_1\n2026-11-03" }),
@@ -201,9 +223,38 @@ describe("lookups by exact reference", () => {
     expect(await findXeroBankTransfersByReference("po_1 2026-11-06", read)).toEqual([]);
   });
 
+  it("returns every Spend Money sharing a reference, never picking one", async () => {
+    const first = await createXeroSpendReceive(fee(), write("one"));
+    const second = await createXeroSpendReceive(fee(), write("two"));
+    expect((await findXeroSpendReceiveByReference("txn_fee_1 2026-11-03", read)).map((r) => r.bankTransactionId).sort())
+      .toEqual([first.bankTransactionId, second.bankTransactionId].sort());
+  });
+
+  it.each(["DELETED", "VOIDED"] as const)("still finds a Spend Money %s in Xero, with that status", async (status) => {
+    const spent = await createXeroSpendReceive(fee(), write("fee"));
+    fake.removeSpendReceiveTransaction(spent.bankTransactionId, status);
+    expect(await findXeroSpendReceiveByReference("txn_fee_1 2026-11-03", read)).toEqual([expect.objectContaining({ bankTransactionId: spent.bankTransactionId, status })]);
+  });
+
   it("still finds a transfer the treasurer deleted in Xero, marked deleted, so it is never taken for one not made", async () => {
     const moved = await createXeroBankTransfer(payout(), write("payout"));
     fake.deleteBankTransfer(moved.bankTransferId);
     expect(await findXeroBankTransfersByReference("po_1 2026-11-05", read)).toEqual([expect.objectContaining({ bankTransferId: moved.bankTransferId, status: "DELETED" })]);
+  });
+});
+
+describe("a stored reply naming a bank transaction or transfer is not proof of a refusal", () => {
+  const named = (body: Record<string, unknown>) => JSON.stringify({ response: { statusCode: 400 }, body });
+
+  it.each([
+    ["a bank transaction", { BankTransactions: [{ BankTransactionID: "bank-transaction-1" }] }],
+    ["a bank transfer", { BankTransfers: [{ BankTransferID: "bank-transfer-1" }] }],
+  ])("a 400 that names %s Xero made is read as raised, never refused", (_label, body) => {
+    expect(responseNamesXeroDocument(named(body))).toBe(true);
+    expect(responseProvesXeroRefusedCreate(named(body))).toBe(false);
+  });
+
+  it("an all-zero id names nothing", () => {
+    expect(responseNamesXeroDocument(named({ BankTransfers: [{ BankTransferID: "00000000-0000-0000-0000-000000000000" }] }))).toBe(false);
   });
 });

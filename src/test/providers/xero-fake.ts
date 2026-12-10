@@ -36,7 +36,7 @@ type BankTransaction = {
  */
 type SpendReceiveTransaction = {
   bankTransactionID: string; type: "SPEND" | "RECEIVE"; contactID: string; bankAccountCode: string; date: string;
-  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED"; isReconciled: boolean; currencyCode: string;
+  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED" | "VOIDED"; isReconciled: boolean; currencyCode: string;
 };
 /** #4997: money moved between two of the organisation's bank accounts. */
 type BankTransfer = {
@@ -396,6 +396,11 @@ export class XeroFake {
       this.bankTransfers.set(transfer.bankTransferID, transfer);
       return transfer;
     });
+  }
+
+  /** #4997: the treasurer deletes or voids a Spend or Receive Money in Xero; it stays listed with that status. */
+  removeSpendReceiveTransaction(bankTransactionID: string, status: "DELETED" | "VOIDED") {
+    this.get(this.spendReceiveTransactions, bankTransactionID).status = status;
   }
 
   /** #4997: the treasurer deletes a transfer in Xero; it stays listed as DELETED. */

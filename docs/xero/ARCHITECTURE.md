@@ -938,6 +938,8 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | Module | Owns |
 | --- | --- |
 | `xero-config` | Resolves the operational connection **from the encrypted DB store** (#2079): client id/secret and webhook key via `IntegrationCredential`, and the redirect URI from `NEXTAUTH_URL` (the wrapped token-encryption key it used to generate was retired by #3806). No `XERO_*` credential env vars are read; legacy vars are detected and flagged. |
+| `xero-bank-transactions` | The one wrapper for Spend Money, Receive Money and bank transfers, and their exact-reference lookups (#4997). See "Spend Money, Receive Money and bank transfers" under Flow 1. |
+| `xero-where` | `xeroWhereEquals`: the one rule for a value matched exactly in a Xero `where` clause; refuses rather than escapes a value that could break out of the quoted literal (#4997). |
 | `xero-granted-scopes` | `readXeroScopeGrant`: which accounting scopes the stored connection was granted, read from the access token's `scope` claim (#4997). A connection made before a scope joined `xero-config`'s request keeps its old grant until it is reconnected; the Operational Xero setup step names what is missing. An unreadable grant is "unknown", never "granted". |
 | `xero-oauth` | Consent URL, OAuth callback (`handleXeroCallback`), client construction, disconnect (revoke + clear tokens). |
 | `xero-oauth-state` | CSRF state cookie for the OAuth round-trip. |
@@ -1701,23 +1703,33 @@ is the booking's, matched or refunded by a person. `INV-INT-033`.
 
 Spend Money, Receive Money and bank transfers go through one wrapper,
 `xero-bank-transactions.ts` (`INV-SSOT-001`): `createXeroSpendReceive` (a
-SPEND or RECEIVE bank transaction, tax-inclusive lines each carrying the tax
-the caller passes as Xero's explicit `TaxAmount`), `createXeroBankTransfer`,
-and `findXeroSpendReceiveByReference` / `findXeroBankTransfersByReference`
+SPEND or RECEIVE bank transaction), `createXeroBankTransfer`, and
+`findXeroSpendReceiveByReference` / `findXeroBankTransfersByReference`
 (deleted transfers included), which match an exact reference and nothing
 else, never an amount or a date. A reference must pass `xero-where.ts`, the
-one rule for a value searched for exactly. Every create is sent through
-`callXeroApi` under the caller's idempotency key; the wrapper picks no date,
-key, account or tax code. A create Xero refused for a locked period becomes
+one rule for a value searched for exactly. A Spend or Receive Money takes the
+club's tax rendering (resolved through `xero-tax-anchors.ts`) and each line's
+tax category: its line-amount basis and each line's tax type come from
+`xero-tax-rendering.ts`, so an unregistered club's document is `NoTax` with
+no line tax, and a registered club's line carries the tax the caller passes
+as Xero's explicit `TaxAmount`. Every create is sent through `callXeroApi`
+under the caller's idempotency key; the wrapper picks no date, key, account
+or tax code. A create Xero refused for a locked period becomes
 `XeroPeriodLockedRefusal` only when the refusal of that request is certain: a
 400 validation refusal in Xero's lock wording, with no earlier try in the same
 call unanswered (`isDefiniteXeroPeriodLockRefusal`). Anything less certain is
 rethrown as Xero gave it, so the caller retries under the same key and date.
-The refusal says nothing about an earlier call under the same key: past
-Xero's key window a resent key is a new request, so a caller re-dating after
-an earlier unanswered attempt looks the document up by reference first. It
-needs the `accounting.banktransactions` scope, which the app requests since
-#4997; a connection made before needs a reconnect.
+A 400 on a create proves nothing about earlier requests under the same key:
+past Xero's key window a resent key is a new request, and Xero's answer to a
+key reused with a different body is itself a 400 while the first request may
+have created the document. So a caller looks the document up by reference
+before re-dating or treating a create as refused after an earlier
+unanswered attempt. It needs the `accounting.banktransactions` scope, which
+the app requests since #4997; a connection made before needs a reconnect.
+
+Xero's behaviour here is expected, not recorded: the scope's coverage, the
+lock refusal's wording, the reused-key answer and the lookups' filtering are
+unconfirmed until the owner's sandbox capture (`docs/TESTING.md`).
 
 Nothing calls the wrapper yet. Its first callers are the Stripe fee and payout
 poster (#4997's second pull request: each fee as Spend Money from

@@ -17,10 +17,24 @@
  * not checked against Xero first: a caller that may already have sent one
  * looks it up by reference itself.
  *
- * A create is sent under the caller's idempotency key. Xero replays the first
- * answer to a repeated key for its window (`INV-INT-014`), so a lost reply is
+ * A create is sent under the caller's idempotency key. Xero is expected to
+ * replay the first answer to a repeated key for a limited window (unconfirmed
+ * until the owner's sandbox capture, docs/TESTING.md), so a lost reply is
  * retried under the same key and the same body. A caller that must change the
  * body (a fee re-dated after a lock refusal) changes the key with it.
+ *
+ * A 400 on a create proves nothing about EARLIER requests under the same key.
+ * In particular Xero's answer to a key reused with a different body is a 400
+ * (expected; its shape is unconfirmed), which `responseProvesXeroRefusedCreate`
+ * would read as "refused, created nothing", while the first request under that
+ * key may well have created the document. The wrapper rethrows that answer as
+ * Xero gave it; a caller must not classify a create failure through
+ * `responseProvesXeroRefusedCreate` without handling the reused-key case,
+ * normally by looking the document up by its reference.
+ *
+ * Line tax follows the club's tax rendering (`xero-tax-rendering.ts`, the one
+ * module that names a line-amount basis): the caller resolves it through
+ * `xero-tax-anchors.ts` and passes it in with each line's tax category.
  *
  * `XeroPeriodLockedRefusal` is thrown only when Xero DEFINITELY refused THIS
  * request for a locked period: a 400 validation refusal, in Xero's lock
@@ -37,7 +51,7 @@
  * or date (`docs/design/member-money-ledger.md` section 7: "Missing external
  * identity is a conflict to resolve, not amount-based adoption").
  */
-import { BankTransaction, BankTransfer, LineAmountTypes } from "xero-node";
+import { BankTransaction, BankTransfer } from "xero-node";
 import { isCalendarDate } from "@/lib/club-time";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
@@ -45,24 +59,31 @@ import { isLockedPeriodRefusal, isXeroValidationRefusal, xeroRefusalReason } fro
 import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { xeroWhereEquals, xeroWhereValueProblem } from "@/lib/xero-where";
+import type { XeroTaxCategoryKey } from "@/lib/xero-tax-categories";
+import { xeroCategoryLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 
 const BANK_TRANSACTION = "BANK_TRANSACTION";
 const BANK_TRANSFER = "BANK_TRANSFER";
 
-/** Xero's documented reference limit for a bank transaction; unverified for a transfer until the sandbox capture (docs/TESTING.md). */
+/** The reference limit assumed for a bank transaction and a transfer; unconfirmed until the owner's sandbox capture (docs/TESTING.md). */
 export const XERO_BANK_REFERENCE_MAX_LENGTH = 255;
 
 /** Spend Money takes money out of the bank account; Receive Money puts it in. */
 export type XeroSpendReceiveKind = "SPEND" | "RECEIVE";
 
-/** One tax-inclusive line: `amountCents` already holds `taxAmountCents`. */
+/** One line, gross: under an Inclusive rendering `amountCents` already holds `taxAmountCents`. */
 export interface XeroSpendReceiveLine {
   description: string;
   accountCode: string;
   amountCents: number;
-  /** A Xero tax type the caller chose (a club setting); this module never picks one. */
-  taxType: string;
-  /** The tax inside the line, sent as Xero's explicit `TaxAmount`; never worked out from a rate here. */
+  /** The club's tax category the line falls in (`xero-tax-categories.ts`). */
+  taxCategory: XeroTaxCategoryKey;
+  /** The tax type the club mapped for that category, already checked against Xero; null when unmapped. */
+  mappedTaxType: string | null;
+  /**
+   * The tax inside the line, sent as Xero's explicit `TaxAmount`; never worked
+   * out from a rate here. Must be 0 under a NoTax rendering, which sends none.
+   */
   taxAmountCents: number;
 }
 
@@ -73,6 +94,8 @@ export interface XeroSpendReceiveInput {
   /** The document date, YYYY-MM-DD on the club's calendar. */
   date: string;
   reference: string;
+  /** The club's tax rendering for the document's date, resolved through `xero-tax-anchors.ts`. */
+  rendering: XeroTaxRendering;
   lines: readonly [XeroSpendReceiveLine, ...XeroSpendReceiveLine[]];
 }
 
@@ -176,10 +199,13 @@ function assertSpendReceive(input: XeroSpendReceiveInput): void {
   for (const line of input.lines) {
     assertText(line.description, "A line description");
     assertText(line.accountCode, "A line account code");
-    assertText(line.taxType, "A line tax type");
     assertPositiveCents(line.amountCents, "A line amount");
     if (!Number.isSafeInteger(line.taxAmountCents) || line.taxAmountCents < 0 || line.taxAmountCents > line.amountCents) {
       throw new Error("A line's tax must be whole cents, from zero up to the line amount.");
+    }
+    // A NoTax rendering names no tax type on any line, so it can carry no tax.
+    if (lineTax(input.rendering, line).taxType === undefined && line.taxAmountCents !== 0) {
+      throw new Error("A line can carry tax only where the club's tax rendering names a tax type.");
     }
   }
 }
@@ -193,7 +219,16 @@ function assertTransfer(input: XeroBankTransferInput): void {
   assertReference(input.reference);
 }
 
-/** The Xero body for a Spend Money or Receive Money. Lines are tax-inclusive, each with its explicit tax. */
+/** A line's tax type, from the club's rendering and its category; empty under NoTax. Throws when the category is unmapped. */
+function lineTax(rendering: XeroTaxRendering, line: XeroSpendReceiveLine): { taxType?: string } {
+  return xeroCategoryLineTax(rendering, line.taxCategory, line.mappedTaxType);
+}
+
+/**
+ * The Xero body for a Spend Money or Receive Money, on the club's tax
+ * rendering. A line that names a tax type carries its explicit tax; under
+ * NoTax a line names neither.
+ */
 export function xeroSpendReceiveBody(input: XeroSpendReceiveInput): BankTransaction {
   assertSpendReceive(input);
   return {
@@ -202,15 +237,18 @@ export function xeroSpendReceiveBody(input: XeroSpendReceiveInput): BankTransact
     bankAccount: { code: input.bankAccountCode },
     date: input.date,
     reference: input.reference,
-    lineAmountTypes: LineAmountTypes.Inclusive,
-    lineItems: input.lines.map((line) => ({
-      description: line.description,
-      quantity: 1,
-      unitAmount: line.amountCents / 100,
-      accountCode: line.accountCode,
-      taxType: line.taxType,
-      taxAmount: line.taxAmountCents / 100,
-    })),
+    lineAmountTypes: input.rendering.lineAmountTypes,
+    lineItems: input.lines.map((line) => {
+      const tax = lineTax(input.rendering, line);
+      return {
+        description: line.description,
+        quantity: 1,
+        unitAmount: line.amountCents / 100,
+        accountCode: line.accountCode,
+        ...tax,
+        ...(tax.taxType === undefined ? {} : { taxAmount: line.taxAmountCents / 100 }),
+      };
+    }),
     status: BankTransaction.StatusEnum.AUTHORISED,
   };
 }
@@ -311,9 +349,11 @@ export async function createXeroBankTransfer(
 }
 
 /**
- * Every Spend Money or Receive Money Xero holds with exactly this reference,
- * removed ones included (the caller decides what a DELETED or VOIDED one
- * means). Other bank-transaction types sharing the reference are left out.
+ * Every Spend Money or Receive Money Xero lists with exactly this reference.
+ * Xero is expected to list deleted and voided ones too (unconfirmed until the
+ * owner's sandbox capture, docs/TESTING.md); the caller decides what a DELETED
+ * or VOIDED one means. Other bank-transaction types sharing the reference are
+ * left out.
  */
 export async function findXeroSpendReceiveByReference(
   reference: string,
@@ -336,9 +376,10 @@ export async function findXeroSpendReceiveByReference(
 }
 
 /**
- * Every bank transfer Xero holds with exactly this reference, deleted ones
+ * Every bank transfer Xero lists with exactly this reference, deleted ones
  * included (`includeDeleted`), so a transfer removed in Xero is seen, not
- * taken for one never made.
+ * taken for one never made. That Xero honours the Reference filter here is
+ * unconfirmed until the owner's sandbox capture (docs/TESTING.md).
  */
 export async function findXeroBankTransfersByReference(
   reference: string,

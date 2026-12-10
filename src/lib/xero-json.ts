@@ -82,8 +82,8 @@ export function responseNamesXeroInvoice(value: unknown): boolean {
 }
 
 /**
- * #5473: whether a stored response names an invoice or a credit note Xero
- * made, read as `responseNamesXeroInvoice` reads an invoice, with two
+ * #5473: whether a stored response names an invoice, a credit note, a bank
+ * transaction or a bank transfer (#4997) Xero made, read as `responseNamesXeroInvoice` reads an invoice, with two
  * differences. A failed call's response is stored as the JSON text xero-node
  * rejected with, so text is parsed first. And an all-zero id names nothing:
  * Xero's validation-error replies may echo the refused document with
@@ -91,7 +91,7 @@ export function responseNamesXeroInvoice(value: unknown): boolean {
  * such an id costs nothing if they never do).
  */
 export function responseNamesXeroDocument(value: unknown): boolean {
-  const namesOne = (stored: unknown) => responseNamesKey(stored, /^(xero)?(invoice|credit_?note)_?id$/i, 0, (id) => /[^0-]/.test(id));
+  const namesOne = (stored: unknown) => responseNamesKey(stored, /^(xero)?(invoice|credit_?note|bank_?transaction|bank_?transfer)_?id$/i, 0, (id) => /[^0-]/.test(id));
   return namesOne(value) || namesOne(parsedStoredResponse(value));
 }
 

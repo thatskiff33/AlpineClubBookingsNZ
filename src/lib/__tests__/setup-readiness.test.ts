@@ -2169,11 +2169,11 @@ describe("setup-readiness Xero scopes the connection lacks (#4997)", () => {
     expect(step?.details.join(" ")).toMatch(/base currency is NZD/);
   });
 
-  it.each([
+  it.each<[string, Partial<SetupDatabaseSnapshot>]>([
     ["nothing is missing", { operationalXeroMissingScopes: [] }],
     ["the grant was not read", {}],
     ["Xero is not connected", { operationalXeroMissingScopes: ["accounting.banktransactions"], operationalXeroConnected: false }],
-  ] as const)("says nothing when %s", (_label, database) => {
+  ])("says nothing when %s", (_label, database) => {
     expect(findStep(readinessWith(database), "xero-operational")?.message).not.toMatch(/Reconnect Xero:/);
   });
 });

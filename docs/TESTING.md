@@ -282,10 +282,13 @@ account:
    (`reusedKeyError`). Resend a request refused for the lock under the same
    key after clearing the lock, and record whether Xero creates it or replays
    the refusal. Look each document up with `where=Reference=="…"` and record
-   whether the BankTransfers endpoint honours that filter, and whether a
-   deleted Spend Money and a deleted transfer (`includeDeleted=true`) are
-   listed. Record, in the PR, the exact scope Xero granted
-   (`accounting.banktransactions` expected, for transfers too), whether the
+   whether the BankTransfers endpoint honours that filter, whether
+   BankTransactions' filter is case-sensitive and returns every match without
+   a `page` parameter, and whether a deleted or voided Spend Money and a
+   deleted transfer (`includeDeleted=true`) are listed. Record, in the PR, the exact scope Xero granted
+   (`accounting.banktransactions` expected, for transfers too), whether Xero
+   refuses a connect asking for a scope the developer app does not allow,
+   whether the
    own-money receipt's receive overpayment (#5527) is refused without it,
    whether a line keeps a tax amount a cent away from Xero's own rounding,
    whether Xero trims a reference, the reference length limits, and whether

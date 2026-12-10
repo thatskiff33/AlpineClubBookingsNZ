@@ -9,7 +9,8 @@
  * that needs a scope (the Stripe fee and payout poster, #4997 PR 2) can
  * refuse to turn on without it.
  *
- * Xero's access token is a JWT whose `scope` claim lists the grant. The
+ * Xero's access token is expected to be a JWT whose `scope` claim lists the
+ * grant (unconfirmed until the owner's sandbox capture, docs/TESTING.md). The
  * claim is read, not verified: the token is the one the app itself stored
  * from Xero, and the answer only decides what the app warns about or
  * refuses. A token that cannot be read that way is "unknown", never
