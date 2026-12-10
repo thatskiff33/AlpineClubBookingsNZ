@@ -90,10 +90,18 @@ vi.mock("@/lib/booking-ledger-cancellation-sync", () => cancellationLedger);
 // #4627: the journal half of the confirmation runs on PostgreSQL
 // (`booking-ledger-journal.realdb.test.ts`); here, that the settle hands it the lines.
 const journalDoors = vi.hoisted(() => ({
-  postRefundObligation: vi.fn(async () => null), postBookingLedgerJournal: vi.fn(async () => null), postBookingReceipts: vi.fn(async () => 0) }));
+  postRefundObligation: vi.fn(async () => null), postBookingLedgerJournal: vi.fn(async () => null), postBookingReceipts: vi.fn(async () => 0),
+  // The credit journal posts on PostgreSQL; this fake store only observes the member-credit write.
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditRestore: vi.fn(async () => null),
+}));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postBookingLedgerJournal: journalDoors.postBookingLedgerJournal,
+  postUnjournaledBookingCreditApplications: journalDoors.postUnjournaledBookingCreditApplications,
+  postMemberCreditGrant: journalDoors.postMemberCreditGrant,
+  postMemberCreditRestore: journalDoors.postMemberCreditRestore,
   // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`); here, the W1
   // decision it is handed: a card settle collects its intent on `paid` and holds it otherwise (the officer
   // settle's `manual_paid` is proved by that suite's real officer settle and reversal).
@@ -1116,13 +1124,16 @@ describe("markBookingPaymentSucceeded", () => {
       expect.objectContaining({ data: expect.objectContaining({ status: BookingStatus.PAID }) })
     );
     expect(mocks.refundPaymentTransactions).toHaveBeenCalled();
-    // The capacity_failed system void must restore applied credit at 100% — it
-    // calls restoreCreditFromBooking with NO override (exactly 3 args), so the
-    // #1164 cancellation tiering never applies to a system void.
+    // The capacity_failed system void must restore applied credit at 100% — the
+    // override stays unset, so the #1164 cancellation tiering never applies to
+    // a system void. The journal is the one resolved before the claim.
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
       "member-1",
       "booking-1",
-      expect.anything()
+      expect.anything(),
+      undefined,
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     // #3209 (`INV-HOST-041`). The beds are reconciled on this branch and adult
     // supervision was not, and it is the branch's OWN omission: the status set

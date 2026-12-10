@@ -72,6 +72,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postBookingLedgerJournal: vi.fn(async () => null),
+  // The credit journal posts on PostgreSQL; this fake store only observes the member-credit write.
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditRestore: vi.fn(async () => null),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { $transaction: (...args: unknown[]) => mocks.transaction(...args) },

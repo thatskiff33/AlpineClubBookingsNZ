@@ -31,7 +31,7 @@ import {
 } from "@/lib/edit-financial-review-refund-refusals";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { dispatchEditReviewAccountCreditXero } from "@/lib/edit-financial-review-xero-leg";
-import { createBookingModificationCredit, giveBackAppliedCredit } from "@/lib/member-credit";
+import { createBookingModificationCredit, giveBackAppliedCredit, type BookingJournalContext } from "@/lib/member-credit";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
@@ -135,6 +135,7 @@ export async function writeEditReviewAccountCredit({
   clubZone,
   format,
   store,
+  journal,
 }: {
   route: Extract<EditReviewSettlementRoute, { kind: "account-credit" }>;
   /** This review task, already claimed COMPLETED in `store`. */
@@ -148,12 +149,14 @@ export async function writeEditReviewAccountCredit({
   clubZone: ClubTimeZone;
   format: ClubFormat;
   store: Prisma.TransactionClient;
+  /** Resolved before the caller's transaction. This path takes no lodge key. */
+  journal?: BookingJournalContext;
 }): Promise<EditReviewAccountCreditOutcome> {
   // The canonical account-credit writer, re-entered unchanged. Its exactly-once
   // key is the `BookingModification` id (D-3032-1), and it writes the refund
   // allocation itself when handed a payment id.
   const mint = (cents: number, paymentId?: string) =>
-    createBookingModificationCredit(memberId, cents, bookingId, route.bookingModificationId, undefined, store, paymentId);
+    createBookingModificationCredit(memberId, cents, bookingId, route.bookingModificationId, undefined, store, paymentId, journal);
   if (route.allocateAgainstPaymentId !== null) {
     // #3835: on a cancelled booking, only what the cancellation's refund left
     // owed. `cancelled` stays false: Xero hears of this route as it always did.
@@ -168,7 +171,7 @@ export async function writeEditReviewAccountCredit({
       : { captureCents: amountCents, creditCents: 0 };
     // The give-back first: its member credit-ledger lock precedes the Payment
     // row the mint's allocation locks (INV-LOCK-002).
-    const givenBackCents = await giveBackCancelledShareCredit({ memberId, bookingId, cents: owed.creditCents, format, store });
+    const givenBackCents = await giveBackCancelledShareCredit({ memberId, bookingId, cents: owed.creditCents, format, store, journal });
     if (owed.captureCents > 0) await mint(owed.captureCents, route.allocateAgainstPaymentId);
     return { givenBackCents, mintedCents: owed.captureCents, cancelled: false, invoiceReductionCents: null, agreedGiveBackCents: null };
   }
@@ -189,6 +192,7 @@ export async function writeEditReviewAccountCredit({
       format,
       description: reviewShareGiveBackDescription(bookingId),
       sourceBookingId: bookingId,
+      journal,
       // Asked under the member's credit-ledger lock and the completion's
       // lock(1). Every writer of what is read here holds one of the two: the
       // cancel and the other reviews hold lock(1), the restore and every credit
@@ -283,16 +287,18 @@ export async function giveBackCancelledShareCredit({
   cents,
   format,
   store,
+  journal,
 }: {
   memberId: string;
   bookingId: string;
   cents: number;
   format: ClubFormat;
   store: Prisma.TransactionClient;
+  journal?: BookingJournalContext;
 }): Promise<number> {
   if (cents <= 0) return 0;
   const { givenBackCents, payment } = await giveBackAppliedCredit(
-    { memberId, bookingId, format, description: reviewShareGiveBackDescription(bookingId), sourceBookingId: bookingId, giveBackCentsOf: () => cents },
+    { memberId, bookingId, format, description: reviewShareGiveBackDescription(bookingId), sourceBookingId: bookingId, giveBackCentsOf: () => cents, journal },
     store,
   );
   // The netting gave back no more than the rows hold; short of it, the figures

@@ -51,7 +51,7 @@ import { type BookingModificationSettlementMethod, type LoadedBookingForLifecycl
 import { type GuestPlan } from "@/lib/booking-modify-plan";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 import {
-  clampAppliedCreditToBookingPrice,
+  clampAppliedCreditToBookingPrice, type BookingJournalContext,
   deriveBookingAppliedCreditCents,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
@@ -188,7 +188,7 @@ export async function applyPaymentAdjustments(
     settlementOptions,
     settlementMethod,
     todayAtClub,
-    format,
+    format, journal,
     appliedCreditReturnedByCaller = false,
     reductionUntiered = false,
     changeFeeRecordedByCaller = false,
@@ -204,7 +204,7 @@ export async function applyPaymentAdjustments(
     /** #3809: the club's day, the tier boundary of a credit-paid booking's give-back. */
     todayAtClub: CalendarDate;
     /** #3809: resolved before the transaction, for the give-back's ledger lock. */
-    format: ClubFormat;
+    format: ClubFormat; journal?: BookingJournalContext;
     /**
      * #3827 (owner decision D-3813-5): the caller returns the applied credit
      * itself, in full and untiered - a guest's acceptance re-price, which is not
@@ -280,7 +280,7 @@ export async function applyPaymentAdjustments(
           reductionCents: -netAmountCents,
           cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
           todayAtClub,
-          format,
+          format, journal,
           untiered: reductionUntiered,
         })
       : null;
@@ -473,7 +473,7 @@ export async function applyLifecycleTransitions(
     newCheckIn,
     newFinalPriceCents,
     feeRecordedByThisEditCents,
-    format,
+    format, journal,
     guestsForPricing,
     skipBookingLifecycleRules,
     reviewUpdate,
@@ -490,7 +490,7 @@ export async function applyLifecycleTransitions(
      * Doors that record no fee pass 0.
      */
     feeRecordedByThisEditCents: number;
-    format: ClubFormat;
+    format: ClubFormat; journal?: BookingJournalContext;
     guestsForPricing: Array<{ isMember: boolean }>;
     skipBookingLifecycleRules: boolean;
     reviewUpdate?: GuestPlan["reviewUpdate"];
@@ -605,7 +605,7 @@ export async function applyLifecycleTransitions(
     );
     if (appliedBeforeClamp > 0) {
       const clamp = await clampAppliedCreditToBookingPrice(
-        { memberId: bookingOwner(booking).memberId, bookingId, newWorthCents, format },
+        { memberId: bookingOwner(booking).memberId, bookingId, newWorthCents, format, journal },
         tx,
       );
       appliedCreditCents = clamp.appliedCreditCents;

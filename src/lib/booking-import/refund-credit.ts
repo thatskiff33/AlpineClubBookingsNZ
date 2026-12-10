@@ -134,7 +134,7 @@ async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, 
     } catch (error) {
       throw settlementWriteRefusal(error, null, heldBack.totalCents);
     }
-    const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId);
+    const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId, undefined, journal);
     await tx.manualRefundTask.update({ where: { id: task.id }, data: { settledAsCreditId: memberCreditId } });
     await withdrawCreditedHandBackDebt(tx, journal, { task, actingMemberId: input.actingMemberId });
     const xeroOperationId = xeroModuleOn

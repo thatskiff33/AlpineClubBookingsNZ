@@ -31,6 +31,7 @@ import { assertDeductionLeavesNotedCreditUntouched } from "@/lib/admin-grant-cre
 import { clubFormatValues } from "@/lib/club-format-server";
 import logger from "@/lib/logger";
 import { lockMemberCreditLedger, postOpeningCreditRows, reverseOpeningCreditRows } from "@/lib/member-credit";
+import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { memberName } from "@/lib/member-serialization";
 import { OPENING_CREDIT_REVERSAL_REASON_MAX_LENGTH, parseOpeningCreditCsv } from "@/lib/opening-credit-csv";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
@@ -293,8 +294,9 @@ export async function postOpeningCreditBatch(input: {
     )
     .sort((a, b) => compareOrdinal(a.memberId, b.memberId));
   const batchKey = preview.batchKey;
-  // Before the transaction and its ledger locks (#3565).
+  // Before the transaction and its ledger locks (#3565, INV-LOCK-004).
   const format = await clubFormatValues();
+  const journal = await resolveBookingMoneyPostingContext();
 
   try {
     const batch = await prisma.$transaction(async (tx) => {
@@ -324,7 +326,7 @@ export async function postOpeningCreditBatch(input: {
           409,
         );
       }
-      await postOpeningCreditRows(tx, { batchId: created.id, approvedById: input.adminId, credits });
+      await postOpeningCreditRows(tx, { batchId: created.id, approvedById: input.adminId, credits, journal });
       await createAuditLog(
         {
           action: "member.credit.opening_batch.post",
@@ -376,6 +378,7 @@ export async function reverseOpeningCreditBatch(input: {
     throw new ApiError(`The reason can be at most ${OPENING_CREDIT_REVERSAL_REASON_MAX_LENGTH} characters`, 400);
   }
   const format = await clubFormatValues();
+  const journal = await resolveBookingMoneyPostingContext();
 
   const result = await prisma.$transaction(async (tx) => {
     const batch = await tx.openingCreditBatch.findUnique({
@@ -448,7 +451,7 @@ export async function reverseOpeningCreditBatch(input: {
     if (claimed.count !== 1) throw new ApiError("This opening-credit batch has already been reversed", 409);
 
     try {
-      await reverseOpeningCreditRows(tx, { batchId: batch.id, approvedById: input.adminId, credits: batch.credits, format });
+      await reverseOpeningCreditRows(tx, { batchId: batch.id, approvedById: input.adminId, credits: batch.credits, format, journal, reason });
     } catch (error) {
       // Thrown before any row is written; the transaction rolls back the claim.
       if (!(error instanceof MemberCreditValidationError)) throw error;

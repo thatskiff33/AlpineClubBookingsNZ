@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
@@ -2717,6 +2718,74 @@ describe("the masking rule (#3196, INV-SSOT-004)", () => {
     const sites = collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]);
     expect(sites).toHaveLength(1);
     expect(sites[0]?.line).toBe(source.split("\n").findIndex((line) => line.includes("pg_advisory")) + 1);
+  });
+});
+
+describe("member credit-ledger key on the reduction mint and the charge hook (#4517)", () => {
+  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const between = (text: string, start: string, end: string) => {
+    const from = text.indexOf(start);
+    const to = end ? text.indexOf(end, from + start.length) : -1;
+    return text.slice(from, to === -1 ? undefined : to);
+  };
+
+  it("takes the key at the start of a reduction mint, after the caller's lock(1) and lodge key where that path has one", () => {
+    const mint = between(source("src/lib/member-credit.ts"), "export async function createBookingModificationCredit", "async function postReductionGrant");
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeLessThan(mint.indexOf("memberCredit.create"));
+
+    // Each edit door, scoped to its own function: lock(1), the lodge key, the roster-date and member-night keys, then the
+    // owner's credit key, before applyPaymentAdjustments or any Payment write, and before the mint re-enters it.
+    const at = (body: string, needle: string, label: string) => {
+      const index = body.indexOf(needle);
+      expect(index, `${label}: ${needle}`).not.toBe(-1);
+      return index;
+    };
+    for (const [file, start, end, roster] of [
+      ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+    ] as const) {
+      const door = between(source(file), start, end);
+      const memberKey = at(door, "await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx)", file);
+      expect(memberKey, file).toBeGreaterThan(at(door, "SELECT pg_advisory_xact_lock(1)", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, "await acquireLodgeCapacityLock(", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, roster, file));
+      // INV-LOCK-002: member-night keys before the member-credit key, where the door has the guard.
+      const nights = door.indexOf("await assertNoBookingMemberNightConflicts(");
+      if (nights !== -1) expect(memberKey, `${file}: credit key after the member-night keys`).toBeGreaterThan(nights);
+      expect(memberKey, `${file}: member key before payment.`).toBeLessThan(at(door, "applyPaymentAdjustments(tx", file));
+      for (const paymentWrite of ["tx.payment.upsert(", "tx.payment.update("]) {
+        const write = door.indexOf(paymentWrite);
+        if (write !== -1) expect(memberKey, `${file}: member key before ${paymentWrite}`).toBeLessThan(write);
+      }
+      expect(memberKey, file).toBeLessThan(at(door, "await createBookingModificationCredit(", file));
+    }
+
+    // The review completion: under lock(1) and the booking row, the owner's key before the claim's credit
+    // writes and every Payment row it takes. No lodge key on this path.
+    const review = source("src/lib/manual-refund-task-resolution.ts");
+    const reviewKey = at(review, "await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx)", "review");
+    expect(reviewKey).toBeGreaterThan(at(review, "pg_advisory_xact_lock(1)", "review"));
+    expect(reviewKey).toBeGreaterThan(at(review, "await lockBookingRowForOwnerRead(", "review"));
+    for (const later of ["giveBackCancelledShareCredit({", "lockPaymentForRefundedTotal(tx", "writeEditReviewAccountCredit({"]) {
+      expect(reviewKey, `review: member key before ${later}`).toBeLessThan(at(review, later, "review"));
+    }
+    expect(review).not.toContain("acquireLodgeCapacityLock");
+    const shift = source("src/lib/booking-date-modification-service.ts").slice(
+      source("src/lib/booking-date-modification-service.ts").indexOf("export async function adminShiftBookingDates"),
+    );
+    expect(shift).not.toContain("createBookingModificationCredit(");
+
+    const hook = source("src/lib/member-money/internal/credit-posting.ts");
+    const applications = between(hook, "export async function postUnjournaledBookingCreditApplications", "export async function listUnjournaledCreditRows");
+    expect(at(applications, "await lockCreditMembersSorted(db, pending)", "hook")).toBeGreaterThan(0);
+
+    // A group settlement posts several children's R01s: every child's credit members, sorted once, before the first.
+    const group = between(source("src/lib/booking-ledger-group-settlement-sync.ts"), "export async function postGroupSettlementLedgerLines(", "export async function postGroupSettlementRefundLedgerLine(");
+    const groupKeys = at(group, "await lockUnjournaledCreditApplicationMembers(", "group settlement");
+    expect(groupKeys).toBeLessThan(at(group, "await postBookingLedgerJournal(", "group settlement"));
+    expect(groupKeys).toBeLessThan(at(group, "await postUnjournaledBookingCreditApplications(", "group settlement"));
   });
 });
 

@@ -87,7 +87,7 @@ import {
   clampAppliedCreditToBookingPrice,
   createBookingModificationCredit,
   deriveBookingAppliedCreditCents,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -640,6 +640,7 @@ export async function modifyBookingDates({
       // edit policy, the change fee and the settlement tier above use.
       today: clubTodayDateOnly,
     }, format);
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // INV-LOCK-002: after the member-night keys, before applyPaymentAdjustments or any Payment write
 
     // #4317: every night is valued from stored data or priced fresh, so the
     // date change always prices (`INV-MOD-028`), and the headline moves only by
@@ -761,7 +762,7 @@ export async function modifyBookingDates({
       settlementOptions,
       settlementMethod,
       todayAtClub,
-      format,
+      format, journal,
     }));
     const {
       refundAmountCents,
@@ -826,7 +827,7 @@ export async function modifyBookingDates({
             finalPriceCents: newFinalPriceCents,
             changeFeeCents: recordedChangeFeeCents,
           }),
-          format,
+          format, journal,
         },
         tx,
       );
@@ -1199,8 +1200,7 @@ export async function modifyBookingDates({
         accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
+        undefined, tx, // re-enters the owner key taken above
         booking.payment?.id, journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }

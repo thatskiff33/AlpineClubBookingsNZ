@@ -52,7 +52,12 @@ import {
   type BookingLedgerPosting,
 } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { postBookingLedgerJournal, type BookingJournalContext } from "@/lib/member-money/doors";
+import {
+  lockUnjournaledCreditApplicationMembers,
+  postBookingLedgerJournal,
+  postUnjournaledBookingCreditApplications,
+  type BookingJournalContext,
+} from "@/lib/member-money/doors";
 import { organiserChildCommittedRefundCents } from "@/lib/organiser-child-refund";
 import {
   groupSettlementChildWorthCents,
@@ -167,8 +172,12 @@ export async function postGroupSettlementLedgerLines({
     );
   }
   const written = await writeBookingLedgerRows(store, rows);
+  // Every child's credit members, sorted once across the children, before the first R01 (INV-LOCK-002):
+  // each child's hook then re-enters keys already held instead of taking them per child.
+  await lockUnjournaledCreditApplicationMembers(store, journal, [...confirmations.values()].map((confirmation) => confirmation.bookingId));
   for (const confirmation of confirmations.values()) {
     await postBookingLedgerJournal(store, journal, { ...confirmation, event: { kind: "confirmation" } });
+    await postUnjournaledBookingCreditApplications(store, journal, confirmation.bookingId);
   }
   return written;
 }

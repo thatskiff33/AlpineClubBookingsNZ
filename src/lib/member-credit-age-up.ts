@@ -1,5 +1,6 @@
 import { CreditType, type Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
+import { postMemberCreditGrant, type BookingJournalContext } from "@/lib/member-money/doors";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import type { ClubFormat } from "@/lib/club-format";
 import { AGE_UP_CREDIT_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
@@ -16,7 +17,15 @@ import { formatAdjustmentAmount, MemberCreditValidationError } from "@/lib/polic
  */
 export async function postAgeUpCreditLot(
   tx: Prisma.TransactionClient,
-  input: { adjustmentId: string; memberId: string; amountCents: number; description: string; format: ClubFormat },
+  input: {
+    adjustmentId: string;
+    memberId: string;
+    amountCents: number;
+    description: string;
+    format: ClubFormat;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no grant. */
+    journal?: BookingJournalContext;
+  },
 ): Promise<{ id: string }> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new MemberCreditValidationError("An age-up credit must be a positive whole number of cents");
@@ -30,6 +39,13 @@ export async function postAgeUpCreditLot(
     },
     select: { id: true },
   });
+  if (input.journal) {
+    await postMemberCreditGrant(tx, input.journal, {
+      rule: "R11", memberId: input.memberId, memberCreditId: credit.id, cents: input.amountCents,
+      reason: input.description, classification: "age-up",
+      approval: { system: true, requestId: input.adjustmentId, reason: input.description },
+    });
+  }
   await enqueueAdminGrantCreditNote(tx, {
     id: credit.id,
     amountCents: input.amountCents,

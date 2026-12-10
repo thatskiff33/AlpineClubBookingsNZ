@@ -178,6 +178,8 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postHandBackObligation: vi.fn(async () => null),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
 }));
 vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
