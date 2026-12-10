@@ -609,7 +609,6 @@ interface CensusRow {
 }
 
 /**
-<<<<<<< HEAD
  * A positive adjustment no officer requested: an undone outside spend or a noted deduction's restore (marked,
  * `outsideSpendConvergedAt`), or a noteless deduction's restore (the cancelling officer alone, no request).
  */
@@ -621,24 +620,11 @@ function isWriteDownReversalRow(row: CensusRow): boolean {
 function classOf(row: CensusRow): CreditRowClass {
   if (row.ageUpAdjustment) return "age-up";
   if (row.openingCreditBatchId) return "opening";
-  if (row.restoredFromBookingId) return "restore";
+  if (isCancellationCreditRestoreRow(row)) return "restore";
   if (row.type === "BOOKING_APPLIED") return row.amountCents > 0 ? "give-back" : "application";
   if (row.type === "ADMIN_ADJUSTMENT" && row.amountCents > 0) return isWriteDownReversalRow(row) ? "write-down-reversal" : "officer-grant";
   if (row.amountCents < 0) return "write-down";
   return "grant";
-=======
- * A restore is a restore whatever its date (#3879): the one restore test, so a restore written
- * before the `restoredFromBookingId` marker (8 Jul 2026, #1636) is not read as a cancellation grant.
- */
-function classOf(row: CensusRow): CreditRowClass {
-  if (row.ageUpAdjustment) return "age-up";
-  if (row.openingCreditBatchId) return "opening";
-  if (isCancellationCreditRestoreRow(row)) return "restore";
-  if (row.type === "BOOKING_APPLIED" && row.amountCents < 0) return "application";
-  if (row.type === "BOOKING_APPLIED" && row.amountCents > 0) return "give-back";
-  if ((row.type === "CANCELLATION_REFUND" || row.type === "BOOKING_MODIFICATION_REFUND") && row.amountCents > 0) return "grant";
-  return "later";
->>>>>>> main
 }
 
 /**

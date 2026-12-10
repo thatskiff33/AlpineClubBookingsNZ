@@ -93,43 +93,16 @@ async function postCharge(cents: number, bookingId = BOOKING_ID, memberId = MEMB
   });
 }
 
-<<<<<<< HEAD
-async function releaseMemberJournals(): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
-      SELECT DISTINCT l."journalId", j."eventId" FROM "MemberMoneyLine" l
-      JOIN "MemberMoneyJournal" j ON j.id = l."journalId" WHERE l."memberId" IN (${MEMBER_ID}, ${WINNER_ID}) OR l."memberId" LIKE ${`${M5C_PREFIX}%`}`;
-    if (rows.length === 0) return;
-    const journals = rows.map((row) => row.journalId);
-    const events = rows.map((row) => row.eventId);
-    await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneyApplication" WHERE "journalId" = ANY(${journals}::text[]) OR "obligationId" IN (SELECT id FROM "MemberMoneyObligation" WHERE "journalId" = ANY(${journals}::text[]))`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneySourcePosting" WHERE "journalId" = ANY(${journals}::text[])`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneyLine" WHERE "journalId" = ANY(${journals}::text[])`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneyObligation" WHERE "journalId" = ANY(${journals}::text[])`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneySourceLink" WHERE "journalId" = ANY(${journals}::text[])`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneyJournal" WHERE id = ANY(${journals}::text[])`;
-    await tx.$executeRaw`DELETE FROM "MemberMoneyEvent" WHERE id = ANY(${events}::text[])`;
-    await tx.$executeRaw`SET LOCAL session_replication_role = origin`;
-  });
-}
-
 async function clean(): Promise<void> {
   const m5cBookings = (await prisma.booking.findMany({ where: { id: { startsWith: M5C_PREFIX } }, select: { id: true } })).map((row) => row.id);
   await releaseBookingJournalForTeardown(prisma, [BOOKING_ID, ...m5cBookings]);
-  await releaseMemberJournals();
+  const participants = await prisma.memberMoneyLine.findMany({ where: { memberId: { startsWith: M5C_PREFIX } }, distinct: ["memberId"], select: { memberId: true } });
+  await releaseMemberJournalsForTeardown(prisma, [MEMBER_ID, WINNER_ID, ...participants.flatMap(({ memberId }) => memberId ? [memberId] : [])]);
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: [BOOKING_ID, ...m5cBookings] } } });
   const credits: Prisma.MemberCreditWhereInput = { OR: [
     { memberId: { in: [MEMBER_ID, WINNER_ID] } }, { memberId: { startsWith: M5C_PREFIX } },
     { sourceBookingId: BOOKING_ID }, { appliedToBookingId: { in: [BOOKING_ID, ...m5cBookings] } },
   ] };
-=======
-async function clean(): Promise<void> {
-  await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
-  await releaseMemberJournalsForTeardown(prisma, [MEMBER_ID, WINNER_ID]);
-  await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
-  const credits: Prisma.MemberCreditWhereInput = { OR: [{ memberId: { in: [MEMBER_ID, WINNER_ID] } }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] };
->>>>>>> main
   // #4234: the age-up grant queues its Xero credit note; a later suite's outbox processor refuses a leaked row.
   const creditIds = (await prisma.memberCredit.findMany({ where: credits, select: { id: true } })).map((row) => row.id);
   await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: creditIds } } });

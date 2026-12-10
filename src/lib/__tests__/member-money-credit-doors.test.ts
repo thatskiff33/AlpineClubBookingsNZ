@@ -194,14 +194,9 @@ const db = {
 
 function credit(row: Partial<CreditRow> & Pick<CreditRow, "id" | "memberId" | "amountCents" | "type">): CreditRow {
   return {
-<<<<<<< HEAD
-    openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
+    description: "", openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
     appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, requestedById: null, approvedById: null,
     xeroCreditNoteId: null, xeroCashCreditId: null, ageUpAdjustment: null, ...row,
-=======
-    description: "", openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
-    appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, ageUpAdjustment: null, ...row,
->>>>>>> main
   };
 }
 
