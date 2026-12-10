@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./helpers/accessibility";
-import { adminHref, adminHrefPattern, adminUrlPattern } from "./helpers/admin-url";
+import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
 
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
@@ -193,7 +193,7 @@ test("the conversation survives a navigation but the chosen record does not", as
   // for either state; this click target is the one part that is not known to be.
   // If C18's run fails here, move in-app through the Finance hub's page list.
   await page.getByRole("link", { name: "Payments" }).click();
-  await page.waitForURL(adminUrlPattern(adminHref("payments")));
+  await page.waitForURL(adminUrl("payments"));
   // No launcher click: the panel never closed. It is still on Diagnostics.
   await expect(page.getByTestId("diagnostics-input")).toBeVisible();
 

@@ -43,6 +43,7 @@ import {
 import type { RelayMailService } from "@/lib/email/provider-message-id";
 import { buildEmailDeliveryCheck } from "@/lib/setup-readiness-email";
 import { XERO_REQUIRED_REPORT_OAUTH_SCOPES, detectLegacyProviderEnv } from "@/lib/xero-config";
+import { xeroReconnectForScopesMessage } from "@/lib/xero-granted-scopes";
 import { authSecretWeaknessReason } from "@/lib/integration-crypto";
 import { BROWSER_SENTRY_OFF_DETAIL, getBrowserSentryDsn } from "@/lib/observability/browser-sentry-config";
 import { DATA_ENCRYPTION_KEYS_ENV, DATA_ENCRYPTION_LEGACY_KEY_ENV } from "@/lib/data-encryption-key-material";
@@ -90,6 +91,7 @@ export interface SetupDatabaseSnapshot extends XeroMappingSetupSnapshot {
   // Operational Xero step shows the right guidance. Optional/undefined for older
   // callers or when no DB snapshot was taken.
   operationalXeroNeedsReentry?: boolean;
+  operationalXeroMissingScopes?: string[]; // #4997: asked-for scopes the grant lacks (`missingXeroAccountingScopes`)
   operationalXeroTokenExpiresAt: string | null;
   // DB-only Stripe credentials (#2082): metadata-only set-state of the three
   // encrypted Stripe keys, plus whether any of them fails to decrypt (the auth
@@ -1797,6 +1799,8 @@ function buildOperationalXeroCheck(
         currencyMismatch.clubCurrencyCode,
       )
     : null;
+  // #4997: a grant made before a scope joined the request lacks it until a reconnect.
+  const missingScopesSentence = enabled && connected && !needsReentry ? xeroReconnectForScopesMessage(db?.operationalXeroMissingScopes ?? []) : null;
 
   return applyProgress(
     {
@@ -1810,7 +1814,7 @@ function buildOperationalXeroCheck(
           ? "warning"
           : needsReentry
             ? "warning"
-            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null
+            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null || missingScopesSentence !== null
               ? "warning"
               : connected
                 ? "complete"
@@ -1822,7 +1826,9 @@ function buildOperationalXeroCheck(
           ? "Operational Xero credentials are captured in-app; connection state was not checked."
           : needsReentry
             ? "Xero tokens can no longer be read (the auth secret changed) — reconnect Xero from the in-app setup (Admin > Xero > Setup)."
-            : currencyMismatchSentence
+            : missingScopesSentence // First: until it is fixed, Xero refuses some of the app's writes.
+              ? missingScopesSentence
+              : currencyMismatchSentence
               ? // Ahead of the legacy-variable message: that one is tidying
                 // (the variables are ignored, and `legacyDetails` still lists
                 // them), while this one is about the books.
@@ -1837,6 +1843,7 @@ function buildOperationalXeroCheck(
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
         "Credentials are stored in-app (encrypted); no XERO_* env vars are used.",
         ...legacyDetails,
+        ...(missingScopesSentence && currencyMismatchSentence ? [currencyMismatchSentence] : []), // #4997: not lost behind the reconnect
         !db
           ? "Database connection state not checked."
           : needsReentry

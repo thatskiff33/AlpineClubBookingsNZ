@@ -745,7 +745,8 @@ Minimum production categories:
   dashboard. Configure the Xero app with the exact operational scopes requested
   by `src/lib/xero-config.ts`: `openid`, `profile`, `email`,
   `accounting.contacts`, `accounting.invoices`, `accounting.payments`,
-  `accounting.settings.read`, `accounting.reports.profitandloss.read`,
+  `accounting.banktransactions` (#4997), `accounting.settings.read`,
+  `accounting.reports.profitandloss.read`,
   `accounting.reports.balancesheet.read`,
   `accounting.reports.banksummary.read`, and `offline_access`. Do not grant the
   stale generic all-reports scope; reconnect Xero from `/admin/integrations`

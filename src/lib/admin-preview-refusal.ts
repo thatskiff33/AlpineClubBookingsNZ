@@ -10,8 +10,7 @@ import type { NextResponse } from "next/server";
  * off.
  */
 
-/** The message every preview refusal carries. */
-export const PREVIEW_VIEW_ONLY_MESSAGE = "Preview is view only";
+export { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-message";
 
 /** The permission input guards and pages should use for this preview. */
 export function previewPermissionInput(

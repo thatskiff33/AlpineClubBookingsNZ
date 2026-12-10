@@ -308,6 +308,8 @@ describe("every operation name this repository passes to callXeroApi", () => {
       "getAuthenticatedXeroClient",
       "getBankTransaction",
       "getBankTransactions",
+      // #4997: the Stripe payout poster looks a transfer up by its exact reference.
+      "getBankTransfers",
       "getContact",
       "getContactGroup",
       "getContactGroups",
@@ -341,6 +343,8 @@ describe("every operation name this repository passes to callXeroApi", () => {
     ];
     const KNOWN_WRITES = [
       "createBankTransactions",
+      // #4997: a Stripe payout, or its return, as a bank transfer.
+      "createBankTransfer",
       "createContactGroupContacts",
       "createContacts",
       "createCreditNoteAllocation",
