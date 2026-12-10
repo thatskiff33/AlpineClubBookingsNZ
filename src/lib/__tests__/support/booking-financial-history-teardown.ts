@@ -114,6 +114,21 @@ export async function releaseMemberMoneyEventsForTeardown(db: Pick<PrismaClient,
   });
 }
 
+/**
+ * Credit batches that may name no booking (a grant, an opening balance, a merge transfer), released by the
+ * members their lines name. Same rules as above: teardown only, as the database owner, for the suite's own members.
+ */
+export async function releaseMemberJournalsForTeardown(db: Pick<PrismaClient, "$transaction">, memberIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(memberIds)];
+  if (ids.length === 0) return;
+  await db.$transaction(async (tx) => {
+    const batches = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
+      SELECT DISTINCT l."journalId", j."eventId" FROM "MemberMoneyLine" l
+      JOIN "MemberMoneyJournal" j ON j.id = l."journalId" WHERE l."memberId" = ANY(${ids}::text[])`;
+    if (batches.length > 0) await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+  });
+}
+
 async function deleteMemberMoneyBatches(tx: Prisma.TransactionClient, journals: string[], events: string[]): Promise<void> {
   await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
   // #4516 (M4c): a reservation names its obligation and its funding batch, and a release its reservation.

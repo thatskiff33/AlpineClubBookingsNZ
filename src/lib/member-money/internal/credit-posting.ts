@@ -3,6 +3,7 @@ import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
+import { isCancellationCreditRestoreRow } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -524,6 +525,7 @@ interface CensusRow {
   memberId: string;
   amountCents: number;
   type: CreditType;
+  description: string;
   openingCreditBatchId: string | null;
   restoredFromBookingId: string | null;
   approvalRequestId: string | null;
@@ -533,10 +535,14 @@ interface CensusRow {
   ageUpAdjustment: { id: string } | null;
 }
 
+/**
+ * A restore is a restore whatever its date (#3879): the one restore test, so a restore written
+ * before the `restoredFromBookingId` marker (8 Jul 2026, #1636) is not read as a cancellation grant.
+ */
 function classOf(row: CensusRow): CreditRowClass {
   if (row.ageUpAdjustment) return "age-up";
   if (row.openingCreditBatchId) return "opening";
-  if (row.restoredFromBookingId) return "restore";
+  if (isCancellationCreditRestoreRow(row)) return "restore";
   if (row.type === "BOOKING_APPLIED" && row.amountCents < 0) return "application";
   if (row.type === "BOOKING_APPLIED" && row.amountCents > 0) return "give-back";
   if ((row.type === "CANCELLATION_REFUND" || row.type === "BOOKING_MODIFICATION_REFUND") && row.amountCents > 0) return "grant";
@@ -552,7 +558,7 @@ function classOf(row: CensusRow): CreditRowClass {
 export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCreditFinding[]> {
   const rows = await db.memberCredit.findMany({
     select: {
-      id: true, memberId: true, amountCents: true, type: true, openingCreditBatchId: true,
+      id: true, memberId: true, amountCents: true, type: true, description: true, openingCreditBatchId: true,
       restoredFromBookingId: true, approvalRequestId: true, appliedToBookingId: true, sourceBookingId: true,
       outsideSpendConvergedAt: true, ageUpAdjustment: { select: { id: true } },
     },
@@ -600,9 +606,11 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     );
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
-  if (creditClass === "restore" && row.restoredFromBookingId) {
-    const key = `${row.memberId}\0${row.restoredFromBookingId}`;
-    const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, row.restoredFromBookingId!));
+  // A pre-marker restore names its booking only as its source, as its writer always has.
+  const restoredFrom = row.restoredFromBookingId ?? row.sourceBookingId;
+  if (creditClass === "restore" && restoredFrom) {
+    const key = `${row.memberId}\0${restoredFrom}`;
+    const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, restoredFrom));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
   return "unposted grant";

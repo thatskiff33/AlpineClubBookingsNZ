@@ -121,7 +121,9 @@ export type CreditRestoreEvidence = {
  * line shape (`booking-ledger-credit-posting.ts`), the cancellation settlement
  * breakdown (`payment-status-display.ts`), and - as a query, through
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
- * against the restore (`edit-financial-review-account-credit.ts`).
+ * against the restore (`edit-financial-review-account-credit.ts`), and the
+ * member-money census of unrecorded credit rows (`classOf` in
+ * `member-money/internal/credit-posting.ts`, #3879).
  *
  * One reader still asks the marker alone, deliberately:
  * `ACCOUNT_CREDIT_DISPOSITION_WHERE` (`stripe-cash-refund-evidence.ts`) - see
