@@ -449,7 +449,7 @@ describe("what of the share is applied credit coming back", () => {
     bookingIs("PAID", 3_000);
 
     expect(await write()).toEqual({ givenBackCents: 3_000, mintedCents: 2_000, cancelled: false, invoiceReductionCents: 3_000, agreedGiveBackCents: 3_000 });
-    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_000, "booking-1", "mod-1", undefined, store, undefined);
+    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_000, "booking-1", "mod-1", undefined, store, undefined, undefined);
   });
 
   it("MUTATION: the slice is held to the headroom only where there is one", () => {
@@ -516,7 +516,7 @@ describe("what of the share is applied credit coming back", () => {
       agreedGiveBackCents: null,
     });
     expect(store.payment.update).not.toHaveBeenCalled();
-    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 10_000, "booking-1", "mod-1", undefined, store, undefined);
+    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 10_000, "booking-1", "mod-1", undefined, store, undefined, undefined);
   });
 
   it("MUTATION: a fully credit-paid booking is not held to the re-price", async () => {
@@ -551,7 +551,7 @@ describe("what of the share is applied credit coming back", () => {
     } as never);
 
     expect(await write(5_000, null, "payment-9")).toEqual({ givenBackCents: 0, mintedCents: 2_500, cancelled: false, invoiceReductionCents: null, agreedGiveBackCents: null });
-    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_500, "booking-1", "mod-1", undefined, store, "payment-9");
+    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_500, "booking-1", "mod-1", undefined, store, "payment-9", undefined);
   });
 
   it("MUTATION: #3835 - the applied-credit part of what is still owed is given back, never minted against the capture", async () => {
@@ -570,7 +570,7 @@ describe("what of the share is applied credit coming back", () => {
     } as never);
 
     expect(await write(10_000, null, "payment-9")).toEqual({ givenBackCents: 2_500, mintedCents: 2_500, cancelled: false, invoiceReductionCents: null, agreedGiveBackCents: null });
-    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_500, "booking-1", "mod-1", undefined, store, "payment-9");
+    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 2_500, "booking-1", "mod-1", undefined, store, "payment-9", undefined);
     expect(h.giveBackAppliedCredit).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "booking-1", sourceBookingId: "booking-1" }), store);
     // The member's credit-ledger lock (inside the give-back) before the mint's Payment row lock.
     expect(h.giveBackAppliedCredit.mock.invocationCallOrder[0]).toBeLessThan(h.createBookingModificationCredit.mock.invocationCallOrder[0]!);
@@ -602,7 +602,7 @@ describe("what of the share is applied credit coming back", () => {
     // No reduction figure: the invoice is judged by the document rule (F1).
     expect(outcome).toEqual({ givenBackCents: 0, mintedCents: 5_000, cancelled: false, invoiceReductionCents: null, agreedGiveBackCents: null });
     expect(h.giveBackAppliedCredit).not.toHaveBeenCalled();
-    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 5_000, "booking-1", "mod-1", undefined, store, "payment-9");
+    expect(h.createBookingModificationCredit).toHaveBeenCalledWith("member-1", 5_000, "booking-1", "mod-1", undefined, store, "payment-9", undefined);
   });
 });
 

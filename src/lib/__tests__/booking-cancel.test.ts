@@ -141,6 +141,9 @@ const appliedCredit = vi.hoisted(() => ({
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postRefundObligation: vi.fn(async () => null), postHandBackObligation: vi.fn(async () => null) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditRestore: vi.fn(async () => null),
   postBookingReceipts: receiptDoors.postBookingReceipts,
   // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`); here, that the claim asks for it.
   postRefundObligation: receiptDoors.postRefundObligation,
@@ -609,7 +612,9 @@ describe("cancelBooking credit refunds", () => {
       expect.anything(),
       "member_1",
       5000,
-      "booking_1"
+      "booking_1",
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({
       paymentId: "payment_1",
@@ -984,7 +989,9 @@ describe("cancelBooking credit refunds", () => {
       expect.anything(),
       "member_1",
       3500,
-      "booking_pr"
+      "booking_pr",
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     expect(mocks.bookingUpdate).toHaveBeenCalledWith({
       where: { id: "booking_pr" },
@@ -1332,7 +1339,9 @@ describe("cancelBooking credit refunds", () => {
       expect.anything(),
       "member_1",
       3500,
-      "booking_ibpr"
+      "booking_ibpr",
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     expect(mocks.planStripeRefundAllocation).not.toHaveBeenCalled();
     expect(mocks.enqueueBookingCancellationRefundRecovery).not.toHaveBeenCalled();
@@ -2825,7 +2834,9 @@ describe("cancelBooking credit refunds", () => {
       "member_1",
       "booking_credit",
       expect.anything(),
-      1500
+      1500,
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     // The tiered restored amount is threaded to the cancellation email (8th arg)
     // so the member sees the policy-adjusted restore, not the full applied sum.
@@ -3775,6 +3786,7 @@ describe("cancelBooking credit refunds", () => {
         mocks.lastTx,
         undefined,
         { callerClearsInvoice: false },
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
       // Booking flipped + payment flattened inside the claim.
       expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
@@ -3926,7 +3938,10 @@ describe("cancelBooking credit refunds", () => {
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
         "member_1",
         "bk_pending",
-        mocks.lastTx
+        mocks.lastTx,
+        undefined,
+        undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -3986,7 +4001,11 @@ describe("cancelBooking credit refunds", () => {
       // full restore (owner decision of 4 Oct 2026: never short).
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
       // #5204: and with no clearing note, an overpayment return clears what it reopens.
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]!.slice(3)).toEqual([undefined, { callerClearsInvoice: false }]);
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]!.slice(3)).toEqual([
+        undefined,
+        { callerClearsInvoice: false },
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
+      ]);
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(
         mocks.enqueueXeroModificationCreditNoteOperation
@@ -4296,7 +4315,10 @@ describe("cancelBooking credit refunds", () => {
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
         "member_1",
         "bk_wl",
-        mocks.lastTx
+        mocks.lastTx,
+        undefined,
+        undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
       // A 0 restore leaves the field undefined (|| undefined semantics).
       expect(data.creditRestoredCents).toBeUndefined();

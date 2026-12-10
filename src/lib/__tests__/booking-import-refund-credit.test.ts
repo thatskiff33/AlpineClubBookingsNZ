@@ -138,7 +138,7 @@ describe("giveImportedRefundAsCredit", () => {
       }),
     });
     expect(applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "payment-1", amountCents: 45_000, store: h.tx }));
-    expect(createCancellationCredit).toHaveBeenCalledWith(h.tx, "member-1", 45_000, "booking-1");
+    expect(createCancellationCredit).toHaveBeenCalledWith(h.tx, "member-1", 45_000, "booking-1", undefined, { on: true });
     expect(h.tx.manualRefundTask.update).toHaveBeenCalledWith({ where: { id: "task-1" }, data: { settledAsCreditId: "credit-1" } });
     expect(withdrawCreditedHandBackDebt).toHaveBeenCalledWith(h.tx, { on: true }, expect.objectContaining({ actingMemberId: "officer-1" }));
     expect(enqueueXeroAccountCreditNoteOperation).toHaveBeenCalledWith("payment-1", 45_000, { store: h.tx, createdByMemberId: "officer-1", memberCreditId: "credit-1" });

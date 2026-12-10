@@ -379,6 +379,11 @@ async function sourceCapture(db: Db, kind: string, id: string, bookingId: string
  */
 export interface ApplicationCheck { liveChargeCents: number }
 
+/** C2: a batch that raises a booking's collected total may not take it above the live charge. The credit door skips by this rule. */
+export function collectExceedsLiveCharge(input: { beforeCents: number; afterCents: number; liveChargeCents: number }): boolean {
+  return input.afterCents > input.beforeCents && input.afterCents > input.liveChargeCents;
+}
+
 /** All cap refusals precede the first write. Cash legs are never resized or inferred here. */
 async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[], applicationIds: string[], check?: ApplicationCheck): Promise<ApplicationState | null> {
   if (batch.applications.length === 0) return null;
@@ -431,7 +436,7 @@ async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[],
   const before = memberMoneyApplicationTotals(originalState).collected;
   const after = memberMoneyApplicationTotals(state).collected;
   const liveCharge = check?.liveChargeCents ?? await readBookingLiveChargeCents(db, bookingId);
-  if (after > before && after > liveCharge) problems.push("C2: collect exceeds the booking's live charge");
+  if (collectExceedsLiveCharge({ beforeCents: before, afterCents: after, liveChargeCents: liveCharge })) problems.push("C2: collect exceeds the booking's live charge");
   if (problems.length) throw new MemberMoneyPlanError(problems);
   return originalState;
 }

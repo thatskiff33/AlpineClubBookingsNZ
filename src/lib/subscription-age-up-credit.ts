@@ -51,6 +51,7 @@ import { clubToday, compareCalendarDates } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
+import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { postAgeUpCreditLot } from "@/lib/member-credit-age-up";
 import { getSeasonEndCalendarDate } from "@/lib/policies/subscription";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -163,6 +164,7 @@ export async function reserveAgeUpCreditInvoice(adjustmentId: string, invoiceId:
 export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Promise<{ memberCreditId: string } | null> {
   // Before the transaction and its lock (#3565, `INV-LOCK-004`).
   const format = await clubFormatValues();
+  const journal = await resolveBookingMoneyPostingContext();
   const adjustment = await prisma.memberSubscriptionAgeUpAdjustment.findUnique({
     where: { id: adjustmentId },
     select: { amountCents: true, description: true, memberSubscription: { select: { memberId: true } } },
@@ -184,6 +186,7 @@ export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Prom
       amountCents: adjustment.amountCents,
       description: adjustment.description,
       format,
+      journal,
     });
     await tx.memberSubscriptionAgeUpAdjustment.update({
       where: { id: adjustmentId },
@@ -203,6 +206,7 @@ export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Prom
 export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNoteId: string): Promise<boolean> {
   // Before the transaction and its lock (#3565, `INV-LOCK-004`).
   const format = await clubFormatValues();
+  const journal = await resolveBookingMoneyPostingContext();
   const adjustment = await prisma.memberSubscriptionAgeUpAdjustment.findUnique({
     where: { id: adjustmentId },
     select: {
@@ -229,6 +233,7 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
         amountCents: remainderCents,
         description: adjustment.description,
         format,
+        journal,
       });
       await tx.memberSubscriptionAgeUpAdjustment.update({
         where: { id: adjustmentId },

@@ -126,6 +126,8 @@ vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithLodgeLockHeld: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/member-credit", () => ({
+  // #4517 M5b review M1: the edit doors' owner key before any Payment write.
+  lockBookingOwnerCreditLedger: async () => undefined,
   createBookingModificationCredit: vi.fn().mockResolvedValue({ id: "credit-1" }),
   // #3369: the one home for the account-credit refusal four settlement paths
   // share. Real, not stubbed: the mock must not turn a refusal into a pass.

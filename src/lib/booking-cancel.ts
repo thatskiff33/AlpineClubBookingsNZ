@@ -409,7 +409,7 @@ async function cancelLinkedProvisionalChildBookings(
       // either throw inside the helper or degenerate to a shared advisory key,
       // which is an `INV-LOCK` hazard that shows up only under concurrency.
       if (childOwnerMemberId) {
-        await restoreCreditFromBooking(childOwnerMemberId, fresh.id, tx);
+        await restoreCreditFromBooking(childOwnerMemberId, fresh.id, tx, undefined, undefined, journal ?? undefined);
       }
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal: journal!, bookingId: fresh.id, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:linked-child" });
@@ -745,7 +745,7 @@ async function performBookingCancellation(
       // only have been applied from a member's own account in the first place.
       const restoreMemberId = bookingOwner(fresh).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx)
+        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
         : 0;
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:no-payment" });
@@ -937,7 +937,7 @@ async function performBookingCancellation(
       // only have been applied from a member's own account in the first place.
       const restoreMemberId = bookingOwner(fresh).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx)
+        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
         : 0;
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:pending" });
@@ -1234,7 +1234,7 @@ async function performBookingCancellation(
       const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
       const creditRestoredCents = !restoreMemberId
         ? 0
-        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote });
+        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote }, journal);
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
       // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
       const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
@@ -1715,7 +1715,7 @@ async function performBookingCancellation(
             restoreMemberId,
             bookingId,
             tx,
-            money.creditToRestoreCents,
+            money.creditToRestoreCents, undefined, journal,
           )
         : 0;
     }
@@ -1899,7 +1899,7 @@ async function performBookingCancellation(
         );
       }
       // #4685: the credit's id rides the account-credit note's row, whose stamp writes it by id.
-      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId);
+      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId, undefined, journal);
     }
 
     // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the

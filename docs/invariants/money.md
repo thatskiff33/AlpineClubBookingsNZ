@@ -1295,30 +1295,34 @@ refund through Stripe.
 
 ## INV-MONEY-054
 
-Member credit in the member-money journal is one liability per lot and member:
-a lot is the `MemberCredit` row that created it, and every `MEMBER_CREDIT` leg
-names its lot and its member. A lot's credits less debits never go below zero,
-nor a booking's debits less credits, so a give-back or restore returns no more
-than was applied. Every credit leg of an application, a restore or a batch
-reversing an application names its booking. Only a grant, an application, a
-restore or a reversal puts credit on a lot. The store refuses either cap's
-breach as `C5_credit_lot_cap` (not a refund cap) before its first write, and
-only while the caller's transaction holds each credited member's credit-ledger
-key (`lockMemberCreditLedger`, derived only in `member-credit-ledger-lock.ts`).
-Under their own messages it refuses a grant or restore onto a lot with a
-posted line, and lots that disagree with a batch's applications: a receivable
-leg names the lot that paid it, and a give-back returns credit only there.
-The verifier reports `credit_lot_overdrawn` and `credit_batch_shape`, decided
-by the store's own rules (`credit-caps.ts`).
-The credit plans (`member-money/internal/credit-plan.ts`) take each spend's
-lot slices from the caller and never order lots: `CREDIT_LOT_USE_ORDER` stays
-the only lot order. An approved grant (R11) is Dr `GOODWILL`, or for the
-member's own money Dr `BANK` (received in the bank) or `STRIPE_CLEARING`
-(received by card), from one map keyed by the receipt account, and posts no
-revenue or GST. A cancellation or reduction credited to account (R09) debits
-the receivable or the refund debt, never both. Pins:
+Member credit is one liability per lot and member: the creating `MemberCredit`
+row, named with its member on every `MEMBER_CREDIT` leg. Lot credits less
+debits, and booking debits less credits, never go below zero. An application,
+a restore, or a batch reversing an application names its booking on every
+credit leg. Only a grant, an application, a restore or a reversal puts credit
+on a lot. Before its first write, and only while the caller's transaction
+holds each credited member's `lockMemberCreditLedger` (derived only in
+`member-credit-ledger-lock.ts`), the store refuses either cap as
+`C5_credit_lot_cap`, not a refund cap. Under their own messages it refuses a
+grant or restore onto a lot with a posted line, and lots that disagree with a
+batch's applications: the receivable leg names the lot that paid it, and a
+give-back returns credit only there. The verifier reports
+`credit_lot_overdrawn` and `credit_batch_shape`, decided by `credit-caps.ts`.
+`credit-plan.ts` takes the caller's slices per spend and never orders lots.
+`CREDIT_LOT_USE_ORDER` is the only lot order; the application door walks it
+over grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
+approved R11 grant debits `GOODWILL`, or own money as `BANK` or
+`STRIPE_CLEARING`, from one map keyed by the receipt account, with no revenue
+or GST. A system approval is allowed only for classification `age-up`. An R09
+cancellation or reduction credited to account debits the receivable or the
+refund debt, never both, and that reduction credit is not posted a second
+time. A row the door cannot take whole posts no event, so `credit:<id>` or
+`credit-restore:<id>` stays unused for back-post, including over the live
+charge, an unjournaled give-back and a merged member.
+Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
-`member-money-credit.realdb.test.ts`, `member-money-store.test.ts`.
+`member-money-credit-doors.test.ts`, `member-money-credit.realdb.test.ts`,
+`member-money-credit-writers.realdb.test.ts`, `member-money-store.test.ts`.
 
 ## INV-MONEY-055
 
@@ -1336,8 +1340,8 @@ amount. A reversed restore keeps its links, so its
 rows are never restored again. The verifier reports
 `restore_without_application` for an unlinked restore, a link without its
 application, or a booking whose credit returned exceeds what was applied.
-Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-plan.test.ts`,
-`member-money-credit-caps.test.ts`.
+Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
+`member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`.
 
 ## INV-MONEY-056
 

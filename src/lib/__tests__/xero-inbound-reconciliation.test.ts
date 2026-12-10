@@ -149,6 +149,9 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditRestore: vi.fn(async () => null),
   postBookingReceipts: receiptDoors.postBookingReceipts,
   // #4516 (M4d): the organisation's late cash is a hand-back debt; here, that the delivery asks for it.
   postHandBackObligation: receiptDoors.postHandBackObligation,

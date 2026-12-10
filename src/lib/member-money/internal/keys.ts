@@ -174,8 +174,10 @@ export const memberMoneyApplicationKeys = {
     memberMoneyApplicationKeys.application(event, `${releasedApplicationId}:keep`, obligationKey),
   successor: (obligationKey: string, debtorKind: "MEMBER" | "ORGANISATION", id: string) =>
     `${obligationKey}${SUCCESSOR}${debtorKind}|${nestedPart(id)}`,
+  /** What every successor of `obligationKey` starts with, at any depth of its chain. */
+  successorPrefix: (obligationKey: string) => `${obligationKey}${SUCCESSOR}`,
   /** Whether `candidate` is a successor `successor` built from `obligationKey`, at any depth of its chain. */
-  succeeds: (candidate: string, obligationKey: string) => candidate.startsWith(`${obligationKey}${SUCCESSOR}`),
+  succeeds: (candidate: string, obligationKey: string) => candidate.startsWith(memberMoneyApplicationKeys.successorPrefix(obligationKey)),
   /** The root key a successor chain started from: the key itself for a root obligation. */
   root: (obligationKey: string) => obligationKey.split(SUCCESSOR)[0]!,
 };

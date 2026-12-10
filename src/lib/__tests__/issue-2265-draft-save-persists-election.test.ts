@@ -278,6 +278,7 @@ describe("#2265 a booking held for admin review keeps the election", () => {
       expect.any(String),
       expect.anything(),
       CLUB_FORMAT_TEST,
+      { journal: undefined },
     );
   });
 });

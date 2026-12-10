@@ -43,6 +43,17 @@ export async function lockMemberCreditLedger(
   `;
 }
 
+/**
+ * A booking owner's key, taken by an edit door before any `Payment` write (`INV-LOCK-002`: member key,
+ * then the Payment row), so its credit writers only re-enter it. A school's booking has no member owner.
+ */
+export async function lockBookingOwnerCreditLedger(
+  ownerMemberId: string | null,
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+): Promise<void> {
+  if (ownerMemberId) await lockMemberCreditLedger(ownerMemberId, tx);
+}
+
 /** Inspect the member's two-int key without acquiring it. */
 export async function assertMemberCreditLedgerLockHeld(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
