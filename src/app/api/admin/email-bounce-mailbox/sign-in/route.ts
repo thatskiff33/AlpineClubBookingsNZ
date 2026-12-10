@@ -24,7 +24,7 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
 
 /**
- * POST /api/admin/email-bounce-mailbox/sign-in (#5518, `INV-INT-049`): start
+ * POST /api/admin/email-bounce-mailbox/sign-in (#5518, `INV-INT-052`): start
  * connecting a Google Workspace or Gmail, or Microsoft 365 or Outlook, bounce
  * mailbox. Stores the club's app and its client secret as a pending sign-in
  * and answers the provider's sign-in address, which the screen then opens;

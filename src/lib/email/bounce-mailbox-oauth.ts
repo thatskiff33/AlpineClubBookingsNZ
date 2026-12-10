@@ -13,7 +13,7 @@ import {
 
 /**
  * #5518: THE OAUTH CALLS FOR A GOOGLE OR MICROSOFT BOUNCE MAILBOX
- * (`INV-INT-049`): the sign-in address the administrator is sent to, the code
+ * (`INV-INT-052`): the sign-in address the administrator is sent to, the code
  * exchange when they come back, and the refresh the job makes before each
  * read. Every call goes to the provider's fixed address over HTTPS, with a
  * timeout, and none logs or returns the provider's own words: a failure is

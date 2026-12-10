@@ -41,7 +41,7 @@ import {
 } from "./bounce-mailbox-settings-shared";
 
 /**
- * #5518: CONNECTING A GOOGLE OR MICROSOFT BOUNCE MAILBOX (`INV-INT-049`), in
+ * #5518: CONNECTING A GOOGLE OR MICROSOFT BOUNCE MAILBOX (`INV-INT-052`), in
  * two halves around the provider's sign-in page.
  *
  * START (a Full Admin, recently signed in): the club's app and its client

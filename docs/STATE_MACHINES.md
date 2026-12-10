@@ -4770,7 +4770,7 @@ dies part-way leaves neither and the next read does both, and of two runs
 reading one report at once only the one whose mark landed counts it.
 
 A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518,
-`INV-INT-049`) is read the same way, by the same job, after one extra step: a
+`INV-INT-052`) is read the same way, by the same job, after one extra step: a
 sign-in through the club's own app. The mailbox's sign-in is
 `PASSWORD -> (start) pending -> (callback, same admin, within 10 minutes)
 GOOGLE or MICROSOFT`; a password save, a turn-off or a newer start ends a

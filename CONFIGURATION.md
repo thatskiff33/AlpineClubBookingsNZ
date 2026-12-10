@@ -2961,7 +2961,7 @@ needs outbound HTTPS to the provider's token endpoint
 (`oauth2.googleapis.com` or `login.microsoftonline.com`) and IMAP to
 `imap.gmail.com` or `outlook.office365.com` on port 993
 ([the guide](docs/guides/email-deliverability.md#read-bounces-from-a-google-or-microsoft-mailbox),
-`INV-INT-049`).
+`INV-INT-052`).
 
 ## Address Autocomplete
 

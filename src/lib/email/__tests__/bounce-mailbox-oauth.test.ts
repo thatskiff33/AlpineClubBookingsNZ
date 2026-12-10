@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * #5518 (INV-INT-049): the OAuth calls for a Google or Microsoft bounce
+ * #5518 (INV-INT-052): the OAuth calls for a Google or Microsoft bounce
  * mailbox, with the provider stubbed. What the sign-in address asks for, what
  * a code exchange keeps, and how a refresh that fails is read.
  */

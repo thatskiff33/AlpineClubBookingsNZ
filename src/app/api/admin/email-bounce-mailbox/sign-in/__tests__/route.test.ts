@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5518 (INV-INT-049): the bounce mailbox sign-in routes. Who may start and
+ * #5518 (INV-INT-052): the bounce mailbox sign-in routes. Who may start and
  * finish one, the checks a start passes before anything is stored, the state
  * cookie, and that the callback returns to the page with a fixed code only.
  */

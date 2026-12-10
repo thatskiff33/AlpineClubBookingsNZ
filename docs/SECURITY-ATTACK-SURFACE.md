@@ -559,7 +559,7 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
   a server it was not entered for. For a Google or Microsoft mailbox (#5518,
-  `INV-INT-049`) it holds instead the club's OAuth client secret, the refresh
+  `INV-INT-052`) it holds instead the club's OAuth client secret, the refresh
   token, and while a sign-in is under way a pending sign-in (the app, its
   secret, the `state` and PKCE verifier, the admin and a 10-minute expiry).
   Stranding them stops bounce reading until a Full Admin signs in again. The

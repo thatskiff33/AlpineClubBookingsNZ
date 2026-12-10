@@ -1029,7 +1029,7 @@ no new row-lock statement, `INV-LOCK-003`):
   same messages, the second's claim matches nothing, so it records only that
   it checked and nothing is counted twice. It reads the settings and the
   password in one `RepeatableRead` snapshot.
-- **A Google or Microsoft sign-in** (#5518, `INV-INT-049`) has two writers.
+- **A Google or Microsoft sign-in** (#5518, `INV-INT-052`) has two writers.
   The start overwrites one pending-sign-in credential (`any`: a newer start
   replaces an unfinished one) and touches no settings row. The finish makes
   its provider call first, outside any transaction, then in one transaction
