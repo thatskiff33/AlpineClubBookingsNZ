@@ -6211,6 +6211,36 @@ DEAD -> DEAD          (#5268 developer repair, procedure A: a superseded
                        so "Paid another way" then closes it; the same amount
                        leaves the row's live journal debt; no money, Stripe or
                        Xero change; audited under `payment`; INV-PAY-169)
+PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
+                       outside the app matches exactly one unmarked slice; the
+                       slice is marked with that refund id under the Payment
+                       row, compare-and-set on status, attempts and the plan
+                       read; status unchanged. Never a PROCESSING row, never a
+                       slice re-sending a failed refund: those stay a question
+                       that holds the row; INV-PAY-176)
+PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
+                       finance:edit, recent sign-in, lock(1), then the Payment
+                       row; refused (409) while PROCESSING, once closed, for a
+                       slice re-sending a failed refund, or when the owed
+                       figure moved; marks the slice; no answer closes a row -
+                       "Nothing left owed" does; INV-PAY-176)
+PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
+                       compare-and-set as above; refused while PROCESSING or
+                       once SUCCEEDED)
+PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
+                       the answer is undone and the mark kept; the failed-later
+                       writer re-plans that slice on its next key. A debt
+                       already closed stays closed, and the failure is owed on
+                       card_refund_failed_later_<refund>, made by that debt:
+                       held if it was closed "Paid another way"; INV-PAY-142)
+PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
+                       undone and the mark cleared, guarded on status alone;
+                       left when another row already owes that failure, and on
+                       a PROCESSING row; INV-PAY-176)
+PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
+                       markPaymentRecoveryOperationFailed, terminal, so the
+                       re-send hold is back; the exhaustion email is sent after
+                       the commit; INV-PAY-176)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left

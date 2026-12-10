@@ -416,6 +416,9 @@ import "./card-refund-failed-later-after-paid-another-way.realdb.test";
 // Stripe check running before any send after a re-arm. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-4368-` fixtures.
 import "./card-refund-dead-row-actions.realdb.test";
+// #5535 reuses it to prove a dashboard refund's exact answer never marks a
+// debt another claim holds, and the runner holds on an answer it did not read.
+import "./card-refund-dashboard-answer.realdb.test";
 // #4147 reuses it to prove the booking-ledger census reads a capacity race's
 // cancel by its own refund rows: through the REAL capacity race, back-post and
 // recovery runner, a refund still being sent is IN_FLIGHT_REFUND (the back-post
