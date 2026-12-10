@@ -174,7 +174,7 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-group-settlement-sync.ts": "R01: a group-settled child's confirmation lines",
   "src/lib/booking-ledger-modification-sync.ts": "R02/R03 an edit's lines; R21 a review closure's",
   "src/lib/booking-ledger-cancellation-sync.ts": "R04: a cancellation's lines",
-  "src/lib/member-merge.ts": "D4: the merged-away member's receivable balances, transferred",
+  "src/lib/member-merge.ts": "D4: the merged-away member's receivable balances, transferred; #4517 (M5c) its credit lots, transferred under both credit keys",
   "src/lib/booking-ledger-back-post.ts": "R26: lines a door could not post, filled in for a booking already in the journal",
   // #4628 (M3c): through `postPendingBookingJournal`, from the lines the confirmation would post.
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",
@@ -195,8 +195,13 @@ const DOORS: Record<string, string> = {
   "src/lib/payments-cron-runner.ts": "M13: the payments cycle's sweep releasing a combined invoice's coverage once its finished VOID ended it",
   // #4520 (M8 PR 2): R16 and R17 from the stored Stripe balance evidence, each fact in its own short transaction.
   "src/lib/stripe-provider-postings.ts": "R16 Stripe fees and R17 payouts and their returns, from the balance evidence, by the classification",
-  // #4517 (M5b): the app's credit writers, through the credit doors. Outside spend, officer grants and merge stay out (M5c).
-  "src/lib/member-credit.ts": "R09 grants, R10 applications, give-backs and restores, and an opening batch's R11 grants and their reversals",
+  // #4517 (M5b, M5c): the app's credit writers, through the credit doors.
+  "src/lib/member-credit.ts": "R09 grants, R10 applications, give-backs and restores, an opening batch's R11 grants and their reversals, and an officer's approved R11 grant or deduction",
+  "src/lib/admin-credit-deduction-cancel.ts": "M5c: a cancelled deduction's restores, as the exact reversal of the deduction rows they give back",
+  "src/lib/own-money-receipt-recovery.ts": "M5c: an own-money withdrawal, as the reversal of the lot's R11 grant while the journal holds all of it",
+  "src/lib/xero-applied-credit-spent-outside-app.ts": "M5c: the converge's R10 release and its R22 write-down of the note's lot",
+  "src/lib/xero-credit-note-mirror.ts": "M5c: the mirror's R22 write-down, and its undo as the exact reversal of whole write-downs",
+  "src/lib/xero-inbound/credit-note-repairs.ts": "M5c: a Xero-mirrored applied-credit row, as an R10 application or give-back",
   "src/lib/member-credit-age-up.ts": "R11 goodwill for an age-up credit, tagged age-up, with no person's approval",
 };
 /**
@@ -267,8 +272,8 @@ const BOUNDARY = "src/lib/member-money/";
 const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
-/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), and M5b's credit doors (#4517). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications)\b/;
+/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), and M5b's and M5c's credit doors (#4517). */
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's
@@ -436,12 +441,12 @@ describe("member money journal writer and reader boundaries (#4513, #4627)", () 
     expect('reserveMemberMoneyRefund(tx, plan)').toMatch(command);
   }, CENSUS_TIMEOUT_MS);
 
-  it("names the four app credit plans only from the posting door, and leaves outside spend inert (#4517)", () => {
+  it("names every credit plan only from the posting door, outside spend included since M5c (#4517)", () => {
     const textOf = (file: string) => stripComments(readFileSync(join(ROOT, file), "utf8"));
     const names = (pattern: RegExp) => productionSourceFiles(ROOT).filter((file) => file !== `${BOUNDARY}internal/credit-plan.ts` && pattern.test(textOf(file)));
-    expect(names(/\bplanCredit(?:Grant|Application|GiveBack|Restore)\b/), "M5b posts through credit-posting.ts; M5c adds its own door the same way")
+    expect(names(/\bplanCredit(?:Grant|Application|GiveBack|Restore|Deduction|MergeTransfer)\b/), "M5b and M5c post through credit-posting.ts")
       .toEqual([`${BOUNDARY}internal/credit-posting.ts`]);
-    expect(names(/\bplanCreditOutsideSpend\b/), "outside spend stays inert until M5c").toEqual([]);
+    expect(names(/\bplanCreditOutsideSpend\b/), "M5c: R22 is called, and only by the credit door").toEqual([`${BOUNDARY}internal/credit-posting.ts`]);
     expect("await postMemberMoneyEvent(tx, context, planCreditRestore(input));").toMatch(/\bplanCreditRestore\b/);
   }, CENSUS_TIMEOUT_MS);
 

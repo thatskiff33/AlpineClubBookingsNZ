@@ -549,14 +549,21 @@ async function sliceOfLot(db: Db, memberId: string, creditLotId: string, cents: 
 /**
  * R22 (#4517, M5c): credit spent in Xero outside the app, written down from the one lot the note funded.
  * Skipped (`over remaining`) when the journal holds less on that lot for this member than the write-down.
+ * `afterGiveBack` is the outcome of the give-back this write-down follows (the converge releases the
+ * booking's credit first): a skipped one skips it too (`unjournaled give-back`), so the journal never burns
+ * credit it still holds applied to the booking.
  */
 export async function postMemberCreditOutsideSpend(
   db: Db,
   context: BookingJournalContext,
-  input: { memberId: string; memberCreditId: string; creditLotId: string; cents: number; reason: string; actorMemberId?: string | null } & CreditOrigin,
+  input: {
+    memberId: string; memberCreditId: string; creditLotId: string; cents: number; reason: string; actorMemberId?: string | null;
+    afterGiveBack?: CreditSkipReason | null;
+  } & CreditOrigin,
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
+  if (input.afterGiveBack) return skipped("unjournaled give-back", input.memberCreditId);
   const drawn = await sliceOfLot(db, input.memberId, input.creditLotId, input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditOutsideSpend({
@@ -603,30 +610,66 @@ export async function postMemberCreditDeduction(
 }
 
 /**
- * A write-down undone (#4517, M5c): the exact whole-batch reversal of each named write-down row's posted
- * batch, recorded against the row that undoes them (`writeDownReversalSource`). All or none: a named row the
+ * Which posted write-downs a reversal undoes: named rows, or every deduction row of one approval request
+ * except the named ones, which must add up to `cents` (a cancelled deduction's noteless restore covers its
+ * noteless and converted-document rows together, and only the journal still links those rows to the request).
+ */
+export type CreditWriteDowns =
+  | { rowIds: readonly string[] }
+  | { memberId: string; approvalRequestId: string; exceptRowIds: readonly string[]; cents: number };
+
+/** The write-down rows' posted batches, or null when the journal never took one of them. */
+async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<{ rowId: string; journalId: string; reversed: boolean }[] | null> {
+  if ("rowIds" in writeDowns) {
+    const events = await db.memberMoneyEvent.findMany({
+      where: { eventKey: { in: writeDowns.rowIds.map((id) => memberMoneyEventKeys.credit(id)) } },
+      select: { eventKey: true, journal: { select: { id: true, reversedBy: { select: { id: true } } } } },
+    });
+    const journals = new Map(events.map((event) => [event.eventKey, event.journal]));
+    const found = writeDowns.rowIds.map((rowId) => ({ rowId, journal: journals.get(memberMoneyEventKeys.credit(rowId)) }));
+    if (found.some((row) => !row.journal)) return null;
+    return found.map(({ rowId, journal }) => ({ rowId, journalId: journal!.id, reversed: journal!.reversedBy !== null }));
+  }
+  const lines = await db.memberMoneyLine.findMany({
+    where: {
+      account: "MEMBER_CREDIT", side: "DEBIT", memberId: writeDowns.memberId,
+      AND: [{ evidence: { path: ["deduction"], equals: true } }, { evidence: { path: ["approval", "requestId"], equals: writeDowns.approvalRequestId } }],
+      journal: { event: { kind: "ADJUSTMENT" } },
+    },
+    select: { amountCents: true, journal: { select: { id: true, reversedBy: { select: { id: true } }, event: { select: { eventKey: true } } } } },
+  });
+  const batches = new Map<string, { rowId: string; journalId: string; reversed: boolean; cents: number }>();
+  for (const line of lines) {
+    const rowId = line.journal.event.eventKey.slice(CREDIT_EVENT_KEY_PREFIX.length);
+    if (writeDowns.exceptRowIds.includes(rowId)) continue;
+    const batch = batches.get(line.journal.id) ?? { rowId, journalId: line.journal.id, reversed: line.journal.reversedBy !== null, cents: 0 };
+    batch.cents += line.amountCents;
+    batches.set(line.journal.id, batch);
+  }
+  const found = [...batches.values()].sort((a, b) => compareOrdinal(a.rowId, b.rowId));
+  return found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents ? found : null;
+}
+
+/**
+ * A write-down undone (#4517, M5c): the exact whole-batch reversal of each write-down's posted batch,
+ * recorded against the row that undoes them (`writeDownReversalSource`). All or none: a write-down the
  * journal never took skips the lot (`unposted write-down`); one already reversed is not reversed again.
  * A reversal can never return more than its write-down took.
  */
 export async function postMemberCreditWriteDownReversal(
   db: Db,
   context: BookingJournalContext,
-  input: { restoreRowId: string; writeDownRowIds: readonly string[]; reason: string; actorMemberId?: string | null; origin: MemberMoneyOrigin },
+  input: { restoreRowId: string; writeDowns: CreditWriteDowns; reason: string; actorMemberId?: string | null; origin: MemberMoneyOrigin },
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
-  if (!posting || input.writeDownRowIds.length === 0) return null;
-  const events = await db.memberMoneyEvent.findMany({
-    where: { eventKey: { in: input.writeDownRowIds.map((id) => memberMoneyEventKeys.credit(id)) } },
-    select: { eventKey: true, journal: { select: { id: true, reversedBy: { select: { id: true } } } } },
-  });
-  const journals = new Map(events.map((event) => [event.eventKey, event.journal]));
-  if (input.writeDownRowIds.some((id) => !journals.get(memberMoneyEventKeys.credit(id)))) return skipped("unposted write-down", input.restoreRowId);
-  for (const rowId of input.writeDownRowIds) {
-    const journal = journals.get(memberMoneyEventKeys.credit(rowId))!;
-    if (journal.reversedBy) continue;
+  if (!posting) return null;
+  const journals = await writeDownJournals(db, input.writeDowns);
+  if (!journals) return skipped("unposted write-down", input.restoreRowId);
+  for (const journal of journals) {
+    if (journal.reversed) continue;
     await reverseMemberMoneyJournal(db, posting, {
-      reversesJournalId: journal.id, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId,
-      source: writeDownReversalSource(input.restoreRowId, rowId),
+      reversesJournalId: journal.journalId, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId,
+      source: writeDownReversalSource(input.restoreRowId, journal.rowId),
     });
   }
   return null;

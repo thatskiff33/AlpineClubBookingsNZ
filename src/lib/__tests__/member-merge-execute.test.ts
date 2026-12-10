@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // #4627 (D4): the transfer's journal half runs on PostgreSQL
 // (`booking-ledger-journal.realdb.test.ts`); here, that the merge calls it.
-const journalDoors = vi.hoisted(() => ({ postMemberMergeTransfer: vi.fn(async () => null) }));
+const journalDoors = vi.hoisted(() => ({ postMemberMergeTransfer: vi.fn(async () => null), postMemberCreditMergeTransfer: vi.fn(async () => null) }));
 /**
  * #4855: these doubles do not model the relation moves, so they cannot say
  * what is left naming the duplicate afterwards. The residual check answers
@@ -30,6 +30,12 @@ beforeEach(() => {
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postMemberMergeTransfer: journalDoors.postMemberMergeTransfer,
+  // #4517 (M5c): the credit transfer's journal half and its try-lock run on PostgreSQL (`member-money-credit-writers.realdb.test.ts`).
+  postMemberCreditMergeTransfer: journalDoors.postMemberCreditMergeTransfer,
+}));
+vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock")),
+  tryLockMemberCreditLedgers: vi.fn(async () => undefined),
 }));
 import {
   buildMemberMergePreviewToken,
@@ -363,6 +369,11 @@ describe("executeMemberMerge", () => {
     expect(auditSpy.create).toHaveBeenCalledTimes(1);
     // Loser hard-deleted.
     expect(memberSpy.delete).toHaveBeenCalledWith({ where: { id: LOSER_ID } });
+    // #4517 (M5c): the credit lots follow the moved rows in the journal, after the receivable transfer.
+    expect(journalDoors.postMemberCreditMergeTransfer).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      { fromMemberId: LOSER_ID, toMemberId: MASTER_ID, actorMemberId: ACTOR_ID });
+    expect(journalDoors.postMemberMergeTransfer.mock.invocationCallOrder.at(-1)!)
+      .toBeLessThan(journalDoors.postMemberCreditMergeTransfer.mock.invocationCallOrder.at(-1)!);
   });
 
   it("carries the loser's dietary value to a blank master and redacts it in the MEMBER_MERGED audit (#2941)", async () => {

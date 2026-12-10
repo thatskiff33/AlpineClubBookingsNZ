@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   db: { adminCreditDeductionCorrection: { findUnique: vi.fn(), updateMany: vi.fn() }, adminCreditDeductionCorrectionLine: { update: vi.fn(), findMany: vi.fn() }, xeroSyncOperation: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() }, memberCredit: { create: vi.fn() }, $transaction: vi.fn() },
-  correct: vi.fn(), untouched: vi.fn(), audit: vi.fn(), complete: vi.fn(), fail: vi.fn(), link: vi.fn(), lock: vi.fn(),
+  correct: vi.fn(), untouched: vi.fn(), audit: vi.fn(), complete: vi.fn(), fail: vi.fn(), link: vi.fn(), lock: vi.fn(), reverse: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.db }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: mocks.lock }));
+// #4517 (M5c): each restore's journal reversal; the door itself is proved in `member-money-credit-doors.test.ts`.
+vi.mock("@/lib/member-money/doors", () => ({ postMemberCreditWriteDownReversal: mocks.reverse, resolveBookingMoneyPostingContext: async () => ({ journal: "context" }) }));
 vi.mock("@/lib/xero-credit-note-correction", () => ({ correctXeroCreditNote: mocks.correct, assertXeroCreditNoteCorrectionUntouched: mocks.untouched }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -27,6 +29,7 @@ beforeEach(() => {
   mocks.db.xeroSyncOperation.updateMany.mockResolvedValue({ count: 1 });
   mocks.correct.mockResolvedValue({ xeroInvoiceId: "invoice", xeroAllocationId: "allocation" });
   mocks.complete.mockResolvedValue({ id: "operation" });
+  mocks.db.memberCredit.create.mockImplementation(async ({ data }) => ({ id: `restore-${data.amountCents}`, ...data }));
 });
 describe("admin deduction completion and cancellation", () => {
   it("leaves the reserve intact when Xero fails", async () => {
@@ -232,6 +235,12 @@ describe("cancelling a deduction correction (#5241)", () => {
       expect.objectContaining({ memberId: "member", amountCents: 300, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: "note", outsideSpendConvergedAt: expect.any(Date) }),
     ]);
     expect(rows[0]).not.toHaveProperty("xeroCreditNoteId");
+    // #4517 (M5c): the noteless restore reverses the request's other deduction rows, which must add up to it;
+    // the noted restore reverses its own reserve row.
+    expect(mocks.reverse.mock.calls.map(([, , input]) => [input.restoreRowId, input.writeDowns])).toEqual([
+      ["restore-200", { memberId: "member", approvalRequestId: "request", exceptRowIds: ["debit"], cents: 200 }],
+      ["restore-300", { rowIds: ["debit"] }],
+    ]);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "member.credit.deduction.xero_correction.cancel", ipAddress: "127.0.0.1" }), mocks.db);
   });
 

@@ -45,6 +45,7 @@ import logger from "@/lib/logger";
 import { createAuditLog } from "./audit";
 import { exactProviderAmountToCents } from "@/lib/money-provider-amount";
 import { getMemberCreditBalance, lockMemberCreditLedger } from "./member-credit";
+import { postMemberCreditOutsideSpend, postMemberCreditOutsideSpendUndo, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { findAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
@@ -256,6 +257,8 @@ export async function mirrorCreditNoteOutsideSpend(
   await clearCreditNoteMirrorRecheck(db, creditNoteId);
 
   const writesDisabled = await creditNoteMirrorWritesDisabled(db);
+  // #4517 (M5c): the journal's posting context, before the transaction (`INV-LOCK-004`).
+  const journal = writesDisabled ? null : await resolveBookingMoneyPostingContext({ db });
 
   const outcome = await db.$transaction(async (tx): Promise<CreditNoteMirrorResult> => {
     await lockMemberCreditLedger(memberId, tx);
@@ -327,7 +330,7 @@ export async function mirrorCreditNoteOutsideSpend(
       noteUpdatedAt: evidence.updatedAt?.toISOString() ?? null,
     };
     if (plan.kind === "write-down") {
-      await tx.memberCredit.create({
+      const writeDown = await tx.memberCredit.create({
         data: {
           memberId,
           amountCents: -plan.cents,
@@ -336,6 +339,10 @@ export async function mirrorCreditNoteOutsideSpend(
           xeroCreditNoteId: creditNoteId,
           outsideSpendConvergedAt: at,
         },
+      });
+      // #4517 (M5c): R22 from the note's one funding lot; skipped when the journal holds less on it.
+      if (journal) await postMemberCreditOutsideSpend(tx, journal, {
+        memberId, memberCreditId: writeDown.id, creditLotId: lot.id, cents: plan.cents, reason: CREDIT_NOTE_MIRROR_WRITE_DOWN_DESCRIPTION,
       });
       await createAuditLog(
         {
@@ -367,7 +374,7 @@ export async function mirrorCreditNoteOutsideSpend(
       },
       select: { targetId: true },
     });
-    await tx.memberCredit.create({
+    const restored = await tx.memberCredit.create({
       data: {
         memberId,
         amountCents: plan.cents,
@@ -376,6 +383,10 @@ export async function mirrorCreditNoteOutsideSpend(
         xeroCreditNoteId: creditNoteId,
         outsideSpendConvergedAt: at,
       },
+    });
+    // #4517 (M5c): the exact reversal of whole R22 batches on the lot that add up to the restore, or a skip.
+    if (journal) await postMemberCreditOutsideSpendUndo(tx, journal, {
+      memberId, restoreRowId: restored.id, creditLotId: lot.id, cents: plan.cents, reason: CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION,
     });
     await createAuditLog(
       {

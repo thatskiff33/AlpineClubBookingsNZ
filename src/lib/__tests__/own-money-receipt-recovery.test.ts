@@ -29,9 +29,15 @@ const mocks = vi.hoisted(() => ({
   fail: vi.fn(),
   freeLots: vi.fn(),
   toDraw: vi.fn(),
+  reverseGrant: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: (_target, key) => mocks.client[key as string] }) }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: mocks.lock }));
+// #4517 (M5c): the withdrawal's journal reversal; the door itself is proved in `member-money-credit-doors.test.ts`.
+vi.mock("@/lib/member-money/doors", () => ({
+  postMemberCreditGrantReversal: mocks.reverseGrant,
+  resolveBookingMoneyPostingContext: async () => ({ journal: "context" }),
+}));
 vi.mock("@/lib/xero-own-money-overpayment", () => ({ assertNoLiveOwnMoneyReceipts: mocks.assertNoLive, createOwnMoneyOverpayment: mocks.send }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), failXeroSyncOperation: mocks.fail }));
 vi.mock("@/lib/xero-applied-credit-lots", () => ({ loadFreeCreditLots: mocks.freeLots }));
@@ -178,6 +184,10 @@ describe("withdraw this credit", () => {
       memberId: "member", amountCents: -30_000, type: "ADMIN_ADJUSTMENT", approvedById: "officer",
       description: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, outsideSpendConvergedAt: NOW,
     });
+    // #4517 (M5c): the lot's grant is reversed in the journal, recorded against this withdrawal row.
+    expect(mocks.reverseGrant).toHaveBeenCalledWith(expect.anything(), { journal: "context" }, expect.objectContaining({
+      memberCreditId: "lot", origin: "OFFICER", withdrawnBy: { memberId: "member", rowId: written[0]!.id },
+    }));
     // The member reads this line on their credit history.
     expect(OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION).toBe("Own-money credit withdrawn: the money did not arrive.");
     expect(String(written[0]!.description)).not.toContain("bounced");

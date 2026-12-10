@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 
 import { isAdvisoryKeyHeldBySession } from "@/lib/advisory-key-held";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * THE per-member credit-ledger key (`INV-LOCK-001`, docs/CONCURRENCY_AND_LOCKING.md,
@@ -41,6 +42,39 @@ export async function lockMemberCreditLedger(
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})
   `;
+}
+
+/**
+ * Some member's credit-ledger key was held by another transaction when a caller that must never wait on it
+ * tried it (#4517, M5c: member merge). The caller rolls its attempt back and tries again later.
+ */
+export class MemberCreditLedgerBusyError extends Error {
+  constructor(readonly memberId: string) {
+    super("A member's credit-ledger key is held by another transaction.");
+    this.name = "MemberCreditLedgerBusyError";
+  }
+}
+
+/**
+ * Try each member's credit-ledger key once, de-duplicated and in one sorted order (`INV-LOCK-002`), never
+ * waiting (#4517, M5c). Throws `MemberCreditLedgerBusyError` naming the first key another transaction holds;
+ * keys taken before it stay held until the caller's savepoint or transaction ends (a savepoint rolled back
+ * releases them). Member merge calls it first in each participant attempt, before it re-points any row or
+ * locks a `Member` row, so it never waits on a credit writer, and a writer that waits on merge's key while
+ * holding a `Member` key share is freed when that attempt rolls back.
+ */
+export async function tryLockMemberCreditLedgers(
+  memberIds: readonly string[],
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+): Promise<void> {
+  for (const memberId of [...new Set(memberIds)].sort(compareOrdinal)) {
+    const key = memberCreditLedgerKey(memberId);
+    // A lock selects a constant and is counted, never read (`INV-OPS-001`): one row means the key is ours.
+    const locked = await tx.$executeRaw`
+      SELECT 1 WHERE pg_try_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})
+    `;
+    if (locked !== 1) throw new MemberCreditLedgerBusyError(memberId);
+  }
 }
 
 /**

@@ -3,6 +3,7 @@ import { createAuditLog } from "@/lib/audit";
 import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, OWN_MONEY_RECEIPT_AUDIT_ACTION } from "@/lib/admin-credit-grant-account";
 import { writeNotelessCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
+import { postMemberCreditGrantReversal, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { readOwnMoneyOverpaymentPayload, ownMoneyOverpaymentReference, OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE } from "@/lib/own-money-overpayment-payload";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
@@ -48,6 +49,8 @@ export async function recoverOwnMoneyReceipt(input: {
   let committed = false;
   try {
     await assertNoLiveOwnMoneyReceipts(payload);
+    // #4517 (M5c): a withdrawal reverses the lot's R11 grant; the context is resolved before the transaction (`INV-LOCK-004`).
+    const journal = input.action === "withdraw" ? await resolveBookingMoneyPostingContext() : null;
     await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await lockMemberCreditLedger(owner.memberId, tx);
       const lot = await tx.memberCredit.findUnique({ where: { id: payload.memberCreditId } });
@@ -91,9 +94,14 @@ export async function recoverOwnMoneyReceipt(input: {
         data: { appReceiptMemberCreditId: null, xeroBankTransactionId: null },
       });
       if (input.action === "withdraw") {
-        await writeNotelessCreditDeduction(tx, {
+        const withdrawal = await writeNotelessCreditDeduction(tx, {
           memberId: owner.memberId, amountCents: -lot.amountCents, approvedById: input.adminId,
           description: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, retiredAt,
+        });
+        // Skipped, never refused, unless the journal still holds the whole lot for this member.
+        if (journal) await postMemberCreditGrantReversal(tx, journal, {
+          memberCreditId: lot.id, reason: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, actorMemberId: input.adminId, origin: "OFFICER",
+          withdrawnBy: { memberId: owner.memberId, rowId: withdrawal.id },
         });
       }
       await createAuditLog({

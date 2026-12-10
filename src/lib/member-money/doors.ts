@@ -29,6 +29,7 @@ export {
   postUnjournaledBookingCreditApplications,
   lockUnjournaledCreditApplicationMembers,
   type CreditDeductionLots,
+  type CreditWriteDowns,
 } from "./internal/credit-posting";
 // #4628 (M3c): a bank-transfer booking's charge before settlement, planned by the legacy side.
 export type { StandingChargeLine } from "./internal/booking-pending-charges";

@@ -522,9 +522,9 @@ describe("M5c credit doors (#4517)", () => {
       { eventKey: memberMoneyEventKeys.credit("down-2"), kind: "ADJUSTMENT", origin: "OFFICER", journal: { id: "j-down-2", reversedBy: { id: "earlier" }, applications: [], lines: [] } },
     );
     const input = { restoreRowId: "restore", reason: "cancelled", origin: "OFFICER" as const };
-    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDownRowIds: ["down-1", "never"] })).toBe("unposted write-down");
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { rowIds: ["down-1", "never"] } })).toBe("unposted write-down");
     expect(reversed).not.toHaveBeenCalled();
-    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDownRowIds: ["down-1", "down-2"] })).toBeNull();
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { rowIds: ["down-1", "down-2"] } })).toBeNull();
     expect(reversed.mock.calls.map(([, , plan]) => [plan.reversesJournalId, plan.source])).toEqual([
       ["j-down-1", { kind: "CREDIT", id: "restore", version: "reverses:down-1" }],
     ]);

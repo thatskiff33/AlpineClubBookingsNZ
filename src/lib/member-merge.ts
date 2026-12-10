@@ -22,7 +22,8 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
-import { isBookingJournalInactive, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { prisma } from "@/lib/prisma";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { findMemberContactChangeMergeBlocker } from "@/lib/xero-contact-create-recovery";
@@ -1916,6 +1917,10 @@ export async function executeMemberMerge(params: {
           }
           throw error;
         }
+        // #4517 (M5c): both members' credit-ledger keys, sorted, tried and never waited on, after the
+        // lodge keys and before any row moves (global -> lodge -> member). A busy key rolls this attempt
+        // back to its savepoint, keys and moves together, and the wrapper tries again.
+        await tryLockMemberCreditLedgers([masterId, loserId], tx);
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(
@@ -1978,6 +1983,13 @@ export async function executeMemberMerge(params: {
       if (error instanceof MemberMergeBookingOwnershipDriftError) {
         throw bookingOwnershipDrift();
       }
+      if (error instanceof MemberCreditLedgerBusyError) {
+        throw new MemberMergeError(
+          "A member's credit is being changed right now. Nothing was saved. Try again in a moment.",
+          409,
+          "merge_credit_ledger_busy",
+        );
+      }
       if (error instanceof HostingCoverageParticipantRetryError) {
         throw new MemberMergeError(
           "Hosting coverage participants changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
@@ -2020,6 +2032,9 @@ export async function executeMemberMerge(params: {
     // re-point a booking back. It posts no revenue, so it needs no `lock(1)`,
     // which merge deliberately does not take (see the lodge-key note above).
     await postMemberMergeTransfer(tx, journal, { fromMemberId: loserId, toMemberId: masterId, actorMemberId });
+    // #4517 (M5c): D4 for credit. The duplicate's `MemberCredit` rows moved to the survivor in the attempt
+    // above, under both credit-ledger keys it still holds; what the journal holds on each moved lot follows.
+    await postMemberCreditMergeTransfer(tx, journal, { fromMemberId: loserId, toMemberId: masterId, actorMemberId });
 
     // Member rows precede coverage-owner keys in the #2597 order. Blocking is
     // safe here: an ordinary producer that already owns one key also holds a

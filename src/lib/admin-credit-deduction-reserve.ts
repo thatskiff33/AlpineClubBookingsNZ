@@ -46,6 +46,16 @@ export async function writeNotelessCreditDeduction(
 }
 
 /**
+ * One reserve row and where its cents came from (#4517, M5c): a noted line's source lot, a converted
+ * document (the row's own `xeroCashCreditId`), or neither (the noteless remainder). The journal's deduction
+ * door slices the same lots.
+ */
+export interface DeductionReserveRow {
+  credit: MemberCredit;
+  sourceMemberCreditId: string | null;
+}
+
+/**
  * Called only after the request's PENDING -> APPROVED guarded claim, in that
  * transaction and under lockMemberCreditLedger. Writes insert-only reserve rows;
  * the outbox alone corrects Xero, outside the transaction.
@@ -53,7 +63,7 @@ export async function writeNotelessCreditDeduction(
 export async function reserveNotedCreditDeduction(
   tx: Prisma.TransactionClient,
   request: DeductionRequest,
-): Promise<{ credit: MemberCredit; correctionId: string | null }> {
+): Promise<{ credit: MemberCredit; correctionId: string | null; rows: DeductionReserveRow[] }> {
   if (request.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be reserved.");
   const loaded = (await loadFreeCreditLots(tx, [request.memberId])).get(request.memberId);
   const free = loaded?.lots ?? [];
@@ -97,6 +107,7 @@ export async function reserveNotedCreditDeduction(
   };
   const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cash, lots);
   let firstCredit: MemberCredit | undefined;
+  const rows: DeductionReserveRow[] = [];
   const writeCredit = async (amountCents: number, backing: { noteId?: string; xeroCashCreditId?: string } = {}) => {
     // Links only, typed so the spread cannot carry money; the row is a literal ADMIN_ADJUSTMENT and
     // names no booking, so it has no booking-ledger leg to sync (INV-MONEY-035).
@@ -113,18 +124,24 @@ export async function reserveNotedCreditDeduction(
     firstCredit ??= row;
     return row;
   };
-  if (plan.notelessCents > 0) firstCredit = await writeNotelessCreditDeduction(tx, {
-    memberId: request.memberId, amountCents: -plan.notelessCents, description: request.description,
-    approvedById: request.approvedById, requestedById: request.requestedById, approvalRequestId: request.id,
-  });
+  if (plan.notelessCents > 0) {
+    firstCredit = await writeNotelessCreditDeduction(tx, {
+      memberId: request.memberId, amountCents: -plan.notelessCents, description: request.description,
+      approvedById: request.approvedById, requestedById: request.requestedById, approvalRequestId: request.id,
+    });
+    rows.push({ credit: firstCredit, sourceMemberCreditId: null });
+  }
   // Nothing goes to Xero: the money stays on the document and the finance queue flags it.
-  for (const line of plan.cashLines) await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId });
+  for (const line of plan.cashLines) {
+    rows.push({ credit: await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId }), sourceMemberCreditId: null });
+  }
   let correctionId: string | null = null;
   if (plan.lines.length > 0) {
     const correction = await tx.adminCreditDeductionCorrection.create({ data: { requestId: request.id, memberId: request.memberId } });
     correctionId = correction.id;
     for (const line of plan.lines) {
       const row = await writeCredit(line.amountCents, { noteId: line.xeroCreditNoteId });
+      rows.push({ credit: row, sourceMemberCreditId: line.memberCreditId });
       await tx.adminCreditDeductionCorrectionLine.create({ data: {
         correctionId, memberCreditId: row.id, sourceMemberCreditId: line.memberCreditId,
         xeroCreditNoteId: line.xeroCreditNoteId, amountCents: line.amountCents, mode: line.mode,
@@ -139,7 +156,7 @@ export async function reserveNotedCreditDeduction(
     });
   }
   if (!firstCredit) throw new MemberCreditValidationError("The deduction has no available credit.");
-  return { credit: firstCredit, correctionId };
+  return { credit: firstCredit, correctionId, rows };
 }
 
 /** The member's timeline sentence for a deduction, written at approval or, with a Xero correction, at its completion. */
