@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { useSession } from "next-auth/react";
@@ -23,7 +24,6 @@ import {
   parseInviteAuditDetails as parseInviteAuditDetailsHelper,
 } from "@/lib/admin-member-detail-helpers";
 import { resolveInternalReturnPath } from "@/lib/internal-return-path";
-import { isFullAdmin, sessionPrivilegeInput } from "@/lib/access-roles";
 import {
   canAdminRequestMembershipCancellation,
   isNonMemberRole,
@@ -453,6 +453,8 @@ export default function MemberDetailPage({
     creditHistory,
     pendingAdjustmentRequests,
     pendingCorrections,
+    ownMoneyReceiptAccounts,
+    ownMoneyDocumentNotice,
     cancellingCorrectionId,
     handleCancelCorrection,
     creditLoading,
@@ -668,7 +670,7 @@ export default function MemberDetailPage({
   }, [loading, member, openSection]);
 
   const isSelf = session?.user?.id === id;
-  const actorIsFullAdmin = isFullAdmin(sessionPrivilegeInput(session?.user));
+  const actorIsFullAdmin = useEffectiveIsFullAdmin(); // preview-aware (#4812)
 
   const xeroRecoveryAlert = (
     <FocusedActionError
@@ -1049,6 +1051,8 @@ export default function MemberDetailPage({
               creditError={creditError}
               pendingAdjustmentRequests={pendingAdjustmentRequests}
               pendingCorrections={pendingCorrections}
+              ownMoneyReceiptAccounts={ownMoneyReceiptAccounts}
+              ownMoneyDocumentNotice={ownMoneyDocumentNotice}
               cancellingCorrectionId={cancellingCorrectionId}
               onCancelCorrection={handleCancelCorrection}
               reviewingAdjustmentId={reviewingAdjustmentId}

@@ -67,7 +67,11 @@ vi.mock("@/lib/xero-connection", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-connection")),
   readXeroConnection: async () => ({ tenantId: "tenant-1", expiresAt: new Date() }),
 }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.readXeroTaxRates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.readXeroTaxRates,
+  readXeroTaxRatesForMappings: h.readXeroTaxRates,
+}));
 // This suite holds the Opening Credits rules; the chart check (#5235) has its own
 // route suite. Here Xero answers an empty chart and no code is refused against it.
 vi.mock("@/lib/xero-chart-of-accounts-fetch", () => ({ fetchChartOfAccountsFromXero: async () => ({ accounts: [], cache: null }) }));
@@ -78,15 +82,16 @@ vi.mock("@/lib/xero-account-mapping-write-checks", async (importOriginal) => ({
 
 import { auth } from "@/lib/auth";
 import { PUT } from "@/app/api/admin/xero/account-mappings/route";
+import { XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
 const NOT_REGISTERED: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01") },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01"), returnFrequency: null, accountingBasis: null },
 ];
 const REGISTERING_LATER: ClubTaxSchedule = [
   ...NOT_REGISTERED,
-  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: requireCalendarDate("2026-10-01") },
+  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "OUTPUT2", effectiveFrom: requireCalendarDate("2026-10-01"), returnFrequency: null, accountingBasis: null },
 ];
 
 const exemptRate = (rateBasisPoints = 0) => ({
@@ -233,7 +238,7 @@ describe("a GST-registered club maps Exempt before it maps Opening Credits (#498
   it("saves once Exempt is mapped to a rate Xero carries at 0%, checked against a fresh read", async () => {
     mapExempt();
     expect((await save({ openingCredits: { code: "2100" } })).status).toBe(200);
-    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true });
+    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ tenantId: "tenant-1" }, { fresh: true });
   });
 
   it("refuses when the mapped rate is no longer 0% in Xero, or Xero's rates cannot be read", async () => {
@@ -246,6 +251,16 @@ describe("a GST-registered club maps Exempt before it maps Opening Credits (#498
     // Retryable, as the tax category route answers an unreadable rate list.
     expect(unreadable.status).toBe(503);
     expect(unreadable.error).toMatch(/could not be read/);
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it("says Xero was reconnected, not that it could not be read, when the rates came from another organisation (#5368)", async () => {
+    mapExempt();
+    h.readXeroTaxRates.mockRejectedValue(new XeroTaxRatesOrganisationMismatchError());
+    const reconnected = await save({ openingCredits: { code: "2100" } });
+    expect(reconnected.status).toBe(503);
+    expect(reconnected.error).toMatch(/reconnected to a different organisation/);
+    expect(reconnected.error).not.toMatch(/could not be read/);
     expect(h.upsert).not.toHaveBeenCalled();
   });
 

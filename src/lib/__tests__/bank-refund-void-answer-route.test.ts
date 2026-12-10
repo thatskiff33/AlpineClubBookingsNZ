@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   order: [] as string[],
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 // The route reads the task's kind first, to refuse a retired officer edit review (#4344).

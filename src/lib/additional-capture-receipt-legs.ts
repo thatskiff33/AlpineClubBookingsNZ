@@ -45,6 +45,8 @@ export function buildStoredReceiptPlan(input: {
   capturedCents: number;
   date: string;
   targetInvoiceIds: readonly string[];
+  /** #4380: the sweep's share left out of `capturedCents`. */
+  creditReleaseCents: number;
 }): AdditionalCaptureReceiptPlan {
   const first = input.legs[0];
   if (!first) throw new Error("A receipt plan needs a leg");
@@ -56,6 +58,7 @@ export function buildStoredReceiptPlan(input: {
     date: input.date,
     legs: input.legs.map((leg) => ({ ...leg })),
     targetInvoiceIds: [...input.targetInvoiceIds],
+    creditReleaseCents: input.creditReleaseCents,
   };
 }
 

@@ -8,13 +8,20 @@
     "references": [
       "https://developer.xero.com/documentation/api/accounting/creditnotes",
       "https://developer.xero.com/documentation/api/accounting/payments",
+      "https://developer.xero.com/documentation/api/accounting/banktransactions",
+      "https://developer.xero.com/documentation/api/accounting/banktransfers",
       "https://docs.stripe.com/api/payment_intents/capture",
       "https://docs.stripe.com/api/refunds/object",
       "https://docs.stripe.com/refunds",
       "https://docs.stripe.com/api/events/types",
+      "https://docs.stripe.com/api/balance_transactions/object",
+      "https://docs.stripe.com/api/balance_transactions/list",
+      "https://docs.stripe.com/api/payouts/object",
+      "https://docs.stripe.com/reports/reporting-categories",
       "https://docs.stripe.com/error-codes"
     ],
-    "allocationErrorSource": "src/lib/__tests__/xero-failure-explanation.test.ts (paid-invoice validation example)"
+    "allocationErrorSource": "src/lib/__tests__/xero-failure-explanation.test.ts (paid-invoice validation example)",
+    "lockedPeriodErrorSource": "Wording invented for #4997; the owner's sandbox capture replaces it with Xero's own (docs/TESTING.md)"
   },
   "xero": {
     "partPaid": { "InvoiceID": "invoice-1", "InvoiceNumber": "invoice-1", "Type": "ACCREC", "CurrencyCode": "NZD", "Status": "AUTHORISED", "Total": 80, "AmountDue": 30 },
@@ -24,7 +31,12 @@
       "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "The invoice you are trying to allocate to has already been paid off" }] }] }
     },
     "voidedCredit": { "creditNoteID": "credit-1", "contactID": "contact-1", "totalCents": 3000, "status": "VOIDED", "remainingCreditCents": 0 },
-    "deletedPayment": { "paymentID": "payment-1", "invoiceID": "invoice-1", "amountCents": 5000, "status": "DELETED" }
+    "deletedPayment": { "paymentID": "payment-1", "invoiceID": "invoice-1", "amountCents": 5000, "status": "DELETED" },
+    "spendMoney": { "BankTransactionID": "spend-1", "Type": "SPEND", "Contact": { "ContactID": "contact-1" }, "BankAccount": { "Code": "606" }, "Date": "2026-11-03", "Reference": "txn-alias-1 2026-11-03", "Status": "AUTHORISED", "LineAmountTypes": "Inclusive", "Total": 3.2, "TotalTax": 0.42, "SubTotal": 2.78, "IsReconciled": false, "CurrencyCode": "NZD" },
+    "spendMoneyLine": { "Description": "Stripe fee", "Quantity": 1, "UnitAmount": 3.2, "AccountCode": "404", "TaxType": "INPUT2", "TaxAmount": 0.42 },
+    "bankTransfer": { "BankTransferID": "bank-transfer-1", "FromBankAccount": { "Code": "606" }, "ToBankAccount": { "Code": "090" }, "Amount": 1180, "Date": "2026-11-05", "Reference": "payout-alias-1 2026-11-05", "FromBankTransactionID": "bank-transfer-1-from", "ToBankTransactionID": "bank-transfer-1-to" },
+    "lockedPeriodError": { "statusCode": 400, "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "The document date cannot be on or before the lock date (2026-10-31)" }] }] } },
+    "reusedKeyError": { "statusCode": 400, "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "Idempotency key reused with different parameters" }] }] } }
   },
   "stripe": {
     "authorised": { "id": "intent-1", "amount": 8000, "amount_received": 0, "status": "requires_capture" },
@@ -35,6 +47,21 @@
     "dashboard": { "id": "refund-2", "payment_intent": "intent-1", "amount": 5000, "status": "succeeded" },
     "overRefundError": { "type": "StripeInvalidRequestError", "code": "charge_already_refunded" },
     "refundedCharge": { "id": "charge-intent-1", "payment_intent": "intent-1", "amount": 5000, "amount_refunded": 5000, "refunded": true },
-    "eventTypes": ["payment_intent.succeeded", "refund.created", "charge.refunded", "refund.updated", "refund.updated", "refund.failed", "refund.created", "charge.refunded"]
+    "eventTypes": ["payment_intent.succeeded", "refund.created", "charge.refunded", "refund.updated", "refund.updated", "refund.failed", "refund.created", "charge.refunded"],
+    "balanceTransactions": {
+      "charge": { "id": "txn-1", "type": "charge", "reporting_category": "charge", "amount": 5000, "fee": 190, "net": 4810, "currency": "nzd", "fee_details": [{ "type": "stripe_fee", "amount": 165, "currency": "nzd", "description": "Stripe processing fees", "application": null }, { "type": "tax", "amount": 25, "currency": "nzd", "description": "GST", "application": null }], "source": "charge-intent-1" },
+      "refund": { "id": "txn-2", "type": "refund", "reporting_category": "refund", "amount": -2000, "fee": 0, "net": -2000, "currency": "nzd", "fee_details": [], "source": "refund-1" },
+      "payout": { "id": "txn-3", "type": "payout", "reporting_category": "payout", "amount": -2810, "fee": 0, "net": -2810, "currency": "nzd", "fee_details": [], "source": "payout-1" },
+      "stripeFee": { "id": "txn-4", "type": "stripe_fee", "reporting_category": "fee", "amount": -500, "fee": 0, "net": -500, "currency": "nzd", "fee_details": [], "source": null },
+      "adjustment": { "id": "txn-5", "type": "adjustment", "reporting_category": "other_adjustment", "amount": -300, "fee": 0, "net": -300, "currency": "nzd", "fee_details": [], "source": null },
+      "dispute": { "id": "txn-6", "type": "adjustment", "reporting_category": "dispute", "amount": -1000, "fee": 2500, "net": -3500, "currency": "nzd", "fee_details": [{ "type": "stripe_fee", "amount": 2500, "currency": "nzd", "description": "Dispute fee", "application": null }], "source": "dispute-1" },
+      "payoutFailure": { "id": "txn-7", "type": "payout_failure", "reporting_category": "payout_reversal", "amount": 2810, "fee": 0, "net": 2810, "currency": "nzd", "fee_details": [], "source": "payout-1" }
+    },
+    "manualPayoutListError": { "type": "StripeInvalidRequestError", "message": "Balance transaction history can only be filtered on automatic transfers, not manual." },
+    "payouts": {
+      "paid": { "id": "payout-1", "amount": 2810, "currency": "nzd", "status": "paid", "automatic": true, "failure_balance_transaction": null, "reconciliation_status": "completed" },
+      "failed": { "id": "payout-1", "amount": 2810, "currency": "nzd", "status": "failed", "automatic": true, "failure_balance_transaction": "txn-7", "reconciliation_status": "completed" },
+      "manual": { "id": "payout-2", "amount": 1000, "currency": "nzd", "status": "pending", "automatic": false, "failure_balance_transaction": null, "reconciliation_status": "not_applicable" }
+    }
   }
 }

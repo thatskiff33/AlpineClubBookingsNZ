@@ -202,7 +202,7 @@ There are eleven, and each one belongs to exactly one AI Diagnostics area:
 
 | Category | What records there | Who can correlate it in AI Diagnostics |
 | --- | --- | --- |
-| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
+| `admin` | The **catch-all for anything an administrator did** that has no narrower home — member merges, lifecycle decisions, imports, seasonal assignments, booking message wording, internet-banking settings, the club's GST periods, and settings for chores, lockers, work parties, lodges and lodge instructions. Also **an officer editing a member's record** — their fields, plus activate, deactivate and role changes — from the member page *and* from the bulk screen alike. Still the largest category by a long way | Support only |
 | `security` | Credentials, password and magic-link policy, PIN login, sign-in problems, AI Diagnostics use itself, and **sending a member a password reset or a setup invite**. Bulk role changes used to record here and are now `admin`, with the member-page equivalent | Support only |
 | `system` | Setup, backups, platform-level events | Support only |
 | `booking` | Member-facing and automatic booking events, **and the booking rules themselves** — booking policies, booking periods, age tiers, seasons and promotional codes | Support **+ Bookings** |
@@ -779,12 +779,12 @@ nothing at all — a time outside the allowed values (the field takes the hour o
 the half hour), a booking already past its check-in date, a cancelled or
 completed booking, or a caller without permission.
 
-### Booking invoice and credit-note downloads (#5066)
+### Booking invoice, credit-note and statement downloads (#5066, #5292)
 
 Every successful **Download invoice** or, when the club's Xero module is on,
-**Download credit note** on a booking page records one entry in the
-**Booking** category: `booking.invoice.downloaded` or
-`booking.credit_note.downloaded`.
+**Download credit note** or **Download statement** on a booking page records
+one entry in the **Booking** category: `booking.invoice.downloaded`,
+`booking.credit_note.downloaded` or `booking.statement.downloaded`.
 
 - **Who it is about is the booking's owner.** The actor is whoever downloaded
   it; the subject is the owner (none for an organisation-owned booking). The
@@ -802,6 +802,16 @@ Every successful **Download invoice** or, when the club's Xero module is on,
   (`totalCents`, `balanceCents`) and whether it was marked Not yet approved
   (`notYetApproved`). The document has no number and is not stored, so this
   entry is the club's record of what it sent.
+- **The statement** (#5292), offered beside Xero's invoice only, records
+  `booking.statement.downloaded`, summarised "Booking statement generated and
+  downloaded", with `source` `APP` (made from the app's records, with no call
+  to Xero), the Xero invoice number it sits beside (`xeroInvoiceNumber`), the
+  document's date (`documentDate`), its booking total, change fees and
+  balance in cents as printed (`bookingTotalCents`, without the change fee,
+  unlike the generated invoice's `totalCents`; `changeFeeCents`;
+  `balanceCents`), when the balance falls due (`balanceWhen`:
+  `NOW`, `AFTER_REVIEW` or `AFTER_CONFIRMATION`) and how many credit notes it
+  listed (`creditNoteCount`). It is not stored either.
 
 ### Email inheritance source entries (#2822)
 
@@ -967,6 +977,31 @@ refunded outside the app - check Xero*); if that email could not be sent, the
 nightly check sends it. No Xero credit note is raised for it, because
 Xero never received that payment; record it by hand only if it was recorded
 there. A refund the app's own repair tool made is not one of these.
+
+**A refund of card money the booking's Xero invoice never received (#4322).**
+Some card payments never reach the booking's Xero invoice: a second payment
+for a booking that was already paid (refunded automatically, or kept for an
+officer to check), a card payment replaced by a bank transfer, or a payment
+the app never recorded as paid. When Stripe tells the app such a payment was
+refunded, the app records the refund and writes one
+`booking.payment.unreceived_capture_refunded` entry, category `payment`,
+severity `important`. It raises no Xero refund credit note for it, and the
+nightly check leaves the refund out too, because a note would take out of
+Xero's Stripe account money that never went in. That holds for an automatic
+refund made before the invoice was raised as well. No email is sent. Where the
+app cannot tell whether the invoice received the payment, it writes no entry
+and raises the note as before ([Maintenance](../MAINTENANCE.md)).
+
+| Field | What it means |
+| --- | --- |
+| `paymentIntentId` | The card payment that was refunded |
+| `refundIds`, `refundedCents` | The Stripe refunds this entry records, and their total |
+| `reason` | Why the invoice never received the payment: `duplicate-refund` (a duplicate payment the app refunds itself), `superseded-on-bank-transfer` (a card payment replaced by a bank transfer) or `not-on-invoice` (a payment the invoice's own payment in Xero does not include) |
+| `creditNoteQueued` | Always `false` |
+
+If the payment was recorded in Xero by hand, record its refund there by hand
+too. A credit note raised for such a refund before this version is not
+removed: see [Maintenance](../MAINTENANCE.md) for what to check.
 
 ### Issue-report screenshot entries (#2703)
 

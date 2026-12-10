@@ -65,7 +65,7 @@ vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
   creditNoteAllocationSnapshotStamp: () => ({}),
   directRecountPaymentIds: ({ linkedPaymentIds }: { linkedPaymentIds: string[] }) => [...new Set(linkedPaymentIds)],
   readStoredCreditNoteSnapshots: async () => [],
-  retireUnlistedCreditNoteAllocations: async () => ({ retired: 0, decidedPaymentIds: [] }),
+  retireUnlistedCreditNoteAllocations: async () => ({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] }),
   withHeldFloorAlerts: async (run: (held: { alerts: unknown[]; recountedPaymentIds?: Set<string> }) => unknown) => run({ alerts: [] }),
   writeCurrentCreditNoteAllocations: async () => undefined,
 }));
@@ -82,7 +82,7 @@ vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({
   resolveAppliedCreditPaymentsFromLocalProvenance: async () => [],
 }));
 
-import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
+import { reconcileXeroCreditNote, XeroCreditNoteNotFoundError } from "@/lib/xero-inbound/credit-note";
 
 /** An older AUTHORISED reading of the $100 account-credit note. */
 const OLDER_AUTHORISED = { creditNoteID: NOTE, creditNoteNumber: "CN-4347", status: "AUTHORISED", total: 100, appliedAmount: 0, remainingCredit: 100, updatedDateUTC: new Date(EARLY), allocations: [], payments: [] };
@@ -134,5 +134,29 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     const tx = { xeroObjectLink: { findMany: async () => [{ metadata: { status: "VOIDED", providerUpdatedAt: LATE } }] } };
     expect(await readingIsCurrent(tx)).toBe(false);
     expect(await readingIsCurrent({ xeroObjectLink: { findMany: async () => [{ metadata: storedAccountRow }] } })).toBe(true);
+  });
+});
+
+describe("the inbound reconcile's read of a note Xero does not hold (#5233)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ["answers 404", () => mocks.getCreditNote.mockRejectedValue({ response: { statusCode: 404 } }), 404],
+    ["answers with no note", () => mocks.getCreditNote.mockResolvedValue({ body: { creditNotes: [] } }), undefined],
+  ])("refuses as not found, writing nothing, when Xero %s", async (_answer, arrange, statusCode) => {
+    arrange();
+    const error = await reconcileXeroCreditNote(NOTE).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(XeroCreditNoteNotFoundError);
+    expect((error as XeroCreditNoteNotFoundError).creditNoteId).toBe(NOTE);
+    expect((error as XeroCreditNoteNotFoundError).statusCode).toBe(statusCode);
+    expect(mocks.upsertXeroObjectLink).not.toHaveBeenCalled();
+    expect(mocks.recount).not.toHaveBeenCalled();
+  });
+
+  it("never reads another Xero failure as the note being absent", async () => {
+    const outage = { response: { statusCode: 503 } };
+    mocks.getCreditNote.mockRejectedValue(outage);
+    expect(await reconcileXeroCreditNote(NOTE).catch((thrown: unknown) => thrown)).toBe(outage);
+    expect(mocks.upsertXeroObjectLink).not.toHaveBeenCalled();
   });
 });

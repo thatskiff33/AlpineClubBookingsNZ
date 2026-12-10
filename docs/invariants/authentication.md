@@ -13,8 +13,9 @@ per-account limits on password-reset and sign-in-link requests, anything that
 keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
 `sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
-passkey used as a second sign-in step, how an authenticator-app code is
-accepted, or how an email builds or places a single-use link.
+passkey used as a second sign-in step, a passkey used to sign in without a
+password, how an authenticator-app code is accepted, or how an email builds
+or places a single-use link.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -85,7 +86,8 @@ This file holds only the rules.
   budget** (#4640). Change-password uses the authenticated member's stored
   email after session validation; a refused claim answers HTTP 429 with
   `LOGIN_THROTTLED` without comparing the password. Emailed sign-in links, Google, two-factor code
-  entry and lodge PIN sign-in are unaffected by this per-account count.
+  entry, lodge PIN sign-in and passkey sign-in are unaffected by this per-account count.
+  Passkey sign-in uses its own address limiter (`INV-AUTH-016`), not this budget.
   Emailed sign-in links and Google share the Auth.js address limit
   (`INV-AUTH-011`); two-factor code entry and lodge PIN sign-in have their own.
 - **A store failure never becomes a sign-in outage.** The claim falls back to a
@@ -181,31 +183,34 @@ This file holds only the rules.
 - **A session records when the person last proved who they are.**
   `requireRecentAuth` in
   [`require-recent-auth.ts`](../../src/lib/require-recent-auth.ts) is the one
-  check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). While the
-  officer sign-in switch is off, the check does not read the session, and a
-  missing stamp still passes. While the switch is on, it passes only when
-  `lastAuthenticatedAt` is a finite epoch millisecond and is not older than
-  five minutes, and a missing stamp fails closed.
+  check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). With the
+  officer sign-in switch on (#4620) it passes only when `lastAuthenticatedAt`
+  is a finite epoch millisecond no older than five minutes; a missing stamp
+  fails closed. Rolled back, it passes without reading the session.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
-  still owed.** An email factor does not count as owed, so that password step
-  writes it and the later emailed code does not. An authenticator-app consume
-  writes it, including enrolment, and so does a passkey sign-in. An emailed
-  link, Google, a recovery code, and an emailed code do not, and none of them
-  clears a stamp already there.
-  The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides this from
-  server-side facts: the credentials provider, the member row after reload,
-  and the kind prefixed into the hashed two-factor challenge. A
-  reauthentication challenge still writes it. A `session.update()` payload
-  that carries the time, or a proof kind, is ignored. Each challenge is
-  server-minted, stored as a keyed hash, and bound to one member. The
-  reauthentication challenge is consumed by one status-guarded claim.
+  still owed.** An email factor is not. An authenticator-app sign-in writes
+  it, as does the passkey alone (`INV-AUTH-016`). Enrolment writes no proof time.
+  An emailed link, Google, a recovery code and an emailed code do not; none
+  clears an existing stamp. The `jwt` callback in
+  [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
+  including the kind prefixed into the hashed challenge. A reauthentication
+  challenge writes it. A `session.update()` payload carrying the time or a
+  proof kind is ignored. Each challenge is server-minted, stored as a keyed
+  hash and bound to one member; the reauthentication challenge is consumed by
+  one status-guarded claim.
+- **Changing a factor needs a recent proof with an existing factor**
+  (`requireEnrolmentProof`): adding one, removing a passkey, replacing
+  recovery codes. An app or passkey holder proves with it
+  (`lastFactorProvedAt`). Otherwise an emailed-code sign-in the module asked
+  for counts (`lastEmailCodeProvedAt`). A recovery code or password never
+  does. Holding no factor, a non-recovery sign-in from the last five minutes
+  passes.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
-  An emailed code and a recovery code are never accepted there. A failed proof
-  counts toward the two-factor lockout, or the per-account password throttle
-  when the proof is the password.
-- **The confirm dialog replays the refused request once, with the same body.**
+  Never an emailed or recovery code. A failed proof counts toward the
+  two-factor lockout or the password throttle.
+- **The confirm dialog replays the refused request once, body unchanged.**
 
 ## INV-AUTH-009
 
@@ -232,9 +237,10 @@ This file holds only the rules.
   with `deleteMany` before the signature is checked, and the claim succeeds
   only when one row is deleted.
 - **A backwards counter is refused and audited, and the stored counter stays.**
-  The stored counter is passed into verification. Zero followed by zero
-  succeeds. A higher counter is saved with `updateMany` where the id and the
-  counter still equal the verified value; a lost claim is refused and audited.
+  The library is given counter 0; the shared rule runs only after the
+  signature (`INV-AUTH-016`). Zero followed by zero succeeds. A higher
+  counter is saved with `updateMany` where the id and the counter still equal
+  the verified value; a lost claim is refused and audited.
   Audit metadata is the passkey name or credential id and the two counters,
   never the public key.
 
@@ -245,10 +251,10 @@ This file holds only the rules.
   [`step-up-routes.ts`](../../src/lib/step-up-routes.ts). A handler that
   reaches a listed operation calls `requireRecentAuth` after its authorisation
   guard and before it reads the body. An authorisation failure is never the
-  step-up refusal. `OFFICER_SIGN_IN_ENFORCED` defaults to false, and only
-  #4620 sets it true. While it is false the check does not read the session,
-  except for the factor reset (`INV-AUTH-012`), which asks whenever it is open.
-  While it is true a missing stamp fails closed. Refreshing a Xero token
+  step-up refusal. `OFFICER_SIGN_IN_ENFORCED` is true (#4620) and is the
+  one-line rollback. While true a missing stamp fails closed. Set false, the
+  check does not read the session, except for the factor reset
+  (`INV-AUTH-012`), which asks whenever it is open. Refreshing a Xero token
   (`saveXeroTokens`) is not a listed operation. Typed confirmations stay.
 
 ## INV-AUTH-011
@@ -273,31 +279,33 @@ This file holds only the rules.
 
 - **The officer requirement is recomputed on every session refresh.**
   `isOfficerTwoFactorRequired` is the only "must enrol" check. It is true only
-  when `OFFICER_SIGN_IN_ENFORCED` is on, the club policy is on, the member is not the
-  lodge kiosk, they can still sign in, and they are a Full Admin or hold a role
-  that requires it. Full Admin stays required whatever a role definition says.
-  Not required drops only that role. `twoFactorRequired` stays the club-wide
-  module and is not this rule.
-- **Only an authenticator app or a passkey satisfies it.** That check is
-  `satisfiesOfficerSecondFactor` (`INV-AUTH-009`). An emailed code does not.
+  when `OFFICER_SIGN_IN_ENFORCED` and the club policy are on, and the member is
+  a Full Admin or holds a role requiring it, is not the lodge kiosk, and can
+  still sign in. Full Admin stays required whatever a role definition says.
+  Not required drops only that role. `twoFactorRequired` is the club-wide
+  module, not this rule.
+- **Only an authenticator app or a passkey satisfies it**
+  (`satisfiesOfficerSecondFactor`, `INV-AUTH-009`); an emailed code does not.
 - **Grace starts once, on first exposure, and a reset does not start another.**
-  Resetting a required officer closes their grace. A member reset before the
-  rule reached them still gets their first grace period. The deadline is a
+  Resetting a required officer closes their grace; a member reset before the
+  rule reached them still gets their first. The deadline is a
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
-  profile security card, and sign-out stay open, and a forced password
-  change, which enrolment waits for. While the release constant is off, nobody
-  is required and nothing is stamped, by a reset included. #4620 turns the
-  constant on.
+  profile security card, the confirm route (`INV-AUTH-008`) and sign-out stay
+  open, and a forced password change enrolment waits for. The release
+  constant is on (#4620); rolled back, nobody is required and nothing is
+  stamped, not even by a reset.
 - **A required officer's app or passkey is owed at every sign-in,** module on
   or off (`signInChallengeOwed`). Only that factor or a recovery code completes
-  it; no new factor is enrolled while it is owed. The password does not write the recent-proof stamp (`INV-AUTH-008`).
+  it; nothing is enrolled while it is owed. The password writes no
+  recent-proof stamp (`INV-AUTH-008`).
 - **A required officer cannot remove their last satisfying factor.**
-  `assertLastFactorRemovable` refuses that delete. A member the rule does not
+  `assertLastFactorRemovable` refuses that delete. Anyone the rule does not
   require can still remove a passkey.
 - **A lost factor has a way back** while the club-wide module or the release
   constant is on (`factorResetAvailable`). Another Full Admin resets it after
-  their own step-up, never themselves; the member is emailed and their
-  sessions end. The operator command serves a sole Full Admin.
+  their own step-up, never their own. The member is emailed and their
+  sessions end. The operator command serves a sole Full Admin. A recovery-code
+  sign-in cannot add a factor or replace the codes (`INV-AUTH-008`).
 
 ## INV-AUTH-013
 
@@ -383,3 +391,37 @@ This file holds only the rules.
   `token-email-sender-census.test.ts` enforces this entry. The threat and the
   limits are in
   [`SECURITY.md`](../SECURITY.md#single-use-links-in-email-inv-auth-015).
+
+## INV-AUTH-016
+
+- **A passkey saved on the profile can sign in by itself** (#4614). The button
+  on `/login` asks the device for a discoverable passkey. Options
+  (`POST /api/auth/passkey/options`) take no email and do not look up a member.
+  The challenge is stored for two minutes with a null member. A cross-site
+  options or check request (`Sec-Fetch-Site: cross-site`, or an `Origin` other
+  than this site) is refused before the limiter.
+- **Every refusal before a valid proof is one body,**
+  `{"error":"PASSKEY_SIGN_IN_FAILED"}`. That covers a cancelled prompt, an
+  unknown key, an expired challenge, a two-factor lockout, and an inactive,
+  deleted, login-disabled or kiosk account (`isKioskSessionMember`). An
+  unverified email and a forced password change are named only after the
+  assertion, as `EMAIL_NOT_VERIFIED` and `PASSWORD_CHANGE_REQUIRED`. A failure
+  issues no ticket.
+- **The check consumes the null-member challenge, loads the credential, then
+  requires user verification.** A user handle, when sent, must be that member's
+  id; a missing handle is accepted. The library is given counter 0.
+  `webAuthnCounterWentBackwards` is the rule here and for the second step
+  (`INV-AUTH-009`): a non-zero counter must strictly increase, and a backwards
+  one is recorded only after the signature.
+- **The session comes from a one-minute ticket.** Only its hash is stored, and
+  the row names the credential that signed. Issuing holds the member row lock.
+  A second present deletes nothing.
+  Deleting the credential cascades its tickets. Verify does not mint the
+  session. Spending it checks that credential. After `refreshSessionToken`,
+  kind `PASSKEY` and both verified flags
+  are set only while that credential remains. This is the officer challenge
+  and starts the five-minute clock (`INV-AUTH-012`, `INV-AUTH-008`), and it
+  skips `/login/verify`. Removing that passkey ends the session and an AI app
+  connection it approved (`INV-MCP-005`).
+- **Options and the check have separate address limiters,** 30 per 15 minutes
+  each, not the password budget (`INV-AUTH-004`).

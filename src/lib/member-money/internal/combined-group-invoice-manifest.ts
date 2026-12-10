@@ -6,7 +6,7 @@ import { prisma } from "../../prisma";
 import { decodeRawRows } from "../../raw-sql-rows";
 import logger from "../../logger";
 import { storedInvoiceRequestLines } from "../../xero-json";
-import { committedGroupChildrenWhere, storedGroupInvoiceChildBookingIds } from "../../xero-group-settlement-invoice-children";
+import { committedGroupChildrenWhere, GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER, storedGroupInvoiceChildBookingIds } from "../../xero-group-settlement-invoice-children";
 import type { GroupSettlementInvoiceLines } from "../../xero-group-settlement-invoice-lines";
 import {
   currentGroupSettlementInvoiceAttempt,
@@ -20,11 +20,13 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { readBookingChargeLegs } from "./booking-journal-read";
 import type { PostedRevenueLeg } from "./components";
 import {
+  confirmBilledCombinedGroupInvoice,
   planCombinedGroupInvoice,
   planReplayedCombinedGroupInvoice,
   type CombinedGroupInvoicePlan,
 } from "./combined-group-invoice-plan";
-import { confirmBilledPrimaryInvoice } from "./primary-invoice-plan";
+import { alreadyCoveredPlan } from "./invoice-live-cover";
+import { coverPrimaryConflictAfterRelease, sweepCoverablePrimaryConflicts } from "./primary-invoice-manifest";
 import { coveredAfterReleaseKey, isCoverableConflict, readLiveInvoiceCoverage, releaseExportCoverage, writeExportManifest } from "./store";
 
 type Db = Prisma.TransactionClient;
@@ -155,31 +157,34 @@ export async function recordCombinedGroupInvoiceManifest(
     const childIds = source.kind === "BUILT"
       ? source.lines.byChild.map((child) => child.bookingId)
       : stored!.childBookingIds
-        ?? (await prisma.booking.findMany({ where: committedGroupChildrenWhere(organiserBookingId), orderBy: { id: "asc" }, select: { id: true } }))
+        ?? (await prisma.booking.findMany({ where: committedGroupChildrenWhere(organiserBookingId), orderBy: GROUP_INVOICE_CHILDREN_IN_DOCUMENT_ORDER, select: { id: true } }))
           .map((child) => child.id);
     const attemptKey = groupSettlementInvoiceCreateKey(settlementId, source.kind === "BUILT" ? source.attempt : stored!.attempt);
 
-    /** The plan under `legacyKey`, against the children's posted legs and what every invoice covers now. */
+    /**
+     * The plan under `legacyKey`, against the children's posted legs, then
+     * (built) the lines Xero billed, and last what every invoice covers now.
+     * In that order: a plan another check refuses must never be recorded as
+     * ALREADY_COVERED, which a later release would turn into cover (#5479).
+     */
     const planUnder = async (tx: Db, legacyKey: string): Promise<CombinedGroupInvoicePlan> => {
       const { children, liveCoverage } = await readChildren(tx, childIds);
-      if (source.kind === "BUILT") {
-        const legs = new Map(children.map((child) => [child.bookingId, child.postedLegs]));
-        return confirmBilledPrimaryInvoice(planCombinedGroupInvoice({
+      const legs = new Map(children.map((child) => [child.bookingId, child.postedLegs]));
+      const planned = source.kind === "BUILT"
+        ? confirmBilledCombinedGroupInvoice(planCombinedGroupInvoice({
           legacyKey,
-          liveCoverage,
           children: source.lines.byChild.map((child) => ({ ...child, postedLegs: legs.get(child.bookingId) ?? [] })),
           taxRendering: source.taxRendering,
           hutFeeMapping: source.lines.hutFeeMapping,
           hutFeeItemCodeMap: source.lines.hutFeeItemCodeMap,
-        }), source.billedLines);
-      }
-      return planReplayedCombinedGroupInvoice({
-        legacyKey,
-        liveCoverage,
-        storedLines: stored!.storedLines,
-        storedLineAmountTypes: stored!.storedLineAmountTypes,
-        children,
-      });
+        }), source.billedLines)
+        : planReplayedCombinedGroupInvoice({
+          legacyKey,
+          storedLines: stored!.storedLines,
+          storedLineAmountTypes: stored!.storedLineAmountTypes,
+          children,
+        });
+      return alreadyCoveredPlan(planned, liveCoverage);
     };
     const write = (tx: Db, planned: CombinedGroupInvoicePlan) => writeExportManifest(tx, {
       documentRole: ROLE,
@@ -254,7 +259,12 @@ export async function recordCombinedGroupInvoiceManifest(
   }
 }
 
-/** Release every manifest of one combined invoice not yet released: its attempt's row and any successor. */
+/**
+ * Release every manifest of one combined invoice not yet released: its
+ * attempt's row and any successor. Each caller then retries the children's
+ * primary conflicts the release may have unblocked (`coverChildPrimaryConflicts`,
+ * #5478); the payments cycle's sweep heals a crash between the two.
+ */
 async function releaseUnreleased(settlementId: string, invoiceId: string, reason: MemberMoneyExportCoverageReleaseReason): Promise<void> {
   const manifests = await prisma.memberMoneyExportManifest.findMany({
     where: { documentRole: ROLE, settlementId, providerInvoiceId: invoiceId, release: { is: null } },
@@ -266,13 +276,39 @@ async function releaseUnreleased(settlementId: string, invoiceId: string, reason
   });
 }
 
+/**
+ * #5478: a child's own primary invoice raised while this invoice covered its
+ * components recorded an ALREADY_COVERED conflict; its successor covers them
+ * now. Runs after the release commits, as the recorder's step 2 runs after its
+ * row commits: whichever commits second sees the other. Never throws: the
+ * release has committed whatever happens here.
+ *
+ * After the settlement's replacement combined invoice has been retried, the
+ * order a release always had. In practice the two never claim one child: a child gets a primary
+ * invoice of its own only from a card settlement (`settleConfirmedChildrenAndNotify`,
+ * `enqueueChildInvoices`), which first clears any invoice the settlement was
+ * bound to (`abandonGroupSettlementInvoiceInTx`) and leaves the child PAID, and
+ * a combined invoice bills only children not yet settled
+ * (`loadSettleableChildren`). So when this runs, any invoice the settlement is
+ * bound to bills none of the children whose primaries are retried here.
+ */
+async function coverChildPrimaryConflicts(settlementId: string, invoiceId: string): Promise<void> {
+  try {
+    for (const bookingId of await releasedChildBookingIds(settlementId, invoiceId)) await coverPrimaryConflictAfterRelease(bookingId);
+  } catch (error) {
+    logger.error({ err: error, settlementId, invoiceId }, "Could not read the released combined group invoice's children; the payments cycle's sweep covers their primary invoices");
+  }
+}
+
 /** When any manifest of one combined invoice is released, release the rest for the same reason. */
 async function releaseLikeAnyReleased(settlementId: string, invoiceId: string): Promise<void> {
   const released = await prisma.memberMoneyExportManifest.findFirst({
     where: { documentRole: ROLE, settlementId, providerInvoiceId: invoiceId, release: { isNot: null } },
     select: { release: { select: { reason: true } } },
   });
-  if (released?.release) await releaseUnreleased(settlementId, invoiceId, released.release.reason);
+  if (!released?.release) return;
+  await releaseUnreleased(settlementId, invoiceId, released.release.reason);
+  await coverChildPrimaryConflicts(settlementId, invoiceId);
 }
 
 /**
@@ -320,7 +356,9 @@ const invoicePairKey = (settlementId: string, invoiceId: string) => `${settlemen
  */
 async function releaseIfVoidFinished(settlementId: string, invoiceId: string): Promise<void> {
   const reason = (await finishedVoidReasons([{ settlementId, invoiceId }])).get(invoicePairKey(settlementId, invoiceId));
-  if (reason) await releaseUnreleased(settlementId, invoiceId, reason);
+  if (!reason) return;
+  await releaseUnreleased(settlementId, invoiceId, reason);
+  await coverChildPrimaryConflicts(settlementId, invoiceId);
 }
 
 /**
@@ -330,9 +368,12 @@ async function releaseIfVoidFinished(settlementId: string, invoiceId: string): P
  * writes the bound invoice's manifest if it has none yet (its own record
  * failed or has not run), and turns its ALREADY_COVERED conflict behind this
  * invoice's cover into cover at the next generation, under the conflict's
- * successor key (owner decision, 25 Nov 2026, #4525). Never on an invoice
- * carrying money: the caller decides that, and that invoice's replacement
- * keeps its conflict. Never throws: true once the invoice's manifests are
+ * successor key (owner decision, 25 Nov 2026, #4525). Then each child the
+ * released manifests froze gets the same for its own primary invoice's
+ * ALREADY_COVERED conflict (`coverChildPrimaryConflicts`, #5478). Never on an
+ * invoice carrying money: the caller decides that, and that invoice's
+ * replacement, and a child's primary, keep their conflicts. Never throws:
+ * true once the invoice's manifests are
  * released (the retry's own failure is logged by the recorder), false when
  * the release itself failed and was logged.
  */
@@ -361,11 +402,32 @@ export async function releaseCombinedGroupInvoiceManifest(input: {
         providerInvoiceId: settlement.xeroInvoiceId,
       });
     }
+    // The replacement first, then the children (#5478).
+    await coverChildPrimaryConflicts(settlementId, invoiceId);
   } catch (error) {
     logger.error({ err: error, settlementId, invoiceId }, "Could not release the combined group invoice's export coverage; the void is unchanged");
   }
   return released;
 }
+
+/**
+ * The children one combined invoice's released manifests froze
+ * (`frozenMapping.children`, built and replayed plans alike), each once.
+ */
+async function releasedChildBookingIds(settlementId: string, invoiceId: string): Promise<string[]> {
+  const manifests = await prisma.memberMoneyExportManifest.findMany({
+    where: { documentRole: ROLE, settlementId, providerInvoiceId: invoiceId, release: { isNot: null } },
+    select: { frozenMapping: true },
+  });
+  const ids = new Set<string>();
+  for (const manifest of manifests) {
+    const children = FROZEN_CHILDREN.safeParse(manifest.frozenMapping);
+    for (const child of children.success ? children.data.children : []) ids.add(child.bookingId);
+  }
+  return [...ids];
+}
+
+const FROZEN_CHILDREN = z.object({ children: z.array(z.object({ bookingId: z.string() })) });
 
 /** One page of the cover-release sweep, and how many pages one run reads at most (5,000 VOIDs). */
 export const COMBINED_COVER_SWEEP_PAGE_SIZE = 100;
@@ -378,9 +440,15 @@ export interface CombinedCoverSweepResult {
   released: number;
   /** Of those, the invoices whose release failed (logged); the next run tries again. */
   releaseFailures: number;
-  /** The run stopped at its cap: later VOIDs still owed a release were not read. */
+  /** #5478: primary ALREADY_COVERED conflicts with no successor the run re-planned. */
+  primaryConflictsChecked: number;
+  /** Of those, the conflicts whose successor the run wrote: their blocking cover had been released. */
+  primaryConflictsCovered: number;
+  /** Of those, the conflicts whose re-plan failed (logged); the next run tries again. */
+  primaryConflictFailures: number;
+  /** The run stopped at a cap: later VOIDs still owed a release, or later primary conflicts, were not read. */
   truncated: boolean;
-  /** The sweep's own read failed; what it had not reached is left for the next run. */
+  /** A sweep read failed; what it had not reached is left for the next run. */
   failed: boolean;
 }
 
@@ -434,13 +502,30 @@ export async function readVoidedUnreleasedPage(cursor: { createdAt: Date; id: st
  * money-carrying invoices never fill its pages; oldest VOID first, a page of
  * `COMBINED_COVER_SWEEP_PAGE_SIZE`, at most `COMBINED_COVER_SWEEP_MAX_PAGES`
  * pages a run; a run that stops at the cap, or whose release failed, says so.
+ * Then it re-plans every primary invoice's ALREADY_COVERED conflict that has
+ * no successor yet (`sweepCoverablePrimaryConflicts`, #5478), which heals a
+ * child's primary that a crash or an old-colour release left uncovered.
  * Idempotent: a released manifest leaves the work set, and release rows are
  * keyed by manifest. Never throws. No advisory lock (`INV-LOCK-001`): it
  * changes no booking status or settlement money; the release's keys are the
  * exclusion.
  */
 export async function sweepVoidedCombinedGroupInvoiceCover(): Promise<CombinedCoverSweepResult> {
-  const result: CombinedCoverSweepResult = { checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false };
+  const voided = await releaseVoidedCover();
+  // #5478: then the children's primary conflicts no release's own retry reached.
+  const primaries = await sweepCoverablePrimaryConflicts();
+  return {
+    ...voided,
+    primaryConflictsChecked: primaries.checked,
+    primaryConflictsCovered: primaries.covered,
+    primaryConflictFailures: primaries.failures,
+    truncated: voided.truncated || primaries.truncated,
+    failed: voided.failed || primaries.failed,
+  };
+}
+
+async function releaseVoidedCover(): Promise<Omit<CombinedCoverSweepResult, "primaryConflictsChecked" | "primaryConflictsCovered" | "primaryConflictFailures">> {
+  const result = { checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false };
   try {
     const seen = new Set<string>();
     let cursor: { createdAt: Date; id: string } | null = null;

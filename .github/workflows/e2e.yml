@@ -54,7 +54,7 @@ jobs:
   # runner job below, instead of each job building the image (10 min) and
   # running the demo seed (5 min) for itself. Both run in parallel. Artifacts
   # rather than GHCR, because a fork's pull request cannot push packages.
-  # Neither is a required check. A failure here skips shards 2 and 3, and the
+  # Neither is a required check. A failure here skips shards 2 to 4, and the
   # two required jobs, which wait for these artifacts in a step rather than a
   # `needs:`, fail at once on it (scripts/ci/wait-for-run-artifacts.mjs).
   e2e-image:
@@ -83,9 +83,17 @@ jobs:
         id: scope
         run: node scripts/ci/e2e-scope.mjs
 
+      # #5675: on a hosted runner `cleanup` is false, which skips the builder's
+      # teardown in the post step. The matrix shards `needs:` this job, so they
+      # start only when it ends, and removing a builder on a runner that is
+      # about to be discarded held them back most of a minute after the image
+      # was already uploaded. A self-hosted runner is kept between jobs, so
+      # there the teardown still runs and no builder is left behind.
       - name: Set up Docker Buildx
         if: steps.scope.outputs.needed != 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
       # A hosted runner's ~14 GB no longer fits this image comfortably
       # (#3424); the script explains what it removes and why nothing it does
@@ -94,32 +102,11 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: bash scripts/ci/reclaim-runner-disk.sh
 
-      # Turbopack's build cache, carried between runs (scripts/ci/next-build-cache.sh).
-      # A code change always re-runs `next build`, and the layer cache below
-      # cannot help with that; this cache can. Saved only on a push (the last
-      # step of this job), so pull requests read main's and never add entries
-      # that would evict the layer cache from the repository's cache quota.
-      # Every cache step may fail without failing the job: the image is correct
-      # without any of them, only slower to build.
-      - name: Restore the Next.js build cache
-        if: steps.scope.outputs.needed != 'false'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .artifacts/next-build-cache
-          key: e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: |
-            e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-            e2e-next-build-${{ runner.os }}-
-
-      - name: Seed the Next.js build cache into the builder
-        if: steps.scope.outputs.needed != 'false'
-        continue-on-error: true
-        run: bash scripts/ci/next-build-cache.sh seed .artifacts/next-build-cache
-
       # The same cache scopes the publish job uses, so a run reuses main's
       # layers instead of rebuilding Next.js from nothing. No `cache-to` here:
       # exporting the layer cache took over two minutes (27 Oct 2026) that every
-      # shard waited for, so it happens after the upload, below.
+      # shard waited for, so it happens after the upload, below, and only on a
+      # push (#5675).
       - name: Build app image
         if: steps.scope.outputs.needed != 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -131,12 +118,23 @@ jobs:
           tags: tacbookings-e2e-app:ci
           # RELEASE_ID (#2352 D1) gives the staging stack a real per-release CSP
           # nonce, so the static-CMS spec asserts the same nonce on two requests
-          # rather than passing on the per-process fallback. Stated here rather
-          # than inside the block below: every line of that block is passed to
-          # the builder verbatim, so a `#` comment there becomes a build arg.
+          # rather than passing on the per-process fallback.
+          # SKIP_BUILD_TYPECHECK=1 (#5675) makes this image's `next build` skip
+          # Next's own type check: the required `Typecheck` and `Production
+          # build` jobs check the same types on every pull request, and the skip
+          # changes no compiled code. It is the one difference this change adds
+          # between this image's build and the shipped image's. Others already
+          # exist: this build passes no GIT_COMMIT_SHA or
+          # KNOWLEDGE_BUNDLE_OBSERVED_AT, which the publish build does
+          # (docs/E2E_PLAYWRIGHT.md, "The test image skips Next's type check").
+          # The export step below must pass the same arguments.
+          # Stated here rather than inside the block below: every line of that
+          # block is passed to the builder verbatim, so a `#` comment there
+          # becomes a build arg.
           build-args: |
             RELEASE_ID=${{ github.sha }}
             NODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}
+            SKIP_BUILD_TYPECHECK=1
           cache-from: |
             type=gha,scope=alpineclubbookingsnz-app
             type=gha,scope=alpineclubbookingsnz-e2e
@@ -162,12 +160,22 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # The shards are already running on the uploaded image. This rebuild is
-      # all cache hits on the same builder; it only exports the layer cache.
-      # Its build args must match the build above exactly, NODE_OPTIONS
-      # included, or the `next build` layer misses and runs again.
+      # Push runs only (#5675). A pull request's export lands under its own
+      # cache ref, which no other pull request can read, while the matrix
+      # shards, which `needs:` this job, waited 3.7 to 3.8 minutes for it on
+      # 2 Dec 2026 and about 8 on a slow day. A push to `main` writes the
+      # scope every pull request reads. The cost: a pull request that changes
+      # an input of the Dockerfile's dependency stage (`package.json`, the
+      # lockfile, the workspace file, `patches/`, `prisma/` or
+      # `prisma.config.ts`; 72 of the 322 merges between 15 Nov and 3 Dec 2026)
+      # reinstalls dependencies on each of its pushes, not only the first:
+      # 23 and 31 seconds in two uncached runs on 2 Dec 2026.
+      # This rebuild is all cache hits on the same builder; it only exports the
+      # layer cache. Its build args must match the build above exactly,
+      # NODE_OPTIONS and SKIP_BUILD_TYPECHECK included, or the `next build`
+      # layer misses and runs again.
       - name: Export the layer cache
-        if: steps.scope.outputs.needed != 'false'
+        if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -178,20 +186,8 @@ jobs:
           build-args: |
             RELEASE_ID=${{ github.sha }}
             NODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}
+            SKIP_BUILD_TYPECHECK=1
           cache-to: type=gha,mode=max,scope=alpineclubbookingsnz-e2e
-
-      - name: Export the Next.js build cache
-        if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
-        continue-on-error: true
-        run: bash scripts/ci/next-build-cache.sh export .artifacts/next-build-cache
-
-      - name: Save the Next.js build cache
-        if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .artifacts/next-build-cache
-          key: e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # Deliberately NO secrets in this job: its dump is an artifact anyone can
   # download from a public repository. Credentials are seeded on each runner,
@@ -258,7 +254,7 @@ jobs:
         run: bash scripts/e2e-stack.sh down
 
   # Required check (branch protection). It runs shard 1 of the single-lodge
-  # suite itself, then passes only if shards 2 and 3 passed too. It may not
+  # suite itself, then passes only if shards 2 to 4 passed too. It may not
   # use `needs:` (a skipped required check counts as passing), so the run
   # action waits for this run's image and database artifacts in a step,
   # failing at once if their jobs fail. An idle polling gate per check held a
@@ -277,9 +273,10 @@ jobs:
       STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
       STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
       APP_IMAGE: tacbookings-e2e-app:ci
-      # The first third of the `chromium` spec files, with `pre-setup`
-      # (scripts/ci/e2e-spec-shard.mjs, playwright.config.ts).
-      E2E_SHARD: "1/3"
+      # One quarter of the `chromium` spec files, with `mobile` and
+      # `pre-setup` (scripts/ci/e2e-spec-shard.mjs, playwright.config.ts).
+      # Four shards since #5671: the slowest shard sets when this check ends.
+      E2E_SHARD: "1/4"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -326,16 +323,16 @@ jobs:
       # uses). `--from 2`: this job ran shard 1 itself. The wait is the
       # runner queue a shard can sit in (25 minutes, run 40248216639) plus
       # `e2e-shard`'s own `timeout-minutes` (#5222).
-      - name: Require shards 2 and 3 to pass
+      - name: Require shards 2 to 4 to pass
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/require-test-shards.mjs --label "E2E shard" --count 3 --from 2 --max-queue-minutes 25 --max-run-minutes 45 --upstream "E2E app image" --upstream "E2E seeded database"
+        run: node scripts/ci/require-test-shards.mjs --label "E2E shard" --count 4 --from 2 --max-queue-minutes 25 --max-run-minutes 45 --upstream "E2E app image" --upstream "E2E seeded database"
 
-  # Shards 2 and 3 of the single-lodge suite, each on its own stack and
+  # Shards 2 to 4 of the single-lodge suite, each on its own stack and
   # database. Workers stay at one per stack: specs share seeded personas and
   # assert on lodge capacity. Not required checks: `Playwright E2E` is.
   e2e-shard:
-    name: E2E shard (${{ matrix.shard }}/3)
+    name: E2E shard (${{ matrix.shard }}/4)
     needs: [e2e-image, e2e-db]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -345,11 +342,12 @@ jobs:
         shard:
           - 2
           - 3
+          - 4
     env:
       STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
       STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
       APP_IMAGE: tacbookings-e2e-app:ci
-      E2E_SHARD: ${{ matrix.shard }}/3
+      E2E_SHARD: ${{ matrix.shard }}/4
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

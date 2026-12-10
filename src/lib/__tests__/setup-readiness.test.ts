@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { configuredAppOrigin } from "@/config/app-origin";
 import {
   LEGACY_POSIX_RULE_NAMES,
   runtimeCanonicalName,
@@ -304,6 +305,35 @@ describe("setup-readiness", () => {
       .find((check) => check.id === "database-role")?.status).toBe("warning");
     expect(readiness.status).toBe("warning");
     expect(readiness.summary.blocked).toBe(0);
+  });
+
+  // #5499: readiness and link building must judge NEXTAUTH_URL by one rule. If
+  // they drift, readiness passes while every email link silently falls back to
+  // localhost, or blocks a setting the links would have used.
+  it.each([
+    "https://club.example.org/",
+    "https://club.example.org/bookings/",
+    "not-a-url",
+    "ftp://club.example.org",
+    "javascript:alert(1)",
+    "https://",
+  ])("calls NEXTAUTH_URL %j valid exactly when links get an origin from it", (setting) => {
+    const original = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = setting;
+    try {
+      const readiness = buildSetupReadiness({
+        env: { ...baseEnv, NEXTAUTH_URL: setting },
+        configDir: makeConfigDir(),
+        database: completeDatabase,
+      });
+      const check = readiness.categories.flatMap((category) => category.checks)
+        .find((candidate) => candidate.id === "runtime-env");
+      expect(JSON.stringify(check).includes("NEXTAUTH_URL must be a valid http(s) URL"))
+        .toBe(configuredAppOrigin() === null);
+    } finally {
+      if (original === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = original;
+    }
   });
 
   it("reminds the wizard about a data key without requiring it to boot", () => {
@@ -2101,6 +2131,50 @@ describe("setup-readiness club timezone (CT-1, #2989)", () => {
         .find((candidate) => candidate.id === "club-time-zone");
 
     expect(pick(early)).toEqual(pick(late));
+  });
+});
+
+// #4997: a connection consented to before a scope joined the app's request
+// keeps its old grant, so Xero refuses what needs the new one until the club
+// reconnects. The step warns, naming the scope; it blocks nothing.
+describe("setup-readiness Xero scopes the connection lacks (#4997)", () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const readinessWith = (database: Partial<SetupDatabaseSnapshot>, xeroBaseCurrency?: string) =>
+    buildSetupReadiness({
+      env: baseEnv,
+      configDir: makeConfigDir(),
+      database: { ...completeDatabase, ...database },
+      now: new Date("2026-05-18T00:00:00.000Z"),
+      ...(xeroBaseCurrency === undefined ? {} : { xeroBaseCurrency }),
+    });
+
+  it("asks for a reconnect, naming the missing scope, and blocks nothing", () => {
+    const readiness = readinessWith({ operationalXeroMissingScopes: ["accounting.banktransactions"] });
+    const step = findStep(readiness, "xero-operational");
+    expect(step?.status).toBe("warning");
+    expect(step?.message).toMatch(/^Reconnect Xero: this connection was made before the app asked for accounting\.banktransactions,/);
+    expect(readiness.summary.blocked).toBe(0);
+  });
+
+  it("keeps a base-currency warning in the details when the reconnect takes the message", () => {
+    const step = findStep(readinessWith({
+      operationalXeroMissingScopes: ["accounting.banktransactions"], clubFormatCurrencyCode: "AUD", clubChargeCurrencyCode: "AUD",
+    }, "NZD"), "xero-operational");
+    expect(step?.message).toMatch(/^Reconnect Xero:/);
+    expect(step?.details.join(" ")).toMatch(/base currency is NZD/);
+  });
+
+  it.each<[string, Partial<SetupDatabaseSnapshot>]>([
+    ["nothing is missing", { operationalXeroMissingScopes: [] }],
+    ["the grant was not read", {}],
+    ["Xero is not connected", { operationalXeroMissingScopes: ["accounting.banktransactions"], operationalXeroConnected: false }],
+  ])("says nothing when %s", (_label, database) => {
+    expect(findStep(readinessWith(database), "xero-operational")?.message).not.toMatch(/Reconnect Xero:/);
   });
 });
 

@@ -14,15 +14,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
+import { adminHref } from "@/lib/admin-hubs";
 
 const LOAD_FALLBACK = "Failed to load member-guest settings";
 const SAVE_FALLBACK = "Failed to save";
@@ -160,10 +160,7 @@ export function MemberGuestSettingsCard({
           openMemberSearchIncludesMinors: draft.openMemberSearchIncludesMinors,
         }),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return toDraft((await res.json()) as SettingsPayload);
     },
     successMessage: "Member guest settings saved",
@@ -250,7 +247,7 @@ export function MemberGuestSettingsCard({
               Member guests is switched off, so none of this is in use. You can
               still set it up here; turn the module on under{" "}
               <Link
-                href="/admin/modules"
+                href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
                 Admin › Modules

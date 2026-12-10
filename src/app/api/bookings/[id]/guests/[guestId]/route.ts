@@ -25,6 +25,7 @@ import {
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/lib/booking-guest-removal-xero";
 import logger from "@/lib/logger";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import {
   BookingGuestRemovalError,
@@ -76,10 +77,8 @@ export async function DELETE(
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
 
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
-  if (inactiveResponse) {
-    return inactiveResponse;
-  }
+  const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
+  if (inactiveResponse) return inactiveResponse;
 
   const { id: bookingId, guestId } = await params;
   const ipAddress = getClientIp(request);

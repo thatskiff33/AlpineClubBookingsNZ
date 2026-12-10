@@ -337,7 +337,7 @@ describe("describeTerminalSavedCardChargeFailure (#3268)", () => {
         declineCode: null,
         message: "No such PaymentMethod: 'pm_x'",
       },
-      { claimReleased: true },
+      { kind: "released" },
     );
     expect(text).toContain("found unusable");
     expect(text).toContain("removed from the booking");
@@ -350,7 +350,7 @@ describe("describeTerminalSavedCardChargeFailure (#3268)", () => {
   it("#5433 PR 4: never says the owner has been emailed, which an owed notice cannot promise, and names the \"No emails\" switch and the follow-up alert", () => {
     const text = describeTerminalSavedCardChargeFailure(
       { reason: "payment_method_unusable", stripeCode: null, declineCode: null, message: "x" },
-      { claimReleased: true },
+      { kind: "released" },
     );
     expect(text).not.toContain("has been emailed");
     expect(text).toContain("unless this booking's emails are turned off");
@@ -360,27 +360,74 @@ describe("describeTerminalSavedCardChargeFailure (#3268)", () => {
   it("#5433 PR 4: a recovered alert, with Stripe's free-text message not kept, says so and still names the codes", () => {
     const text = describeTerminalSavedCardChargeFailure(
       { reason: "card_permanently_declined", stripeCode: "card_declined", declineCode: "stolen_card", message: null },
-      { claimReleased: true },
+      { kind: "released" },
     );
     expect(text).not.toContain("Stripe said");
     expect(text).toContain("Stripe's own message was not kept for this delayed alert (code card_declined, decline stolen_card).");
   });
 
-  it("says the booking is stuck confirmed-unpaid when the claim release itself failed, never 'stays pending'", () => {
+  it("says the booking is stuck confirmed-unpaid when the claim release itself failed, that the next run's recovery returns it, and asks for an administrator only if it does not", () => {
     const text = describeTerminalSavedCardChargeFailure(
       { reason: "payment_method_unusable", stripeCode: null, declineCode: null, message: INCIDENT_MESSAGE },
-      { claimReleased: false },
+      { kind: "deferred" },
+    );
+    expect(text).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+        'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+        "The booking could NOT be returned to pending after the failed charge and is still marked confirmed but unpaid, with no card on file. " +
+        "The next scheduled run should return it to pending; it will not be charged again until a card is saved. " +
+        "If it is still confirmed and unpaid after that run, it needs an administrator to correct it. " +
+        `Stripe said: "${INCIDENT_MESSAGE}".`,
     );
     expect(text).not.toContain("stays pending");
-    expect(text).toContain("could NOT be returned to pending");
-    expect(text).toContain("still marked confirmed but unpaid");
-    expect(text).toContain("needs an administrator");
+  });
+
+  it("a release that handed the booking back: the full text, unchanged by #5727", () => {
+    const text = describeTerminalSavedCardChargeFailure(
+      { reason: "payment_method_unusable", stripeCode: "resource_missing", declineCode: null, message: "No such PaymentMethod: 'pm_x'" },
+      { kind: "released" },
+    );
+    expect(text).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+        'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+        "The booking stays pending; no further automatic charge will be attempted until a card is saved. " +
+        "Stripe said: \"No such PaymentMethod: 'pm_x'\" (code resource_missing).",
+    );
+  });
+
+  // #5704 words what the release found; #5727 drops the owner-email sentence
+  // when the booking moved on, because that email is then not sent.
+  it.each([
+    [{ kind: "not-ours", statusFound: "CANCELLED" } as const, 'The booking was left as it is: its status is "Cancelled".'],
+    [{ kind: "not-ours", statusFound: "PAID" } as const, "The booking was already paid."],
+    [{ kind: "not-ours", statusFound: null } as const, "The booking could not be found."],
+  ])("a committed release that found the booking moved on says what it found, as the officer routes do, and never mentions an email to the owner: %o", (release, sentence) => {
+    const text = describeTerminalSavedCardChargeFailure(
+      { reason: "payment_method_unusable", stripeCode: "resource_missing", declineCode: null, message: "No such PaymentMethod: 'pm_x'" },
+      release,
+    );
+    expect(text).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. " +
+        `${sentence} ` +
+        "Stripe said: \"No such PaymentMethod: 'pm_x'\" (code resource_missing).",
+    );
+  });
+
+  it("#5727: a release that handed nothing back from a booking still CONFIRMED (another claim's marker) keeps the owner-email sentence, since that email still goes", () => {
+    const text = describeTerminalSavedCardChargeFailure(
+      { reason: "payment_method_unusable", stripeCode: null, declineCode: null, message: "x" },
+      { kind: "not-ours", statusFound: "CONFIRMED" },
+    );
+    expect(text).toContain("A separate email asks the owner to save a new card");
   });
 
   it("names the two-day rule for an exhausted soft decline", () => {
     const text = describeTerminalSavedCardChargeFailure(
       { reason: "soft_decline_exhausted", stripeCode: "card_declined", declineCode: "insufficient_funds", message: "Your card has insufficient funds." },
-      { claimReleased: true },
+      { kind: "released" },
     );
     expect(text).toContain("two days");
     expect(text).toContain("decline insufficient_funds");
@@ -572,7 +619,7 @@ describe("retireAndEscalateUnusableSavedCard (#3268; owed notices since #5433 PR
   };
   const OFFICER_ALERT_SENT = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
   const run = (overrides: Partial<Parameters<typeof retireAndEscalateUnusableSavedCard>[0]> = {}) =>
-    retireAndEscalateUnusableSavedCard({ format: CLUB_FORMAT_TEST, booking, paymentMethodId: "pm_dead", paymentIntentId: "pi_dead", failure, claimReleased: true, ...overrides });
+    retireAndEscalateUnusableSavedCard({ format: CLUB_FORMAT_TEST, booking, paymentMethodId: "pm_dead", paymentIntentId: "pi_dead", failure, release: { kind: "released" }, ...overrides });
   const kinds = () => [...owedNoticeStore.rows.values()].map((row) => row.kind).sort();
 
   beforeEach(() => {
@@ -630,11 +677,57 @@ describe("retireAndEscalateUnusableSavedCard (#3268; owed notices since #5433 PR
   });
 
   it("threads a failed claim release into the admin alert's wording", async () => {
-    await run({ claimReleased: false });
+    await run({ release: { kind: "deferred" } });
 
     const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
     expect(alert.errorMessage).toContain("still marked confirmed but unpaid");
     expect(alert.errorMessage).not.toContain("stays pending");
+  });
+
+  // #5727: an officer cancelled the booking, or the webhook settled it, while
+  // the job was charging it; the release found it so and handed nothing back.
+  it.each([
+    ["cancelled", { kind: "not-ours", statusFound: "CANCELLED" } as const, 'The booking was left as it is: its status is "Cancelled".'],
+    ["paid", { kind: "not-ours", statusFound: "PAID" } as const, "The booking was already paid."],
+  ])("a booking %s during the charge: no email asks the owner for a card, its marker is cleared, and the admins are still alerted without that sentence", async (_label, release, sentence) => {
+    await run({ release });
+
+    expect(mockSendSavedCardChargeFailedEmail).not.toHaveBeenCalled();
+    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
+    expect(alert.errorMessage).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        `It has been removed from the booking. ${sentence} ` +
+        `Stripe said: "${INCIDENT_MESSAGE}".`,
+    );
+    // Both markers were written with the clear and both are cleared: nothing is left for a sweep to send or retry.
+    expect(owedNoticeStore.delegate.createMany.mock.calls[0]![0].data).toHaveLength(2);
+    expect(kinds()).toEqual([]);
+  });
+
+  it("#5727: a release that handed nothing back but found the booking PENDING still emails the owner, and the admins' alert keeps the owner-email sentence", async () => {
+    await run({ release: { kind: "not-ours", statusFound: "PENDING" } });
+
+    expect(mockSendSavedCardChargeFailedEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
+    expect(alert.errorMessage).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+        'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+        'The booking was left as it is: its status is "Pending". ' +
+        `Stripe said: "${INCIDENT_MESSAGE}".`,
+    );
+    expect(kinds()).toEqual([]);
+  });
+
+  it("#5727: a booking still pending after the release gets both notices, exactly as before", async () => {
+    await run({ release: { kind: "released" } });
+
+    expect(mockSendSavedCardChargeFailedEmail).toHaveBeenCalledTimes(1);
+    const [alert] = mockSendAdminPaymentFailureAlert.mock.calls[0] as [{ errorMessage: string }];
+    expect(alert.errorMessage).toContain("A separate email asks the owner to save a new card");
+    expect(kinds()).toEqual([]);
   });
 
   it("propagates a non-invalid_request detach failure: nothing cleared, nothing owed, nobody emailed — the caller falls back to the retry alert", async () => {

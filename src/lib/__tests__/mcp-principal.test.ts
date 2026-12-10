@@ -14,6 +14,7 @@ const {
   mockMemberFindUnique,
   mockSettingsFindUnique,
   mockGrantFindUnique,
+  mockCredentialFindFirst,
   mockLoadEffectiveModuleFlags,
   mockCookieAuth,
   requestHeaders,
@@ -22,6 +23,7 @@ const {
   mockMemberFindUnique: vi.fn(),
   mockSettingsFindUnique: vi.fn(),
   mockGrantFindUnique: vi.fn(),
+  mockCredentialFindFirst: vi.fn(),
   mockLoadEffectiveModuleFlags: vi.fn(),
   mockCookieAuth: vi.fn(),
   requestHeaders: new Map<string, string>(),
@@ -40,6 +42,21 @@ vi.mock("next-auth", () => ({
   CredentialsSignin: class extends Error {},
 }));
 
+// #4620: lets one test stand in a required officer's refresh claims; every
+// other test uses the real resolver.
+const officerClaimsOverride = vi.hoisted(() => ({
+  claims: null as null | Record<string, unknown>,
+}));
+vi.mock("@/lib/officer-two-factor", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/officer-two-factor");
+  return {
+    ...actual,
+    resolveOfficerTwoFactorClaims: async (
+      input: Parameters<typeof actual.resolveOfficerTwoFactorClaims>[0],
+    ) => officerClaimsOverride.claims ?? actual.resolveOfficerTwoFactorClaims(input),
+  };
+});
+
 vi.mock("next/headers", () => ({
   headers: async () => ({ get: (name: string) => requestHeaders.get(name) ?? null }),
 }));
@@ -48,11 +65,14 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: { findUnique: honourSelect(mockMemberFindUnique, "Member") },
       loginSecuritySetting: {
         findUnique: honourSelect(mockSettingsFindUnique, "LoginSecuritySetting"),
       },
       mcpGrant: { findUnique: mockGrantFindUnique },
+      webAuthnCredential: { findFirst: mockCredentialFindFirst },
     },
   };
 });
@@ -122,6 +142,8 @@ function grantRow(overrides: Record<string, unknown> = {}) {
     status: "ACTIVE",
     sessionIssuedAt: new Date(Date.now() - HOUR_MS),
     twoFactorVerified: false,
+    officerChallengeAnswered: false,
+    passkeyCredentialId: null,
     client: { id: "client-1", name: "Claude" },
     member: { email: "ada@example.test", firstName: "Ada", lastName: "Lovelace" },
     ...overrides,
@@ -133,10 +155,12 @@ function presentPrincipal(value: string) {
 }
 
 beforeEach(() => {
+  officerClaimsOverride.claims = null;
   requestHeaders.clear();
   mockMemberFindUnique.mockResolvedValue(memberRow());
   mockSettingsFindUnique.mockResolvedValue(null);
   mockGrantFindUnique.mockResolvedValue(grantRow());
+  mockCredentialFindFirst.mockResolvedValue({ id: "cred-row" });
   mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: false });
   mockCookieAuth.mockResolvedValue(null);
 });
@@ -223,6 +247,33 @@ describe("auth() for a request carrying the principal header", () => {
     expect((await auth())?.user.twoFactorVerified).toBe(true);
   });
 
+  // #4620 (INV-AUTH-012): a connection has no challenge kind of its own, so a
+  // required officer's connection stands only on what its approval recorded.
+  it("keeps a required officer's connection only when its approval answered the officer challenge", async () => {
+    officerClaimsOverride.claims = {
+      officerTwoFactorRequired: true,
+      twoFactorSatisfiesOfficer: true,
+      officerSignInChallenge: true,
+      officerTwoFactorGraceEndsAt: null,
+      shouldStampGrace: false,
+    };
+    mockMemberFindUnique.mockResolvedValue(
+      memberRow({ twoFactorEnabled: true, twoFactorMethod: "TOTP" }),
+    );
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    mockGrantFindUnique.mockResolvedValue(
+      grantRow({ twoFactorVerified: true, officerChallengeAnswered: true }),
+    );
+    expect((await auth())?.user.twoFactorVerified).toBe(true);
+
+    // Approved after an emailed-code pass, or before the column existed.
+    mockGrantFindUnique.mockResolvedValue(
+      grantRow({ twoFactorVerified: true, officerChallengeAnswered: false }),
+    );
+    expect((await auth())?.user.twoFactorVerified).toBe(false);
+  });
+
   it.each(["REVOKED", "EXPIRED"])("is signed out once the connection is %s", async (status) => {
     mockGrantFindUnique.mockResolvedValue(grantRow({ status }));
     presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
@@ -250,6 +301,28 @@ describe("auth() for a request carrying the principal header", () => {
       grantRow({ sessionIssuedAt: new Date(Date.now() - 8 * HOUR_MS) }),
     );
     expect(await auth()).toBeNull();
+  });
+
+  it("is signed out when the passkey that approved it is gone, even if another remains", async () => {
+    mockMemberFindUnique.mockResolvedValue(
+      memberRow({ webAuthnCredentials: [{ id: "other-passkey" }] }),
+    );
+    mockCredentialFindFirst.mockResolvedValue(null);
+    mockGrantFindUnique.mockResolvedValue(grantRow({ passkeyCredentialId: "cred-row" }));
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    expect(await auth()).toBeNull();
+    expect(mockCredentialFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "cred-row", memberId: "member-1" } }),
+    );
+  });
+
+  it("keeps a password approval when no passkey is recorded on it", async () => {
+    mockCredentialFindFirst.mockResolvedValue(null);
+    presentPrincipal(issueMcpPrincipal("grant-1", Date.now()).value);
+
+    expect((await auth())?.user.id).toBe("member-1");
+    expect(mockCredentialFindFirst).not.toHaveBeenCalled();
   });
 
   it("is signed out when the member's login is switched off", async () => {

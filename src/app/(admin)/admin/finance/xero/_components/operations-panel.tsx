@@ -36,6 +36,8 @@ import {
 } from "./shared"
 import { FAILURE_FILTER_LABELS, FailedViewNotice } from "./failed-view-notice"
 import { xeroSectionId } from "./types"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
+import { xeroListQuery } from "./xero-list-query"
 import type { XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
@@ -46,7 +48,9 @@ import {
   parseAdminListPageParam,
   setAdminListPageParam,
 } from "@/lib/admin-list-page"
+import { operationRecoveryActions } from "./operation-recovery-actions"
 import { RawPayloads } from "./raw-payloads"
+import { readOwnMoneyOverpaymentPayload } from "@/lib/own-money-overpayment-payload"
 
 export function OperationsPanel({
   connected,
@@ -99,6 +103,7 @@ export function OperationsPanel({
       "opPage",
     ].some((key) => searchParams.has(key))
   const [operations, setOperations] = useState<XeroOperation[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState("")
   const { error: actionError, attentionKey, fail: failAction, clear: clearActionError } = useActionFailure()
@@ -211,6 +216,18 @@ export function OperationsPanel({
     setPage(1)
   }
 
+  // The list request's query string: what the filters and page ask for.
+  const operationsQuery = xeroListQuery({
+    status: statusFilter,
+    entityType: entityFilter,
+    direction: "all",
+    localModel: localModelFilter,
+    localId: localIdFilter,
+    operationType: operationTypeFilter,
+    failureState: failureStateFilter,
+    resourceId: resourceIdFilter,
+  }, page, createdFrom, createdTo)
+
   // A press of the header's Refresh is an action, so its failure takes focus
   // in the alert above the card (which stays mounted while it is collapsed)
   // and the press clears the previous action's failure. A load the panel runs
@@ -221,47 +238,22 @@ export function OperationsPanel({
     if (options?.pressed) clearActionError()
     else setLoadError("")
     try {
-      const params = new URLSearchParams({
-        status: statusFilter,
-        entityType: entityFilter,
-        direction: "all",
-        localModel: localModelFilter,
-        localId: localIdFilter,
-        operationType: operationTypeFilter,
-        failureState: failureStateFilter,
-        resourceId: resourceIdFilter,
-        page: String(page),
-        pageSize: String(ADMIN_LIST_DEFAULT_PAGE_SIZE),
-      })
-      if (createdFrom) params.set("createdFrom", createdFrom)
-      if (createdTo) params.set("createdTo", createdTo)
-      const data = await fetchJson<{ data?: XeroOperation[]; total?: number; hiddenFailedCount?: number }>(`/api/admin/xero/operations?${params.toString()}`, undefined, "Failed to fetch Xero operations")
+      const data = await fetchJson<{ data?: XeroOperation[]; total?: number; hiddenFailedCount?: number }>(`/api/admin/xero/operations?${operationsQuery}`, undefined, "Failed to fetch Xero operations")
       setOperations(data.data ?? [])
       setTotal(data.total ?? 0)
       setHiddenFailedCount(data.hiddenFailedCount ?? 0)
       setLoadError("")
+      setLoaded(true)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to load Xero operation history"
       if (options?.pressed) failAction(message)
       else setLoadError(message)
       setHiddenFailedCount(0)
+      setLoaded(false)
     } finally {
       setLoading(false)
     }
-  }, [
-    clearActionError,
-    createdFrom,
-    createdTo,
-    entityFilter,
-    failAction,
-    failureStateFilter,
-    localIdFilter,
-    localModelFilter,
-    operationTypeFilter,
-    page,
-    resourceIdFilter,
-    statusFilter,
-  ])
+  }, [clearActionError, failAction, operationsQuery])
 
   const { resolveOperation, resolveWithNoteDialog } = useResolveOperation({
     prompt,
@@ -273,13 +265,18 @@ export function OperationsPanel({
     onRefreshDiagnostics,
   })
 
-  useEffect(() => {
-    if (connected && open) void fetchOperations()
-  }, [connected, fetchOperations, open])
-
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchOperations()
-  }, [connected, fetchOperations, open, refreshToken])
+  // One automatic load per opening, and again when the page's refresh token
+  // or the filters have changed since the last one (#5723). A failed read
+  // loads again on the next opening; a successful one stands until something
+  // changes or the admin presses Refresh.
+  useAutoLoadOncePerOpening({
+    active: connected && open,
+    needed: !loaded,
+    busy: loading,
+    load: fetchOperations,
+    refreshToken,
+    queryKey: operationsQuery,
+  })
 
   const retryOperation = async (operationId: string) => {
     setRetryingOperationId(operationId)
@@ -297,33 +294,10 @@ export function OperationsPanel({
     }
   }
 
-  const markNonReplayable = async (operationId: string) => {
-    const reason = await prompt({
-      title: "Mark this Xero operation non-replayable?",
-      description: "Why is this operation not safe to replay?",
-      inputLabel: "Reason",
-      defaultValue: "Reviewed from Xero operations dashboard",
-      confirmLabel: "Mark non-replayable",
-    })
-    if (reason === null) return
-    setMarkingNonReplayableOperationId(operationId)
-    clearActionError()
-    onMessage("")
-    try {
-      const data = await postJson<{ message?: string }>(
-        `/api/admin/xero/operations/${operationId}/mark-non-replayable`,
-        { reason },
-        "Failed to mark Xero operation non-replayable"
-      )
-      onMessage(data.message || "Xero operation marked non-replayable.")
-      await fetchOperations()
-      onRefreshDiagnostics()
-    } catch (err) {
-      failAction(err instanceof Error ? err.message : "Failed to mark Xero operation non-replayable")
-    } finally {
-      setMarkingNonReplayableOperationId(null)
-    }
-  }
+  const { recoverReceipt, markNonReplayable } = operationRecoveryActions({
+    prompt, failAction, clearActionError, onMessage, setRetryingOperationId,
+    setMarkingNonReplayableOperationId, fetchOperations, onRefreshDiagnostics,
+  })
 
   const retryAllFailed = async () => {
     setRetryingAllFailed(true)
@@ -510,6 +484,8 @@ export function OperationsPanel({
                 onMarkNonReplayable={() => void markNonReplayable(operation.id)}
                 onResolve={() => void resolveOperation(operation)}
                 onMarkFailed={() => void markFailed(operation.id)}
+                onRecordReceiptAgain={() => void recoverReceipt(operation.id, "record-again")}
+                onWithdrawCredit={() => void recoverReceipt(operation.id, "withdraw")}
               />
             ))}
           </div>
@@ -542,6 +518,8 @@ export function OperationItem({
   onMarkNonReplayable,
   onResolve,
   onMarkFailed,
+  onRecordReceiptAgain,
+  onWithdrawCredit,
 }: {
   operation: XeroOperation
   /** Whether the actor may act on the operation (finance edit, #1997). */
@@ -555,6 +533,8 @@ export function OperationItem({
   onMarkNonReplayable: () => void
   onResolve: () => void
   onMarkFailed: () => void
+  onRecordReceiptAgain?: () => void
+  onWithdrawCredit?: () => void
 }) {
   const format = useClubFormat()
   // `createdAt` is a real INSTANT: shown in the club's persisted zone, so the
@@ -562,6 +542,7 @@ export function OperationItem({
   const clubTime = useClubTime()
   const resolved = isResolvedInXero(operation)
   const isFailedOrPartial = operation.status === "FAILED" || operation.status === "PARTIAL"
+  const ownMoneyReceipt = readOwnMoneyOverpaymentPayload(operation.requestPayload) !== null
   // #4220: a credit spent in Xero is normally closed by the app itself (#4251); one still
   // Active here is a case it declined to close, so say so and where the amount is chased.
   const creditSpentStillActive =
@@ -640,12 +621,22 @@ export function OperationItem({
           ) : operation.reason && isFailedOrPartial ? (
             <p className="text-xs text-muted-foreground">{operation.reason}</p>
           ) : null}
-          {operation.replayable && isFailedOrPartial ? (
+          {ownMoneyReceipt && isFailedOrPartial ? (
+            <>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onRecordReceiptAgain} disabled={retrying || !onRecordReceiptAgain}>
+                Record the receipt again
+              </ViewOnlyActionButton>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onWithdrawCredit} disabled={retrying || !onWithdrawCredit}>
+                Withdraw this credit
+              </ViewOnlyActionButton>
+            </>
+          ) : null}
+          {operation.replayable && isFailedOrPartial && !ownMoneyReceipt ? (
             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onMarkNonReplayable} disabled={markingNonReplayable}>
               {markingNonReplayable ? "Archiving..." : "Mark non-replayable"}
             </ViewOnlyActionButton>
           ) : null}
-          {isFailedOrPartial ? (
+          {isFailedOrPartial && !ownMoneyReceipt ? (
             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onResolve} disabled={resolving}>
               {resolving ? "Resolving..." : "Resolve (fixed in Xero)"}
             </ViewOnlyActionButton>

@@ -135,6 +135,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/booking-cancel-refund-refusal";
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
 import type { CancelBookingResult } from "@/lib/booking-cancel-result";
+import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 
 // The no-payment / holding statuses the shared cancel path may flip straight to
 // CANCELLED with no refund and no external-provider (Stripe/Xero) work. A strict
@@ -408,7 +409,7 @@ async function cancelLinkedProvisionalChildBookings(
       // either throw inside the helper or degenerate to a shared advisory key,
       // which is an `INV-LOCK` hazard that shows up only under concurrency.
       if (childOwnerMemberId) {
-        await restoreCreditFromBooking(childOwnerMemberId, fresh.id, tx);
+        await restoreCreditFromBooking(childOwnerMemberId, fresh.id, tx, undefined, undefined, journal ?? undefined);
       }
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal: journal!, bookingId: fresh.id, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:linked-child" });
@@ -744,7 +745,7 @@ async function performBookingCancellation(
       // only have been applied from a member's own account in the first place.
       const restoreMemberId = bookingOwner(fresh).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx)
+        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
         : 0;
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:no-payment" });
@@ -936,7 +937,7 @@ async function performBookingCancellation(
       // only have been applied from a member's own account in the first place.
       const restoreMemberId = bookingOwner(fresh).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx)
+        ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, undefined, undefined, journal)
         : 0;
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger).
       await postCancellationLedgerLines({ store: tx, journal, bookingId, lodgeId: fresh.lodgeId, keptCents: 0, site: "booking-cancel:pending" });
@@ -1233,7 +1234,7 @@ async function performBookingCancellation(
       const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
       const creditRestoredCents = !restoreMemberId
         ? 0
-        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote });
+        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote }, journal);
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
       // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
       const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
@@ -1714,7 +1715,7 @@ async function performBookingCancellation(
             restoreMemberId,
             bookingId,
             tx,
-            money.creditToRestoreCents,
+            money.creditToRestoreCents, undefined, journal,
           )
         : 0;
     }
@@ -1870,12 +1871,11 @@ async function performBookingCancellation(
           bookingId,
           paymentId: payment.id,
           amountCents: refundAmountCents,
-          // #2797: the typed reason replaces reason-string sniffing. This is the
-          // cash/off-Xero cancellation hand-back (B5, #2262). `raisedAmountCents`
-          // mirrors the amount it was raised with so the row itself records that
-          // this task's amount is not admin-amendable — it was fixed at creation.
+          // #2797: the typed reason replaces reason-string sniffing; the cash/off-Xero cancellation hand-back (B5, #2262).
+          // `raisedAmountCents` mirrors the amount it was raised with: the row records it was fixed at creation, not amendable.
+          // #5290: and whether the booking had no card to refund, fixed here for the close's bank refund line.
           kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-          raisedAmountCents: refundAmountCents,
+          raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
           reason: (disputed && !organiserByHand
             ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
             : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
@@ -1899,7 +1899,7 @@ async function performBookingCancellation(
         );
       }
       // #4685: the credit's id rides the account-credit note's row, whose stamp writes it by id.
-      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId);
+      cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId, undefined, journal);
     }
 
     // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the

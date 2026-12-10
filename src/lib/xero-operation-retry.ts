@@ -33,6 +33,7 @@ import {
 import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
 import { organisationContactDetailsRetryLabel } from "@/lib/organisation-contact-details-payload";
 import { ageUpCreditRetryLabel } from "@/lib/age-up-credit-payload";
+import { ownMoneyOverpaymentRetryLabel } from "@/lib/own-money-overpayment-payload";
 import { getModificationNetAmountCents } from "@/lib/xero-booking-repair-analysis";
 import {
   ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE,
@@ -61,7 +62,7 @@ import {
   parsePaymentCreditNoteRetryInput,
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
-import { readXeroInvoiceOperationOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -83,11 +84,7 @@ import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
 import logger from "@/lib/logger";
 import { primaryInvoicePaymentKey, recordRepairCaptureReceipt } from "@/lib/capture-receipt-senders";
 import { CLUB_NAME } from "@/config/club-identity";
-import {
-  parseRefundMethod,
-  readModificationNoteWording,
-  resolveRefundNoteMethod,
-} from "@/lib/xero-refund-method";
+import { parseRefundMethod, readModificationNoteWording, resolveRefundNoteMethod, type CashRefundMethod } from "@/lib/xero-refund-method";
 import { queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
@@ -100,7 +97,6 @@ export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
 export const REPAIR_RESET_NOT_CLOSED_MESSAGE = "This operation was reset while the repair ran, so it was not closed. Retry it once to close it.";
 export const MODIFICATION_NOTE_REPAIR_CLAIM_LOST_MESSAGE = "The credit note allocation was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
 import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
-import type { CashRefundMethod } from "@/lib/xero-refund-method";
 import { NOTE_ALLOCATION_ROLE, readBookingClearingNoteRetryInput, recordedClearingTargets, RedactedClearingPlanError, unallocatedClearingTargets, type ClearingAllocationTarget } from "@/lib/xero-clearing-allocations";
 import {
   recordedRefundNoteOutcome,
@@ -113,6 +109,7 @@ import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note
 import { findResolvedSiblingSince } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { holdsUnrecordedRefundNote, UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import {
   isStrayInvoiceAfterCloseOutcome,
   membershipChargeNeedsNoInvoice,
@@ -658,67 +655,6 @@ function parseSubscriptionRetryInput(
   return { seasonYear };
 }
 
-/**
- * Whether a PARTIAL invoice-create operation is a PAYMENT problem at all.
- *
- * The repair handler for a PARTIAL invoice create is `createXeroPaymentForInvoice`
- * — it records a payment against the invoice. That is right when the payment
- * write is what failed, and dangerous otherwise: an invoice can also be marked
- * PARTIAL because only its EMAIL failed, and every such case is an
- * INTERNET_BANKING booking whose Xero payment is deliberately skipped because
- * the member has not paid yet. Repairing one of those records a bank payment
- * against an unpaid invoice and falsely settles it (#2258 review finding; the
- * hazard predates the switch but the fail-closed email gate routes more traffic
- * into it).
- *
- * Positive evidence only. A payload with a real `paymentError`, or one whose
- * shape we do not recognise, keeps the pre-existing behaviour; the repair is
- * refused only when the payload positively says the payment was skipped or that
- * the fault was the invoice email.
- *
- * #3001: the six payload keys below are read through
- * `readXeroInvoiceOperationOutcome`, which is now their one home, because the
- * officer-facing warning on the booking became a second reader of the same six
- * (`INV-SSOT`). The checks and THEIR ORDER are unchanged — the order is what
- * decides the live cases, as the note inside spells out — and the shared reader
- * deliberately does NOT collapse the three withhold reasons into one, so nothing
- * new is refused here. A key renamed at the writer is now a compile error in one
- * file instead of this fence silently starting to allow what it exists to refuse.
- */
-function partialInvoiceOperationHasPaymentFault(
-  operation: Pick<RetryableOperation, "responsePayload">
-): boolean {
-  const outcome = readXeroInvoiceOperationOutcome(operation.responsePayload);
-  if (!outcome) return true;
-  if (outcome.paymentFailed) return true;
-  if (outcome.paymentSkipped) return false;
-  if (outcome.invoiceEmailFailed) return false;
-  if (outcome.invoiceEmailWithheldByNoEmails) return false;
-  // #2929: the creation-time "do not email the member" withhold is the SAME
-  // hazard as the switch above and is checked beside it. `paymentSkipped`
-  // normally catches an Internet Banking operation first -- but the
-  // no-emails line proves that is not something to rely on, because it is
-  // load-bearing on a payload that carries no `paymentSkipped` at all, and the
-  // cost of being wrong here is a bank payment recorded against an invoice the
-  // member has not paid.
-  //
-  // WHAT THIS LINE ACTUALLY GOVERNS, stated as strongly as it holds and no
-  // stronger. The ORDER above decides the live cases, not this line: a payload
-  // carrying `paymentSkipped: true` has already returned, and an
-  // `invoiceSendError` has too, so this is reached only by a payload that
-  // carries a creation-choice withhold and NEITHER of those. That conjunction
-  // is impossible today in two independent ways -- a payment write error needs
-  // a captured CARD payment, while this withhold needs an INTERNET_BANKING
-  // one; and a creation-choice withhold is a complete, intended outcome that
-  // completes the operation SUCCEEDED rather than PARTIAL, so no PARTIAL
-  // payload ever carries it. The line therefore has no live traffic at all and
-  // is pure defence, exactly like the no-emails line beside it: it is here so
-  // that a future payload shape which DOES reach it cannot be repaired into a
-  // false settlement.
-  if (outcome.invoiceEmailWithheldByCreationChoice) return false;
-  return true;
-}
-
 function parsePartialInvoiceRepairInput(
   operation: Pick<RetryableOperation, "localModel" | "localId" | "xeroObjectId" | "requestPayload" | "responsePayload">
 ): { invoiceId: string; amountCents: number; linkRole: string; idempotencyKey: string; reference: string; creditTookAllCash?: boolean } | null {
@@ -948,7 +884,7 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
     return { supported: true, reason: null };
   }
   if (
-    (isAdminGrantCreditNoteRetry(operation) || ageUpCreditRetryLabel(operation)) && // #5190 PR 3
+    (isAdminGrantCreditNoteRetry(operation) || ageUpCreditRetryLabel(operation) || ownMoneyOverpaymentRetryLabel(operation)) && // #5190 PR 3, #5527
     (operation.status === "FAILED" || operation.status === "PARTIAL")
   ) {
     return { supported: true, reason: null };
@@ -1026,13 +962,8 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
       return { supported: false, reason: STRAY_INVOICE_AFTER_CLOSE_OPERATION_REASON };
     }
     if (operation.entityType === "INVOICE" && operation.operationType === "CREATE") {
-      if (!partialInvoiceOperationHasPaymentFault(operation)) {
-        return {
-          supported: false,
-          reason:
-            "This invoice is partial because it was not emailed, not because its payment failed. Recording a payment here would falsely settle an unpaid invoice — send the invoice from Xero instead.",
-        };
-      }
+      const notAPaymentRepair = partialInvoiceNotRepairableReason(operation);
+      if (notAPaymentRepair) return { supported: false, reason: notAPaymentRepair };
       return parsePartialInvoiceRepairInput(operation)
         ? { supported: true, reason: null }
         : { supported: false, reason: "Stored invoice payload is incomplete for payment repair." };
@@ -1380,7 +1311,7 @@ export async function retryXeroSyncOperation(
   }
 
   // #5245: a school's contact details row goes back to the outbox too, which reads the details fresh.
-  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
+  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? ownMoneyOverpaymentRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
   if (storedPayloadRequeue) {
     await requeueOutboxRowForRetry(operation, null, ["FAILED", "PARTIAL"], storedPayloadRequeue);
     return { message: `Queued ${storedPayloadRequeue} retry.` };
@@ -1523,7 +1454,7 @@ export async function retryXeroSyncOperation(
             reference: repair.reference,
             role: repair.linkRole,
             createdByMemberId,
-            metadata: { invoiceId: repair.invoiceId, amountCents: repair.amountCents },
+            metadata: invoicePaymentLinkMetadata({ invoiceId: repair.invoiceId, amountCents: repair.amountCents }),
           });
           const result = await close(
             { payment: { paymentID: paymentId, amount: repair.amountCents / 100 } },

@@ -17,7 +17,8 @@ const cronTaskQuerySchema = z.object({
  * sweep (#5255), Stripe payment recovery, expired Internet Banking hold release,
  * the waiting-invoice reaper, the held late-capture alert's retry (#3635), the
  * credit-release payment sweep (#4253), the owed kept-capture alert's drain
- * (#4285) and the combined group invoice cover release (#4525). The cron leader
+ * (#4285), the combined group invoice cover release (#4525) and the read-only
+ * Stripe balance evidence sweep (#5069). The cron leader
  * runs the SAME cycle on its own schedule (#3663), so this route is a
  * manual/external trigger, not what keeps the jobs running.
  */

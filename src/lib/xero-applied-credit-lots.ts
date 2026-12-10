@@ -11,6 +11,8 @@ import { CREDIT_LOT_USE_ORDER, freeCreditLots, type AppliedCreditLot } from "./x
 import { creditLotWhere } from "./xero-applied-credit-slice-lookup";
 import { writtenDownCentsByMemberAndNote } from "./xero-credit-note-write-down";
 import { cashCentsDrawnByLot } from "./xero-cash-credit-slices";
+import { deductedCentsByMemberAndCashCredit } from "./xero-cash-credit-deductions";
+import { notelessDeductedCentsByMember } from "./admin-credit-noteless-deductions";
 
 /** A member's lots, each with its free credit, and the member's net write-down per note. */
 export interface MemberFreeCreditLots {
@@ -23,11 +25,12 @@ export interface MemberFreeCreditLots {
  * `CREDIT_LOT_USE_ORDER` (oldest first, ties by `id`), with its free credit - the
  * amount less the slices other bookings drew from it (credit-note slices, and
  * #5204's overpayment slices held or on their way back, and the cents a
- * restoration handed back to one), less its note's net write-down.
+ * restoration handed back to one), less its note's net write-down, and less
+ * what an officer deducted of its document's credit (#5204).
  * `exceptBookingId` sets that booking's own slices aside (its overpayment cents
  * on their way back stay counted): the engine's retry re-plans the booking's
  * whole applied amount, so counting its own committed slices would read its
- * lots as consumed (see `gatherAppliedCreditLots`). Six reads, whatever the
+ * lots as consumed (see `gatherAppliedCreditLots`). Ten reads at most, whatever the
  * number of members. A member with no lot maps to empty lists.
  */
 export async function loadFreeCreditLots(
@@ -66,10 +69,42 @@ export async function loadFreeCreditLots(
     [...memberIds],
     [...new Set(positiveLots.flatMap((l) => (l.xeroCreditNoteId ? [l.xeroCreditNoteId] : [])))],
   );
+  const backedLots = positiveLots.filter((l) => l.xeroCashCreditId);
+  const unbackedLots = positiveLots.filter((l) => !l.xeroCashCreditId && !l.xeroCreditNoteId);
+  const [deducted, notelessDeducted] = await Promise.all([
+    deductedCentsByMemberAndCashCredit(db, [...new Set(backedLots.map((l) => l.memberId))]),
+    notelessDeductedCentsByMember(db, [...new Set(unbackedLots.map((l) => l.memberId))]),
+  ]);
+  // The retried booking's own cents on a lot a deduction can write down (held overpayment cents,
+  // and its slices of an unbacked lot), so the deduction is placed there as everywhere else.
+  const retried = options.exceptBookingId;
+  const [heldAside, slicedAside] = retried === undefined ? [[], []] : await Promise.all([
+    backedLots.length === 0 ? [] : db.memberCreditCashAllocation.groupBy({
+      by: ["memberCreditId"],
+      where: { memberCreditId: { in: backedLots.map((l) => l.id) }, appliedToBookingId: retried },
+      _sum: { heldCents: true },
+    }),
+    unbackedLots.length === 0 ? [] : db.memberCreditNoteAllocation.groupBy({
+      by: ["memberCreditId"],
+      where: { memberCreditId: { in: unbackedLots.map((l) => l.id) }, appliedToBookingId: retried },
+      _sum: { amountCents: true },
+    }),
+  ]);
+  const setAsideByLotId = new Map<string, number>([
+    ...heldAside.map((row) => [row.memberCreditId, row._sum.heldCents ?? 0] as const),
+    ...slicedAside.map((row) => [row.memberCreditId, row._sum.amountCents ?? 0] as const),
+  ]);
   for (const memberId of memberIds) {
     const writtenDownByNote = writtenDown.get(memberId) ?? new Map<string, number>();
     const own = positiveLots.filter((lot) => lot.memberId === memberId);
-    byMember.set(memberId, { lots: freeCreditLots(own, allocatedById, writtenDownByNote), writtenDownByNote });
+    byMember.set(memberId, {
+      lots: freeCreditLots(own, allocatedById, writtenDownByNote, {
+        deductedByCashCredit: deducted.get(memberId),
+        notelessDeductedCents: notelessDeducted.get(memberId) ?? 0,
+        setAsideByLotId,
+      }),
+      writtenDownByNote,
+    });
   }
   return byMember;
 }

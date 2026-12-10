@@ -22,7 +22,7 @@ import {
 } from "@/config/feature-routes";
 import type { FeatureFlagKey } from "@/config/schema";
 import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs";
-import { hubRoot, type AdminHubPage } from "@/lib/admin-hubs/define";
+import { hubRoot, isHubRootLanding, pathCovers, type AdminHubPage } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
   ADMIN_PAGE_MODULE_GATES,
@@ -87,6 +87,10 @@ const ORACLE_ROUTE_AREAS: ReadonlyArray<{
       "/admin/reports",
       "/admin/subscriptions",
       "/admin/fee-configuration",
+      // GST (ALP-757), added after C2: a new directory, so its reviewed answer
+      // is here. Finance, like its hub: finance:view reads the schedule and
+      // finance:edit posts; saving a period is Full Admin, enforced in its API.
+      "/admin/gst",
     ],
   },
   {
@@ -471,21 +475,16 @@ function twinProbes(page: AdminHubPage): Array<[old: string, hub: string]> {
   return [oldPath, ...probesFor(oldPath)].map((probe) => [probe, twin(probe)]);
 }
 
-/** `candidate` is `root` or sits beneath it, `/`-anchored as every resolver matches. */
-function nestsUnder(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
 const HUB_ROOTS = ADMIN_HUBS.map((hub) => hubRoot(hub.prefix));
 
 /** A generated path that sits beneath a hub's root rather than at an old path. */
 function isHubHalf(path: string): boolean {
-  return HUB_ROOTS.some((root) => path !== root && nestsUnder(path, root));
+  return HUB_ROOTS.some((root) => path !== root && pathCovers(root, path));
 }
 
 /** The route-map entry the resolver takes for a path: the FIRST that matches. */
 function firstMatch(pathname: string) {
-  return ADMIN_ROUTE_MAP.find(({ prefix }) => nestsUnder(oracleNormalize(pathname), prefix));
+  return ADMIN_ROUTE_MAP.find(({ prefix }) => pathCovers(prefix, oracleNormalize(pathname)));
 }
 
 describe("the census covers what it says", () => {
@@ -497,10 +496,25 @@ describe("the census covers what it says", () => {
 
   it("probes every registry page, and nearly every one has a hub path of its own", () => {
     expect(ADMIN_PAGES.length).toBeGreaterThan(100);
-    // Only Home's dashboard is its hub's root, so its hub path is its old path.
-    expect(ADMIN_PAGES.filter((page) => page.hubPath === page.oldPath).map((page) => page.id)).toEqual([
-      "dashboard",
-    ]);
+    // Home's dashboard and each other hub's landing share one path: the hub root.
+    expect(
+      ADMIN_PAGES.filter((page) => page.hubPath === page.oldPath)
+        .map((page) => page.id)
+        .sort(),
+    ).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
   });
 
   it("has an oracle that refuses and admits, rather than one answer for everyone", () => {
@@ -514,7 +528,9 @@ describe("the census covers what it says", () => {
 
 describe("every page's OLD path answers exactly as main's hand-written map did", () => {
   it("for the page, a child, its trailing slash and every directory above it", () => {
-    const drift = ADMIN_PAGES.flatMap((page) =>
+    // Landings are new roots. Their admission is the exact-path rule, which
+    // main's hand-written map did not have, so they are not part of this oracle.
+    const drift = ADMIN_PAGES.filter((page) => !isHubRootLanding(page)).flatMap((page) =>
       [concrete(page.oldPath), ...probesFor(concrete(page.oldPath))].flatMap((probe) =>
         differences(pageLabel(page, probe), actualAnswer(probe), oracleAnswer(probe)),
       ),
@@ -552,7 +568,7 @@ describe("every page's OLD path answers exactly as main's hand-written map did",
 
 describe("every page's HUB path answers exactly as its old path did on main", () => {
   it("for the page, a child, its trailing slash and every directory above it", () => {
-    const drift = ADMIN_PAGES.flatMap((page) =>
+    const drift = ADMIN_PAGES.filter((page) => !isHubRootLanding(page)).flatMap((page) =>
       twinProbes(page).flatMap(([oldProbe, hubProbe]) =>
         differences(
           `${pageLabel(page, hubProbe)} (twin of ${oldProbe})`,
@@ -603,7 +619,7 @@ describe("the route map's order", () => {
         .filter(
           (later) =>
             later.prefix !== earlier.prefix &&
-            nestsUnder(later.prefix, earlier.prefix) &&
+            pathCovers(earlier.prefix, later.prefix) &&
             later.area !== earlier.area,
         )
         .map((later) => `${earlier.prefix} (${earlier.area}) precedes ${later.prefix} (${later.area})`),
@@ -622,13 +638,28 @@ describe("the route map's order", () => {
           inner.prefix !== outer.prefix &&
           outer.prefix !== "/admin" &&
           outer.prefix !== "/api/admin" &&
-          nestsUnder(inner.prefix, outer.prefix) &&
+          pathCovers(outer.prefix, inner.prefix) &&
           inner.area !== outer.area,
       ).map((inner) => inner.prefix),
     );
     expect(nested).toEqual(
       expect.arrayContaining(["/admin/setup/finance", "/admin/settings/setup/finance"]),
     );
+  });
+
+  it("keeps each hub landing from being the first match for a page beneath it", () => {
+    const landings = ADMIN_PAGES.filter((page) => isHubRootLanding(page));
+    expect(landings).toHaveLength(9);
+    const captured = ADMIN_PAGES.filter((page) => !isHubRootLanding(page)).flatMap((page) =>
+      [page.oldPath, page.hubPath].map(concrete).flatMap((pathname) => {
+        const root = landings.find(
+          (landing) => landing.hub === page.hub && pathCovers(landing.hubPath, pathname),
+        );
+        if (!root || pathname === root.hubPath) return [];
+        return firstMatch(pathname)?.prefix === root.hubPath ? [pathname] : [];
+      }),
+    );
+    expect(captured).toEqual([]);
   });
 
   it("catches a shorter prefix moved ahead", () => {
@@ -643,12 +674,26 @@ describe("the route map's order", () => {
 /**
  * The C2 transition, stated structurally as well as behaviourally: the OLD half
  * the generator emits IS main's hand-written page half, entry for entry, plus an
- * explicit `overview` entry for each of the three directories that used to rely
- * on the catch-all (which answers `overview` too). Set equality plus the
+ * explicit `overview` entry for the three directories that used to rely on the
+ * catch-all (which answers `overview` too) and for each hub landing root. Set
+ * equality plus the
  * ordering census means every old path resolves as it did, not just the probes.
  */
 describe("the generated old half is main's hand-written page half", () => {
-  const EXPLICIT_OVERVIEW = ["/admin/ai-diagnostics", "/admin/dashboard", "/admin/testing"];
+  const EXPLICIT_OVERVIEW = [
+    "/admin/ai-diagnostics",
+    "/admin/booking-desk",
+    "/admin/dashboard",
+    "/admin/finance",
+    "/admin/lodge-ops",
+    "/admin/membership",
+    "/admin/messages",
+    "/admin/rules",
+    "/admin/settings",
+    "/admin/system",
+    "/admin/testing",
+    "/admin/website",
+  ];
 
   it("leaves out of the comparison only prefixes of retired pages", () => {
     const retired: readonly string[] = ADMIN_RETIRED_PAGES.map((page) => page.oldPath);
@@ -870,16 +915,11 @@ describe("the Messages & email hub keeps each page's own admission (C8 #4805)", 
   });
 
   it("names every page of the hub, each moved, on its own area's ordinary admission", () => {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "messages" && !isHubRootLanding(page));
     expect(
-      ADMIN_PAGES.filter((page) => page.hub === "messages").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.area,
-        page.flags,
-      ]),
+      pages.map((page) => [page.id, page.oldPath, page.hubPath, page.area, page.flags]),
     ).toEqual(MESSAGES);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "messages")) {
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
     }
@@ -899,13 +939,14 @@ describe("the Messages & email hub keeps each page's own admission (C8 #4805)", 
     }
   });
 
-  it("gives the hub's root no rule, so each hub path resolves through its own page's", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/messages");
-    expect(firstMatch("/admin/messages")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, so each page beneath keeps its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/messages");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/messages")?.prefix).toBe("/admin/messages");
     expect(getRequiredFeaturesForPath("/admin/messages")).toEqual([]);
     for (const [id, oldPath, hubPath, area] of MESSAGES) {
       const entry = firstMatch(concrete(hubPath));
-      expect(entry && nestsUnder(entry.prefix, "/admin/messages") && entry.prefix !== "/admin/messages", id).toBe(true);
+      expect(entry && pathCovers("/admin/messages", entry.prefix) && entry.prefix !== "/admin/messages", id).toBe(true);
       expect(entry?.area, id).toBe(area);
       expect(entry?.prefix, id).toBe(firstMatch(concrete(oldPath))!.prefix.replace(/^\/admin/, "/admin/messages"));
     }
@@ -973,15 +1014,9 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
   });
 
   it("names every page of the hub, each moved, on the bookings area's ordinary admission", () => {
-    expect(
-      ADMIN_PAGES.filter((page) => page.hub === "bookings").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.flags,
-      ]),
-    ).toEqual(BOOKINGS);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "bookings")) {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "bookings" && !isHubRootLanding(page));
+    expect(pages.map((page) => [page.id, page.oldPath, page.hubPath, page.flags])).toEqual(BOOKINGS);
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
       expect(page.area, page.id).toBe("bookings");
@@ -1008,9 +1043,10 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
     }
   });
 
-  it("gives the hub's root no rule, and matching stops at a segment boundary", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/booking-desk");
-    expect(firstMatch("/admin/booking-desk")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, and matching stops at a segment boundary", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/booking-desk");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/booking-desk")?.prefix).toBe("/admin/booking-desk");
     expect(getRequiredFeaturesForPath("/admin/booking-desk")).toEqual([]);
     expect(firstMatch("/admin/book")?.prefix).toBe("/admin/book");
     expect(firstMatch("/admin/bookings")?.prefix).toBe("/admin/bookings");
@@ -1018,7 +1054,7 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
     for (const [id, oldPath, hubPath] of BOOKINGS) {
       const entry = firstMatch(concrete(hubPath));
       expect(
-        entry && nestsUnder(entry.prefix, "/admin/booking-desk") && entry.prefix !== "/admin/booking-desk",
+        entry && pathCovers("/admin/booking-desk", entry.prefix) && entry.prefix !== "/admin/booking-desk",
         id,
       ).toBe(true);
       expect(entry?.area, id).toBe("bookings");
@@ -1181,7 +1217,7 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     admission === "rooms-beds-or" ? ["lodge", "bookings"] : [area];
 
   it("names every page of the hub, each moved, with its own area and admission", () => {
-    const lodge = ADMIN_PAGES.filter((page) => page.hub === "lodge-ops");
+    const lodge = ADMIN_PAGES.filter((page) => page.hub === "lodge-ops" && !isHubRootLanding(page));
     expect(
       lodge.map((page) => [page.id, page.oldPath, page.hubPath, page.area, page.admission, page.flags]),
     ).toEqual(LODGE);
@@ -1248,14 +1284,15 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     }
   });
 
-  it("gives the hub's root no rule, so each hub path resolves through its own page's", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/lodge-ops");
-    expect(firstMatch("/admin/lodge-ops")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, so each page beneath keeps its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/lodge-ops");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/lodge-ops")?.prefix).toBe("/admin/lodge-ops");
     expect(getRequiredFeaturesForPath("/admin/lodge-ops")).toEqual([]);
     for (const [id, oldPath, hubPath, area] of LODGE) {
       const entry = firstMatch(concrete(hubPath));
       expect(
-        entry && nestsUnder(entry.prefix, "/admin/lodge-ops") && entry.prefix !== "/admin/lodge-ops",
+        entry && pathCovers("/admin/lodge-ops", entry.prefix) && entry.prefix !== "/admin/lodge-ops",
         id,
       ).toBe(true);
       expect(entry?.area, id).toBe(area);
@@ -1291,6 +1328,275 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
     ["/api/admin/lodge", "lodge", ["kiosk"]],
     ["/api/admin/roster", "lodge", ["chores"]],
     ["/api/admin/lockers", "membership", ["lockers"]],
+  ] as const)("leaves the API %s on %s", (pathname, area, flags) => {
+    expect(getAdminRouteRequirement(pathname, "GET")).toEqual({ area, level: "view" });
+    expect(getAdminRouteRequirement(pathname, "POST")).toEqual({ area, level: "edit" });
+    expect(getRequiredFeaturesForPath(pathname)).toEqual([...flags]);
+  });
+});
+
+/**
+ * C12 (#4809): every Club settings page lives under `/admin/settings`. Part 1
+ * moved the setup pages and the four setup wizards, part 2 the other nine. The
+ * hub mixes support and finance: Integrations, Finance Setup and the wizards
+ * are finance, the rest support. Club Currency & Locale opens on admission
+ * (any administrator) rather than on its area, and that must not spread to a
+ * neighbour. Alpine Central Server setup needs its module; Google sign-in
+ * setup is deliberately NOT gated by `googleLogin`, so it can be set up and
+ * verified while the module is still off. `/admin/settings` gets no rule of
+ * its own and falls through to `/admin`.
+ */
+describe("the Club settings hub keeps each moved page's own admission (C12 #4809)", () => {
+  type Row = readonly [
+    id: string,
+    oldPath: string,
+    hubPath: string,
+    area: AdminPermissionArea,
+    admission: "area" | "any-admin",
+    flags: readonly FeatureFlagKey[],
+  ];
+  const SETTINGS: readonly Row[] = [
+    ["setup", "/admin/setup", "/admin/settings/setup", "support", "area", []],
+    ["setup-finance", "/admin/setup/finance", "/admin/settings/setup/finance", "finance", "area", []],
+    ["setup-foundations", "/admin/setup/foundations", "/admin/settings/setup/foundations", "support", "area", []],
+    ["modules", "/admin/modules", "/admin/settings/modules", "support", "area", []],
+    ["security", "/admin/security", "/admin/settings/security", "support", "area", []],
+    ["access-roles", "/admin/access-roles", "/admin/settings/access-roles", "support", "area", []],
+    ["privacy-retention", "/admin/privacy-retention", "/admin/settings/privacy-retention", "support", "area", []],
+    ["club-time", "/admin/club-time", "/admin/settings/club-time", "support", "area", []],
+    ["club-format", "/admin/club-format", "/admin/settings/club-format", "support", "any-admin", []],
+    ["environment", "/admin/environment", "/admin/settings/environment", "support", "area", []],
+    ["config-transfer", "/admin/config-transfer", "/admin/settings/config-transfer", "support", "area", []],
+    ["integrations", "/admin/integrations", "/admin/settings/integrations", "finance", "area", []],
+    ["stripe-setup", "/admin/stripe/setup", "/admin/settings/stripe/setup", "finance", "area", []],
+    ["google-setup", "/admin/google/setup", "/admin/settings/google/setup", "finance", "area", []],
+    [
+      "alpine-server-setup",
+      "/admin/alpine-server/setup",
+      "/admin/settings/alpine-server/setup",
+      "finance",
+      "area",
+      ["alpineCentralServer"],
+    ],
+    ["video-meetings-setup", "/admin/video-meetings/setup", "/admin/settings/video-meetings/setup", "finance", "area", []],
+  ];
+  /** The pages only a full administrator is shown: a menu rule, not an admission. */
+  const FULL_ADMIN_ONLY = ["access-roles", "club-time", "environment", "config-transfer"];
+  const AREAS = ADMIN_PERMISSION_AREAS.map((entry) => entry.key);
+
+  const none = (): AdminPermissionInput => ({
+    canLogin: true,
+    accessRoles: [],
+    adminPermissionMatrix: Object.fromEntries(
+      ADMIN_PERMISSION_AREAS.map((entry) => [entry.key, "none"]),
+    ) as AdminPermissionMatrix,
+  });
+  const only = (area: AdminPermissionArea, level: "view" | "edit"): AdminPermissionInput => ({
+    ...none(),
+    adminPermissionMatrix: { ...none().adminPermissionMatrix!, [area]: level },
+  });
+
+  /** Each of the table's pages whose registry entry differs from its row, and how. */
+  function mismatches(pages: readonly AdminHubPage[]): string[] {
+    return SETTINGS.flatMap(([id, oldPath, hubPath, area, admission, flags]) => {
+      const page = pages.find((candidate) => candidate.id === id);
+      if (!page) return [`${id}: missing`];
+      const problems: string[] = [];
+      if (page.hub !== "settings") problems.push(`${id}: hub ${page.hub}`);
+      if (!page.moved) problems.push(`${id}: not moved`);
+      if (page.oldPath !== oldPath || page.hubPath !== hubPath) problems.push(`${id}: paths`);
+      if (page.area !== area) problems.push(`${id}: area ${page.area}, want ${area}`);
+      if (page.admission !== admission) {
+        problems.push(`${id}: admission ${page.admission}, want ${admission}`);
+      }
+      if (page.fullAdminOnly !== FULL_ADMIN_ONLY.includes(id)) {
+        problems.push(`${id}: fullAdminOnly ${page.fullAdminOnly}`);
+      }
+      if (JSON.stringify(page.flags) !== JSON.stringify(flags)) problems.push(`${id}: flags`);
+      return problems;
+    });
+  }
+
+  /**
+   * Each path of `pages`' Club settings entries that the admission rules built
+   * from `pages` would open differently from the table: an `any-admin` page
+   * must be on the any-administrator list at its old and hub path, and no
+   * other page of the hub may be.
+   */
+  function admissionDrift(pages: readonly AdminHubPage[]): string[] {
+    const anyAdmin = buildAdmissionPaths(pages)["any-admin"];
+    return SETTINGS.flatMap(([id, oldPath, hubPath, , admission]) =>
+      [oldPath, hubPath]
+        .filter((pathname) => anyAdmin.includes(pathname) !== (admission === "any-admin"))
+        .map((pathname) => `${id}: ${pathname} is ${admission === "any-admin" ? "not " : ""}open to any administrator`),
+    );
+  }
+
+  it("names all sixteen pages, each moved, on its own area and admission", () => {
+    expect(mismatches(ADMIN_PAGES)).toEqual([]);
+    expect(admissionDrift(ADMIN_PAGES)).toEqual([]);
+    expect(
+      ADMIN_PAGES.filter((page) => page.hub === "settings" && !isHubRootLanding(page)).map((page) => page.id),
+    ).toEqual(SETTINGS.map(([id]) => id));
+  });
+
+  it("marks four pages full-administrator-only in the menu, and no other", () => {
+    expect(
+      ADMIN_PAGES.filter((page) => page.hub === "settings" && page.fullAdminOnly).map((page) => page.id),
+    ).toEqual(FULL_ADMIN_ONLY);
+  });
+
+  it("catches a moved page given the other area (mutation probe)", () => {
+    const pages = ADMIN_PAGES.map((page) =>
+      page.id === "setup-finance" ? { ...page, area: "support" as const } : page,
+    );
+    expect(mismatches(pages)).toEqual(["setup-finance: area support, want finance"]);
+  });
+
+  it("catches Integrations given the support area (mutation probe)", () => {
+    // Integrations holds provider credentials: it is the hub's one finance
+    // page that is not a setup page, among support neighbours.
+    const pages = ADMIN_PAGES.map((page) =>
+      page.id === "integrations" ? { ...page, area: "support" as const } : page,
+    );
+    expect(mismatches(pages)).toEqual(["integrations: area support, want finance"]);
+  });
+
+  it("catches Club Currency & Locale put back on its area, and a neighbour opened to any administrator (mutation probe)", () => {
+    const narrowed = ADMIN_PAGES.map((page) =>
+      page.id === "club-format" ? { ...page, admission: "area" as const } : page,
+    );
+    expect(mismatches(narrowed)).toEqual(["club-format: admission area, want any-admin"]);
+    expect(admissionDrift(narrowed)).toEqual([
+      "club-format: /admin/club-format is not open to any administrator",
+      "club-format: /admin/settings/club-format is not open to any administrator",
+    ]);
+    const widened = ADMIN_PAGES.map((page) =>
+      page.id === "access-roles" ? { ...page, admission: "any-admin" as const } : page,
+    );
+    expect(mismatches(widened)).toEqual(["access-roles: admission any-admin, want area"]);
+    expect(admissionDrift(widened)).toEqual([
+      "access-roles: /admin/access-roles is open to any administrator",
+      "access-roles: /admin/settings/access-roles is open to any administrator",
+    ]);
+  });
+
+  it.each(SETTINGS)(
+    "%s answers at %s and at %s as main did at the old path",
+    (id, oldPath, hubPath, area, admission, flags) => {
+      for (const pathname of [oldPath, hubPath]) {
+        expect(getAdminRouteRequirement(pathname, "GET"), pathname).toEqual({ area, level: "view" });
+        expect(getAdminRouteRequirement(pathname, "POST"), pathname).toEqual({ area, level: "edit" });
+        expect(getRequiredFeaturesForPath(pathname), pathname).toEqual([...flags]);
+        expect(differences(id, actualAnswer(pathname), oracleAnswer(oldPath))).toEqual([]);
+        expect(canOpenAdminPath(none(), pathname), pathname).toBe(false);
+        for (const candidate of AREAS) {
+          if (admission === "any-admin" || candidate === area) {
+            expect(canOpenAdminPath(only(candidate, "view"), pathname), `${pathname} ${candidate}`).toBe(true);
+          } else {
+            expect(canOpenAdminPath(only(candidate, "edit"), pathname), `${pathname} ${candidate}`).toBe(false);
+          }
+        }
+      }
+    },
+  );
+
+  it("admits support and refuses finance at each support page, and the reverse at Integrations", () => {
+    const supportPages = SETTINGS.filter(([, , , area, admission]) => area === "support" && admission === "area");
+    expect(supportPages.map(([id]) => id)).toEqual([
+      "setup",
+      "setup-foundations",
+      "modules",
+      "security",
+      "access-roles",
+      "privacy-retention",
+      "club-time",
+      "environment",
+      "config-transfer",
+    ]);
+    for (const [, oldPath, hubPath] of supportPages) {
+      for (const pathname of [oldPath, hubPath]) {
+        expect(canOpenAdminPath(only("support", "view"), pathname), pathname).toBe(true);
+        expect(canOpenAdminPath(only("finance", "edit"), pathname), pathname).toBe(false);
+      }
+    }
+    for (const pathname of ["/admin/integrations", "/admin/settings/integrations"]) {
+      expect(canOpenAdminPath(only("finance", "view"), pathname), pathname).toBe(true);
+      expect(canOpenAdminPath(only("support", "edit"), pathname), pathname).toBe(false);
+    }
+  });
+
+  it("opens Club Currency & Locale to a viewer of any one area at both paths, and no neighbour with it", () => {
+    for (const pathname of ["/admin/club-format", "/admin/settings/club-format"]) {
+      expect(ANY_ADMIN_ADMISSION_PATHS, pathname).toContain(pathname);
+      for (const candidate of AREAS) {
+        expect(canOpenAdminPath(only(candidate, "view"), pathname), `${pathname} ${candidate}`).toBe(true);
+      }
+    }
+    // The admission is Club Currency & Locale's alone: holding some other area,
+    // even at edit, opens none of Setup, Integrations or Access Roles.
+    const neighbours: ReadonlyArray<readonly [AdminPermissionArea, readonly string[]]> = [
+      ["support", ["/admin/setup", "/admin/settings/setup"]],
+      ["finance", ["/admin/integrations", "/admin/settings/integrations"]],
+      ["support", ["/admin/access-roles", "/admin/settings/access-roles"]],
+    ];
+    for (const [own, pathnames] of neighbours) {
+      for (const pathname of pathnames) {
+        expect(ANY_ADMIN_ADMISSION_PATHS, pathname).not.toContain(pathname);
+        for (const candidate of AREAS.filter((key) => key !== own)) {
+          expect(canOpenAdminPath(only(candidate, "edit"), pathname), `${pathname} ${candidate}`).toBe(false);
+        }
+      }
+    }
+    // Nor does the hub root, or a path that only shares the page's spelling.
+    // Integrations is a finance page, and Club Currency is any-admin. Neither
+    // opens the Club settings root for a finance-only officer (#2984).
+    expect(canOpenAdminPath(only("finance", "edit"), "/admin/settings/club-format-x")).toBe(false);
+    expect(canOpenAdminPath(only("finance", "edit"), "/admin/settings")).toBe(false);
+  });
+
+  it("matches Finance Setup ahead of Setup, at both paths", () => {
+    expect(firstMatch("/admin/setup/finance")?.area).toBe("finance");
+    expect(firstMatch("/admin/settings/setup/finance")?.area).toBe("finance");
+    expect(firstMatch("/admin/setup/foundations")?.area).toBe("support");
+    expect(firstMatch("/admin/settings/setup/foundations")?.area).toBe("support");
+  });
+
+  it("gives the hub's root the landing's overview rule, which grants nothing of its own", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/settings");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/settings")?.prefix).toBe("/admin/settings");
+    expect(getRequiredFeaturesForPath("/admin/settings")).toEqual([]);
+  });
+
+  it("gates Alpine Central Server setup on its module at both paths, and Google sign-in setup on none", () => {
+    for (const pathname of [
+      "/admin/alpine-server/setup",
+      "/admin/settings/alpine-server/setup",
+      "/admin/settings/alpine-server",
+    ]) {
+      expect(getRequiredFeaturesForPath(pathname), pathname).toEqual(["alpineCentralServer"]);
+    }
+    for (const pathname of ["/admin/google/setup", "/admin/settings/google/setup"]) {
+      expect(getRequiredFeaturesForPath(pathname), pathname).toEqual([]);
+    }
+    expect(getRequiredFeaturesForPath("/admin/settings/alpine-server-extra")).toEqual([]);
+  });
+
+  it.each([
+    ["/api/admin/setup", "support", []],
+    ["/api/admin/setup/progress", "support", []],
+    ["/api/admin/setup/provider-test", "support", []],
+    ["/api/admin/integrations", "finance", []],
+    ["/api/admin/integrations/credentials", "finance", []],
+    ["/api/admin/integrations/google/status", "finance", []],
+    ["/api/admin/integrations/google/verify/start", "finance", []],
+    ["/api/admin/integrations/stripe/status", "finance", []],
+    ["/api/admin/integrations/mirotalk", "finance", []],
+    ["/api/admin/alpine-server/settings", "finance", ["alpineCentralServer"]],
+    ["/api/admin/modules", "support", []],
+    ["/api/admin/security", "support", []],
+    ["/api/admin/club-format", "support", []],
   ] as const)("leaves the API %s on %s", (pathname, area, flags) => {
     expect(getAdminRouteRequirement(pathname, "GET")).toEqual({ area, level: "view" });
     expect(getAdminRouteRequirement(pathname, "POST")).toEqual({ area, level: "edit" });
@@ -1355,16 +1661,10 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
   });
 
   it("names every page of the hub, each moved, on ordinary membership admission", () => {
-    expect(ADMIN_PAGES.filter((page) => page.hub === "members")).toHaveLength(16);
-    expect(
-      ADMIN_PAGES.filter((page) => page.hub === "members").map((page) => [
-        page.id,
-        page.oldPath,
-        page.hubPath,
-        page.flags,
-      ]),
-    ).toEqual(MEMBERS);
-    for (const page of ADMIN_PAGES.filter((candidate) => candidate.hub === "members")) {
+    const pages = ADMIN_PAGES.filter((page) => page.hub === "members" && !isHubRootLanding(page));
+    expect(pages).toHaveLength(16);
+    expect(pages.map((page) => [page.id, page.oldPath, page.hubPath, page.flags])).toEqual(MEMBERS);
+    for (const page of pages) {
       expect(page.moved, page.id).toBe(true);
       expect(page.admission, page.id).toBe("area");
       expect(page.area, page.id).toBe("membership");
@@ -1392,9 +1692,10 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
     }
   });
 
-  it("gives the hub's root no rule, and keeps the induction gate on induction alone", () => {
-    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/membership");
-    expect(firstMatch("/admin/membership")?.prefix).toBe("/admin");
+  it("gives the hub's root the landing's overview rule, and keeps the induction gate on induction alone", () => {
+    const root = ADMIN_ROUTE_MAP.find(({ prefix }) => prefix === "/admin/membership");
+    expect(root?.area).toBe("overview");
+    expect(firstMatch("/admin/membership")?.prefix).toBe("/admin/membership");
     expect(getRequiredFeaturesForPath("/admin/membership")).toEqual([]);
     expect(getRequiredFeaturesForPath("/admin/membership/induction")).toEqual(["induction"]);
     expect(getRequiredFeaturesForPath("/admin/membership/members")).toEqual([]);
@@ -1409,7 +1710,7 @@ describe("the Members hub keeps each page's own admission (C9 #4806)", () => {
     }
     for (const [id, oldPath, hubPath] of MEMBERS) {
       const entry = firstMatch(concrete(hubPath));
-      expect(entry && nestsUnder(entry.prefix, "/admin/membership") && entry.prefix !== "/admin/membership", id).toBe(
+      expect(entry && pathCovers("/admin/membership", entry.prefix) && entry.prefix !== "/admin/membership", id).toBe(
         true,
       );
       expect(entry?.area, id).toBe("membership");

@@ -1,4 +1,5 @@
-import { assertEditQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
@@ -37,6 +38,7 @@ import {
   QUOTE_PRICED_EDIT_BLOCK_MESSAGE,
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
 // Pure readers of the request, imported from their home rather than the barrel
 // so a test that stubs the barrel's pipeline still reads the request for real.
@@ -76,7 +78,7 @@ import type { HostingCoverageLinkedMoveInput } from "@/lib/adult-member-hosting-
 import logger from "@/lib/logger";
 import {
   createBookingModificationCredit,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import {
   CreditElectionNotAllowedError,
@@ -662,7 +664,7 @@ export async function modifyBookingBatch({
     assertFinishedStayCorrectionCall({
       hasCallerTransaction: Boolean(callerTx && preTransaction),
       actorRole: actor.role,
-      adminOverride: Boolean(input.adminOverride),
+      adminOverride: Boolean(input.adminOverride), quotedFigures: input.quotedFigures !== undefined, // #5516 review: none on a correction
     });
   }
   if (callerTx && !preTransaction) {
@@ -830,13 +832,12 @@ export async function modifyBookingBatch({
       include: {
         ...EDIT_DOOR_BOOKING_INCLUDE,
         // Per-night sets (issue #713): preserve unedited guests' gaps and
-        // re-sync edited guests' nights. Deterministic order (#2266 MED-4):
-        // pricing, promo targeting and the client's guest list must all agree
-        // on guest order, so never rely on the planner's unordered scan. Only
-        // this door orders guests; the shared include deliberately does not.
+        // re-sync edited guests' nights. Order is the document order (#2266):
+        // pricing, promo targeting and the guest list agree on it. The shared
+        // include deliberately has none.
         guests: {
           ...EDIT_DOOR_BOOKING_INCLUDE.guests,
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
         },
       },
     });
@@ -997,6 +998,7 @@ export async function modifyBookingBatch({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
 
     // #2363: this is the live member/admin edit surface, so the minimum-stay
     // policy is enforced on the SAVE and not only advised on the preview. It
@@ -1393,13 +1395,11 @@ export async function modifyBookingBatch({
       db: tx,
       todayAtClub: moneyTierDay,
     });
-    // #4924 (`INV-MOD-062`): the save settles only the figures the member was
-    // shown. Compared on the post-lock re-read, after every figure is final and
-    // before anything leaves the transaction: the promo writes above roll back
+    // #4924, #5516 (`INV-MOD-062`, `INV-MOD-064`): the save settles only the figures the
+    // member was shown, price and split. Compared on the post-lock re-read, after every figure
+    // is final and before anything leaves the transaction: the promo writes above roll back
     // with the refusal, and nothing durable or external has run yet.
-    // `netChargeCents` is the pre-offset figure the preview reports.
-    const quotedFigures = { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents };
-    assertEditQuotedFigures(input.quotedFigures, quotedFigures);
+    const quotedFigures = await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub: moneyTierDay, quoted: input.quotedFigures });
     if (settlementOptions?.requiresSettlementMethod && !input.settlementMethod) {
       throw new BookingModificationSettlementMethodRequiredError();
     }
@@ -1478,7 +1478,8 @@ export async function modifyBookingBatch({
       rosterDatesAlreadyLocked: true,
     });
 
-    const payments = await applyPaymentAdjustments(tx, {
+    // #5516 (`INV-MOD-064`): the give-back's own locked re-read is held to the bound figure too.
+    const payments = settledAsQuoted(input.quotedFigures && quotedFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -1494,8 +1495,8 @@ export async function modifyBookingBatch({
       // #3954 x #3750: recorded once, below, by `recordFinishedStayFeeOwed`.
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
-      ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
-    });
+      ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}), journal: preparation.journal,
+    }));
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
       // the pay steps read it, claimed against the invoice link this edit read
@@ -1514,7 +1515,7 @@ export async function modifyBookingBatch({
       newFinalPriceCents,
       // Include this edit's recorded fee: the payment snapshot predates settlement.
       feeRecordedByThisEditCents: feeAddedToAmountOwed ? changeFeeCents : payments.feeRecordedHereCents,
-      format,
+      format, journal: preparation.journal,
       guestsForPricing: guestPlan.guestsForPricing,
       skipBookingLifecycleRules: dates.skipBookingLifecycleRules,
       reviewUpdate: guestPlan.reviewUpdate,
@@ -1610,11 +1611,10 @@ export async function modifyBookingBatch({
     }
 
     /**
-     * #3530: the lines behind `priceDiffCents`. BEFORE is the guest snapshot
-     * this transaction loaded, in memory; AFTER is the guest rows the edit has
-     * just WRITTEN, re-read here so identity, category, rate and every night's
-     * price are exactly what landed - no index alignment with the plan's
-     * ordering to get wrong. A price-preserving edit stores none.
+     * #3530: the lines behind `priceDiffCents`. BEFORE is the in-memory snapshot;
+     * AFTER is the rows just written, re-read in document order so identity,
+     * category, rate and each night's price are what landed, not an index into
+     * the plan. A price-preserving edit stores none.
      */
     const { priceLines, sides: pricingSides } =
       promoFiguresStubbedHere
@@ -1626,6 +1626,7 @@ export async function modifyBookingBatch({
               // a failure here stores no lines and fails no edit.
               const writtenGuests = await tx.bookingGuest.findMany({
                 where: { bookingId },
+                orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
                 select: {
                   id: true,
                   firstName: true,
@@ -1854,9 +1855,8 @@ export async function modifyBookingBatch({
         payments.accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
-        booking.payment?.id,
+        undefined, tx, // re-enters the owner key taken above
+        booking.payment?.id, preparation.journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }
     // #3653, #4992: the card refund this edit owes (an organiser's, or the member's
@@ -2002,7 +2002,6 @@ export async function modifyBookingBatch({
       paymentStatus: booking.payment?.status ?? null,
       paymentSource: booking.payment?.source ?? null,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid, primaryInvoiceBillsIncrease: payments.primaryInvoiceBillsIncrease, // #5288
       supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
@@ -2464,7 +2463,6 @@ async function dispatchBatchPostTransactionSideEffects({
     billedToOrganiserCents: result.billedToOrganiserCents, // #4299
     unpaidAskCancelled: result.unpaidAskCancelled,
     paymentReference: result.paymentReference,
-    xeroInvoiceNumber: result.xeroInvoiceNumber,
     // #2390: if a usage cap stopped the promotion reaching somebody this edit
     // added, the email says so in the same words the member saw on screen.
     promoCoverageNote: result.promoCoverage?.message ?? null,

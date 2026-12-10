@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import type { OwnMoneyDocumentNotice, OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { useSession } from "next-auth/react"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
@@ -11,15 +13,17 @@ import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
-import { Radio } from "@/components/ui/radio"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  ADMIN_CREDIT_GRANT_ACCOUNTS,
-  adminCreditGrantAccountLabel,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
+  adjustmentApprovalBlock,
+  adjustmentSourceLabel,
+  ownMoneyConfirmationForNotice,
+  OWN_MONEY_RECEIPT_STATUS_LABEL,
   type AdminCreditGrantAccount,
+  type OwnMoneyReceiptAccount,
 } from "@/lib/admin-credit-grant-account"
 import { formatAdminName } from "@/lib/admin-member-detail-helpers"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input"
 import { useClubTime } from "@/components/club-time-provider"
 import { formatPayloadInstantDate } from "../../../../_lib/payload-instant"
@@ -27,10 +31,12 @@ import { formatCents, formatSignedCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
 import type {
   CreditHistoryItem,
+  OwnMoneyReceiptAccountCodes,
   PendingCreditAdjustmentItem,
   PendingCreditDeductionCorrectionItem,
 } from "../_types"
 import { PendingCreditCorrections } from "./pending-credit-corrections"
+import { GrantAccountChoice, OwnMoneyReceiptChoice } from "./credit-grant-account-choice"
 
 interface MemberCreditCardProps {
   creditBalance: number
@@ -39,6 +45,9 @@ interface MemberCreditCardProps {
   creditError: string
   pendingAdjustmentRequests: PendingCreditAdjustmentItem[]
   pendingCorrections: PendingCreditDeductionCorrectionItem[]
+  /** #5527: each receipt account's Xero code, or null while unmapped. */
+  ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes
+  ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   cancellingCorrectionId: string | null
   onCancelCorrection: (correctionId: string) => void
   reviewingAdjustmentId: string | null
@@ -50,8 +59,8 @@ interface MemberCreditCardProps {
   onToggleAdjustmentForm: () => void
   onChangeAdjustmentAmount: (value: string) => void
   onChangeAdjustmentDescription: (value: string) => void
-  onSubmitAdjustment: (grantAccount: AdminCreditGrantAccount | null) => void
-  onReviewAdjustment: (requestId: string, decision: "APPROVE" | "REJECT") => void
+  onSubmitAdjustment: (grantAccount: AdminCreditGrantAccount | null, ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null) => void
+  onReviewAdjustment: (requestId: string, decision: "APPROVE" | "REJECT", confirmation?: OwnMoneyGrantConfirmation) => void
   className?: string
 }
 
@@ -62,6 +71,8 @@ export function MemberCreditCard({
   creditError,
   pendingAdjustmentRequests,
   pendingCorrections,
+  ownMoneyReceiptAccounts,
+  ownMoneyDocumentNotice,
   cancellingCorrectionId,
   onCancelCorrection,
   reviewingAdjustmentId,
@@ -95,11 +106,18 @@ export function MemberCreditCard({
   // view-only finance admin sees the balance but cannot request/approve (#1997).
   const canEditFinance = useAdminAreaEditAccess("finance")
   const [grantAccount, setGrantAccount] = useState<AdminCreditGrantAccount | null>(null)
+  // #5527: where a member's own money arrived; the app records the Xero receipt there on approval.
+  const [receiptAccount, setReceiptAccount] = useState<OwnMoneyReceiptAccount | null>(null)
+  const [confirmations, setConfirmations] = useState<Record<string, OwnMoneyGrantConfirmation>>({})
   const adjustmentCents = parseSignedDecimalDollarsToCents(adjustmentAmount)
   const asksForAccount = adjustmentCents !== null && adjustmentCents > 0
+  const asksForReceipt = asksForAccount && grantAccount === "MEMBER_OWN_MONEY"
   useEffect(() => {
     if (!showAdjustmentForm || !asksForAccount) setGrantAccount(null)
   }, [showAdjustmentForm, asksForAccount])
+  useEffect(() => {
+    if (!asksForReceipt) setReceiptAccount(null)
+  }, [asksForReceipt])
 
   return (
     <Card id="account-credit" className={className}>
@@ -132,7 +150,7 @@ export function MemberCreditCard({
           <div className="mb-4 p-4 border border-border rounded-md bg-muted space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label htmlFor="adj-amount">Amount ($)</Label>
+                <Label htmlFor="adj-amount">{amountFieldLabel("Amount", format)}</Label>
                 <MoneyInput
                   id="adj-amount"
                   value={adjustmentAmount}
@@ -155,36 +173,19 @@ export function MemberCreditCard({
                 />
               </div>
             </div>
-            {asksForAccount && (
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-medium">Xero account</legend>
-                {ADMIN_CREDIT_GRANT_ACCOUNTS.map((account) => (
-                  <label
-                    key={account}
-                    htmlFor={`adj-grant-account-${account}`}
-                    className="flex items-start gap-2 text-sm"
-                  >
-                    <Radio
-                      id={`adj-grant-account-${account}`}
-                      name="adj-grant-account"
-                      className="mt-0.5"
-                      value={account}
-                      checked={grantAccount === account}
-                      onChange={() => setGrantAccount(account)}
-                    />
-                    <span>{adminCreditGrantAccountLabel(account)}</span>
-                  </label>
-                ))}
-              </fieldset>
+            {asksForAccount && <GrantAccountChoice value={grantAccount} onChange={setGrantAccount} />}
+            {asksForReceipt && (
+              <OwnMoneyReceiptChoice value={receiptAccount} onChange={setReceiptAccount} accountCodes={ownMoneyReceiptAccounts} />
             )}
+            {asksForReceipt && <OwnMoneyGrantDocuments notice={ownMoneyDocumentNotice} />}
             <p className="text-xs text-muted-foreground">
               A different admin must approve this request before the member&apos;s credit balance changes.
             </p>
             <ViewOnlyActionButton
               canEdit={canEditFinance}
               size="sm"
-              onClick={() => onSubmitAdjustment(asksForAccount ? grantAccount : null)}
-              disabled={adjustmentSaving || (asksForAccount && grantAccount === null)}
+              onClick={() => onSubmitAdjustment(asksForAccount ? grantAccount : null, asksForReceipt ? receiptAccount : null)}
+              disabled={adjustmentSaving || (asksForAccount && grantAccount === null) || (asksForReceipt && receiptAccount === null)}
             >
               {adjustmentSaving ? "Saving..." : "Submit for Approval"}
             </ViewOnlyActionButton>
@@ -220,7 +221,8 @@ export function MemberCreditCard({
                     {pendingAdjustmentRequests.map((item) => {
                       const isOwnRequest = currentAdminId === item.requestedBy.id
                       const isReviewing = reviewingAdjustmentId === item.id
-                      const accountMissing = item.amountCents > 0 && !item.grantAccount
+                      // #5527: a request from before receipts, or one with no account, can only be rejected.
+                      const approvalBlock = adjustmentApprovalBlock(item)
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
@@ -231,25 +233,34 @@ export function MemberCreditCard({
                           >{formatSignedCents(item.amountCents, format)}</TableCell>
                           <TableCell className="text-sm text-muted-foreground max-w-[260px] truncate">{item.description}</TableCell>
                           <TableCell className="text-sm max-w-[220px]">
-                            {item.amountCents > 0
-                              ? item.grantAccount
-                                ? adminCreditGrantAccountLabel(item.grantAccount)
-                                : GRANT_ACCOUNT_MISSING_MESSAGE
-                              : "—"}
+                            {adjustmentSourceLabel(item) ?? "—"}
+                            {approvalBlock && approvalBlock !== adjustmentSourceLabel(item) ? (
+                              <span className="block text-xs text-warning-11">{approvalBlock}</span>
+                            ) : null}
                           </TableCell>
                           <TableCell className="text-sm">{formatAdminName(item.requestedBy)}</TableCell>
                           <TableCell className="text-right">
+                            {item.ownMoneyReceiptAccount && (
+                              <OwnMoneyGrantDocuments
+                                notice={ownMoneyDocumentNotice}
+                                confirmation={confirmations[item.id]}
+                                onConfirm={isOwnRequest ? undefined : (confirmation) => setConfirmations((current) => ({ ...current, [item.id]: confirmation }))}
+                                disabled={!canEditFinance || isReviewing}
+                              />
+                            )}
                             {isOwnRequest ? (
                               <span className="text-xs text-warning-11">Needs another admin</span>
                             ) : (
                               <div className="flex items-center justify-end gap-2">
-                                {!accountMissing && (
+                                {!approvalBlock && (
                                   <ViewOnlyActionButton
                                     canEdit={canEditFinance}
                                     size="sm"
                                     variant="outline"
                                     disabled={isReviewing}
-                                    onClick={() => onReviewAdjustment(item.id, "APPROVE")}
+                                    onClick={() => ownMoneyDocumentNotice && item.ownMoneyReceiptAccount
+                                      ? onReviewAdjustment(item.id, "APPROVE", ownMoneyConfirmationForNotice(ownMoneyDocumentNotice, confirmations[item.id]))
+                                      : onReviewAdjustment(item.id, "APPROVE")}
                                   >
                                     {isReviewing ? "Working..." : "Approve"}
                                   </ViewOnlyActionButton>
@@ -292,25 +303,19 @@ export function MemberCreditCard({
                     <TableRow key={item.id}>
                       <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
                       <TableCell>
-                        <Badge
-                          variant="secondary"
-                          className={
-                            item.type === "CANCELLATION_REFUND" || item.type === "BOOKING_MODIFICATION_REFUND"
-                              ? "bg-warning-3 text-warning-11 border-warning-6"
-                              : item.type === "ADMIN_ADJUSTMENT"
-                                ? "bg-info-3 text-info-11 border-info-6"
-                                : "bg-cat1-3 text-cat1-11 border-cat1-6"
-                          }
-                        >
-                          {item.type === "BOOKING_MODIFICATION_REFUND"
-                            ? "BOOKING CHANGE CREDIT"
-                            : item.type.replace(/_/g, " ")}
-                        </Badge>
+                        <CreditHistoryBadge type={item.type} />
                       </TableCell>
                       <TableCell
                         className={`font-medium ${item.amountCents > 0 ? "text-success-11" : "text-danger-11"}`}
                       >{formatSignedCents(item.amountCents, format)}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{item.description}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground max-w-[200px]">
+                        <span className="block truncate">{item.description}</span>
+                        {item.receiptStatus ? (
+                          <span className={`block text-xs ${item.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : item.receiptStatus === "WAITING" ? "text-warning-11" : "text-muted-foreground"}`}>
+                            {OWN_MONEY_RECEIPT_STATUS_LABEL[item.receiptStatus]}
+                          </span>
+                        ) : null}
+                      </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {item.type === "ADMIN_ADJUSTMENT" && (item.requestedBy || item.approvedBy) ? (
                           <div className="space-y-1">
@@ -352,5 +357,24 @@ export function MemberCreditCard({
         )}
       </CardContent>
     </Card>
+  )
+}
+
+function CreditHistoryBadge({ type }: Pick<CreditHistoryItem, "type">) {
+  return (
+    <Badge
+      variant="secondary"
+      className={
+        type === "CANCELLATION_REFUND" || type === "BOOKING_MODIFICATION_REFUND"
+          ? "bg-warning-3 text-warning-11 border-warning-6"
+          : type === "ADMIN_ADJUSTMENT"
+            ? "bg-info-3 text-info-11 border-info-6"
+            : "bg-cat1-3 text-cat1-11 border-cat1-6"
+      }
+    >
+      {type === "BOOKING_MODIFICATION_REFUND"
+        ? "BOOKING CHANGE CREDIT"
+        : type.replace(/_/g, " ")}
+    </Badge>
   )
 }

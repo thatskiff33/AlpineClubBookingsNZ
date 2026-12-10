@@ -58,6 +58,11 @@ import {
   hasFinanceViewerAccess,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
+import {
+  previewPermissionInput,
+  readHonouredAdminPreview,
+  type HonouredAdminPreview,
+} from "@/lib/admin-preview";
 import { recordAuthBounce } from "@/lib/auth-diagnostics";
 import { buildLoginPath } from "@/lib/auth-redirect";
 import { auth } from "@/lib/auth";
@@ -101,7 +106,15 @@ export interface AdmittedAdmin {
    * components and cannot resolve database-backed role definitions themselves.
    */
   permissionMatrix: AdminPermissionMatrix;
+  /**
+   * False during a preview, so the sidebar and palette offer the previewed
+   * role. `actorIsFullAdmin` stays the signed-in Full Admin, which is who
+   * may start and end the preview.
+   */
   isFullAdmin: boolean;
+  actorIsFullAdmin: boolean;
+  /** Set only while a preview is honoured. Null leaves every surface as the actor. */
+  preview: HonouredAdminPreview | null;
   /** The sidebar menus this member's roles give them (#108), default first. */
   adminNavPanels: AdminNavPanelKey[];
   /** CSP nonce for this response, or undefined when middleware set none. */
@@ -201,6 +214,17 @@ export async function guardAdminLayout(
     };
   }
 
+  const preview = await readHonouredAdminPreview(session.user.id);
+  const subject = preview ? previewPermissionInput(preview) : null;
+  if (subject && !canOpenAdminPath(subject, requestedForGuard)) {
+    return {
+      outcome: "redirect",
+      destination: getFirstAccessibleAdminHref(subject) ?? "/admin/dashboard",
+    };
+  }
+
+  const effective = subject ?? member;
+  const actorIsFullAdmin = isFullAdmin(member);
   return {
     outcome: "admitted",
     member,
@@ -208,14 +232,16 @@ export async function guardAdminLayout(
       name: session.user.name ?? "Admin",
       email: session.user.email ?? "",
       role: member.role,
-      canAccessAdmin: hasAdminPortalAccess(member),
-      canAccessFinance: hasFinanceViewerAccess(member),
+      canAccessAdmin: hasAdminPortalAccess(effective),
+      canAccessFinance: hasFinanceViewerAccess(effective),
       isHutLeader: false,
       isStayingGuest: false,
     },
-    permissionMatrix: getAdminPermissionMatrix(member),
-    isFullAdmin: isFullAdmin(member),
-    adminNavPanels: resolveMemberAdminNavPanels(member),
+    permissionMatrix: preview ? preview.matrix : getAdminPermissionMatrix(member),
+    isFullAdmin: preview ? false : actorIsFullAdmin,
+    actorIsFullAdmin,
+    preview,
+    adminNavPanels: resolveMemberAdminNavPanels(effective),
     nonce: requestHeaders.get(CSP_NONCE_HEADER) ?? undefined,
     showOnboardingWizard: shouldShowMemberOnboarding(member),
     requestedPath: requestedForGuard,

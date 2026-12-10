@@ -68,6 +68,7 @@ const mocks = vi.hoisted(() => ({
   createXeroCardRefundReversalInvoice: vi.fn(),
   recordAdditionalCaptureReceipt: vi.fn(),
   createAdminGrantCreditNote: vi.fn(),
+  createOwnMoneyOverpayment: vi.fn(),
   completeAdminCreditDeductionCorrection: vi.fn(),
   createAgeUpCredit: vi.fn(),
   syncOrganisationContactDetails: vi.fn(),
@@ -310,6 +311,10 @@ vi.mock("@/lib/organisation-xero-contact-details", () => ({
 vi.mock("@/lib/xero-admin-grant-credit-note", () => ({
   createAdminGrantCreditNote: mocks.createAdminGrantCreditNote,
 }));
+// #5527: the member's-own-money receipt worker, reached through the admin-credit dispatch.
+vi.mock("@/lib/xero-own-money-overpayment", () => ({
+  createOwnMoneyOverpayment: mocks.createOwnMoneyOverpayment,
+}));
 vi.mock("@/lib/xero-admin-credit-deduction-correction", () => ({
   completeAdminCreditDeductionCorrection: mocks.completeAdminCreditDeductionCorrection,
 }));
@@ -417,6 +422,8 @@ import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import { NAMES_NO_QUEUE_TYPE } from "@/lib/xero-stuck-queued-request";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { storedInvoiceRequestLines } from "@/lib/xero-json";
+import { earlierAttemptSentOtherLineTax } from "@/lib/xero-line-tax-mismatches";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 describe("enqueueXeroEntranceFeeInvoiceOperation", () => {
@@ -1458,6 +1465,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 5000,
           watermarkCents: 5000,
+          // #4322: a bank transfer's canonical note is payment-wide, so it is stamped at enqueue.
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1620,6 +1629,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1648,6 +1658,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 8000,
+          neverReceivedExcludedAtSizing: true,
           refundMethod: "card",
           paymentIntentId: "pi_late",
           documentDate: "2026-06-12",
@@ -1734,6 +1745,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
           queueType: "REFUND_CREDIT_NOTE",
           refundAmountCents: 3000,
           watermarkCents: 4000,
+          neverReceivedExcludedAtSizing: true,
         },
       })
     );
@@ -1895,6 +1907,8 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         }),
       }),
     );
+    // A close names what it answers, so it is not stamped as a payment-wide note (#4322).
+    expect(mocks.startXeroSyncOperation.mock.calls.at(-1)?.[0].requestPayload).not.toHaveProperty("neverReceivedExcludedAtSizing");
     // The single-note branch would have written the Payment row (no mock here).
     expect(mocks.findCanonicalPaymentRefundCreditNote).toHaveBeenCalled();
   });
@@ -1999,7 +2013,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
         expect.objectContaining({
           correlationKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
           idempotencyKey: "payment:payment_1:refund-credit-note:3500:v2:review-task:task_1",
-          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1" },
+          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2500, watermarkCents: 3500, refundMethod: "internet-banking", reviewTaskId: "task_1", neverReceivedExcludedAtSizing: true },
         })
       );
     });
@@ -2026,6 +2040,7 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
             refundMethod: "internet-banking",
             noteWording: "cash",
             reviewTaskId: "task_1",
+            neverReceivedExcludedAtSizing: true,
           },
         })
       );
@@ -2696,7 +2711,9 @@ describe("processQueuedXeroOutboxOperations", () => {
       NOT: NAMES_NO_QUEUE_TYPE,
     });
     // #4299, #4369, #4431, #5241, #5245, #5190 and #5204: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, an age-up credit, and the overpayment return.
-    expect(args.where.queueType.in).toHaveLength(25);
+    // #5527 adds the member's-own-money receipt.
+    expect(args.where.queueType.in).toHaveLength(26);
+    expect(args.where.queueType.in).toContain("OWN_MONEY_OVERPAYMENT");
     expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
     expect(args.where.queueType.in).toContain("APPLIED_CREDIT_CASH_RETURN");
     expect(args.where.queueType.in).toContain("ORGANISER_EXTRA_ADJUSTMENT");
@@ -3109,6 +3126,7 @@ describe("processQueuedXeroOutboxOperations", () => {
     expect(mocks.createXeroInvoiceForBooking).toHaveBeenCalledWith("booking_1", {
       createdByMemberId: "admin_1",
       syncOperation: xeroClaim("op_booking_1"),
+      allocationWaitReturnsToQueue: true,
     });
   });
 
@@ -4120,6 +4138,25 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.createAdminGrantCreditNote,
     },
+    // #5527: a member's own money recorded as a Xero receive overpayment, frozen at approval.
+    OWN_MONEY_OVERPAYMENT: {
+      op: {
+        id: "op_own_money_1",
+        localId: "credit_2",
+        localModel: "MemberCredit",
+        createdByMemberId: "admin_1",
+        requestPayload: {
+          queueType: "OWN_MONEY_OVERPAYMENT",
+          memberCreditId: "credit_2",
+          amountCents: 30000,
+          receiptAccount: "MEMBER_RECEIPTS_BANK",
+          bankAccountCode: "090",
+          receivedOn: "2026-07-01",
+          approvedContactId: null,
+        },
+      },
+      handler: mocks.createOwnMoneyOverpayment,
+    },
     // #5241: the correction row is the anchor; the payload names it.
     ADMIN_CREDIT_DEDUCTION_CORRECTION: {
       op: {
@@ -4185,6 +4222,7 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.voidXeroInvoiceForCancelledGroupSettlement.mockResolvedValue(undefined);
     mocks.createXeroMembershipSubscriptionInvoice.mockResolvedValue("inv");
     mocks.createAdminGrantCreditNote.mockResolvedValue(undefined);
+    mocks.createOwnMoneyOverpayment.mockResolvedValue(undefined);
     mocks.completeAdminCreditDeductionCorrection.mockResolvedValue(undefined);
     mocks.createAgeUpCredit.mockResolvedValue(undefined);
     mocks.syncOrganisationContactDetails.mockResolvedValue(undefined);
@@ -6013,6 +6051,23 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
         correlationKey: "booking-mod:mod_1:supplementary-invoice:23000:0:v1",
       },
     });
+  });
+
+  it("keeps the request an earlier attempt stored: the marker that it may be in Xero (`INV-INT-041`), whose lines bill the old amount and so never count as an earlier attempt under the new key (#5473)", async () => {
+    const earlier = waitingOperation();
+    const oldLines = [{ description: "old amount", quantity: 1, unitAmount: 200 }];
+    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: oldLines }] } }]);
+
+    await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 });
+
+    const written = mocks.updateManyOperation.mock.calls.at(-1)?.[0]?.data?.requestPayload as Record<string, unknown>;
+    expect(written).toMatchObject({ priceDiffCents: 23000, paymentIntentId: "pi_additional_1", invoices: [{ lineItems: oldLines }] });
+    const { storedLines } = storedInvoiceRequestLines(written);
+    expect(storedLines).toEqual(oldLines);
+    // The restated send bills 230.00 with the journal's tax; the kept lines bill 200.00 and sent none.
+    const restated = [{ description: "new amount", quantity: 1, unitAmount: 230, taxAmount: 30 }];
+    expect(earlierAttemptSentOtherLineTax([{ lines: storedLines!, outcome: "UNKNOWN" }], restated)).toBe(false);
+    expect(earlierAttemptSentOtherLineTax([{ lines: [{ ...oldLines[0]!, unitAmount: 230 }], outcome: "UNKNOWN" }], restated)).toBe(true);
   });
 
   it("only looks at operations that have not run yet", async () => {

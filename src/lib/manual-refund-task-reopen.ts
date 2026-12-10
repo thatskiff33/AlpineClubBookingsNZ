@@ -13,6 +13,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
@@ -30,6 +31,7 @@ import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refu
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
+import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
  * #3498 (owner decision D2, epic #2797): put a DISMISSED money task back in the
@@ -82,8 +84,10 @@ import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
  *
  * ## What it deliberately does NOT do
  *
- * It moves no money, writes no allocation, sends no email, touches no provider,
- * and does not re-price the booking. The closure's own `note` is left exactly as
+ * It takes and pays no money, writes no allocation, sends no email, touches no
+ * provider, and does not re-price the booking. What it does undo is the
+ * dismissal's own journal record (#5355, `restoreReopenedHandBackDebt`): a
+ * withdrawn debt is restored and a "club keeps" close-out is reversed. The closure's own `note` is left exactly as
  * the dismissing officer wrote it - it is their record of why, and overwriting
  * it with the reopen's reason would destroy the thing being questioned. The
  * reopen's reason goes in the audit entry, which is where "who undid what, and
@@ -100,7 +104,7 @@ import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
  * CALL at all, so that exception has nothing to apply to.
  *
  * The global key is still taken first. A reopen puts a settled money question
- * back on the queue (and, for a dispute-loss hand-back, restores its debt), so
+ * back on the queue (and, for a journal hand-back, restores its debt), so
  * it joins the settlement cohort that cancel, capture and refund serialise on.
  * It used to have a second reason: a reopened edit review re-armed the
  * pending-review fence against edits in flight. Edit reviews can no longer be
@@ -211,6 +215,8 @@ const REOPEN_TASK_SELECT = Prisma.validator<Prisma.ManualRefundTaskSelect>()({
   note: true,
   completedAt: true,
   completedByMemberId: true,
+  // #5355: what a four-way dismissal recorded, which the reopen undoes (a kept hand-back's close-out).
+  dismissalOutcome: true,
   // #3827: whether a cancellation has since counted this task out.
   // #3949: and whether the group organiser paid for it, whom its money goes back to.
   booking: { select: { memberId: true, status: true, organiserSettled: true, parentBookingId: true, payment: { select: { source: true } }, organisation: { select: { name: true, email: true } } } },
@@ -244,7 +250,7 @@ export async function reopenManualRefundTask({
   if (!trimmedNote) {
     throw new ManualBookingPaymentError(REOPEN_NOTE_REQUIRED_MESSAGE, 400);
   }
-  // `INV-LOCK-004`: a dispute-loss hand-back's restored debt (#5197) posts on the journal read before the transaction.
+  // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
   return prisma.$transaction(async (tx) => {
     const task = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
@@ -281,12 +287,74 @@ export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
+/** #5355: the answer when a closure door finds an unfinished reopen twice running. */
+export const UNFINISHED_REOPEN_RACED_MESSAGE = "This refund changed while you were working on it. Refresh and try again.";
+
+/**
+ * #5355 (review MEDIUM 2): run a closure door, and if it finds a reopen the old colour left unfinished (an OPEN task
+ * still carrying its `dismissalOutcome`, `assertNoUnfinishedReopen`, thrown before the door's claim, so the door wrote
+ * nothing), finish that reopen in its own transaction and run the door once more, and only once. A second finding
+ * means the task was dismissed and put back by an older server again between the finish and the retry: the door has
+ * still written nothing, so the officer is told to refresh (409), never shown a server error.
+ */
+export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberId: string, door: () => Promise<T>): Promise<T> {
+  try {
+    return await door();
+  } catch (error) {
+    if (!(error instanceof UnfinishedReopenError)) throw error;
+  }
+  await finishUnfinishedReopen(taskId, actingMemberId);
+  try {
+    return await door();
+  } catch (error) {
+    if (error instanceof UnfinishedReopenError) throw new ManualBookingPaymentError(UNFINISHED_REOPEN_RACED_MESSAGE, 409);
+    throw error;
+  }
+}
+
+/**
+ * #5355: what the old colour's reopen skipped, done under the reopen's own locks and order (`lock(1)`, the task read,
+ * the booking row, the task re-read under it, then a kept hand-back's Payment row; `INV-LOCK-002`) and no new key. A
+ * guarded claim (`where: { id, status: OPEN, dismissalOutcome }`) clears the outcome and any set-aside, so of two
+ * doors finishing at once one claims and the other finds it done; then the dismissal's journal record is undone
+ * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
+ * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
+ */
+async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
+  const { journal } = await resolveBookingDoorClock();
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { bookingId: true } });
+    if (!head) return;
+    // A task with an outcome is always a journal hand-back, whose debt is read under its booking row.
+    await lockBookingRowForOwnerRead(tx, head.bookingId);
+    const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
+    if (!hasUnfinishedReopen(task)) return;
+    if (task.dismissalOutcome === "CLUB_KEEPS" && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+    const claimed = await tx.manualRefundTask.updateMany({
+      where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome },
+      data: CLEARED_FOUR_WAY_STATE,
+    });
+    if (claimed.count === 0) return;
+    await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
+    await recordManualRefundTaskReopenAudit({
+      task,
+      subjectMemberId: bookingOwner(task.booking).memberId,
+      actingMemberId,
+      summary: "Put back on the queue by an older server: the app finished undoing the dismissal",
+      details: "An older server put this refund back on the queue during an upgrade and did not undo what its dismissal recorded. The app undid it before the officer's next action on the task.",
+      extraMetadata: { dismissalOutcome: task.dismissalOutcome, finishesOlderReopen: "true" },
+      store: tx,
+    });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
 /**
  * The reopen both doors share, in one transaction. Order (`INV-LOCK-002`): `lock(1)` first (the module docblock),
- * the task read, then for an appeal's hand-back its Payment row, as before. A dispute-loss hand-back (#5197) instead
- * takes its booking row straight after the read, re-reads the task under it, then its Payment row and the booking's
- * disputes: exactly the order its Dismiss and Reduce took (`lock(1)`, booking row, Payment row), and the restored
- * debt reads its debtor under that booking row.
+ * the task read, then for a journal hand-back (#5197, #5480) its booking row, and the task re-read under it; then a
+ * dispute-loss hand-back's Payment row and the booking's disputes, or an appeal's hand-back's Payment row: exactly
+ * the order its completion and dismissal take (`lock(1)`, booking row, Payment row), and the restored debt reads its
+ * debtor under that booking row.
  */
 async function reopenInTransaction(
   tx: Prisma.TransactionClient,
@@ -307,8 +375,9 @@ async function reopenInTransaction(
     throw new ManualBookingPaymentError("Refund task not found.", 404);
   }
   const disputeLoss = isDisputeLossHandBack(task);
-  if (disputeLoss) {
-    // #5197: the booking row before anything else row-level; the task re-read under it is the one decided on.
+  if (isJournalHandBackTask(task)) {
+    // #5197, #5480: the booking row before anything else row-level, for every journal hand-back, whose restored
+    // debt reads its debtor under it; the task re-read under it is the one decided on.
     await lockBookingRowForOwnerRead(tx, task.bookingId);
     task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
   }
@@ -328,8 +397,9 @@ async function reopenInTransaction(
   if (reopenBy.by === "late-win" && !disputeLoss) {
     throw new ManualBookingPaymentError(LATE_WIN_REOPEN_NOT_DISPUTE_LOSS_MESSAGE, 409);
   }
-  // #5197: the Payment row (the dismissal's order), then the disputes re-read under every lock above.
-  if (disputeLoss && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+  // #5197: the Payment row (the dismissal's order), then the disputes re-read under every lock above. #5355: so does
+  // a hand-back the club kept, whose close-out the reopen reverses (the keep's own order).
+  if ((disputeLoss || task.dismissalOutcome === "CLUB_KEEPS") && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
   if (reopenBy.by === "late-win") await assertLateWinDisputeWon(tx, task, reopenBy.disputeId);
 
   // #3827 (`INV-PAY-117`): a cancellation since the dismissal sized its refund
@@ -388,6 +458,9 @@ async function reopenInTransaction(
       status: ManualRefundTaskStatus.OPEN,
       completedAt: null,
       completedByMemberId: null,
+      // #5355: the outcome described the dismissal undone here, and a "not now" before it was overtaken by that
+      // dismissal; the audit entries keep both.
+      ...CLEARED_FOUR_WAY_STATE,
     },
   });
   if (claimed.count === 0) {
@@ -411,6 +484,7 @@ async function reopenInTransaction(
           details: `Stripe dispute ${reopenBy.disputeId} was recorded lost, and this hand-back was dismissed because the cardholder had the money back. Stripe now reports the dispute won, so the club holds the money again and owes the member.`,
           extraMetadata: { lateWinDisputeId: reopenBy.disputeId },
         }),
+    ...(task.dismissalOutcome && reopenBy.by === "officer" ? { extraMetadata: { dismissalOutcome: task.dismissalOutcome } } : {}),
     store: tx,
   });
   return task;

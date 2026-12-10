@@ -7,6 +7,7 @@ import {
 } from "@/lib/calendar-access";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
+import { effectiveSessionAdminPermission } from "@/lib/effective-admin-permission";
 import { CalendarView } from "@/components/calendar/calendar-view";
 
 export const metadata = {
@@ -37,8 +38,14 @@ export default async function AdminCalendarPage() {
   // narrower edit gate as `allowEditExisting` keeps committee members out of the
   // Save/Delete controls (which the server would 403 anyway) so the UI matches
   // the real permission model — see src/lib/calendar-access.ts.
-  const canManage = await canManageCalendarEvents(session.user);
-  const canEdit = canEditCalendarEvents(session.user);
+  // A role preview (#4812) is view only, so it offers neither.
+  const effective = await effectiveSessionAdminPermission();
+  const previewing = effective?.previewing ?? false;
+  const canManage = !previewing && (await canManageCalendarEvents(session.user));
+  const canEdit = !previewing && canEditCalendarEvents(session.user);
+  const canViewWorkParties = effective
+    ? hasAdminAreaAccess(effective.input, { area: "lodge", level: "view" })
+    : false;
 
   return (
     <div className="space-y-6">
@@ -54,8 +61,7 @@ export default async function AdminCalendarPage() {
         canManage={canManage}
         allowEditExisting={canEdit}
         workPartyLink={
-          modules.workParties &&
-          hasAdminAreaAccess(session.user, { area: "lodge", level: "view" })
+          modules.workParties && canViewWorkParties
             ? "admin"
             : null
         }

@@ -24,6 +24,8 @@ import { runCreditReleaseAskSweep } from "@/lib/credit-release-ask-sweep";
 import { drainOwedNewCaptureAlerts } from "@/lib/duplicate-capture-kept-alert-drain";
 import { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "@/lib/member-money/doors";
 import { sweepOnceEverAlerts, type OnceEverAlertSweepResult } from "@/lib/admin-alert-once-sweep";
+import { syncStripeBalanceEvidence, type StripeBalanceEvidenceSweepResult } from "@/lib/stripe-balance-evidence-sync";
+import { postStripeProviderFacts, type StripeProviderPostingsResult } from "@/lib/stripe-provider-postings";
 import { runRecordedCronTask } from "@/lib/cron-recorded-task";
 import {
   PAYMENTS_CRON_JOB_NAMES,
@@ -51,6 +53,10 @@ export interface PaymentsCronCycleResult {
   duplicateCaptureKeptAlert: Awaited<ReturnType<typeof drainOwedNewCaptureAlerts>> | null;
   /** #4525 review: the sweep that releases a combined group invoice's cover once its VOID ended it. */
   combinedInvoiceCoverRelease: CombinedCoverSweepResult | null;
+  /** #5069: Stripe's balance transactions and payouts, stored as evidence. */
+  stripeBalanceEvidence: StripeBalanceEvidenceSweepResult | null;
+  /** #4520: Stripe fees (R16) and payouts (R17) from that evidence, posted to the member-money journal. */
+  stripeProviderPostings: StripeProviderPostingsResult | null;
 }
 
 export interface PaymentsCronFailure {
@@ -134,8 +140,11 @@ function combinedCoverSweepSummary(sweep: CombinedCoverSweepResult) {
   if (sweep.releaseFailures > 0) {
     return { ...sweep, warning: `The combined group invoice cover sweep could not release ${sweep.releaseFailures} voided invoice(s) and will try again next run; see the application logs.` };
   }
+  if (sweep.primaryConflictFailures > 0) {
+    return { ...sweep, warning: `The combined group invoice cover sweep could not re-plan ${sweep.primaryConflictFailures} primary invoice conflict(s) and will try again next run; see the application logs.` };
+  }
   if (sweep.truncated) {
-    return { ...sweep, warning: "The combined group invoice cover sweep stopped at its per-run cap; later voided invoices still owed a release were not read and wait for the next run." };
+    return { ...sweep, warning: "The combined group invoice cover sweep stopped at its per-run cap; later voided invoices still owed a release, or later primary invoice conflicts, were not read and wait for the next run." };
   }
   return sweep;
 }
@@ -150,6 +159,42 @@ function onceEverAlertSweepSummary(sweep: OnceEverAlertSweepResult) {
     : sweep;
 }
 
+/**
+ * #5069: a refused read, a read past its time budget, a transaction Stripe sent that does not add up, or an open
+ * payout Stripe no longer has for this key is a warning on Background Jobs, not a failure every 15 minutes. A refused
+ * read carries Stripe's own message, which names the resource the key cannot read. `refusedCount` is what the
+ * clearing report reads to mark a range incomplete.
+ */
+function stripeBalanceEvidenceSummary(sweep: StripeBalanceEvidenceSweepResult) {
+  if (sweep.outcome === "permission-denied") {
+    return { ...sweep, warning: `Stripe refused the key a read: "${sweep.message}". A restricted key needs read access to balance transactions and payouts, plus the objects they expand (charges, refunds, disputes); see DEPLOYMENT.md. No evidence is stored until then.` };
+  }
+  if (sweep.outcome === "read-budget-exceeded") {
+    return { ...sweep, warning: `Reading Stripe took longer than ${Math.round(sweep.budgetMs / 1000)} seconds, so nothing was stored. Run pnpm run member-money:stripe-evidence --since <a recent day> once from a shell; it has no time limit, and later sweeps then start from what it stored.` };
+  }
+  if (sweep.outcome !== "swept") return sweep;
+  const warnings: string[] = [];
+  if (sweep.refused.length > 0) warnings.push(`${sweep.refused.length} Stripe balance transaction(s) or payout(s) were refused and not stored; see the refused list.`);
+  if (sweep.payoutsNotFound > 0) warnings.push(`${sweep.payoutsNotFound} stored open payout(s) are not in the Stripe account and mode of the current key; they are left as stored (a changed key, account or mode: see docs/MAINTENANCE.md).`);
+  const summary = { ...sweep, refused: sweep.refused.slice(0, 20), refusedCount: sweep.refused.length };
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
+}
+
+/**
+ * #4520: a posting the journal refused, or one that conflicts with what it holds, is retried every run, so it is a
+ * warning on Background Jobs, not a failure. A run that stops at its limit says later candidates
+ * wait; it does not claim they will post. Skips or refusals that fill a read window are a warning too.
+ */
+function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
+  if (run.outcome !== "posted") return run;
+  const warnings: string[] = [];
+  if (run.refused.length > 0) warnings.push(`${run.refused.length} Stripe fee or payout posting(s) were refused and will be retried next run; see the refused list and docs/MAINTENANCE.md.`);
+  if (run.truncated) warnings.push(`The run stopped at its limit of ${run.candidates} candidate(s); later candidates wait for the next run.`);
+  if (run.skipsOrRefusalsFilledWindow) warnings.push("Skipped or refused Stripe facts filled a read window. Later facts in this run were still read; a refusal is retried next run.");
+  const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length, refused: run.refused.slice(0, 20), refusedCount: run.refused.length };
+  return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;
+}
+
 export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
   const result: PaymentsCronCycleResult = {
     onceEverAlertSweep: null,
@@ -160,6 +205,8 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     creditReleaseAsks: null,
     duplicateCaptureKeptAlert: null,
     combinedInvoiceCoverRelease: null,
+    stripeBalanceEvidence: null,
+    stripeProviderPostings: null,
   } satisfies Record<PaymentsCronTask, null>;
   const failures: PaymentsCronFailure[] = [];
 
@@ -207,6 +254,21 @@ export async function runPaymentsCronCycle(): Promise<PaymentsCronCycleResult> {
     failureMessage: "Failed to sweep the combined group invoices' cover on void invoices",
     work: () => sweepVoidedCombinedGroupInvoiceCover(),
     summaryFor: combinedCoverSweepSummary,
+  });
+  // #5069: only reads Stripe and inserts evidence; it changes nothing the tasks above read.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeBalanceEvidence",
+    failureMessage: "Failed to sweep Stripe balance evidence",
+    work: () => syncStripeBalanceEvidence(),
+    summaryFor: stripeBalanceEvidenceSummary,
+  });
+  // #4520: after the sweep, so this cycle's evidence posts in it; its own row, so a refused posting never marks the
+  // sweep's record (which the clearing report reads) as anything but what the sweep did.
+  await runRecordedTask(result, failures, {
+    resultKey: "stripeProviderPostings",
+    failureMessage: "Failed to post Stripe fees and payouts to the member-money journal",
+    work: () => postStripeProviderFacts(),
+    summaryFor: stripeProviderPostingsSummary,
   });
 
   if (failures.length > 0) {

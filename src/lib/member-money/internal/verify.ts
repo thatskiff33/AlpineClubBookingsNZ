@@ -1,6 +1,7 @@
 import type { Client } from "pg";
 import { z } from "zod";
 import { MemberMoneyApplicationState, memberMoneyConservationProblems } from "./application-state";
+import { memberCreditFindings } from "./credit-caps";
 import { APPEND_ONLY_FORBIDDEN_PRIVILEGE_TYPES, APPEND_ONLY_FORBIDDEN_TABLE_PRIVILEGES } from "../../database-roles";
 import { MEMBER_MONEY_RELATIONS } from "../../member-money-tables";
 import { MEMBER_MONEY_DATABASE_SHAPE, type MemberMoneyFunctionShape } from "./database-shape";
@@ -131,6 +132,8 @@ export async function verifyMemberMoneyJournal(
     SELECT r.id AS identity, unnest(public.member_money_reservation_errors(r.id)) AS problem
     FROM public."MemberMoneyRefundReservation" r
   `)).rows));
+
+  findings.push(...await memberCreditFindings(client));
 
   const pinnedFunctions: Record<string, MemberMoneyFunctionShape> = MEMBER_MONEY_DATABASE_SHAPE.functions;
   const routines = z.array(ReadFunction).parse((await client.query(`

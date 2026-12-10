@@ -87,7 +87,9 @@ Five identity fields — **public URL**, **support email**, **contact email**,
 - **Genuinely synchronous, boot-critical sites use the bootstrap layer, not
   `club.json`.** The app origin (sitemap, root metadata `metadataBase`, the
   identity `publicHost` used for `clubDomainEmail`) comes from the `NEXTAUTH_URL`
-  bootstrap env var, falling back to `SAFE_DEFAULT_CONFIG.publicUrl`. The
+  bootstrap env var, falling back to `SAFE_DEFAULT_CONFIG.publicUrl`. Only its
+  origin is used, so a trailing slash or a path in the setting is ignored
+  (`INV-SSOT-012`). The
   outbound **envelope sender** (`EMAIL_FROM` in `src/lib/email-sender.ts`) is a
   bootstrap concern — it must be a provider-verified (SES) address — so it comes
   from the `EMAIL_FROM` env var, falling back to
@@ -1509,7 +1511,7 @@ group fields and the membership-type Xero rules.
 
   | Mode | Behaviour |
   |---|---|
-  | `None` | The sync is a total no-op. Existing Xero group memberships are left untouched — never added, never removed — including on the membership-cancellation path. |
+  | `None` | No type or age grouping. With no subscription category mapped (below) the sync is a total no-op: existing Xero group memberships are left untouched — never added, never removed — including on the membership-cancellation path. |
   | `Membership Type` | Only type-keyed rules apply. Tier-bearing rules (a non-empty `ageTiers` set) are inert (shown but not applied). |
   | `Membership Type + Age` | Most-specific `MANAGED` match wins: `type + tiers` > `type-only` > `tiers-only`; among tiered rules **fewer tiers is more specific**, and an "all age tiers" (`[]`) rule is the **least** specific. Exact ties break deterministically by `sortOrder` then group id. `ACCEPTED` groups are the union of matching accepted rules plus the matched managed group. |
 
@@ -1547,6 +1549,19 @@ group fields and the membership-type Xero rules.
   (distinct from the lightweight refresh above); it never advances the
   CONTACT delta-sync watermark. See
   `docs/XERO_MEMBER_GROUPING_RUNBOOK.md` for the Tokoroa cutover procedure.
+- **Groups by subscription category** (`XeroSubscriptionCategoryGroup`, #5476):
+  a second, independent axis beside the mode. Each subscription category,
+  Individual included, may be mapped to one existing Xero group; with no
+  mapping the axis is off. A member is placed in the group of their
+  current-season category and taken out of every other mapped group; a member
+  whose category has no group is taken out of all of them. A group a type or
+  age rule uses cannot also be a category group. Mapped groups join the managed
+  universe, so the cancellation path removes a cancelled member from them too.
+  Clearing a mapping or deleting a category leaves its members in that group.
+  Mapping changes never re-group anyone; the bulk category save and a
+  current-season category change re-sync the members they change. Mappings are
+  not carried by Export & Import (group ids belong to one Xero organisation).
+  Invariants: `INV-INT-050`, `INV-INT-051`.
 - Existing age-configured installs migrate to `Membership Type + Age` with
   tier-only rules, preserving behaviour identically (a correctly-grouped member
   produces zero diff). The legacy `AgeTierSetting` Xero group columns and the
@@ -2751,6 +2766,15 @@ OAuth scopes:
 - `accounting.reports.balancesheet.read`
 - `accounting.reports.banksummary.read`
 
+The operational connection also needs `accounting.banktransactions`, expected
+to be Xero's scope for bank transactions and bank transfers (#4997;
+unconfirmed until the owner's sandbox capture, `docs/TESTING.md`). The app
+asks for it since #4997. Add it to the Xero developer app's allowed scopes
+before deploying: Xero is expected to refuse a connect that asks for a scope
+the app is not allowed (also unconfirmed).
+A connection made before keeps its old grant, and **Admin > Setup**'s
+Operational Xero step says "Reconnect Xero" until it is reconnected.
+
 Before reconnecting, update the Xero developer app allowed scopes to include the
 exact app request. The redirect URI is **derived from `NEXTAUTH_URL`**
 (`{origin}/api/admin/xero/callback`) — there is no `XERO_REDIRECT_URI` env var
@@ -3136,6 +3160,7 @@ straight after one.
 | Variable                | Description                                              |
 | ----------------------- | -------------------------------------------------------- |
 | `STAGING_HTTP_PORT`     | Host port for the staging app.                           |
+| `STAGING_HTTP_BIND`     | Host address the staging app port listens on. Default `127.0.0.1` (this machine only); set `0.0.0.0` or one interface's address to reach staging from another computer. |
 | `STAGING_POSTGRES_PORT` | Host port for the staging PostgreSQL service.            |
 | `STAGING_APP_URL`       | Base URL for staging checks.                             |
 | `STAGING_CADDY_SITE`    | Caddy site address for local staging.                    |

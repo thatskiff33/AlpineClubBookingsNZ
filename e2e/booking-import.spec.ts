@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { storageStatePath } from "./helpers/auth";
+import { adminUrl } from "./helpers/admin-url";
+import { answerConfirmItsYou, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { personas } from "./helpers/personas";
 import { relDateOnly } from "../prisma/e2e-fixtures";
@@ -29,7 +29,11 @@ async function reverseLeftoverBatches(request: APIRequestContext) {
   const listed = await request.get("/api/admin/bookings/import/batches");
   expect(listed.ok()).toBe(true);
   const { batches } = (await listed.json()) as { batches: { id: string; status: string }[] };
-  for (const batch of batches.filter((entry) => entry.status === "COMPLETED")) {
+  const leftovers = batches.filter((entry) => entry.status === "COMPLETED");
+  // Reversing is a listed step-up route (src/lib/step-up-routes.ts); prove the
+  // stale stored sign-in again only when there is something to reverse.
+  if (leftovers.length > 0) await proveRecentAuth(request, E2E_ADMIN.email);
+  for (const batch of leftovers) {
     let afterLineNumber: number | null = null;
     for (let slice = 0; slice < 50; slice += 1) {
       const reversed = await request.post(`/api/admin/bookings/import/batches/${batch.id}/reverse`, {
@@ -44,6 +48,8 @@ async function reverseLeftoverBatches(request: APIRequestContext) {
 }
 
 test.beforeEach(async ({ page }) => {
+  // The screen's reverse is the same listed route: answer "Confirm it's you".
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   await reverseLeftoverBatches(page.request);
 });
 
@@ -71,7 +77,7 @@ test("imports a paid booking from a file, shows it paid, and reverses the batch"
   await expect(dialog.getByText("Will import", { exact: true }).first()).toBeVisible();
 
   await dialog.getByRole("button", { name: /^Import 1 booking \(/ }).click();
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("booking-import"), { child: true }));
+  await expect(page).toHaveURL(adminUrl("booking-import-batch"));
   await expect(page.getByRole("heading", { name: "Import Batch", level: 1 })).toBeVisible();
   const batchRow = page.getByRole("row").filter({ hasText: ref });
   // "Untouched" means still paid, nothing changed since the import (INV-PAY-164).

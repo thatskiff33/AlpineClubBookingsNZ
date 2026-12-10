@@ -46,6 +46,8 @@ export const XERO_BOOKING_REPAIR_ACTION_TYPES = [
   // #3836: the applied-credit allocation operation, as booking creation queues it.
   "QUEUE_APPLIED_CREDIT_ALLOCATION",
   "MARK_MANUAL_REVIEW",
+  // #5269: record a credit note the treasurer raised by hand. Never auto-applied.
+  "RECORD_HISTORICAL_CARD_REFUND_NOTE",
 ] as const;
 
 export type XeroBookingRepairActionType =
@@ -536,7 +538,7 @@ export interface BookingClassificationContext {
    */
   refundNoteUncoveredCents: number | null;
   /** #4328: the gap read's live-note coverage and late-capture exclusion (`readRefundNoteGaps`, which says when it is "unreadable"); null when not read. */
-  refundNoteCoverage: { coveredCents: number; lateCaptureExcludedCents: number } | "unreadable" | null;
+  refundNoteCoverage: { coveredCents: number; lateCaptureExcludedCents: number; neverReceivedExcludedCents: number } | "unreadable" | null;
   /**
    * #3643 (owner decision 28 Sep 2026, `INV-PAY-107`): the payments on this
    * booking whose part-payment review task a treasurer has closed. A review
@@ -626,4 +628,6 @@ export interface LateCaptureCardRefundsByHandEntry {
   mayBeInXeroLabel: string;
   aboveRecordedCents: number;
   aboveRecordedLabel: string;
+  /** #4380: recorded by the credit-release sweep before this release noted its refunds; the treasurer checks them. */
+  sweptBeforeCutover?: true;
 }

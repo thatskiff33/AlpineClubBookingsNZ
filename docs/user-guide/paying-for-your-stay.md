@@ -155,7 +155,13 @@ Under the booking's **Payment** card, an **Invoice and credits** card shows:
   change: the invoice could not be changed, a credit for the change has not
   been made yet, or the invoice stays as it was issued because it can no
   longer be changed, for example once it has been paid. The summary is then
-  the booking's own figures.
+  the booking's own figures;
+- a **Download statement** button, which saves one PDF titled **Statement**
+  with the invoice number, the same summary figures, each credit note's
+  number and what it was for, and that line when there is one. The app makes
+  it from the booking's own records, so it works even when the club's
+  accounts cannot be reached. It is not an invoice: Xero's invoice and credit
+  notes are the documents of record.
 
 Some things to know:
 
@@ -168,8 +174,9 @@ Some things to know:
 - A cancelled booking has no invoice to download, and a place your group
   organiser paid for by internet banking is on the organiser's invoice.
 - A guest on someone else's booking does not see the button or the card.
-- Downloads are limited to 10 an hour per person (and 20 an hour per booking),
-  because each one reads the club's accounts.
+- Downloads (invoice, credit notes and statement together) are limited to 10
+  an hour per person and 20 an hour per booking, because most of them read the
+  club's accounts.
 
 ### When your club doesn't use Xero
 
@@ -243,7 +250,7 @@ The booking side of this split is described in
 | Account credit covers it all | Nothing to pay: the booking is confirmed at $0 and no card is charged |
 | Payment failed | Booking stays unpaid with a **Complete Payment** card — retry from there |
 
-All amounts are shown in dollars, formatted from the integer cents the club
+All amounts are shown in the club's currency, formatted from the integer cents the club
 stores. Settlement rules are in
 [`payment-and-settlement.md`](../invariants/payment-and-settlement.md).
 

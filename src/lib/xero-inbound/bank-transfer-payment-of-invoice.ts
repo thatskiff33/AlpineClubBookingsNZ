@@ -131,6 +131,50 @@ export async function decisionInvoiceIdsOf(
   return decided;
 }
 
+/**
+ * WHICH PAYMENT AN INVOICE NAMES (#5466, `INV-SSOT`): the payment stamped with
+ * it (`Payment.xeroInvoiceId`, unique), else the one bank transfer the settle
+ * matches it to (`bankTransferPaymentIdsOfInvoices`); an invoice naming none
+ * is absent. In invoice order, so two readings compare equal.
+ *
+ * `decisionInvoiceOnly` keeps a bank transfer only where the invoice is the
+ * one its refunded total reads allocations by (`decisionInvoiceIdsOf`), not an
+ * older invoice it is still linked to: who would count a cent there. Without
+ * it, an older invoice still names its transfer, and an invoice nothing else
+ * names names the one payment of any source whose active primary-invoice link
+ * names it (a card payment's older invoice): whose invoice it is. A stamped
+ * payment's own invoice is its decision invoice either way.
+ */
+export async function paymentsOfInvoices(
+  invoiceIds: readonly string[],
+  db: Db,
+  options: { decisionInvoiceOnly: boolean },
+): Promise<Map<string, string>> {
+  const unique = [...new Set(invoiceIds)].sort();
+  if (unique.length === 0) return new Map();
+  const stamped = await db.payment.findMany({ where: { xeroInvoiceId: { in: unique } }, select: { id: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
+  const named = new Map(stamped.flatMap((payment) => (payment.xeroInvoiceId ? [[payment.xeroInvoiceId, payment.id] as const] : [])));
+  const transfers = await bankTransferPaymentIdsOfInvoices(unique.filter((invoiceId) => !named.has(invoiceId)), db);
+  const transferIds = [...new Set(transfers.values())].sort();
+  const decided =
+    !options.decisionInvoiceOnly || transferIds.length === 0
+      ? undefined
+      : await decisionInvoiceIdsOf(
+          await db.payment.findMany({ where: { id: { in: transferIds } }, select: { id: true, source: true, xeroInvoiceId: true }, orderBy: { id: "asc" } }),
+          db,
+        );
+  for (const [invoiceId, paymentId] of transfers) {
+    if (!decided || decided.get(paymentId) === invoiceId) named.set(invoiceId, paymentId);
+  }
+  const unnamed = options.decisionInvoiceOnly ? [] : unique.filter((invoiceId) => !named.has(invoiceId));
+  const linked = unnamed.length === 0 ? new Map<string, string[]>() : await linkedPaymentIdsByInvoiceId(unnamed, db);
+  for (const invoiceId of unnamed) {
+    const [only, ...more] = new Set(linked.get(invoiceId) ?? []);
+    if (only && more.length === 0) named.set(invoiceId, only);
+  }
+  return new Map(unique.flatMap((invoiceId) => (named.has(invoiceId) ? [[invoiceId, named.get(invoiceId)!] as const] : [])));
+}
+
 const NOTE_ALLOCATION_LINK_SELECT = {
   localModel: true,
   localId: true,

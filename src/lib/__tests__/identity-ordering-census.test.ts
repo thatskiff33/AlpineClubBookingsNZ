@@ -67,6 +67,9 @@ const CANONICAL_SPECIFIER = "@/lib/ordinal-order";
 const IDENTITY_MODULES = [
   // Opening-credit file identity and member ledger lock order.
   "src/lib/opening-credit-batch.ts",
+  // Give-back release order, and the member-id order the unjournaled-application
+  // poster takes credit-ledger locks in. Both are re-derived and compared later.
+  "src/lib/member-money/internal/credit-posting.ts",
   // The proposal fingerprint #3252 was filed about, and the frozen evidence and
   // violation orders that approval re-derives and compares.
   "src/lib/booking-exception-requests.ts",
@@ -87,6 +90,9 @@ const IDENTITY_MODULES = [
   "src/lib/member-partner-lock.ts",
   // Cross-request confirm tokens and plan digests.
   "src/lib/xero-missing-contact-seeding.ts",
+  // #5690: the id sort that makes both callers blame the same failed Xero
+  // operation, whichever order each loaded the rows in.
+  "src/lib/xero-cash-credit-problems.ts",
   "src/lib/membership-subscription-billing.ts",
   "src/lib/induction-baseline.ts",
   "src/lib/admin-roster-service.ts",

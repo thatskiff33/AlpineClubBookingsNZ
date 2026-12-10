@@ -69,8 +69,9 @@
  * route, an officer's or an authorised cron call (owner decision D12, 28 Nov
  * 2026). Before that change those three sent none, and a webhook arriving after
  * their settle found the booking already paid and sent none either. An
- * officer's confirm-pending-guests sends only on the officer's choice and
- * records none, as before (#5470). The
+ * officer's confirm-pending-guests charge asks for it when the officer chose
+ * to notify; a "do not notify" is stamped on the charge attempt and read by
+ * whichever settle wins, which then records none (#5470). The
  * confirm-pending job's zero-balance confirmation records the same marker at
  * its own PAID claim (#5433 PR 4, CP-1) and is delivered here too, on the same
  * rules (owner decision D11: an owner who cannot be emailed at all raises the

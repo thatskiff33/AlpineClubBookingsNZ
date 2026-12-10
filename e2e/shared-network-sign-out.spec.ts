@@ -52,7 +52,7 @@ test("sign-out still works after the address sign-in budget is spent", async ({ 
     await page.locator("#password").first().fill(DEMO_PASSWORD);
     await expect(emailField).toHaveValue(booker.email);
   }).toPass({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByText(/too many sign-in attempts from this network/i)).toBeVisible();
   await expect(page).toHaveURL(/\/login/);
 });

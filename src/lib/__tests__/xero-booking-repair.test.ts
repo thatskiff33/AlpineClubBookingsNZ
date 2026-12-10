@@ -291,7 +291,7 @@ function recomputePaymentSummary(payment: any) {
 }
 
 /** #3924 round 14: a capture's by-hand card refunds - cents alone, or with the share a note sent without a reply may answer. */
-type CardByHand = number | { byHandCents: number; mayBeInXeroCents: number; aboveRecordedCents?: number };
+type CardByHand = number | { byHandCents: number; mayBeInXeroCents: number; aboveRecordedCents?: number; sweptBeforeCutover?: true };
 
 function createDependencies(state: {
   bookings: any[];
@@ -648,6 +648,9 @@ function createDependencies(state: {
       },
       // #3187: the settled charge shares a parked booking edit's money lives on.
       manualRefundTask: {
+        // #4380: the credit-release share's late-capture reading finds no approval task here,
+        // so it reads the ledger as it stands, as before.
+        findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockImplementation(async ({ where }: any) =>
           where?.occurrenceKey?.in
             ? (state.paidAnotherWayCloses ?? []).filter((close) => where.occurrenceKey.in.includes(close.occurrenceKey))
@@ -834,6 +837,7 @@ function createDependencies(state: {
         paidAnotherWayUncoveredCents: 0,
         unreadableResolvedOperationIds: [],
         lateCaptureExcludedCents: 0,
+        neverReceivedExcludedCents: 0,
       })
     ),
     // #3924 round 8: a waiting paid-another-way close's receipt and note -
@@ -1024,7 +1028,7 @@ describe("runBookingXeroRepair", () => {
       ];
       const deps = createDependencies({ bookings: [cancelledBank()], links });
       // What the one gap reader answers: the per-refund note counts as cover.
-      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000 - uncoveredCents, resolvedInXeroCents: 0, uncoveredCents, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0 });
+      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000 - uncoveredCents, resolvedInXeroCents: 0, uncoveredCents, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
       const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
       return { deps, booking: report.passes[0].bookings[0] };
     };
@@ -1056,7 +1060,7 @@ describe("runBookingXeroRepair", () => {
         ],
       };
       const deps = createDependencies({ bookings: [withCredit], links });
-      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0 });
+      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 3000, coveredCents: 3000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
       const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
       expect(report.passes[0].bookings[0].findings.map((finding) => finding.summary)).not.toContain(
         "The booking appears to have a cash cancellation refund, but the missing Xero refund note amount cannot be derived safely from local history.",
@@ -6953,7 +6957,7 @@ describe("runBookingXeroRepair", () => {
             actions: [],
             details: expect.objectContaining({ noRefundNote: "credit-release-sweep", closeAmountCents: 6000 }),
           });
-          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that credit is released \(#4380\)\. Do not record it by hand in Xero/);
+          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that payment is recorded\. Do not record it by hand in Xero/);
           expect(sweepWaitFinding(bookingReport)?.summary).not.toMatch(/Record .* as a refund by hand/);
 
           // Once its note was asked for, nothing is named.
@@ -7299,6 +7303,26 @@ describe("runBookingXeroRepair", () => {
       expect(card?.summary).toMatch(/record the \$100\.00 refunded to the card by hand in Xero\. This finding is report-only and keeps appearing/);
       expect(bookingReport.actions).toEqual([]);
       expect(deps.readLateCaptureCardRefundsByHand).toHaveBeenCalledWith("payment_1", ["pi_kept"]);
+    });
+
+    // #4380 (A4): a capture the credit-release sweep recorded before this
+    // release noted its refunds: the treasurer checks what was recorded by hand.
+    it("MUTATION A4: a capture the sweep recorded before the cut-over asks the treasurer to check its card refunds, not to record them blind", async () => {
+      const refunded = keptBooking(
+        { refundedAmountCents: 10000, status: "REFUNDED" },
+        { refundedAmountCents: 10000, status: "REFUNDED" },
+      );
+      const { bookingReport } = await run(refunded, "COMPLETED", [], {
+        pi_kept: { byHandCents: 10000, mayBeInXeroCents: 0, sweptBeforeCutover: true },
+      });
+      const card = bookingReport.findings.find((finding) => finding.code === "LATE_CAPTURE_CARD_REFUND_RECORD_BY_HAND");
+      expect(card).toMatchObject({
+        details: { paymentId: "payment_1", paymentIntentId: "pi_kept", recordByHandCents: 10000, sweptBeforeCutover: true },
+      });
+      expect(card?.summary).toMatch(
+        /recorded in Xero by the app before it raised refund notes for such payments, so it raises none for the card refunds of it now: check whether the \$100\.00 refunded to the card was recorded by hand in Xero, and record any part that was not\./,
+      );
+      expect(card?.summary).not.toMatch(/resolved by hand/);
     });
 
     // Round 14: a capture whose only card refunds a note sent without a reply
@@ -12102,6 +12126,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
     coveredCents: number;
     cashRefundCents?: number;
     lateCaptureExcludedCents?: number;
+    neverReceivedExcludedCents?: number;
     unreadableResolvedOperationIds?: string[];
     apply?: boolean;
     paidBackRefundRequests?: { paymentId: string; amountCents: number; refundRequestId?: string }[];
@@ -12116,6 +12141,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       paidAnotherWayUncoveredCents: 0,
       unreadableResolvedOperationIds: state.unreadableResolvedOperationIds ?? [],
       lateCaptureExcludedCents: state.lateCaptureExcludedCents ?? 0,
+      neverReceivedExcludedCents: state.neverReceivedExcludedCents ?? 0,
     });
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { apply: state.apply, dependencies: deps, scope: { all: true } });
     const booking = report.passes[0].bookings[0];
@@ -12137,6 +12163,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       paidAnotherWayUncoveredCents: 0,
       unreadableResolvedOperationIds: [],
       lateCaptureExcludedCents: 0,
+      neverReceivedExcludedCents: 0,
     });
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
     const mismatches = report.passes[0].bookings[0].findings.filter((finding) => finding.code === "XERO_AMOUNT_MISMATCH");
@@ -12203,6 +12230,20 @@ describe("a bank payment's several live refund notes are judged together (#4328,
     expect(mismatches).toEqual([expect.objectContaining({ details: expect.objectContaining({ expectedAmountCents: 8000, coveredCents: 10000 }) })]);
   });
 
+  it("#4322: notes that leave out a never-received capture's refund raise nothing; the same notes judged without that exclusion would", async () => {
+    // $100 refunded, $20 of it the refund of a superseded card capture the
+    // bank-transfer invoice never received: no note may answer it (INV-PAY-110).
+    const { mismatches } = await run({ links: [canonicalNote(4000), perRefundNote("cn_back_1", 4000)], coveredCents: 8000, cashRefundCents: 8000, neverReceivedExcludedCents: 2000 });
+    expect(mismatches).toEqual([]);
+    const { mismatches: unexcluded } = await run({ links: [canonicalNote(4000), perRefundNote("cn_back_1", 4000)], coveredCents: 8000, cashRefundCents: 8000 });
+    expect(unexcluded).toEqual([expect.objectContaining({ details: expect.objectContaining({ expectedAmountCents: 10000, coveredCents: 8000 }) })]);
+  });
+
+  it("MUTATION: #4322: both exclusions come off the cash refund together", async () => {
+    const { mismatches } = await run({ links: [canonicalNote(3000), perRefundNote("cn_back_1", 3000)], coveredCents: 6000, cashRefundCents: 6000, lateCaptureExcludedCents: 2000, neverReceivedExcludedCents: 2000 });
+    expect(mismatches).toEqual([]);
+  });
+
   it("notes are judged against the local cash refund, not the reader's note-eligible cash, which leaves out the canonical note's hand-back once a card refund is recorded", async () => {
     // A card refund row puts the reader on its card ledger: its note-eligible
     // cash counts the card refund and own-note hand-backs ($50), never the
@@ -12227,7 +12268,7 @@ describe("a bank payment's several live refund notes are judged together (#4328,
       links: severalNotes,
       operations: [makePrimaryInvoiceCreateOperation()],
     });
-    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 10000, coveredCents: 10000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0 });
+    deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue({ cashRefundCents: 10000, coveredCents: 10000, resolvedInXeroCents: 0, uncoveredCents: 0, paidAnotherWayUncoveredCents: 0, unreadableResolvedOperationIds: [], lateCaptureExcludedCents: 0, neverReceivedExcludedCents: 0 });
     const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
     expect(deps.readRefundCreditNoteGap).toHaveBeenCalledTimes(1);
     expect(report.passes[0].bookings[0].findings.map((finding) => finding.code)).not.toContain("XERO_AMOUNT_MISMATCH");

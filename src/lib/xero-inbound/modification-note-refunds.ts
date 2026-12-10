@@ -12,7 +12,7 @@ import { isCapturedTransactionStatus, latestTransactionOfKind } from "@/lib/paym
 import { type AccountCreditAllocationTarget } from "./types";
 import { getNextRefundedPaymentStatus } from "./amounts";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
-import { paymentsCountingInvoiceCorrections } from "./linked-refunded-total";
+import { paymentsCountingInvoiceCorrections } from "./invoice-correction-payments";
 import { NOT_CARD_REFUND_REVERSAL_INVOICE_LINK } from "@/lib/xero-card-refund-reversal-outbox";
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
@@ -164,43 +164,54 @@ export async function resolveModificationRefundAmountsByPaymentId(input: {
   return amounts;
 }
 
+/** #3911: why a refunded total falling to nothing proves no capture, so no status can be named for the payment from its own records. */
+export type UnprovenUnrefund = "organiser-settled-child" | "no-payment-records";
+
+/** The status a refunded total gives a payment, or the reason none can be named (`refundedTotalStatus`). */
+export type RefundedTotalStatus = { status: PaymentStatus | null; unprovenUnrefund: UnprovenUnrefund | null };
+
 /**
- * A payment's latest PRIMARY row status when it has PRIMARY rows and none of
- * its rows was ever captured; null otherwise - when something was captured, or
- * when there are no rows at all (a legacy payment, or an organiser-settled
- * child, whose mirror keeps today's answer).
+ * #3979, #3911 (`INV-PAY-126`): THE ONE CAPTURE RULE for a refunded payment
+ * whose refunded total falls to nothing. Its own rows decide it: a captured
+ * row, SUCCEEDED (a refund given back); none captured and a PRIMARY row, that
+ * row's latest status (an older fold of an invoice correction undone, never a
+ * refund given back). Two payments carry no such proof: a group joiner the
+ * organiser paid for, whose own payment was written SUCCEEDED with no receipt
+ * of its own (its rows are not read), and a payment with no captured row and
+ * no PRIMARY row. Neither is marked paid by guess (the outcome is the owner's
+ * decision of 11 Nov 2026); returning the reason with no status, for the
+ * recount to decide under lock(1) (`unproven-unrefund.ts`, re-asking this rule
+ * there), is this build's design.
  */
-async function uncapturedPrimaryStatus(
-  paymentId: string,
+export async function unrefundedStatus(
+  payment: { id: string; booking: { organiserSettled: boolean } },
   db: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
-): Promise<PaymentStatus | null> {
+): Promise<RefundedTotalStatus> {
+  if (payment.booking.organiserSettled) return { status: null, unprovenUnrefund: "organiser-settled-child" };
   const rows = await db.paymentTransaction.findMany({
-    where: { paymentId },
+    where: { paymentId: payment.id },
     select: { kind: true, status: true, createdAt: true, insertionSeq: true },
   });
-  if (rows.some((row) => isCapturedTransactionStatus(row.status))) return null;
-  return latestTransactionOfKind(rows, PaymentTransactionKind.PRIMARY)?.status ?? null;
+  if (rows.some((row) => isCapturedTransactionStatus(row.status))) return { status: PaymentStatus.SUCCEEDED, unprovenUnrefund: null };
+  const uncaptured = latestTransactionOfKind(rows, PaymentTransactionKind.PRIMARY)?.status;
+  return uncaptured ? { status: uncaptured, unprovenUnrefund: null } : { status: null, unprovenUnrefund: "no-payment-records" };
 }
 
 /**
  * #3979 (`INV-PAY-126`): the status a payment's new refunded total gives it
  * (`getNextRefundedPaymentStatus`), except that a total falling to nothing on
- * a payment nothing was ever captured on undoes an older fold (an invoice
- * correction counted as a refund), never a refund given back: the payment
- * returns to its uncaptured state, never to SUCCEEDED. An organiser-settled
- * child is the #3653 mirror's, and a payment with no rows keeps today's
- * answer. The refunded-total recount and (#4449) the allocation write both
- * decide by it.
+ * a refunded payment is decided by what was captured on it
+ * (`unrefundedStatus`): never SUCCEEDED without proof of capture. The
+ * refunded-total recount and (#4449) the allocation write both decide by it.
  */
 export async function refundedTotalStatus(
   payment: { id: string; status: PaymentStatus; amountCents: number; booking: { organiserSettled: boolean } },
   refundedAmountCents: number,
   db: Pick<Prisma.TransactionClient, "paymentTransaction"> = prisma,
-): Promise<PaymentStatus | null> {
+): Promise<RefundedTotalStatus> {
   const next = getNextRefundedPaymentStatus(payment.status, payment.amountCents, refundedAmountCents);
   const unrefunds =
     next === PaymentStatus.SUCCEEDED &&
     (payment.status === PaymentStatus.REFUNDED || payment.status === PaymentStatus.PARTIALLY_REFUNDED);
-  if (!unrefunds || payment.booking.organiserSettled) return next;
-  return (await uncapturedPrimaryStatus(payment.id, db)) ?? next;
+  return unrefunds ? unrefundedStatus(payment, db) : { status: next, unprovenUnrefund: null };
 }

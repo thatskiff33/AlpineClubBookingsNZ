@@ -20,6 +20,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   SessionReauthChallenge: "personal",
   WebAuthnCredential: "personal",
   WebAuthnChallenge: "personal",
+  WebAuthnSignInTicket: "personal",
   MemberApplication: "personal",
   NominationToken: "personal",
   PartnerInviteToken: "personal",
@@ -46,6 +47,10 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   JoiningFee: "non-personal",
   MembershipTypeAgeTier: "non-personal",
   XeroContactGroupRule: "non-personal",
+  // #5476: which Xero group a subscription category maps to. Club
+  // configuration with no subject; the member linkage stays on
+  // SeasonalMembershipAssignment.
+  XeroSubscriptionCategoryGroup: "non-personal",
   XeroGroupingSettings: "personal",
   XeroMemberGroupingDryRun: "personal",
   SeasonalMembershipAssignment: "personal",
@@ -87,6 +92,9 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   AlertCooldown: "personal",
   OwedNotice: "personal",
   PaymentRecoveryOperation: "personal",
+  // Which dashboard refund paid a card-refund debt, or that it paid none.
+  // Financial evidence on the payment, plus the officer who answered.
+  CardRefundDashboardAnswer: "personal",
   PromoCode: "non-personal",
   PromoRedemption: "personal",
   PromoRedemptionAllocation: "personal",
@@ -260,6 +268,8 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   // #4520: a balance transaction names a member's payment intent or refund; a payout is the club's own.
   StripeBalanceTransactionEvidence: "personal",
   StripePayout: "non-personal",
+  // The fee and payout posting switch names no person: on or off, and when payouts start (#4520).
+  StripeProviderPostingSettings: "non-personal",
   // ALP-653: an AI app's own registration names no person; a connection, its
   // codes and tokens are one member's; the settings carry who last saved them.
   McpClient: "non-personal",

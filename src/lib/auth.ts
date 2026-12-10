@@ -38,8 +38,10 @@ import {
 } from "./session-idle-expiry";
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
-  recentAuthSignInCounts,
-  recentAuthSignInProofFromChallengeKind,
+  reauthChallengeUsedFactor,
+  recordSignInSecondStep,
+  stampProofTimes,
+  type SignInSecondStep,
 } from "./recent-auth";
 import { consumeSessionReauthChallenge } from "./session-reauth";
 import { applySessionTokenToUser, refreshSessionToken } from "./session-refresh";
@@ -59,13 +61,15 @@ import {
   type GoogleProfileResult,
 } from "./google-oauth";
 import { getGoogleOAuthConfig, recordGoogleVerified } from "./google-config";
-import { isDeletedAccountRecord } from "./deleted-account";
+import { adminHref } from "./admin-hubs";
 import {
   claimPasswordAttempt,
   clearPasswordAttempts,
   normaliseSignInEmail,
 } from "./login-throttle";
 import { LOGIN_THROTTLED_CODE } from "./login-throttle-policy";
+import { authorizePasskeyTicket } from "./passkey-sign-in";
+import { signInAccountRefusal, stampLastLogin, toSessionUser } from "./sign-in-account";
 
 class EmailNotVerifiedError extends CredentialsSignin {
   override code = "EMAIL_NOT_VERIFIED";
@@ -124,6 +128,12 @@ declare module "next-auth" {
        * check closed.
        */
       lastAuthenticatedAt?: number;
+      /** Epoch ms of the last proof with an app or passkey; adding a factor reads it (INV-AUTH-008). */
+      lastFactorProvedAt?: number;
+      /** Epoch ms of an emailed-code sign-in; counts only for a member holding no app or passkey (INV-AUTH-008). */
+      lastEmailCodeProvedAt?: number;
+      /** How the sign-in's second step was completed; server-side only (INV-AUTH-008). */
+      signInSecondStep?: SignInSecondStep;
       twoFactorRequired: boolean;
       twoFactorVerified: boolean;
       twoFactorEnrolled: boolean;
@@ -151,6 +161,8 @@ declare module "next-auth" {
     twoFactorEnabled: boolean;
     twoFactorMethod: "TOTP" | "EMAIL" | null;
     hasPasskey?: boolean;
+    /** WebAuthnCredential row id for a passkey sign-in. Copied onto the token only. */
+    passkeyCredentialId?: string;
   }
 }
 
@@ -252,7 +264,10 @@ export const authConfig = {
         // erased account cannot sign in even with `active: true`.
         // Still burns the dummy compare, so the refusal is timing-identical to
         // an unknown email and cannot be used to enumerate deleted accounts.
-        if (!member || !member.active || isDeletedAccountRecord(member)) {
+        // A forced password change is not a refusal here: the change page needs
+        // this session. Magic-link and passkey refuse it.
+        const refusal = signInAccountRefusal(member, { refuseKiosk: false });
+        if (!member || refusal === "rejected") {
           await burnDummyPasswordCompare(password);
           return null;
         }
@@ -267,7 +282,7 @@ export const authConfig = {
         await clearPasswordAttempts(email);
 
         // Block unverified members from creating a session
-        if (!member.emailVerified) {
+        if (refusal === "EMAIL_NOT_VERIFIED") {
           throw new EmailNotVerifiedError();
         }
 
@@ -277,28 +292,8 @@ export const authConfig = {
           storedHash: member.passwordHash,
         });
 
-        try {
-          await prisma.member.update({
-            where: { id: member.id },
-            data: { lastLoginAt: new Date() },
-          });
-        } catch (error) {
-          logger.warn(
-            { err: error, memberId: member.id },
-            "Failed to update member last login timestamp"
-          );
-        }
-
-        return {
-          id: member.id,
-          email: member.email,
-          name: `${member.firstName} ${member.lastName}`,
-          role: member.role,
-          forcePasswordChange: member.forcePasswordChange,
-          isEmailVerified: member.emailVerified,
-          twoFactorEnabled: member.twoFactorEnabled,
-          twoFactorMethod: member.twoFactorMethod,
-        };
+        if (!(await stampLastLogin(member.id))) return null;
+        return toSessionUser(member);
       },
     }),
     // Passwordless magic-link sign-in (#2034). Additive to the password
@@ -369,45 +364,19 @@ export const authConfig = {
         // (Half B of #2620 will), so any unexpired link the erased member was
         // sent stays redeemable the moment `active` goes back to true. Refuse on
         // the canonical deletion predicate, independently of `active`.
-        if (!member || !member.active || isDeletedAccountRecord(member)) {
-          return null;
-        }
-
         // Block unverified members — magic link must never be an
         // email-verification bypass (owner decision, #2030).
-        if (!member.emailVerified) {
-          throw new EmailNotVerifiedError();
-        }
-
         // Refuse while a forced password change is pending: signing in here
         // would strand the member on /change-password (which needs the current
         // password). Point them at Forgot password, which clears the flag.
-        if (member.forcePasswordChange) {
+        const refusal = signInAccountRefusal(member, { refuseKiosk: false });
+        if (!member || refusal === "rejected") return null;
+        if (refusal === "EMAIL_NOT_VERIFIED") throw new EmailNotVerifiedError();
+        if (refusal === "PASSWORD_CHANGE_REQUIRED") {
           throw new MagicLinkPasswordChangeRequiredError();
         }
-
-        try {
-          await prisma.member.update({
-            where: { id: member.id },
-            data: { lastLoginAt: new Date() },
-          });
-        } catch (error) {
-          logger.warn(
-            { err: error, memberId: member.id },
-            "Failed to update member last login timestamp"
-          );
-        }
-
-        return {
-          id: member.id,
-          email: member.email,
-          name: `${member.firstName} ${member.lastName}`,
-          role: member.role,
-          forcePasswordChange: member.forcePasswordChange,
-          isEmailVerified: member.emailVerified,
-          twoFactorEnabled: member.twoFactorEnabled,
-          twoFactorMethod: member.twoFactorMethod,
-        };
+        if (!(await stampLastLogin(member.id))) return null;
+        return toSessionUser(member);
       },
     }),
     // Google OAuth sign-in via profile-initiated linking (#2035, #2087). The
@@ -418,6 +387,29 @@ export const authConfig = {
     // resolve, and omitted otherwise (buildRequestAuthConfig). See
     // buildGoogleProvider for the frozen #2035 profile()/link semantics.
     buildGoogleProvider({}),
+    // Discoverable passkey sign-in (#4614). The ticket was issued only after
+    // the assertion was checked. This provider mints the session; the verify
+    // route does not. Placed after Google so providers[2] stays Google.
+    Credentials({
+      id: "passkey",
+      name: "passkey",
+      credentials: {
+        ticket: { label: "Ticket", type: "text" },
+      },
+      async authorize(credentials) {
+        const decision = await authorizePasskeyTicket(credentials?.ticket);
+        if (!decision.ok) {
+          if (decision.reason === "EMAIL_NOT_VERIFIED") {
+            throw new EmailNotVerifiedError();
+          }
+          if (decision.reason === "PASSWORD_CHANGE_REQUIRED") {
+            throw new MagicLinkPasswordChangeRequiredError();
+          }
+          return null;
+        }
+        return decision.user;
+      },
+    }),
   ],
   callbacks: {
     // Gate + disambiguate every Google round-trip. Non-Google providers are
@@ -454,9 +446,9 @@ export const authConfig = {
           isFullAdmin(session.user)
         ) {
           await recordGoogleVerified();
-          return "/admin/google/setup?googleVerified=1";
+          return `${adminHref("google-setup")}?googleVerified=1`;
         }
-        return "/admin/google/setup?googleVerifyError=1";
+        return `${adminHref("google-setup")}?googleVerifyError=1`;
       }
 
       // Read (and best-effort clear) the link-intent cookie set by the
@@ -572,6 +564,9 @@ export const authConfig = {
       // member reload below, so the stamp waits until then.
       const passwordSignIn =
         Boolean(user) && account?.provider === "credentials";
+      // A passkey used as the whole sign-in (#4614). The refresh below clears
+      // the verified flags when a challenge is owed, so they are set after it.
+      const passkeySignIn = Boolean(user) && account?.provider === "passkey";
       if (user) {
         token.role = user.role;
         token.accessRoles = [];
@@ -583,6 +578,9 @@ export const authConfig = {
         token.twoFactorVerified = false;
         token.twoFactorVerifiedByChallenge = false;
         token.hasPasskey = user.hasPasskey === true;
+        if (typeof user.passkeyCredentialId === "string") {
+          token.passkeyCredentialId = user.passkeyCredentialId;
+        }
         token.twoFactorEnrolled = isSecondFactorEnrolled({
           twoFactorEnabled: user.twoFactorEnabled === true,
           hasPasskey: user.hasPasskey === true,
@@ -616,21 +614,13 @@ export const authConfig = {
           token.twoFactorVerified = true;
           token.twoFactorVerifiedByChallenge = true;
           // The kind is the prefix of the hashed token, not a session field.
-          // An authenticator app or a passkey starts the clock. A miss never
-          // clears a stamp that is already there.
-          const proof = recentAuthSignInProofFromChallengeKind(
-            twoFactorChallengeProofKind(challengeToken),
-          );
-          if (proof !== null && recentAuthSignInCounts(proof, false)) {
-            token.lastAuthenticatedAt = Date.now();
-          }
+          // It decides which proof times are written (INV-AUTH-008, #4620).
+          recordSignInSecondStep(token, twoFactorChallengeProofKind(challengeToken));
         }
       }
 
-      // #4616 / #4994 (INV-AUTH-008): the time and the proof kind are never
-      // read off the client payload. A password that owes no authenticator,
-      // an authenticator-app consume, or a reauthentication challenge writes
-      // the stamp. Anything else leaves it as it was.
+      // INV-AUTH-008: times and proof kinds never come off the client payload.
+      // A step-up writes the stamp; `lastFactorProvedAt` only for an app or passkey.
       if (
         trigger === "update" &&
         typeof token.id === "string" &&
@@ -642,12 +632,9 @@ export const authConfig = {
         "reauthChallengeToken" in session.user &&
         typeof session.user.reauthChallengeToken === "string"
       ) {
-        const reauthConsumed = await consumeSessionReauthChallenge(
-          token.id,
-          session.user.reauthChallengeToken,
-        );
-        if (reauthConsumed) {
-          token.lastAuthenticatedAt = Date.now();
+        const reauthToken = session.user.reauthChallengeToken;
+        if (await consumeSessionReauthChallenge(token.id, reauthToken)) {
+          stampProofTimes(token, reauthChallengeUsedFactor(reauthToken));
         }
       }
 
@@ -655,6 +642,21 @@ export const authConfig = {
         signIn: Boolean(user),
         passwordSignIn,
       });
+
+      if (
+        passkeySignIn &&
+        token.hasPasskey === true &&
+        token.sessionInvalidated !== true
+      ) {
+        // Kind PASSKEY is both steps, including a required officer's challenge
+        // (#4620). Set after the refresh, which clears these flags on sign-in.
+        // A reset or a removed passkey that landed during this request leaves
+        // the flags clear: the refresh has already ended the session or seen
+        // that no passkey remains.
+        recordSignInSecondStep(token, "PASSKEY");
+        token.twoFactorVerified = true;
+        token.twoFactorVerifiedByChallenge = true;
+      }
 
       return token;
     },
@@ -679,7 +681,7 @@ export const authConfig = {
 } satisfies NextAuthConfig;
 
 /**
- * The always-present providers (password + magic-link Credentials). Derived from
+ * The always-present providers (password, magic-link and passkey Credentials). Derived from
  * the static config by IDENTITY — every provider that is NOT the Google OAuth
  * provider — so they are defined exactly once and a future provider inserted
  * ahead of Google can never be silently dropped (a positional slice would).

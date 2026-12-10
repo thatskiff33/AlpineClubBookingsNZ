@@ -11,6 +11,10 @@ import { ClubTaxTreatmentUnavailableError, clubTaxTreatmentOn, type ClubTaxSched
 import { isCalendarDate, type CalendarDate, type Instant, type ClubTimeZone } from "../../club-time";
 import { MAX_INTEGER_CENTS } from "../../money-input";
 import { stableDigest, stableStringify } from "../../stable-digest";
+import {
+  stripeFeeBatchShapeProblem,
+  type StripeFeeTaxTreatment,
+} from "../../stripe-fee-tax-treatment";
 import { formatCentsPlain } from "../../utils";
 import { DEBTOR_ACCOUNTS, isTaxedRevenue, MEMBER_MONEY_ACCOUNTS, type TaxedRevenueAccount } from "./accounts";
 import { capProblem, MEMBER_MONEY_CAP_PROBLEMS } from "./cap-problems";
@@ -82,6 +86,11 @@ export interface MemberMoneyPostingContext {
   readonly policyVersion: string;
   readonly codingVersion: string;
   readonly tax: MemberMoneyTaxContext;
+  /**
+   * Where Stripe's fee tax posts (INV-MONEY-056). The resolver defaults it to
+   * Stripe fees, so a booking door that never sets it is unchanged.
+   */
+  readonly stripeFeeTaxTreatment: StripeFeeTaxTreatment;
 }
 
 interface LegDimensions {
@@ -171,14 +180,18 @@ interface PlanCommon {
 }
 
 /**
- * CHARGE and ADJUSTMENT carry legs; ZERO records an explicit zero-money event.
+ * CHARGE and ADJUSTMENT carry legs, as do the receipt, refund, transfer, fee and
+ * member-credit kinds (the credit plans are built in `credit-plan.ts`); ZERO
+ * records an explicit zero-money event. FEE (#4520, R16) is a Stripe fee and a
+ * TRANSFER whose source is a provider fact is R17; each has a fixed shape
+ * (`providerFactShapeProblems`).
  * The database allows a REVERSAL only as an exact copy of a whole batch, which
  * `reverseMemberMoneyJournal` posts; a correction of some components is an
  * ADJUSTMENT whose revenue legs name them.
  */
 export type MemberMoneyPlan =
   | (PlanCommon & {
-      kind: "CHARGE" | "ADJUSTMENT" | "RECEIPT" | "REFUND_OBLIGATION" | "REFUND" | "TRANSFER";
+      kind: "CHARGE" | "ADJUSTMENT" | "RECEIPT" | "REFUND_OBLIGATION" | "REFUND" | "TRANSFER" | "CREDIT_GRANT" | "CREDIT_APPLICATION" | "CREDIT_RESTORE" | "FEE";
       obligations?: readonly MemberMoneyObligationPlan[];
       legs: readonly MemberMoneyLegPlan[];
     })
@@ -287,7 +300,8 @@ export interface BuiltBatch {
   applications: BuiltApplication[];
 }
 
-const blank = (value: unknown): boolean => typeof value !== "string" || value.trim().length === 0;
+/** A missing, non-string or whitespace-only identity. */
+export const blank = (value: unknown): boolean => typeof value !== "string" || value.trim().length === 0;
 const cents = (value: number): boolean => Number.isSafeInteger(value) && value > 0 && value <= MAX_INTEGER_CENTS;
 const sourceKey = (source: MemberMoneySource): string => `${source.kind}\u0000${source.id}\u0000${source.version}`;
 const untaxed = { grossCents: null, netCents: null, taxCents: null, taxCode: null } as const;
@@ -367,13 +381,38 @@ function seal(batch: Omit<BuiltBatch, "event"> & { event: Omit<BuiltBatch["event
   return { ...batch, event: { ...batch.event, payloadHash: payloadHashOf(batch) } };
 }
 
-/** Build a CHARGE, ADJUSTMENT or ZERO batch, refusing any ill-shaped or unbalanced plan. */
+/**
+ * #4520 (M8 PR 2): the two Stripe balance facts the journal records have one shape each, so neither can move member
+ * money. A FEE (R16) follows the club's fee-tax treatment: Stripe fees legs, or Stripe's tax component on input GST
+ * and the rest on Stripe fees, either side, against exactly one Stripe clearing leg. A TRANSFER whose own source is
+ * a provider fact (R17) is exactly one bank leg and one Stripe clearing leg. Neither names a debtor or carries an
+ * obligation or application. Every other TRANSFER (a booking's, a refund's, a merge's) is unchanged.
+ */
+function providerFactShapeProblems(context: MemberMoneyPostingContext, plan: MemberMoneyPlan, problems: string[]) {
+  if (plan.kind === "ZERO") return;
+  const isFee = plan.kind === "FEE";
+  if (!isFee && !(plan.kind === "TRANSFER" && plan.source.kind === "PROVIDER_FACT")) return;
+  const label = isFee ? "a FEE batch" : "a provider-fact TRANSFER";
+  const count = (account: MemberMoneyAccount) => plan.legs.filter((leg) => leg.account === account).length;
+  if (isFee) {
+    const shape = stripeFeeBatchShapeProblem(context.stripeFeeTaxTreatment, plan.legs);
+    if (shape) problems.push(shape);
+  } else if (plan.legs.length !== 2 || count("BANK") !== 1 || count("STRIPE_CLEARING") !== 1) {
+    problems.push(`${label} posts exactly one bank leg and one Stripe clearing leg`);
+  }
+  if (plan.legs.some((leg) => leg.debtor || leg.obligationKey) || (plan.obligations ?? []).length > 0 || (plan.applications ?? []).length > 0) {
+    problems.push(`${label} names no debtor and carries no obligation or application`);
+  }
+}
+
+/** Build a batch of any kind but REVERSAL, refusing any ill-shaped or unbalanced plan. */
 export function buildMemberMoneyBatch(context: MemberMoneyPostingContext, plan: MemberMoneyPlan): BuiltBatch {
   const problems: string[] = [];
   checkContext(context, problems);
   checkCommon(plan, problems);
   if (!/^[A-Z]{3}$/.test(context.currency)) problems.push("currency is not an ISO 4217 code");
   if (blank(context.policyVersion) || blank(context.codingVersion)) problems.push("policy and coding versions are required");
+  providerFactShapeProblems(context, plan, problems);
 
   const sources: BuiltSource[] = [];
   const sourceIndex = new Map<string, number>();

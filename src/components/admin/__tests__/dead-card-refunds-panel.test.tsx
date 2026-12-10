@@ -77,7 +77,7 @@ const partChoice = () => screen.getByRole("radio", { name: "Paid back part of it
 // #4516 (owner, 2 Nov 2026): a part close's rest, asked exactly.
 const keepsChoice = () => screen.getByRole("button", { name: "The club keeps the rest" });
 const owedChoice = () => screen.getByRole("button", { name: "The rest is still owed to the member" });
-const amountBox = () => screen.getByLabelText("Amount paid back") as HTMLInputElement;
+const amountBox = () => screen.getByLabelText(/^Amount paid back \(/) as HTMLInputElement;
 const noteBox = () => screen.getByLabelText("How was it paid back? (required)") as HTMLTextAreaElement;
 const closeButton = () => screen.getByRole("button", { name: "Close as paid another way" });
 
@@ -120,7 +120,7 @@ describe("the Paid another way dialog", () => {
     openDialog(row({ xeroRefundNote: "after-credit-release" }));
     expect(
       screen.getByText(
-        "No Xero refund credit note yet: this late card charge is held as released credit. One is queued automatically once that credit is released. Do not record this refund by hand in Xero, or it would be credited twice.",
+        "No Xero refund credit note yet: this late card charge paid for released credit, which the app first records as a payment on the booking's Xero invoice. The note is queued automatically once it has. Do not record this refund by hand in Xero, or it would be credited twice.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/record the refund there by hand/)).not.toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("the Paid another way dialog", () => {
 
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "Closed. $150.00 recorded as paid back in full. No Xero refund credit note yet: this late card charge is held as released credit. One is queued automatically once that credit is released. Do not record this refund by hand in Xero, or it would be credited twice.",
+      "Closed. $150.00 recorded as paid back in full. No Xero refund credit note yet: this late card charge paid for released credit, which the app first records as a payment on the booking's Xero invoice. The note is queued automatically once it has. Do not record this refund by hand in Xero, or it would be credited twice.",
     );
   });
 
@@ -169,7 +169,7 @@ describe("the Paid another way dialog", () => {
 
     expect(fullChoice()).not.toBeChecked();
     expect(partChoice()).not.toBeChecked();
-    expect(screen.queryByLabelText("Amount paid back")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Amount paid back \(/)).not.toBeInTheDocument();
     expect(closeButton()).toBeDisabled();
     const hint = screen.getByText("Choose whether it was paid back in full or in part.");
     expect(closeButton()).toHaveAttribute("aria-describedby", hint.id);
@@ -263,7 +263,7 @@ describe("the Paid another way dialog", () => {
     expect(amountAlerts()).toHaveLength(0);
     expect(amountBox()).not.toHaveAttribute("aria-invalid");
     // The disabled button still says why, beside it - as a hint, not an alert.
-    const hint = screen.getByText("Enter the amount paid back, in dollars and cents.");
+    const hint = screen.getByText("Enter the amount paid back. For $25.00, enter 25.00.");
     expect(closeButton()).toHaveAttribute("aria-describedby", hint.id);
 
     fireEvent.blur(amountBox());
@@ -962,5 +962,46 @@ describe("#4492: Paid another way is withheld when it would pay the member twice
     expect(screen.getByText("Paid another way cannot close it either.")).toBeInTheDocument();
     expect(screen.getByText("That card refund changed, so its dialog was closed. The list is up to date.")).toBeInTheDocument();
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
+  const choice = { stripeRefundId: "re_dash", amountCents: 15_000, state: "ask" as const };
+  const recordButton = () => screen.getByRole("button", { name: "Record which Stripe refund paid the card refund on booking BK-0001" });
+
+  it("is not offered when the row has nothing to record", () => {
+    render(<DeadCardRefundsPanel rows={[row()]} bankNoteWording={BANK_NOTE_WORDING} />);
+    expect(screen.queryByRole("button", { name: /Record which Stripe refund/ })).not.toBeInTheDocument();
+  });
+
+  it("records that the refund paid this debt, with the figure the row showed", async () => {
+    render(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [choice] })]} bankNoteWording={BANK_NOTE_WORDING} />);
+    fireEvent.click(recordButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("re_dash ($150.00)")).toBeInTheDocument();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    respond(200, { success: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: "This refund paid this debt" }));
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/api/admin/payments/card-refunds/op-1/dashboard-answer",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", answer: "this-debt", confirmed: true }),
+      }),
+    );
+  });
+
+  it("offers Undo once the refund is recorded, and does not offer it again as a question", () => {
+    render(
+      <DeadCardRefundsPanel
+        rows={[row({ dashboardRefunds: [{ ...choice, state: "answered" }] })]}
+        bankNoteWording={BANK_NOTE_WORDING}
+      />,
+    );
+    fireEvent.click(recordButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
   });
 });

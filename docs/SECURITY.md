@@ -620,24 +620,25 @@ Audience: Operator, Developer.
 five minutes or five days after sign-in. Nothing could ask "is this still you?"
 before a destructive action.
 
-**What an officer sees.** The listed routes call the check. Nothing changes
-for officers until #4620 turns it on: the dialog stays off, and the five
-minutes is still not a setting. When it is on, a confirmation older than five
-minutes gets a small dialog. They enter the code from their authenticator
+**What an officer sees.** The listed routes call the check, which is on
+(#4620; `OFFICER_SIGN_IN_ENFORCED` is the one-line rollback). The five minutes
+is not a setting. A confirmation older than five minutes gets a small dialog. They enter the code from their authenticator
 app, their passkey, or their password if they have neither an app nor a
 passkey. An emailed code is never accepted, and nor is a recovery code. The
 dialog then sends the original request once more, with the same body.
 
 **What is stored.** The session token carries `lastAuthenticatedAt`. A password
 sign-in writes it only when no authenticator factor is still owed (an email
-factor does not count as owed). An authenticator-app code writes it, including
-when that code enrols the app. An emailed link, Google, a recovery code, and
-an emailed code do not, and none of them clears a stamp already there.
+factor does not count as owed). An authenticator-app code or a passkey at
+sign-in writes it; the code that enrols a new app or emailed code does not. An emailed link,
+Google, a recovery code, and an emailed code do not, and none of them clears a
+stamp already there.
 Consuming a single-use `SessionReauthChallenge` still writes it. That
 reauthentication challenge is a keyed hash bound to that member, with a
 two-minute life. Separately, the two-factor session challenge is stored as a
-keyed hash of a token whose prefix is the kind (`TOTP`, `EMAIL`, or
-`RECOVERY`), so the browser cannot set the time or the kind. The five minutes
+keyed hash of a token whose prefix is the kind (`TOTP`, `TOTP_ENROLMENT`,
+`PASSKEY`, `EMAIL`, `EMAIL_ENROLMENT` or `RECOVERY`), so the browser cannot set the time or the
+kind. The five minutes
 is a security floor, not a club setting (`INV-AUTH-008`).
 
 **Failed attempts.** A wrong authenticator code counts toward the existing
@@ -650,17 +651,75 @@ free guessing oracle.
 
 **Stated limits.**
 
-- **The routes that ask are listed in `step-up-routes.ts` (#4619).** Until
-  #4620 turns the check on, none of them asks.
-- **Adding a factor does not yet ask for a fresh proof (#4620).** An
-  authenticator app's enrolment code starts the clock, and a just-added
-  passkey is offered by the dialog, so whoever holds an open session could
-  pass it. The check stays off while this is open.
+- **Only the routes listed in `step-up-routes.ts` ask (#4619).** Everything
+  else an officer does needs no fresh proof.
+- **Changing a factor asks for a fresh proof first (#4620 review).** Adding an
+  authenticator app, a passkey or an emailed-code factor, removing a passkey,
+  or regenerating recovery codes needs a proof from the last five minutes,
+  made with a factor the member already holds. For an app or a passkey that
+  is "Confirm it's you" with it, however the member signed in: a member who
+  holds a passkey but still signs in with an emailed code confirms with the
+  passkey before removing it or adding another. For an emailed code that the
+  club-wide two-factor module asks for at sign-in, held with no app and no
+  passkey, it is a sign-in completed with that code; the dialog cannot take
+  an emailed code, so the member is told to sign in again. Enrolling an
+  emailed code, like enrolling an app, is not that sign-in, so a member who
+  has just enrolled one signs in again before adding a passkey. A password confirmation never stands in for a factor. A member
+  with no factor may instead use a sign-in from the last five minutes, so an
+  officer whose factors were reset can enrol straight after signing in, by
+  password, Google or emailed link; once that sign-in is older, they are told
+  to sign in again. An emailed code that sign-in never asks for (module off)
+  guards nothing, so its holder enrols as a member with no factor.
+  `factor-change-proof-census.test.ts` lists every route that changes a factor
+  and fails when one does not ask, or does not return the refusal.
+- **A recovery code signs a member in but does not let them change their
+  factors.** It writes no stamp and no factor time, the session records that
+  its sign-in used one, and the dialog accepts only the app or a passkey from
+  someone who holds one. So an officer who lost their
+  authenticator app and signed in with a recovery code cannot add a passkey
+  or regenerate their codes themselves. The way back is the factor reset
+  under [Officer two-factor](#officer-two-factor-4618): another Full Admin's
+  reset button, or `pnpm run auth:reset-factors` on the server. They then
+  enrol afresh at their next sign-in. Whenever the dialog asks for an app or
+  a passkey it says so: "Lost your authenticator app or passkey? Ask a club
+  administrator to reset your factors".
 - **A passkey confirms the same way it signs in (`INV-AUTH-009`).** The dialog
   offers it only for a passkey this member has saved. The public key is not
   in the session or the audit row.
 - **During a blue/green cutover the old slot has no stamp and no check.** The
   migration only adds the challenge table. Draining code never reads it.
+
+## Passkey sign-in (#4614)
+
+Audience: Operator, Developer.
+
+**Why.** A passkey saved on the profile can sign the member in by itself.
+The sign-in page always shows **Sign in with a passkey**. It does not ask
+for an email, and it does not send the member to a second page. For an
+officer who must use an app or a passkey, this sign-in is that challenge.
+
+**What.** The options request looks up no member and stores a two-minute
+challenge with no member on it. A cross-site request for options or the
+check is refused before it can spend that route's address limit. The check
+consumes that challenge before it loads the credential, and it requires the
+device to verify the person. The answer is a ticket that lasts one minute, names the passkey
+that signed, and is stored only as a hash. The session is created from
+that ticket. Failures before a valid passkey all look the same, including
+a cancelled prompt, an unknown key, a two-factor lockout and a kiosk
+account. An unverified email and a forced password change are named only
+after the passkey has already worked. Options and the check each allow 30
+attempts per 15 minutes per address. That limit is not the password
+throttle. Keys already saved keep working as a second step; they are not
+registered again. This sign-in starts the five-minute "Confirm it's you"
+clock. Deleting a passkey deletes the tickets it issued, ends the
+sessions that signed in with it, and ends an AI app connection that
+sign-in approved. A factor reset does the same for every
+passkey on the account. A backwards counter is recorded only after the
+signature has been accepted.
+
+**Stated limits.** The ticket travels in the JSON response; only its hash
+is stored. The challenge itself is the plaintext the browser already holds,
+as for every other passkey ceremony.
 
 ## Single-use authenticator codes (#5610)
 
@@ -742,16 +801,16 @@ password plus a compromised mailbox is the whole account.
 **The rule (`INV-AUTH-012`).** Full Admins, and officers whose role can edit
 Finance or Support & System, must hold an authenticator app or a passkey. A
 role editor's **Two-factor** choice can add a role (**Required**) or drop it
-(**Not required**); Full Admin stays required whatever a role says. Nothing
-changes until #4620 sets `OFFICER_SIGN_IN_ENFORCED`. Until then the card, the
-report and the policy route are absent or answer 404. The lost-factor reset
-below does not wait for it where the club-wide module is on.
+(**Not required**); Full Admin stays required whatever a role says. The rule
+is on (#4620). Rolling back `OFFICER_SIGN_IN_ENFORCED` hides the card and the
+report and makes the policy route answer 404; the lost-factor reset below
+stays open wherever the club-wide module is on.
 
 **Grace.** The first refresh that finds an officer required without an app or
 passkey stamps `twoFactorGraceStartedAt` once, with the database clock. Grace
 is a club setting, 0 to 60 days (14 by default), counted in club days. After
-it, the officer reaches only the enrolment pages, the profile security card
-and sign-out. An officer who is also being made to change their password can
+it, the officer reaches only the enrolment pages, the profile security card,
+"Confirm it's you" and sign-out. An officer who is also being made to change their password can
 still do that, because enrolment waits for it; the signed-in pages hold back
 the "confirm your details" wizard until they have enrolled, because it would
 cover the passkey card and could not be saved. A required officer cannot
@@ -764,15 +823,15 @@ answers 404 and the command writes nothing. The module alone makes every
 member enrol, and a member cannot add a factor while a sign-in still owes
 one, so a member who holds only a passkey and loses it is restored this way.
 Another Full Admin opens the member and resets it after
-confirming it is them (step-up, `INV-AUTH-010`, asked for here even while
-officer sign-in is off). They cannot reset
+confirming it is them (step-up, `INV-AUTH-010`, asked for here even after a
+rollback). They cannot reset
 themselves. One transaction clears the authenticator, recovery and emailed
 codes and every passkey, ends the member's sessions and stamps
 `factorsResetAt`; the audit row names the admin. The member is emailed after
 commit. Resetting a required officer never starts a new grace period (the
 reset writes a missing grace stamp with its own time); a member reset before
 the rule reached them still gets their first grace period, and that is
-everyone reset while officer sign-in is off. An enrolment from a
+everyone reset before the switch-on or after a rollback. An enrolment from a
 session older than the reset is refused with 409. A club whose only Full
 Admin lost their factor runs, on the server,
 `pnpm run auth:reset-factors -- --member <email>`, under the same rule; its
@@ -789,8 +848,12 @@ finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
 While it is open, no emailed code is sent to that session
 (`officerSignInChallengePending`).
 An officer with only an emailed code is not challenged while the module is
-off: they see the grace reminder, then the enrolment gate. Once the switch is
-on, an officer's open session is sent to verify on its next request, and an
+off: they see the grace reminder, then the enrolment gate. At the switch-on
+deploy an officer's open session is sent to verify on its next request, even
+one that passed the club-wide module's challenge with an emailed code: a
+refresh keeps an earlier pass for a required officer only when it used an app
+(or the code that set one up), a passkey or a recovery code
+(`passedChallengeStillStands`, #4620). An
 AI app connection they approved earlier is refused until they approve it
 again after passing the challenge (`INV-MCP-005`).
 
@@ -808,6 +871,45 @@ is a Full Admin view only. An emailed code still signs a member in where the
 club-wide module allows it; it just does not meet this rule. A required
 officer with an emailed code and a passkey, at a club with the module on, can
 no longer finish sign-in with the emailed code.
+
+## Admin role preview (#4812)
+
+A Full Admin can preview admin as one access role. The preview is view only
+and is off until admin hubs ship (`ADMIN_PREVIEW_LIVE`).
+
+### The cookie
+
+- Name `admin-preview-role`. HttpOnly, SameSite=Strict, Path=/, Secure in
+  production, Max-Age two hours.
+- Value `<start ms>.<role token>.<signature>`. The signature is an HMAC-SHA256
+  with the Auth.js secret over the member who started the preview, the start
+  time and the role. A cookie signed for another member, or with any part
+  changed, is ignored. So is one that is in the future or at least two hours
+  old, whatever the browser kept.
+- Honoured only for a member who is a Full Admin on a fresh read of their
+  roles, for a current role other than Full Admin with at least one admin
+  area. The role's levels are intersected with the member's own.
+- Cleared on Exit, when another role is chosen (the old one is audited as
+  stopped first), on a sign-out that actually deletes the session cookie, and
+  on a sign-in callback that issues a new session cookie.
+- `ADMIN_PREVIEW_STARTED` and `ADMIN_PREVIEW_STOPPED` audit rows are written
+  before the cookie changes.
+
+### What it cannot do
+
+- Write. `requireAdmin` and the finance API guard refuse every write before the
+  handler. Member, booking, payment, group, induction and lodge kiosk writes
+  that decide standing themselves call `refuseWhilePreviewing`, or go through
+  `checkLodgeAuth`, which refuses them. A census fails on a handler that names
+  a standing helper without one.
+- Widen the member. The preview's matrix is never above the member's.
+- Reach AI app (MCP) connections, which never read the cookie.
+
+### Accepted limits
+
+- Screens decide what to show from the previewed role; the routes still decide
+  what is allowed. A screen that reads roles another way than the two censuses
+  look for could show a control, and its route still refuses the write.
 
 ## AI app connections (ALP-653)
 
@@ -902,11 +1004,9 @@ rules are `INV-MCP-001` … `INV-MCP-009`
   the system (app revocation, reuse, replacement, the approving sign-in
   ending, an approval never collected). `McpGrant.endedReason` and
   `lastUsedAt` are the record.
-- **The fresh-proof prompt is not shown yet.** `requireRecentAuth` does not read
-  the session while `OFFICER_SIGN_IN_ENFORCED` is false (#4620; the lost-factor
-  reset is the one caller that asks regardless), so the policy
-  save goes through without a confirmation today. Connections still cannot
-  reach fresh-proof routes, because those are permanent exclusions.
+- **The policy save asks for a fresh proof on the website.** It is a listed
+  route (`INV-AUTH-010`). Connections cannot reach fresh-proof routes at all,
+  because those are permanent exclusions.
 - **Loopback is assumed.** Actions go to `127.0.0.1:$PORT`; a server not
   listening on loopback answers no action.
 - **No scheduled job sweeps MCP codes or tokens.** A connection's expired
@@ -1127,8 +1227,9 @@ can record its own tag there, and a row written without a request has none.
 Audience: Operator, Developer.
 
 The site's own origin comes from configuration, `NEXTAUTH_URL`, and server code
-reads it through `getAppBaseUrl()` in `src/lib/app-url.ts`. That function takes
-no argument. The address a request claims (`Host`, `X-Forwarded-Host`,
+reads it through one of two helpers (`INV-SSOT-012`): `getAppBaseUrl()` in
+`src/lib/app-url.ts`, or `configuredAppOrigin()` in `src/config/app-origin.ts`
+where an unset setting must give no address. Neither takes an argument. The address a request claims (`Host`, `X-Forwarded-Host`,
 `request.nextUrl`, which Next.js derives from them, and `request.url`) is
 whatever the caller sent wherever a proxy does not overwrite it, so no link,
 redirect or stored address is based on it. With no `NEXTAUTH_URL` set the
@@ -1176,9 +1277,6 @@ not build its link with `buildTokenLink`, or when any template may use
 
 What this does not cover:
 
-- Email builders other than the single-use links above read `NEXTAUTH_URL`
-  directly instead of calling `getAppBaseUrl()` (#5499). They use the configured
-  value, not the request's.
 - An email already queued for retry when this rule was deployed is resent as it
   was stored.
 - Pages in the browser build share links from the address the browser is on.
@@ -1243,3 +1341,17 @@ When reviewing observability dashboards or proxy access logs that are
 exported outside of the application process, confirm that the source
 also redacts these token-bearing path segments. The application-level
 redaction does not protect logs that the application does not emit.
+
+## Secret scanning in CI (#5673)
+
+What the required `Secret scan (gitleaks)` gate and the weekly sweep scan, on
+which event, and the commands that reproduce each scope locally, live in the
+root [`SECURITY.md`](../SECURITY.md#the-scheduled-sweep-is-a-different-job-with-a-different-remit),
+beside the other CI gates, so they have one home.
+
+In short: a pull request's run scans the commits that pull request adds, never
+the history of `main` again, and fails or falls back to the head's whole
+history when that range cannot be worked out
+(`scripts/ci/gitleaks-pr-range.sh`); every push scans the whole history of
+`main`; the weekly sweep scans every branch. Every event also scans the
+checked-out tree.

@@ -120,11 +120,19 @@ booking. None of the three gets a `lodgeId`.
 
 ## Xero GST-override pause (#5208)
 
-`XeroTaxOverrideMismatch` is club-wide: one row records a Xero invoice whose
-returned line tax differs from the journal's tax the app sent, and any
+`XeroTaxOverrideMismatch` is club-wide: one row records a Xero invoice or
+credit note (#5473) whose returned line tax differs from the journal's tax the app sent, and any
 uncleared row pauses the overrides for every lodge, because the club has one
 Xero organisation and one GST return. A row names its booking, which
 identifies the lodge, but carries no lodge key and is never filtered by one.
+
+## Xero grouping by subscription category (#5476)
+
+`XeroSubscriptionCategoryGroup` is club-wide: it maps a club-wide
+`SubscriptionCategory` to a contact group in the club's one Xero
+organisation, beside the club-wide `XeroContactGroupRule` and
+`XeroGroupingSettings`. A member's group follows their category, which has
+no lodge, so the row carries no lodge key and is never filtered by one.
 
 ## Club-Wide Defaults With Per-Lodge Overrides
 
@@ -633,8 +641,10 @@ new ADR:
 
 - Membership: `Member`, `MemberAccessRole`, `MembershipType`, family
   groups, applications, subscriptions, lifecycle requests.
-- Payments: `Payment`, `PaymentTransaction`, `PaymentRefund`, Stripe
-  references. Payments attach to bookings; the booking carries the lodge.
+- Payments: `Payment`, `PaymentTransaction`, `PaymentRefund`,
+  `CardRefundDashboardAnswer`, Stripe references. Payments attach to bookings;
+  the booking carries the lodge. A dashboard-refund answer is a row of its
+  payment, so it stays club-wide with that payment.
   `UnrecognisedStripePayment` (#4532) is a payment taken on the club's Stripe
   account outside the app, so it has no booking and therefore no lodge. Since
   #4624 it also records an app booking payment nothing settles; it then names

@@ -44,8 +44,8 @@ describe("postHandBackLedgerLine", () => {
     expect(createMany).not.toHaveBeenCalled();
   });
 
-  it("#4097 (`INV-PAY-129`): posts a cancellation's card refund shortfall on a CARD payment - no refund row will ever post that money", async () => {
-    const { input, createMany } = args({ paymentSource: "STRIPE", cardShortfall: true });
+  it("#4097 (`INV-PAY-129`), #5290: posts money no card refund will carry (a card shortfall, or no Stripe record) on a CARD payment", async () => {
+    const { input, createMany } = args({ paymentSource: "STRIPE", noCardRefundWillPost: true });
     await postHandBackLedgerLine(input);
     expect(createMany.mock.calls[0]?.[0]).toMatchObject({
       data: [expect.objectContaining({ kind: "BANK_REFUND", amountCents: -3_500, settlementMethod: "INTERNET_BANKING", postingKey: "handback:t1" })],

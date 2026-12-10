@@ -55,6 +55,13 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
    * before it, which cannot tell.
    */
   readonly paymentIntentIdsRecordedAtLink?: readonly string[];
+  /**
+   * #4322 (`INV-PAY-110`): the captures the build read as fully refunded (net
+   * nothing). They can sit on `paymentIntentIdsRecordedAtLink` at no cents, yet
+   * the invoice's payment received none of their money. Written on every new
+   * link, empty where none was; absent only on a record written before it.
+   */
+  readonly paymentIntentIdsRefundedAtBuild?: readonly string[];
   /** #3953: the capture the primary's cash reached only part of, and how much. */
   readonly partiallyRecordedCaptureAtLink?: { readonly paymentIntentId: string; readonly cents: number };
 }
@@ -96,6 +103,17 @@ export const PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON =
 export const PRIMARY_INVOICE_FEE_AT_LINK_KEY = "primaryInvoiceBilledFee";
 
 /**
+ * The invoice a create operation's request payload says it linked, or null.
+ * `persistPrimaryInvoiceLink` writes it in the same transaction as the
+ * payment's link, before anything else reads the invoice, while the
+ * operation's own `xeroObjectId` is set only when it completes (#5478).
+ */
+export function primaryInvoiceLinkedByCreate(requestPayload: unknown): string | null {
+  const id = asRecord(asRecord(requestPayload)?.[PRIMARY_INVOICE_FEE_AT_LINK_KEY])?.xeroInvoiceId;
+  return typeof id === "string" ? id : null;
+}
+
+/**
  * The stored figures for `xeroInvoiceId`, read from a create operation's
  * request payload, or null when the payload holds none for that invoice.
  *
@@ -132,6 +150,7 @@ export function parsePrimaryInvoiceFeeAtLink(
       : {}),
     ...parseWorth(record.worth),
     ...parseStringList("paymentIntentIdsRecordedAtLink", record.paymentIntentIdsRecordedAtLink),
+    ...parseStringList("paymentIntentIdsRefundedAtBuild", record.paymentIntentIdsRefundedAtBuild),
     ...parsePartialCapture(record.partiallyRecordedCaptureAtLink),
   };
 }

@@ -6,7 +6,7 @@ export { bookingIdsNamedByExportManifest, bookingIdsNamedByJournal, journalRowsN
 // M3a (#4626): the one posting command, its plan types, keys and tax split.
 // The booking doors reach it only through M3b's adapter in `./doors`
 // (`member-money-journal-writer-census.test.ts` admits exactly those callers).
-export { memberMoneyEventKeys } from "./internal/keys";
+export { eventKeyPrefixOf, memberMoneyEventKeys } from "./internal/keys";
 export {
   MemberMoneyPlanError,
   type MemberMoneyDebtor,
@@ -32,6 +32,8 @@ export {
   type BookingJournalCharges,
 } from "./internal/booking-journal-read";
 export { bookingJournalInactiveReason } from "./internal/journal-activity";
+// #4517 (M5b): the census lists credit rows the app doors left unjournaled. It posts nothing.
+export { listUnjournaledCreditRows, type UnjournaledCreditFinding } from "./internal/credit-posting";
 
 // M4a primitives: production doors reach them only through M4c's `./doors` entry.
 export { memberMoneyApplicationKeys, memberMoneyChainKey } from "./internal/keys";
@@ -44,8 +46,13 @@ export { receiptPopulationPaymentIds, readBookingReceiptCensus } from "./interna
 
 // M4c operator command: the refund census, the exact reconciliation of stranded reservations and the OPERATOR release.
 export { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, type RefundCensusFinding } from "./internal/refund-census";
+// #5438: the unbalanced refund families a whole withdrawal after a merge left, and their owner-run repair.
+export { repairBookingRefundFamilies } from "./internal/refund-census";
+export type { RefundFamilyClose } from "./internal/refund-family";
 // M4d (#5185): the hand-back classes, defined once, and their read for the booking-ledger census and its report v3.
 export { HAND_BACK_CENSUS_CLASSES, type HandBackCensusClass } from "./internal/refund-census";
 export { classifyHandBacks, heldCaptureReturnOwedCents, heldHandBackOwedCents, readBookingHandBackJournal, type BookingHandBackJournal } from "./internal/hand-back-census";
 // M4c: the one test for a refused card refund reservation, for the senders' callers (runner, webhook holds).
 export { isCardRefundReservationRefusal } from "./internal/refund-refusal";
+// M8 PR 1b (#5069): every Stripe clearing leg with its event, for the read-only clearing report.
+export { countStripeFeeInputGstDatedBetween, journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, readStripeClearingLegs, type StripeClearingLeg } from "./internal/stripe-clearing-read";

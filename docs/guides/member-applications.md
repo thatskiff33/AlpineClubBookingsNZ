@@ -15,7 +15,7 @@ Attention** while applications are waiting for committee review.
 
 Applications are a **membership** permission area: you need membership view to
 read the queue and membership **edit** to approve, reject, refresh nominations,
-or replace a nominator. Money is in integer cents (shown as dollars).
+or replace a nominator. Money is in integer cents (shown in the club's currency).
 
 ## When you'd use it
 
@@ -79,7 +79,7 @@ or replace a nominator. Money is in integer cents (shown as dollars).
    from the application. Approval is blocked until the preview is fresh and free
    of blocking issues.
 4. In the amber **joining fee** block choose **Raise joining fee invoice** (with
-   an optional **Amount override ($)** and **Narration override**) or **Do not
+   an optional **Amount override** and **Narration override**) or **Do not
    raise invoice** (with a required reason). A mapped applicant defaults to
    *skip*.
 5. Click **Approve**. Because the applicant's email is on file, a dialog asks

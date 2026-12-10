@@ -1,0 +1,1 @@
+- **Xero credit conversions now show the club’s currency (#5709).** Under Unallocated Payments, the amount field names the currency, and the message for an invalid amount shows a local example alongside the number to enter.

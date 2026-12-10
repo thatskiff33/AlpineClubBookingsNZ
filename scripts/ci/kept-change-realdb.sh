@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517 and #5204 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911 and #3879 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -58,13 +58,69 @@ files=(
   # #5204: overpayment-backed credit spent, returned and raced over the Xero fake.
   src/lib/__tests__/xero-cash-credit-allocation.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-spend-race.realdb.test.ts
+  # #5204: two approvals converting one overpayment, capped under its document key.
+  src/lib/__tests__/xero-cash-credit-conversion-race.realdb.test.ts
+  src/lib/__tests__/xero-cash-credit-own-money-grant.realdb.test.ts
+  # #5527: a member's own money recorded as one Xero receipt, replayed and raced against conversion.
+  src/lib/__tests__/xero-own-money-receipt.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
+  # #5290: an edit's hand-back on a card payment Stripe has no record of, marked paid back.
+  src/lib/__tests__/modification-refund-prepersist.realdb.test.ts
+  # #5290 review: a dispute-held edit hand-back still posts no bank refund line.
+  src/lib/__tests__/dispute-loss-hand-backs.realdb.test.ts
   # #5008: the deposit settle through the manual arm of the settlement body.
   src/lib/__tests__/deposit-settle.realdb.test.ts
   # #5517: a bounce read from the club's mailbox, through the real job, rule,
   # settings and credential store, with the IMAP connection faked.
   src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
+  # #5470: an officer's notify choice on a confirm-pending-guests charge, both
+  # orders of the route and the webhook, through the real route and webhook.
+  src/lib/__tests__/confirm-pending-guests-notify-choice.realdb.test.ts
+  # #5233: retiring a refund-note link Xero cannot find, against its void twin.
+  src/lib/__tests__/xero-refund-note-not-found.realdb.test.ts
+  # #5268: the developer's repair of a dead card refund no button can settle.
+  src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
+  # #5466: a credit note direct on one payment and allocated to another's invoice counts once.
+  src/lib/__tests__/xero-shared-note-counted-once.realdb.test.ts
+  # #5562: an edit's note voided in Xero hands the card payment on its invoice to the recount.
+  src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts
+  # #3911: the same void on a bank transfer with no proof of capture, raced under lock(1).
+  src/lib/__tests__/voided-note-unproven-unrefund.realdb.test.ts
+  # #5346: a lost release after a "processing" answer, still recoverable, and its officer wording.
+  src/lib/__tests__/saved-card-claim-recovery.realdb.test.ts
+  # #5628: a deleted or merged membership type's Xero item codes go with it.
+  src/lib/__tests__/membership-type-xero-item-codes.realdb.test.ts
+  # #5707: clearing a hut-fee item code deletes it, with its audit row in one transaction.
+  src/lib/__tests__/xero-hut-fee-item-code-clear.realdb.test.ts
+  # #5355: the four-way Dismiss of a bank or cash hand-back: each answer, reopen, netting and races.
+  src/lib/__tests__/hand-back-dismiss-reasons.realdb.test.ts
+  # #5355: the hand-back suites whose dismissal now needs a reason.
+  src/lib/__tests__/member-money-hand-backs.realdb.test.ts
+  # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.
+  src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
+  # #5478: a group child's primary invoice under live combined cover records ALREADY_COVERED, covered after release.
+  src/lib/__tests__/primary-invoice-manifest-combined-cover.realdb.test.ts
+  # #5721: a booking invoice replayed after a refused allocation links the card payment its first run sent, once.
+  src/lib/__tests__/xero-cooldown-giveback-queued-request.realdb.test.ts
+  # #5721: the replay's create-only link write keeps a link already recorded, and racing writers leave one row.
+  src/lib/__tests__/xero-object-link-create-only.realdb.test.ts
+  # #5343: a late capture's per-refund notes on a bank transfer, held to its capped receipt.
+  src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
+  # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
+  src/test/providers/xero-slice-document-journal-tax.realdb.test.ts
+  src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts
+  # #4517 (M5a): the member-credit engine's lot caps, member key and linked restores.
+  src/lib/__tests__/member-money-credit.realdb.test.ts
+  # #4517 (M5b): the app's credit writers post through the engine, or leave the row and name why.
+  src/lib/__tests__/member-money-credit-writers.realdb.test.ts
+  # #3879: a restore through the cancellation door stays a restore whatever its date, and so does a pre-marker row in the census.
+  src/lib/__tests__/member-money-credit-restore.realdb.test.ts
+  # #5069: the Stripe balance evidence sweep stores once under a race; the clearing report reads one snapshot and writes nothing.
+  src/lib/__tests__/stripe-balance-evidence-sync.realdb.test.ts
+  src/lib/__tests__/stripe-clearing-report.realdb.test.ts
+  # #4520: Stripe fees and payouts posted once from that evidence, and the report balanced after them.
+  src/lib/__tests__/stripe-provider-postings.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

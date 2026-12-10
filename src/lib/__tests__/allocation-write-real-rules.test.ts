@@ -32,6 +32,8 @@ vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", async (importOrig
   // The real one-invoice-per-payment rule, so the shared figure reads as the writers do.
   decisionInvoiceIdsOf: ((await importOriginal()) as typeof import("@/lib/xero-inbound/bank-transfer-payment-of-invoice")).decisionInvoiceIdsOf,
   bankTransferPaymentIdsOfInvoices: async (invoiceIds: string[]) => new Map(invoiceIds.filter((id) => id === "inv-1").map((id) => [id, "pay-1"])),
+  // #5466: which payment an invoice names, by the same rule.
+  paymentsOfInvoices: async (invoiceIds: string[]) => new Map(invoiceIds.filter((id) => id === "inv-1").map((id) => [id, "pay-1"])),
   bankTransferPaymentsOfNoteAllocations: async () => [{ link: allocation, invoiceId: "inv-1", paymentId: "pay-1" }],
 }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) }));
@@ -108,7 +110,7 @@ describe("the allocation write and its removal through the real floor and status
         priorSnapshots: [],
         listedInvoiceIds: new Set(),
       }),
-    ).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"] });
+    ).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: [], unprovenPaymentIds: [] });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: "pay-1", status: "PARTIALLY_REFUNDED", refundedAmountCents: 3_000, updatedAt: STORED_AT },

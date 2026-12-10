@@ -20,9 +20,15 @@ import {
   reversalLiveProblems,
   type PostedRevenueLeg,
 } from "@/lib/member-money/internal/components";
-import { buildMemberMoneyBatch, buildMemberMoneyReversal, type BuiltLine } from "@/lib/member-money/internal/plan";
+import {
+  buildMemberMoneyBatch,
+  buildMemberMoneyReversal,
+  type BuiltLine,
+  type MemberMoneyAmountLeg,
+} from "@/lib/member-money/internal/plan";
 import type { MemberMoneyTaxSplit } from "@/lib/member-money/internal/tax";
 import { UnsupportedChargeCurrencyError } from "@/lib/stripe-charge-currency";
+import { stripeFeeBatchShapeProblem } from "@/lib/stripe-fee-tax-treatment";
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
 import { CLUB_FORMAT_TEST, CLUB_FORMAT_TEST_OTHER } from "./support/club-format-fixture";
 import { bookingChargePlan, MEMBER_MONEY_JOURNAL_MIGRATION, memberMoneyTestContext } from "./support/member-money-fixtures";
@@ -78,6 +84,11 @@ describe("member-money event keys", () => {
     expect(memberMoneyEventKeys.reviewClose("t1", "l1")).toBe("review-close:t1:l1");
     expect(memberMoneyEventKeys.merge("from", "to")).toBe("merge:from:to");
     expect(memberMoneyEventKeys.reversal("j1")).toBe("reversal:j1");
+    // #4520 (M8 PR 2): R16 and R17 by the balance transaction's own id, never its amount.
+    expect(memberMoneyEventKeys.stripeFee("txn_1")).toBe("stripe-fee:txn_1");
+    expect(memberMoneyEventKeys.stripePayout("txn_2")).toBe("stripe-payout:txn_2");
+    expect(memberMoneyEventKeys.stripePayoutReturn("txn_3")).toBe("stripe-payout-return:txn_3");
+    expect(() => memberMoneyEventKeys.stripeFee("txn:1")).toThrow(/without ':'/);
   });
 
   it("refuses a part that could make two events spell one key", () => {
@@ -197,7 +208,7 @@ describe("buildMemberMoneyBatch", () => {
       grossCents: 11500, booking: { bookingId: "b1", lodgeId: "l1" }, taxAnchorDate: requireCalendarDate(taxAnchorDate) });
     // Registered at 15% until 2026-08-01, then not registered: the context's own date (2026-07-01) is not what decides.
     const changing = memberMoneyTestContext({ taxSchedule: [CLUB_TAX_SETTINGS_DEFAULTS,
-      { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01") }] });
+      { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-08-01"), returnFrequency: null, accountingBasis: null }] });
 
     it("splits a charge made before a change under the old treatment, and one made after under the new", () => {
       expect(legsOf(buildMemberMoneyBatch(changing, anchored("2026-07-31")).lines).slice(1))
@@ -392,5 +403,95 @@ describe("account rules come from the registry and match the database", () => {
     const list = /account NOT IN \(('[A-Z_]+'(?:, '[A-Z_]+')*)\) OR "debtorKind" IS NOT NULL/.exec(shape)?.[1];
     expect(list, "the CHECK's debtor clause").toBeDefined();
     expect(quoted(list!).sort()).toEqual([...DEBTOR_ACCOUNTS].sort());
+  });
+});
+
+describe("the Stripe provider facts' shapes (#4520, M8 PR 2)", () => {
+  const source = { kind: "PROVIDER_FACT" as const, id: "txn_1", version: "1" };
+  const fee = (legs: Extract<MemberMoneyPlan, { legs: unknown }>["legs"]): MemberMoneyPlan =>
+    ({ kind: "FEE", eventKey: memberMoneyEventKeys.stripeFee("txn_1"), origin: "STRIPE", reason: "fee", source, legs });
+  const transfer = (legs: Extract<MemberMoneyPlan, { legs: unknown }>["legs"], kind: "PROVIDER_FACT" | "BOOKING" = "PROVIDER_FACT"): MemberMoneyPlan =>
+    ({ kind: "TRANSFER", eventKey: memberMoneyEventKeys.stripePayout("txn_1"), origin: "STRIPE", reason: "payout", source: { ...source, kind }, legs });
+  const leg = (
+    account: MemberMoneyAmountLeg["account"],
+    side: MemberMoneyAmountLeg["side"],
+    amountCents: number,
+    component?: string,
+  ): MemberMoneyAmountLeg => ({
+    type: "amount",
+    account,
+    side,
+    amountCents,
+    evidence: component === undefined ? {} : { component },
+    ...(account === "MEMBER_RECEIVABLE" ? { debtor: MEMBER } : {}),
+  });
+
+  it("builds a fee of several components, either side, against one clearing leg", () => {
+    // A 320c fee with its 48c tax component, and a 20c fee returned on a refund, net 348c out of clearing.
+    expect(problems(fee([
+      leg("STRIPE_FEES", "DEBIT", 320, "stripe_fee"),
+      leg("STRIPE_FEES", "DEBIT", 48, "tax"),
+      leg("STRIPE_FEES", "CREDIT", 20, "stripe_fee"),
+      leg("STRIPE_CLEARING", "CREDIT", 348),
+    ]))).toEqual([]);
+  });
+
+  it("refuses a fee with no fee leg, two clearing legs, another account, an unlabelled leg, or a debtor", () => {
+    const shape = /only Stripe fees legs against exactly one Stripe clearing leg/;
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
+    expect(problems(fee([leg("BANK", "DEBIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 20), leg("STRIPE_CLEARING", "CREDIT", 10), leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n")).toMatch(shape);
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 10), leg("MEMBER_RECEIVABLE", "CREDIT", 10)])).join("\n")).toMatch(shape);
+    expect(problems(fee([{ ...leg("STRIPE_FEES", "DEBIT", 10), debtor: MEMBER }, leg("STRIPE_CLEARING", "CREDIT", 10)])).join("\n"))
+      .toMatch(/names no debtor and carries no obligation or application/);
+  });
+
+  it("posts a tax component to input GST only when that treatment is in force, and labels every component", () => {
+    const inputGst = memberMoneyTestContext({ stripeFeeTaxTreatment: "INPUT_GST" });
+    const split = fee([
+      leg("STRIPE_FEES", "DEBIT", 320, "stripe_fee"),
+      leg("INPUT_GST", "DEBIT", 48, "tax"),
+      leg("STRIPE_CLEARING", "CREDIT", 368),
+    ]);
+    expect(problems(split, inputGst)).toEqual([]);
+    // A fee with no tax component, and one that is only tax, are both that treatment.
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 20, "stripe_fee"), leg("STRIPE_CLEARING", "CREDIT", 20)]), inputGst)).toEqual([]);
+    expect(problems(fee([leg("INPUT_GST", "CREDIT", 9, "tax"), leg("STRIPE_CLEARING", "DEBIT", 9)]), inputGst)).toEqual([]);
+    const shape = /tax component to input GST/;
+    expect(problems(split)).toEqual(expect.arrayContaining([expect.stringMatching(/only Stripe fees legs/)]));
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 320, "stripe_fee"), leg("STRIPE_FEES", "DEBIT", 48, "tax"), leg("STRIPE_CLEARING", "CREDIT", 368)]), inputGst).join("\n")).toMatch(shape);
+    expect(problems(fee([leg("INPUT_GST", "DEBIT", 48, "stripe_fee"), leg("STRIPE_CLEARING", "CREDIT", 48)]), inputGst).join("\n")).toMatch(shape);
+    expect(problems(fee([leg("STRIPE_FEES", "DEBIT", 320), leg("INPUT_GST", "DEBIT", 48, "tax"), leg("STRIPE_CLEARING", "CREDIT", 368)]), inputGst).join("\n")).toMatch(shape);
+    expect(stripeFeeBatchShapeProblem("INPUT_GST", [
+      { account: "GST_PAYABLE", evidence: { component: "tax" } },
+      { account: "STRIPE_CLEARING" },
+    ])).toMatch(shape);
+  });
+
+  it("holds a provider-fact transfer to one bank leg and one clearing leg, and leaves other transfers alone", () => {
+    expect(problems(transfer([leg("BANK", "DEBIT", 19_680), leg("STRIPE_CLEARING", "CREDIT", 19_680)]))).toEqual([]);
+    expect(problems(transfer([leg("MEMBER_RECEIVABLE", "DEBIT", 100), leg("STRIPE_CLEARING", "CREDIT", 100)])).join("\n"))
+      .toMatch(/exactly one bank leg and one Stripe clearing leg/);
+    expect(problems(transfer([leg("BANK", "DEBIT", 100), leg("STRIPE_FEES", "CREDIT", 100)])).join("\n"))
+      .toMatch(/exactly one bank leg and one Stripe clearing leg/);
+    // A booking's transfer (a merge's receivable move) keeps its own shape.
+    expect(problems(transfer([leg("MEMBER_RECEIVABLE", "DEBIT", 100), leg("MEMBER_RECEIVABLE", "CREDIT", 100)], "BOOKING"))).toEqual([]);
+  });
+});
+
+describe("member-credit kinds (#4517, M5a)", () => {
+  const credit = (leg: Partial<{ creditLotId: string; debtor: typeof MEMBER }>): MemberMoneyPlan => ({
+    kind: "CREDIT_GRANT", eventKey: memberMoneyEventKeys.credit("c1"), origin: "OFFICER", reason: "grant",
+    source: { kind: "CREDIT", id: "c1", version: "1" },
+    legs: [
+      { type: "amount", account: "GOODWILL", side: "DEBIT", amountCents: 100, evidence: {} },
+      { type: "amount", account: "MEMBER_CREDIT", side: "CREDIT", amountCents: 100, evidence: {}, ...leg },
+    ],
+  });
+
+  it("carries legs for a credit kind, and still needs each credit leg's lot and member", () => {
+    expect(buildMemberMoneyBatch(context, credit({ creditLotId: "c1", debtor: MEMBER })).event.kind).toBe("CREDIT_GRANT");
+    expect(problems(credit({ debtor: MEMBER }))).toEqual(["leg 1 (MEMBER_CREDIT) needs a credit lot and a member debtor"]);
+    expect(problems(credit({ creditLotId: "c1" }))).toContain("leg 1 (MEMBER_CREDIT) needs a credit lot and a member debtor");
   });
 });

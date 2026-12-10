@@ -178,6 +178,8 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postHandBackObligation: vi.fn(async () => null),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
 }));
 vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
@@ -301,6 +303,8 @@ vi.mock("@/lib/payment-transactions", () => ({
     mockUpsertPaymentIntentTransaction(...args),
   // #4442: the mint's queue takes the Payment row; nothing to wait on here.
   lockPaymentForRefundedTotal: vi.fn(),
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 vi.mock("@/lib/payment-recovery", () => ({
   enqueuePaymentIntentCancellationRecovery: (...args: unknown[]) =>
@@ -4229,6 +4233,8 @@ describe("PUT /api/bookings/[id]/modify", () => {
       store: tx,
       // #4872: no live superseded capture here, so nothing is held back.
       heldBackByTransaction: new Map(),
+      // #5290: the edit's journal, for an intentless card row's receipt.
+      journal: expect.objectContaining({ currency: "NZD" }),
     });
 
     await Promise.resolve();

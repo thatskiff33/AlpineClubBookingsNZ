@@ -38,6 +38,7 @@ import {
 } from "@/lib/club-format-env";
 import type { ConfigSelfHealStep } from "@/lib/config-self-heal";
 import logger from "@/lib/logger";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * Club-format step (stage 1 of programme #3205, #3563; INV-CONFIG-006).
@@ -179,7 +180,7 @@ function reportIgnoredPublicVariables(decision: ClubFormatBackfillDecision): voi
       `Config self-heal ignored ${ignored.variable}="${ignored.value}": it is no ` +
         `longer read (#3567) and ${ignored.use} is not set, so the club was ` +
         `recorded as ${recorded}. If that is wrong, an administrator must set it ` +
-        `at /admin/club-format; setting ${ignored.use} now changes nothing, ` +
+        `at ${adminHref("club-format")}; setting ${ignored.use} now changes nothing, ` +
         `because the recorded value is the authority from here on.`,
     );
   }
@@ -217,7 +218,7 @@ function reportClubFormatBackfillField(
       `Config self-heal recorded the club ${field} as ${decision.value} BY ` +
         `DEFAULT: ${variables} is "${decision.raw}", which is not ${expected}. ` +
         `If this club does not use ${decision.value} an administrator must set ` +
-        `it at /admin/club-format — and note that correcting the environment ` +
+        `it at ${adminHref("club-format")} — and note that correcting the environment ` +
         `variable will NOT change it, because the recorded value is the ` +
         `authority from now on.`,
     );

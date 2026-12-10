@@ -339,12 +339,8 @@ vi.mock("@/lib/prisma", () => {
 
 import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
-import {
-  GROUP_CARD_REFUND_ALREADY_ON_STRIPE,
-  GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH,
-  GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
-  LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL,
-} from "@/lib/card-refund-group-copy";
+import { GROUP_CARD_REFUND_ALREADY_ON_STRIPE, LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
+import { GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH, GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT } from "@/lib/card-refund-repair-copy";
 import { classifyLegacyGroupIntentRefunds, classifyOrganiserChildIntentRefunds, organiserChildRearmAt } from "@/lib/card-refund-group-intent";
 import { closeGroupCardRefundPaidAnotherWay } from "@/lib/card-refund-group-paid-another-way";
 import { tryOrganiserChildCardRefundAgain } from "@/lib/card-refund-group-try-again";

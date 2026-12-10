@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isNotModified, opaqueEtag } from "@/lib/http-validators";
 import { auth } from "@/lib/auth";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireAdmin, requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
@@ -250,6 +251,10 @@ export async function POST(
   const { id } = await params;
 
   const session = await auth();
+  if (session?.user?.id) {
+    const previewRefusal = await refuseWhilePreviewing(session.user.id);
+    if (previewRefusal) return previewRefusal;
+  }
   const actor = await resolveMutationActor(id, session);
   if (!actor.ok) return actor.response;
 
@@ -474,6 +479,10 @@ export async function DELETE(
   const { id } = await params;
 
   const session = await auth();
+  if (session?.user?.id) {
+    const previewRefusal = await refuseWhilePreviewing(session.user.id);
+    if (previewRefusal) return previewRefusal;
+  }
   const actor = await resolveMutationActor(id, session);
   if (!actor.ok) return actor.response;
 

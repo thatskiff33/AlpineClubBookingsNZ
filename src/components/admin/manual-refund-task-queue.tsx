@@ -43,11 +43,14 @@ import {
 } from "@/components/admin/manual-refund-task-reopen-card";
 
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { setAsideLine, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { ManualRefundTaskDismissReasons } from "@/components/admin/manual-refund-task-dismiss-reasons";
+import { ManualRefundTaskWithheldShareInstruction } from "@/components/admin/manual-refund-task-withheld-share-instruction";
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
 import { BankRefundVoidAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
-import { bankRefundVoidQuestion, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -93,13 +96,17 @@ interface ManualRefundTask {
   disputeReduction?: { reducedByCents: number; stillOwedCents: number } | null;
   /** #4516 (owner decision, 18 Nov 2026): set, the server refuses Mark paid (a lost dispute this refund takes), so none is offered. */
   markPaidRefusal?: string | null;
+  /** #5355: a bank or cash hand-back's Dismiss asks why, offering these (the server's rule). Optional, as above. */
+  dismissReasons?: HandBackDismissReason[];
+  /** #5355: the last "not now" an officer recorded on it. Optional, as above. */
+  setAside?: { at: string; byName: string | null; note: string } | null;
   /** #5005 child D: a cancelled imported booking's refund, which may be given as account credit instead. Optional, as above. */
   importedRefundCredit?: boolean;
   /** #4097: what a card cancellation's card refund could not carry - by bank transfer, or checked first. Optional, as above. */
   cardShortfallHandBack?: boolean;
   cardShortfallCheck?: boolean;
   /** #4162: a bank refund back on the list because Xero voided its credit note. Optional, as above. */
-  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string } | null;
+  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string; retiredNotFoundInXero?: boolean } | null;
   /**
    * #3643 (`INV-PAY-108`): Xero reported the review's invoice paid after the
    * cancel, and the invoice's cash then. Optional, as above.
@@ -685,8 +692,8 @@ export function ManualRefundTaskQueue() {
                 className="text-sm text-muted-foreground"
                 data-testid="manual-refund-task-bank-refund-void-intro"
               >
-                Some of these are bank refunds the club had recorded as paid,
-                whose Xero credit note has since been voided. The app has taken
+                Some of these are bank refunds the club had recorded as paid. Since then, the credit note that recorded
+                each one {BANK_REFUND_VOID_NOTES_ENDED}. The app has taken
                 each back out of the payment&apos;s records until you say what
                 happened. If the money has gone to the member, say so and choose
                 how Xero records it. If it has not gone yet, leave it here. If
@@ -889,6 +896,11 @@ export function ManualRefundTaskQueue() {
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground">{task.reason}</p>
+                      {task.setAside ? (
+                        <p className="text-xs text-muted-foreground" data-testid="manual-refund-task-set-aside">
+                          {setAsideLine({ on: clubTime.instantDate(new Date(task.setAside.at)), byName: task.setAside.byName, note: task.setAside.note })}
+                        </p>
+                      ) : null}
                       {task.bankRefundVoidFollowUp && task.amountCents !== null ? (
                         <p className="text-sm text-foreground" data-testid="manual-refund-task-bank-refund-void-question">
                           {bankRefundVoidQuestion({
@@ -896,7 +908,7 @@ export function ManualRefundTaskQueue() {
                             amount: formatCents(task.amountCents, format),
                             memberName: task.memberName,
                             creditNoteNumber: task.bankRefundVoidFollowUp.voidedCreditNoteNumber,
-                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)),
+                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)), retiredNotFoundInXero: task.bankRefundVoidFollowUp.retiredNotFoundInXero === true,
                           })}
                         </p>
                       ) : null}
@@ -905,32 +917,7 @@ export function ManualRefundTaskQueue() {
                           xeroPaid={task.partPaymentReviewXeroPaid}
                         />
                       ) : null}
-                      {/*
-                        #3213: what to DO, on the row, in the order an officer
-                        does it. The standing paragraph says why nothing was
-                        invoiced; this says what to check and what to raise, and
-                        names the amount rather than leaving them to carry the
-                        figure down from the heading.
-
-                        THE CHECK COMES BEFORE THE BILL, deliberately. The whole
-                        hazard here runs one way - billing a member a second time
-                        for money already asked for - so an instruction that led
-                        with "raise a supplementary invoice" would be the defect
-                        wearing an interface. On the row whose amount is not
-                        knowable it cannot say a figure at all, and says so
-                        rather than printing the settled total, which an officer
-                        could reasonably read as the thing to bill.
-                      */}
-                      {isWithheldShare(task) ? (
-                        <p
-                          className="text-xs text-warning-11"
-                          data-testid="manual-refund-task-withheld-share-instruction"
-                        >
-                          {task.amountCents === null
-                            ? "Open this booking's invoices in Xero and compare them against the settled total on the change. This item cannot say how much is missing — it was raised by the recovery pass, which knows the change's combined total but not which part the sent invoice already carried. If the invoices fall short, bill the difference by hand. Then close the item with a note saying what Xero showed and what you billed."
-                            : `Open this booking's invoices in Xero and check whether they already include ${formatCents(task.amountCents, format)}. If they do, nothing is owed. If they fall short, raise a supplementary invoice for that amount only — never for the change's full total, which the member has already been asked for. Then close the item with a note saying what Xero showed and what you billed.`}
-                        </p>
-                      ) : null}
+                      {isWithheldShare(task) ? <ManualRefundTaskWithheldShareInstruction amountCents={task.amountCents} /> : null}
                       {/*
                         #4344: a retired officer review is shown, never acted
                         on. The route stopped listing them, so this is only an
@@ -997,8 +984,10 @@ export function ManualRefundTaskQueue() {
                       ) : null}
                       {/* #5005 child D (owner decision O1): an imported booking's refund, the same amount as credit instead. */}
                       <ManualRefundTaskImportedCredit task={task} canEdit={canEdit} onCredited={load} />
-                      {/* #4042: a group organiser's hand-back is paid, never dismissed. #4516: nor, for now, a real bank or cash hand-back; its row says why. */}
-                      {task.groupOrganiserHandBack === true ? null : task.journalHandBackDismissRefusal ? (
+                      {/* #4042: a group organiser's hand-back is paid, never dismissed. #4516: a refused one's row says why. #5355: a bank or cash hand-back's Dismiss asks why. */}
+                      {task.groupOrganiserHandBack === true ? null : task.dismissReasons && task.dismissReasons.length > 0 ? (
+                        <ManualRefundTaskDismissReasons task={task} canEdit={canEdit} onDone={load} />
+                      ) : task.journalHandBackDismissRefusal ? (
                         <><p className="text-xs text-muted-foreground" data-testid="manual-refund-task-dismiss-unavailable">
                           {task.journalHandBackDismissRefusal}
                         </p><ManualRefundTaskDisputeReduction task={task} canEdit={canEdit} onReduced={load} /></>

@@ -23,6 +23,10 @@ import { buildHelpGrounding } from "@/lib/help/grounding";
 import type { HelpSurface } from "@/lib/help/types";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
 import {
+  previewPermissionInput,
+  readHonouredAdminPreview,
+} from "@/lib/admin-preview";
+import {
   canOpenAdminPath,
   hasFinanceViewerAccess,
 } from "@/lib/admin-permissions";
@@ -119,10 +123,17 @@ async function resolveEffectiveSurface(
     canLogin: member?.canLogin ?? false,
   };
 
+  const preview = await readHonouredAdminPreview(memberId);
+  const subject = preview ? previewPermissionInput(preview) : null;
+
   if (claimed === "admin") {
-    return canOpenAdminPath(input, pathname) ? "admin" : "member";
+    const actorMayOpen = canOpenAdminPath(input, pathname);
+    const subjectMayOpen = subject ? canOpenAdminPath(subject, pathname) : true;
+    return actorMayOpen && subjectMayOpen ? "admin" : "member";
   }
-  return hasFinanceViewerAccess(input) ? "finance" : "member";
+  const actorMayRead = hasFinanceViewerAccess(input);
+  const subjectMayRead = subject ? hasFinanceViewerAccess(subject) : true;
+  return actorMayRead && subjectMayRead ? "finance" : "member";
 }
 
 export async function POST(request: Request) {

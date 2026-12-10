@@ -27,10 +27,9 @@ import {
 } from "@/components/ui/select";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 import {
   MAX_MAINTENANCE_QUESTION_CHOICE_LENGTH,
   MAX_MAINTENANCE_QUESTION_CHOICES,
@@ -163,10 +162,7 @@ export function MaintenanceQuestionsSection() {
           })),
         }),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return toDraft(((await res.json()) as { questions: ServerQuestion[] }).questions);
     },
     successMessage: "Questions saved",
@@ -254,7 +250,7 @@ export function MaintenanceQuestionsSection() {
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps}>What the form asks</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>What the form asks</CardTitle>
             <CardDescription>
               Both the members&apos; form and the QR one ask these, in this order,
               after &quot;what needs fixing?&quot;. Up to {MAX_MAINTENANCE_QUESTIONS}.

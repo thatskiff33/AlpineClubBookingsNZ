@@ -6,7 +6,7 @@ import {
   TRANSACTION_CONTENDED_MESSAGE,
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
 } from "@/lib/transaction-contended-response";
-import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
+import { mintedSavedCardChargeKey } from "@/lib/saved-card-charge-key";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   enqueueXero: vi.fn(),
   kickXero: vi.fn(),
   sendConfirmedEmail: vi.fn(),
+  // #5470: the charged path's confirmation goes through the shared card-door sequence.
+  deliverPaidConfirmation: vi.fn(),
   sendPaymentFailureAlert: vi.fn(),
   upsertPaymentIntentTransaction: vi.fn(),
   createStructuredAuditLog: vi.fn(),
@@ -56,6 +58,9 @@ const mocks = vi.hoisted(() => ({
 // captured row, and where its refund stands; nothing here is superseded unless
 // a case says so (`supersededDoor.owned`, no refund started).
 const supersededDoor = vi.hoisted(() => ({ owned: new Set<string>(), handOff: vi.fn() }));
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-ownership")),
   readSupersededOwnership: async () => ({
@@ -70,6 +75,14 @@ vi.mock("@/lib/superseded-paid-intent", async (importOriginal) => ({
 }));
 
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
+// #5470: the shared after-commit sequence, its invoice queue run for real so the
+// Xero assertions below still see it; its delivery is the double.
+vi.mock("@/lib/paid-booking-confirmation-after-commit", () => ({
+  queueInvoiceAndDeliverPaidConfirmation: async (result: unknown, options: { queueInvoice: () => Promise<unknown> }) => {
+    await options.queueInvoice();
+    await mocks.deliverPaidConfirmation(result, options);
+  },
+}));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -255,8 +268,9 @@ function makeBooking(overrides: Record<string, unknown> = {}) {
  */
 function primeBooking(
   booking: ReturnType<typeof makeBooking>,
-  releaseStatus: string = "CONFIRMED"
+  releaseStatus: string | null = "CONFIRMED"
 ) {
+  // `null`: the booking is gone by the release's status re-read.
   mocks.bookingFindUnique.mockImplementation(
     async ({ select }: { select?: { status?: boolean } }) =>
       select?.status &&
@@ -264,7 +278,7 @@ function primeBooking(
       mocks.bookingUpdateMany.mock.calls.some(
         ([call]) => call?.where?.status === "PENDING" && call?.data?.status === "CONFIRMED"
       )
-        ? { status: releaseStatus }
+        ? releaseStatus === null ? null : { status: releaseStatus }
         : booking
   );
 }
@@ -820,6 +834,18 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
   });
 
+  it("reports an already paid booking, not a failed charge, when the charge throws without an answer but the webhook won the release race", async () => {
+    // A dropped connection may have captured; the webhook then settled it.
+    primeBooking(makeBooking(), "PAID");
+    mocks.chargePaymentMethod.mockRejectedValue(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+
+    const response = await POST(makeRequest(), { params });
+
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toBe("The card charge returned an error, but the booking is already paid; admins have been alerted.");
+    expect(releaseCall()).toBeUndefined();
+  });
+
   it("releases the claim and alerts when the Stripe charge itself fails (#1418)", async () => {
     primeBooking(makeBooking());
     mocks.chargePaymentMethod.mockRejectedValue(new Error("card_declined"));
@@ -882,12 +908,9 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const body = await res.json();
 
     expect(res.status).toBe(502);
-    // #5279: the booking is still CONFIRMED, so the officer is not told it was
-    // returned to pending — only that the job's recovery will return it.
-    expect(body.error).toMatch(/^The card charge failed/);
-    expect(body.error).not.toMatch(/was returned to pending/);
-    expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    expect(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE).toMatch(/returns it to pending automatically/);
+    expect(body.error).toBe(
+      "The card charge failed and admins have been alerted. The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.",
+    );
     const releaseBudgets = mocks.transaction.mock.calls.filter(
       ([, options]) => (options as { maxWait?: number } | undefined)?.maxWait === 5_000,
     );
@@ -1033,8 +1056,9 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(res.status).toBe(409);
     expect(releaseCall()).toBeUndefined();
     expect(body.paymentStatus).toBe("requires_action");
-    expect(body.error).not.toMatch(/stays pending/);
-    expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
+    expect(body.error).toBe(
+      'Stripe reported the payment as "requires_action". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.',
+    );
   });
 
   it("does NOT release a claim the webhook has already settled: the retrieve said processing, the booking reads PAID under the release's locks — the stale answer is refused by the row's own guard and the booking is left alone (#3267)", async () => {
@@ -1048,6 +1072,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "processing". The booking was already paid.');
     expect(settleCall("pi_race")?.[0].where).toEqual({ id: ATTEMPT_ROW_ID, status: { in: ["PENDING", "PROCESSING"] } });
     expect(mocks.reconcilePaymentAggregates).not.toHaveBeenCalled();
     expect(releaseCall()).toBeUndefined();
@@ -1068,11 +1093,23 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "processing". The booking was left as it is: its status is "Cancelled".');
     expect(releaseCall()).toBeUndefined();
     const said = (calls: unknown[][], needle: string) =>
       calls.some((call) => typeof call[1] === "string" && call[1].includes(needle));
     expect(said(vi.mocked(logger.error).mock.calls, "lost its CONFIRMED claim to another actor")).toBe(true);
     expect(said(vi.mocked(logger.warn).mock.calls, "already PAID at release")).toBe(false);
+  });
+
+  it("says the booking could not be found when it is gone by the release (#5346)", async () => {
+    primeBooking(makeBooking(), null);
+    mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_gone", status: "requires_action", amount: 10000, payment_method: "pm_1" });
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "requires_action". The booking could not be found.');
+    expect(releaseCall()).toBeUndefined();
   });
 
   describe("the card is read under the locks (#3267 fix round)", () => {
@@ -1349,21 +1386,177 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     }
   });
 
-  it("#4357: the confirmation email after a charge quotes the worth charged", async () => {
+  // #5470: the confirmation after a charge is the owed, keyed one every card door
+  // sends, rendered from the booking as it stands (so it quotes the worth the
+  // settle recorded), never a second unkeyed send by this route.
+  it("#5470: a charge asks the settle to owe the confirmation and hands its result to the shared card-door sequence", async () => {
     const booking = makeBooking();
     mocks.bookingFindUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, changeFeeCents: 2500 } });
     mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 12500, payment_method: "pm_1" });
-    mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid" });
+    const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+    mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
 
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(200);
-    expect(mocks.sendConfirmedEmail).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
-      12500,
-      CLUB_FORMAT_TEST,
-      expect.anything(),
-    );
+    // "Notify" is a guarded clear: it never stamps the flag (PR #5649 review).
+    expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
+    expect(mocks.paymentTransactionUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paidConfirmationWithheld: expect.anything() }) }));
+    expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 12500, owesPaidConfirmation: true }));
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledTimes(1);
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.objectContaining({ bookingId: "b1", format: CLUB_FORMAT_TEST, job: "admin-confirm-pending-guests" }));
+    expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  // PR #5649 review: a replayed row is a charge this click did not start (here
+  // the member's own /pay intent on the same card), so "do not notify" is never
+  // stamped on it and the route's own settle lets that row's flag decide, as the
+  // webhook's does; "notify" may still clear it.
+  describe("#5470: an officer's click that replays an earlier charge", () => {
+    const memberRow = { id: "txn_member", status: "PROCESSING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_1", stripePaymentIntentId: "pi_member", reference: null, reason: null, createdAt: new Date(), updatedAt: new Date() };
+    const replayed = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([memberRow]);
+      mocks.getPaymentIntent.mockResolvedValue({ id: "pi_member", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+      const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+      mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
+      return settled;
+    };
+    const choiceWrites = () => [...mocks.paymentTransactionUpdate.mock.calls, ...mocks.paymentTransactionUpdateMany.mock.calls].filter(([args]) => args?.data?.paidConfirmationWithheld !== undefined);
+
+    it("with \"do not notify\" writes no choice, and the settle is asked to owe the confirmation so the row's flag decides", async () => {
+      const settled = replayed();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
+      expect(choiceWrites()).toEqual([]);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_member", owesPaidConfirmation: true }));
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.objectContaining({ bookingId: "b1", job: "admin-confirm-pending-guests" }));
+    });
+
+    it("with \"notify\" clears the replayed row's flag, never sets it", async () => {
+      replayed();
+      const res = await POST(makeRequest({ notifyMember: true }), { params });
+      expect(res.status).toBe(200);
+      expect(choiceWrites()).toEqual([[{ where: { id: "txn_member", paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } }]]);
+      expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+    });
+
+    // Item B: the response and the audit say whether "do not notify" governed.
+    const chargedAudit = () => mocks.createStructuredAuditLog.mock.calls.find((call) => call[0].metadata?.outcome === "paid_charged")?.[0].metadata;
+
+    it("after \"do not notify\" on someone else's charge, says the choice did not hold and records no suppression", async () => {
+      replayed();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toEqual({ success: true, status: "PAID", charged: true, notifyChoiceHeld: false });
+      expect(chargedAudit()).not.toHaveProperty("notifyMember");
+    });
+
+    it("after \"do not notify\" on a replayed charge whose row carries the choice (an officer's earlier processing charge), says it held and records it", async () => {
+      replayed();
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid", paidConfirmation: "withheld" });
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toEqual({ success: true, status: "PAID", charged: true, notifyChoiceHeld: true });
+      expect(chargedAudit()).toMatchObject({ notifyMember: false });
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledTimes(1); // handed over; the sequence sends nothing for "withheld"
+    });
+
+    it("after the webhook settled first, tells the officer what the row it read carried", async () => {
+      replayed();
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "already_paid" });
+      mocks.paymentTransactionFindUnique.mockImplementation(async (args: { where: { stripePaymentIntentId?: string }; select?: { paidConfirmationWithheld?: boolean } }) =>
+        args.select?.paidConfirmationWithheld && args.where.stripePaymentIntentId === "pi_member" ? { paidConfirmationWithheld: true } : null);
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: true });
+    });
+  });
+
+  // PR #5649 review, item A: a fresh click whose claim ended an earlier attempt
+  // (the card was replaced) and whose charge step then adopted that attempt's
+  // already-captured intent settles a charge this click did not start: the
+  // route asks for the confirmation and the earlier row's flag decides, as for
+  // the webhook. Item D: "notify" clears that earlier row's flag too, in the
+  // claim transaction before Stripe is called.
+  describe("#5470: a fresh click that adopts an earlier attempt's captured intent", () => {
+    const earlier = { id: "txn_earlier", status: "PROCESSING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_old", stripePaymentIntentId: "pi_earlier", reference: mintedSavedCardChargeKey("b1", "txn_earlier"), reason: "pending_hold_auto_charge", createdAt: new Date(), updatedAt: new Date() };
+    const adopted = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([earlier]);
+      mocks.cancelPaymentIntentIfCancellableWithResult.mockResolvedValue({ canceled: false, paymentIntent: { id: "pi_earlier", status: "succeeded", amount: 10000, payment_method: "pm_old" } });
+      const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+      mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
+      return settled;
+    };
+
+    // MUTATION: drop the `staleIntentIdsToCancel` line from `officerWithholdsConfirmation` and this fails (the route asks for none).
+    it("with \"do not notify\" stamps its own fresh row, then asks the settle for the confirmation and says the choice did not hold", async () => {
+      const settled = adopted();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
+      expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: true } });
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_earlier", owesPaidConfirmation: true }));
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.anything());
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: false });
+    });
+
+    // MUTATION: clear only the attempt row in `recordPaidConfirmationChoice` and this fails (no clear of the earlier row).
+    it("with \"notify\" clears the earlier row's flag by its intent, before Stripe is called", async () => {
+      adopted();
+      const res = await POST(makeRequest({ notifyMember: true }), { params });
+      expect(res.status).toBe(200);
+      const clearEarlier = { where: { stripePaymentIntentId: "pi_earlier", paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } };
+      expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith(clearEarlier);
+      const at = mocks.paymentTransactionUpdateMany.mock.calls.findIndex(([args]) => JSON.stringify(args) === JSON.stringify(clearEarlier));
+      expect(mocks.paymentTransactionUpdateMany.mock.invocationCallOrder[at]).toBeLessThan(mocks.cancelPaymentIntentIfCancellableWithResult.mock.invocationCallOrder[0]!);
+    });
+  });
+
+  // PR #5649 review, item C: a replay of an attempt that had no intent yet (its
+  // first call timed out) whose pre-record of Stripe's answer fails leaves the
+  // settle a new row without the flag, so the officer's own choice decides.
+  // MUTATION: drop the `!settle.preRecorded` exception from
+  // `officerWithholdsConfirmation` and the failed case fails (the route asks).
+  describe("#5470: a replay of an attempt with no intent yet", () => {
+    const timedOut = { id: "txn_timeout", status: "PENDING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_1", stripePaymentIntentId: null, reference: mintedSavedCardChargeKey("b1", "txn_timeout"), reason: "admin_confirm_pending_guests_charge", createdAt: new Date(), updatedAt: new Date() };
+    const replayedKey = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([timedOut]);
+      mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } });
+    };
+
+    it("with \"do not notify\" and a failed pre-record, falls back to the officer's choice: no confirmation is asked for", async () => {
+      replayedKey();
+      mocks.reconcilePaymentAggregates.mockRejectedValueOnce(new Error("transient database error"));
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).toHaveBeenCalledTimes(1);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_1", owesPaidConfirmation: false }));
+      expect(mocks.deliverPaidConfirmation).not.toHaveBeenCalled();
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: true });
+    });
+
+    it("with \"do not notify\" and the pre-record landed, the replayed row's flag decides as usual", async () => {
+      replayedKey();
+      await POST(makeRequest({ notifyMember: false }), { params });
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_1", owesPaidConfirmation: true }));
+    });
+  });
+
+  // #5470: the webhook settled this charge first. Before, the route sent its own
+  // confirmation on "already paid" too, a second email.
+  it("#5470: an already-paid settle (the webhook won the race) is handed to the sequence, which sends nothing; the route sends nothing itself", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+    mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+    mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "already_paid" });
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "PAID", charged: true });
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith({ outcome: "already_paid" }, expect.anything());
+    expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
   });
 
   it("#4357: a $0 price carrying a recorded change fee charges the fee, never confirms at no charge", async () => {
@@ -1652,6 +1845,15 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
 
       expect(res.status).toBe(200);
       expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
+      // #5470: the choice is on the attempt before the charge, so the webhook's
+      // settle reads it too; this route's settle is not asked to owe one, and
+      // the invoice is still queued.
+      expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: true } });
+      const choiceCall = mocks.paymentTransactionUpdate.mock.calls.findIndex(([args]) => args?.data?.paidConfirmationWithheld === true);
+      expect(mocks.paymentTransactionUpdate.mock.invocationCallOrder[choiceCall]).toBeLessThan(mocks.chargePaymentMethod.mock.invocationCallOrder[0]!);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ owesPaidConfirmation: false }));
+      expect(mocks.deliverPaidConfirmation).not.toHaveBeenCalled();
+      expect(mocks.enqueueXero).toHaveBeenCalledTimes(1);
       const chargedCall = mocks.createStructuredAuditLog.mock.calls.find(
         (call) => call[0].metadata?.outcome === "paid_charged"
       );

@@ -106,7 +106,7 @@ describe("readLateCaptureRecordedElsewhere", () => {
     expect(await read(store())).toEqual({ kind: "unidentified" });
   });
 
-  it("the credit-release sweep - left as it is (owner, until #4380)", async () => {
+  it("the credit-release sweep - left as it is (until the sweep records it)", async () => {
     mocks.recorder.mockResolvedValue({ kind: "credit-release-sweep" });
     expect(await read(store())).toEqual({ kind: "credit-release-sweep" });
   });
@@ -132,7 +132,7 @@ describe("readLateCaptureRecordedElsewhere", () => {
     mocks.recorder.mockResolvedValue({ kind: "primary-invoice" });
     const stoodDown = { status: "SUCCEEDED", responsePayload: { skipped: "recorded-by-primary-invoice", primaryInvoiceId: "inv-primary" } };
     expect(await read(store({ receiptRow: stoodDown }))).toEqual({ kind: "document", invoiceId: "inv-primary", recordedCents: 8_000 });
-    // The sweep's stand-down stays the sweep's (#4380).
+    // The sweep's stand-down stays the sweep's.
     mocks.recorder.mockResolvedValue({ kind: "credit-release-sweep" });
     expect(await read(store({ receiptRow: { status: "SUCCEEDED", responsePayload: { skipped: "recorded-by-credit-release-sweep" } } }))).toEqual({
       kind: "credit-release-sweep",

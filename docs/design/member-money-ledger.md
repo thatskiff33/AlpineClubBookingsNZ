@@ -67,12 +67,13 @@ liabilities/revenue. A correction swaps the original entry's debits and credits.
 | `CASH` | Dr; officer-evidenced cash receipts | Proposed `memberCashAccount` (ASSET); explicit clearing/cash account |
 | `MEMBER_CREDIT` | Cr; spendable liability, per member, funding lot and origin | Proposed `memberCreditLiability` (LIABILITY); Xero adapter uses credit notes and allocations with a documented control-account bridge |
 | `REFUND_PAYABLE` | Cr; club owes an exact refund obligation, not yet paid | Proposed `memberRefundPayable` (LIABILITY); outstanding refund documents/bridge, never a bank payment without evidence |
-| `BOOKING_REVENUE` | Cr; sold guest-nights, with lodge and rate dimensions | Existing `hutFeesIncome`; negative booking adjustments use `hutFeeRefunds` and the same economic category |
+| `BOOKING_REVENUE` | Cr; sold guest-nights, with lodge and rate dimensions | Existing `hutFeesIncome`; negative booking adjustments are sent to `hutFeeRefunds`, which may be a revenue or an expense account (#5235), and stay `BOOKING_REVENUE` either way (#5566) |
 | `SUBSCRIPTION_REVENUE` | Cr; immutable subscription components | Existing `subscriptionIncome`, with the charge's frozen per-component overrides |
 | `JOINING_FEE_REVENUE` | Cr; type-driven joining fees | Proposed `joiningFeeIncome` (REVENUE); preserve existing joining-fee item account resolution |
 | `FEE_REVENUE` | Cr; change, cancellation and other configured member fees, separately categorised | Proposed `memberFeesIncome` (REVENUE), registered fallback to `hutFeesIncome` for existing booking fees |
 | `GST_PAYABLE` | Cr; tax component, reversed with its original charge | Proposed `memberGstPayable`: Xero system tax control via tax-coded documents, not a direct system-account write |
 | `STRIPE_FEES` | Dr; actual provider fee, never netted from a member receipt | Existing `stripeFees` (EXPENSE); pending mapping holds export, not local capture posting |
+| `INPUT_GST` | Dr; the GST Stripe charges on its fee, when the club posts that tax separately from the fee. Never member GST (`GST_PAYABLE`) | `stripeFeeInputGst` (a liability, or a current asset). Used only when `feeTaxTreatment` is `INPUT_GST` and the fee's own date is in a GST-registered period. Pending mapping holds export, not the local posting |
 | `GOODWILL` | Dr; approved discretionary credit/write-off | Existing `goodwillWriteOffs`, including its registered `hutFeeRefunds` fallback |
 | `EXTERNAL_CONTROL` | Either; explained member-credit use on Xero-only business outside the app | Proposed `memberExternalControl` (configured clearing account); imported source references make each amount accountable without importing general accounting |
 | `OPENING_CONTROL` | Either; evidenced historical opening amounts where full reconstruction is unavailable | Proposed `memberOpeningControl` (clearing/equity account chosen by Finance); never used to plug an unexplained difference |
@@ -86,6 +87,17 @@ credit note and another credit for the same liability. System-account mappings
 are validated against the provider's chart; user-selectable mappings enforce
 account class/type. An item must resolve to the frozen account and tax treatment
 or export conflicts visibly. No guessed account code is sent.
+
+The internal account is a leg's only economic classification; a mapping names
+where a document line is sent, never what the money is (#5566). The provider
+account's class can differ from the internal account's: a club may map
+`hutFeeRefunds` to an expense account, and a removed night or an edit's credit
+note is still a `BOOKING_REVENUE` reduction with its tax split, covered as
+`BOOKING_REVENUE` on its manifest. A manifest's coverage rows carry the
+economic account and its frozen mapping's `lineCodes` the provider accounts as
+sent, side by side and never translated. No reader derives an internal account,
+side or tax treatment from a provider code or class, and remapping re-codes only
+later renders: posted legs, manifests and coverage are not re-categorised.
 
 Extend the existing registry in `src/lib/xero-account-mapping-keys.ts`; its
 settings, resolver, API, defaults and warnings stay one source (`INV-SSOT-001`,
@@ -116,8 +128,9 @@ delivered D3's setting and split; [#4632](https://github.com/thatskiff33/AlpineC
 made every fresh revenue leg resolve it the same way Xero's own documents do.
 `ClubTaxSettings` is a schedule of dated periods — GST registration, the rate
 in basis points and the Xero tax type each applies from — with one writer
-behind Full Admin (`club-tax-settings-write.ts`) and append-only history: a
-change only ever adds a period starting in the future. With no row beyond the
+behind Full Admin (`club-tax-settings-write.ts`) that never changes a charge's
+treatment: a change to today's treatment starts in the future, and a past one
+covers only dates no charge anchors in (ALP-757). With no row beyond the
 baseline, the club is registered at 1500 basis points from 1 October 2010,
 which is the GST-inclusive 15% treatment the Xero documents already render.
 `splitTaxInclusiveGross` derives tax = round-half-up(gross × rate ÷ (10000 +
@@ -402,18 +415,18 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R03 | Change fee; `booking-modify-settlement` | Dr AR, Cr fee revenue/GST, keyed to the modification's fee component. One fee has one document-coverage identity, regardless of primary/supplementary invoice replacement. No second fee when an ask is replaced. |
 | R04 | Paid/unpaid cancellation, hold expiry, capacity cancellation; `booking-cancel`, `group-cancel`, payment cron | Reverse extinguished charge components; post the frozen policy's retained fee/charges, preserving non-refundable change fees without duplication. Only the approved policy's give-back creates an RP obligation (R05) or credit (R09). Unpaid invoice clearing reverses the charge, not a receipt. A pending partial-payment review preserves the recorded cash and its task; it never assumes full receipt or entitlement. |
 | R05 | Refund entitlement from reduction, cancellation, appeal, review or duplicate/superseded capture; refund planners | After the price/retention decision, move the exact refundable negative AR to its own obligation: Dr AR, Cr RP. No bank/Stripe leg yet. An approved appeal posts its explicit additional concession against original revenue/tax or approved goodwill before this transfer. Reserve each refund attempt against this obligation so concurrent doors cannot both spend it. |
-| R06 | Card capture, including additional payment; `payment-reconciliation`, `stripe-webhook-service`, recovery | Dr Stripe clearing, Cr AR for gross provider-evidenced capture, keyed to that capture. Applications name the obligation(s) collected. A Stripe fee is R16, never a smaller member receipt. A second instrument still records real cash and raises the existing conflict/refund workflow. |
+| R06 | Card capture, including additional payment; `payment-reconciliation`, `stripe-webhook-service`, recovery | Dr Stripe clearing, Cr AR for gross provider-evidenced capture, keyed to that capture. Applications name the obligation(s) collected. A Stripe fee is R16, never a smaller member receipt. A second instrument still records real cash and raises the existing conflict/refund workflow. A card capture row naming no Stripe intent (#5290) is keyed by its row, still in Stripe clearing, for the clearing report to match. |
 | R07 | Bank receipt, partial/overpayment, manual payment in Xero; inbound invoice/payment reconciliation | Dr Bank, Cr AR for each identified payment object, with exact applications. Invoice `PAID`, amount due zero, or a credit-note allocation alone is not receipt evidence. Overpayment remains unapplied money due to the member until an explicit credit/refund decision; it is not revenue. Removing/voiding a Xero-owned payment reverses that receipt once, reopening its obligation. |
 | R08 | Officer cash/off-Xero bank receipt and reversal; manual mark-paid, subscription manual payment | Dr Cash or Bank, Cr AR for the officer's audited receipt. Preserve existing eligibility, expected amount, covered-addition question and refusal rules. Split primary/additional applications, not the actual cash. An allowed reversal swaps exactly those receipt legs, restores the affected instrument state and posts no new charge. |
 | R09 | Cancellation/reduction credited to account; `member-credit` and cancellation writers | Move the eligible give-back to the named funding lot: Dr AR (or RP if entitlement already moved there), Cr Credit. Never create both versions. Credit is a liability, not cash paid back. Cancellation tier determines the amount; original method does not choose a new policy. |
-| R10 | Account credit applied, clamp give-back, election and tiered restoration; `member-credit`, credit-election and cancellation | Apply: Dr Credit, Cr AR, tied to lot and booking. Give-back: reverse the exact released application. Cancellation restore: Dr AR/RP, Cr Credit for only the frozen tier's restore, tagged `RESTORE` and linked to the original application. It is distinct from newly issued cancellation credit even on the same date; a partial restore is not a full reversal. Election/reservation without consumption has no money legs. |
-| R11 | Approved manual account credit/debit; `AdminCreditAdjustmentRequest` approval | Credit grant: Dr Goodwill, Cr Credit once at approval, with requester, approver and reason. Debit reverses identified grant legs or posts the approved write-down against its documented counterpart. No unapproved balancing adjustment or automatic debt write-off. Spending uses R10 and the same funding note; it never grants again. |
+| R10 | Account credit applied, clamp give-back, election and tiered restoration; `member-credit`, credit-election and cancellation | Apply: Dr Credit, Cr AR, tied to lot and booking. Give-back: reverse the exact released application. Cancellation restore: Dr AR/RP, Cr Credit on the restore row's own new lot for only the frozen tier's restore, a `CREDIT_RESTORE` tagged `RESTORE` and linked to each applied row it restores (one restore per applied row, whatever its date). It is distinct from newly issued cancellation credit even on the same date; a partial restore is not a full reversal. Election/reservation without consumption has no money legs. |
+| R11 | Approved manual account credit/debit; `AdminCreditAdjustmentRequest` approval | Credit grant: Dr Goodwill, Cr Credit once at approval, with requester, approver and reason. #5527 (builder in M5a, door in M5c): a credit of the member's own money is Dr the receiving bank or Stripe clearing account chosen on the request, Cr Credit, once at approval, matching the receive overpayment the app creates in Xero (`INV-PAY-174`); no income at the grant. Debit reverses identified grant legs or posts the approved write-down against its documented counterpart. No unapproved balancing adjustment or automatic debt write-off. Spending uses R10 and the same funding note or overpayment; it never grants again, and own money reaches income only through the invoice's sales mapping at R10. |
 | R12 | Successful/accepted recorded card refund, from app or Stripe dashboard; `PaymentRefund` | Dr RP, Cr Stripe clearing for the exact recorded provider refund, linked to its obligation/application and attempt. A refund initiated but not yet recorded by Stripe is only a reservation. Retain today's provider-status predicate for counted refunds and reverse it if Stripe later fails it. A dashboard refund is recorded regardless of whether its answer is known; an unmatched amount is an unapplied member refund, never guessed onto a debt. |
 | R13 | Card refund refused or failed later; recovery and Stripe events | Before a counted refund exists: release the reservation, no cash posting. After R12: reverse the actual cash batch once. An attributed refund reverses Dr Stripe clearing, Cr RP; an unmatched refund reverses Dr Stripe clearing, Cr unapplied AR. Reverse any intervening attribution/reclassification as well, so only an actually answered obligation reopens. Follow #4361's hold and exact-answer rules; no automatic re-send after a paid-another-way close. A Xero event cannot restore Stripe-refunded truth. |
 | R14 | Bank hand-back, cash hand-back, refund request completion, paid-another-way full/part close; task resolution | Dr RP, Cr Bank/Cash for only the completed/evidenced transfer, with exact task, refund obligation and close-share identity. An unpaid credit note or task creation does not post this. A part close says what happens to the rest, as the officer chooses with no default (owner, 2 Nov 2026): the club keeps it, and a close-out clears it into a retained booking charge once; or it is still owed, and the obligation stays open for a later refund or close, which settles only that rest. |
 | R15 | Group organiser settlement/refund; `group-settlement`, organiser child refund executor | R06/R07 records one organiser receipt. Exact frozen child shares apply it to each child's R01 obligation; transfers between internal debtor accounts have equal Dr/Cr AR legs. Child edit/cancel refunds create and settle child RP obligations from the one original instrument. Sum of shares/refunds cannot exceed the source receipt/entitlement. Never repeat the full receipt per child or credit a separate invoice for an organiser-paid child. |
-| R16 | Stripe processing/refund fee and fee reversal; provider balance transaction | Dr Stripe fees, Cr Stripe clearing for actual fee evidence, keyed to balance-transaction component; reverse on actual provider reversal. Fee tax, if any, follows evidenced/configured tax treatment, not the booking tax assumption. Pending fee discovery does not delay the gross receipt. |
-| R17 | Stripe payout/return of payout affecting member clearing | Dr Bank, Cr Stripe clearing for the evidenced transfer, opposite on return. Not revenue or another member payment. Post only the transfer needed to reconcile this clearing subledger; general bank reconciliation remains in Xero. |
+| R16 | Stripe processing/refund fee and fee reversal; provider balance transaction | Dr Stripe fees, Cr Stripe clearing for actual fee evidence, one batch per balance transaction with a leg per fee component (M8 PR 2, `stripe-fee:<txn>`); a fee Stripe gives back posts the other way. Fee tax, if any, posts to Stripe fees, or to the input-GST account when `feeTaxTreatment` is `INPUT_GST` and the fee's own date falls in a GST-registered period (default, a missing row, and an unregistered period: Stripe fees). A club not registered for GST cannot record input GST here. An unreadable GST history refuses the fee only. Not the booking tax assumption. Pending fee discovery does not delay the gross receipt. |
+| R17 | Stripe payout/return of payout affecting member clearing | Dr Bank, Cr Stripe clearing for the evidenced transfer, opposite on return. Not revenue or another member payment. Post only the transfer needed to reconcile this clearing subledger; general bank reconciliation remains in Xero. M8 PR 2 posts the whole paid payout as the lane's interim choice (8 Dec 2026), an open question for the owner, and that question gates turning the postings on. A payout posts only when it was created on or after the instant frozen the first time the postings are turned on; that instant does not move. Each is dated at Stripe's creation of the payout, not its bank arrival. |
 | R18 | Subscription confirmation/approval billing, family invoice, annual components; membership billing | Dr AR to the frozen billing recipient, Cr subscription/component revenue/GST from immutable `MembershipSubscriptionChargeComponent` rows. Coverage does not multiply the charge. `NO_INVOICE`/exempt zero outcomes record explicit zero events. Receipt/reversal is R07/R08, not a new subscription charge. Joining fees use R19. |
 | R19 | Joining fee or configured member fee due; nomination/fee invoice worker | Dr AR, Cr joining-fee or fee revenue/GST, from the authoritative fee resolution and unique charge identity. Preserve type/tier, exemptions and existing member-unique joining-fee reference/adoption rules. A retry cannot resolve a new fee and bill it again. |
 | R20 | Membership cancellation/unpaid subscription void or approved charge correction | Reverse only the waived/unpaid charge components under the existing cancellation decision. Paid money is retained unless existing policy explicitly refunds it; any approved refund follows R05/R09/R12/R14. A Xero void of the invoice alone is a document fact and a task for an app-owned charge, not permission to waive it. Subscription paid-up/access policy stays in its own resolver. |
@@ -599,7 +612,12 @@ mapping records it as `taxAllocation` (the cents per line, or `PAUSED`). A line
 Xero returns holding other tax makes the manifest a `TAX_CENTS` conflict and
 pauses the overrides for later invoices until finance clears it
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). Money already
-posted and invoices already sent are untouched.
+posted and invoices already sent are untouched. #5473 extends it to the
+supplementary invoice and the edit's credit note below: each carries the tax
+its slices moved, behind the same safeguard. Their lines can net added and
+removed nights, so each line takes its own GST at the rate the journal's tax
+code records and only the residual moves, a cent at most a line
+(`allocateTaxByLineSplit`); more is a `TAX_CENTS` conflict.
 
 The next cohort (ALP-436) adds two roles to the same manifest, still as
 observers: `XeroSyncOperation` keeps sending. `SUPPLEMENTARY_BOOKING_INVOICE`
@@ -644,18 +662,20 @@ the note's and the payment's existing keys, with the Xero id as the provider
 object; a replay hashes the stored request's lines, never rebuilt ones. A note
 whose cents differ is `CENTS`; one naming no single debt (a watermark note) or a
 missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note already
-covers is `ALREADY_COVERED`. A bank note's R14 is read from what is posted:
-`paidAnotherWay(record)` for a close, else `handBackPaid(task)` for a hand-back
-(including a cancellation noted on its own record, a card-shortfall part and a
-review closed by hand), each at its live chain tip, so a reversed R14 is never
-covered. A hand-back paid "In cash" posts its R14 on CASH while its Xero
-payment settles to the bank code: a known `COMPONENT_UNUSABLE` conflict. So is
-a bank note from a group organiser's card refund closed paid another way
-(#5267): organiser shares post no R14 until M6. Until M6, so is the R13 of a
-reopened organiser joiner refund closed by bank: its row marks the failed refund
-only as `reopenedAfterRefundId`, and its unapplied R12 sits on the organiser's
-booking, not the joiner's. A payment left unsettled, part-settled or found
-already settled records nothing.
+covers is `ALREADY_COVERED`. The coverage key refuses a race that loses; the
+losing document retries once, sees the winner and records `ALREADY_COVERED`, so
+it still has a manifest (#5553; all three roles here). A bank note's R14 is read
+from what is posted: `paidAnotherWay(record)` for a close, else
+`handBackPaid(task)` for a hand-back (including a cancellation noted on its own
+record, a card-shortfall part and a review closed by hand), each at its live
+chain tip, so a reversed R14 is never covered. A hand-back paid "In cash" posts
+its R14 on CASH while its Xero payment settles to the bank code: a known
+`COMPONENT_UNUSABLE` conflict. So is a bank note from a group organiser's card
+refund closed paid another way (#5267): organiser shares post no R14 until M6.
+Until M6, so is the R13 of a reopened organiser joiner refund closed by bank:
+its row marks the failed refund only as `reopenedAfterRefundId`, and its
+unapplied R12 sits on the organiser's booking, not the joiner's. A payment left
+unsettled, part-settled or found already settled records nothing.
 
 `FAILED_LATER_REFUND_REVERSAL` records the invoice #4369's
 `createXeroCardRefundReversalInvoice` already sends at a paid-another-way close
@@ -731,15 +751,118 @@ not say which child each bills. The replay reads its children from the stored
 request's `childBookingIds`. A request written before that key existed falls
 back to the children committed now, matched on totals only, so there a child
 swapped for another with the same charges would be covered in its place: a
-stated limit of those older rows. A primary invoice and a combined invoice
-never both live-cover one component (a partial unique index). A primary invoice
-raised for a child while a combined invoice covers its charge is refused by
-that index (P2002): its recorder, old or new code, plans no `ALREADY_COVERED`
-against combined cover, so it writes no manifest row and logs "Another run
-recorded the primary invoice's manifest first", and nothing records it later (a
-primary replay runs only when its CREATE runs again against an already-bound
-invoice, which nothing schedules). The combined cover stands, so nothing is
-recorded as billed twice; that primary invoice is a stated gap in the manifest.
+stated limit of those older rows. A built plan is also held to the lines Xero
+says the invoice bills, line by line in the order sent (#5479): the count, each
+line's trimmed description, quantity and unit amount in cents, after the
+primary invoice's own cents and tax check
+(`confirmBilledCombinedGroupInvoice`). The order is the sender's own
+(`combinedGroupInvoiceLines`, one function for both). The first difference is a
+`LINES_DIFFER` conflict covering nothing: every cents total agrees, so it is no
+stay or fee cents conflict, but the manifest cannot say which child each line
+bills. Live invoice cover is read last, after the journal and the billed lines
+(`alreadyCoveredPlan`, in the recorder): `ALREADY_COVERED` is the one conflict
+a release turns into cover, so it is recorded only for an invoice no other
+check refuses, and a `LINES_DIFFER` invoice behind an earlier invoice's cover
+stays `LINES_DIFFER` after that cover is released. This relies on Xero echoing
+the descriptions it was sent; any difference
+beyond the ends' whitespace is a visible conflict, the safe direction. Finance
+learns of one as of any manifest conflict today: the recorder's warning log
+line and the manifest row itself (`outcome = 'CONFLICT'`), since no officer
+screen lists manifest conflicts yet. What they do: open the invoice in Xero and
+compare its lines with the group's bookings; if each child is billed what its
+booking holds, nothing needs changing in Xero, and the conflict records only
+that the manifest could not vouch for the invoice. The replay is not held to
+Xero's lines: a rerun of the same attempt overwrites the stored request
+(`createXeroInvoiceForGroupSettlement`) while Xero, deduplicating by the
+attempt's key, returns the first run's invoice, so a replay after a failed
+first recording plans the rerun's children against that invoice. A stated
+limit: the replay has only the stored request to read, and the lines Xero
+returned are not stored.
+
+A primary invoice and a combined invoice never both live-cover one component
+(a partial unique index). A group child can still get a primary invoice of its
+own while the organiser's combined invoice covers its charge: the organiser
+pays by card after the Internet Banking combined invoice was raised, the
+settlement abandons that invoice and queues one primary invoice per child.
+That primary's recorder reads live invoice cover (`readLiveInvoiceCoverage`)
+in its own transaction and plans `ALREADY_COVERED` against it
+(`alreadyCoveredPlan`, the rule the combined invoice's recorder applies too), so it
+records a visible conflict row with no coverage instead of meeting the index
+(#5478). Its problem text names the invoice that held the cover when the row
+was written; that invoice may be void since. A COVERED plan that loses the
+race for its coverage key retries once (`retryLostCoverageRace`) and then sees
+the winner.
+
+Cover on release extends to the primary: its conflict's successor, under the
+primary key plus `|after-release`, covers the components at the next
+generation once the combined cover is released
+(`coverPrimaryConflictAfterRelease`). Three writers try it, each after its own
+commit: the recorder after its row; every release of a combined invoice's
+cover, for each child its released manifests froze, after retrying the
+settlement's bound replacement invoice (the release commits, then the
+replacement, then the children); and the payments
+cycle's sweep below. The successor is planned from the stored request of the
+child's primary CREATE operation that linked the conflict's invoice. That
+operation records the invoice it linked in its request in the same transaction
+as the payment's link, before the recorder runs, so it is found while still
+RUNNING, after it FAILED, and after an operator resolved it by hand; only an
+operation from before that record existed is found by the `xeroObjectId` its
+completion sets. Whichever of the recorder and a release commits second
+therefore sees the other.
+
+The replacement and a child's own primary never claim one child: a child gets
+a primary invoice only from a card settlement, which is refused while a
+combined invoice is bound, first retires any invoice the settlement still
+points at, and leaves the child paid; a combined invoice bills only children
+not yet settled.
+
+The sweep (`sweepCoverablePrimaryConflicts`) re-plans every primary
+`ALREADY_COVERED` conflict that is not released and has no successor: the same
+rule as `isCoverableConflict`, held to the same rows by the real-PostgreSQL
+test. A run reads at most 1,000 (ten pages of 100), starting at a random
+manifest id and wrapping round, so conflicts that stay blocked never starve the
+rest; a conflict whose re-plan throws is counted and makes the cycle's run a
+warning. While the combined invoice carries money and keeps its cover, the
+conflict stays.
+
+What the ledger holds when the child's invoice or charges change before the
+release (#5478 review): the successor covers the invoice as created, planned
+against the child's journal as it is when the cover is released. If the stay
+charge changed meanwhile (an edit took it from 4,500c to 7,500c while the
+invoice still bills 4,500c), the invoice's lines no longer equal the stay
+charge's live gross, so the re-plan is a `STAY_CENTS` conflict and no successor
+is written. A stated limit: the invoice does bill 4,500c of that stay, and the
+edit's extra 3,000c is covered as a slice by its own supplementary invoice, yet
+no manifest ever covers the first 4,500c. The conflict stays visible for good,
+and stays in the sweep's work set, where every payments run (every 15 minutes)
+re-plans it to the same answer. The successor is not planned from the journal
+as it stood when the conflict was raised: the conflict row freezes no
+component, and the re-plan against the journal as it is now is also what keeps
+a successor from covering a stay cancelled since. An update of the
+child's invoice stands on the successor once it exists; an update recorded
+before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
+so (manifests are write-once). It loses nothing: an update copies the issued
+invoice's amounts and covers no component. The refund roles' own cover read
+does not yet skip released cover (`release: { is: null }`); that is #5724,
+separate from this. Primaries refused before this release have no row, and
+none is backfilled. A read-only query lists the candidates: every group
+child's created primary invoice with no manifest row. That is wider than the
+refused ones (it includes a child invoice created before primary manifests were
+recorded) and misses an invoice whose CREATE operation linked it but never
+reached `SUCCEEDED`, so read each row against Xero before relying on it:
+
+```sql
+SELECT o."id", o."localId" AS "paymentId", p."bookingId", o."xeroObjectId"
+FROM "XeroSyncOperation" o
+JOIN "Payment" p ON p."id" = o."localId"
+JOIN "Booking" b ON b."id" = p."bookingId"
+WHERE o."entityType" = 'INVOICE' AND o."operationType" = 'CREATE'
+  AND o."localModel" = 'Payment' AND o."status" = 'SUCCEEDED'
+  AND o."xeroObjectId" IS NOT NULL AND b."parentBookingId" IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM "MemberMoneyExportManifest" m
+    WHERE m."documentRole" = 'PRIMARY_BOOKING_INVOICE' AND m."bookingId" = b."id");
+```
+
 Coverage ends only by an insert-only `MemberMoneyExportCoverageRelease` row,
 written by `releaseCombinedGroupInvoiceManifest` (from the void handlers, the
 recorder or the payments cycle's sweep below) when Xero holds the invoice void
@@ -817,13 +940,22 @@ loses; the losing note retries once, sees the winner and records
 nothing. The role's coverage is a group of its own: an invoice's cover of an
 event's slice and a note's cover of another event's never meet, and summing
 coverage across roles against the component's live gross is still the later
-step named above. Two limits stand, both shared with the supplementary
+step named above. One limit stands, shared with the supplementary
 invoice. The sender has no replay, so a manifest that failed to write stays
-unwritten until the same operation runs again. And the manifest is planned from
-the lines this attempt built: when Xero answers a repeated key with the note it
-already holds, the total is the same (the key carries the cents) but the frozen
-line codes and hash are this attempt's, not held to the lines Xero returned as
-the primary invoice's are (`confirmBilledPrimaryInvoice`). The shared match also
+unwritten until the same operation runs again. Since #5473 the manifest is held
+to the lines sent and the lines Xero returned (`confirmBilledSliceDocument`):
+when Xero answers a repeated key with a document an earlier attempt is known
+to have raised under other line tax (its operation names the document, or
+Xero holds exactly the tax it sent, and its lines bill the same total), it is
+planned from that attempt's stored lines and frozen
+`taxAllocation: "EARLIER_ATTEMPT"`; when the earlier attempt sent no line tax
+and its outcome is unknown, the manifest is a `TAX_CENTS` conflict
+([Replays](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208)). The
+frozen `taxAllocation.method` says how a document's line tax was shared: a
+primary booking invoice carries `JOURNAL_LARGEST_REMAINDER` (the journal's
+figure shared in proportion to the lines), a supplementary invoice and an
+edit credit note carry `JOURNAL_LINE_SPLIT` (each line's own GST at the rate,
+with only the residual cents moved). The shared match also
 refuses a reversed share closure for both documents, which the reader already
 drops (`readReviewClosure`).
 
@@ -994,7 +1126,7 @@ rendering are active and its test passes; this design closes no bug by itself.
 | #4286 | Hand-made Xero refund-request note is recorded once and clears finding | R23: exact task/manifest adoption through the inbound door; coverage rather than another refund posting clears the monitor |
 | #4292 | Bank group child refund credits the combined invoice once | R15/R14: child obligation traces to organiser receipt and combined charge coverage, not a child invoice |
 | #4315 | Bank edit hand-back counts as refunded only after payment | R05/R14: payable at entitlement, Bank leg only at evidenced completion; note arrival cannot pay it |
-| #4322 | Hand-refunding card money never received by Xero creates no booking-invoice credit | R24/R12: no coverage of that receipt means no credit against that invoice; preserve legacy record-by-hand handling |
+| #4322 | Hand-refunding card money never received by Xero creates no booking-invoice credit | R24/R12: no coverage of that receipt means no credit against that invoice; preserve legacy record-by-hand handling. Interim classifier `findCapturesXeroNeverReceived` until M15 (#4527); proof `unreceived-capture-refund-note.realdb.test.ts` must stay green |
 | #4324 | Kept 8000-cent change capture appears once on its change invoice | R03/R24/R06: exact change obligation and receipt application; no second kept-charge invoice where already billed (`INV-PAY-144`) |
 | #4328 | Several bank refund notes summing to refunds show no mismatch | R14/R23: sum distinct signed coverage/application components, never compare each note to a whole-payment total |
 | #4336 | Old live reading cannot revive a voided refund note | R23 and section 6: terminal tombstone before timestamp comparison |
@@ -1068,15 +1200,17 @@ closed the gap this section originally flagged: Xero's own renders now read
 the same schedule, through the same reader and renderer as the journal
 (`docs/xero/ARCHITECTURE.md#tax-treatment`, `INV-CONFIG-007`), so the two can
 no longer disagree, and `club-tax-settings-write.ts` is the one writer a Full
-Admin reaches to schedule a future change (`club-tax-settings-one-writer-census.test.ts`
+Admin reaches to record a period (`club-tax-settings-one-writer-census.test.ts`
 holds every other path to reads). A club that is not GST-registered can now
-have that recorded from the admin card on `/admin/finance/xero`.
+have that recorded on `/admin/finance/gst`.
 
 **Which GST is of record when the two round differently** (#5208, owner
 decision 18 Nov 2026, Option A): the journal's. It splits a component once;
 Xero would round each invoice line, up to half a cent apart per line. New
-primary invoices therefore carry the journal's tax shared across their lines,
-behind a live safeguard that pauses on any line Xero changes
+primary invoices, and since #5473 supplementary invoices and edit credit notes,
+therefore carry the journal's tax across their lines (the slice documents
+each line's own split plus a residual of at most a cent), behind a live
+safeguard that pauses on any line Xero changes
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). The issue does
 not assert how GST must be rounded; that treatment is the club's to confirm
 with its accountant.
@@ -1112,6 +1246,24 @@ at a time. No Payment lock is added to merge. A refund debt's whole reversal (an
 appeal's `release_claim`, a kept late capture, a part to check's dismissal) moves
 its merged-debtor residue the same way, to the owner read under the booking row
 (#5191).
+
+After a merge, everything belongs to the survivor (owner decision, 27 Nov 2026,
+[#5438](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5438#issuecomment-7201132011)).
+When a refund family's D4 successor was posted before that whole reversal, the
+reversal of the root R05 would leave the merged-away member owing minus what
+was carried on and the survivor's successor owing it. So the whole reversal
+then closes the family on the survivor in one transfer under
+`refund-successor-close|<reversal>|<tip>`: Dr refund payable on every
+successor still owing above 0 (usually the tip alone, but a refund answered on
+a middle successor and later failed leaves part of it there), Cr refund payable
+on the root for their total. Every member of the family nets 0 and the
+merged-away members carry nothing; refund payable moves only between
+the family's own obligations, so no member is paid or charged. With no
+successor, the reversal alone nets 0 and nothing is closed. The refund census
+lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`, one
+row per family with each member's net and whether it is `repairable`), and the
+owner-run `member-money:refund-reservations --repair-refund-families` closes
+each repairable one the same way, one booking per transaction, idempotently.
 
 A successor is only ever posted for the current owner, from the chain's one
 live tip, with the face the chain still has to collect: the live charge less
@@ -1230,20 +1382,36 @@ OPERATOR command ([maintenance](../MAINTENANCE.md#reconcile-and-census-card-refu
 A hand-back the club pays by bank transfer or in cash posts its refund debt
 (R05, scope `hand-back`) with the task, then pays it (R14, `hand-back-paid:<task>`)
 when the treasurer marks it paid. The payment is funded only from the receipts
-that completion placed the money on. Cash is never refused for a cap: the
-applied part trims to what the debt still has open, and the rest debits the
-owner's receivable. A task raised before this milestone has no debt in the
+that completion placed the money on. A joiner's hand-back paid to the group
+organiser onto the child's payment mirror (#3949) has none, so its R14, by bank,
+pays the debt funded from no receipt (#5480). An edit review closed onto that
+mirror posts as one closed by hand on the ordinary route: its R05 (scope
+`review`), then that R14. Cash is never refused for a cap: the applied part
+trims to what the debt still has open, and the rest debits the owner's
+receivable. A task raised before this milestone has no debt in the
 journal, so its payment posts unapplied (Dr receivable, Cr bank or cash).
-Dismissing a real bank or cash hand-back, whenever it was raised, is refused
-for now, so its debt stays open until it is paid (owner decision, 14 Nov 2026,
-#4516); a four-way dismissal that records why follows in its own change. A card
+Dismissing a real bank or cash hand-back asks why and records each answer as
+what it is (owner decisions, 14 and 15 Nov 2026, #4516; #5355, `INV-PAY-175`):
+"paid another way" is Mark paid's R14; "the member declined, so the club keeps
+it" claims the task and closes the debt out (`refund-close-out:<task>`, chain
+tip: Dr refund payable, Cr booking revenue gross on the booking's tax anchor,
+collected from the receipts on the task's payment), never on an edit's
+hand-back (Q3) or, by a lane decision (#5740), an appeal's; a pre-M4d task
+with no debt but the booking's R01 closes out unapplied (Dr the owner's
+receivable, Cr booking revenue), and without R01 nothing posts; a second keep
+after a reopen repeats the first close-out's tax split at the same gross;
+"raised in error" claims it and withdraws the debt exactly (nothing without a
+debt); "not now" posts nothing and leaves the task OPEN, still owed. A reopen
+of a kept one reverses its close-out exactly, then the debt is live again; a
+reopen an older server left unfinished is finished by the next closure door. A card
 shortfall's part to check keeps its dismissal, and a disputed card payment's
 hand-back, a cancellation's or a dispute-held edit's, is dismissed once its
 dispute is lost, or reduced by a dispute lost for part of it, lost cents counted
 once across the payment's hand-backs, oldest first (owner decisions, 15 and 18
 Nov 2026, `INV-PAY-157`); each withdraws its debt, or that
 part of it, exactly (a part is a Dr refund payable, Cr receivable batch paying
-the debt). An
+the debt). An officer who puts any such dismissed hand-back back on the queue
+posts its debt again, as the dismissal withdrew it (#5197, #5480). An
 approved appeal's bank part posts its concession against goodwill first, as
 its card part does, so once paid the member owes nothing. A late capture the treasurer keeps closes the capture-return debt,
 then records the keep: collected against the booking for the cents an invoice
@@ -1273,6 +1441,113 @@ milestone that answers unapplied refunds. A source census classifies every
 `ManualRefundTask` creation, so a new raise site cannot skip its R05
 (`INV-MONEY-049`).
 
+**M8 PR 1b: Stripe evidence, its classification and the clearing report (#5069).**
+The tables (#5014) are filled by the payments cron's `stripe-balance-evidence`
+sweep, a pull of Stripe's balance transactions and payouts through read-only
+wrappers (`INV-INT-049`); no webhook event is added and no journal row is
+posted. A transaction's intent, refund and payout ids come only from its own
+expanded source, so which payout carried a capture is not stored: R16 keys to
+the balance-transaction component and R17 to the evidenced transfer, and the
+clearing report reads a payout's composition from Stripe live.
+`classifyStripeBalanceTransaction` is the one classification R16/R17 are to
+read: a capture with or without its R06 (`capture:<intent>`), a refund with or
+without its R12 (`refund:<refund>`, or the reversal of it for a refund Stripe
+failed later), a payment the app did not create, a dispute, a payout, a payout
+returned, an adjustment, other; by Stripe id, never amount or time. The
+read-only report (`member-money:stripe-clearing`) rolls journal clearing from
+opening to closing and proves that clearing legs matched by id, plus every
+transaction not in the journal and every fee Stripe kept, equal Stripe's own
+movement, and says `INCOMPLETE` rather than balanced when the stored evidence
+cannot vouch for the range. Fee and payout postings (R16/R17), the FEE plan kind, key builders
+and account coding are M8 PR 2. The fixtures are hand-written; the
+owner-captured sandbox recordings this row's dependency names are still owed
+before the postings go live.
+
+**M8 PR 2: Stripe fees and payouts posted (#4520).** The payments cron's
+`stripe-provider-postings` task, after the evidence sweep and recorded on its
+own row so a refused posting never marks the sweep's record, posts R16 and R17
+from the stored evidence (`stripe-provider-postings.ts`, `INV-MONEY-056`). The
+job ships off: `StripeProviderPostingSettings` with no row, or `enabled` false,
+makes that cron row record `disabled` and post nothing, and that is not a
+warning. It stays off until the owner-captured sandbox recordings the M8 PR 1b
+paragraph says are still owed before the postings go live, and until the owner
+settles whether a payout is posted whole and confirms the fee-GST treatment the club has chosen. That treatment is `StripeProviderPostingSettings.feeTaxTreatment`, set by a Full Admin on Finance → GST: the default, and a missing row, keeps Stripe's `tax` component on the fee leg; `INPUT_GST` posts it to the input-GST account only for a fee whose own date falls in a GST-registered period. A club not registered for GST cannot record input GST here. An unregistered period keeps the tax on the fee. Fees already posted are not rewritten. An unreadable GST history refuses a fee and still posts a payout. Saving input GST while postings are already on needs confirmation that the previous version has drained. R16
+is a `FEE` batch keyed `stripe-fee:<txn>`: one leg per
+`fee_details` component, on Stripe fees or, for the `tax` component when that treatment is chosen, on input GST, either side (a refund can give a fee back), against
+one Stripe clearing leg, only once the item's R06 or R12 is in the journal.
+R17 is a
+provider-fact `TRANSFER`, `stripe-payout:<txn>` once the payout's head is PAID
+(manual payouts too, and only a payout created on or after the instant frozen
+the first time the postings are turned on, which does not move), `stripe-payout-return:<txn>` for its return once that
+R17 is posted. The bank leg carries the payout's amount, so a fee Stripe charged on
+the payout itself stays in the clearing report, not the bank. Each fact is
+posted at Stripe's own creation time, in its own short transaction, with no
+advisory lock; the event key is the only claim. Disputes (#4911), payments the
+app did not create (Payment Link payments are listed, not journalled; taken from Sekreton ALP-223's recorded plan, not verified at source) and
+fees charged on their own post nothing. The clearing report matches a posted
+R16 to its transaction's fee and a posted R17 or return to the payout's own
+transaction, adds fees and payouts to the journal roll, and shows the Xero
+coding of each leg kind; Bank's `memberReceiptsBankAccount` is not a setting
+until the interim Xero poster (#4997) or M13 first sends a payout. That poster
+follows these postings (taken from Sekreton ALP-223's recorded plan; not verified at source).
+
+### M5a member-credit engine
+
+A lot is the `MemberCredit` row that created it, and the journal holds one
+liability per lot and member (`INV-MONEY-054`): its credits less debits, never
+below zero, refused by the store as C5 under the member's credit-ledger key.
+The builders (`internal/credit-plan.ts`) take each spend's lot slices from the
+caller and never order lots; `CREDIT_LOT_USE_ORDER` stays the only order. An
+application's receivable leg names the lot that paid it, so a give-back can be
+held to returning credit to that lot, and a grant or restore must credit a lot
+with no posted line. A grant's credit leg names no booking; an application, a give-back and a restore
+name theirs, so a booking's credit legs net to what is still applied to it and
+a give-back or restore can never return more. The store refuses a credit leg
+with no booking in an application, a restore or any batch reversing an
+application, and credit put on a lot by any kind but a grant, an application,
+a restore or a reversal (M5c's merge adds `TRANSFER`). A restore is a
+`CREDIT_RESTORE` on a new lot, linked to each applying row it restores, never a
+give-back row (`INV-MONEY-055`); the link records where the credit came from,
+and the booking cap bounds the amount. Reversing a restore leaves those links,
+so the rows cannot be restored again. The verifier reads the journal into the
+same facts and decides them with the store's rules, adding the finding
+`credit_batch_shape`.
+
+What backs a lot stays outside the journal, where #5527 put it:
+`MemberCredit.xeroCreditNoteId` (a credit note),
+`XeroCashCredit.appReceiptMemberCreditId` (the overpayment the app creates for
+an own-money grant) and `MemberCredit.xeroCashCreditId` (a converted Xero
+overpayment or prepayment). An own-money grant debits `BANK` (received in the bank) or
+`STRIPE_CLEARING` (received by card) from one map keyed by the receipt account the officer chose. `BANK` maps to
+`memberReceiptsBankAccount` while #5527's receipt uses
+`memberOwnMoneyReceiptAccount`; the export milestones settle which the leg
+reads, and adopt the app's overpayment rather than render a second document.
+
+M5b posts the app's credit writers through those plans. A cancellation or a
+price cut held as credit (R09) debits the booking's receivable, and only once
+that booking's charge is in the journal. A later call that finds the same
+reduction credit does not post it again. Credit applied to a booking (R10)
+spends grant lots in `CREDIT_LOT_USE_ORDER`, each for what the journal still
+holds; an older grant lot the journal has never seen blocks the row rather
+than being skipped. A give-back row is not a lot: the journal credits the lot
+the application spent. A give-back releases the posted applications oldest
+first. A cancellation's restore links each applying row and no give-back.
+The late internet-banking capacity cancel passes its journal into that
+restore, and a refund task's credit hand-back passes its journal into the
+give-back. Opening credit and an age-up are both R11 goodwill, told
+apart by `classification` (`opening` or `age-up`); an age-up has no person's
+approval, and a system approval is refused for any other grant. A row the door
+cannot take whole is left unjournaled, its `credit:<id>` or
+`credit-restore:<id>` key unused, and the booking-ledger census names why.
+An application also stays unjournaled when a give-back on that booking was
+never journaled, or when posting it would collect more than the live charge,
+so the confirmation is not refused. After a member merge the journal still
+names the merged-away member, so an application whose charge names another
+debtor or has a successor, and a give-back over another member's posted
+application, are skipped too (`merged member`); a restore asks the store's
+own link rule and skips where it would refuse. Nothing already written is back-posted.
+Officer grants, outside spend, Xero repairs and member merge stay for M5c.
+
 ## 11. Proposed children, in shipping order
 
 The owner approves this design before these issues are filed or built. Labels
@@ -1288,7 +1563,9 @@ than opening a competing implementation lane.
 | M2 — Retain ledger history across booking deletion | Deliver chosen #4482 solution for old booking lines and new financial parents; update archive/erase flows, retained identity and adopter notes. Prove every parent DELETE/UPDATE route. | M1, D1, approved retention compatibility | High: lifecycle/schema |
 | M3 — Post payable booking charges and edits once | R01–R04/R21 with existing line/source bridge, draft/quote boundary, bank-transfer-before-settle charges, fees and promotion evidence; organisation debtors for organisation-owned bookings; D4's member-merge transfer for the balances it posts; comparison report, no reader change. | M1, D4 (decided) | High: prices/lifecycle |
 | M4 — Post captures, refund obligations and exact cash answers | R05–R08/R12–R14/R24, provider-status reversals, durable attempts and application caps; preserve #4361 holds/answers/keys and markers; D4's member-merge transfer for the refunds owed (M4) it posts. Keep old decision projections. | M1, M3; reconcile current #4361 children; D4 (decided) | Critical: payout/double-pay |
-| M5 — Post member credit through one liability | R09–R11/R22 planning, funding lots, approvals, restore provenance and compatibility `MemberCredit` linkage; D4's member-merge transfer for the balances it posts; conservation report, no new provider authority. | M1, M3; M4 for refund-to-credit obligations; D4 (decided) | High: credit/money |
+| M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
+| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post. | M5a; #3879/#4347 | High: credit/money |
+| M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |

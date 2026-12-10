@@ -91,7 +91,11 @@ vi.mock("@/lib/xero-connection", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-connection")),
   readXeroConnection: h.connection,
 }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.rates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.rates,
+  readXeroTaxRatesForMappings: h.rates,
+}));
 
 import { auth } from "@/lib/auth";
 import { MAPPINGS_CHANGED_WHILE_SAVING, MAPPINGS_SAVE_CONTENDED } from "@/lib/xero-account-mapping-save";
@@ -101,7 +105,7 @@ import { PUT } from "@/app/api/admin/xero/account-mappings/route";
 // Not GST-registered, so mapping Opening Credits asks nothing of the Exempt category.
 const NOT_REGISTERED: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01") },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01"), returnFrequency: null, accountingBasis: null },
 ];
 
 const CHART = [
@@ -385,7 +389,7 @@ describe("Hut Fee Refunds on an expense account Xero's tax code cannot sit on (#
     expect((await save({ hutFeeRefunds: { code: "200" } })).status).toBe(200);
     store({ hutFeesIncome: "200", hutFeeRefunds: "429" });
     expect((await save({ hutFeeRefunds: { code: "429" }, stripeFees: { code: "404" } })).status).toBe(200);
-    h.schedule.mockResolvedValue([{ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2010-01-01") }]);
+    h.schedule.mockResolvedValue([{ gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2010-01-01"), returnFrequency: null, accountingBasis: null }]);
     store({ hutFeesIncome: "200", hutFeeRefunds: "200" });
     expect((await save({ hutFeeRefunds: { code: "429" } })).status).toBe(200);
     expect(h.rates).not.toHaveBeenCalled();

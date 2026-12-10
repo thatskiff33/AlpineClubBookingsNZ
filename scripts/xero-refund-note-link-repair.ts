@@ -157,6 +157,10 @@ async function main() {
   for (const skipped of result.skippedPayments) {
     console.log(`Skipped ${skipped.paymentId}: ${skipped.reason}`);
   }
+  // #5466: a repaired payment's edit notes are recounted after its commit; one that did not settle catches up at its next sync.
+  for (const problem of result.sharedNoteRecountProblems) {
+    console.log(`Not recounted, credit note ${problem.creditNoteId}: ${problem.reason}; its payments catch up at their next Xero sync.`);
+  }
   if (args.json) {
     console.log("\n" + JSON.stringify(result, null, 2));
   }

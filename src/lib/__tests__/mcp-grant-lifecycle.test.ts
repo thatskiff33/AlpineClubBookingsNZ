@@ -29,6 +29,7 @@ const { db, modules, buildSession, guards, audit } = vi.hoisted(() => ({
     requireActiveSession: vi.fn(),
     requireActiveSessionUser: vi.fn(),
     requireAdmin: vi.fn(),
+    TWO_FACTOR_REQUIRED_ERROR: "Two-factor verification required",
   },
   audit: vi.fn(),
 }));
@@ -45,6 +46,7 @@ import { DELETE as memberDelete } from "@/app/api/member/mcp-grants/[id]/route";
 import {
   MCP_APP_NOT_APPROVED_MESSAGE,
   MCP_CONNECTION_REFUSAL_MESSAGES,
+  MCP_CHALLENGE_RECONNECT_MESSAGE,
   resolveMcpGrantUse,
 } from "@/lib/mcp/connection-gate";
 import type { McpGrantForSession } from "@/lib/mcp/grant-session";
@@ -216,6 +218,8 @@ function grantForSession(overrides: Partial<McpGrantForSession> = {}): McpGrantF
     status: "ACTIVE",
     sessionIssuedAt: new Date("2026-06-30T00:00:00.000Z"),
     twoFactorVerified: false,
+    officerChallengeAnswered: false,
+    passkeyCredentialId: null,
     client: { id: "client-1", name: "Example Assistant" },
     member: { email: "ana@example.test", firstName: "Ana", lastName: "Reid" },
     ...overrides,
@@ -268,9 +272,39 @@ describe("resolveMcpGrantUse", () => {
       Response.json({ error: "Password change required" }, { status: 403 }),
     );
     const use = await resolveMcpGrantUse(grantForSession());
-    expect(use.ok).toBe(false);
+    expect(use).toEqual({
+      ok: false,
+      message: "This account needs attention on the club website before the app can be used.",
+    });
     // Not an end: the member can put it right and the connection works again.
     expect(grantById("a")?.status).toBe("ACTIVE");
+  });
+
+  it("tells a required officer to connect again when the approval did not answer the challenge", async () => {
+    buildSession.mockResolvedValue(
+      sessionFor({ officerSignInChallenge: true, twoFactorVerified: false }),
+    );
+    guards.requireActiveSessionUser.mockResolvedValue(
+      Response.json({ error: "Two-factor verification required" }, { status: 403 }),
+    );
+    await expect(resolveMcpGrantUse(grantForSession())).resolves.toEqual({
+      ok: false,
+      message: MCP_CHALLENGE_RECONNECT_MESSAGE,
+    });
+    expect(grantById("a")?.status).toBe("ACTIVE");
+  });
+
+  it("keeps the generic notice when that officer is stopped for another reason", async () => {
+    buildSession.mockResolvedValue(
+      sessionFor({ officerSignInChallenge: true, twoFactorVerified: false }),
+    );
+    guards.requireActiveSessionUser.mockResolvedValue(
+      Response.json({ error: "Password change required" }, { status: 403 }),
+    );
+    await expect(resolveMcpGrantUse(grantForSession())).resolves.toEqual({
+      ok: false,
+      message: "This account needs attention on the club website before the app can be used.",
+    });
   });
 
   it.each([

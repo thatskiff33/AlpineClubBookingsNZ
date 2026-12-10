@@ -3,7 +3,15 @@ import { auth } from "@/lib/auth";
 import {
   hasFinanceManagerAccess,
   hasFinanceViewerAccess,
+  isPreviewBlockedWrite,
+  type AdminPermissionInput,
 } from "@/lib/admin-permissions";
+import {
+  previewPermissionInput,
+  previewViewOnlyResponse,
+  readHonouredAdminPreview,
+  readProxyStampedRequest,
+} from "@/lib/admin-preview";
 import {
   loadFinanceAccessMember,
   type FinanceAccessMember,
@@ -12,6 +20,7 @@ import { factorGateRedirect } from "@/lib/two-factor-gate";
 
 type FinanceApiAuthSuccess = {
   ok: true;
+  /** The signed-in member. A preview does not replace this identity. */
   member: FinanceAccessMember;
 };
 
@@ -25,7 +34,7 @@ export type FinanceApiAuthResult =
   | FinanceApiAuthFailure;
 
 async function requireFinanceApiAccess(input: {
-  hasRequiredAccess: (member: FinanceAccessMember) => boolean;
+  hasRequiredAccess: (member: AdminPermissionInput) => boolean;
   missingAccessMessage: string;
 }): Promise<FinanceApiAuthResult> {
   const session = await auth();
@@ -87,10 +96,25 @@ async function requireFinanceApiAccess(input: {
     };
   }
 
-  return {
-    ok: true,
-    member,
-  };
+  const preview = await readHonouredAdminPreview(member.id);
+  if (preview) {
+    // Every finance API route is stamped, so an unstamped one fails closed.
+    const target = await readProxyStampedRequest();
+    if (!target || isPreviewBlockedWrite(target.method, target.pathname)) {
+      return { ok: false, response: previewViewOnlyResponse() };
+    }
+    if (!input.hasRequiredAccess(previewPermissionInput(preview))) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: input.missingAccessMessage },
+          { status: 403 },
+        ),
+      };
+    }
+  }
+
+  return { ok: true, member };
 }
 
 export async function requireFinanceViewerApiAccess(): Promise<FinanceApiAuthResult> {

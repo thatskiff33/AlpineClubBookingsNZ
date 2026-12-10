@@ -71,6 +71,7 @@ import {
   hashRecoveryCode,
   hashTwoFactorCode,
   recordTwoFactorFailure,
+  answersOfficerChallenge,
   twoFactorChallengeProofKind,
   verifyTotpEnrolmentCode,
   verifyTwoFactorEmailCode,
@@ -351,8 +352,21 @@ describe("two-factor helpers", () => {
     expect(createCall.data.tokenHash).not.toBe(token);
     const swapped = `EMAIL.${token.slice("TOTP.".length)}`;
     expect(twoFactorChallengeProofKind(swapped)).toBe("EMAIL");
+    expect(twoFactorChallengeProofKind(`TOTP_ENROLMENT.${token.slice("TOTP.".length)}`)).toBe(
+      "TOTP_ENROLMENT",
+    );
+    expect(twoFactorChallengeProofKind(`EMAIL_ENROLMENT.${token.slice("TOTP.".length)}`)).toBe(
+      "EMAIL_ENROLMENT",
+    );
     expect(hashTwoFactorCode(swapped)).not.toBe(createCall.data.tokenHash);
     expect(twoFactorChallengeProofKind(token.slice("TOTP.".length))).toBeNull();
+    expect(answersOfficerChallenge("TOTP")).toBe(true);
+    expect(answersOfficerChallenge("TOTP_ENROLMENT")).toBe(true);
+    expect(answersOfficerChallenge("PASSKEY")).toBe(true);
+    expect(answersOfficerChallenge("RECOVERY")).toBe(true);
+    expect(answersOfficerChallenge("EMAIL")).toBe(false);
+    expect(answersOfficerChallenge("EMAIL_ENROLMENT")).toBe(false);
+    expect(answersOfficerChallenge(undefined)).toBe(false);
     expect(createCall.data.expiresAt.getTime()).toBeGreaterThan(Date.now());
     // Housekeeping removes only expired rows so live challenges cannot race.
     expect(

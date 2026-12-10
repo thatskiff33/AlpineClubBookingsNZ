@@ -44,7 +44,7 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
 
 ### Approve or reject a refund appeal
 
-1. On a pending appeal, click **Review**. Set the **Refund Amount ($)** (pre-filled
+1. On a pending appeal, click **Review**. Set the **Refund Amount** (pre-filled
    to the smaller of the requested and maximum refundable amount; the max is shown)
    and optional **Admin Notes** (visible to the member).
 2. Click **Approve & Refund** — a dialog repeats the refund amount and asks
@@ -67,9 +67,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    while telling the member money is coming. The booking's cancellation
    already raised a **manual refund task** in the queue on **Admin → Finance →
    Payments** (`/admin/payments`) for what the cancellation policy returns;
-   complete the task there once the club has actually paid the member back. For
-   now it cannot be dismissed (#4516, owner decision 14 Nov 2026): if the
-   member declined or it was settled another way, leave it open. Settle any
+   complete the task there once the club has actually paid the member back. If
+   the member declined or it was settled another way, **Dismiss** asks why and
+   records that answer (#5355; see [payments](payments.md#pay-back-a-refund-for-a-cash-booking)). Settle any
    further refund with the treasurer.
 
    **Internet banking bookings get a bank-transfer task (#3827).** When the
@@ -135,12 +135,38 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    the requester chose (the member's own money, or goodwill). You cannot change
    it. A grant requested before that choice existed has to be rejected and asked
    for again. An approved adjustment is applied to the member's credit ledger. A
-   grant also queues its Xero credit note at that moment.
+   goodwill grant also queues its Xero credit note at that moment.
+   A credit of the **member's own money** (#5527) also shows where the money
+   arrived, the bank account or the Stripe account, as the requester chose it:
+   on approval the app records it in Xero as an overpayment received into that
+   account, not a credit note ([how](xero.md#unallocated-payments)). The member
+   can use it straight away. Xero applies it once the receipt is recorded; if
+   it is stuck the booking invoice stays short until finance acts in **Xero operations**.
+   A "Member's own money" request made before officers chose where the money
+   arrived cannot be approved: reject it and ask again. Credit the member
+   already holds from a converted overpayment does not stop a new receipt. Both
+   officers see existing open or converted documents; the approver must confirm
+   this grant is for different money. A receipt the app recorded whose credit
+   is used up is not listed. For the same money, convert the existing document
+   instead.
 2. A deduction takes credit that has no Xero note first. If it must take credit
    that already has a Xero credit note, approving it also corrects Xero
    ([how](#deducting-credit-that-has-a-xero-note)). A deduction is refused while
-   the credit's own Xero note is still being raised: approve it once the note
-   exists.
+   the credit's own Xero note is still being raised, or its own-money receipt is
+   still being recorded: approve it once Xero has it. Once recorded, an
+   own-money credit is deducted like converted credit (step 4), and is never
+   converted again.
+3. A conversion of a Xero overpayment or prepayment shows "From a Xero
+   overpayment (no credit note)" in place of an account
+   ([how conversions work](xero.md#unallocated-payments)). Approving it reads
+   the document from Xero and refuses more than Xero still holds.
+4. Credit converted from an overpayment is deducted last, after the member's
+   other credit. Nothing changes in Xero: the money stays on the overpayment,
+   and **Xero Unallocated Payments** lists it as out of step with the app until
+   finance refunds or uses it there. Credit still being returned to an
+   overpayment after a cancellation cannot be deducted until the return
+   finishes, and one deduction cannot take both credit-note credit and
+   overpayment credit: deduct them separately.
 
 ### Deducting credit that has a Xero note
 
@@ -196,7 +222,7 @@ in one batch ([Moving in from your old system](moving-in.md#6-credit-post-the-op
 
 1. On the **Opening credits** card, click **Import opening credits** and choose
    a CSV. It needs a **Member ID** or **Email** column and one amount column:
-   **Amount** in dollars or **Amount Cents**. **First Name**, **Last Name** and
+   **Amount** (a plain number such as `25.50`) or **Amount Cents**. **First Name**, **Last Name** and
    **Description** are optional. A file holds up to 500 rows; a zero amount is
    skipped and a negative one refused.
 2. The preview shows the matched members, the rows to fix, the total to post,
@@ -248,7 +274,7 @@ This is a review queue — its per-review inputs:
 | --- | --- | --- |
 | Status filter | Pending / Approved / Rejected / All | Default is Pending; synced to the URL |
 | Reset | Restore Pending | Always visible; disabled at defaults; preserves unrelated URL context |
-| Refund Amount ($) | The amount to refund | Entered in dollars; capped at the remaining refundable amount |
+| Refund Amount | The amount to refund | The label names the club’s currency, such as **Refund Amount (NZD)**; enter a plain number such as `25.00`; capped at the remaining refundable amount |
 | Admin Notes | Note visible to the member | Optional |
 | Notify choice (approve/reject) | Whether the member is emailed | Recorded in the audit log either way |
 | Approve / Reject (credit) | Action a manual credit adjustment | Two-person rule: the requester cannot approve |
@@ -268,7 +294,7 @@ governed by the [cancellation policy](../CANCELLATIONS.md#refund-policy).
 | The refund amount won't go above a certain figure | It is capped at the remaining refundable amount (paid minus already refunded, minus any refund task still waiting to be sent by bank transfer, minus account credit already given for a bank transfer that arrived after the cancellation, minus any card refund not yet made: retrying, or stopped and listed on Stuck States) | Refund up to that cap; the rest may already be refunded, credited or promised back |
 | Approving a group joiner's appeal says the organiser's card payment "can refund at most" a smaller amount | The organiser paid for the group by card, and that one payment has already returned money for the group's cancellation or other changes (#3956) | Approve the amount it names or less, or decline the appeal |
 | Approving a group joiner's appeal says the organiser's card payment "has nothing left to refund for it" | That payment has already returned everything it can for this booking (#3956) | Decline the appeal |
-| Approving a group joiner's appeal says the group cancellation's own refund "is still being made or reconciled" (the review screen says the same where it would show the maximum, and the member is told to appeal once it is made) | An older group cancellation's single refund to the organiser's card is still being retried (#3956) | Wait for the automatic retry to make that refund, then approve; or decline the appeal. If no retry has started yet it shows under **Unexecuted group settlement refunds**, and if the retry has used all its attempts under **Exhausted recovery operations**, both on [Stuck States](stuck-states.md), which does not close this kind of refund: ask a developer to reconcile it |
+| Approving a group joiner's appeal says the group cancellation's own refund "is still being made or reconciled" (the review screen says the same where it would show the maximum, and the member is told to appeal once it is made) | An older group cancellation's single refund to the organiser's card is still being retried (#3956) | Wait for the automatic retry to make that refund, then approve; or decline the appeal. If no retry has started yet it shows under **Unexecuted group settlement refunds** on [Stuck States](stuck-states.md), and the recovery queue retries it. If the retry has used all its attempts it is listed there under **Card refunds Stripe gave up on**: pay the organiser and close it with **Paid another way**. Where that button refuses, its message names the [written repair](stuck-states.md#card-refunds-that-ask-for-a-developer) a developer follows |
 | The queue is empty | The status filter excludes the request | Switch to **All** to see approved/rejected items |
 | An opening-credit row says **Unmatched** | No member has that ID or email, or two members share the email and the name does not tell them apart | Fix the ID or email, or add **First Name** and **Last Name** |
 | Posting says the file was already posted | The same rows were posted as an earlier batch | If that batch still stands, nothing to do. If it was reversed, change the file (such as a description) so it posts as a new batch |

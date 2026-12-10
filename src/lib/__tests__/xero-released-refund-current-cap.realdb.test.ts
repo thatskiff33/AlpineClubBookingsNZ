@@ -93,9 +93,12 @@ let sequence = 0;
       await recordCardRefund(prisma, paymentId, REFUND, "a");
       const noteRow = await queueRefundNote(paymentId, REFUND);
       await strandAsBeforeTheFix(prisma, noteRow, refuse, "createCreditNotes", PREFIX);
-      const { findStuckQueuedRequestRows, releaseStuckQueuedRequestRows } = await import("@/lib/xero-stuck-queued-request");
-      const report = (await findStuckQueuedRequestRows(prisma)).filter((row) => row.id === noteRow);
-      expect(await releaseStuckQueuedRequestRows(prisma, report, new Date())).toMatchObject({ released: [noteRow] });
+      const { findStuckQueuedRequestRows, releaseReviewedStuckQueuedRequestRows } = await import("@/lib/xero-stuck-queued-request");
+      // #5368: the release compares against every releasable row in the shared database; a row another suite
+      // left behind would refuse it for a reason this suite does not test.
+      const foreign = (await findStuckQueuedRequestRows(prisma)).filter((row) => row.releasable && !row.localId?.startsWith(PREFIX));
+      expect(foreign, "another suite left a releasable stuck row in the shared database").toEqual([]);
+      expect(await releaseReviewedStuckQueuedRequestRows(prisma, [noteRow], new Date())).toEqual({ released: [noteRow] });
       sent.length = 0;
       return { paymentId, noteRow };
     }

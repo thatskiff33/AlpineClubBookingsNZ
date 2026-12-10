@@ -3,7 +3,7 @@ import { isJournalHandBackTask } from "../../manual-refund-task-hand-back-popula
 import { isLateCaptureAwaitingDecisionTask, openHandBackOwedCents, openTaskOwedCents } from "../../manual-refund-task-settlement-rules";
 import { isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
 import { exactPrefix } from "../../prisma-exact-prefix";
-import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip, refundPayableOpenCents } from "./refund-family";
 import { refundDoorOfObligationKey, resolveCardRefundObligation } from "./refund-obligation-map";
 import type { HandBackCensusClass } from "./refund-census";
@@ -78,12 +78,10 @@ export interface BookingHandBackJournal {
 
 export interface HandBackCensusFinding { bookingId: string; identity: string; kind: HandBackCensusClass; cents: number; detail: string }
 
-/** The prefix of every key a builder makes for any id, read off the builder itself (`INV-SSOT`). */
-const prefixOf = (build: (id: string) => string) => build("x").slice(0, -1);
 const M4D_EVENT_PREFIXES = [
-  prefixOf((id) => memberMoneyEventKeys.refundObligation("hand-back", id)),
-  prefixOf(memberMoneyEventKeys.handBackPaid),
-  prefixOf(memberMoneyEventKeys.keptCapture),
+  eventKeyPrefixOf((id) => memberMoneyEventKeys.refundObligation("hand-back", id)),
+  eventKeyPrefixOf(memberMoneyEventKeys.handBackPaid),
+  eventKeyPrefixOf(memberMoneyEventKeys.keptCapture),
 ];
 
 /** When the journal recorded its first M4d event; null before any. */
@@ -106,21 +104,46 @@ async function liveEvent(db: Db, base: MemberMoneyEventKey) {
   return db.memberMoneyEvent.findUnique({ where: { eventKey: tip }, select: { journal: { select: { applications: { select: { id: true }, take: 1 } } } } });
 }
 
+/** An open card refund row whose debt is live in the journal, with the live end of that debt's chain. */
+export interface LiveDebtCardRefundRow {
+  operation: { type: string; idempotencyKey: string; bookingId: string; paymentIntentId: string; amountCents: number; allocationPlan: Prisma.JsonValue };
+  scope: string;
+  id: string;
+  live: MemberMoneyEventKey;
+}
+
 /**
- * The booking's open card refund rows whose debt is live in the journal: the live end of its chain, so a debt
- * reversed since (a kept late capture's, `closeKeptCaptureReturn`; a withdrawal) no longer counts its row. With the
- * capture intents those rows pay, for the capture-return term of report v3.
+ * The bookings' open card refund rows whose debt is live in the journal: the live end of its chain, so a debt
+ * reversed since (a kept late capture's, `closeKeptCaptureReturn`; a withdrawal) no longer counts its row. One home
+ * (`INV-SSOT`, #5268 delta review 5): report v3 reads it here, and the developer's repair of a dead card refund
+ * (`planDeadCardRefundDebtLowering`) reads it to check a debt against its rows as the nightly money check does.
  */
-async function journalCardRefunds(db: Db, bookingIds: readonly string[]): Promise<Map<string, { keys: Set<string>; captureReturns: Set<string> }>> {
+export async function openCardRefundRowsWithLiveDebt(db: Db, bookingIds: readonly string[]): Promise<LiveDebtCardRefundRow[]> {
   const operations = await db.paymentRecoveryOperation.findMany({ where: { bookingId: { in: [...bookingIds] }, ...OPEN_CARD_REFUND_OPERATION_WHERE },
-    orderBy: { id: "asc" }, select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true } });
-  const result = new Map<string, { keys: Set<string>; captureReturns: Set<string> }>();
+    orderBy: { id: "asc" }, select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, allocationPlan: true } });
+  const rows: LiveDebtCardRefundRow[] = [];
   for (const operation of operations.filter(isOwedCardRefundOperation)) {
     const ref = await resolveCardRefundObligation(db, operation);
-    if (!ref || !(await liveEvent(db, memberMoneyEventKeys.refundObligation(ref.scope, ref.id)))) continue;
+    if (!ref) continue;
+    const live = await memberMoneyChainTip(db, memberMoneyEventKeys.refundObligation(ref.scope, ref.id));
+    if (!(await db.memberMoneyEvent.findUnique({ where: { eventKey: live }, select: { id: true } }))) continue;
+    rows.push({ operation, scope: ref.scope, id: ref.id, live });
+  }
+  return rows;
+}
+
+/** The booking's open card refund rows paying one live debt (`live`, the live end of its chain): report v3's rows, per debt. */
+export async function openCardRefundRowsOfLiveDebt(db: Db, bookingId: string, live: MemberMoneyEventKey): Promise<LiveDebtCardRefundRow["operation"][]> {
+  return (await openCardRefundRowsWithLiveDebt(db, [bookingId])).filter((row) => row.live === live).map((row) => row.operation);
+}
+
+/** Those rows by booking, with the capture intents they pay, for the capture-return term of report v3. */
+async function journalCardRefunds(db: Db, bookingIds: readonly string[]): Promise<Map<string, { keys: Set<string>; captureReturns: Set<string> }>> {
+  const result = new Map<string, { keys: Set<string>; captureReturns: Set<string> }>();
+  for (const { operation, scope, id } of await openCardRefundRowsWithLiveDebt(db, bookingIds)) {
     const own = result.get(operation.bookingId) ?? { keys: new Set<string>(), captureReturns: new Set<string>() };
     own.keys.add(operation.idempotencyKey);
-    if (ref.scope === "capture-return") own.captureReturns.add(ref.id);
+    if (scope === "capture-return") own.captureReturns.add(id);
     result.set(operation.bookingId, own);
   }
   return result;

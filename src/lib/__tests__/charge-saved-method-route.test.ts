@@ -3,7 +3,6 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { stripeSdkError } from "./support/stripe-sdk-error";
 import { expectDefaultInvalidJsonAnswer, MALFORMED_JSON_BODY } from "./helpers/invalid-json-body";
-import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
 
 const {
   mockAuth,
@@ -348,12 +347,13 @@ function claimCall() {
  */
 function primeBooking(
   booking: ReturnType<typeof makeBooking>,
-  releaseStatus: string = "CONFIRMED",
+  releaseStatus: string | null = "CONFIRMED",
 ) {
+  // `null`: the booking is gone by the release's status re-read.
   mockBookingFindUnique.mockImplementation(
     async ({ select }: { select?: { status?: boolean } }) =>
       select?.status && Object.keys(select).length === 1 && claimCall()
-        ? { status: releaseStatus }
+        ? releaseStatus === null ? null : { status: releaseStatus }
         : booking,
   );
 }
@@ -978,6 +978,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       const response = await POST(makeRequest());
 
       expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe('Stripe reported the payment as "processing". The booking was already paid.');
       // The settle was attempted under the release's locks, with the unresolved guard...
       expect(settleCall("pi_race")?.[0].where).toEqual({ id: ATTEMPT_ROW_ID, status: { in: ["PENDING", "PROCESSING"] } });
       // ...and refused, so no reconcile ran and the claim was NOT handed back
@@ -1001,11 +1002,23 @@ describe("POST /api/payments/charge-saved-method", () => {
       const response = await POST(makeRequest());
 
       expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe('Stripe reported the payment as "processing". The booking was left as it is: its status is "Cancelled".');
       expect(releaseCall()).toBeUndefined();
       const said = (calls: unknown[][], needle: string) =>
         calls.some((call) => typeof call[1] === "string" && call[1].includes(needle));
       expect(said(vi.mocked(logger.error).mock.calls, "lost its CONFIRMED claim to another actor")).toBe(true);
       expect(said(vi.mocked(logger.warn).mock.calls, "already PAID at release")).toBe(false);
+    });
+
+    it("says the booking could not be found when it is gone by the release (#5346)", async () => {
+      primeBooking(makeBooking(), null);
+      mockChargePaymentMethod.mockResolvedValue({ id: "pi_gone", status: "requires_action", amount: 12500, payment_method: "pm_123" });
+
+      const response = await POST(makeRequest());
+
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe('Stripe reported the payment as "requires_action". The booking could not be found.');
+      expect(releaseCall()).toBeUndefined();
     });
 
     it("alerts with the amount that was CHARGED, not the pre-lock snapshot's: a price that moved between the two reads (#3267 fix round 2)", async () => {
@@ -1431,11 +1444,9 @@ describe("POST /api/payments/charge-saved-method", () => {
       expect(response.headers.get("Retry-After")).toBeNull();
       const body = await response.json();
       expect(JSON.stringify(body)).not.toContain(TRANSACTION_CONTENDED_CODE);
-      // #5279: the booking is still CONFIRMED, so it is not called pending; the
-      // answer says the job's recovery returns it automatically.
-      expect(body.error).not.toMatch(/stays pending/);
-      expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-      expect(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE).toMatch(/returns it to pending automatically/);
+      expect(body.error).toBe(
+        'Stripe reported the payment as "requires_action". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.',
+      );
       expect(mockPrismaTransaction).toHaveBeenCalledTimes(3);
       expect(releaseCall()).toBeUndefined();
       expect(mockCreateAuditLog).toHaveBeenCalledWith(

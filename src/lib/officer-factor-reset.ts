@@ -137,21 +137,30 @@ export async function clearMemberSecondFactors(params: {
     });
     await tx.webAuthnCredential.deleteMany({ where: { memberId: params.memberId } });
     await tx.webAuthnChallenge.deleteMany({ where: { memberId: params.memberId } });
+    await tx.webAuthnSignInTicket.deleteMany({ where: { memberId: params.memberId } });
     // "A reset never starts a new grace period" is about officers. A required
     // officer whose grace never started gets the stamp now, with the same
-    // NOW() as the reset, so grace is closed. Anyone else keeps a null stamp
-    // and gets their first grace period when the rule first reaches them.
-    // While officer sign-in is off the rule has reached nobody, so a reset
-    // made under the club-wide module stamps no grace (INV-AUTH-012).
+    // instant as the reset, so grace is closed. A stamp that sits after the
+    // reset — grace moved past a reset that was still ahead of the clock — is
+    // pulled back to this reset, so a reset that has happened still closes
+    // grace. Anyone else keeps their stamp and gets their first grace period
+    // when the rule first reaches them. While officer sign-in is off the rule
+    // has reached nobody, so a reset made under the club-wide module stamps
+    // no grace (INV-AUTH-012).
     const officerRequired =
       officerRuleLive &&
       (await isMemberOfficerTwoFactorRequired(params.memberId, tx));
+    // The app's instant, read under the member's lock: these columns hold UTC
+    // without a zone, and the database's NOW() is written in its own time zone
+    // (Pacific/Auckland in the shipped compose file), which would put the
+    // reset 12 to 13 hours ahead and refuse every new session until then (#4620).
+    const resetAt = new Date();
     await tx.$executeRaw`
       UPDATE "Member"
-      SET "factorsResetAt" = NOW(),
-          "sessionsRevokedAt" = NOW(),
+      SET "factorsResetAt" = ${resetAt},
+          "sessionsRevokedAt" = ${resetAt},
           "twoFactorGraceStartedAt" = CASE
-            WHEN ${officerRequired} THEN COALESCE("twoFactorGraceStartedAt", NOW())
+            WHEN ${officerRequired} THEN LEAST(COALESCE("twoFactorGraceStartedAt", ${resetAt}), ${resetAt})
             ELSE "twoFactorGraceStartedAt"
           END
       WHERE "id" = ${params.memberId}

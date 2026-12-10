@@ -33,17 +33,25 @@ export const STEP_UP_OPERATIONS = [
   { file: "src/lib/card-refund-dead-row-actions.ts", exportName: "tryDeadCardRefundAgain" },
   { file: "src/lib/card-refund-dead-row-actions.ts", exportName: "closeCardRefundNothingLeftOwed" },
   { file: "src/lib/card-refund-paid-another-way.ts", exportName: "closeCardRefundPaidAnotherWay" },
+  // #5535: which dashboard refund paid a debt changes what that debt still owes.
+  { file: "src/lib/card-refund-dashboard-answer-officer.ts", exportName: "answerDashboardRefund" },
+  { file: "src/lib/card-refund-dashboard-answer-officer.ts", exportName: "undoDashboardRefundAnswer" },
   { file: "src/lib/card-refund-paid-twice.ts", exportName: "resolveCardRefundPaidTwice" },
   { file: "src/lib/manual-refund-task-resolution.ts", exportName: "resolveManualRefundTask" },
   { file: "src/lib/manual-refund-task-reopen.ts", exportName: "reopenManualRefundTask" },
   { file: "src/lib/manual-refund-task-dispute-reduction.ts", exportName: "reduceDisputedHandBack" },
   { file: "src/lib/booking-import/refund-credit.ts", exportName: "giveImportedRefundAsCredit" },
   { file: "src/lib/bank-refund-void-follow-up.ts", exportName: "pickRefundForUnmatchedVoid" },
+  // #5233: retiring a refund-note link Xero cannot find cannot be undone.
+  { file: "src/lib/xero-refund-note-not-found.ts", exportName: "retireRefundNoteXeroCannotFind" },
   { file: "src/lib/member-contact-erasure.ts", exportName: "MEMBER_CONTACT_ERASURE_PATCH" },
   // Not destructive, but a whole person's record in one file (#4915): an admin
   // handler that builds a subject access report asks for the same fresh proof as
   // the member CSV export. The member's own download is not an admin route.
   { file: "src/lib/subject-access-export.ts", exportName: "buildSubjectAccessExport" },
+  // A configuration bundle can include lodge door codes. The census cannot see
+  // the includeDoorCodes flag, so the whole export asks, as the member CSV does.
+  { file: "src/lib/config-transfer/export.ts", exportName: "buildConfigExport" },
   { file: "src/lib/officer-factor-reset.ts", exportName: "clearMemberSecondFactors" },
   // Re-points where a school's invoices and emails go (#5245), so it asks for
   // the same fresh proof as the booking-request correction beside it.
@@ -123,6 +131,7 @@ export const STEP_UP_ROUTES = [
   { method: "GET", file: "src/app/api/admin/lodge/route.ts" },
   { method: "POST", file: "src/app/api/admin/lodge/route.ts" },
   { method: "POST", file: "src/app/api/admin/config-transfer/apply/route.ts" },
+  { method: "POST", file: "src/app/api/admin/config-transfer/export/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/password-policy/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/magic-link/route.ts" },
   { method: "PUT", file: "src/app/api/admin/security/officer-two-factor/route.ts" },
@@ -133,11 +142,13 @@ export const STEP_UP_ROUTES = [
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/paid-another-way/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/paid-twice-resolved/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/nothing-left-owed/route.ts" },
+  { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/dashboard-answer/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/reopen/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/reduce-by-lost-dispute/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/account-credit/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/bank-refund-voids/[id]/pick/route.ts" },
+  { method: "POST", file: "src/app/api/admin/xero/refund-notes/retire-not-found/route.ts" },
   { method: "PATCH", file: "src/app/api/admin/booking-change-requests/[id]/route.ts" },
   { method: "PATCH", file: "src/app/api/admin/booking-exception-requests/[id]/route.ts" },
   { method: "POST", file: "src/app/api/admin/booking-change-requests/[id]/quote/route.ts" },

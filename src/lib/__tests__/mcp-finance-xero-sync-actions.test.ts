@@ -172,6 +172,9 @@ vi.mock("@/lib/xero-sync-now", () => ({
   syncBookingFromXeroNow: h.syncBookingFromXeroNow,
   syncClubFromXeroNow: h.syncClubFromXeroNow,
   XeroSyncNowError: h.XeroSyncNowError,
+  XERO_SYNC_NOW_RATE_LIMIT: { id: "xero-sync-now", limit: 3, windowSeconds: 60 },
+  xeroSyncNowRefusal: (error: unknown, fallback: string) =>
+    error instanceof h.XeroSyncNowError ? { message: error.message, status: error.status } : { message: fallback, status: 500 },
 }));
 // The real change-to-field mapping, so the test sees what the route sends.
 vi.mock("@/lib/xero-bulk-contact-sync", async (importOriginal) => ({
@@ -892,6 +895,7 @@ describe("GST overrides (#5208)", () => {
     id: "mismatch-1",
     createdAt: new Date("2026-06-30T01:00:00.000Z"),
     bookingId: "booking-1",
+    documentRole: "MODIFICATION_CREDIT_NOTE" as const,
     providerInvoiceId: "xero-inv-uuid",
     invoiceNumber: "INV-0042",
     documentKind: "CREATE" as const,
@@ -906,9 +910,9 @@ describe("GST overrides (#5208)", () => {
     });
     expect(JSON.stringify(connection)).not.toMatch(WITHHELD);
     expect(connection).toMatchObject({
-      invoices: [{ invoiceNumber: "INV-0042", lines: [{ sentCents: 1_304, xeroCents: 1_300 }] }],
+      invoices: [{ invoiceNumber: "INV-0042", documentRole: "MODIFICATION_CREDIT_NOTE", lines: [{ sentCents: 1_304, xeroCents: 1_300 }] }],
     });
-    expect((connection as { problem: string }).problem).toContain("1 invoice");
+    expect((connection as { problem: string }).problem).toContain("1 invoice or credit note");
     expect(browser).toMatchObject({ invoices: [{ providerInvoiceId: "xero-inv-uuid" }] });
   });
 

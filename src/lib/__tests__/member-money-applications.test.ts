@@ -140,7 +140,7 @@ describe("M4a applications", () => {
 });
 describe("M4a stable keys", () => {
   it("gives each event builder a distinct namespace, accepts colon-nested Stripe keys verbatim", () => {
-    const built = [keys.bookingCharge("x"), keys.modification("x"), keys.cancellation("x", 0), keys.reviewClose("x", "x"), keys.backPost("x"), keys.chargeRestatement("x"), keys.merge("x", "x"), keys.reversal("x"), keys.capture("x"), keys.receipt("x", "x"), keys.collect(keys.capture("x")), keys.chargeOpen("x"), keys.refundFunding("x:a"), keys.refund("x"), keys.refundAnswer("x"), keys.paidAnotherWay("x"), keys.handBackPaid("x"), keys.handBackReduced("x", ["dp_1"]), keys.handBackRestWithdrawn("x"), keys.refundCloseOut("x"), keys.keptCapture("x"), keys.successor(keys.refundObligation("review", "x"), "x", "x"), keys.mergeResidue("x", "x", keys.capture("x")), keys.mergeFollow(keys.capture("x"), "x"),
+    const built = [keys.bookingCharge("x"), keys.modification("x"), keys.cancellation("x", 0), keys.reviewClose("x", "x"), keys.backPost("x"), keys.chargeRestatement("x"), keys.merge("x", "x"), keys.reversal("x"), keys.capture("x"), keys.receipt("x", "x"), keys.collect(keys.capture("x")), keys.chargeOpen("x"), keys.refundFunding("x:a"), keys.refund("x"), keys.refundAnswer("x"), keys.paidAnotherWay("x"), keys.handBackPaid("x"), keys.handBackReduced("x", ["dp_1"]), keys.handBackRestWithdrawn("x"), keys.cardRefundRepairLowered("x", ["closed"]), keys.refundCloseOut("x"), keys.keptCapture("x"), keys.successor(keys.refundObligation("review", "x"), "x", "x"), keys.mergeResidue("x", "x", keys.capture("x")), keys.mergeFollow(keys.capture("x"), "x"), keys.refundSuccessorClose(keys.reversal("x"), keys.refundObligation("review", "x")),
       ...(["cancellation", "modification", "refund-request", "review", "capture-return", "hand-back"] as const).map((scope) => keys.refundObligation(scope, "x"))];
     expect(new Set(built).size).toBe(built.length);
     expect(keys.refund("re_1")).toBe("refund:re_1");
@@ -153,7 +153,16 @@ describe("M4a stable keys", () => {
     expect(() => keys.handBackReduced("t", [])).toThrow();
     expect(() => keys.handBackReduced("t", ["dp_a,dp_b"])).toThrow();
     expect(() => keys.handBackReduced("t", ["dp:a"])).toThrow();
+    // #5268 review: a repair's lowering names the row and what explains it, sorted; nothing, or a separator, is refused.
+    expect(keys.cardRefundRepairLowered("op", ["re_b", "re_a"])).toBe("card-refund-repair-lowered:op|re_a,re_b");
+    expect(() => keys.cardRefundRepairLowered("op", [])).toThrow();
+    expect(() => keys.cardRefundRepairLowered("op", ["re_a,re_b"])).toThrow();
     expect(memberMoneyApplicationKeys.application(keys.capture("x"), "line:1", "charge")).toBe("capture:x|line:1|charge");
+    // #5438: a family's close names the R05's reversal, then the tip verbatim; a reversal key carrying '|' is refused.
+    expect(keys.refundSuccessorClose(keys.reversal("j1"), "refund-obligation|review|t|for|MEMBER|m"))
+      .toBe("refund-successor-close|reversal:j1|refund-obligation|review|t|for|MEMBER|m");
+    expect(() => keys.refundSuccessorClose("reversal:a|b" as never, "t")).toThrow();
+    expect(() => keys.refundSuccessorClose(keys.reversal("j1"), "")).toThrow();
   });
   it("walks exact reversals and replays the live tip", async () => {
     const base = keys.refundObligation("review", "task");

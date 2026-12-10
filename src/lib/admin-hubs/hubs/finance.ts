@@ -1,4 +1,4 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /** Finance. */
 export const FINANCE_HUB = defineHub({
@@ -6,6 +6,15 @@ export const FINANCE_HUB = defineHub({
   label: "Finance",
   prefix: "finance",
   pages: [
+    {
+      id: "finance-landing",
+      label: "Finance",
+      oldPath: hubRoot("finance"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       id: "payments",
       label: "Payments",
@@ -43,6 +52,17 @@ export const FINANCE_HUB = defineHub({
       oldPath: "/admin/reports",
       area: "finance",
       keywords: ["statements", "export", "analytics", "revenue"],
+      moved: true,
+    },
+    {
+      // ALP-757: the club's GST registration history. Not gated on Xero: the
+      // journal and the app's own booking invoice read it with Xero off too.
+      // finance:view reads; changing it is Full Admin, enforced in its route.
+      id: "gst",
+      label: "GST",
+      oldPath: "/admin/gst",
+      area: "finance",
+      keywords: ["tax", "gst registration", "returns", "accounting basis"],
       moved: true,
     },
     {

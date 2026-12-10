@@ -1,18 +1,22 @@
 import { expect } from "vitest";
 
 /**
- * A stored lodge-instructions body whose author used Heading 1, and what every
- * surface that reads it must hand back (#5218, #5345; `INV-PUB-006`).
+ * A stored lodge-instructions body whose author used Heading 1 and Heading 2,
+ * and what every surface that reads it must hand back (#5218, #5345;
+ * `INV-PUB-006`).
  *
  * One copy, so the screen test (`instruction-screen-headings.test.tsx`), the
  * three instruction routes and the lobby display state all mean the same thing
- * by "a stored Heading 1 comes back demoted".
+ * by "the author's headings nest under the section title".
  */
 
-/** The stored Heading 1's text, for tests that look the demoted heading up by name. */
+/** The stored Heading 1's text, for tests that look the nested heading up by name. */
 export const STORED_H1_TEXT = "Arriving at the lodge";
 
-const STORED_WITH_H1 = `<h1>${STORED_H1_TEXT}</h1><p>Turn the power on.</p>`;
+/** The stored Heading 2's text. */
+export const STORED_H2_TEXT = "Turning the power on";
+
+const STORED_WITH_H1 = `<h1>${STORED_H1_TEXT}</h1><h2>${STORED_H2_TEXT}</h2><p>Flip the main switch.</p>`;
 
 /** The stored row, as `prisma.lodgeInstruction.findMany` returns it. */
 export function storedInstructionWithH1() {
@@ -25,12 +29,12 @@ export function storedInstructionWithH1() {
 }
 
 /**
- * The author's heading is still a heading, and no level-1 heading is left in
- * the HTML. The level it lands on is deliberately not pinned: it is 2 today,
- * and the nesting decided on #5345 moves it lower on some screens. The reader's
- * own test (`lodge-instructions.test.ts`) pins the exact level.
+ * Every screen shows a document under a level-2 section title, so the author's
+ * Heading 1 comes back as an h3 and Heading 2 as an h4, and no level-1 or
+ * level-2 heading is left in the HTML.
  */
-export function expectStoredHeadingOneDemoted(html: string) {
-  expect(html).not.toMatch(/<h1[\s>]/i);
-  expect(html).toMatch(new RegExp(`<h([2-6])>${STORED_H1_TEXT}</h\\1>`));
+export function expectStoredHeadingsNested(html: string) {
+  expect(html).not.toMatch(/<h[12][\s>]/i);
+  expect(html).toContain(`<h3>${STORED_H1_TEXT}</h3>`);
+  expect(html).toContain(`<h4>${STORED_H2_TEXT}</h4>`);
 }

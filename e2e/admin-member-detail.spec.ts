@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./helpers/accessibility";
-import { adminHref, adminHrefPattern, adminUrlPattern } from "./helpers/admin-url";
-import { loginPersona } from "./helpers/auth";
+import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
+import { answerConfirmItsYou, loginPersona } from "./helpers/auth";
 import { ROLE_PERSONAS } from "./helpers/fixtures";
 import { personas } from "./helpers/personas";
 
@@ -26,7 +26,7 @@ async function openMemberDetail(page: Page, name: string) {
     .first();
   await expect(memberLink).toBeVisible({ timeout: 30_000 });
   await memberLink.click();
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("members"), { child: true }));
+  await expect(page).toHaveURL(adminUrl("member-detail"));
 }
 
 test("member directory Open action lands read-only and keeps the name link", async ({
@@ -50,7 +50,7 @@ test("member directory Open action lands read-only and keeps the name link", asy
   await expect(openLink).toBeFocused();
   await openLink.press("Enter");
   await expect(page).toHaveURL(
-    adminUrlPattern(adminHref("members"), { child: true, requiredParam: "returnTo" }),
+    adminUrl("member-detail", { requiredParam: "returnTo" }),
   );
   await expect(page.getByText("First Name", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save Changes" })).toHaveCount(0);
@@ -60,6 +60,9 @@ test("groups start collapsed, edit inline, and persist expansion across members"
   page,
 }) => {
   await loginPersona(page, ROLE_PERSONAS.ADMIN_MEMBERSHIP.email);
+  // Saving a group is PUT /api/admin/members/[id], a listed step-up route. A
+  // first sign-in that enrolled the app is no proof, so answer the dialog.
+  await answerConfirmItsYou(page, ROLE_PERSONAS.ADMIN_MEMBERSHIP.email);
 
   await openMemberDetail(page, `${personas.booker.firstName} ${personas.booker.lastName}`);
 

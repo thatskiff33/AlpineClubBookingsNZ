@@ -2252,9 +2252,14 @@ charge throws -> release claim (unchanged)
              -> both clears and the two notices' owed markers in ONE
                 transaction (#5433 PR 4; no advisory lock, as before)
              -> ONE member email (saved-card-charge-failed) + ONE admin alert
-                (which says "stays pending" only when the claim release itself
-                succeeded; otherwise that the booking is stuck confirmed-unpaid),
-                each sent after the commit or by a later run's sweep
+                (worded from the release's outcome, #5704: "stays pending" only
+                when it handed the booking back; "already paid" or "left as it
+                is" when it found the booking paid or cancelled; stuck
+                confirmed-unpaid when the release failed),
+                each sent after the commit or by a later run's sweep. When the
+                release found the booking paid, cancelled or gone (#5727) the
+                member email is not sent and its marker is cleared; the admin
+                alert still goes, without the line about the member email
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
 ```
@@ -2626,16 +2631,49 @@ record, the closed alert once ever on the first closed status, and a third once
 ever on LOST -> WON, owed by a marker written in the same transaction as the
 status. To verify: `stripe-dispute.test.ts`, `stripe-dispute-edit.realdb.test.ts`.
 
+### Stripe payout head lifecycle (#5069)
+
+One `StripePayout` row per Stripe payout, written only by the
+`stripe-balance-evidence` sweep (`stripe-balance-evidence-sync.ts`). It holds
+Stripe's status; the sweep moves it only forward:
+
+```text
+(none)     -> any status  first read: inserted as Stripe sends it
+PENDING    -> IN_TRANSIT -> PAID
+PENDING / IN_TRANSIT / PAID -> FAILED     the bank returned it (a payout_failure transaction)
+PENDING / IN_TRANSIT        -> CANCELED   Stripe cancelled it
+```
+
+FAILED and CANCELED are final. A read of an earlier status than the one stored
+changes nothing. Each move is an `updateMany` claimed on the status the sweep
+read; a claim another sweep won first matches nothing and has no side effect. A
+status the schema does not know is not stored. The sweep re-reads every head
+still PENDING or IN_TRANSIT, and any payout a failure or cancel transaction
+names, each run; one Stripe says it does not have for the current key (the
+club changed its Stripe account, or moved from test to live) is left as stored
+and counted in the run's `payoutsNotFound`. The payout's balance transactions are insert-only evidence and
+have no lifecycle. To verify: `stripe-balance-evidence-sync.test.ts`,
+`stripe-balance-evidence-sync.realdb.test.ts`.
+
 ### Manual refund task lifecycle (#2262)
 
 ```text
 OPEN -> COMPLETED   (finance:edit; writes the local refund allocation and a
                      REFUNDED BookingEvent — the ONLY moment the ledger says
                      the money went back)
-OPEN -> DISMISSED   (finance:edit; requires a note; moves no money. #4516:
-                     refused (409), task OPEN, for a real bank or cash
-                     hand-back the journal holds as a debt; a card
-                     shortfall's part to check still dismisses; see below)
+OPEN -> DISMISSED   (finance:edit; requires a note; moves no money. #5355:
+                     a real bank or cash hand-back the journal holds as a
+                     debt is dismissed only with a reason, "the member
+                     declined, so the club keeps it" (CLUB_KEEPS) or
+                     "raised in error" (RAISED_IN_ERROR), written as
+                     `dismissalOutcome` in the claim; a card shortfall's
+                     part to check dismisses as before; see below)
+OPEN -> COMPLETED   (#5355: the same hand-back's "already paid another way",
+                     which is Mark paid back's completion, unchanged)
+OPEN -> OPEN        (#5355: the same hand-back's "not now": a status-guarded
+                     write of `setAsideAt`, `setAsideNote` and
+                     `setAsideByMemberId` only; no money, no lock, audited
+                     as `booking-payment.manual-refund-task.set-aside`)
 OPEN -> DISMISSED   (#2700: the Stripe webhook, with NO acting member at all —
                      `completedByMemberId` stays null and no operator note is
                      required. Fires only on a task raised by the deleted-booking
@@ -2746,7 +2784,12 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      already refunded, so putting one in the hand-settle queue
                      would invite a second refund. The transition is the same
                      status-fenced conditional update as every arm above, in the
-                     other direction; it moves no money and calls no provider; it
+                     other direction; it takes and pays no money and calls no
+                     provider, but it undoes the journal record its dismissal
+                     posted: a withdrawn hand-back debt is restored (#5197,
+                     #5480) and a "club keeps" close-out is reversed (#5355;
+                     see "a real bank or cash hand-back's Dismiss asks why"
+                     below). It
                      clears `completedAt` and `completedByMemberId` and leaves the
                      dismissal's own `note` exactly as it was written. A note is
                      REQUIRED and goes to the audit entry
@@ -2802,7 +2845,7 @@ queues that request's own Xero refund credit note for the amount paid back
 (owner decision D-3813-8; the approval queues none for this part), and its
 `REFUNDED` event is marked the same way. The cancel came first and never
 counted it, so the booking's status never stopped it being DISMISSED; since
-#4516 it is not dismissed at all for now (below). See
+#5355 its Dismiss asks why, without "the club keeps it" (below). See
 [`INV-PAY-118`](invariants/payment-and-settlement.md#inv-pay-118).
 
 **#3949 (owner decisions, 15 and 21 Oct 2026): on a joiner the organiser paid
@@ -2869,8 +2912,8 @@ post, and queues one Xero refund note of its own, keyed on the task. Where the
 payment's ledger has nothing left to allocate, COMPLETED is refused. For the
 part to check the message names DISMISSED, once the officer has confirmed the
 card refund reached the member; for the bank-transfer part it says to leave it
-open and take money still owed to the treasurer, because its DISMISSED is
-refused (#4516, below). See
+open and take money still owed to the treasurer, because its Dismiss asks
+why (#5355, below). See
 [`INV-PAY-129`](invariants/payment-and-settlement.md#inv-pay-129).
 A capacity race whose card refund plan is short of the charge raises the
 part to check alone, OPEN inside the void's claim and keyed on the race's
@@ -2882,18 +2925,40 @@ recalculation), else is refused naming the guard (DISMISSED once the card
 refund is confirmed, or the treasurer for money still owed). See
 [`INV-PAY-135`](invariants/payment-and-settlement.md#inv-pay-135).
 
-**#4516 (owner decisions, 14 and 15 Nov 2026): for now a real bank or cash
-hand-back is never dismissed.** A task the member-money journal records as a
-hand-back debt, other than a card shortfall's part to check
-(`refusesJournalHandBackDismissal`: a cash cancellation's, a card shortfall's
-bank part, an edit's, an approved appeal's, an organisation's late cash),
-refuses OPEN -> DISMISSED with a 409 (bar a disputed card payment's, below),
-under `lock(1)` and the booking row, before any claim: the task stays OPEN, its
-refund debt (R05) stays open, and nothing is written. It closes only by
-COMPLETED. Wherever this section says such a task is dismissed, that is a row
-dismissed before this change (or by the old colour during a deploy); reopen
-still puts those back OPEN. A four-way dismissal that records why replaces the
-refusal in a later change. Every other kind keeps its dismissal.
+**#5355 (owner decisions, 14 and 15 Nov 2026, on #4516): a real bank or cash
+hand-back's Dismiss asks why.** A task the member-money journal records as a
+hand-back debt, other than a card shortfall's part to check and a disputed card
+payment's hand-back (`handBackDismissReasons`: a cash cancellation's, a card
+shortfall's bank part, an edit's, an approved appeal's, an organisation's late
+cash), is dismissed only with one of four reasons and a note. "Already paid
+another way" is OPEN -> COMPLETED exactly as Mark paid back. "The member
+declined, so the club keeps it" (only on a cancellation's own hand-back with an
+amount: never an edit's, owner decision Q3, nor an approved appeal's, a lane
+decision whose owner question is #5740) and "raised in error" (not on an
+edit's once its booking is cancelled) are OPEN -> DISMISSED: `lock(1)`, the
+booking row and the Payment row, then the status-guarded claim writing
+`dismissalOutcome` and clearing any set-aside, then the journal posts (a
+close-out, unapplied when the journal holds no debt but the booking's R01; or
+the debt withdrawn exactly); a lost claim posts nothing. "Not now" is OPEN ->
+OPEN, writing only the set-aside columns. A missing reason is refused (400),
+task OPEN; a keep whose open debt differs from the task is refused (409).
+Every closure claim (Mark paid, Dismiss, the imported booking's credit) clears
+the set-aside columns, and a completion clears `dismissalOutcome`.
+DISMISSED -> OPEN clears both, and undoes what the dismissal posted: a
+close-out is reversed, a withdrawn debt restored.
+
+**An unfinished reopen (#5355 review, blue-green overlap).** An older server's
+reopen leaves an OPEN task still carrying `dismissalOutcome`, and a kept
+hand-back's close-out live. Every closure door (Mark paid, Dismiss, "not now",
+Reduce, the imported booking's credit) checks for that under its own locks
+before its claim and rolls back; a separate transaction then finishes the
+reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
+kept hand-back's Payment row), with a claim guarded on OPEN and the outcome it
+read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
+entry written. The door then runs once more; if it finds another, the officer
+is asked to refresh and try again (409). See
+[`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
+kind keeps its dismissal.
 
 **A card shortfall's part to check keeps its dismissal** (a capacity race's
 too), for an officer who has confirmed the card refund reached the member. **So
@@ -2939,8 +3004,9 @@ hand-backs applied (`lateWinOwedAgain`). The officer's reopen rules apply,
 with no actor (origin `STRIPE`), and the claim also posts the task's R05 again:
 a whole R05 the dismissal reversed is posted at its chain's next key, a
 reduced task's rest withdrawal is reversed exactly (`restoreHandBackObligation`),
-so the journal owes what the task does. An officer's reopen of a dispute-loss
-hand-back restores it the same way, and dismissing it again withdraws it again.
+so the journal owes what the task does. An officer's reopen of any journal
+hand-back (a part to check too, #5480) restores it the same way, and dismissing
+it again withdraws it again.
 A refused or timed-out reopen leaves it DISMISSED and the alert names it. An
 edit's hand-back dismissed on a cancelled booking (only a lost dispute allows
 it; the dismissal's audit row records the booking's status) with no
@@ -3422,6 +3488,10 @@ refund requested -> approved/rejected -> Stripe refund or Xero credit/member cre
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
+Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back; backed lot, no note) / rejected (#5204)
+"Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
+"Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
+admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
 MemberCredit available -> applied to booking -> ledger remains linked
 ```
 
@@ -3454,6 +3524,29 @@ completed, the correction can only be retried.
 Known limit (owner decision, 28 Nov 2026): if a later note is then changed in
 Xero so it can never be corrected, the correction stays `RESERVED` for good;
 the voided-note alert still fires. The officer guide has the manual steps.
+
+### A member's own money receipt (#5527)
+
+The lot has no status column: it is waiting while its approval request named a
+receipt account and it has no `xeroCashCreditId` (`PENDING_RECEIPT_LOT_WHERE`,
+`INV-PAY-174`). The `OWN_MONEY_OVERPAYMENT` operation moves through the
+outbox's statuses:
+
+```text
+approved -> PENDING (member can spend; Xero allocation waits, no note minted)
+PENDING -> RUNNING -> SUCCEEDED   receipt created or adopted (one exact match by reference), lot stamped, in one transaction
+RUNNING -> FAILED                 Xero refused or could not be reached; the lot keeps waiting; Retry searches before it writes
+RUNNING -> PARTIAL                several live receipts with the reference, only removed ones, or one that differs (a posted one on another contact than the lot's holder included): nothing linked or created; finance fixes it in Xero and retries
+FAILED/PARTIAL -> PENDING         officer's Retry, the same key and request
+FAILED/PARTIAL -> RUNNING         Record the receipt again: check all previous references and known bank transactions in Xero. No live receipt: advance the reference and key together, then record it
+FAILED/PARTIAL -> RUNNING -> CANCELLED   Withdraw this credit: no live receipt, lot unstamped and wholly unspent. Record the deduction and officer's reason in the same transaction
+SUCCEEDED (replayed)              the stamped lot is found; nothing sent
+```
+
+It cannot be marked resolved or non-replayable. If a merge moves the lot
+between read and lock, the operation fails without stamping. An officer must
+press Retry; that attempt reads the new owner. Until finance records a stuck
+receipt, a booking that used the credit remains short by that amount in Xero.
 
 ## Waitlist Lifecycle
 
@@ -4883,8 +4976,59 @@ they sent before #5433; for the three card recovery doors it is new, as they
 sent nothing before. A caller that did not ask gets no `paidConfirmation` at
 all, and the after-commit sequence then logs an error and sends nothing, so a
 door that forgets the flag never sends a confirmation the sweep cannot see. An
-officer's confirm-pending-guests sends one only on the officer's choice and
-records none, as before (#5470). After its commit each door runs the one
+officer's confirm-pending-guests charge asks for it unless the officer's own
+"do not notify" governs the charge it settles (#5470,
+`officerWithholdsConfirmation`). The choice is stamped on the saved-card charge
+attempt before the card is charged (`PaymentTransaction.paidConfirmationWithheld`),
+and the settle reads it from the row of the intent it settles: on "do not
+notify" it records nothing and hands back `paidConfirmation: "withheld"`, so
+the member is sent nothing whether the route or the Stripe webhook settled
+first. With "notify" on, the member is sent one confirmation, by whichever
+settled; before #5470 a webhook that settled first sent its own, ignoring the
+officer's choice, and the route then sent a second. A later run that settles
+the same attempt while the claim stands (the Stripe webhook finishing a
+promotion the route could not) reads the same choice. The choice holds for the
+charge the officer started whatever happens to their claim: Stripe answering
+`processing`, a timed-out call that did charge the card, or a stopped request
+the confirm-pending job's recovery hands back each releases the claim, and a
+later capture of that charge, by the webhook or a replay of the same attempt,
+still sends nothing. "Do not notify" governs only a charge the click started:
+the fresh attempt it created, settled with its own intent. On any other charge
+the route asks for the confirmation and that charge's own row decides, as it
+does for the webhook, so the outcome is the same whichever settles first. That
+covers a click that replays an earlier charge (another officer's or the job's
+attempt, the member's own `/pay` or link intent on the same card, or an attempt
+already handed to the member), which never stamps it; and a click whose claim
+ended an earlier attempt (the card was replaced) and whose charge step then
+settles with that attempt's still-processing or captured intent instead of
+charging the new card, removing the click's own attempt row
+(`keepExistingRow`): that earlier attempt's own choice stands. The choice is
+not copied onto it because the app cannot tell whether the member completed
+that earlier charge themselves (for example by approving it with their bank
+after the pay door handed it to them), which the decision says earns them a
+confirmation. So an officer who first charged with "notify" and re-clicks
+"without emailing" on the same charge does not stop the member's
+confirmation. One exception keeps the officer's choice: a replay of an attempt
+that had no intent yet (its first call timed out), when the pre-record of
+Stripe's answer fails, leaves the settle a new row without the flag, so the
+route asks only if the officer chose to notify. That is the one order-dependent
+case left, and it needs a database failure between Stripe's answer and the
+settle: if the replayed attempt did not carry "do not notify", the member is
+confirmed only when the webhook settles first. The choice is cleared in two
+ways. When the payment passes to the member (`handPaidConfirmationToMember`):
+the attempt's answer recorded as needing the member (`requires_action`,
+`requires_payment_method`, `requires_confirmation`), in the transaction that
+records it; or the member's own pay door (their payment link, or `/pay`)
+handing them that intent, a write on its own. The member's payment is then
+confirmed as usual (lane decision on #5470, 2 Dec 2026). And when a later
+officer clicks with "notify" on (`recordPaidConfirmationChoice`): the clear
+reaches the click's own attempt and every earlier attempt its claim ended,
+before Stripe is called, so it holds whichever of them ends up settled; a later
+"do not notify" never overrides an earlier "notify". After "do not notify" the
+route's success response says whether the choice held (`notifyChoiceHeld`,
+from its own settle or from the row the winning settle read), the audit
+records the suppression only when it held, and the officer's message says when
+the member still gets their usual confirmation. After its commit each door runs the one
 sequence `queueInvoiceAndDeliverPaidConfirmation`, as does the confirm-pending
 job's zero-balance confirmation (below): it queues the booking's Xero invoice
 first and then delivers the marker (the invoice queue is one outbox row, then
@@ -5281,6 +5425,9 @@ success -> SUCCEEDED clears lastErrorCode and lastErrorMessage, so an earlier
 worker finds the operation must wait (busy) -> RUNNING -> PENDING: returns
   to PENDING without failing, status-guarded; the billed-offset wait makes no
   Xero call; lastErrorCode is the wait's code or null
+  card booking invoice whose applied-credit allocation must wait (#5204): the
+  queued run keeps its outcome on the row, then RUNNING -> PENDING; the next
+  run replays against the linked invoice and completes SUCCEEDED with it
   billed-offset note waiting for its edit's own note (#3954): code
   BILLED_OFFSET_AWAITING_OWN_NOTE, rechecked every
   BILLED_OFFSET_OWN_NOTE_RECHECK_MS; at BILLED_OFFSET_OWN_NOTE_WAIT_MS from
@@ -5508,9 +5655,11 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   points at an invoice closes SUCCEEDED on it (#4710), never left RUNNING
 PENDING, never claimed, unresolved, request naming no queue type (left by a
   give-back before #5228) -> FAILED, code QUEUED_REQUEST_RELEASED, by the
-  owner's `pnpm run xero:stuck-queued-report --release`, only while still as
-  listed; request, response, Xero ids and keys kept; then Retry, which sizes a
-  refund note on today's cover
+  owner's `pnpm run xero:stuck-queued-report --release <ids>`, for exactly the
+  reviewed ids, all or none, and refused with nothing written unless they are
+  exactly the releasable rows found in its transaction (#5368); request,
+  response, Xero ids and keys kept; then Retry, which sizes a refund note on
+  today's cover
 primary booking invoice create saves its link -> worth gap check (#3980,
   INV-PAY-136), and again on its "invoice already exists" replay
   a second save of the same invoice stores nothing -> re-check from the first's
@@ -5552,6 +5701,9 @@ late change capture KEPT on a cancelled, invoiced booking (the #3639 task
       invoice billing it) ->
       KEPT_LATE_CAPTURE_INVOICE PENDING, less what another writer records
       (readCaptureRecorder); nothing where another records all of it
+    released credit (no change) on a booking invoice the cancel's clearing
+      note took to nothing owed (#4380) -> KEPT_LATE_CAPTURE_INVOICE PENDING,
+      as above
     no change readable (even where an unpaid invoice names the capture) ->
       nothing; the repair tool names it
   approval after a reopen, under the task row then the anchor: a receipt that
@@ -5670,8 +5822,10 @@ and, against real PostgreSQL, `xero-cash-credit-allocation.realdb.test.ts`.
 
 ### GST-override pause (#5208)
 
-New primary invoices carry the journal's GST on each line while the overrides
-are ON. The state is derived, never stored as a flag: the overrides are PAUSED
+New primary invoices, supplementary invoices and edit credit notes (#5473)
+carry the journal's GST on each line while the overrides are ON. A row names
+the document's kind (`documentRole`; null on a row from before #5473, read as
+the primary invoice), and any open row pauses all three. The state is derived, never stored as a flag: the overrides are PAUSED
 while any `XeroTaxOverrideMismatch` row has `clearedAt IS NULL`.
 
 ```mermaid
@@ -5690,11 +5844,21 @@ stateDiagram-v2
   `clearedByMemberId` and `clearNote`; a lost claim writes no audit row. A
   cleared row never reopens.
 - The pause is read outside any transaction when each outbox run builds a
-  primary invoice's lines (`INV-LOCK-004`); a run already past that read still
-  sends with overrides. Clearing re-sends nothing.
+  document's lines (`INV-LOCK-004`); a run already past that read still sends
+  with overrides. Clearing re-sends nothing.
+- A create Xero may have answered with an earlier attempt's document records
+  no row. For a primary invoice that is any earlier attempt under the key that
+  stored other line tax. For a supplementary invoice or an edit credit note it
+  is one that billed the same total, sent other line tax, is not proved
+  refused, and whose lines and tax the reply holds (`readEarlierXeroAttempts`,
+  `earlierAttemptsExplainingReply`): a lost reply or an attempt still in
+  flight counts, a validation refusal or a 429 does not and the resend is
+  compared as a first send.
 
-Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`
-and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts`.
+Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
+`xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`
+and, against real PostgreSQL, `xero-tax-override-safeguard.realdb.test.ts` and
+`xero-slice-document-journal-tax.realdb.test.ts`.
 
 ## Cron And Recovery Lifecycle
 
@@ -6033,6 +6197,59 @@ DEAD -> PENDING       (#4368 "Try the card again": finance:edit, lock(1), then t
                        rearmedPaymentRecoveryOperationData - attempts 0, due
                        now; the runner's INV-PAY-145 preflight runs before any
                        send; audited under `payment`; INV-PAY-149)
+DEAD -> SUCCEEDED     (#5268 developer repair, procedure B
+                       (`pnpm run card-refund:dead-row-repair`, dry run unless
+                       --apply): lock(1), then the Payment row; refused unless
+                       nothing is owed, no Stripe refund is matched to the row,
+                       Stripe's refunds on every card charge of the payment are
+                       the app's, and the booking's Xero dry run finds nothing
+                       to fix; the same status-guarded claim; lastError is the
+                       developer-repair marker; where the row's debt is live
+                       in the member-money journal, what it still had to send
+                       leaves that debt (part withdrawal, no cash); no money,
+                       Stripe or Xero change; audited under `payment`;
+                       INV-PAY-169)
+DEAD -> DEAD          (#5268 developer repair, procedure A: a superseded
+                       refund's amountCents, and a stored plan's one unsent
+                       slice on its charge, lowered to what its charge holds,
+                       where the rest already went back to the card on that
+                       charge (its payment holding no less); gap refunds
+                       another row owns need --acknowledge-other-refunds
+                       <cents> equal to that share; the same locks and claim,
+                       also on the amount read; status and attempts unchanged,
+                       so "Paid another way" then closes it; the same amount
+                       leaves the row's live journal debt; no money, Stripe or
+                       Xero change; audited under `payment`; INV-PAY-169)
+PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
+                       outside the app matches exactly one unmarked slice; the
+                       slice is marked with that refund id under the Payment
+                       row, compare-and-set on status, attempts and the plan
+                       read; status unchanged. Never a PROCESSING row, never a
+                       slice re-sending a failed refund: those stay a question
+                       that holds the row; INV-PAY-176)
+PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
+                       finance:edit, recent sign-in, lock(1), then the Payment
+                       row; refused (409) while PROCESSING, once closed, for a
+                       slice re-sending a failed refund, or when the owed
+                       figure moved; marks the slice; no answer closes a row -
+                       "Nothing left owed" does; INV-PAY-176)
+PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
+                       compare-and-set as above; refused while PROCESSING or
+                       once SUCCEEDED)
+PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
+                       the answer is undone and the mark kept; the failed-later
+                       writer re-plans that slice on its next key. A debt
+                       already closed stays closed, and the failure is owed on
+                       card_refund_failed_later_<refund>, made by that debt:
+                       held if it was closed "Paid another way"; INV-PAY-142)
+PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
+                       undone and the mark cleared, guarded on status alone;
+                       left when another row already owes that failure, and on
+                       a PROCESSING row; INV-PAY-176)
+PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
+                       markPaymentRecoveryOperationFailed, terminal, so the
+                       re-send hold is back; the exhaustion email is sent after
+                       the commit; INV-PAY-176)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left
@@ -6040,7 +6257,9 @@ owed" and "Try the card again" - claim it on one guard (dead, on the plan
 read) under the same `lock(1)` and Payment row, and each moves it off that
 guard, so whichever commits first wins and the others write nothing: a closed
 row is never re-armed, and a re-armed row is offered no close until its
-retries are spent again (#4368, #4492).
+retries are spent again (#4368, #4492). The developer repair (#5268) takes the
+same lock and the same guard, so it loses to, or shuts out, any of the three
+in the same way.
 
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing and stops the row as above; a
@@ -6188,8 +6407,12 @@ close (no receipt in Xero; a change capture on an invoiced booking, #4381) ->
     one invoice in Xero records the whole capture -> plan `now`: the bank
       note PENDING with the close, crediting that invoice
     the credit-release sweep holds it -> waiting key, nothing queued; the
-      note follows once an invoice names the capture (#4380), so it is
-      never recorded by hand (PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE)
+      close marks the capture REFUNDED, and the sweep's next run records it
+      as captured (#4380, lane choice 7 Dec 2026), then queues the note, so
+      it is never recorded by hand
+      (PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE)
+    the sweep already recorded all of it (#4380) -> plan `now`: the bank
+      note PENDING with the close, crediting the sweep's invoice
     anything else -> nothing, plan `none`; the repair tool names it
   the change's own unsent invoice names it -> KEPT_LATE_CAPTURE_INVOICE
     PENDING for the gross capture, as before
@@ -6380,14 +6603,21 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 
 ```text
 password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+passkey button (no password) -> both steps done, kind PASSKEY; not sent to /login/verify (INV-AUTH-016)
 no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
   app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
+challenge owed, not yet passed, a factor already held (a passkey counts) -> a new factor waits (enrolmentWaitsForSignInChallenge)
+  send a code to enrol email, enrol an emailed code, set up or enrol an app -> 403, session stays unverified
+  the emailed code a member already has enrolled is still sent: that is the challenge, not an enrolment
+challenge owed, not yet passed, no factor held -> an emailed code or an app may be enrolled, the member's first factor
+challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
-session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
+session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true, twoFactorChallengeKind = its kind
+refresh, officer challenge now owed (switch-on, new officer role), earlier pass not an app, app enrolment, passkey or recovery code -> twoFactorVerified=false -> /login/verify (passedChallengeStillStands, #4620)
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
 enrollment accepted -> recovery codes stay visible until Continue -> replace document at server-resolved destination
@@ -6406,7 +6636,9 @@ To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
 `two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
-code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
+code single-use consumption, lockout reset after successful verification, and
+a new factor waiting for the sign-in challenge (`INV-AUTH-009`: "enrolment
+while a member's sign-in challenge is open" in `two-factor-routes.test.ts`). The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.
@@ -6419,15 +6651,20 @@ without a later helper navigation (#4060).
 
 A session carries `lastAuthenticatedAt`, separate from `sessionIssuedAt`.
 `requireRecentAuth` (`INV-AUTH-008`) is the one check. Listed routes call it
-(`INV-AUTH-010`). Enforcement stays off until #4620 sets
-`OFFICER_SIGN_IN_ENFORCED`.
+(`INV-AUTH-010`). Enforcement is on (#4620); setting
+`OFFICER_SIGN_IN_ENFORCED` back to false is the one-line rollback, under which
+`requireRecentAuth` and `requireEnrolmentProof` pass without reading the
+session (the lost-factor reset still asks).
 
 ```text
 password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = now
   an email factor does not count as owed
   jwt sign-in branch, after the member reload, credentials provider only
-authenticator-app challenge consumed -> lastAuthenticatedAt = now
+authenticator-app or passkey challenge consumed -> lastAuthenticatedAt = now
+authenticator-app or emailed-code enrolment (challenge kind TOTP_ENROLMENT or EMAIL_ENROLMENT) -> sign-in finished, no proof time, no second step
 emailed link, Google, recovery code, or emailed code -> stamp unchanged
+emailed-code sign-in challenge -> lastEmailCodeProvedAt = now, stamp unchanged
+every sign-in challenge (app, passkey, emailed code, recovery code) -> signInSecondStep = its kind, from the hashed prefix
 a challenge with no proof prefix -> stamp unchanged
 session.update carrying lastAuthenticatedAt or a proof kind -> ignored
 step-up proof accepted -> server mints SessionReauthChallenge (keyed hash, two minutes, one member)
@@ -6436,18 +6673,34 @@ step-up proof accepted -> server mints SessionReauthChallenge (keyed hash, two m
   password only when they have neither
   emailed code or recovery code -> refused, and the failure counts
 session update carrying that challenge -> jwt callback claims the row (consumedAt was null) -> lastAuthenticatedAt = now
+  and, when the proof was an app or a passkey (prefix in the hashed token), lastFactorProvedAt = now
+authenticator-app or passkey sign-in challenge -> lastAuthenticatedAt and lastFactorProvedAt = now
 replay, expiry, another member, or a forged token -> claim matches nothing, stamp unchanged
 five wrong authenticator proofs -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
+add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
+  lastFactorProvedAt at most 5 minutes old -> pass
+  app or passkey held, otherwise -> 403 REAUTH_REQUIRED; the dialog offers that factor (#4620 decision), even after an emailed-code sign-in
+  emailed code held and asked at sign-in (club-wide module), no app or passkey, lastEmailCodeProvedAt at most 5 minutes old -> pass
+  emailed code held and asked at sign-in, otherwise -> 403 SIGN_IN_AGAIN_REQUIRED
+  signInSecondStep RECOVERY -> 403 SIGN_IN_AGAIN_REQUIRED, never a pass
+  no factor held, sign-in at most 5 minutes old -> pass; a password confirmation alone -> 403 SIGN_IN_AGAIN_REQUIRED
+  signed in with a recovery code -> refused until a proof with a factor; otherwise the way back is the factor reset
+  the enrolment pages may still reach /api/auth/reauth
 the dialog replays the refused request once, body unchanged; a second refusal is not replayed
 ```
 
 To verify: `recent-auth.test.ts` (the window on the frozen clock, the typed
 refusal, and an emailed-link session with no stamp), `auth-session-refresh.test.ts`
 (a client-supplied stamp is ignored; a password or authenticator app writes it;
-an emailed link, Google, a recovery code, and an emailed code do not; a
-consumed reauthentication challenge refreshes it), `session-reauth.test.ts` (an emailed code is
+an emailed link, Google, a recovery code, an emailed code, and an app
+enrolment do not; a consumed reauthentication challenge refreshes it; an
+emailed code writes only its own proof time, and an emailed-code enrolment none),
+`enrolment-step-up.test.ts` (changing a factor without a recent proof is
+refused, including after a recovery-code sign-in or, for an emailed-code
+member, a password confirmation), `factor-change-proof-census.test.ts` (every
+route that changes a factor asks and returns the refusal), `session-reauth.test.ts` (an emailed code is
 refused and a failed proof counts), `session-reauth.realdb.test.ts` (two
 concurrent consumes, one success), `confirm-its-you-dialog.test.tsx` (the
 replay is once, body unchanged), and `webauthn.realdb.test.ts` (one of two
@@ -6456,24 +6709,25 @@ challenge claims, and one of two counter updates).
 ## Officer two-factor (#4618)
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
-requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
-the club-wide module is on (`factorResetAvailable`), for any member, and
-stamps no grace until the switch is on.
+requirement is recomputed on every session refresh. It runs while
+`OFFICER_SIGN_IN_ENFORCED` is true, as it is since #4620. Rolled back, nothing
+here runs except the reset: it also runs while the club-wide module is on
+(`factorResetAvailable`), for any member, and then stamps no grace.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
-required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = NOW(), set once)
+required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = now, the app clock, set once)
 in grace -> gated: club midnight after (first club date + grace days); 0 days gates at once
-gated -> only /login/enroll, /login/verify, /profile, sign-out and the enrolment APIs answer
+gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth and the enrolment APIs answer
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
-  factors cleared, sessions ended, factorsResetAt = NOW(), member emailed;
-  a required officer's missing grace stamp is set to the same NOW()
+  factors cleared, sessions ended, outstanding passkey sign-in tickets deleted, factorsResetAt = now (the app clock), member emailed;
+  a required officer's missing grace stamp is set to the same instant
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
+  enrolling also needs a recent proof (INV-AUTH-008): with no factor held, a sign-in from the last 5 minutes
 required -> not required: the role or policy goes, or the member can no longer sign in
 enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
 challenge owed, a factor held -> no new factor enrolled until it passes; nothing held -> enrolment open (ALP-810)
@@ -6487,6 +6741,31 @@ caller), `officer-factor-reset-route.test.ts` (each refusal of the reset
 route), `webauthn.test.ts` (the last passkey is kept, under the member lock),
 and `officer-lockout-walk.test.ts` (who is challenged at sign-in, module on and
 off, how each factor state finishes, and that each still gets in).
+
+## Admin Role Preview Lifecycle (#4812)
+
+View-only preview of admin as one access role, for a Full Admin. Off until
+`ADMIN_PREVIEW_LIVE` is on; while off, the control route answers 404 and no
+guard reads the cookie.
+
+```text
+none -> previewing: POST /api/admin/preview-role {roleToken}
+  Full Admin only; ADMIN_PREVIEW_STARTED audited, then the signed cookie set
+previewing -> previewing (another role): POST again
+  ADMIN_PREVIEW_STOPPED for the old role, ADMIN_PREVIEW_STARTED for the new
+previewing -> none: DELETE /api/admin/preview-role (Exit)
+  ADMIN_PREVIEW_STOPPED audited, then the cookie cleared
+previewing -> none: sign-out whose response deletes the session cookie
+  ADMIN_PREVIEW_STOPPED audited (a failed read or audit never blocks it), cookie cleared
+  a refused sign-out (no CSRF token) leaves the preview
+previewing -> none: sign-in callback that issues a session cookie -> cookie cleared
+previewing -> none: two hours after the start, or the member is no longer a Full Admin,
+  or the role is gone or has no admin area, or another member signs in on the browser
+  (the cookie is signed for its member) -> not honoured; no audit row
+```
+
+While previewing, every write the guards see is refused with 403
+`Preview is view only`, and reads run as the previewed role.
 
 ## Password Sign-In Throttle (#4609)
 
@@ -6540,6 +6819,45 @@ the conditional-claim single-use race, expired/tampered rejection, the
 archived/dependent and forcePasswordChange refusals, the unverified block, that
 the emailed link's HTML never persists in `EmailLog`, and that a 2FA-enrolled
 member still lands on `/login/verify`.
+
+## Passkey sign-in lifecycle
+
+A passkey saved on the profile signs the member in alone (#4614,
+`INV-AUTH-016`). No email is collected. The passkey is both steps, so a
+required officer is not asked again.
+
+```text
+POST /api/auth/passkey/options -> no member lookup; cross-site refused before the limiter
+  two-minute challenge stored with memberId null
+device prompt -> discoverable passkey, user verification required
+POST /api/auth/passkey/verify:
+  body over 16 KiB, or not JSON -> PASSKEY_SIGN_IN_FAILED (no ticket)
+  claim the unexpired null-member challenge (one of two concurrent claims wins) -> else the same generic body
+  load the credential by id, verify the assertion (library counter 0) -> else the same generic body
+  a present user handle must equal that member id; a missing handle is accepted
+  a backwards counter is audited only after the signature is accepted, then refused
+  counter compare-and-set -> a lost counter is audited and refused
+  inactive, deleted, canLogin off, kiosk, or two-factor lockout -> the same generic body, no ticket
+  email not verified -> EMAIL_NOT_VERIFIED (only after the proof)
+  forcePasswordChange -> PASSWORD_CHANGE_REQUIRED (only after the proof)
+  under the member factor lock, the credential row is already gone -> the same generic body, no ticket
+  else issue a 60-second ticket naming that credential; only the hash is stored; already-expired tickets are deleted
+signIn("passkey", { ticket }) -> deleteMany of that hash while unexpired must delete one row
+  that credential must still belong to the member; the same account gates run again
+  lastLoginAt update is warn-only, except a missing member (P2025) returns null
+jwt, after refreshSessionToken -> kind PASSKEY and both verified flags only while that
+  credential is still held and the session was not ended; five-minute clock starts
+  removing that passkey ends the session; landing skips /login/verify
+```
+
+To verify: `passkey-sign-in.test.ts` (no member read, one generic body,
+special codes only after proof, user handle, counter, ticket replay, account
+gates), `passkey-sign-in-auth.test.ts` (kind PASSKEY and both flags after
+refresh, including a required officer; a password sign-in or a client session
+update cannot), `webauthn.realdb.test.ts` (one winner of two null-member
+challenge claims and of two ticket claims; a member-bound claim leaves the
+null row; a reset that deletes the passkey under the member lock leaves no ticket),
+and `login-form-passkey.test.tsx`.
 
 ## Google Sign-In Lifecycle (profile-initiated linking)
 
@@ -6623,7 +6941,7 @@ ACTIVE -> REVOKED (app-revoked): app presents either token to /api/mcp/oauth/rev
 ACTIVE -> REVOKED (code-reuse): a used code is presented again, or the code's usedAt claim is lost
 ACTIVE -> REVOKED (refresh-reuse): a used refresh token is presented again, or its usedAt claim is lost
 ACTIVE -> EXPIRED (session-ended): on use or token issue, the session refresh ends the approving sign-in
-  (password changed, login disabled, maximum session age passed, member gone)
+  (password changed, login disabled, maximum session age passed, member gone, or the approving passkey removed)
 member deleted or merged away -> the member's connections are deleted with the row (no status written)
 module off -> no transition: requests answer 404 and the connection stays ACTIVE
 club policy refuses the holder (officers off, members off, unverified, kiosk) -> no transition: each use is refused until it allows them again

@@ -62,14 +62,111 @@ export function storedInvoiceRequestLines(
 }
 
 /**
+ * #5473 (`INV-SSOT`): the lines a credit-note operation sent, read from its
+ * stored request (`requestPayload.creditNotes[0].lineItems`) as stored, or null
+ * where the row stores none. The credit-note twin of `storedInvoiceRequestLines`.
+ */
+export function storedCreditNoteRequestLines(requestPayload: unknown): LineItem[] | null {
+  const notes = asRecord(requestPayload)?.creditNotes;
+  const lines = Array.isArray(notes) ? asRecord(notes[0])?.lineItems : undefined;
+  return Array.isArray(lines) ? (lines as LineItem[]) : null;
+}
+
+/**
  * #3953 round 9: whether a Xero operation's stored response names an invoice
  * Xero made (any `InvoiceID`-like key holding an id, nested up to six deep) -
  * then the row is not unsent. #4494 reads it for a gap invoice too.
  */
-export function responseNamesXeroInvoice(value: unknown, depth = 0): boolean {
+export function responseNamesXeroInvoice(value: unknown): boolean {
+  return responseNamesKey(value, /^(xero)?invoice_?id$/i, 0);
+}
+
+/**
+ * #5473: whether a stored response names an invoice, a credit note, a bank
+ * transaction or a bank transfer (#4997) Xero made, read as `responseNamesXeroInvoice` reads an invoice, with two
+ * differences. A failed call's response is stored as the JSON text xero-node
+ * rejected with, so text is parsed first. And an all-zero id names nothing:
+ * Xero's validation-error replies may echo the refused document with
+ * `00000000-0000-0000-0000-000000000000` (not confirmed against Xero; ignoring
+ * such an id costs nothing if they never do).
+ */
+export function responseNamesXeroDocument(value: unknown): boolean {
+  const namesOne = (stored: unknown) => responseNamesKey(stored, /^(xero)?(invoice|credit_?note|bank_?transaction|bank_?transfer)_?id$/i, 0, (id) => /[^0-]/.test(id));
+  return namesOne(value) || namesOne(parsedStoredResponse(value));
+}
+
+/**
+ * #5473 review: the mark `withXeroRetry` puts on the error it throws when an
+ * earlier try in the same call ended with no answer from Xero (a 5xx or a
+ * timeout, the tries it repeats). Only the last try's error is thrown and
+ * stored, so without the mark a create Xero applied and then rate-limited on
+ * the repeat would read as a plain refusal.
+ */
+const EARLIER_TRY_UNANSWERED_MARK = "earlierTryUnanswered";
+
+/**
+ * Marks a thrown Xero error (see `EARLIER_TRY_UNANSWERED_MARK`) so the mark
+ * reaches the stored response: an own property on an Error or an object, a
+ * top-level key in the JSON text xero-node rejects with. Text that is not a
+ * JSON object is returned as it is: it holds no status, so it never reads as
+ * a refusal.
+ */
+export function markXeroErrorAfterUnansweredTry(error: unknown): unknown {
+  if (typeof error === "string") {
+    const parsed = asRecord(parsedStoredResponse(error));
+    return parsed ? JSON.stringify({ ...parsed, [EARLIER_TRY_UNANSWERED_MARK]: true }) : error;
+  }
+  if (error === null || typeof error !== "object") return error;
+  if (!Object.isExtensible(error)) return error instanceof Error ? error : { ...error, [EARLIER_TRY_UNANSWERED_MARK]: true };
+  (error as Record<string, unknown>)[EARLIER_TRY_UNANSWERED_MARK] = true;
+  return error;
+}
+
+/**
+ * #5473 review: whether a create's stored response PROVES Xero refused it and
+ * raised nothing. Only two stored shapes do: xero-node's own rejection
+ * (`response.statusCode`) with a 4xx other than 408, so a validation refusal
+ * or a 429; and the daily-limit error, which is minted from a 429 or before
+ * any request leaves. Neither counts when the response also names a document
+ * (`responseNamesXeroDocument`), or when it carries the mark that an earlier
+ * try in the same call went unanswered (`markXeroErrorAfterUnansweredTry`):
+ * that try may have raised the document. Everything else is unknown: a
+ * timeout, a 5xx, a lost connection, no response at all, or any other error.
+ */
+export function responseProvesXeroRefusedCreate(value: unknown): boolean {
+  if (responseNamesXeroDocument(value)) return false;
+  const reply = asRecord(parsedStoredResponse(value));
+  if (reply?.[EARLIER_TRY_UNANSWERED_MARK] === true) return false;
+  if (reply?.name === "XeroDailyLimitError") return true;
+  const status = asRecord(reply?.response)?.statusCode;
+  return typeof status === "number" && status >= 400 && status <= 499 && status !== 408;
+}
+
+/**
+ * A stored response as an object. `failXeroSyncOperation` stores xero-node's
+ * rejection as the JSON text it arrived as. The outbox then fails the same row
+ * again with whatever the sender rethrew, and wraps a thrown string in an Error
+ * first (`processQueuedXeroOutboxOperations`), so on a queued operation that
+ * text sits in the stored Error's `message`: read there too, or no queued
+ * refusal would ever read as one. A mark on the stored Error itself is kept.
+ */
+function parsedStoredResponse(value: unknown): unknown {
+  const stored = asRecord(value);
+  const text = typeof value === "string" ? value : typeof stored?.name === "string" ? stored.message : undefined;
+  if (typeof text !== "string" || !text.trimStart().startsWith("{")) return value;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const reply = asRecord(parsed);
+    return reply && stored?.[EARLIER_TRY_UNANSWERED_MARK] === true ? { ...reply, [EARLIER_TRY_UNANSWERED_MARK]: true } : parsed;
+  } catch {
+    return value;
+  }
+}
+
+function responseNamesKey(value: unknown, idKey: RegExp, depth: number, namesOne: (id: string) => boolean = (id) => id.length > 0): boolean {
   if (depth > 6 || value === null || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some((entry) => responseNamesXeroInvoice(entry, depth + 1));
+  if (Array.isArray(value)) return value.some((entry) => responseNamesKey(entry, idKey, depth + 1, namesOne));
   return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
-    /^(xero)?invoice_?id$/i.test(key) ? typeof entry === "string" && entry.length > 0 : responseNamesXeroInvoice(entry, depth + 1),
+    idKey.test(key) ? typeof entry === "string" && namesOne(entry) : responseNamesKey(entry, idKey, depth + 1, namesOne),
   );
 }

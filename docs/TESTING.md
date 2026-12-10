@@ -149,7 +149,11 @@ delivery. `invoiceWire` in the
 invoice reads to the native Xero JSON boundary used by the production observer.
 
 Xero models contacts, authorised invoices, receipts, credit notes, allocations,
-allocation removal, payment deletion and voids. A paid invoice refuses a new
+allocation removal, payment deletion and voids, and contact groups (#5476): the
+club makes and deletes them with `createContactGroup` and `deleteContactGroup`,
+and the transport reads them, adds a contact under an idempotency key, removes
+one, and answers 404 for a deleted group or a contact not in it. Only
+`getContact` carries a contact's groups, as Xero's single read does. A paid invoice refuses a new
 allocation; remove existing allocations/payments before voiding a document.
 `payCreditNote` records a hand-back separately from an allocation. Stripe models
 manual authorisation, one full or partial capture, cancellation, pending and
@@ -252,6 +256,45 @@ account:
    failed refund. Make a $50.00 refund in the dashboard, try a further $0.01
    refund, and save the replies and the `charge.refunded` event for each key in
    the `stripe` block.
+   For the `balanceTransactions` and `payouts` keys (#5069): list the balance
+   transactions those steps made with `expand: ["data.source"]`, and save the
+   charge's (with its `fee_details`) and the refund's. Add a Stripe fee and a
+   balance adjustment if test mode offers them, and a dispute with Stripe's
+   test card for one. Pay out the balance automatically, list that payout's
+   balance transactions, and save the payout once paid; pay one out to Stripe's
+   test bank account for a failed payout and save the payout and its
+   `payout_failure` transaction. Make a manual payout and save Stripe's
+   refusal to list its balance transactions. Where test mode cannot make one of
+   these, say so in the PR; its synthetic fixture stays. Then read them once
+   with a restricted key and record, in the PR, the dashboard's exact names of
+   the read permissions it needed (balance transactions, payouts, and the
+   charges, refunds and disputes they expand) and Stripe's refusal for each one
+   left off. Until that capture those names are unverified, and the operator
+   copy (`DEPLOYMENT.md`, the Stripe setup wizard) names the resources, not the
+   permissions.
+   For the Stripe fee and payout poster's Xero shapes (#4997), in the same
+   demo company: a Spend Money from a bank account with one line carrying an
+   explicit tax amount, a Receive Money, and a bank transfer between two bank
+   accounts, each with a reference; Xero's answer to deleting or voiding that
+   transfer; and, after setting a lock date, Xero's refusal of a Spend Money and
+   of a transfer dated on it. Send one create twice under the same
+   `Idempotency-Key` with a different date, and save that answer
+   (`reusedKeyError`). Resend a request refused for the lock under the same
+   key after clearing the lock, and record whether Xero creates it or replays
+   the refusal. Look each document up with `where=Reference=="…"` and record
+   whether the BankTransfers endpoint honours that filter, whether
+   BankTransactions' filter is case-sensitive and returns every match without
+   a `page` parameter, and whether a deleted or voided Spend Money and a
+   deleted transfer (`includeDeleted=true`) are listed. Record, in the PR, the exact scope Xero granted
+   (`accounting.banktransactions` expected, for transfers too), whether Xero
+   refuses a connect asking for a scope the developer app does not allow,
+   whether the
+   own-money receipt's receive overpayment (#5527) is refused without it,
+   whether a line keeps a tax amount a cent away from Xero's own rounding,
+   whether Xero trims a reference, the reference length limits, and whether
+   the access token's `scope` claim lists the grant (`xero-granted-scopes.ts`
+   reads it). Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
+   `reusedKeyError` are synthetic, and the refusal wording is invented.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.
@@ -268,7 +311,7 @@ pnpm run test:named src/test/providers/provider-fakes.test.ts src/test/providers
 
 These realdb suites need the race harness's disposable PostgreSQL
 (`RUN_CONCURRENCY_RACE_TESTS=1` and `CONCURRENCY_RACE_DATABASE_URL`) and run in
-the `realdb-all` CI job.
+one of the `realdb-all` CI job's shards.
 
 The fast-check properties use fixed seeds (4460 and 4461) and the shared frozen
 clock. They compare independently imported state with outbound journal totals
@@ -306,14 +349,20 @@ does **not** apply sharding in this version, so comparing four `list` outputs
 would falsely suggest every file runs four times.
 
 The required `Migration drift check` also runs the opt-in PostgreSQL race
-proofs. Its dedicated service binds only to loopback, and Docker selects an
-available host port from 55442–65535 rather than requiring port 55442 to be
-free. The workflow validates the resolved URL with the existing race-database
-guard before migration, then shares it through `CONCURRENCY_RACE_DATABASE_URL`;
-the seeded ledger-history database derives its URL from that same endpoint.
-Missing or unsafe endpoint metadata fails the job. Port-range exhaustion or
-service startup failure also stays a failure; neither skips nor passes the
-real database checks.
+proofs, except the advisory-lock race protocol itself
+(`concurrency-lock-races.realdb.test.ts`), which has the job `Advisory-lock race
+protocol` (`advisory-lock-races`, #5672) so it runs in parallel with the drift
+job. That job blocks a merge through `verify`'s poll (`--job`), never a status
+context of its own; `race-protocol-ci-job.test.ts` fails when it is skipped,
+conditional, advisory, not named by `verify`, or without its own race service.
+Each of the two jobs has a dedicated service that binds only to loopback, and
+Docker selects an available host port from 55442–65535 rather than requiring
+port 55442 to be free. The workflow validates the resolved URL with the existing
+race-database guard before migration, then shares it through
+`CONCURRENCY_RACE_DATABASE_URL`; the seeded ledger-history database derives its
+URL from that same endpoint. Missing or unsafe endpoint metadata fails the job.
+Port-range exhaustion or service startup failure also stays a failure; neither
+skips nor passes the real database checks.
 
 ## Coverage and mutation testing of the money modules
 
@@ -1360,6 +1409,15 @@ stack started under that clock. The whole VM moves, so the app container, the
 database seed and the Playwright process stay on one clock; that is why it cannot
 be a `libfaketime` job like the unit canary.
 
+**The clock is checked at both ends of the run** (#5362). Straight after the
+shift, a step proves Node sees the parked date. After the suite, before the
+clock is restored, `scripts/ci/check-parked-clock.mjs` proves it is still there:
+the wall clock must read the parked instant plus the time since, measured on
+`/proc/uptime`, within two minutes. The lines that stop time syncing end in
+`|| true`, so on an image that keeps time some other way a time service could
+put the clock back mid-suite; without the end check the run would then pass
+without proving anything.
+
 It runs **weekly (Sundays, 15:20 UTC), plus once on the 27th of each month**, and
 can be dispatched by hand at any time (owner decision, 2 September 2026, #3238).
 It was dispatch-only until then, while it was unproven; it now has clean runs
@@ -2274,29 +2332,98 @@ on. Expect a batch of realdb files to
 take as long as running them one after another. Inside one file the old rules
 still apply: a suite owns its own fixtures and queued work.
 
-CI runs every one of these files in the `realdb-all` job,
-`Real-PostgreSQL suites (all)` (#4458), in one `vitest run` on one Postgres
-service, with `RUN_CONCURRENCY_RACE_TESTS=1`. It blocks a merge through the
-required `verify` check, whose same-attempt poll fails unless this job succeeded
-(#4907); it is not a branch-protection context of its own.
+CI runs every one of these files in the `realdb-all` job (#4458), split into
+four shards, `Real-PostgreSQL suites (1/4)` to `(4/4)` (#5670). Each shard has
+its own Postgres service and runs its share in one `vitest run`, with
+`RUN_CONCURRENCY_RACE_TESTS=1`. The shards block a merge through the required
+`verify` check, whose same-attempt poll fails unless every shard succeeded
+(#4907); a failed, cancelled, timed-out, skipped or missing shard fails it. No
+shard is a branch-protection context of its own.
 The file list is `scripts/ci/realdb-files.mjs`: every `*.realdb.test.*` file
 under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
 is red for a known reason, or cannot share the process, with its issue or PR.
-Add a realdb file and it joins the job with no edit. `realdb-ci-coverage-census.test.ts` fails when a file is
-neither run nor quarantined, when the job stops setting
+`--shard <i>/<n>` prints one shard's share: the sorted list dealt round-robin,
+so every file runs in exactly one shard. Add a realdb file and it joins a shard
+with no edit. `realdb-ci-coverage-census.test.ts` fails when a file is neither
+run by exactly one shard nor quarantined, when the job stops setting
 `RUN_CONCURRENCY_RACE_TESTS=1`, when any job `needs:` it or it gains a
-job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. The
-job points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at the same race service
+job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. Each
+shard points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at its race service
 (those three suites create scratch databases of their own), and its last step,
-`scripts/ci/check-realdb-ran.mjs`, reads Vitest's JSON report and fails when a
-listed file is missing from it, passed no test, or skipped any: a suite whose
-gate is unset skips green otherwise. The seed suite
+`scripts/ci/check-realdb-ran.mjs --shard <i>/<n>`, reads Vitest's JSON report
+and fails when a file on that shard's list is missing from it, passed no test,
+or skipped any: a suite whose gate is unset skips green otherwise. The seed suite
 (`booking-ledger-history-seed`) is quarantined because
 `scripts/booking-ledger-seed-gate.sh` runs it against a database of its own. The
-per-file steps in `migration-drift` and `data-migration-verification` stay: they
-report sooner, inside their own required checks. A flaky suite now blocks every
+per-file steps in `migration-drift` and `data-migration-verification` stay, and
+so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`, which
+`verify` requires: they report sooner than the shards. A flaky suite now blocks every
 pull request, so quarantine it with its issue rather than loosening the no-skip
 check.
+
+### Realdb timeout policy
+
+A real-database file run alone, on a fresh database, loads and transforms its
+whole module graph inside its first hook or test. That can outrun Vitest's
+defaults (5 s a test, 10 s a hook) even when CI, which loads modules once per
+shard, passes. The Xero sync-now suite failed that way for a reviewer
+(#5331). So every `*.realdb.test.ts` file gets one test limit and one hook
+limit, `REALDB_TEST_TIMEOUT_MS` (30 s) and `REALDB_HOOK_TIMEOUT_MS` (60 s), from
+`src/lib/__tests__/support/realdb-timeouts.ts`. Removing the remaining per-suite
+copies of `60_000` is open work in #5351 part E; #5349 is closed.
+
+- **Where it is applied.** `vitest.setup.ts` calls `applyRealdbTimeouts` for
+  every file, whatever the race env. It does nothing for a file that is not a
+  realdb file. Vitest can scope a timeout to a file pattern only through
+  `projects`, and a `projects` split collected no files when it was tried, so
+  the setup file, which `vitest.config.mts` lists, applies it instead.
+- **It raises, never lowers.** The global setup passes the run's own limits to
+  the workers. The policy replaces a limit only when its own value is larger,
+  so `--testTimeout=600000` still wins. Unlimited values (zero, negative or
+  infinity) stay unlimited, including `--testTimeout=0` for debugging.
+- **It covers every realdb hook on purpose,** set-up and teardown alike. That
+  includes the 138 or so teardowns of row deletes that #5349 asked about. A
+  teardown that hangs now fails after 60 s, not 10 s.
+- **An explicit suite, test or hook limit wins**, even below the policy.
+  A suite needing more time states its own larger limit: `database-roles` (600 s hooks),
+  `data-migration-verification` (900 s) and `load-volume-seed` (600 s). They
+  do not set the policy, or every hung hook would take ten minutes to fail.
+- **How it is sized.** Each value is 3 × the cold, stand-alone maximum among
+  the tests and hooks that rely on it, rounded up to the next 10 s: 20 s for
+  each. The higher floors are judgement calls: 30 s is about five times the
+  6.0 s cold test; hooks seed whole databases and one took over 10 s in CI.
+  A hung test now costs 30 s instead of 5 s. A shard's roughly 14 minutes of
+  slack pays for about 28 consecutive hung tests or 14 hung hooks before job
+  cancellation can cut off the report. The measurements are in
+  [`REALDB_COLD_TIMINGS.md`](REALDB_COLD_TIMINGS.md).
+  `src/lib/__tests__/realdb-timeouts.test.ts` pins the values against that
+  document's recorded maxima and checks that the setup file applies them.
+- **Re-measuring.** Start a throwaway PostgreSQL on a loopback port of 55442 or
+  higher, then create and migrate a template database `concurrency_race_tpl`
+  on it. Run `node scripts/ci/realdb-cold-timings.mjs --port <port> --out
+  <file.jsonl> --markdown <table.md>`, with file paths to measure only some.
+  It runs one file at a time on a fresh copy of the template with no transform
+  cache. A killed run resumes from the `--out` file. Paste the table under the
+  header of `REALDB_COLD_TIMINGS.md` and update its marker and sizing. Run it
+  on unchanged code: it measures under a 1-hour limit, so the policy cannot
+  hide a slow file. The original 266-file run took about 34 minutes on 4 vCPU.
+  A file whose test worker runs out of V8 heap (`concurrency-lock-races` does
+  at Node's default) needs a larger heap: set
+  `NODE_OPTIONS=--max-old-space-size=<MiB>` on the command. The script passes
+  exactly that one option to the measured Vitest run and drops any other
+  `NODE_OPTIONS`. This value is a heap ceiling, not a memory reservation.
+  Keep it below the machine's free memory to leave room for PostgreSQL and
+  memory outside the Node heap.
+- **Not covered: the migration-drift job's five plain `.test.ts` database
+  suites.** `xero-member-grouping-migration`, `email-message-annotation-strip`,
+  `public-book-now-default-off-migration`, `booking-guest-range-triggers` and
+  `manual-refund-task-constraints` use real PostgreSQL but are not named
+  `*.realdb.test.ts`. The policy keys on that name (`isRealdbTestFile`), and
+  the script measures only files that match it, so they keep Vitest's
+  defaults and their own limits and were not measured. Each runs in its own
+  `migration-drift` step against a database that job migrated, gated by an
+  environment key of its own, and never on a realdb shard; renaming one would
+  move it into the shards and the policy, which is a separate change.
 
 ## Mocking a money seam: never in a test that asserts its money
 

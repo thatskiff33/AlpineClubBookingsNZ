@@ -3,40 +3,52 @@
  *
  * The one figure every refund-note sizing and gap reads: the enqueue's cap
  * (`enqueueXeroRefundCreditNoteOperation`), the note's execution-time cap
- * (`createXeroCreditNote`), the refund-gap reader behind the self-heal list and
- * the booking page (`readRefundCreditNoteGap`), the hardening report's
- * over-coverage count, and the refund-note link-repair script's coverage
- * target (`xero-refund-note-link-repair.ts`, #3635 C3). It is the payment's provider-backed CASH refund evidence
- * (`resolveStripeCashRefundEvidence`, #2902) LESS the refunds of late captures
- * the app never recorded in Xero, and (#4383) of each late capture whose
- * receipt recorded only part of it, the refunds above what it recorded
- * (`lateCaptureNotableRefundCents`).
+ * (`createXeroCreditNote`), the refund-gap reader behind the nightly self-heal
+ * list and the booking page (`readRefundCreditNoteGap`), the hardening
+ * report's over-coverage count, the refund-note link-repair script's coverage
+ * target (`xero-refund-note-link-repair.ts`, #3635 C3) and the coverage above
+ * cash (`readRefundNoteCoverageAboveCashCents`).
  *
- * WHY. A late capture on a cancelled booking is a receipt Xero does not hold
- * until the app records it (`readLateCaptureXeroReceipt`): refunded before
- * then - on a treasurer's approval, after a withdrawal, in the dashboard and
- * then closed, or automatically by the webhook - it deliberately gets no note,
- * because the note's Stripe-account refund payment would take out money that
- * never went in. Counted as ordinary cash, that deliberate gap read as a
- * missing note, and the nightly self-heal raised it 24 hours later against the
- * booking's cleared pre-cancel invoice. A receipt resolved by hand is excluded
- * too: its refunds are recorded by hand, and the repair tool says so. A
- * receipt capped at its invoice's room (`INV-PAY-139`) puts only part of the
- * capture in Xero's Stripe account, so a note above that part would take out
- * more than went in; the rest is the officer's, as the receipt's alert says.
+ * A refund note's Stripe-account refund payment takes out of Xero money a
+ * receipt put in. So the figure is the payment's provider-backed CASH refund
+ * evidence (`resolveStripeCashRefundEvidence`, #2902) LESS the refunds of card
+ * money Xero never received, each refund left out once:
+ *
+ *  1. LATE CAPTURES (`lateCaptureExcludedCents`). A late capture on a cancelled
+ *     booking is a receipt Xero does not hold until the app records it
+ *     (`readLateCaptureXeroReceipt`): refunded before then - on a treasurer's
+ *     approval, after a withdrawal, in the dashboard and then closed, or
+ *     automatically by the webhook - it deliberately gets no note. A receipt
+ *     resolved by hand is left out too: its refunds are recorded by hand, and
+ *     the repair tool says so. #4383: a receipt capped at its invoice's room
+ *     (`INV-PAY-139`) put only part of the capture in, so the refunds above
+ *     that part are left out (`lateCaptureNotableRefundCents`); the rest is the
+ *     officer's, as the receipt's alert says.
+ *  2. CAPTURES THE BOOKING'S INVOICE NEVER RECEIVED (#4322,
+ *     `neverReceivedExcludedCents`): a duplicate capture refunded
+ *     automatically, a superseded intent's refund on a bank transfer, and a
+ *     second card capture the invoice's payment never recorded - kept on the
+ *     booking, or never recorded as paid. Which captures those are is the one
+ *     classifier's answer (`findCapturesXeroNeverReceived`); a late capture is
+ *     never asked of it, so no refund is left out twice.
+ *
+ * Counted as ordinary cash, either deliberate gap read as a missing note, and
+ * the nightly self-heal raised it 24 hours later against the booking's
+ * invoice: money taken out of Xero's Stripe account that never went in.
  *
  * Refund rows are matched to their capture by `PaymentRefund.stripePaymentIntentId`;
  * which intents are late captures is `findLateCapturePaymentIntents`, plus
  * (#4170), on a cancelled booking, any capture that landed after the cancel
  * (`findCapturesLandedAfterCancellation`) while it has no record row yet. A
  * pre-ledger payment (no `PaymentRefund` rows) predates late-capture holds and
- * is left to the evidence's legacy rule.
+ * the list of captures an invoice recorded, and is left to the evidence's
+ * legacy rule.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
-import { findCapturesLandedAfterCancellation } from "@/lib/late-capture-landed-after";
+import { findCapturesXeroNeverReceived } from "@/lib/captures-xero-never-received";
+import { findCapturesLandedAfterCancellationOnBooking } from "@/lib/late-capture-landed-after";
 import {
   resolveStripeCashRefundEvidence,
   type StripeCashRefundEvidence,
@@ -52,6 +64,10 @@ export interface RefundNoteEligibleCash {
   evidence: StripeCashRefundEvidence;
   /** Cash refunds of late captures the app never recorded in Xero, or above what it recorded: no note answers them. */
   lateCaptureExcludedCents: number;
+  /** #4322: cash refunds of card captures the booking's invoice never received: no note answers them. */
+  neverReceivedExcludedCents: number;
+  /** The captures those refunds were of (`findCapturesXeroNeverReceived`), for a reader that must name them. */
+  neverReceivedPaymentIntentIds: readonly string[];
   /** What refund credit notes on this payment may cover. Never negative. */
   eligibleCashCents: number;
 }
@@ -62,7 +78,13 @@ export async function resolveRefundNoteEligibleCash(
 ): Promise<RefundNoteEligibleCash> {
   const evidence = await resolveStripeCashRefundEvidence(payment, db);
   if (evidence.source !== "provider-ledger" || evidence.cashRefundCents <= 0) {
-    return { evidence, lateCaptureExcludedCents: 0, eligibleCashCents: evidence.cashRefundCents };
+    return {
+      evidence,
+      lateCaptureExcludedCents: 0,
+      neverReceivedExcludedCents: 0,
+      neverReceivedPaymentIntentIds: [],
+      eligibleCashCents: evidence.cashRefundCents,
+    };
   }
   const centsByIntent = await readRecordedRefundCentsByIntent(payment.id, db);
   const intents = [...centsByIntent.keys()];
@@ -79,10 +101,17 @@ export async function resolveRefundNoteEligibleCash(
     const receipt = await readLateCaptureXeroReceipt(intent, db);
     lateCaptureExcludedCents += refundedCents - lateCaptureNotableRefundCents(receipt, refundedCents);
   }
+  // #4322: of the rest, the captures the booking's invoice never received. A
+  // late capture is never asked about, so each refund is left out once.
+  const neverReceived = await findCapturesXeroNeverReceived(payment, intents.filter((intent) => !lateIntents.has(intent)), db);
+  const neverReceivedPaymentIntentIds = [...neverReceived.keys()];
+  const neverReceivedExcludedCents = neverReceivedPaymentIntentIds.reduce((sum, intent) => sum + (centsByIntent.get(intent) ?? 0), 0);
   return {
     evidence,
     lateCaptureExcludedCents,
-    eligibleCashCents: Math.max(0, evidence.cashRefundCents - lateCaptureExcludedCents),
+    neverReceivedExcludedCents,
+    neverReceivedPaymentIntentIds,
+    eligibleCashCents: Math.max(0, evidence.cashRefundCents - lateCaptureExcludedCents - neverReceivedExcludedCents),
   };
 }
 
@@ -126,6 +155,5 @@ async function findUnrecordedLateCaptureIntents(
     where: { id: paymentId },
     select: { booking: { select: { status: true } } },
   });
-  if (!isLateCaptureRefundedBookingStatus(payment?.booking?.status)) return new Set();
-  return findCapturesLandedAfterCancellation(paymentIntentIds, db);
+  return findCapturesLandedAfterCancellationOnBooking(payment?.booking?.status, paymentIntentIds, db);
 }

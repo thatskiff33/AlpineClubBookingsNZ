@@ -1,6 +1,6 @@
 import { type BrowserContext, expect, test } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { storageStatePath } from "./helpers/auth";
+import { adminUrl } from "./helpers/admin-url";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import {
   overrideSingleLodgeAutoAllocation,
   setBedAllocationSettings,
@@ -73,12 +73,15 @@ test.afterAll(async () => {
 
 test("an admin approves a review-flagged booking then allocates a bed to its guest", async ({}, testInfo) => {
   const page = await adminContext.newPage();
+  // Approving a review-flagged booking is a listed step-up route
+  // (src/lib/step-up-routes.ts); the stored admin sign-in is stale.
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
 
   // ── Approve Ken King's review-flagged booking ──
   // /admin/booking-approvals redirects to /admin/booking-requests?tab=approvals;
   // the approvals panel defaults to the PENDING filter, where Ken's card sits.
   await page.goto("/admin/booking-approvals");
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("booking-requests")));
+  await expect(page).toHaveURL(adminUrl("booking-requests"));
   const pendingKen = page.getByText("Ken King", { exact: true }).first();
   const needsBookingApproval = await pendingKen
     .waitFor({ state: "visible", timeout: 30_000 })

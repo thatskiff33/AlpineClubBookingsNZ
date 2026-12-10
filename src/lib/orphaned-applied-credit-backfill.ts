@@ -47,6 +47,7 @@ import {
   lockMemberCreditLedger,
   restoreCreditFromBooking,
 } from "@/lib/member-credit";
+import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { calculateRestoredCreditAmount } from "@/lib/policies/member-credit";
 import { paymentHasCaptureEvidence } from "@/lib/payment-capture-evidence";
 import { formatCents } from "@/lib/utils";
@@ -231,6 +232,8 @@ export async function healOrphanedAppliedCredits(options?: {
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
+  // An injected store is the unit test's. The operator script uses the app database and posts the restore.
+  const journal = options?.store ? undefined : await resolveBookingMoneyPostingContext();
   const store = options?.store ?? prisma;
   const { scanned, findings } = await findOrphanedAppliedCredits({ store });
   const healed: OrphanedAppliedCreditHealResult["healed"] = [];
@@ -262,7 +265,10 @@ export async function healOrphanedAppliedCredits(options?: {
       const restoredCents = await restoreCreditFromBooking(
         findingMemberId,
         finding.bookingId,
-        tx
+        tx,
+        undefined,
+        undefined,
+        journal,
       );
       if (restoredCents <= 0) {
         return {

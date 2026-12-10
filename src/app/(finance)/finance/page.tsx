@@ -1,4 +1,5 @@
 import { FinanceDashboardClient } from "@/app/(finance)/finance/_components/finance-dashboard-client";
+import { previewPermissionInput, readHonouredAdminPreview } from "@/lib/admin-preview";
 import { buildFinanceDashboardPageModel } from "@/lib/finance-dashboard-page";
 import { requireFinanceViewer } from "@/lib/finance-auth";
 
@@ -26,9 +27,11 @@ export default async function FinancePage({
   searchParams?: FinanceDashboardSearchParams;
 }) {
   const member = await requireFinanceViewer("/finance");
+  const preview = await readHonouredAdminPreview(member.id);
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const model = await buildFinanceDashboardPageModel({
     member,
+    permissions: preview ? previewPermissionInput(preview) : undefined,
     searchParams: resolvedSearchParams,
   });
 

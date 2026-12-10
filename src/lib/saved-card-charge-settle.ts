@@ -1,8 +1,9 @@
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { postBookingReceipts, type BookingJournalContext } from "@/lib/member-money/doors";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
-import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
+import { describeUnreleasedClaim, type SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { recordCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
+import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 /**
  * #3267 (epic #3270) — recording Stripe's answer on a saved-card charge attempt
  * row (`INV-PAY-055`). The other half of `saved-card-charge-attempt.ts`, whose
@@ -82,22 +83,29 @@ export function ledgerStatusForPaymentIntent(
 /**
  * Plain English for an operator when an answered intent did not capture — the
  * admin route's and charge-saved-method's response bodies and alerts share it,
- * so the two cannot describe one Stripe status two ways. `claimReleased: false`
- * is the rare answer whose claim release did not land (#5279): every status
- * sentence below says the booking stays pending or can be retried now, and
- * neither is true while it is still CONFIRMED awaiting the job's recovery.
+ * so the two cannot describe one Stripe status two ways. Every status sentence
+ * below says the booking stays pending or can be retried now, which is true
+ * only of a booking this release handed back; any other outcome (#5346) gets
+ * what Stripe answered and what the release found instead. That holds for
+ * "processing" too: a release that lost rolled back the PROCESSING write made
+ * inside it, so the rows keep whatever an earlier committed release wrote. A
+ * fresh attempt's row and its aggregate are still PENDING, and recovery hands
+ * the booking back and replays the charge while the intent may still be
+ * processing; a replayed attempt's aggregate is already PROCESSING, which
+ * recovery skips (`INV-PAY-158`), so the booking stays CONFIRMED with its
+ * marker until the webhook settles it. Neither leaves the booking paid while
+ * Stripe is processing, so the deferred "processing" sentence promises only
+ * that it stays unpaid.
  */
 export function describeUnsettledPaymentIntent(
   status: Stripe.PaymentIntent.Status,
-  { claimReleased = true }: { claimReleased?: boolean } = {}
+  release: SavedCardReleaseOutcome,
 ): string {
-  if (!claimReleased) {
-    // Recovery skips a payment still processing (it may yet capture), so the
-    // general deferred notice's "returns it to pending" holds only if it fails.
-    if (status === "processing") {
-      return "The charge is still being processed by the card network, and the booking could not be returned to pending just now. It stays confirmed until the payment finishes: if it succeeds the booking is paid; if it fails, the next scheduled pending-booking run returns it to pending automatically.";
-    }
-    return `The charge did not complete (Stripe reports the payment as "${status}"). ${SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE}`;
+  if (release.kind !== "released") {
+    const unreleased = `Stripe reported the payment as "${status}". ${describeUnreleasedClaim(release)}`;
+    return status === "processing" && release.kind === "deferred"
+      ? `${unreleased} If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.`
+      : unreleased;
   }
   switch (status) {
     case "requires_action":
@@ -252,6 +260,8 @@ export async function settleSavedCardChargeAttempt(params: {
       const result = await settleSavedCardChargeAttemptUnderLock(db, { attemptRowId, paymentId, paymentIntent, answer });
       // #5240: new money the booking's settle has not seen yet; that settle consumes it.
       if (result.newlyCaptured) await recordCaptureAwaitingSettle(db, paymentIntent.id);
+      // #5470 case (a): the intent now waits on the member, so an officer's "do not notify" no longer holds for it.
+      if (result.moved && intentAwaitsMember(paymentIntent)) await handPaidConfirmationToMember(db, { id: result.transactionId });
       if (isCapturedTransactionStatus(result.ledgerStatus)) await postBookingReceipts(db, journal, { paymentId,
         // Deferred: the booking's settlement for this intent (`markBookingPaymentSucceeded`) decides collection.
         decision: { paymentIntentId: paymentIntent.id, collect: false, deferred: true,
@@ -369,6 +379,15 @@ async function keepExistingRow(
     },
   });
   // Only an attempt row that never got its intent is ours to remove.
+  // #5470: an officer's "do not notify" on the removed attempt row is not
+  // carried onto the kept row: the kept row is an earlier attempt, which the
+  // member may have completed themselves after it was handed to them (a 3DS
+  // approval through their pay door, which leaves no trace on the row), so its
+  // own choice stands. The officer's route asks for the confirmation on such a
+  // settle (`officerWithholdsConfirmation`), so the outcome is the same
+  // whichever of the route and the webhook settles first; a later officer's
+  // "notify" reaches this row through the claim's clear
+  // (`recordPaidConfirmationChoice`). docs/STATE_MACHINES.md, Email Retry Lifecycle.
   await store.paymentTransaction.deleteMany({
     where: { id: attemptRowId, stripePaymentIntentId: null },
   });

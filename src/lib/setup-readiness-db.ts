@@ -34,6 +34,7 @@ import { ringKeyedDataExists } from "@/lib/data-encryption-legacy-write-guard";
 import { codeHashKeyId, twoFactorSecretKeyId } from "@/lib/two-factor-key-format";
 import { collapseHutFeeColumns } from "@/lib/public-hut-fee-columns";
 import { getXeroTokenReadability } from "@/lib/xero-token-store";
+import { missingXeroAccountingScopes } from "@/lib/xero-granted-scopes";
 import { getStripeSetupState } from "@/lib/stripe-config";
 import { getConnectedMailFeedbackServices } from "@/lib/email/mail-feedback/credentials";
 import { describeStoredXeroMappings } from "@/lib/setup-readiness-xero-mapping";
@@ -548,6 +549,7 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
         !operationalXeroNeedsReentry,
     ),
     operationalXeroNeedsReentry,
+    operationalXeroMissingScopes: operationalXeroConnection && !operationalXeroNeedsReentry ? await missingXeroAccountingScopes() : [],
     operationalXeroTokenExpiresAt:
       operationalXeroConnection?.expiresAt.toISOString() ?? null,
     stripeSecretKeySet,

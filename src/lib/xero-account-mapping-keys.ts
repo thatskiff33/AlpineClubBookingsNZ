@@ -1,26 +1,17 @@
 /**
  * Xero account-mapping keys — the ONE registry (#2717, `INV-SSOT-001`).
  *
- * A `XeroAccountMapping` row is keyed by name, and until #2717 the set of names
- * was spelled out in FOUR places that had to be edited together: the admin
- * picker's key list, its label/description/type-filter records, the
- * `/api/admin/xero/account-mappings` allowlist and zod schema, and the runtime
- * default codes in `xero-mappings.ts`. Adding one key meant four edits and
- * nothing failed if you made three, which is exactly the defect `AGENTS.md` →
- * "Single source of truth" describes: the fix is the move, not a lint rule.
- * Every one of those consumers now derives from the definitions below.
+ * Until #2717 the key names lived in the admin picker, the account-mappings
+ * allowlist and `xero-mappings.ts`. Those consumers now derive from the
+ * definitions below.
  *
- * `INV-INT-021` is the house rule this file makes structural rather than
- * policed: a new account mapping key names the Xero account classes it accepts
- * (`accepts` is REQUIRED and never empty — a key with no filter cannot be
- * written), declares what it does while unset (`defaultCode`, or a `fallbackKey` naming
- * the mapping that keeps working until a club configures this one), and is
- * surfaced in the Xero setup screen while it is unset. Never a hard failure on
+ * `INV-INT-021`: a key names the Xero account classes it accepts (`accepts`
+ * is required and never empty), what it does while unset (`defaultCode` or
+ * one `fallbackKey`), and is surfaced while unset. Never a hard failure on
  * upgrade, never a silent default.
  *
- * This module is deliberately pure data — no Prisma, no React — so the server
- * resolver, the API route, the seed and the admin client component can all
- * import it.
+ * No Prisma and no React, so the resolver, the API, the seed and the admin
+ * picker can all import it.
  */
 import {
   normalizeXeroAccountClass,
@@ -186,6 +177,22 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
       "refund credit notes for money sent back by internet banking are raised in Xero without a settling payment, for the treasurer to match to the bank line by hand",
   },
   {
+    // #5527 (owner decision F1, 3 Dec 2026): the account the app records a
+    // member's own money against when an officer gives it as account credit
+    // and says it arrived at the bank. No default and no fallback: the app
+    // cannot know which account the money reached, and a receipt recorded
+    // against the wrong one is a bank line the treasurer cannot match. Money
+    // that arrived by card uses `stripeBankAccount`.
+    key: "memberOwnMoneyReceiptAccount",
+    label: "Member Money Received at Bank",
+    description:
+      "Bank account a member's own money arrived in when an officer records it as account credit, for example an overpayment or a payment made twice by internet banking. On approval the app records the receipt in Xero as an overpayment against this account, so the treasurer matches the bank line to that receipt and never creates a second one. Money that arrived by card is recorded against the Stripe bank account instead.",
+    accepts: [{ accountClass: "ASSET", accountTypes: ["BANK"] }],
+    defaultCode: null,
+    whileUnset:
+      "account credit for a member's own money that arrived at the bank cannot be requested, because the app has no account to record the receipt against",
+  },
+  {
     key: "stripeFees",
     label: "Stripe Fees",
     description: "Expense account for Stripe transaction fees (optional)",
@@ -193,6 +200,14 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     // `goodwillWriteOffs` has it and for the same reason: charts type the
     // account a club books card fees to, such as Bank Fees, as OVERHEADS.
     accepts: [{ accountClass: "EXPENSE" }],
+    defaultCode: null,
+  },
+  {
+    key: "stripeFeeInputGst",
+    label: "GST on Stripe fees",
+    description:
+      "The GST account for the tax Stripe adds to its fee, when the club records that tax separately from the fee. Ask the club's adviser which account. Leave it unset while that tax stays inside the Stripe fees expense.",
+    accepts: [{ accountClass: "LIABILITY" }, { accountClass: "ASSET", accountTypes: ["CURRENT"] }],
     defaultCode: null,
   },
   {
@@ -256,6 +271,9 @@ export const PROPOSED_MEMBER_MONEY_MAPPING_KEYS = [
 
 export type ProposedMemberMoneyMappingKey =
   (typeof PROPOSED_MEMBER_MONEY_MAPPING_KEYS)[number];
+/** Whether a ledger mapping key is still only proposed, not yet a setting (#4520). */
+export const isProposedMemberMoneyMappingKey = (key: string): key is ProposedMemberMoneyMappingKey =>
+  (PROPOSED_MEMBER_MONEY_MAPPING_KEYS as readonly string[]).includes(key);
 
 /**
  * Keys on the same table that carry ONLY an item code — they select a Xero
@@ -591,6 +609,10 @@ export function normalizeMappingCode(
   const trimmed = code?.trim();
   return trimmed ? trimmed : null;
 }
+
+/** A key's code in force: stored unless blank, else its default (#2717; one rule for resolver and report, #4520). */
+export const resolveMappingCode = (key: string, stored: string | null | undefined): string | null =>
+  normalizeMappingCode(stored) ?? ACCOUNT_MAPPING_DEFAULTS[key] ?? null;
 
 /**
  * The ONE definition of "this club chose this code" (#2717, `INV-INT-021`).

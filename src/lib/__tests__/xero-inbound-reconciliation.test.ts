@@ -1,4 +1,10 @@
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Bound parameters of one tagged `$executeRaw` call, nested key fragments inlined. */
+function rawValues(strings: TemplateStringsArray, ...values: unknown[]): readonly unknown[] {
+  return Prisma.sql(strings, ...values).values;
+}
 
 const mocks = vi.hoisted(() => ({
   releaseBookingPromoRedemptions: vi.fn(async () => 0),
@@ -86,7 +92,7 @@ const mocks = vi.hoisted(() => ({
   enqueueOwnHostingCoverage: vi.fn(),
   settleHostingCoverage: vi.fn(),
   recordBookingEvent: vi.fn(),
-  txExecuteRaw: vi.fn(),
+  txExecuteRaw: vi.fn<(strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>>(),
   subscriptionFindMany: vi.fn(),
   groupSettlementFindFirst: vi.fn(),
   groupSettlementFindUnique: vi.fn(),
@@ -143,6 +149,9 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditRestore: vi.fn(async () => null),
   postBookingReceipts: receiptDoors.postBookingReceipts,
   // #4516 (M4d): the organisation's late cash is a hand-back debt; here, that the delivery asks for it.
   postHandBackObligation: receiptDoors.postHandBackObligation,
@@ -516,6 +525,9 @@ import {
   XeroInboundReplayError,
 } from "@/lib/xero-inbound-reconciliation";
 import { runIncrementalInvoiceReconciliation } from "@/lib/xero-inbound/invoice";
+import { documentNamedByLink } from "@/lib/xero-inbound/deleted-payment-links";
+import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
+import { refundNoteSettlementOnRecord } from "@/lib/xero-refund-note-settlement";
 import {
   sendAdminBankTransferSettlementFigureAlert,
   sendAdminPaymentFailureAlert,
@@ -2410,8 +2422,8 @@ describe("processStoredXeroInboundEvents", () => {
 
     await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
 
-    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex(([strings, ...values]) =>
+      rawValues(strings, ...values).includes("member-credit-ledger") && rawValues(strings, ...values).includes("mem_cap"),
     );
     expect(memberLockCall).toBeGreaterThanOrEqual(0);
     expect(mocks.txExecuteRaw.mock.invocationCallOrder[memberLockCall]).toBeLessThan(
@@ -2433,8 +2445,8 @@ describe("processStoredXeroInboundEvents", () => {
     const cancelClaim = mocks.bookingUpdateMany.mock.calls.findIndex((call: unknown[]) =>
       (call[0] as { data?: { status?: string } }).data?.status === "CANCELLED",
     );
-    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex((call: unknown[]) =>
-      call.includes("member-credit-ledger") && call.includes("mem_cap"),
+    const memberLockCall = mocks.txExecuteRaw.mock.calls.findIndex(([strings, ...values]) =>
+      rawValues(strings, ...values).includes("member-credit-ledger") && rawValues(strings, ...values).includes("mem_cap"),
     );
     const released = mocks.releaseBookingPromoRedemptions.mock.invocationCallOrder[0];
     expect(mocks.bookingUpdateMany.mock.invocationCallOrder[cancelClaim]).toBeLessThan(released);
@@ -2549,11 +2561,10 @@ describe("processStoredXeroInboundEvents", () => {
       data: { status: "CANCELLED", draftExpiresAt: null },
     });
 
-    const rawCalls = mocks.txExecuteRaw.mock.calls as unknown[][];
-    const sqlOf = (call: unknown[]) => (call[0] as string[]).join("?");
+    const sqlOf = ([strings]: readonly [TemplateStringsArray, ...unknown[]]) => strings.join("?");
     // Global webhook-sequencing lock still taken (composition preserved).
     expect(
-      rawCalls.some((c) => sqlOf(c).includes("pg_advisory_xact_lock(1)"))
+      mocks.txExecuteRaw.mock.calls.some((call) => sqlOf(call).includes("pg_advisory_xact_lock(1)"))
     ).toBe(true);
     // ...AND the per-lodge capacity lock keyed to the booking's lodge.
     expect(mocks.acquireLodgeCapacityLock).toHaveBeenCalledWith(
@@ -5914,6 +5925,8 @@ describe("processStoredXeroInboundEvents", () => {
                   invoiceNumber: "INV-SUP-001",
                   status: "PAID",
                 },
+                // #5749: Xero gave no amount; the link records none, never zero.
+                { paymentID: "xpay_sup_2", invoiceNumber: "INV-SUP-001", status: "AUTHORISED" },
               ],
               lineItems: [{ accountCode: "200" }],
             },
@@ -5950,11 +5963,15 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_sup_1",
         role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-        metadata: expect.objectContaining({
-          invoiceId: "inv_sup_1",
-          amount: 30,
-          status: "PAID",
-        }),
+        // #5749: Xero's 30.00 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_sup_1", amountCents: 3_000, date: null, paymentType: null, status: "PAID" },
+      })
+    );
+    expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        xeroObjectId: "xpay_sup_2",
+        role: "SUPPLEMENTARY_INVOICE_PAYMENT",
+        metadata: { invoiceId: "inv_sup_1", amountCents: null, date: null, paymentType: null, status: "AUTHORISED" },
       })
     );
   });
@@ -6053,6 +6070,8 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "PAYMENT",
         xeroObjectId: "xpay_1",
         role: "INVOICE_PAYMENT",
+        // #5749: Xero's 123.45 in integer cents, never as dollars; the rest of what Xero said is kept.
+        metadata: { invoiceId: "inv_1", creditNoteId: null, amountCents: 12_345, date: null, paymentType: null, status: null },
       })
     );
   });
@@ -6315,6 +6334,17 @@ describe("processStoredXeroInboundEvents", () => {
     expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
       expect.objectContaining({ xeroObjectId: "refund_payment_1", role: "REFUND_PAYMENT", active: true }),
     );
+
+    // #5749: the credit-note sync stores Xero's 50.00 in integer cents, never as dollars, the shape the
+    // inbound payment sync stores on the same link, so the link no longer changes shape with whichever ran last.
+    const refundLink = mocks.upsertXeroObjectLink.mock.calls
+      .map(([link]) => link)
+      .find((link) => link.xeroObjectId === "refund_payment_1" && link.role === "REFUND_PAYMENT");
+    expect(refundLink.metadata).toEqual({ invoiceId: null, creditNoteId: "cn_1", amountCents: 5_000, date: null, paymentType: null, status: null });
+    // What reads a refund payment link still reads it: the amount, and the credit note the payment sits on.
+    expect(readPaymentLinkAmountCents(refundLink.metadata)).toBe(5_000);
+    expect(documentNamedByLink(refundLink)).toEqual({ kind: "CREDIT_NOTE", id: "cn_1" });
+    expect(refundNoteSettlementOnRecord("cn_1", { paymentLinks: [refundLink], noteOperations: [] })).toBe(true);
   });
 
   it("reconciles a CREDITNOTE webhook, including a VOIDED note, and ignores a redelivery", async () => {
@@ -7832,26 +7862,21 @@ describe("processStoredXeroInboundEvents", () => {
       }])
       // #4347: the stamp's check of the note's account-credit rows (none recorded: the reading is current).
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{
-        localId: "pay_credit_source_1",
-        xeroObjectId: "cn_credit_delete_alloc",
-        metadata: { total: 97, status: "AUTHORISED" },
-      }])
-      .mockResolvedValueOnce([])
-      // #4288: the recount's own read of the note's refund-note rows (none: an account-credit note).
-      .mockResolvedValueOnce([])
-      // #4347: and of its account-credit rows (none here, so the reading counts).
-      .mockResolvedValueOnce([])
-      // Provider allocations are now empty, but this still-active completion
-      // link proves the note previously targeted inv_booking_1.
-      .mockResolvedValueOnce([{
-        metadata: {
-          creditNoteId: "cn_credit_delete_alloc",
-          invoiceId: "inv_booking_1",
-          amountCents: 2500,
-        },
-      }])
-      .mockResolvedValueOnce([]);
+      // The recount's reads, answered by what each asks (#5466 reads the note's owner and the edit notes of the
+      // payments' bookings, so their order is not fixed): the links' decision finds the payment's account-credit row
+      // (the note being synced, which it leaves to the recount); the recount's own reads of the note's rows, its
+      // owner and its edit anchors find none, so the reading counts.
+      .mockImplementation(async ({ where }: { where: { localId?: { in?: string[] }; role?: { in?: string[] } | string; xeroObjectId?: unknown; xeroObjectType?: string } }) => {
+        if (where.xeroObjectType === "CREDIT_NOTE" && where.localId?.in && typeof where.role === "object" && where.role.in && where.xeroObjectId === undefined) {
+          return [{ localId: "pay_credit_source_1", xeroObjectId: "cn_credit_delete_alloc", role: "ACCOUNT_CREDIT_NOTE", active: true, metadata: { total: 97, status: "AUTHORISED" } }];
+        }
+        // Provider allocations are now empty, but this still-active completion
+        // link proves the note previously targeted inv_booking_1.
+        if (where.xeroObjectType === "ALLOCATION" && typeof where.role === "object" && where.role.in?.includes("APPLIED_CREDIT_ALLOCATION")) {
+          return [{ metadata: { creditNoteId: "cn_credit_delete_alloc", invoiceId: "inv_booking_1", amountCents: 2500 } }];
+        }
+        return [];
+      });
     mocks.paymentFindMany
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])

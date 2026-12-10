@@ -1,5 +1,6 @@
 import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 
+import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import {
   CANCEL_CARD_SHORTFALL_KEY_PREFIX,
   cancelCardShortfallPart,
@@ -96,15 +97,23 @@ async function cardRefundRowState(
  */
 export async function readCardShortfallTaskStatuses(bookingId: string, store: CardRefundStore = prisma): Promise<CardShortfallTaskStatuses> {
   const tasks = await store.manualRefundTask.findMany({
-    where: { bookingId, occurrenceKey: { startsWith: CANCEL_CARD_SHORTFALL_KEY_PREFIX } },
-    select: { kind: true, occurrenceKey: true, status: true },
+    // #5355 (Q1): and every four-way dismissal, so the page says the club kept it, or (review LOW 5) checked and closed it.
+    where: { bookingId, OR: [{ occurrenceKey: { startsWith: CANCEL_CARD_SHORTFALL_KEY_PREFIX } }, { status: "DISMISSED", dismissalOutcome: { not: null } }] },
+    select: { kind: true, occurrenceKey: true, status: true, dismissalOutcome: true, amountCents: true, partPaymentReviewPaymentId: true, reason: true },
   });
   const statuses: CardShortfallTaskStatuses = {};
+  const dismissed = { CLUB_KEEPS: { bankPart: false, handBackCents: 0 }, RAISED_IN_ERROR: { bankPart: false, handBackCents: 0 } };
   for (const task of tasks ?? []) {
     const part = cancelCardShortfallPart(task);
     if (part) statuses[part] = task.status;
+    const outcome = task.status === "DISMISSED" && task.dismissalOutcome ? dismissed[task.dismissalOutcome] : null;
+    if (outcome && part === "bank") outcome.bankPart = true;
+    else if (outcome && isCancellationOwnHandBack(task)) outcome.handBackCents += task.amountCents ?? 0;
   }
-  if (Object.keys(statuses).length === 0) return statuses;
+  const any = (parts: { bankPart: boolean; handBackCents: number }) => parts.bankPart || parts.handBackCents > 0;
+  if (any(dismissed.CLUB_KEEPS)) statuses.declined = dismissed.CLUB_KEEPS;
+  if (any(dismissed.RAISED_IN_ERROR)) statuses.raisedInError = dismissed.RAISED_IN_ERROR;
+  if (statuses.bank === undefined && statuses.check === undefined) return statuses;
   const cardRefund = await store.paymentRecoveryOperation.findUnique({
     where: { idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId) },
     select: { id: true, idempotencyKey: true, status: true, attempts: true, nextRetryAt: true },

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Stethoscope } from "lucide-react";
 
+import { adminHref } from "@/lib/admin-hubs";
 import {
   DIAGNOSTICS_WIRE_BOUNDS,
   type DiagnosticsAskRequest,
@@ -196,7 +197,7 @@ export function DiagnosticsView({
             this panel is on screen. The contract review (13 Aug 2026) caught the
             first cut linking there — the panel's only call to action was a dead
             end. The budget card already links here for the same reason. */}
-        <Link className="underline" href="/admin/modules">
+        <Link className="underline" href={adminHref("modules")}>
           Open Feature modules
         </Link>
       </div>

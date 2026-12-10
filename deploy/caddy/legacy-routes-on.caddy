@@ -80,9 +80,9 @@ handle /finance-legacy* {
 		uri /api/finance/legacy-dashboard/auth
 	}
 	reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM} {
-		header_up Cookie "(?:^|;)[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|bounce_mailbox_oauth_state|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=[^;]*" ""
+		header_up Cookie "(?:^|;)[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|bounce_mailbox_oauth_state|admin-menu-role|admin-preview-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=[^;]*" ""
 		header_up Cookie "^[ \t]*;[ \t]*" ""
-		header_down Set-Cookie "^[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|bounce_mailbox_oauth_state|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=.*" ""
+		header_down Set-Cookie "^[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|bounce_mailbox_oauth_state|admin-menu-role|admin-preview-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=.*" ""
 		header_down Set-Cookie "^[ \t]*(?:=|[^=;]*(?:;|$)).*" ""
 		header_down -Clear-Site-Data
 	}

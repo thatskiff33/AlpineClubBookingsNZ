@@ -305,6 +305,22 @@ one button that reaches Xero at all only asks it a question.
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
 
+**Save Changes** is available once something on the step has changed. It saves
+the account mappings and credit-note items together, and the hut-fee and
+joining-fee items together. It sends only the group or groups you changed.
+
+**Refresh Xero reference data** asks Xero again for its accounts and items.
+Pressed while you are editing, it renews only those two lists: your unsaved
+changes stay exactly as they are and the editor stays open (#5753). Pressed
+with the editor closed, it also re-reads the saved mappings. A chosen code the
+lists do not hold, such as an account archived or an item deleted in Xero,
+stays chosen and its own field says so, whether or not you are editing. The
+item list holds the items Xero has marked as sold, so an item no longer sold
+is flagged too. Choose another code, or refresh again if the account or item
+is new in Xero. A refresh while editing leaves any message already on screen,
+such as a save that was only partly made, in place; if the refresh itself
+fails, it says so beside the Refresh button.
+
 Each account mapping offers only the kind of Xero account it can use: a bank
 mapping lists bank accounts, an income mapping lists revenue accounts, and so
 on.
@@ -314,6 +330,23 @@ Xero gives it: expense, overhead, direct costs or depreciation (#5567). A club
 that books card fees to an overhead account, such as Bank Fees, can choose it.
 Save still refuses an account that is not an expense account at all, such as a
 bank or liability account.
+
+**GST on Stripe fees** is the account for the GST Stripe adds to its fee, and
+only when Finance → GST records that tax separately from the fee. It lists
+liability accounts and current assets, which an expense mapping does not. Leave
+it unset while that tax stays inside the Stripe fees expense, and ask the
+club's adviser which account to use when it does not. See
+[GST on Stripe fees](gst.md#gst-on-stripe-fees).
+
+**Goodwill & Write-Offs**, also optional, is the expense account for account
+credit an officer grants as goodwill, so the accounts show what the club chose
+not to collect apart from its refunds. Until you choose an account, goodwill
+posts to the **Hut Fee Refunds** account. A goodwill credit note carries the
+club's own GST code, and Xero decides which tax rates may be used on an expense
+account, so Xero may reject goodwill credit notes for a GST-registered club.
+Saving the account is not refused for that: the Xero check on
+[System Health](health.md) warns instead (#5563), as
+[Change the club's GST treatment](#change-the-clubs-gst-treatment) describes.
 
 **Hut Fee Refunds**, the account refund credit notes are coded to, takes
 either kind your club prefers (#5235), and its list is headed **Revenue
@@ -341,6 +374,30 @@ check on [System Health](health.md) warns if that changes later in Xero. A
 failed card refund's reversal invoice is coded like the card refund note it
 undoes, even if the mapping has changed since.
 
+A **Hut Fee Refunds** item, if you set one, goes on the credit note for a bank
+refund to a group organiser, as it does on other refund notes (#5565). With an
+item and no account chosen, Xero uses the item's own account; with both, the
+line carries the item and your chosen account. Waiving an unpaid organiser
+extra is not a refund: its credit note uses the refunds account without the
+item.
+
+The finance dashboard's **Xero vs booking reconciliation** takes refunds off
+hut fee income either way, because booking revenue already leaves out refunded
+nights. A refund on a separate account is shown beside the income it reduces,
+and a refund on the income account itself is already netted in by Xero. So a
+correctly posted refund does not show as a variance in a month that also holds
+the invoice it refunds, and a real gap still does. Everything coded to the
+refund account is read as a refund, and the app codes more than refunds there:
+goodwill while **Goodwill & Write-Offs** is unset, spent opening credit while
+**Opening Credits** is unset, and credit a member had already paid for. Set
+those two mappings to keep the figure clean. If the refund account shows a
+credit balance for a month, the reconciliation reports **Check refund account**
+rather than a tie; a failed refund undone in a later month does this too.
+Changing the refund account makes earlier months show a gap equal to their
+refunds when the old account was separate from income, because only the
+current account is read
+([reconciliation contract](../finance-dashboard/finance-revenue-reconciliation-contract.md#gross-income-versus-refunds)).
+
 **Save refuses the wrong kind of account.** When you set or change a mapping,
 the app checks the code against your chart of accounts, reading it from Xero
 first if its copy is more than an hour old, and refuses, for example, an asset,
@@ -355,6 +412,38 @@ If a configuration import is running, the save asks you to try again. A code sav
 this check existed is left alone when you save other mappings, and the setup
 checklist and the mapping row point it out. The checklist uses the last stored chart even after its hour is up; refresh it if the account has changed in Xero. If another save changes an account
 code after yours starts checking it but before it writes, reload and try again.
+
+**Hut-fee item codes belong to their membership type.** Deleting a membership
+type, or merging it into another, deletes its hut-fee item codes with it
+(#5628). A merge does not copy the source type's codes to the target: the
+target keeps its own, so map any cell it is missing on purpose. The database
+enforces this, so no item code can name a type that no longer exists. Before
+this release a deleted or merged type's codes were left behind and every later
+save of **Account mapping** was refused with "Unknown membership type"; the
+upgrade deletes those left-behind codes. If those were the only hut-fee item
+codes the club had, hut-fee lines afterwards use the single hut-fee item code
+from the account mappings, as for a club that never mapped any cell.
+
+**Clearing a hut-fee item code deletes it.** Setting a cell to **Not set**, or
+pressing **Clear all**, and saving deletes that cell's stored item code
+(#5707). Before this release the save left a cleared cell out, the stored code
+came back on reload, and invoices kept using it. From the next invoice on, a
+guest line that used the cleared cell takes the same membership type and
+season's all-ages cell if that is set, and otherwise carries no item code and
+is coded by the hut-fee account mapping. If no hut-fee item code is left
+stored at all, hut-fee lines use the single hut-fee item code from the account
+mappings, as for a club that never mapped any cell. **Clear all** clears every
+stored code of the membership types the grid lists, including a code the grid
+has no column for: an all-ages code left on a type that now prices by age
+group, or the reverse, or a code for an age group the club no longer uses.
+When there are such codes, the form says how many the save will also remove.
+Setting one cell to **Not set** clears that cell only. A membership type the
+grid does not list keeps its stored codes, and they still count as mapped
+cells. Invoices and credit notes already in Xero are not changed. The save's
+audit entry lists the cells it cleared and the item code each held, so a code
+cleared by mistake can be set again. Clearing a joining-fee item code
+already worked: it blanks the code and joining-fee lines use the single
+joining-fee item code from the account mappings.
 
 ### Subscribe to Xero webhooks, including credit notes
 
@@ -415,7 +504,8 @@ member's contact. **Finance → Xero Unallocated Payments**
 (`/admin/xero/unallocated-payments`) lists every one that still has a balance:
 
 - its type, date and balance left (and the original amount when some has been
-  used), marked with its currency when that is not the club's;
+  used), shown with its currency's code (for example AUD 50.00) when that is
+  not the club's;
 - the member whose Xero contact it is, or **No member linked** when no member is
   linked to that contact (an organisation, or a contact not yet linked);
 - a link to the contact in Xero, where the document is listed.
@@ -423,11 +513,187 @@ member's contact. **Finance → Xero Unallocated Payments**
 The list refreshes nightly. **Refresh from Xero** reads it again now (finance
 edit only, a few times a minute at most). A refresh reads every page from Xero
 before it changes anything, so a failed read leaves the list as it was and says
-so. A document that is fully used or voided in Xero drops off the list at the
+so. What the page says:
+
+- **Xero could not be read. Nothing was changed; it is safe to try again.** Xero
+  failed in a way the app has no more specific message for. A known cause (an
+  expired Xero connection, one of Xero's rate limits, Xero temporarily
+  unavailable, or a document the app cannot read) says that instead; in each
+  case nothing was changed.
+- **Refreshed from Xero.** The new list is shown.
+- **Refresh saved. Reload the page to see the list.** The refresh was saved but
+  the new list could not be loaded with it; reloading the page shows it.
+- **We could not confirm whether the refresh from Xero was saved.** Something
+  failed while the new list was being saved. Reload the page to see the list as
+  it is now; refreshing again is safe.
+- **The service response could not be read, so we could not verify whether the
+  refresh from Xero was saved.** The reply was lost on the way back. Reload the
+  page to check.
+
+A document that is fully used or voided in Xero drops off the list at the
 next refresh.
 
-For now the list is for looking only: allocate the money in Xero as before.
-Turning one into member credit is coming in a later release.
+**Convert to credit.** A finance editor can turn a document into the linked
+member's account credit, so the member can spend it on bookings in the app:
+
+1. Click **Convert to credit** on its row. The amount starts at what is left
+   to convert; change it if only part should become credit, and give a reason.
+2. Click **Send for approval**. A different finance officer approves it under
+   **Manual Credit Approvals** or on the member's **Account Credit** card,
+   where it shows as "From a Xero overpayment (no credit note)".
+3. On approval the app reads the document from Xero again and refuses more
+   than Xero still holds, less any credit already converted from it and any
+   earlier grant held back (below). No credit note is raised: the money is
+   already in Xero. When the member spends the credit, the app applies the
+   overpayment to the booking's invoice.
+
+A row whose contact is not linked to a member says **Link the contact to a
+member to convert** instead; link the member's Xero contact first. A document
+in another currency cannot be converted. While credit from a document is
+**being returned to it** after a cancellation, nothing is offered: convert it
+once the return has finished.
+
+**Money already given as ordinary credit.** Before conversion existed, the
+only way to give a member their own money back was an ordinary grant under
+"Member's own money", which raises a credit note. Nothing links that grant to
+the overpayment, so the app cannot tell a grant for this payment from one for
+other money. It treats as possibly the same money every "Member's own money"
+grant (or a grant from before grants named an account) to the member linked
+to the document's contact, approved or still waiting for approval, made on or
+after the document's date. Such a grant counts in full, even if it was since
+spent, deducted or voided. That much of the document is held back from
+conversion, and the page lists it under **Out of step with the app**.
+
+- If the grant was for this payment, the member already has the credit: do
+  not convert the document, and resolve it in Xero. Once it is resolved, the
+  entry reads as a part beyond the hold-back with advice to deduct: do not
+  deduct for it (below, and #5682).
+- If it is a request still waiting for approval, the member does not have
+  that money yet, and a request from before #5527 can no longer be approved:
+  reject it. If it was for this payment, convert what the page then offers;
+  if it was for other money, ask for it again choosing where it arrived.
+- If the grant was for other money, the app cannot release the hold: apply
+  the document by hand in Xero, as before.
+
+**A member's own money is now a receipt the app records** (#5527). Since
+#5527 an officer who credits a member's own money (an overpayment, or a
+payment made twice) chooses where the money arrived: the bank account, or the
+Stripe account for a card payment. On approval the app itself records the
+money in Xero as a **receive overpayment** into that account, with the
+reference "App credit" and the credit's id, and links it to the credit. No
+credit note is raised, and no income is recorded until the member spends the
+credit on a booking.
+
+- **Treasurer: match, never create.** The bank statement line for that money
+  must be matched in bank reconciliation to the app's overpayment (search by
+  the reference or the amount). Never create a new overpayment or receive
+  money transaction for it: that would record the money twice. The page
+  flags an app receipt Xero still shows unreconciled 30 days after its date,
+  and holds back and flags another overpayment on the same contact for the
+  same amount within 14 days of one, as possibly the same money recorded
+  twice. That is a likeness, not proof: check it in Xero, remove the
+  duplicate there if it is one, and do not deduct the member's credit for it.
+  The app keeps checking a receipt after the member has spent it, and stops
+  once it is reconciled, once its bank transaction is deleted in Xero, or 90
+  days after the app first recorded it. A receipt the app could not read from
+  Xero within those 90 days is no longer checked, and one reconciled in the
+  bank after that keeps its unmatched flag: check those in Xero.
+- **Only explicitly mapped accounts can receive money.** Set **Member Money
+  Received at Bank** or **Stripe Bank Account** under Xero account mappings.
+  Without a bank feed for the Stripe account, its receipt may always show as
+  unmatched. This still needs checking in the owner's demo company.
+- **Members can use the credit straight away.** Xero applies it to the
+  booking once the receipt is recorded. If the receipt is stuck, the booking's
+  Xero invoice stays short by that amount until finance acts. While any receipt
+  is waiting for this member, a deduction of goodwill credit is refused too.
+- **In Xero operations**, correct a mismatched receipt or remove a duplicate in
+  Xero, then **Retry** to use the matching receipt. If the money arrived but
+  no live receipt remains, choose **Record the receipt again**. If the money
+  never arrived, choose **Withdraw this credit** while it is wholly unspent;
+  the member's history then reads "the money did not arrive", the officer's
+  reason stays in the audit log, and Manual Credit Approvals shows the
+  approved request as withdrawn.
+  If it has been used, check the affected bookings first. Do not create a
+  receipt by hand or mark the operation resolved.
+- **Check existing money first.** Requester and approver see open or converted
+  overpayments and prepayments on the contact, and any document behind credit
+  the member holds from another contact after a merge. For genuinely different
+  money, the approver confirms that on the record; a decided request shows the
+  documents confirmed then, and the page never advises deducting that grant
+  as a duplicate of them. If it is the same money, convert
+  the existing document instead. While a member's receipt is still being recorded,
+  nothing on their Xero contact can be converted, and the app's own receipts
+  are never offered for conversion.
+- **Requests from before #5527.** A "Member's own money" request made before
+  officers chose where money arrived cannot be approved: reject it and ask
+  again. Grants already raised as credit notes stay as they are in Xero;
+  whether to change them is an open owner question.
+
+The earlier-grant hold-back includes receipt grants regardless of the amount.
+The duplicate check can also hold back a genuine second overpayment. There is
+no override: apply that payment by hand in Xero. Neither check sees a grant to a different member, such as a family
+member, who is not linked to the document's contact. After merging members,
+check the surviving member's credit against any overpayment or prepayment the
+merged member's credit came from; the advice not to deduct after resolving a
+held-back part in Xero (#5682) is unchanged.
+
+**Out of step with the app.** Above the table the page lists each document
+whose credit in the app no longer matches Xero:
+
+- credit from it was **deducted in the app** while Xero still holds the money:
+  refund it or use it in Xero, or convert it again;
+- Xero holds **less than the app's credit** from it (refunded, voided or applied
+  by hand in Xero, or nothing left at all): check it in Xero before the member
+  spends that credit;
+- the credit now belongs to a member on **another Xero contact**, for example
+  after merging two members: Xero will not apply it to that member's invoices;
+- an **earlier ordinary grant may be the same money** (above), in up to two
+  parts, each with its own amount:
+  - the part **held back from conversion**: if an approved grant was for this
+    document, the member already has that money, so do not convert it and
+    resolve it in Xero. Once it is resolved there, Xero holds less, so the
+    same cents read as a part beyond the hold-back: do not deduct for them.
+    For other money, apply that part by hand in Xero. A
+    request **still waiting for approval** is not their money yet and can no
+    longer be approved: reject it; if it was for this document, convert what
+    the page then offers; if it was for other money, ask for it again choosing
+    where it arrived;
+  - any part of the grant **beyond the hold-back**, up to the credit converted
+    from the document that is still in the app: if an approved grant was for
+    this document, the same money may be credited twice, so deduct that amount
+    once, unless finance already deducted it or already resolved the held-back
+    part in Xero; a waiting request from before #5527 cannot be approved, so
+    reject it; for other money, nothing needs changing there.
+  Approved grants and waiting requests are listed as separate parts, each with
+  its own amount. Waiting requests are counted first as the part beyond the
+  hold-back, since they can only be rejected, so the deduct advice never covers
+  money the member paid. After a part-conversion the hold-back alone may cover
+  the grant; the page then gives no advice to deduct.
+
+  **What a deduction takes, and when the part clears.** A deduction takes the
+  member's other credit first (credit with no note, then credit-note credit,
+  corrected in Xero) and converted credit last. So while the member still
+  holds credit from the grant, deducting the duplicate takes that grant's
+  credit: the duplicate is gone, but the entry stays listed, because the grant
+  still counts in full however it was since spent or deducted. Check the
+  member's credit history before deducting, and do not deduct again. The part
+  beyond the hold-back clears only when the deduction reaches credit converted
+  from this document: that amount then moves into the held-back part, with no
+  **deducted in the app** entry for it. Converted credit is taken oldest
+  first, so a deduction can come off credit converted from another document;
+  that document is then listed as deducted in the app, and this entry stays.
+  Do not convert that other document again on the strength of it: the
+  deduction was for this entry's duplicate, and converting again would credit
+  the money twice.
+  Only a deduction of converted credit beyond the part is listed as deducted
+  in the app, and exactly that much can be converted again. #5682 is to give
+  these cases a lasting fix.
+
+The flags wait while credit is being returned to a document, and after a
+booking's use of it changes until the next refresh.
+
+Each entry clears by itself once Xero and the app agree again at a refresh,
+apart from the earlier-grant cases above that stay listed.
 
 **Needs attention.** Once credit backed by one of these documents exists, the
 app applies it to a booking's invoice in Xero when the member spends it, and
@@ -463,6 +729,60 @@ first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
 credit the app's records show still applied in Xero with nothing left to
 return it.
 
+### Card refunds missed before each one got a credit note
+
+A card refund on a bank transfer that the app never gave a credit note can
+still leave Xero showing the money as received. The booking repair lists each
+one that has no note of its own. It leaves out a refund the app has already
+noted. While a refund credit note for that payment can still be sent or
+retried (queued, running, waiting on a payment, or failed and still
+replayable, including a requeue), or while Xero has made a note the app has
+not recorded, the refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`,
+with no action. The finding names that operation and says to retry it, or
+mark it resolved, first. When the operation is one Xero already completed and
+the app has not recorded, do not retry it: mark it resolved. It does not
+create the note.
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+```
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` is a refund with no note of its own.
+Raise a credit note in Xero for the amount it names, against the invoice it
+names. Several refunds on one payment share what is still uncovered, oldest
+first, so the amounts together do not exceed it. One that has nothing left
+says to raise the older note first and run the dry run again. When it says the
+date falls in a locked period, date the note in an open period. Then record
+the note you raised. A plain `--apply` does not do
+this, and one run records one note. Pass the booking the finding names, and
+`--actor` as the member id of the person recording it. The missing-note
+finding names any other credit notes already on the payment. A note whose
+amount cannot be read is listed to be checked, with no action.
+`--apply` also applies every other safe action on that booking and sends
+queued Xero work, so read that booking's whole dry run first. Recording the
+note creates nothing in Xero:
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
+```
+
+Run the dry run again for that booking. That refund should no longer be listed.
+If apply says a refund note on the payment can still be sent or retried,
+nothing was recorded: check Xero for the note you raised, and run the dry run
+again once that operation finishes.
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+may already cover the refund, an older refund on the payment uses what is
+still uncovered, or a refund note on the payment can still be sent or retried
+(including one Xero made that the app has not recorded). A note for money paid
+another way counts, and so does a note recorded by hand that has no link. A
+note for a bank hand-back, or for a refund request, does not. Check the notes
+it names, or retry or mark the operation it names, before raising another.
+When it says to raise the older note first, do that and run the dry run
+again. A hand-back or a refund-request note does not hide a card refund that
+still has none of its own. The owner runs this in production. An agent never
+does. The same steps are in `docs/MAINTENANCE.md` under "Reconcile booking and
+Xero records".
+
 ### Manage auto-grouping (Xero member grouping)
 
 1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the
@@ -478,49 +798,79 @@ return it.
    or refreshing from Xero, never re-groups existing members automatically and
    invalidates any prior dry-run. For the full cutover procedure, follow the
    [Xero member grouping runbook](../XERO_MEMBER_GROUPING_RUNBOOK.md).
+2. **Groups by subscription category** (same page) puts members in an existing
+   Xero group by their subscription category this season, alongside the mode
+   and rules. Pick a group for each category you want grouped (Individual
+   covers members with no category); leave the rest on **No group**. Press
+   **Edit** first, and **Save** when done; **Cancel** drops the changes. The app
+   never makes, renames or deletes a Xero group: make the group in Xero first,
+   then use **Refresh from Xero** so it appears in the picker. A group a type
+   or age rule already uses is not offered. If a chosen group is deleted in
+   Xero, the card shows **Group no longer in Xero** and syncs of that
+   category's members fail until you choose another group. Saving moves nobody
+   straight away: run the dry run, check the **category add** lines, then the
+   bulk re-sync. After that, members move when their category changes,
+   including through **Set Subscription Category** in bulk. Clearing a group,
+   or deleting a category, leaves its members in that Xero group; remove them
+   in Xero if you need to. At the start of a new season, run the dry run and
+   bulk re-sync once members' new categories are set.
 
 ### Change the club's GST treatment
 
-The **GST / tax treatment** card on **Finance → Xero** shows how the club's
-prices are taxed on Xero documents and in the member-money journal: whether the
-club is GST-registered, the rate, and the Xero tax code. Prices members pay
-never change; only how much of each price is GST does.
-
-1. A Full Admin chooses **Edit**, sets the new treatment and a **Takes effect
-   from** date (tomorrow at the earliest), ticks the confirmation, and saves.
-   Other officers see the card read-only.
-2. A GST-registered treatment is checked against Xero's tax rates before it is
-   saved, so the tax code must be active in Xero and usable on revenue. If Xero
-   cannot be read, the change waits until the connection works. A
-   registration is saved even while the **Opening Credits** account is mapped
-   and **Exempt** has no usable rate; the health check then warns, and spent
-   opening credits wait until Exempt is mapped. On a card booking, the
-   booking's Xero invoice operation fails instead; retry it from the **Xero
-   Operations** list once Exempt is mapped.
-3. Bookings, subscriptions and entrance fees made on or after the date use the
-   new treatment. A booking already made keeps the treatment in force when it
-   was made for its whole life, including later edits, credit notes and
-   refunds; the card counts how many have nights after the date. A place in a
-   group booking takes the organiser's booking's treatment, as the group's
-   combined invoice does. Nothing already in Xero or the journal changes.
-4. A scheduled change can be cancelled before it starts. Saving and cancelling
-   are both in the audit log.
+The club's GST registration, rate and Xero tax code for each period are on
+**Finance → GST**, which **Finance → Xero** links to: see the [GST
+guide](gst.md). With Xero on, a GST-registered period whose rate or code
+changes is checked against Xero's tax rates before it is saved, so the tax code
+must be active in Xero and usable on revenue; if Xero cannot be read, the
+change waits until the connection works. A registration is saved even while
+the **Opening Credits** account is mapped and **Exempt** has no usable rate;
+the health check then warns, and spent opening credits wait until Exempt is
+mapped. On a card booking, the booking's Xero invoice operation fails instead;
+retry it from the **Xero Operations** list once Exempt is mapped.
 
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
-mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, the
-**Opening Credits** account is stored on the Xero account another mapping
-uses, or **Hut Fee Refunds** is mapped to an expense account and Xero says the
-tax code in force cannot be used on expenses. The account mapping refuses to
-save a shared **Opening Credits** account, so that warning appears only for
-mappings stored before the refusal existed; choose an account for **Opening
-Credits** that no other mapping uses. How
-it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
-It checks only today's treatment. Bookings made under an earlier treatment
-still use that treatment's tax code on their later edits, credit notes and
-refunds, so keep an earlier code active in Xero while such bookings remain:
-archiving it makes those documents fail in Xero.
+mapped tax category's rate has gone, the **Opening Credits** account is mapped
+while a GST-registered club has no usable **Exempt** rate, the **Opening
+Credits** account is stored on the Xero account another mapping uses, or **Hut
+Fee Refunds** or **Goodwill & Write-Offs** is on an expense account and Xero
+says the tax code in force cannot be used on expenses. The account mapping
+refuses to save a shared **Opening Credits** account, so that warning appears
+only for mappings stored before the refusal existed; choose an account for
+**Opening Credits** that no other mapping uses. How it works: [Tax
+treatment](../xero/ARCHITECTURE.md#tax-treatment).
+
+**The Goodwill & Write-Offs warning** (#5563). A goodwill credit note carries
+the club's own GST code onto the **Goodwill & Write-Offs** account, or onto the
+**Hut Fee Refunds** account while no goodwill account is chosen. The check
+warns when that account is an expense account and Xero says a tax rate goodwill
+notes can still carry (the same rates as refund notes) cannot be used on
+expenses: Xero would reject those credit notes. The warning names the account,
+and says when it is the Hut Fee Refunds account standing in. It only warns:
+no save is refused and no credit note is changed. One limit: a goodwill credit
+note takes the tax code in force when its grant was queued, but the check
+judges only the codes for refundable bookings and for today onward, so a grant
+queued under an earlier GST registration and retried after the club's
+registration changed is not checked.
+
+- If it names **Hut Fee Refunds**, map Hut Fee Refunds to a revenue account.
+  That clears the refunds warning beside it too.
+- If it names the goodwill account, choosing another does not clear it: every
+  account that mapping offers is an expense account. Ask your accountant which
+  account and tax rate goodwill should use. Until that is settled, clearing the
+  **Goodwill & Write-Offs** account sends goodwill to Hut Fee Refunds.
+
+The check reads the chart of accounts the app last stored, not Xero, so use
+**Refresh Xero reference data** on the mappings card after changing an account
+in Xero. It takes Xero's tax rates from the app's copy, which is up to 15
+minutes old; once the copy is older, the check reads the rates from Xero again.
+It says nothing about an account that chart does not list, or a line whose
+account comes from a Xero item.
+
+The tax code check looks only at today's treatment. Bookings made under an
+earlier treatment still use that treatment's tax code on their later edits,
+credit notes and refunds, so keep an earlier code active in Xero while such
+bookings remain: archiving it makes those documents fail in Xero.
 
 ### Map the club's tax categories (Xero Setup)
 
@@ -531,7 +881,7 @@ Xero organisation provides, so the app never assumes a Xero tax code:
 
 | Category | Where its Xero tax rate comes from | Used by |
 | --- | --- | --- |
-| Sales tax on income | The **GST / tax treatment** card above, read-only here | Bookings, subscriptions, fees and their credit notes |
+| Sales tax on income | The **Finance → GST** page, read-only here | Bookings, subscriptions, fees and their credit notes |
 | Sales tax on expenses | This card | Nothing yet |
 | Exempt | This card | A spent opening credit coded to the Opening Credits liability account |
 | Zero rated | This card | Nothing yet |
@@ -575,8 +925,8 @@ from a copy it keeps for up to 15 minutes (`CACHE_TTL_MS` in
 minutes after a rate is changed or archived in Xero, the app can still send a
 line with that rate. Once the copy is renewed, a line with that rate is no
 longer sent: it waits in the Xero queue or, on a card booking, the booking's
-invoice operation fails, as described above. This card, the **GST / tax
-treatment** card and the Xero health check also read a copy of that age, so
+invoice operation fails, as described above. This card, the **Finance → GST**
+page and the Xero health check also read a copy of that age, so
 they can take as long to show the change. A save does not use a copy: mapping
 a category on this card, saving a GST-registered treatment, and the Exempt
 check made when the **Opening Credits** account is saved each read Xero's
@@ -585,23 +935,40 @@ after you connect a different organisation it is not used.
 
 ### Resume the club's GST figures after Xero changed them
 
-A new booking invoice tells Xero the GST on each line, shared out from the
-club's own figure, so Xero's GST and the club's records agree to the cent. After
-each booking invoice is raised or updated, the app checks Xero kept it.
+A new booking invoice, a booking change's supplementary invoice and a booking
+change's credit note tell Xero the GST on each line, shared out from the club's
+own figure, so Xero's GST and the club's records agree to the cent. On a
+change, each line's GST is within a cent of that line's own GST at the club's
+rate; a change whose GST cannot be shared that way goes with Xero's
+own GST, and the app records why. After each one is raised (and each
+booking invoice updated), the app checks Xero kept it.
 
-If Xero changed the GST on any line, the app pauses: new invoices go to Xero
-without the club's GST figures and Xero works the GST out itself. **GST
-overrides paused** appears on the Finance dashboard and in the Xero health
-check, and the **GST overrides** card on **Finance → Xero** lists each invoice
-with the GST sent and the GST Xero holds on each line.
+A document can be sent twice: a first try that got no answer from Xero (a
+timeout, or Xero was down), then a second. If the two tries carried different
+GST figures (the first went while paused, say), Xero may be holding the first
+try's document, so its GST differing from the second try's does not by itself
+pause the overrides. For a booking change's invoice or credit note, a first
+try Xero refused does not count: the second is checked like any other.
 
-1. Open each listed invoice in Xero and check its GST.
-2. On the card, tick **I've checked these invoices in Xero** and write what you
+If Xero changed the GST on any line, the app pauses: new invoices and credit
+notes go to Xero without the club's GST figures and Xero works the GST out
+itself. **GST overrides paused** appears on the Finance dashboard and in the
+Xero health check, and the **GST overrides** card on **Finance → Xero** lists
+each flagged document by kind ("Invoice", "Supplementary invoice" or "Edit
+credit note") with the GST sent and the GST Xero holds on each line.
+
+1. Open each listed invoice or credit note in Xero and check its GST.
+2. On the card, tick **I've checked these in Xero** and write what you
    found.
 3. Choose **I've checked these, resume**. This needs finance edit access.
 
 Resuming changes nothing in Xero and re-sends nothing; the next new invoices
-carry the club's figures again. An invoice flagged after you opened the card
+and credit notes carry the club's figures again. Documents sent before this
+was released (#5473), or while paused, keep the GST Xero worked out, which can
+differ from the club's records by a cent or so a line; the app does not
+correct them. Check that treatment with the club's accountant.
+Combined group settlement invoices, refund notes and account-credit notes
+still let Xero work out their GST. An invoice flagged after you opened the card
 keeps the pause on until it is checked too. How it works:
 [The journal's GST on each line](../xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208).
 
@@ -615,7 +982,7 @@ keeps the pause on until it is checked too. How it works:
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
 | Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
-| GST / tax treatment | Schedule a change to GST registration, rate or Xero tax code from a future date | Full Admin only; checked against Xero; bookings already made keep their treatment |
+| GST (Finance → GST) | Record the club's GST periods, and where the GST on Stripe's fee is recorded | Full Admin only; on its own page, linked from here; checked against Xero; bookings already made keep their treatment; fee tax already in the journal stays as posted ([guide](gst.md)) |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
 | Members with no Xero contact | Dry run over unlinked members, then create or link in small batches | Finance edit to create; needs a Contact Sync first; schools and ambiguous rows are never acted on; the batch size is shown on the button |
@@ -625,12 +992,14 @@ keeps the pause on until it is checked too. How it works:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
+| Saving **Account mapping** says **Unknown membership type**, or that a membership type was deleted while you were editing | The save names a membership type that no longer exists: it was deleted or merged, in another tab or by another officer, after this page loaded | Reload the page and save again. The reloaded form has no cells for the deleted type, whose item codes went with it (#5628) |
 | Only the Connection panel shows | Xero is not connected | Click **Connect Xero**; the sync/health panels appear once connected |
 | Xero Setup's **Connect** step cannot confirm the organisation name | The one read that fetches the name failed — Xero was busy, briefly unreachable, or the authorisation is no longer accepted | The step now says which of those it was and what to do. **Xero needs re-authorising**: disconnect and connect again (no button is offered, because retrying cannot fix it). **Xero's daily limit reached**: the cap resets at midnight UTC (about midday in New Zealand); **Try again** is still offered, since the reset may land while you are on the page. **Per-minute limit / could not reach Xero**: press **Try again**. Each press makes at most one fresh call — nothing retries by itself, so it never spends Xero calls you did not ask for |
 | The Connect step says **your admin role cannot read the Xero organisation details** | Your role has no finance access | Ask a full admin to finish the step, or to give your role finance access. No **Try again** is offered, because it cannot help |
 | The Connect step says **your sign-in has expired** | The session went, not the permission — nothing is wrong with your role or with Xero | Sign in again (another tab is fine), then press **Try again**. Nothing entered in the wizard is lost |
 | The Connect step shows the organisation as **"the last organisation we saw"** rather than a green tick | The name came from cache because the live re-check failed — most often because the club revoked this app inside Xero's own **Connected apps** screen, which leaves the stored connection looking healthy | Treat the name as unconfirmed. Follow the warning above it: usually disconnect and connect again, re-authorising the app in Xero |
 | Operations/events are read-only ("… can view Xero operations but cannot retry…") | Your finance role is view-only | Ask a finance-edit admin |
+| The Xero check on System Health says **Goodwill & Write-Offs** is on an expense account and a tax rate **cannot be used on expenses** | A goodwill credit note carries the club's GST code, and Xero does not allow that rate on an expense account, so Xero would reject the note (#5563) | Follow [the Goodwill & Write-Offs warning](#change-the-clubs-gst-treatment): map **Hut Fee Refunds** to a revenue account if the warning names it; otherwise ask your accountant which account and tax rate goodwill should use. Until that is settled, clearing the **Goodwill & Write-Offs** account sends goodwill to Hut Fee Refunds, which removes the warning only if Hut Fee Refunds is on a revenue account |
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). It must be approved or paid, for the amount the box shows and the booking's Xero contact (the member's, or the organisation's), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
@@ -684,6 +1053,19 @@ as a financial change. A failed sync may have updated some records; retrying is
 safe. Finance view-only users see disabled controls; Finance edit is required.
 All scopes share an officer rate limit of three requests per minute and record
 an audit entry under Xero.
+
+On a booking, a refund note that Xero says does not exist (one raised in
+another Xero organisation before a reconnect, say) no longer fails the sync: it
+is listed as **Xero has no such note** with a **Retire** button. **Retire**
+opens a dialog naming the connected organisation; tick that it is the club's
+and the note is not in it, then confirm (you may be asked to sign in again).
+The app re-checks the connection and reads the note once more, then records
+the link as deleted and recounts the refunded total and refund-note cover as
+for a voided note. Retiring is final. An invoice Xero cannot find is named and
+passed over rather than failing the sync, and a retirement whose recount did
+not finish is listed again with **Finish recount**.
+Opening the dialog and retiring have their own limit of six requests a minute
+([runbook](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336), #5233).
 
 **Sync everything from Xero now**, on **Admin → Finance → Xero Sync**, runs the
 same bounded inbound cycle and credit-note sweep as the scheduler. Existing

@@ -99,26 +99,36 @@ function stopFor(error: unknown): RevivedReportStop | null {
   return null;
 }
 
+export const XERO_CONNECTION_CHANGED_MESSAGE = "The Xero connection changed; reopen the dialog.";
+
+/** #5233: the connection now names another tenant than the one the caller confirmed. */
+export class XeroCreditNoteReaderTenantChangedError extends Error {
+  constructor() { super(XERO_CONNECTION_CHANGED_MESSAGE); }
+}
+
 /**
  * The live reader. `budgetAllows` defaults to the app's deferrable-call budget
  * check, which leaves the last share of Xero's daily limit to the outbox and the
- * inbound sync.
+ * inbound sync. `expectedTenantId` (#5233) refuses a session for another tenant;
+ * `workflow` names another caller on the usage meter (the report's by default).
  */
 export function createXeroCreditNoteReader(
-  deps: { budgetAllows?: () => Promise<boolean> } = {},
+  deps: { budgetAllows?: () => Promise<boolean>; expectedTenantId?: string; workflow?: string } = {},
 ): CreditNoteReader {
   const budgetAllows = deps.budgetAllows ?? xeroDailyBudgetAllowsDeferrableCall;
+  const workflow = deps.workflow ?? REVIVED_REFUND_NOTE_REPORT_WORKFLOW;
   return async (creditNoteId) => {
     try {
       if (!(await budgetAllows())) {
         throw new RevivedReportStop("daily-limit", "The app's share of today's Xero calls is used up; run the report again tomorrow.");
       }
       const { xero, tenantId } = await getAuthenticatedXeroClient();
+      if (deps.expectedTenantId !== undefined && tenantId !== deps.expectedTenantId) throw new XeroCreditNoteReaderTenantChangedError();
       const response = await callXeroApi(() => xero.accountingApi.getCreditNote(tenantId, creditNoteId), {
         operation: "getCreditNote",
         resourceType: "CREDIT_NOTE",
-        workflow: REVIVED_REFUND_NOTE_REPORT_WORKFLOW,
-        context: `${REVIVED_REFUND_NOTE_REPORT_WORKFLOW}(${creditNoteId})`,
+        workflow,
+        context: `${workflow}(${creditNoteId})`,
         ...REVIVED_REPORT_READ_OPTIONS,
       });
       const note = response.body.creditNotes?.[0];
@@ -129,7 +139,7 @@ export function createXeroCreditNoteReader(
         updatedAt: xeroInstant(note.updatedDateUTC),
       };
     } catch (error) {
-      if (error instanceof RevivedReportStop) throw error;
+      if (error instanceof RevivedReportStop || error instanceof XeroCreditNoteReaderTenantChangedError) throw error;
       if (getXeroErrorStatusCode(error) === 404) return null;
       const stop = stopFor(error);
       if (stop) throw stop;

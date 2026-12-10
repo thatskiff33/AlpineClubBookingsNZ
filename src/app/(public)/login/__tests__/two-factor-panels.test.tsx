@@ -12,6 +12,8 @@ import {
   TwoFactorEnrollPanel,
   TwoFactorVerifyPanel,
 } from "@/app/(public)/login/two-factor-panels";
+import { ConfirmItsYouHost } from "@/components/confirm-its-you";
+import { recentAuthRefusalBody } from "@/lib/recent-auth";
 
 const replaceDocument = vi.fn();
 const originalLocation = window.location;
@@ -416,5 +418,105 @@ describe("Enter submits the code (#4952)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send email code" }));
     await screen.findByRole("button", { name: "Send another code" });
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/auth/2fa/email/send", expect.anything());
+  });
+});
+
+/**
+ * Setting up or enrolling a factor on a stale session opens "Confirm it's you"
+ * and, once the member confirms, sends the same request once more
+ * (INV-AUTH-008, #5585 review).
+ */
+describe("enrolment asks to confirm, then resends (INV-AUTH-008)", () => {
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  let refuse: string | null = null;
+
+  function json(body: unknown, status = 200) {
+    return new Response(JSON.stringify(body), { status });
+  }
+
+  beforeEach(() => {
+    calls.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method, body: init?.body });
+        if (url.includes("/api/auth/reauth")) {
+          return json(method === "POST" ? { ok: true } : { factors: ["PASSWORD"] });
+        }
+        if (refuse && url.endsWith(refuse)) {
+          refuse = null;
+          return json(recentAuthRefusalBody(), 403);
+        }
+        return json(url.endsWith("/totp/setup") ? setup : { recoveryCodes });
+      }),
+    );
+  });
+
+  // The open confirm request is module state; close a dialog a test leaves open.
+  afterEach(() => {
+    const cancel = screen.queryByRole("button", { name: "Cancel" });
+    if (cancel) fireEvent.click(cancel);
+  });
+
+  function renderPanel() {
+    render(
+      <>
+        <TwoFactorEnrollPanel callbackUrl={deepLink} />
+        <ConfirmItsYouHost />
+      </>,
+    );
+  }
+
+  async function confirmWithPassword() {
+    const password = await screen.findByLabelText("Password");
+    fireEvent.change(password, { target: { value: "lodge-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  }
+
+  function sentTo(suffix: string) {
+    return calls.filter((call) => call.url.endsWith(suffix));
+  }
+
+  it("resends the authenticator setup after the member confirms", async () => {
+    refuse = "/totp/setup";
+    renderPanel();
+
+    await confirmWithPassword();
+
+    expect(await screen.findByText(setup.secret)).toBeInTheDocument();
+    expect(sentTo("/totp/setup")).toHaveLength(2);
+  });
+
+  it("shows the refusal and no setup key when the member cancels", async () => {
+    refuse = "/totp/setup";
+    renderPanel();
+
+    await screen.findByLabelText("Password");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(setup.secret)).toBeNull();
+    expect(sentTo("/totp/setup")).toHaveLength(1);
+  });
+
+  it.each([
+    ["TOTP", "/enroll/totp", "Authenticator code"],
+    ["EMAIL", "/enroll/email", "Email code"],
+  ] as const)("resends the %s enrolment, same body, after the member confirms", async (method, route, label) => {
+    renderPanel();
+    await screen.findByText(setup.secret);
+    if (method === "EMAIL") fireEvent.click(screen.getByRole("button", { name: "Email" }));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "123456" } });
+    refuse = route;
+    fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+
+    await confirmWithPassword();
+
+    await screen.findByRole("heading", { name: "Save your recovery codes" });
+    const sent = sentTo(route);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.body).toBe(sent[0]?.body);
   });
 });

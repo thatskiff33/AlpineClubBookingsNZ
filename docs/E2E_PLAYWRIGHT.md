@@ -12,7 +12,8 @@ the demo seed (`prisma/demo-seed.ts`).
 | --- | --- | --- |
 | `e2e/booking-create-rate-isolation.spec.ts` | Booking-create retry isolation (#2599, Medium) | Provider-independent real-route proof: unauthenticated attempt/retry probes stop at the auth boundary only after the production `bookingCreate` limiter runs, and read-only snapshots prove each exact synthetic-IP key advanced in the shared PostgreSQL `RateLimitCounter` store rather than the in-process fallback. Run before the waitlist and whole-lodge specs on the same prepared isolated stack. |
 | `e2e/shared-network-sign-out.spec.ts` | Shared-network sign-in budget (#4917) | From a private synthetic address, a signed-in member spends the address sign-in budget with credential POSTs until one answers 429 with `ADDRESS_THROTTLED` and `Retry-After`. Log out still ends the session, and a password sign-in from that address shows the network wait. A retry takes a fresh address |
-| `e2e/passkey-second-factor.spec.ts` | Passkey as a second sign-in step (#4617) | Profile saves a passkey through a virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`, ctap2, internal transport, user verification, resident key, automatic presence). Sign out, then password and "Use your passkey", then the confirm-it's-you dialog uses the same passkey. The authenticator is attached before registration |
+| `e2e/passkey-second-factor.spec.ts` | Passkey as a second sign-in step (#4617); officer sign-in (#4620) | Profile saves a passkey through a virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`, ctap2, internal transport, user verification, resident key, automatic presence). On a fresh database Pip's sign-in enrols the authenticator app, which proves nothing, so **Add passkey** opens "Confirm it's you" and the spec answers it by hand with Pip's app code: exactly one replay of the registration start. Sign out, then password and "Use your passkey", then the confirm dialog uses the same passkey. A second test turns the club-wide `twoFactor` module off for its own run (an `afterEach` with fresh contexts turns it back on, the stack's baseline, and deletes the account): a dedicated Treasurer in grace adds a passkey with a password sign-in, is then challenged for that passkey alone at sign-in, and "Confirm it's you" offers the passkey and no code or password field. The authenticator is attached before registration. A third journey uses its own address (`10.50.61.46`): register on the profile, sign out, and **Sign in with a passkey**, with the same authenticator flags, and land past `/login` without `/login/verify` |
+| `e2e/officer-sign-in.spec.ts` | Officer sign-in (#4620, Critical) | A member signs in and opens the dashboard, bookings and profile with no "Confirm it's you" dialog and no request to `/api/auth/reauth`, and a listed admin route answers them by role. A stale stored E2E_ADMIN sign-in resets a dedicated officer's factors: the dialog opens, **Cancel** leaves the refused first attempt as the only request, and answering by hand sends one proof and exactly one replay; the officer's old session has ended and their next sign-in goes to set-up with the app or a passkey only. A dedicated member on an emailed code is made a Treasurer one day into grace and sees the grace banner and the profile security card; with grace over every page sends them to set-up, and after a fresh emailed-code sign-in they add the app and reach the admin dashboard. Dedicated accounts are created and deleted per attempt (`e2e/helpers/officer-fixtures.ts`, `E2E_DATABASE_URL`) |
 | `e2e/two-factor-login.spec.ts` | Global two-factor enforcement (Critical) | Forced TOTP enrollment on first login, recovery codes, protected-route gating for unverified sessions, wrong-code rejection, TOTP re-login, single-use recovery codes; successful product actions must render the Payments heading or the protected **Confirm member details** dialog with its **Save and continue** or **Confirm details are correct** control (#4246) |
 | `e2e/two-factor-email.spec.ts` | Global two-factor enforcement — email method (Critical) | Forced **email-code** enrollment on first login (send → capture the emailed code from the mailpit SMTP capture → enroll → recovery codes), then an email-code re-login that rejects a wrong code and accepts the emailed one. The code is read back over mailpit's HTTP API (`e2e/helpers/mailpit.ts`); no live mail provider is used. Enrollment Continue and accepted verification must render the member dashboard |
 | `e2e/two-factor-navigation.spec.ts` | Two-factor completion navigation (#4060, High) | Dedicated `USER` + `LODGE` and actual `LODGE`-only accounts drive enrollment Continue and valid TOTP verification in a fresh context directly. Assert the protected member dashboard or lodge kiosk without corrective navigation, fixed sleeps or URL-only completion. Each attempt recreates and finally removes its own synthetic accounts through the explicit `E2E_DATABASE_URL` isolated-stack contract; shared personas are untouched |
@@ -22,7 +23,8 @@ the demo seed (`prisma/demo-seed.ts`).
 | `e2e/locked-out-pickup-and-pay.spec.ts` | Locked-out pick-up-and-pay (#2779, Critical) | The journey the owner ruled the `HARD_BLOCK` payment-path asymmetry exists to serve (11 Aug 2026). The club is put into **Stop them booking** with the Xero module on — both snapshotted and restored in `afterAll`, because the lockout is inert while Xero is off and the mode gates every other spec's bookings. `lyle-lockedout@demo.alpineclub.test` is refused their own booking with 403 `SUBSCRIPTION_REQUIRED`; the admin then saves a **priced** on-behalf draft for them; the member's dashboard shows it labelled "Saved for you by the club" with a **Review & pay** control, and the booking page states both the pay control and the 72-hour deletion deadline; finally `create-payment-intent` admits that same still-unpaid member and the booking moves to `PAYMENT_PENDING`; the member's own draft list carries it at the price the admin quoted. The closing card charge is Stripe-gated and skips without test-mode keys. The pay step itself runs in BOTH modes and proves the admission in both, but the response it asserts is provider-shaped: 200 with a `clientSecret` where genuine test-mode keys are configured, and — where they are not, which is every fork's CI, since GitHub never hands a fork's `pull_request` run the repository secrets (#2820) — the post-admission provider failure (500, with the booking already moved to `PAYMENT_PENDING`, because the pay transaction commits before Stripe is called). Any refusal shape still fails the test. Window base index 28 (attempts 28 / 44 / 60), asserted disjoint from every other spec by `src/lib/__tests__/e2e-stay-window-disjointness.test.ts`. |
 | `e2e/stripe-payment.spec.ts` | Stripe payment success/failure (Critical) | In-wizard step-4 card payment with Stripe test cards: `4242…` confirms the booking and the paid booking occupies its beds; `4000 0000 0000 0002` declines and leaves it payable. **Skips unless genuine Stripe test-mode keys are configured** |
 | `e2e/admin-roles.spec.ts` | Role boundaries (High) | One persona per bundled access role (ADMIN_READONLY, ADMIN_BOOKINGS, ADMIN_MEMBERSHIP, ADMIN_CONTENT, FINANCE_USER, FINANCE_ADMIN, LODGE). Each asserts an in-area page renders and an out-of-area page is blocked (redirect), per the authoritative matrix in `src/lib/admin-permissions.ts` and the `/finance` (finance-auth) and `/lodge` (kiosk) gates |
-| `e2e/admin-hubs.spec.ts` | Admin hubs (#4814, High) | **Skipped until `ADMIN_HUBS_LIVE` is true** (C18 #4815). Every static, menu-listed page that has moved answers 307 from its old URL to its hub URL with `?hub=1` kept and no second admin redirect (one test per page, generated from `ADMIN_PAGES`), a tripwire per hub other than Home fails if the hub has no moved page, and each retired page's URL lands on `retiredAdminPageHref` in one hop. Each seeded admin persona and the Full Admin see exactly their row of the per-role hub table C14's unit test pins; the Treasurer is given Content Manager for one test (removed in `finally`) and switches between the two menus. The Preview as role check is a `test.fixme` until C15 (#4812) builds the preview control. Ctrl/Cmd+K opens **Search admin features**; the Full Admin reaches Page Content from it, and a Content Manager's search for "Payments" gets **No matching admin pages.** Every other spec asks the registry for the admin addresses it expects, through `adminUrlPattern(adminHref(…))` for a page URL and `adminHrefPattern(adminHref(…))` or `a[href^="${adminHref(…)}"]` for a link (`e2e/helpers/admin-url.ts`), so none names an admin path by hand. Their first run with the hubs on is C18's (#4815) |
+| `e2e/admin-hubs.spec.ts` | Admin hubs (#4814, High) | **Skipped until `ADMIN_HUBS_LIVE` is true** (C18 #4815). Every static, menu-listed page that has moved answers 307 from its old URL to its hub URL with `?hub=1` kept and no second admin redirect (one test per page, generated from `ADMIN_PAGES`), a tripwire per hub other than Home fails if the hub has no moved page, and each retired page's URL lands on `retiredAdminPageHref` in one hop. Each seeded admin persona and the Full Admin see exactly their row of the per-role hub table C14's unit test pins; the Treasurer is given Content Manager for one test (removed in `finally`), switches between the two menus, and the palette still finds Payments while the Content Manager menu shows. A Full Admin previews as Content Manager on Club Identity: the menu narrows, a `PUT /api/admin/club-identity` is refused with 403 **Preview is view only** (its empty body would be a 400, so a missed refusal writes nothing), Edit is disabled, and Exit restores the full menu and Edit. For each persona, every command palette entry (its `href` read from cmdk's `data-value`) answers 200 with no redirect, the persona's hand-written must-offer pages are each listed once and its must-refuse pages are not found by search, a search matching nothing shows **No matching admin pages.**, and choosing one lands on `adminUrl(id)` and waits for the page's title and heading; a retired page's old name opens its merged page's tab. Every other spec asks the registry for the admin addresses it expects, through `adminUrl(id)` (or `adminUrlPattern(adminHref(…))` with a query) for a page URL and `adminHrefPattern(adminHref(…))` or `a[href^="${adminHref(…)}"]` for a link (`e2e/helpers/admin-url.ts`), so none names an admin path by hand. `src/lib/__tests__/admin-url-census.test.ts` enforces this for every `toHaveURL`, `waitForURL`, `[href…]` selector, `toHaveAttribute("href", …)` and matcher on `expect(<x>.url())`; indirect forms such as `new URL(page.url()).pathname` or a URL held in a variable are not scanned. Their first run with the hubs on is C18's (#4815) |
+| `e2e/admin-hubs-off-state.spec.ts` | Admin hubs, switch off (#4814) | **Runs while `ADMIN_HUBS_LIVE` is false**, skipped once C18 (#4815) flips it. For each hub but Home, the first moved static page the Full Admin can open with no module switched on (chosen from `ADMIN_PAGES`) renders at its old URL with a 200 and no redirect, and its hub URL answers 307 back to the old URL with `?hub=1` kept |
 | `e2e/waitlist.spec.ts` | Waitlist / force-confirm / offer (High) | Member is refused a seeded-full night and joins the waitlist (WAITLISTED); admin force-confirms it off the waitlist (overbook branch) through `/admin/waitlist`; member accepts a seeded, non-expired offer through the offer card; the admin waitlist surfaces offer + expiry state |
 | `e2e/double-bed-sharing.spec.ts` | Partner relationship and reviewed bed-allocation removal (#1742, #2594, High) | Partner declaration/admission and shared-double placement. S4 previews then applies removal through the production `POST`/`PUT /api/admin/bed-allocation/allocations/removal` boundary and proves the surviving second occupant is promoted to primary. This is the production-stack shared-double consequence proof; stale refresh and permission affordances remain in focused component/route suites. |
 | `e2e/bed-allocation.spec.ts` | Admin bed allocation, reviewed moves, booking confirmation, and reviewed removal (#2252, #2366, #2594, #2595, High) | Approves and allocates the seeded Ken booking, then proves every move entry point uses the reviewed confirmation seam. A pointer drop opens the dialog without writing, switches to **This person on this booking**, shows the exact changing/unchanged/total counts and approval consequence, and sends the typed scope plus preview digest only after confirmation while preserving the original lodge nights. A keyboard drop opens the same dialog, Cancel writes nothing and restores focus, and the chip menu can confirm a current-bed person-scope all-noop without changing placement or approval. The reviewed-removal journey opens the shared dialog from Reset, the chip menu, a pointer drop to the unallocated bucket, and booking detail; applies an approved person-wide removal with auto-allocation enabled; proves no replacement; and restores the exact guest-nights and approvals. Retry cleanup repairs a killed worker's placement and approval state through product APIs. |
@@ -172,7 +174,9 @@ pnpm run test:e2e                       # prepare stack + run suite
    `PUT /api/admin/modules`) and restores them, so the rest of the suite keeps
    the default card-payment flow.
 3. Builds (unless `E2E_SKIP_APP_BUILD=1`) and starts the staging app on
-   `STAGING_HTTP_PORT` (default 3001), waiting for `/api/health/ready`. The app
+   `STAGING_HTTP_PORT` (default 3001), waiting for `/api/health/ready`. The
+   port listens on `127.0.0.1` only unless `STAGING_HTTP_BIND` says otherwise;
+   Playwright runs on the same machine, so the suite never needs it. The app
    depends on the **mailpit** SMTP capture container, so it starts alongside the
    app (see "Email capture" below).
 4. Runs `playwright test` with `E2E_BASE_URL` pointed at the staging app and
@@ -481,13 +485,23 @@ A run used to take ~29 minutes: each of the two E2E jobs built the app image
 
 | Job | What it does |
 | --- | --- |
-| `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Turbopack's build cache (`.next/cache`, a BuildKit cache mount in the `Dockerfile`) is restored from the last push to `main` before the build and, on a push, saved after it (`scripts/ci/next-build-cache.sh`). The Docker layer cache is exported only after the upload, so the shards do not wait for it |
+| `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Its `next build` skips Next's own type check (the `SKIP_BUILD_TYPECHECK` build argument, #5675), because the required `Typecheck` and `Production build` jobs check the same types ([below](#the-test-image-skips-nexts-type-check-5675)). Nothing is carried between runs but the Docker layer cache, which is exported after the upload and only on a push (to `main` or an `epic/**` branch; #5675): the matrix shards wait for this whole job to end, so on a pull request no step follows the upload |
 | `E2E seeded database` | in parallel: migrates, runs the single-lodge seeds and dumps the result with its club day (`scripts/e2e-stack.sh snapshot`). It holds **no secrets**: the dump is downloadable from a public repository, so Stripe test credentials are seeded on each runner after the restore |
-| `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/3`, with `pre-setup`), then requires `E2E shard (2/3)` and `(3/3)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
-| `E2E shard (2/3)`, `(3/3)` | the other two thirds of the `chromium` spec files, each on its own stack |
+| `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
+| `E2E shard (2/4)` to `(4/4)` | the other three quarters of the `chromium` spec files, each on its own stack (four shards since #5671) |
 | `E2E multi-lodge` | **required check.** Runs the `multi-lodge` project itself, on the restored database plus the second-lodge seed |
 
 Every browser job runs one composite action, `.github/actions/e2e-run`: load the image, restore the dump (`E2E_DB_SNAPSHOT`, which also sets the snapshot's club day), prepare, run, summarise flaky tests ([Flaky tests in CI](#flaky-tests-in-ci)), report, tear down. The two required jobs may not use `needs:`: GitHub counts a skipped required check as passing. So they start at once and wait in a step for this run's two artifacts (`scripts/ci/wait-for-run-artifacts.mjs`), failing at once if the image or database job fails. They do not idle: an earlier layout had them only poll, which held two runners for the whole run and, under the account's concurrent-job cap, left shards queued for 25 minutes.
+
+**Read the two required jobs' times with that wait in mind** (#5671). They
+start with the image build and wait for it inside their run step, so their job
+time includes the build: about 10 minutes of a 21-minute `Playwright E2E` and
+of a 17-minute `E2E multi-lodge` in the runs of 2 Dec 2026. The shard matrix
+starts only once the image exists. Compare each job's end with `E2E app
+image`'s end: in the newest of those runs shard 1's own slice ended before
+shards 2 and 3, and across ten runs `E2E multi-lodge` ended 2 to 8 minutes
+after the image, well before the slowest shard. The slowest single-lodge
+shard sets when the run ends.
 
 Each shard has its own stack and database, so `workers: 1` still means nothing
 interleaves on a database. Every shard runs `setup`. `pre-setup` runs only in
@@ -496,8 +510,14 @@ used: it keeps the `setup` → `chromium` → `pre-setup` dependency chain whole
 which put all 203 tests in shard 1. `scripts/ci/e2e-spec-shard.mjs` deals the
 spec files itself instead, applied as the project's `testMatch`: longest first,
 each to the shard with the least time so far, using the measured seconds in
-`scripts/ci/e2e-spec-durations.mjs` (shard 1 starts charged for `pre-setup`). A
+`scripts/ci/e2e-spec-durations.mjs` (shard 1 starts charged for `pre-setup`;
+the recorder skips `mobile` lines, so their time lands in the `pre-setup`
+figure and, once the file is next refreshed, shard 1 is charged for its phone
+pass too). A
 spec with no measurement is dealt as the median, so a new spec needs no entry.
+`scripts/ci/e2e-spec-census.test.ts` loads this config with each browser
+job's env and arguments from `e2e.yml` and proves every spec under `e2e/` runs
+exactly once per run (the `mobile` pass once more, in one job).
 When the shards drift apart, refresh the measurements from a green run:
 
 ```bash
@@ -515,7 +535,7 @@ The skip is a step condition, never a job-level `if:`, so each required check
 still reports a real result (`CONTRIBUTING.md` → "Branch protection").
 
 Locally nothing changes: `pnpm run test:e2e` prepares, seeds and runs the whole
-suite on one stack. To reproduce one CI shard, set `E2E_SHARD=2/3` on the run.
+suite on one stack. To reproduce one CI shard, set `E2E_SHARD=2/4` on the run.
 
 **Re-run all jobs, not just the failed ones.** A partial re-run reuses the
 first attempt's seeded database and its club day, and its artifacts expire
@@ -548,6 +568,31 @@ bug (#1628). A red run blocks a (non-admin) merge exactly like `Playwright
 E2E`; check its log and its `playwright-report-<run>-multi-lodge` artifact when
 it goes red. It stays a separate job so the second-lodge seed never reaches
 the single-lodge stack the main suite asserts on.
+
+### The test image skips Next's type check (#5675)
+
+The `E2E app image` job's `next build` does not run Next's own type check. Both of its builds (the one that loads the image, and the push-only rebuild that exports the layer cache) pass `SKIP_BUILD_TYPECHECK=1`. The `Dockerfile` declares that build argument empty and directly before the build step, so every layer before it has the same cache key whether the argument is set or not. `next.config.ts` sets `typescript.ignoreBuildErrors` only for the exact value `1`, which makes Next log "Skipping validation of types" (`build/type-check.js` in the installed `next`).
+
+This change adds one difference between the test image's build and the shipped image's. Others already existed: the test image's builds pass no `GIT_COMMIT_SHA` or `KNOWLEDGE_BUNDLE_OBSERVED_AT`, which the publish build does, so the test image carries the placeholder knowledge bundle. The published image, the image security gate, `e2e-rollover-proof.yml`, `Production build` and any other Docker build, which passes no `--build-arg SKIP_BUILD_TYPECHECK`, leave it unset and still type check. A type error no longer fails the `E2E app image` job. It still fails `Typecheck` (`next typegen`, then `tsc` on the app, test and e2e projects) and `Production build` (a full `next build`), both of which `verify` requires, so it still blocks the merge. The skip changes no compiled code: the check produces none, and Next still validates `tsconfig.json` and writes `next-env.d.ts`. The resolved config Next writes into the build output does record `ignoreBuildErrors: true`, which nothing reads after the build.
+
+"The same types" has two conditions, and both are pinned:
+
+- The Docker build context leaves some paths out (`.dockerignore`: `e2e`, `playwright.config.ts`, `scripts/e2e-contracts`). A file in the app project that needed one of them would type check in the full checkout of `Typecheck` and `Production build` and fail only in an image build, which is where #4466 broke. `src/lib/__tests__/typecheck-project-coverage.test.ts` reads `.dockerignore` and fails if any tracked file in the app project's program, imported or not, lies under an excluded path.
+- `Production build` shows from its own build log that the check was not skipped and that it finished. Its `Build` step pipes `pnpm run build` through `tee` and runs `scripts/ci/check-build-type-checked.sh`, which fails if the log says "Skipping validation of types" or never says "Finished TypeScript in". Tests cannot see a condition on production mode, because Vitest runs with `NODE_ENV=test` and `next build` does not, so the log is the check. The log does not show that the check read the app: Next prints "Finished TypeScript in" even when it is given no files. `next.config.ts` is therefore pinned to name `ignoreBuildErrors` once and `tsconfigPath` not at all, outside comments.
+
+Limits. Next loads `.env.production.local`, `.env.local`, `.env.production` and `.env` before it evaluates `next.config.ts`, and a variable already in the shell wins over them. A `SKIP_BUILD_TYPECHECK=1` in one of those files, or exported in a shell, would skip the check in a `pnpm run build` run on that machine. A Docker build never reads those files (`.dockerignore` excludes `.env` and `.env.*`), and the `Dockerfile` argument comes only from `--build-arg`. Nothing in the repository sets it outside `e2e.yml` (pinned in `scripts/ci/e2e-image-skips-typecheck.test.ts`), and it is in no settings list. A club that builds on its own server keeps its type check unless it sets the variable itself.
+
+What was measured on 4 Dec 2026 (runs 47169678957 and 47174826889, on a throwaway branch since deleted), to decide whether any cache is worth carrying. Fourteen builds: twelve on three runners, then two on a fourth.
+
+- Three runners, four builds each of the `Dockerfile`'s build stage: cold, whole cache, whole cache after a two-file edit, and the type checker's build file only. No cache made a build faster. Compile was 104 to 138 s and type check 88 to 119 s (measured, 4 Dec 2026).
+- One runner, two builds: cold 94 s compile and 79 s type check; same commit with the whole cache 92 s and 84 s (measured, 4 Dec 2026). After the first build the cache held 1.7 GB of Turbopack data and a 1.7 MB type checker build file. The build file was byte-identical after both builds (7,804 files, none changed), so the second type check had nothing new to check and took as long.
+- Each build spent about 22 s writing to the filesystem cache (measured, 4 Dec 2026).
+- Runners differed by about 30 per cent for the same commit (compile 92 to 138 s, measured, 4 Dec 2026), more than any cache effect looked for.
+- Across all fourteen builds, with or without a cache, the type check took 79 to 119 s (measured, 4 Dec 2026). The four cold builds took 90, 117, 111 and 79 s. The measurement's own summary of the `next build` step is rounded, not measured: about 220 s of the image job, roughly 95 to 140 s of compile and 80 to 120 s of type check.
+
+In real CI runs the type check took 17 to 67 s in the seven runs that had a type checker build file, and 88 and 126 s in the two that did not (the measurement gives no dates for these). So neither cache made any build faster in the test, but the test did not reproduce that gap: it rebuilt the whole build stage on a fresh builder each time, which CI does not always do, and which difference matters is not found. In the like-for-like test the cache did not repay its restore: restore and seed took 81 to 90 s a run on 2 Dec 2026 (the whole 3.5 GB cache). The exception is the run of #5687 on 3 Dec 2026, where restore and seed took 36 s and the compile 53 s, the one run in the earlier measurements that suggested the cache pays. The 3.5 GB carry is gone, and the carry of the type checker's build file (`.tsbuildinfo`, with `scripts/ci/next-build-cache.sh`) went in this change too: with no type check in the image build, it has nothing to speed up. The decision to skip the check does not rest on the cache figures. It rests on the same types being checked by two required jobs.
+
+The expected saving on every browser-test run is the type check's own time, between 17 s (the shortest of the seven real runs that had a build file) and 119 s (the longest of the fourteen builds). That whole range is an estimate until runs after this change measure it. The job's log must show "Skipping validation of types" and "Finished TypeScript config validation in" (not "Finished TypeScript in"), and `Production build`'s log must still show "Finished TypeScript in", which its own step now enforces (that the check was not skipped and finished, not that it read the app). `scripts/ci/e2e-image-skips-typecheck.test.ts` pins both directions: the two builds set the argument with identical arguments, the `Dockerfile`'s default is empty and directly before the build, no other workflow, script or settings file sets it, and the required jobs still type check, with the guard's shell run against sample logs. `src/lib/__tests__/next-config-skip-typecheck.test.ts` pins `next.config.ts` for each value.
 
 ## Harness stability (keep-alive socket race)
 
@@ -1150,6 +1195,107 @@ an accepted code. The record is safe without a lock only because one sign-in
 runs at a time (`workers: 1`); raising the worker count needs a cross-process
 lock around it. The cost is real time: a persona signed in three times within
 half a minute waits for the third.
+
+### 11. A stored admin sign-in is stale, and only an officer confirms it (issue #4620)
+
+Officer sign-in is on. Every route in `STEP_UP_ROUTES`
+(`src/lib/step-up-routes.ts`) refuses a session whose last proof is more than
+five minutes old with a typed 403, and a page that calls it through
+`fetchWithRecentAuth` opens "Confirm it's you" and sends the request once more
+after the proof. The admin sign-in `auth.setup.ts` stores is older than that
+for nearly every spec. Adding or removing a sign-in factor asks the same of
+every member who already holds an app or a passkey.
+
+- **A browser flow** that clicks into a listed route opts in with
+  `answerConfirmItsYou(page, email)` from `e2e/helpers/auth.ts`, right after
+  the admin page is created. It answers the dialog with the stored
+  authenticator code whenever it opens, for the rest of the test, and does
+  nothing if it never opens.
+- **A direct request** (`page.request`, a context's `request`, or
+  `playwright.request.newContext`) calls `proveRecentAuth(target, email)` just
+  before the listed call. It accepts a page or a request context, so the module
+  helper (`setModuleSettings`, `overrideModules`) and `resetXeroSetupWizard`
+  prove for themselves. A proof younger than a fifth of `RECENT_AUTH_WINDOW_MS`
+  (one minute of five) is reused, so at least four fifths of the window remain
+  when it returns; a test that runs longer calls it again.
+  A spec that waits for the listed request's response proves first, so the
+  response it waits for is not the refusal.
+- **Officers only.** Both helpers refuse any email outside the closed
+  `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN and the Membership Officer).
+  Never install one for a member: a member never sees the dialog on member
+  pages (only before changing a factor they hold), and
+  `officer-sign-in.spec.ts` asserts that on the member's own pages (no dialog,
+  no request to `/api/auth/reauth`). A helper on a member page would hide that
+  regression.
+- **Private address buckets.** `/api/auth/reauth` shares the two-factor
+  limiter (10 a client address in 10 minutes). Both helpers send the proof from
+  a private address for this test attempt (`10.241.0.0/16`, from the test id
+  and worker index, so a retry gets a fresh one). A spec that answers the
+  dialog by hand calls `routeReauthPrivately(page)`, which routes only the
+  dialog's requests; the booking-create isolation census refuses a blanket
+  `setExtraHTTPHeaders` outside `submitLoginForm`.
+- **A first sign-in proves nothing for a factor change.** A sign-in that
+  enrols the app writes no proof time, and a password writes one only when no
+  stronger factor is owed. A spec that relies on a fresh sign-in being a proof
+  checks how it signed in (the passkey spec reads `twoFactorEnabled` before
+  signing Pip in) rather than assuming.
+- **Testing the dialog itself** is done by hand, without the helpers. The
+  stored admin sign-in can still be inside its five minutes when a spec runs
+  soon after the setup project, so `officer-sign-in.spec.ts` waits until the
+  session's `lastAuthenticatedAt` (from `/api/auth/session`) is past the window
+  before it acts. It usually returns at once.
+- **Officer states on their own accounts.** Grace, expired grace, a reset and
+  a passkey-only officer are reached on accounts the spec creates per attempt
+  and deletes (`e2e/helpers/officer-fixtures.ts`), never on a seeded persona
+  another spec signs in. Only the account, its roles and its grace stamp are
+  written to the database; factors come through the product's own screens,
+  because the two-factor secret census pins every writer of those columns.
+
+### 12. A session refresh can restore the cookie after it was cleared
+
+`/login` redirects a visitor who still has a session. Once a passkey-only
+officer saves a passkey, the next session read records that the passkey is
+now owed and that the password no longer counts as the proof. The read that
+sends the updated cookie is `GET /api/auth/session`: its handler runs
+`refreshSessionToken` and re-signs the session cookie onto the response.
+`SessionProvider` (`src/components/app-providers-client.tsx`) sends that GET
+when it has no client session yet, and again when the tab becomes visible.
+The profile's `router.refresh()` after the save does not send it. A
+server-component `auth()` drops `Set-Cookie`; `src/lib/session-refresh.ts`
+notes that a bare `auth()` never saves the token until the session endpoint
+re-encodes it. Passkey registration does not call `updateSession`
+(`src/lib/auth.ts`). The proxy's only `Set-Cookie` writers are the signed-in
+hint and the family-invite return address, and neither is this session. The
+refresh is the product doing what it should. The harness has to be anonymous
+before it reads the sign-in form.
+
+`submitLoginForm` used to clear cookies and then `goto("/login")`. The
+accessibility fixture scans the current page *before* `goto` navigates, and
+under load that scan lasts long enough for the refresh to apply `Set-Cookie`
+in the gap. The login request then carries the restored session, the server
+redirects to the passkey challenge, and `#email` is not on the page. The wait
+for it had no timeout of its own, so the failure was the test budget:
+`waiting for locator('#email')` until 180s, on all three attempts of E2E run
+48008889029 and on the retries of run 48021894078. One attempt of the second
+run got through the form, then called the confirm hook before hydration, and
+`window.__PW_CONFIRM__.open` was not assigned yet (`confirm dialog is not
+mounted`). The details dialog and the grace stamp were already settled; this
+is the refresh overlapping the scan.
+
+- **Leave the app, then clear cookies, then open `/login`.** `submitLoginForm`
+  does this. The blank page has no session refresh left to run, and the scan
+  on the way to `/login` finds a non-http URL and returns, so nothing can
+  `Set-Cookie` between the clear and the login request. The hop stays on the
+  same page, so a virtual authenticator attached to it remains. The email
+  wait is 15s and names the URL it landed on. It says the visit was redirected
+  only when that URL is an http page other than `/login`.
+- **Wait until the confirm host has attached `open`.** The host is in the root
+  layout and assigns the hook in an effect, after hydration. The URL and the
+  absence of the details dialog both pass on a streaming shell.
+  `passkey-second-factor.spec.ts` waits for the function with
+  `page.waitForFunction` inside the open, so a navigation that replaces the
+  page retries the wait, and still asserts that confirming with the passkey
+  is what lets the officer through.
 
 ### What is deliberately NOT the fix
 

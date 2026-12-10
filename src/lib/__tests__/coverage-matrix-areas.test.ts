@@ -24,7 +24,7 @@ const rows = MATRIX.split("\n").flatMap((line) => {
   return match ? [{ area: match[1], permission: match[2].trim() }] : [];
 });
 
-/** Each registered page's old top-level directory: `/admin/<area>/...`. */
+/** Each registered page's old top-level directory, including each hub root, which is a landing. */
 const registeredAreas = Array.from(
   new Set(
     ADMIN_PAGES.map((page) => page.oldPath.slice("/admin/".length).split("/")[0]),

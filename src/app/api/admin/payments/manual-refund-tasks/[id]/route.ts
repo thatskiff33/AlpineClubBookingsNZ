@@ -25,7 +25,10 @@ import {
 import { clubFormatValues } from "@/lib/club-format-server";
 import { bankRefundVoidAnswerBodySchema, bankRefundVoidAnswerMessage, prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterCompletion } from "@/lib/bank-refund-void-answer";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
+import { dismissHandBackWithReason } from "@/lib/manual-refund-task-dismiss-reason";
+import { HAND_BACK_DISMISS_REASONS } from "@/lib/manual-refund-task-dismiss-reason-copy";
 
+const revalidateRefundTaskPages = () => { revalidateAdminPage("payments"); revalidatePath(BOOKING_DETAIL_ROUTE_PATTERN, "page"); };
 const noteField = z.string().max(MANUAL_PAYMENT_NOTE_MAX).optional().nullable();
 // Explicit confirmation so closing a money task is never a single-click
 // accident, matching the mark-paid route.
@@ -99,6 +102,9 @@ const bodySchema = z.discriminatedUnion("resolution", [
       resolution: z.literal("dismissed"),
       note: noteField,
       confirmed: confirmedField,
+      /** #5355 (`INV-PAY-175`): a bank or cash hand-back's reason, which the door checks under its locks; and, for "paid another way" only, cash or bank. */
+      dismissReason: z.enum(HAND_BACK_DISMISS_REASONS).optional().nullable(),
+      handedBackInCash: z.boolean().optional().nullable(),
     })
     .strict(),
 ]);
@@ -182,6 +188,16 @@ export async function POST(
     // #4162: the "already in Xero" answer reads Xero HERE, before the completion's transaction, so no lock is held across it.
     const voidAnswer = parsed.data.resolution === "completed" ? parsed.data.bankRefundVoidAnswer : null;
     const bankRefundVoidAnswer = voidAnswer ? await prepareBankRefundVoidAnswer({ taskId: id, answer: voidAnswer, format }) : null;
+    // #3536, #5355 (`INV-PAY-175`): only "already paid another way" says how the money went back; a reason takes its own door.
+    if (parsed.data.resolution === "dismissed" && parsed.data.handedBackInCash != null && parsed.data.dismissReason !== "paid-another-way") {
+      return NextResponse.json({ error: "Only an answer of already paid another way says how the money went back." }, { status: 400 });
+    }
+    if (parsed.data.resolution === "dismissed" && parsed.data.dismissReason) {
+      const answered = await dismissHandBackWithReason({ taskId: id, reason: parsed.data.dismissReason, note: parsed.data.note ?? null,
+        handedBackInCash: parsed.data.handedBackInCash ?? null, actingMemberId: guard.session.user.id }, format);
+      revalidateRefundTaskPages();
+      return NextResponse.json({ success: true, task: answered.task, message: answered.message });
+    }
     const result = await resolveManualRefundTask(
       parsed.data.resolution === "completed"
         ? {
@@ -205,8 +221,7 @@ export async function POST(
       format,
     );
     await reconcileHandMadeNoteAfterCompletion(bankRefundVoidAnswer); // #4162: catch a void since the check
-    revalidateAdminPage("payments");
-    revalidatePath(BOOKING_DETAIL_ROUTE_PATTERN, "page");
+    revalidateRefundTaskPages();
     return NextResponse.json({
       success: true,
       task: result,

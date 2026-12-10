@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { APP_VERSION_ENV_VAR, getAppVersion } from "@/lib/app-version";
+import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE } from "@/lib/xero-cron-jobs";
 import {
   BOOKING_MONEY_CENSUS_CRON_SCHEDULE,
   BOOKING_MONEY_CENSUS_JOB_NAME,
@@ -104,6 +105,18 @@ const paymentsCycleTasks = vi.hoisted(() => ({
   drainOwedNewCaptureAlerts: vi.fn(),
   sweepOnceEverAlerts: vi.fn(),
   sweepVoidedCombinedGroupInvoiceCover: vi.fn(),
+  syncStripeBalanceEvidence: vi.fn(),
+  postStripeProviderFacts: vi.fn(),
+}));
+
+// #5069: the Stripe balance evidence sweep, doubled like the others.
+vi.mock("@/lib/stripe-balance-evidence-sync", () => ({
+  syncStripeBalanceEvidence: paymentsCycleTasks.syncStripeBalanceEvidence,
+}));
+
+// #4520: the Stripe fee and payout postings, doubled like the others.
+vi.mock("@/lib/stripe-provider-postings", () => ({
+  postStripeProviderFacts: paymentsCycleTasks.postStripeProviderFacts,
 }));
 
 // #4525 review: the combined group invoice cover-release sweep, doubled like the others.
@@ -141,6 +154,9 @@ vi.mock("@/lib/xero-waiting-invoice-reaper", () => ({
   reapStaleWaitingPaymentXeroOutboxOperations:
     paymentsCycleTasks.reapStaleWaitingPaymentXeroOutboxOperations,
 }));
+
+const xeroCron = vi.hoisted(() => ({ runXeroCronTasks: vi.fn() }));
+vi.mock("@/lib/xero-cron-runner", () => xeroCron);
 
 vi.mock("@sentry/nextjs", () => ({
   captureCheckIn: vi.fn(() => "check-in-id"),
@@ -413,6 +429,38 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
     resetInstrumentationEnv();
   });
 
+  // #5359: a failed or slow refresh used to alert as the credit-sync check.
+  it("runs the Xero cash-credit refresh in its own 02:50 slot and checks in under its own monitor", async () => {
+    await registerCronJobs();
+    const sentry = await import("@sentry/nextjs");
+    const jobAt = (schedule: string) => scheduledCronJobs.find((job) => job.expression === schedule);
+    const checkIns = () =>
+      vi.mocked(sentry.captureCheckIn).mock.calls.map(([checkIn]) => [checkIn.monitorSlug, checkIn.status]);
+    expect(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE).toBe("50 2 * * *");
+
+    xeroCron.runXeroCronTasks.mockResolvedValueOnce({ creditSyncCheck: { skipped: true } });
+    await jobAt("45 2 * * *")!.callback();
+    expect(xeroCron.runXeroCronTasks.mock.calls).toEqual([["credit-sync"]]);
+    expect(checkIns()).toEqual([
+      ["xero-credit-sync-check", "in_progress"],
+      ["xero-credit-sync-check", "ok"],
+    ]);
+
+    vi.mocked(sentry.captureCheckIn).mockClear();
+    xeroCron.runXeroCronTasks.mockClear();
+    xeroCron.runXeroCronTasks.mockRejectedValueOnce(new Error("Xero page 2 failed"));
+    await jobAt(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE)!.callback();
+    expect(xeroCron.runXeroCronTasks.mock.calls).toEqual([["cash-credits"]]);
+    expect(checkIns()).toEqual([
+      ["xero-cash-credit-refresh", "in_progress"],
+      ["xero-cash-credit-refresh", "error"],
+    ]);
+    expect(sentry.captureCheckIn).toHaveBeenCalledWith(
+      { monitorSlug: "xero-cash-credit-refresh", status: "in_progress" },
+      expect.objectContaining({ schedule: { type: "crontab", value: "50 2 * * *" } }),
+    );
+  });
+
   it("records draft cleanup success summaries", async () => {
     const draftCleanup = await registerCronJobs();
     mockTransactionWithPrisma();
@@ -488,6 +536,8 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
     paymentsCycleTasks.sweepOnceEverAlerts.mockResolvedValue({ spooled: 0, released: 0, resent: 0, settled: 0, dropped: 0, failed: 0 });
     paymentsCycleTasks.drainOwedNewCaptureAlerts.mockResolvedValue({ checked: 0, sent: 0 });
     paymentsCycleTasks.sweepVoidedCombinedGroupInvoiceCover.mockResolvedValue({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false });
+    paymentsCycleTasks.syncStripeBalanceEvidence.mockResolvedValue({ outcome: "skipped", reason: "stripe-not-configured" });
+    paymentsCycleTasks.postStripeProviderFacts.mockResolvedValue({ outcome: "journal-inactive", detail: "test" });
     paymentsCycleTasks.reapStaleWaitingPaymentXeroOutboxOperations.mockResolvedValue({
       reaped: 0,
       released: 0,
@@ -521,6 +571,8 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
       expect.objectContaining({ jobName: "credit-release-asks", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "duplicate-capture-kept-alert", status: "SUCCESS" }),
       expect.objectContaining({ jobName: "combined-invoice-cover-release", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-balance-evidence", status: "SUCCESS" }),
+      expect.objectContaining({ jobName: "stripe-provider-postings", status: "SUCCESS" }),
     ]);
   });
 

@@ -4,10 +4,11 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
 import { normalizeXeroAccountClass } from "@/lib/xero-account-class";
 import { MAPPING_LABELS, normalizeMappingCode } from "@/lib/xero-account-mapping-keys";
-import { readLastStoredChartOfAccounts } from "@/lib/xero-admin-cache";
-import { hutFeeRefundLineCodes } from "@/lib/xero-hut-fee-line-codes";
-import { getResolvedAccountMapping } from "@/lib/xero-mappings";
-import { expenseRefundRateReason, rateRefusedOnExpenses, readRefundableTaxTypes } from "@/lib/xero-refund-expense-tax";
+import { readLastStoredChartOfAccounts, type XeroAccount } from "@/lib/xero-admin-cache";
+import { codeMintLine } from "@/lib/xero-applied-credit-mint-accounts";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { getResolvedAccountMapping, getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
+import { expenseRateReason, rateRefusedOnExpenses, readRefundableTaxTypes } from "@/lib/xero-refund-expense-tax";
 import {
   openingCreditsExemptHealthProblem,
   openingCreditsSharedAccountHealthProblem,
@@ -16,7 +17,7 @@ import { getXeroConnectedOrganisation } from "@/lib/xero-organisation";
 import { xeroTaxCategoryLabel, xeroTaxCategoryRateProblem } from "@/lib/xero-tax-categories";
 import { loadXeroTaxCategoryMappings, type XeroTaxCategoryMappings } from "@/lib/xero-tax-category-mappings";
 import { xeroTaxCodeProblem, type XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
-import { readXeroTaxRatesOrNull } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappingsOrNull } from "@/lib/xero-tax-rates";
 import { countOpenXeroTaxOverrideMismatches, xeroTaxOverridePauseProblem } from "@/lib/xero-tax-override-safeguard";
 
 /**
@@ -41,10 +42,14 @@ import { countOpenXeroTaxOverrideMismatches, xeroTaxOverridePauseProblem } from 
  *   straight to the database, can still carry;
  * - Hut Fee Refunds is mapped to an expense account and Xero says a code a
  *   refund note can still carry cannot be used on expenses (#5235), so Xero
- *   would reject refund credit notes.
+ *   would reject refund credit notes;
+ * - a goodwill credit note's line names an expense account, its own or the
+ *   Hut Fee Refunds one it falls back to, and Xero says the same of a code it
+ *   can still carry (#5563).
  *
- * And one the app found itself (#5208): Xero changed the GST sent on an invoice,
- * so the journal's GST overrides are paused until finance resumes them.
+ * And one the app found itself (#5208, #5473): Xero changed the GST sent on an
+ * invoice or an edit credit note, so the journal's GST overrides are paused
+ * until finance resumes them.
  *
  * Read outside any transaction. `checked` is false when Xero could not be read
  * at all, so a screen says "not checked" rather than "fine".
@@ -55,14 +60,15 @@ export interface XeroTaxHealth {
 }
 
 export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
-  const [schedule, zone, rates, organisation, mappings, pausedInvoices] = await Promise.all([
+  const [schedule, zone, organisation, mappings, pausedDocuments] = await Promise.all([
     loadClubTaxSchedule(prisma),
     readClubTimeZoneOutsideRequest(),
-    readXeroTaxRatesOrNull(),
     getXeroConnectedOrganisation(),
     loadXeroTaxCategoryMappings(),
     countOpenXeroTaxOverrideMismatches(),
   ]);
+  // #5368: after the mappings, and from their organisation, because the mappings are judged against these rates.
+  const rates = await readXeroTaxRatesForMappingsOrNull(mappings);
   const today = clubToday(zone);
   const period = clubTaxPeriodOn(schedule, today);
   const problems: string[] = [];
@@ -83,44 +89,79 @@ export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
   if (openingCredits) problems.push(openingCredits);
   const sharedAccount = await openingCreditsSharedAccountHealthProblem(mappings);
   if (sharedAccount) problems.push(sharedAccount);
-  const refundAccount = await hutFeeRefundsExpenseAccountProblem(rates);
-  if (refundAccount) problems.push(refundAccount);
-  const pause = xeroTaxOverridePauseProblem(pausedInvoices);
+  problems.push(...(await expenseAccountProblems(rates)));
+  const pause = xeroTaxOverridePauseProblem(pausedDocuments);
   if (pause) problems.push(pause);
   return { checked: rates !== null || paysTax !== null, problems };
 }
 
 /**
- * HUT FEE REFUNDS ON AN EXPENSE ACCOUNT (#5235). Reported when the account the
- * refund line names (`hutFeeRefundLineCodes`) is an expense account in the
- * chart last stored and Xero says one of the tax codes a refund note can still
- * carry cannot be used on expenses (`readRefundableTaxTypes`: every registered
- * period refundable bookings can still anchor to, not only today's). The
- * mapping save refuses to create this; the line reports it when it arises
- * another way, such as a rate changed in Xero. The chart is read even after its
- * hour is up, so the warning does not clear itself once nobody has opened an
- * account screen for a while.
+ * A CREDIT NOTE LINE ON AN EXPENSE ACCOUNT ITS TAX CODE CANNOT SIT ON (#5235,
+ * #5563). Two kinds of line carry the club's own sales tax code onto an
+ * account that may be an expense account, each judged on the account its
+ * sender's own coder names:
  *
- * Null whenever one of them cannot be established: no stored chart or one that
- * could not be read, a code the chart does not list, or a line that takes its
- * account from a Xero item. Nothing is read while Xero's rates could not be read.
+ * - a refund line, on the Hut Fee Refunds account (`hutFeeMappingLineCodes`).
+ *   The mapping save refuses to create this; it is reported when it arises
+ *   another way, such as a rate changed in Xero;
+ * - a goodwill line, on the Goodwill & Write-Offs account (`codeMintLine`,
+ *   which codes both the grant's own note and a legacy grant's share of a
+ *   booking's remainder note). That mapping takes expense accounts only, and
+ *   while it is unset the line is the Hut Fee Refunds line (`INV-INT-021`),
+ *   which the warning then names. No save refuses this one (#5563 is a
+ *   warning only).
+ *
+ * Both are asked of the same tax codes (`readRefundableTaxTypes`: every
+ * registered period refundable bookings can still anchor to, and every period
+ * from today on). A goodwill note carries one of them too: a grant's note
+ * takes the period in force when it is queued, today's or one scheduled, and a
+ * legacy grant spent on a booking takes that booking's.
+ *
+ * Reads the stored rows and the chart last stored, never Xero: the chart is
+ * read even after its hour is up, so a warning does not clear itself once
+ * nobody has opened an account screen for a while. Nothing is reported that
+ * cannot be established: no stored chart or one that could not be read, a code
+ * the chart does not list, or a line that takes its account from a Xero item.
+ * Nothing is read while Xero's rates could not be read.
  */
-async function hutFeeRefundsExpenseAccountProblem(
-  rates: readonly XeroTaxRateOption[] | null,
-): Promise<string | null> {
-  if (rates === null) return null;
-  // The rates first: a club with no registered period a refund can reach, or
+async function expenseAccountProblems(rates: readonly XeroTaxRateOption[] | null): Promise<string[]> {
+  if (rates === null) return [];
+  // The rates first: a club with no registered period a note can reach, or
   // whose codes Xero allows on expenses, has nothing to place in the chart.
   const rate = rateRefusedOnExpenses(await readRefundableTaxTypes(), rates);
-  if (!rate) return null;
-  const [mapping, chart] = await Promise.all([
+  if (!rate) return [];
+  const [refunds, goodwill, chart] = await Promise.all([
     getResolvedAccountMapping("hutFeeRefunds"),
+    getResolvedAccountMappingWithFallback("goodwillWriteOffs"),
     readLastStoredChartOfAccounts(),
   ]);
-  const lineAccount = normalizeMappingCode(hutFeeRefundLineCodes(mapping).accountCode);
-  const account = chart?.find((row) => normalizeMappingCode(row.code) === lineAccount);
-  if (!lineAccount || !account || normalizeXeroAccountClass(account.class) !== "EXPENSE") return null;
-  return `${MAPPING_LABELS.hutFeeRefunds} is mapped to an expense account. ${expenseRefundRateReason(rate)} Map ${MAPPING_LABELS.hutFeeRefunds} to a revenue account, or ask your accountant which account and tax rate refunds should use.`;
+  if (!chart) return [];
+  const problems: string[] = [];
+  if (expenseAccountNamed(chart, hutFeeMappingLineCodes(refunds).accountCode)) {
+    problems.push(
+      `${MAPPING_LABELS.hutFeeRefunds} is mapped to an expense account. ${expenseRateReason(rate, "refund credit notes")} Map ${MAPPING_LABELS.hutFeeRefunds} to a revenue account, or ask your accountant which account and tax rate refunds should use.`,
+    );
+  }
+  // The amount is no part of how a line is coded.
+  const goodwillAccount = expenseAccountNamed(chart, codeMintLine(goodwill, 0).accountCode);
+  if (goodwillAccount) {
+    const reason = expenseRateReason(rate, "goodwill credit notes");
+    const label = MAPPING_LABELS.goodwillWriteOffs;
+    const fallbackLabel = MAPPING_LABELS[goodwill.sourceKey];
+    problems.push(
+      goodwill.usingFallback
+        ? `${label} has no account chosen, so goodwill credit notes use the ${fallbackLabel} account, ${goodwillAccount.code}, which is an expense account. ${reason} Map ${fallbackLabel} to a revenue account, or ask your accountant which account and tax rate goodwill should use.`
+        : `${label} is mapped to expense account ${goodwillAccount.code}. ${reason} Ask your accountant which account and tax rate goodwill should use.`,
+    );
+  }
+  return problems;
+}
+
+/** The chart's row for the account a line names, when it is an expense account; null for no code, an unlisted one, or another class. */
+function expenseAccountNamed(chart: readonly XeroAccount[], lineAccountCode: string | null | undefined): XeroAccount | null {
+  const code = normalizeMappingCode(lineAccountCode);
+  const account = code ? chart.find((row) => normalizeMappingCode(row.code) === code) : undefined;
+  return account && normalizeXeroAccountClass(account.class) === "EXPENSE" ? account : null;
 }
 
 /** A mapped category Xero can no longer carry. A tenant mismatch needs no Xero read; a rate problem does. */

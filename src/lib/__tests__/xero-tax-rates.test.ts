@@ -18,7 +18,14 @@ vi.mock("@/lib/xero-connection", () => ({
 vi.mock("@/lib/xero-mock-endpoint", () => ({ isXeroMockActive: () => false }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
-import { readXeroTaxRates, readXeroTaxRatesOrNull, resetXeroTaxRatesCacheForTests } from "@/lib/xero-tax-rates";
+import {
+  readXeroTaxRates,
+  readXeroTaxRatesForMappings,
+  readXeroTaxRatesForMappingsOrNull,
+  readXeroTaxRatesOrNull,
+  resetXeroTaxRatesCacheForTests,
+  XeroTaxRatesOrganisationMismatchError,
+} from "@/lib/xero-tax-rates";
 
 function serve(taxRates: Partial<TaxRate>[]) {
   live.getTaxRates.mockResolvedValue({ body: { taxRates } });
@@ -77,6 +84,36 @@ describe("readXeroTaxRates (#4632)", () => {
     live.connectedTenantId = null;
     await readXeroTaxRates();
     expect(live.getTaxRates).toHaveBeenCalledTimes(3);
+  });
+
+  it("for a mapping, refuses rates read from any other organisation, cached or fresh, and still caches them for their own (#5368)", async () => {
+    serve([{ taxType: "EXEMPTB", effectiveRate: 0, status: TaxRate.StatusEnum.ACTIVE }]);
+    live.tenantId = "tenant-2";
+    live.connectedTenantId = "tenant-2";
+
+    await expect(readXeroTaxRatesForMappings({ tenantId: "tenant-1" }, { fresh: true })).rejects.toBeInstanceOf(
+      XeroTaxRatesOrganisationMismatchError,
+    );
+    await expect(readXeroTaxRatesForMappings({ tenantId: "tenant-1" })).rejects.toBeInstanceOf(XeroTaxRatesOrganisationMismatchError);
+    expect(live.getTaxRates).toHaveBeenCalledTimes(1);
+
+    await expect(readXeroTaxRatesForMappings({ tenantId: "tenant-2" })).resolves.toEqual([expect.objectContaining({ taxType: "EXEMPTB" })]);
+    expect(live.getTaxRates).toHaveBeenCalledTimes(1);
+  });
+
+  it("degrades to null for a screen judging mappings: another organisation's rates, or no connection, without the outage back-off (#5368)", async () => {
+    serve([{ taxType: "EXEMPTB", effectiveRate: 0, status: TaxRate.StatusEnum.ACTIVE }]);
+    live.tenantId = "tenant-2";
+    live.connectedTenantId = "tenant-2";
+
+    await expect(readXeroTaxRatesForMappingsOrNull({ tenantId: null })).resolves.toBeNull();
+    expect(live.getTaxRates).not.toHaveBeenCalled();
+    await expect(readXeroTaxRatesForMappingsOrNull({ tenantId: "tenant-1" })).resolves.toBeNull();
+    // Not an outage: the next read is answered at once, from the cache.
+    await expect(readXeroTaxRatesForMappingsOrNull({ tenantId: "tenant-2" })).resolves.toEqual([
+      expect.objectContaining({ taxType: "EXEMPTB" }),
+    ]);
+    expect(live.getTaxRates).toHaveBeenCalledTimes(1);
   });
 
   it("throws when Xero cannot be read, and the degrading reader answers null instead", async () => {

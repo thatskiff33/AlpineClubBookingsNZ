@@ -29,12 +29,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   ADMIN_FORBIDDEN_SAVE_REASON,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { adminHref } from "@/lib/admin-hubs";
 import { isSafeHttpUrl } from "@/lib/http-url";
+import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import type { UploadAfterSave } from "@/lib/servernz-upload-after-save";
 import { OtherLodgeSiteUrlNote, SITE_URL_NOTE_ID } from "./other-lodge-site-url-note";
 import { uploadAfterSaveNotice } from "./other-lodge-upload-notice";
@@ -78,6 +81,7 @@ export function OtherLodgesPanel({
 }: {
   ancestorRendersViewOnlyBanner?: boolean;
 }) {
+  const format = useClubFormat();
   // Same edit gate as the club's own lodges: the write route enforces lodge:edit,
   // so a lodge:view admin sees this panel read-only.
   const canEdit = useAdminAreaEditAccess("lodge");
@@ -179,7 +183,7 @@ export function OtherLodgesPanel({
   }
 
   async function submitForm() {
-    const problem = formProblem(form);
+    const problem = formProblem(form, format);
     if (problem) {
       setError(problem);
       return;
@@ -520,7 +524,7 @@ export function OtherLodgesPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+          <CardTitle headingLevel="none" className="flex items-center gap-2">
             <Building className="h-5 w-5" />
             Other lodges
           </CardTitle>
@@ -535,11 +539,11 @@ export function OtherLodgesPanel({
               an edit saved here will not leave this site until it resumes. */}
           {!loading && syncPaused ? (
             <p className="text-sm text-destructive" role="status" data-testid="server-version-paused">
-              Syncing with the Alpine Central Server is paused because the server
+              {SERVER_VERSION_PAUSE_SUMMARY} because the server
               is on a different software version from this site, so this list may
               be out of date and changes made here are not sent until the two
               match. See the{" "}
-              <Link href="/admin/alpine-server/setup" className="underline underline-offset-4">
+              <Link href={adminHref("alpine-server-setup")} className="underline underline-offset-4">
                 Alpine Central Server setup page
               </Link>{" "}
               for both version numbers.

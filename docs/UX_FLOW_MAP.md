@@ -19,9 +19,9 @@ This map does not redefine booking, payment or membership rules.
 - [Shared screen patterns](#shared-screen-patterns)
 
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
-section below, including redirects and the developer-only testing area.
-Within an area, find a route with your editor’s search. The sidebar can group
-these screens differently; the route and linked guide identify the destination.
+section below.
+The sidebar can group these screens differently; the route and linked guide
+identify the destination.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,
@@ -32,9 +32,8 @@ Admin areas require their configured view permission; editing requires the
 corresponding edit permission, and some actions require Full Admin. Hidden
 modules and lodge scope can further limit what appears.
 
-History links point to an archived snapshot of the previous map, preserving
-issue rationale without making old screen states current guidance. New work
-updates the relevant screen and guide, rather than appending an issue diary.
+History links point to an archived snapshot of the previous map. New work
+updates the relevant screen and guide; it does not append an issue diary.
 The map has a word ceiling enforced by `docs:indexcheck`; detailed
 rules belong in the linked references. See the [budget register](invariants/WORD_BUDGETS.md#screen-map).
 
@@ -44,7 +43,7 @@ rules belong in the linked references. See the [budget register](invariants/WORD
 
 Screen: `/`, `/login`.
 
-Journey: Browse club information, sign in, or follow account recovery. After sign-in, complete any required security or profile steps before opening the dashboard. When a passkey is saved, the second step can be that passkey beside the app or email code. The required profile step is the **Confirm member details** pop-up: nothing dismisses it, but its **Log out** is available in every state except while the final confirmation is saving, and leaves the step for the next sign-in.
+Journey: Browse club information, sign in, or follow account recovery. After sign-in, finish any required security or profile steps first. A saved passkey can also be the second step, beside the app or email code. Passkey sign-in opens no second page. The required profile step is the **Confirm member details** pop-up: nothing dismisses it, but its **Log out** is available in every state except while the final confirmation is saving, and leaves the step for the next sign-in.
 
 [Guide](user-guide/your-account.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -76,7 +75,7 @@ Journey: Choose lodge and nights, add guests, review the price and rules, then c
 
 Screen: `/bookings`, `/bookings/[id]`.
 
-Journey: Find a stay and open its detail. Review lodge, status, guests and amounts before paying, requesting a change or cancelling. Stay Details always names the lodge; list rows do once a second lodge is active, and always for a booking at an archived lodge (`INV-CAP-039`). Pending consent appears on the booking for an eligible invited member. **Download invoice** beside Edit Booking gives the booker and officers the invoice PDF ([Xero's or the app's](user-guide/paying-for-your-stay.md)), and an **Invoice and credits** card under Payment lists each Xero credit note raised against the booking with a summary from the app's own records and a plain-words line when the invoice in Xero does not show the latest change; a booking that may have more than one invoice asks the booker to contact the club for copies (an officer or admin on someone else's booking is told to check the club's accounts), and a guest on someone else's booking sees none of these.
+Journey: Find a stay and open its detail. Review lodge, status, guests and amounts before paying, requesting a change or cancelling. Stay Details always names the lodge; list rows do once a second lodge is active, and always for a booking at an archived lodge (`INV-CAP-039`). Pending consent appears on the booking for an eligible invited member. **Download invoice** beside Edit Booking gives the booker and officers the invoice PDF ([Xero's or the app's](user-guide/paying-for-your-stay.md)), and an **Invoice and credits** card under Payment lists each Xero credit note raised against the booking with an app-records summary (also a **Download statement** PDF) and a plain-words line when the invoice in Xero does not show the latest change; a booking that may have more than one invoice asks the booker to contact the club for copies (an officer or admin on someone else's booking is told to check the club's accounts), and a guest on someone else's booking sees none of these.
 
 [Guide](user-guide/changing-or-cancelling-a-booking.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -194,6 +193,96 @@ Screen: `/admin/testing`.
 Shows: A development-only error-boundary probe.
 
 Journey: Developer-only route-error probe; production returns Not Found. It is not an officer journey.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Bookings — booking-desk
+
+Screen: `/admin/booking-desk`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Fees & booking rules — rules
+
+Screen: `/admin/rules`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Finance — finance
+
+Screen: `/admin/finance`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count. The Finance link in the top bar opens the separate finance workspace (`/finance`).
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Members — membership
+
+Screen: `/admin/membership`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Lodge — lodge-ops
+
+Screen: `/admin/lodge-ops`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Website — website
+
+Screen: `/admin/website`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Messages & email — messages
+
+Screen: `/admin/messages`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Help & system — system
+
+Screen: `/admin/system`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Club settings — settings
+
+Screen: `/admin/settings`.
+
+Shows: Pages in this hub the officer can already open, each with its queue count.
+
+Journey: Open a listed page. Not Found while the hubs switch is off.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -363,7 +452,7 @@ Screen: `/admin/communications`.
 
 Shows: Member communication composition and audience selection.
 
-Journey: Choose recipients (the help line says who each reaches), choose the kind of message (club notice or club newsletter, nothing preselected; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject, with Cancel focused; confirm to send. The result is announced in a status region.
+Journey: Choose recipients, choose the kind of message (club notice or club newsletter; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject; confirm to send. Send history pages 25 sends, newest first (INV-OPS-020).
 
 [Guide](guides/communications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -587,7 +676,7 @@ Journey: Choose a lodge, open its settings, and manage only that lodge’s confi
 
 Screen: `/admin/maintenance-reports`.
 
-Shows: Lodge faults, their descriptions and resolution state.
+Shows: Lodge faults, their descriptions and resolution state. Pages 25 reports; Open and In progress list the oldest first (INV-OPS-020).
 
 Journey: Filter faults by lodge and status, inspect a report, then record the next action.
 
@@ -745,11 +834,21 @@ Journey: Open the linked calendar event and join or manage its video meeting.
 
 [Guide](guides/calendar.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### GST — gst
+
+Screen: `/admin/gst`.
+
+Shows: GST periods, return records, and Stripe fee GST.
+
+Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
+
+[Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ### Xero Sync — xero
 
 Screen: `/admin/xero`.
 
-Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), the GST/tax treatment schedule and tax category mapping, accounting operations and failure details.
+Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), tax category mapping, accounting operations and failure details.
 
 Journey: Inspect connection and operations status; open a failed item to follow its documented recovery.
 
@@ -759,9 +858,9 @@ Journey: Inspect connection and operations status; open a failed item to follow 
 
 Screen: `/admin/xero/unallocated-payments`.
 
-Shows: Xero overpayments and prepayments: date, balance, member, contact link; failed spends and returns under "Needs attention" (#5204).
+Shows: overpayments and prepayments with balance, member and contact link; failures; mismatches (#5204).
 
-Journey: Read the nightly list; finance edit refreshes from Xero.
+Journey: Read the list; finance edit refreshes, or converts one to credit for approval.
 
 [Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -1045,8 +1144,7 @@ Shows: Sign-in and account-security configuration.
 
 Journey: Inspect authentication controls and use the permitted security settings.
 
-Once #4620 switches officer sign-in on, the page also shows the **Officer
-two-factor** card (policy and grace days; Full Admin saves after confirming
+The page also shows the **Officer two-factor** card (policy and grace days; Full Admin saves after confirming
 it is them) and, to a Full Admin, who has not set one up. A gated officer is
 sent to `/login/enroll`; during grace a banner names the deadline. A Full
 Admin resets a lost factor from the member's page.
@@ -1076,9 +1174,9 @@ Background Jobs for operations still retrying (#4959). Payment and money check
 (#4910) lists need Finance and Membership view; unnamed-guest lists, Membership
 view.
 A card refund Stripe gave up on is settled on its row, never with a new Stripe
-dashboard refund (#4368): **Paid another way**, or **Try the card again** after a
-confirm dialog; a row a later Stripe refund covers reads "nothing left owed" and
-offers only **Nothing left owed**, whose dialog names that refund. Each is
+dashboard refund (#4368): **Paid another way** or a confirmed **Try the card
+again**; a row a later Stripe refund covers offers **Nothing left owed** instead,
+whose dialog names it. Either may offer **Record the Stripe refund**. Each is
 view-only without Finance edit.
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)

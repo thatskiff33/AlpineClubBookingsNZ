@@ -149,6 +149,15 @@ function localNamesOf(file: ParsedFile, name: string, definingRel: string): stri
   return names;
 }
 
+/** Whether `file` re-exports `name`, under the same name, from `definingRel`. */
+function reExports(file: ParsedFile, name: string, definingRel: string): boolean {
+  const target = definingRel.replace(/\.tsx?$/, "");
+  return file.source.statements.some((statement) => ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined
+    && ts.isStringLiteral(statement.moduleSpecifier) && resolveSpecifier(file.rel, statement.moduleSpecifier.text) === target
+    && statement.exportClause !== undefined && ts.isNamedExports(statement.exportClause)
+    && statement.exportClause.elements.some((element) => !element.propertyName && element.name.text === name));
+}
+
 /**
  * Every identifier in `file` spelled `local`, bar declarations, import bindings
  * and type positions: `ReturnType<typeof fn>` names the function without
@@ -200,7 +209,7 @@ export function scanLock1Transactions(
   // A function first reached only past a `withOptionalTransaction` is followed
   // again if a required path reaches it later.
   const optionalOnly = new Set<string>();
-  const queue: Array<{ rel: string; name: string; via: readonly string[]; optional: boolean }> = [];
+  const queue: Array<{ rel: string; name: string; via: readonly string[]; optional: boolean; barrel?: boolean }> = [];
 
   const walkOut = (
     file: ParsedFile,
@@ -251,14 +260,21 @@ export function scanLock1Transactions(
   }
 
   while (queue.length > 0) {
-    const { rel, name, via, optional } = queue.shift()!;
+    const { rel, name, via, optional, barrel } = queue.shift()!;
     let referenced = false;
     for (const candidate of sources) {
       // A cheap textual filter before parsing: a module that never spells the
       // name cannot reference it.
       if (!candidate.text.includes(name)) continue;
       const file = parse(candidate.rel);
-      const locals = candidate.rel === rel ? [name] : localNamesOf(file, name, rel);
+      // A barrel's own mention of the name is its re-export, not a call.
+      const locals = candidate.rel === rel ? (barrel ? [] : [name]) : localNamesOf(file, name, rel);
+      // A barrel (`export { name } from "./internal/..."`) is followed to the modules that import the name from it
+      // (#5438: `repairBookingRefundFamilies` is reached through `@/lib/member-money`).
+      if (candidate.rel !== rel && reExports(file, name, rel)) {
+        referenced = true;
+        queue.push({ rel: candidate.rel, name, via, optional, barrel: true });
+      }
       for (const local of locals) {
         for (const reference of referencesTo(file, local)) {
           referenced = true;

@@ -50,12 +50,14 @@ export function bookingReceiptRow<R extends { id: string; reason: string | null 
   return row && row.reason !== ORGANISER_SHARE_RECEIPT_REASON ? row : undefined;
 }
 
-/** Stable identities shared with the census; never amount, timing or array position. */
+/**
+ * Stable identities shared with the census; never amount, timing or array position. A card capture is keyed by
+ * its Stripe intent. #5290 (`INV-PAY-171`): card money Stripe has no record of (a row naming no intent) is keyed by
+ * its row like any other receipt, and still books to Stripe clearing (`CAPTURE_KIND_RECEIPTS.CARD_CAPTURE`), so
+ * the clearing report shows it as money to match (owner decision, 22 Nov 2026).
+ */
 export function bookingReceiptEventKey(row: { id: string; stripePaymentIntentId: string | null }, line: { id: string; kind: string }) {
-  if (line.kind === "CARD_CAPTURE") {
-    if (!row.stripePaymentIntentId) throw new MemberMoneyPlanError(["a card receipt has no capture identity"]);
-    return memberMoneyEventKeys.capture(row.stripePaymentIntentId);
-  }
+  if (line.kind === "CARD_CAPTURE" && row.stripePaymentIntentId) return memberMoneyEventKeys.capture(row.stripePaymentIntentId);
   return memberMoneyEventKeys.receipt(row.id, line.id);
 }
 
@@ -293,6 +295,9 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
   let posted = 0;
   for (const { line, row, kind, selected, reversal } of receipts) {
     const eventKey = bookingReceiptEventKey(row, line);
+    // #5290 (`INV-PAY-171`): card money Stripe has no record of has no capture event to decide later whether it is
+    // collected, so whichever call posts its receipt first collects what the charge still owes.
+    const collect = selected ? decision!.collect : kind === "CARD_CAPTURE" && !row.stripePaymentIntentId;
     const at = selected && decision?.effectiveDate ? new Date(startOfClubDay(decision.effectiveDate, context.zone))
       : selected && decision?.effectiveAt ? decision.effectiveAt : line.postedAt;
     const factContext = receiptFactContext(context, at);
@@ -300,7 +305,7 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
     const postedNow = !await eventPosted(tx, eventKey);
     if (postedNow) {
       // Full cash always posts, even if there is no charge or the charge is already collected.
-      const postedAs: ReceiptPostedAs = !selected ? "catch-up" : decision!.collect ? "collect" : decision!.deferred ? "deferred" : "uncollected";
+      const postedAs: ReceiptPostedAs = collect ? "collect" : !selected ? "catch-up" : decision!.deferred ? "deferred" : "uncollected";
       const evidence = { transactionId: row.id, settlementLineId: line.id, postedAs,
         datedBy: selected && decision?.effectiveDate ? "source-date" : selected && decision?.effectiveAt ? "source" : "app-record" };
       const result = await postMemberMoneyEvent(tx, factContext, { kind: "RECEIPT", eventKey, origin: CAPTURE_KIND_RECEIPTS[kind].origin, source, reason: "Booking receipt",
@@ -334,7 +339,7 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
       await moveMergedDebtorResidue(tx, receiptFactContext(context, reversal.postedAt), booking, debtor, memberMoneyEventKeys.reversal(receipt.journal!.id));
       continue;
     }
-    if (!selected || !decision!.collect || receipt.journal!.reversedBy) continue;
+    if (!collect || receipt.journal!.reversedBy) continue;
     const collectKey = memberMoneyEventKeys.collect(eventKey);
     if (await eventPosted(tx, collectKey)) continue;
     const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journal!.id, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });

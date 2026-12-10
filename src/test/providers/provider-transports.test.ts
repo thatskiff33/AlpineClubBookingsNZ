@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Invoice, LineAmountTypes, type LineItem } from "xero-node";
+import { CreditNote, Invoice, LineAmountTypes, type LineItem } from "xero-node";
 import Stripe from "stripe";
 import { xeroTransport } from "./xero-transport";
 import { stripeTransport } from "./stripe-transport";
@@ -13,6 +13,7 @@ import { isXeroConnected } from "@/lib/xero-token-store";
 import { getStripe, getPaymentIntent, processRefund } from "@/lib/stripe";
 import { setStripeClientForTests, resetStripeClientForTests } from "@/lib/stripe-test-client-override";
 import { assertCaptureNotDisputed } from "@/lib/stripe-dispute-hold";
+import { listBalanceTransactionsSince, listPayoutBalanceTransactions, listPayoutsSince, retrievePayout } from "@/lib/stripe-balance-read";
 
 // #4911 (`INV-PAY-154`): `processRefund` first asks the dispute hold, a
 // database read. This file has no database, so that read answers "no holding
@@ -98,6 +99,34 @@ describe("provider transport mapping", () => {
       .rejects.toSatisfy((error: unknown) => getXeroErrorStatusCode(error) === 400);
   });
 
+  it("keeps a credit note's sent line tax and recalculates it when told to, as an invoice's (#5473)", async () => {
+    const session = xeroTransport(new XeroFake()); const { xero, tenantId } = session; const api = xero.accountingApi;
+    const c = (await api.createContacts(tenantId, { contacts: [{ name: "member-a" }] })).body.contacts![0].contactID!;
+    const note = (taxAmount: number | undefined, key: string) => api.createCreditNotes(tenantId, { creditNotes: [{
+      type: CreditNote.TypeEnum.ACCRECCREDIT, contact: { contactID: c }, lineAmountTypes: LineAmountTypes.Inclusive,
+      lineItems: [{ description: "a", quantity: 1, unitAmount: 90, taxType: "OUTPUT2", taxAmount }],
+    }] }, undefined, undefined, key);
+    const tax = async (reply: ReturnType<typeof note>) => (await reply).body.creditNotes![0].lineItems!.map((line) => line.taxAmount);
+    // 9000c at 15% is 1173.91c: the line's own GST, rounded half up, is 11.74; the journal's may be 11.73.
+    expect(await tax(note(11.73, "n1"))).toEqual([11.73]);
+    expect(await tax(note(undefined, "n2"))).toEqual([11.74]);
+    session.recalculateTaxNext();
+    expect(await tax(note(11.73, "n3"))).toEqual([11.74]);
+    // A replay returns the first request's note, with its tax.
+    expect(await tax(note(11.70, "n1"))).toEqual([11.73]);
+    // A note whose reply is lost is still made; its replay is the note the lost request made.
+    session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
+    await expect(note(undefined, "n4")).rejects.toBeDefined();
+    expect(await tax(note(11.73, "n4"))).toEqual([11.74]);
+    // A held reply: the note is made at once, a second request under its key is answered with it, and the first waits.
+    const release = session.holdReplyAfterApply("createCreditNotes");
+    const held = tax(note(undefined, "n5"));
+    expect(await tax(note(11.73, "n5"))).toEqual([11.74]);
+    expect(await Promise.race([held, Promise.resolve("in flight")])).toBe("in flight");
+    release();
+    expect(await held).toEqual([11.74]);
+  });
+
   it("maps credit notes and allocations and preserves Xero validation failures", async () => {
     const fake = new XeroFake(); const { xero, tenantId } = xeroTransport(fake); const api = xero.accountingApi;
     const c = fake.createContact("contact", "member-a"); const i = fake.createInvoice("invoice", c.contactID, 8000);
@@ -134,6 +163,26 @@ describe("provider transport mapping", () => {
     expect((await xero.accountingApi.getContacts(tenantId, undefined, 'EmailAddress="other@example.invalid"')).body.contacts).toEqual([]);
     expect((await xero.accountingApi.getContacts(tenantId, undefined, undefined, undefined, [id])).body.contacts).toHaveLength(1);
     await expect(xero.accountingApi.getContacts(tenantId, undefined, 'Name="member-a"')).rejects.toThrow("does not model");
+  });
+
+  it("maps contact groups: a contact's groups on its own read, adds, removes and Xero's 404s (#5476)", async () => {
+    const fake = new XeroFake(); const { xero, tenantId } = xeroTransport(fake);
+    const c = fake.createContact("contact", "member-a");
+    const couple = fake.createContactGroup("Couple");
+    const gone = fake.createContactGroup("Old");
+    fake.deleteContactGroup(gone.contactGroupID);
+    await xero.accountingApi.createContactGroupContacts(tenantId, couple.contactGroupID, { contacts: [{ contactID: c.contactID }] }, "add-key");
+    expect((await xero.accountingApi.getContact(tenantId, c.contactID)).body.contacts![0].contactGroups).toMatchObject([{ contactGroupID: couple.contactGroupID, name: "Couple", status: "ACTIVE" }]);
+    // Only a single-contact read carries groups, as Xero's list does not.
+    expect((await xero.accountingApi.getContacts(tenantId)).body.contacts![0].contactGroups).toBeUndefined();
+    const listed = (await xero.accountingApi.getContactGroups(tenantId)).body.contactGroups!;
+    expect(listed.map(g => [g.name, g.status])).toEqual([["Couple", "ACTIVE"], ["Old", "DELETED"]]);
+    expect((await xero.accountingApi.getContactGroup(tenantId, couple.contactGroupID)).body.contactGroups![0].contacts).toMatchObject([{ contactID: c.contactID, name: "member-a" }]);
+    const added = xero.accountingApi.createContactGroupContacts(tenantId, gone.contactGroupID, { contacts: [{ contactID: c.contactID }] }, "late-key");
+    await expect(added.catch(getXeroErrorStatusCode)).resolves.toBe(404);
+    await xero.accountingApi.deleteContactGroupContact(tenantId, couple.contactGroupID, c.contactID);
+    await expect(xero.accountingApi.deleteContactGroupContact(tenantId, couple.contactGroupID, c.contactID).catch(getXeroErrorStatusCode)).resolves.toBe(404);
+    expect((await xero.accountingApi.getContact(tenantId, c.contactID)).body.contacts![0].contactGroups).toEqual([]);
   });
 
   it("pages lists as Xero does, so the app's paging loops end", async () => {
@@ -181,6 +230,46 @@ describe("provider transport mapping", () => {
     fake.failRefund(r.id);
     expect(transport.events().map(e => e.type)).toContain("refund.failed");
     expect(transport.events().find(e => e.type === "charge.refunded")!.data.object).toMatchObject({ amount_refunded: 2000 });
+  });
+
+  it("reads balance transactions and payouts read-only, page by page, from a created bound in Unix seconds (#5069)", async () => {
+    const fake = new StripeFake(); const transport = stripeTransport(fake); setStripeClientForTests(transport.client);
+    const stripe = await getStripe();
+    const list = vi.spyOn(stripe.balanceTransactions, "list");
+    const start = new Date(Date.now() + 1_500);
+    const i = fake.createIntent("intent", "member-a", 8000);
+    fake.capture("capture", i.id, 8000);
+    fake.advance(2);
+    // Every transaction from here on is at or after the bound; the capture above, a second earlier, is not.
+    for (let n = 0; n < 150; n += 1) fake.stripeFee(1);
+    const r = fake.refund("refund", i.id, 3000);
+    const read = await listBalanceTransactionsSince(start);
+    expect(read).toHaveLength(151);
+    // Newest first, two pages of at most 100, the second after the first's last id, each bounded with no retries.
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[0]).toEqual([{ created: { gte: Math.floor(start.getTime() / 1000) }, limit: 100, expand: ["data.source"] }, { timeout: 20_000, maxNetworkRetries: 0 }]);
+    expect(list.mock.calls[1]![0]).toMatchObject({ starting_after: read[99]!.id });
+    expect(read[0]).toMatchObject({ type: "refund", amount: -3000, source: { id: r.id, object: "refund", payment_intent: i.id } });
+    expect(new Set(read.map((txn) => txn.id)).size).toBe(151);
+    // The expanded charge names its intent.
+    const all = await listBalanceTransactionsSince(new Date(0));
+    expect(all.at(-1)).toMatchObject({ type: "charge", amount: 8000, fee: 283, net: 7717, source: { object: "charge", payment_intent: i.id } });
+    expect(() => stripe.balanceTransactions.list({ expand: ["data.source.customer"] })).toThrow("does not model expand");
+  });
+
+  it("lists an automatic payout's transactions, and reports a manual payout's as not listable, never empty (#5069)", async () => {
+    const fake = new StripeFake(); setStripeClientForTests(stripeTransport(fake).client);
+    const i = fake.createIntent("intent", "member-a", 5000);
+    fake.capture("capture", i.id, 5000);
+    const automatic = fake.payout("automatic", { automatic: true });
+    const manual = fake.payout("manual", { automatic: false, amount: 1000 });
+    const carried = await listPayoutBalanceTransactions(automatic.id);
+    expect(carried.listable && carried.transactions.map((txn) => txn.type)).toEqual(["payout", "charge"]);
+    expect(await listPayoutBalanceTransactions(manual.id)).toEqual({ listable: false, reason: expect.stringMatching(/not manual/) });
+    expect((await listPayoutsSince(new Date(0))).map((payout) => payout.id)).toEqual([manual.id, automatic.id]);
+    fake.settlePayout(automatic.id, "paid");
+    expect(await retrievePayout(automatic.id)).toMatchObject({ status: "paid", automatic: true, reconciliation_status: "completed" });
+    await expect(retrievePayout("payout-missing")).rejects.toBeInstanceOf(Stripe.errors.StripeInvalidRequestError);
   });
 
   it("refuses overrides outside tests and refuses retained overrides after an environment change", async () => {

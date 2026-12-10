@@ -18,6 +18,7 @@ import {
   type XeroStateFilter,
 } from "@/lib/admin-operational-state";
 import { bookingOwner } from "@/lib/booking-owner";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { isAdditionalPaymentOwed } from "@/lib/additional-payment-chase";
 import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
 import {
@@ -871,10 +872,9 @@ async function loadBookingCandidates(
           priceCents: true,
           stayStart: true,
           stayEnd: true,
-          // The canonical night set (#2628). `deriveBedState` compares expected
-          // guest-nights against the booking's BedAllocation rows, so without
-          // these a sparse stay's gap nights are expected, never allocated, and
-          // the booking never reaches "complete".
+          // The canonical night set (#2628). Without it a sparse stay's gap
+          // nights are expected, never allocated, and the booking never
+          // reaches "complete".
           nights: {
             select: {
               stayDate: true,
@@ -883,7 +883,7 @@ async function loadBookingCandidates(
             },
           },
         },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER],
       },
       promoRedemptions: {
         select: {

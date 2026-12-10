@@ -230,7 +230,12 @@ import {
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
-import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON } from "@/lib/xero-partial-invoice-retry";
+import {
+  storedSubscriptionInvoiceSendOutcome,
+  storedXeroInvoiceSendOutcome,
+  type XeroInvoiceSendOutcome,
+} from "@/lib/xero-booking-invoice-outcome";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
@@ -539,6 +544,51 @@ describe("getXeroOperationRetryMeta", () => {
     });
   });
 
+  // #5718 review: a subscription invoice's email is re-driven from its charge on the Subscriptions page, never sent from Xero by hand.
+  it.each([
+    ["Xero's email failed (charge EMAIL_FAILED)", storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable" })],
+    [
+      "the email was withheld because the installation role is unconfirmed (charge INVOICE_CREATED)",
+      storedSubscriptionInvoiceSendOutcome({ accepted: false, response: null, error: "Held back: role not confirmed", withheldForEnvironment: false }),
+    ],
+    ["a row stored before #5718, its email keys blanked", { email: "[REDACTED]", emailError: "[REDACTED]" }],
+  ])("sends a PARTIAL subscription invoice where %s to its charge's Retry, not to Xero", (_case, sendOutcome) => {
+    const meta = getXeroOperationRetryMeta(
+      makeOperation({
+        status: "PARTIAL",
+        localModel: "MembershipSubscriptionCharge",
+        localId: "charge-1",
+        xeroObjectId: "inv_sub",
+        responsePayload: { invoice: { invoiceID: "inv_sub" }, adopted: false, ...sendOutcome },
+      })
+    );
+    expect(meta).toEqual({ supported: false, reason: SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON });
+    expect(meta.reason).toMatch(/Retry on its charge on the Subscriptions page/);
+    expect(meta.reason).toMatch(/Do not send it from Xero by hand/);
+    expect(meta.reason).not.toMatch(/send the invoice from Xero instead/);
+  });
+
+  it("keeps a PARTIAL booking invoice whose email failed on its own advice: send it from Xero", () => {
+    expect(
+      getXeroOperationRetryMeta(
+        makeOperation({
+          status: "PARTIAL",
+          localModel: "Booking",
+          localId: "booking-1",
+          xeroObjectId: "inv_booking",
+          responsePayload: {
+            invoice: { invoiceID: "inv_booking" },
+            ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: "mail unavailable", withheldByNoEmails: false, withheldForEnvironment: false }),
+          },
+        })
+      )
+    ).toEqual({
+      supported: false,
+      reason:
+        "This invoice is partial because it was not emailed, not because its payment failed. Recording a payment here would falsely settle an unpaid invoice — send the invoice from Xero instead.",
+    });
+  });
+
   it("gives a stray subscription invoice (raised after its charge was closed as paid) its own reason, not a payload repair (#4098 review)", () => {
     expect(
       getXeroOperationRetryMeta(
@@ -547,7 +597,7 @@ describe("getXeroOperationRetryMeta", () => {
           localModel: "MembershipSubscriptionCharge",
           localId: "charge-1",
           xeroObjectId: "inv_stray",
-          responsePayload: { conflict: "STRAY_INVOICE_AFTER_CLOSE", invoice: { invoiceID: "inv_stray" }, adopted: false, email: null },
+          responsePayload: { conflict: "STRAY_INVOICE_AFTER_CLOSE", invoice: { invoiceID: "inv_stray" }, adopted: false },
         })
       )
     ).toEqual({
@@ -4517,8 +4567,9 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
   });
 
   it.each([
-    ["the repair's own link (amountCents)", { invoiceId: "inv_123", amountCents: 4567 }],
-    ["the create's or the inbound sync's link (dollar amount)", { invoiceId: "inv_123", amount: 45.67, status: "AUTHORISED" }],
+    ["the repair's or the create's own link (amountCents)", { invoiceId: "inv_123", amountCents: 4567 }],
+    ["the inbound sync's link (amountCents, #5749)", { invoiceId: "inv_123", amountCents: 4567, status: "AUTHORISED" }],
+    ["a link stored before #5749 (dollar amount)", { invoiceId: "inv_123", amount: 45.67, status: "AUTHORISED" }],
   ])("MUTATION: a payment already recorded for this invoice at this amount - %s - is never sent again; the row closes on it", async (_label, metadata) => {
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     mocks.findManyXeroObjectLink.mockResolvedValue([paymentLink(metadata)]);

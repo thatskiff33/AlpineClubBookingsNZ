@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5066: the booking page's Download invoice and credit-note downloads —
+ * #5066, #5292: the booking page's Download invoice, credit-note and statement downloads —
  * who is offered them, for which bookings, and what a download does. The real
  * `resolveBookingDetailViewer` runs, so the audience is the page's own
  * `canSeeOwnerCredit` answer rather than a mocked one.
  */
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-api-client", () => ({ callXeroApi: vi.fn(), getAuthenticatedXeroClient: vi.fn() }));
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: vi.fn() }));
 vi.mock("@/lib/booking-supplementary-invoice-identities", () => ({
@@ -24,12 +25,14 @@ import {
   prepareBookingInvoiceDownload,
   resolveBookingInvoiceOffer,
 } from "../_lib/booking-invoice-download";
+import { bookingInvoicePdfResponse } from "../_lib/booking-invoice-pdf-response";
 import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import { BookingInvoiceNotAvailableError } from "@/lib/booking-invoice";
 import { createAuditLog } from "@/lib/audit";
 import { readBookingCreditNotes } from "@/lib/booking-credit-notes";
 import { getClubIdentity } from "@/lib/club-identity-settings";
 import { bookingHasAnySupplementaryInvoiceEvidence } from "@/lib/booking-supplementary-invoice-identities";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -288,8 +291,27 @@ describe("bookingInvoiceFileName", () => {
 
   it("falls back to the booking reference when Xero gave no number", () => {
     expect(bookingInvoiceFileName("TAC", "ckbooking1234567", { kind: "CREDIT_NOTE", number: null })).toMatch(/^tac-credit-note-[A-Za-z0-9._-]+\.pdf$/);
+    expect(bookingInvoiceFileName("TAC", "ckbooking1234567", { kind: "STATEMENT", number: null })).toBe("tac-statement-CKBOOKIN.pdf");
+  });
+
+  it("names a statement by the invoice number it sits beside (#5292)", () => {
+    expect(bookingInvoiceFileName("TAC", "ckbooking1234567", { kind: "STATEMENT", number: "INV-0042" })).toBe("tac-statement-INV-0042.pdf");
   });
 });
+
+const STATEMENT_RENDER = {
+  body: Buffer.from("%PDF-1.3 statement"),
+  data: { documentDate: "1 July 2026" },
+  summary: {
+    totalCents: 20_000,
+    changeFeeCents: 1_500,
+    creditAppliedCents: 2_000,
+    paidCents: 15_000,
+    keptCents: 0,
+    balanceCents: 4_500,
+    balanceWhen: "NOW",
+  },
+};
 
 const GENERATED_RENDER = {
   body: Buffer.from("%PDF-1.3 generated"),
@@ -309,6 +331,7 @@ describe("prepareBookingInvoiceDownload", () => {
       fetchXeroInvoicePdf: vi.fn(async () => pdf),
       fetchXeroCreditNotePdf: vi.fn(async () => pdf),
       renderGenerated: vi.fn(async () => GENERATED_RENDER),
+      renderStatement: vi.fn(async () => STATEMENT_RENDER),
       ...overrides,
     } as never as NonNullable<Parameters<typeof prepareBookingInvoiceDownload>[4]>;
   }
@@ -415,6 +438,128 @@ describe("prepareBookingInvoiceDownload", () => {
   it("refuses a booking that does not exist", async () => {
     const d = deps({ loadBooking: vi.fn(async () => null) });
     expect(await prepareBookingInvoiceDownload("missing", session(OWNER_ID, "USER"), INVOICE, request, d)).toEqual({ kind: "NOT_FOUND" });
+  });
+
+  describe("a plain member's real id loads no booking detail", () => {
+    /**
+     * Honour the filter the way `loadBookingDetail` does. A miss returns null
+     * and never materialises the relation include. Leaving the filter off is
+     * the bug: the row comes back, relations and all.
+     */
+    function loading(row: { id: string; memberId: string | null; deletedAt: Date | null; guests: Array<{ memberId: string | null }> }) {
+      let detailLoaded = false;
+      const loadBooking = vi.fn(
+        async (id: string, options?: { includeDeleted?: boolean; onlyIf?: ReturnType<typeof bookingOwnerOrGuestWhere> }) => {
+          if (id !== row.id) return null;
+          if (options?.includeDeleted === false && row.deletedAt) return null;
+          const onlyIf = options?.onlyIf;
+          const guestIds = row.guests.flatMap((guest) => (guest.memberId ? [guest.memberId] : []));
+          const admitted =
+            onlyIf == null ||
+            (row.memberId != null && JSON.stringify(onlyIf) === JSON.stringify(bookingOwnerOrGuestWhere(row.memberId))) ||
+            guestIds.some((guestId) => JSON.stringify(onlyIf) === JSON.stringify(bookingOwnerOrGuestWhere(guestId)));
+          if (!admitted) return null;
+          detailLoaded = true;
+          return row;
+        },
+      );
+      return { loadBooking, detailWasLoaded: () => detailLoaded };
+    }
+
+    it.each([
+      ["a stranger", "stranger-1", "USER"],
+      ["a content officer", "content-1", "ADMIN_CONTENT"],
+    ] as const)("gives %s the same filtered read for a real id and a missing id, and loads no detail", async (_label, id, role) => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      const viewer = session(id, role);
+      const real = await prepareBookingInvoiceDownload("ckbooking1234567", viewer, INVOICE, request, d);
+      expect(probe.detailWasLoaded()).toBe(false);
+      const realOptions = probe.loadBooking.mock.calls[0]?.[1];
+      const missing = await prepareBookingInvoiceDownload("missing", viewer, INVOICE, request, d);
+      expect(real).toEqual({ kind: "NOT_FOUND" });
+      expect(missing).toEqual(real);
+      expect(probe.detailWasLoaded()).toBe(false);
+      expect(realOptions).toEqual({ includeDeleted: false, onlyIf: bookingOwnerOrGuestWhere(id) });
+      expect(probe.loadBooking.mock.calls[1]?.[1]).toEqual(realOptions);
+      expect(d.modules).not.toHaveBeenCalled();
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+      const response = bookingInvoicePdfResponse(real, "invoice");
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Booking not found" });
+    });
+
+    it("still loads the detail for the owner and for a booking officer", async () => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d),
+      ).toMatchObject({ kind: "PDF" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({
+        includeDeleted: false,
+        onlyIf: bookingOwnerOrGuestWhere(OWNER_ID),
+      });
+
+      const officer = loading(booking());
+      const officerDeps = deps({ loadBooking: officer.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session("officer-1", "ADMIN_BOOKINGS"), INVOICE, request, officerDeps),
+      ).toMatchObject({ kind: "PDF" });
+      expect(officer.detailWasLoaded()).toBe(true);
+      expect(officer.loadBooking.mock.calls[0]?.[1]).toEqual({ includeDeleted: false });
+      expect(officer.loadBooking.mock.calls[0]?.[1]?.onlyIf).toBeUndefined();
+    });
+
+    it.each([
+      ["a read-only admin", "readonly-1", "ADMIN_READONLY"],
+      ["a full admin who is not on the booking", "admin-1", "ADMIN"],
+    ] as const)("loads the PDF for %s with no entitlement filter on the read", async (_label, id, role) => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session(id, role), INVOICE, request, d),
+      ).toMatchObject({ kind: "PDF" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({ includeDeleted: false });
+      expect(probe.loadBooking.mock.calls[0]?.[1]?.onlyIf).toBeUndefined();
+    });
+
+    it("does not load a removed booking, for a full admin or the owner, on the same read as a missing id", async () => {
+      const removedAt = new Date("2026-06-30T00:00:00.000Z");
+      for (const [id, role] of [
+        ["admin-1", "ADMIN"],
+        [OWNER_ID, "USER"],
+      ] as const) {
+        const probe = loading(booking({ deletedAt: removedAt }));
+        const d = deps({ loadBooking: probe.loadBooking });
+        const viewer = session(id, role);
+        const real = await prepareBookingInvoiceDownload("ckbooking1234567", viewer, INVOICE, request, d);
+        const realOptions = probe.loadBooking.mock.calls[0]?.[1];
+        const missing = await prepareBookingInvoiceDownload("missing", viewer, INVOICE, request, d);
+        expect(real).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(real);
+        expect(probe.detailWasLoaded()).toBe(false);
+        expect(probe.loadBooking.mock.calls[1]?.[1]).toEqual(realOptions);
+        expect(d.modules).not.toHaveBeenCalled();
+      }
+    });
+
+    it("loads a linked guest's own booking, then refuses the download before any limit", async () => {
+      const probe = loading(booking());
+      const d = deps({ loadBooking: probe.loadBooking });
+      expect(
+        await prepareBookingInvoiceDownload("ckbooking1234567", session("guest-1", "USER"), INVOICE, request, d),
+      ).toEqual({ kind: "NOT_FOUND" });
+      expect(probe.detailWasLoaded()).toBe(true);
+      expect(probe.loadBooking.mock.calls[0]?.[1]).toEqual({
+        includeDeleted: false,
+        onlyIf: bookingOwnerOrGuestWhere("guest-1"),
+      });
+      expect(d.modules).not.toHaveBeenCalled();
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+    });
   });
 
   it("says Xero is not connected without calling it", async () => {
@@ -552,6 +697,211 @@ describe("prepareBookingInvoiceDownload", () => {
       vi.mocked(createAuditLog).mockRejectedValueOnce(new Error("db down"));
       const d = off();
       expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), INVOICE, request, d)).toEqual({ kind: "AUDIT_FAILED" });
+    });
+  });
+
+  describe("the booking statement (#5292)", () => {
+    const STATEMENT = { kind: "STATEMENT" } as const;
+    const noXeroCalls = (d: ReturnType<typeof deps>) => {
+      expect(d.xeroConnected).not.toHaveBeenCalled();
+      expect(d.fetchXeroInvoicePdf).not.toHaveBeenCalled();
+      expect(d.fetchXeroCreditNotePdf).not.toHaveBeenCalled();
+      expect(getAuthenticatedXeroClient).not.toHaveBeenCalled();
+      expect(callXeroApi).not.toHaveBeenCalled();
+    };
+
+    it.each([
+      ["the owner", OWNER_ID, "USER", false],
+      ["a booking officer", "officer-1", "ADMIN_BOOKINGS", true],
+      ["an admin", "admin-1", "ADMIN", true],
+    ])("serves %s the app's statement beside Xero's invoice, with no Xero call and one audit row", async (_label, id, role, onBehalf) => {
+      const d = deps();
+      const result = await prepareBookingInvoiceDownload("ckbooking1234567", session(id as string, role as string), STATEMENT, request, d);
+      expect(result).toEqual({ kind: "PDF", body: STATEMENT_RENDER.body, fileName: "tac-statement-INV-0042.pdf" });
+      expect(d.renderStatement).toHaveBeenCalledWith(expect.objectContaining({ id: "ckbooking1234567" }), {
+        kind: "STATEMENT",
+        invoiceNumber: "INV-0042",
+        creditNotes: [CREDIT_NOTE],
+      });
+      noXeroCalls(d);
+      expect(chargeBookingLimit).toHaveBeenCalledTimes(1);
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
+      expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        action: "booking.statement.downloaded",
+        category: "booking",
+        actorMemberId: id,
+        subjectMemberId: OWNER_ID,
+        entityType: "Booking",
+        entityId: "ckbooking1234567",
+        summary: "Booking statement generated and downloaded",
+        metadata: {
+          bookingId: "ckbooking1234567",
+          source: "APP",
+          xeroInvoiceNumber: "INV-0042",
+          documentDate: "1 July 2026",
+          // The "Booking total" and "Change fees" rows, as printed; not named
+          // totalCents, which on the generated invoice includes the change fee.
+          bookingTotalCents: 20_000,
+          changeFeeCents: 1_500,
+          balanceCents: 4_500,
+          balanceWhen: "NOW",
+          creditNoteCount: 1,
+          onBehalf,
+        },
+      }));
+      const renderOrder = (d.renderStatement as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+      expect(renderOrder).toBeLessThan(vi.mocked(createAuditLog).mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+      ["a linked guest", booking(), "guest-1", "USER", XERO_ON],
+      ["a stranger", booking(), "stranger-1", "USER", XERO_ON],
+      ["a content officer", booking(), "content-1", "ADMIN_CONTENT", XERO_ON],
+      ["a Xero-off booking pointed at the club", offBooking(), OWNER_ID, "USER", XERO_OFF],
+      ["a booking the club is asked about (a further invoice)", booking({}, { transactions: [{}] }), OWNER_ID, "USER", XERO_ON],
+      ["a cancelled booking", booking({ status: "CANCELLED" }), OWNER_ID, "USER", XERO_ON],
+      ["a booking with no invoice", booking({}, { xeroInvoiceId: null, xeroInvoiceNumber: null }), OWNER_ID, "USER", XERO_ON],
+    ])("refuses %s with the same not found, before any limit, render or audit", async (_label, b, id, role, modules) => {
+      const d = deps({ loadBooking: vi.fn(async () => b), modules: vi.fn(async () => modules) });
+      const result = await prepareBookingInvoiceDownload("ckbooking1234567", session(id as string, role as string), STATEMENT, request, d);
+      expect(result).toEqual({ kind: "NOT_FOUND" });
+      expect(d.renderStatement).not.toHaveBeenCalled();
+      expect(d.renderGenerated).not.toHaveBeenCalled();
+      noXeroCalls(d);
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("refuses a club with Xero off, whose generated invoice has no statement beside it", async () => {
+      const d = deps({
+        loadBooking: vi.fn(async () => offBooking()),
+        modules: vi.fn(async () => XERO_OFF),
+        offer: (input: Parameters<typeof resolveBookingInvoiceOffer>[0]) => resolveBookingInvoiceOffer(input, noXeroDocuments),
+      });
+      // The invoice itself is on offer (GENERATED); the statement is not.
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), { kind: "INVOICE" }, request, d)).toMatchObject({ kind: "PDF" });
+      vi.clearAllMocks();
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).toEqual({ kind: "NOT_FOUND" });
+      expect(d.renderStatement).not.toHaveBeenCalled();
+      expect(chargeBookingLimit).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("serves a statement while Xero is disconnected, since it reads only the app's records", async () => {
+      const d = deps({ xeroConnected: vi.fn(async () => false) });
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).toMatchObject({ kind: "PDF" });
+      expect(d.xeroConnected).not.toHaveBeenCalled();
+    });
+
+    it("withholds the statement when its audit row cannot be written", async () => {
+      vi.mocked(createAuditLog).mockRejectedValueOnce(new Error("db down"));
+      const d = deps();
+      expect(await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).toEqual({ kind: "AUDIT_FAILED" });
+    });
+
+    it("names the file with no personal data, falling back to the booking reference", async () => {
+      const d = deps({ loadBooking: vi.fn(async () => booking({}, { xeroInvoiceNumber: null })) });
+      const result = await prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d);
+      expect(result).toMatchObject({ kind: "PDF", fileName: "tac-statement-CKBOOKIN.pdf" });
+      const { fileName } = result as { fileName: string };
+      expect(fileName.toLowerCase()).not.toMatch(/ada|owner|@/);
+    });
+
+    it("lets a failed read of the app's records propagate, writing no audit row", async () => {
+      const d = deps({ renderStatement: vi.fn(async () => { throw new Error("ledger read failed"); }) });
+      await expect(prepareBookingInvoiceDownload("ckbooking1234567", session(OWNER_ID, "USER"), STATEMENT, request, d)).rejects.toThrow("ledger read failed");
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a settings outage is not an existence oracle", () => {
+    // The invoice route serves Xero's PDF or the generated document. Which one
+    // is chosen only after the module flags are read, so one case covers both.
+    const routes = [
+      ["GET /api/bookings/[id]/invoice", { kind: "INVOICE" } as const, "invoice" as const],
+      ["GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]", { kind: "CREDIT_NOTE", creditNoteId: "xero-cn-1" } as const, "credit note" as const],
+      ["GET /api/bookings/[id]/invoice/statement", { kind: "STATEMENT" } as const, "statement" as const],
+    ] as const;
+
+    describe.each(routes)("%s", (_route, document, documentName) => {
+      it("gives a stranger 404, not 503, when the module flags cannot be read", async () => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const existing = await prepareBookingInvoiceDownload(
+          "ckbooking1234567",
+          session("stranger-1", "USER"),
+          document,
+          request,
+          deps({ modules }),
+        );
+        const missing = await prepareBookingInvoiceDownload(
+          "missing",
+          session("stranger-1", "USER"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => null) }),
+        );
+        expect(existing).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(existing);
+        expect(modules).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(existing, documentName);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Booking not found" });
+      });
+
+      it("gives a booking officer 404, not 503, for a removed booking when the module flags cannot be read", async () => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const deleted = booking({ status: "CANCELLED", deletedAt: new Date("2026-06-30T00:00:00.000Z") });
+        const removed = await prepareBookingInvoiceDownload(
+          "ckbooking1234567",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => deleted) }),
+        );
+        const missing = await prepareBookingInvoiceDownload(
+          "missing",
+          session("officer-1", "ADMIN_BOOKINGS"),
+          document,
+          request,
+          deps({ modules, loadBooking: vi.fn(async () => null) }),
+        );
+        expect(removed).toEqual({ kind: "NOT_FOUND" });
+        expect(missing).toEqual(removed);
+        expect(modules).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(removed, documentName);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ error: "Booking not found" });
+      });
+
+      it.each([
+        ["the owner", OWNER_ID, "USER"],
+        ["a booking officer", "officer-1", "ADMIN_BOOKINGS"],
+      ] as const)("still gives %s 503 when the module flags cannot be read", async (_label, id, role) => {
+        const modules = vi.fn(async () => {
+          throw new Error("database is down");
+        });
+        const d = deps({ modules });
+        const result = await prepareBookingInvoiceDownload("ckbooking1234567", session(id, role), document, request, d);
+        expect(result).toEqual({ kind: "SETTINGS_UNAVAILABLE" });
+        expect(modules).toHaveBeenCalledTimes(1);
+        expect(d.fetchXeroInvoicePdf).not.toHaveBeenCalled();
+        expect(d.fetchXeroCreditNotePdf).not.toHaveBeenCalled();
+        expect(d.renderGenerated).not.toHaveBeenCalled();
+        expect(d.renderStatement).not.toHaveBeenCalled();
+        expect(chargeBookingLimit).not.toHaveBeenCalled();
+        expect(createAuditLog).not.toHaveBeenCalled();
+        const response = bookingInvoicePdfResponse(result, documentName);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: `The ${documentName} could not be downloaded; please try again.` });
+      });
     });
   });
 

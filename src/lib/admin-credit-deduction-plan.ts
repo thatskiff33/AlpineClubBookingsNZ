@@ -21,17 +21,49 @@ export interface DeductionLine {
   mode: "VOID" | "INVOICE";
 }
 
+/** A backed lot's free credit (#5204): deducted by a row stamped with its document, never by a Xero call. */
+export interface CashDeductionLot {
+  memberCreditId: string;
+  xeroCashCreditId: string;
+  remainingCents: number;
+}
+
+/** One document's deducted cents; the deduction row carries the document. */
+export interface CashDeductionLine {
+  xeroCashCreditId: string;
+  amountCents: number;
+}
+
+/** The member's backed credit: what the backed lots hold free, and what is still on its way back to them. */
+export interface CashBackedCredit {
+  lots: readonly CashDeductionLot[];
+  returningCents: number;
+}
+
+export const CASH_CREDIT_RETURNING_DEDUCTION_MESSAGE =
+  "Part of this deduction is credit still being returned to its Xero overpayment or prepayment after a cancellation. Deduct it once the return has finished.";
+
+export const MIXED_NOTED_AND_CASH_DEDUCTION_MESSAGE =
+  "This deduction would take both credit raised as a Xero credit note and credit backed by a Xero overpayment or prepayment. Deduct the credit-note credit first, then the rest as a separate deduction.";
+
 /**
  * Net balance, rather than positive noteless lots, proves unbacked availability:
- * those lots otherwise still include old deductions and credit promised to bookings.
- * Cash backing is never silently converted into a credit-note correction.
+ * those lots still include credit promised to bookings. (Earlier noteless
+ * deductions are written off them, `admin-credit-noteless-deductions.ts`.)
+ * Credit is taken noteless first, then from credit notes (corrected in Xero),
+ * then from overpayment- or prepayment-backed lots, oldest first (#5204, owner
+ * decision 3 of 17 Nov 2026). A backed deduction sends nothing to Xero; the
+ * finance queue shows the document as out of step with the app until finance
+ * resolves it. One request never mixes a credit-note correction with backed
+ * cents: cancelling the correction restores the request's cents as unbacked
+ * credit, which would turn overpayment money into a second credit note.
  */
 export function planAdminCreditDeduction(
   cents: number,
   balanceCents: number,
-  cashBackedCents: number,
+  cash: CashBackedCredit,
   lots: readonly DeductionLot[],
-): { notelessCents: number; lines: DeductionLine[] } {
+): { notelessCents: number; lines: DeductionLine[]; cashLines: CashDeductionLine[] } {
   if (!Number.isSafeInteger(cents) || cents <= 0) {
     throw new MemberCreditValidationError("A deduction must be a positive whole number of cents.");
   }
@@ -39,6 +71,7 @@ export function planAdminCreditDeduction(
     throw new MemberCreditValidationError("This deduction exceeds the member's available credit balance.");
   }
   const notedCents = lots.reduce((sum, lot) => sum + lot.remainingCents, 0);
+  const cashBackedCents = cash.lots.reduce((sum, lot) => sum + lot.remainingCents, 0) + cash.returningCents;
   const notelessCents = Math.min(cents, Math.max(0, balanceCents - notedCents - cashBackedCents));
   let remaining = cents - notelessCents;
   const lines: DeductionLine[] = [];
@@ -61,8 +94,16 @@ export function planAdminCreditDeduction(
       mode: wholeNote ? "VOID" : "INVOICE",
     });
   }
-  if (remaining > 0) {
-    throw new MemberCreditValidationError("This deduction would take credit backed by a Xero overpayment or prepayment. Correct that cash credit through its own Xero workflow.");
+  const cashLines: CashDeductionLine[] = [];
+  for (const lot of cash.lots) {
+    const amountCents = Math.min(remaining, lot.remainingCents);
+    if (amountCents <= 0) continue;
+    remaining -= amountCents;
+    const sameDocument = cashLines.find((line) => line.xeroCashCreditId === lot.xeroCashCreditId);
+    if (sameDocument) sameDocument.amountCents += amountCents;
+    else cashLines.push({ xeroCashCreditId: lot.xeroCashCreditId, amountCents });
   }
-  return { notelessCents, lines };
+  if (remaining > 0) throw new MemberCreditValidationError(CASH_CREDIT_RETURNING_DEDUCTION_MESSAGE);
+  if (lines.length > 0 && cashLines.length > 0) throw new MemberCreditValidationError(MIXED_NOTED_AND_CASH_DEDUCTION_MESSAGE);
+  return { notelessCents, lines, cashLines };
 }

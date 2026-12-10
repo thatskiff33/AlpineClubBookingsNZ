@@ -19,6 +19,8 @@ import { createCancellationCredit, lockMemberCreditLedger, requireMemberCreditRe
 import { resolveBookingDoorClock } from "@/lib/member-money/doors";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { assertNoUnfinishedReopen, CLEARED_FOUR_WAY_STATE } from "@/lib/manual-refund-task-four-way-state";
+import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 
@@ -48,7 +50,7 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
 
 const TASK_SELECT = {
   id: true, bookingId: true, paymentId: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-  status: true, amountCents: true, raisedAmountCents: true,
+  status: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true,
   booking: {
     select: {
       memberId: true, lodgeId: true, checkIn: true, checkOut: true,
@@ -75,16 +77,20 @@ export type ImportedRefundCredit = {
   memberEmailed: boolean;
 };
 
-export async function giveImportedRefundAsCredit(
-  input: {
-    taskId: string;
-    actingMemberId: string;
-    /** The amount the officer's confirmation showed: any other is a stale screen. */
-    expectedAmountCents: number;
-    note: string | null;
-  },
-  format: ClubFormat,
-): Promise<ImportedRefundCredit> {
+type ImportedRefundCreditInput = {
+  taskId: string;
+  actingMemberId: string;
+  /** The amount the officer's confirmation showed: any other is a stale screen. */
+  expectedAmountCents: number;
+  note: string | null;
+};
+
+/** #5355 (review MEDIUM 2): a reopen an older server left unfinished is finished first, then the credit runs once more. */
+export async function giveImportedRefundAsCredit(input: ImportedRefundCreditInput, format: ClubFormat): Promise<ImportedRefundCredit> {
+  return finishingUnfinishedReopen(input.taskId, input.actingMemberId, () => giveImportedRefundAsCreditOnce(input, format));
+}
+
+async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, format: ClubFormat): Promise<ImportedRefundCredit> {
   const note = normaliseManualPaymentNote(input.note);
   // `INV-LOCK-004`: the journal and the module state are read before the transaction opens.
   const { journal } = await resolveBookingDoorClock();
@@ -98,6 +104,7 @@ export async function giveImportedRefundAsCredit(
     if (!head) throw new ManualBookingPaymentError("Refund task not found.", 404);
     await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: input.taskId }, select: TASK_SELECT });
+    assertNoUnfinishedReopen(task);
     const refusal = importedRefundCreditRefusal(task);
     if (refusal) throw new ManualBookingPaymentError(refusal, 409);
     const amountCents = task.amountCents!;
@@ -116,6 +123,7 @@ export async function giveImportedRefundAsCredit(
         completedAt: now,
         note,
         settlementDirection: ManualRefundTaskDirection.REFUND_TO_MEMBER,
+        ...CLEARED_FOUR_WAY_STATE, // #5355: no "not now" left on a closed task
       },
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_STALE, 409);
@@ -126,7 +134,7 @@ export async function giveImportedRefundAsCredit(
     } catch (error) {
       throw settlementWriteRefusal(error, null, heldBack.totalCents);
     }
-    const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId);
+    const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId, undefined, journal);
     await tx.manualRefundTask.update({ where: { id: task.id }, data: { settledAsCreditId: memberCreditId } });
     await withdrawCreditedHandBackDebt(tx, journal, { task, actingMemberId: input.actingMemberId });
     const xeroOperationId = xeroModuleOn

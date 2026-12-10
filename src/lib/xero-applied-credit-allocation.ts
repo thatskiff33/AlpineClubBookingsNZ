@@ -54,16 +54,15 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
-import { resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
+import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { OPENING_CREDITS_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import logger from "@/lib/logger";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import { assertMintSlicesWaitForAdminGrantNotes } from "./admin-grant-credit-note";
-import {
-  assertNoAppliedCreditDeallocationFence,
-} from "./xero-applied-credit-operation-serialization";
+import { assertPlannedLotsHaveReceipts } from "./own-money-receipt";
+import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 
 // XeroObjectLink roles for this engine's artefacts.
 const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
@@ -150,10 +149,10 @@ async function resolveMintLines(bookingId: string, mintGroups: readonly PlannedM
   // #4632: the note settles the booking's invoice, so it carries the booking's treatment.
   const anchor = { kind: "booking", bookingId } as const;
   const taxRendering = await resolveXeroTaxRendering(anchor);
-  const exemptLineTax = codings.some((coding) => coding.taxCategory === "EXEMPT")
+  const exemptLine = codings.some((coding) => coding.taxCategory === "EXEMPT")
     ? await resolveXeroCategoryLineTax(anchor, "EXEMPT")
     : undefined;
-  return { codings, taxRendering, exemptLineTax };
+  return { codings, taxRendering, exemptLine };
 }
 
 /**
@@ -245,15 +244,17 @@ async function mintAppliedCreditRemainderNote(params: {
 
   // Before the contact lookup, which can create a Xero contact: a line whose
   // tax Xero cannot carry is refused with nothing written (#4988).
-  const { codings, taxRendering, exemptLineTax } = await resolveMintLines(bookingId, mintGroups);
+  const { codings, taxRendering, exemptLine } = await resolveMintLines(bookingId, mintGroups);
   const lineItems = mintLineItems(
     codings,
     `Account credit applied to booking ${storedShortBookingId(bookingId)}`,
     taxRendering,
-    exemptLineTax,
+    exemptLine?.lineTax,
   );
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
+  // #5368: a reconnect since the Exempt code was judged sends nothing.
+  if (exemptLine) assertXeroLineTaxSentToJudgedOrganisation(exemptLine, tenantId);
   const contactId = await findOrCreateXeroContact(memberId, { createdByMemberId });
 
   // Club calendar day: the note's date decides its GST period, and the UTC day
@@ -480,6 +481,8 @@ export async function allocateAppliedCreditForBooking(
     // #5204: overpayment cents on their way back cannot fund this draw yet.
     await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, left.appliedCents, format, left);
     const planned = planAppliedCreditAllocation(lots, left.appliedCents, format, left);
+    // #5527: a lot waiting for its Xero receipt is never spent as unbacked credit; nothing is recorded.
+    await assertPlannedLotsHaveReceipts(tx, planned.mintSlices);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });
     assertPlanKeepsCommittedSlices(bookingId, [...committed, ...(left.answeredFor ? [] : await committedCashSlices(tx, bookingId))], planned, format);

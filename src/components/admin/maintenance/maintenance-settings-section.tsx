@@ -21,10 +21,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
+import { adminHref } from "@/lib/admin-hubs";
 
 const LOAD_FALLBACK = "Failed to load these settings";
 const SAVE_FALLBACK = "Failed to save";
@@ -76,10 +76,7 @@ export function MaintenanceSettingsSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return ((await res.json()) as { settings: Draft }).settings;
     },
     successMessage: "Maintenance report settings saved",
@@ -132,7 +129,7 @@ export function MaintenanceSettingsSection({
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps}>How maintenance reports work</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>How maintenance reports work</CardTitle>
             <CardDescription>
               Photos, how long they are kept, and whether people can report a fault
               from a QR code without signing in.
@@ -157,7 +154,7 @@ export function MaintenanceSettingsSection({
               Maintenance reports is switched off, so none of this is in use. You
               can still set it up here; turn the module on under{" "}
               <Link
-                href="/admin/modules"
+                href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
                 Admin › Modules

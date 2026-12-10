@@ -12,7 +12,7 @@ import {
 import { loadXeroTaxCategoryMappings, mappedTaxTypeFor } from "@/lib/xero-tax-category-mappings";
 import { registeredNowOrLater } from "@/lib/xero-tax-category-prerequisites";
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
-import { readXeroTaxRatesOrNull } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappingsOrNull } from "@/lib/xero-tax-rates";
 
 /**
  * What the "Tax categories" card on the Xero screens shows (#5209), served by
@@ -25,7 +25,7 @@ export interface XeroTaxCategoryAdminRow {
   label: string;
   description: string;
   noSenderYet: string | null;
-  /** Sales tax on income comes from the GST / tax treatment card; the rest are mapped here. */
+  /** Sales tax on income comes from the GST / tax treatment card on the Finance → GST page; the rest are mapped here. */
   source: "tax-treatment" | "mapping";
   /** The code in use: today's period's for income, the connected organisation's mapping otherwise. */
   taxType: string | null;
@@ -46,12 +46,13 @@ export interface XeroTaxCategoryAdminState {
 }
 
 export async function readXeroTaxCategoryAdminState(): Promise<XeroTaxCategoryAdminState> {
-  const [schedule, zone, mappings, rates] = await Promise.all([
+  const [schedule, zone, mappings] = await Promise.all([
     loadClubTaxSchedule(prisma),
     readClubTimeZoneOutsideRequest(),
     loadXeroTaxCategoryMappings(),
-    readXeroTaxRatesOrNull(),
   ]);
+  // #5368: after the mappings, and from their organisation, because each mapping is judged against these rates.
+  const rates = await readXeroTaxRatesForMappingsOrNull(mappings);
   const today = clubToday(zone);
   const inForce = clubTaxPeriodOn(schedule, today);
 

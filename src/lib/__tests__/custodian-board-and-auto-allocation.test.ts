@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDateOnly } from "@/lib/date-only";
 
@@ -408,9 +409,12 @@ describe("runAutoBedAllocation (chokepoint 4)", () => {
 
     await runAutoWithDb(db, { range, lodgeId: LODGE });
 
-    const lockedKeys = mocks.executeRaw.mock.calls.flatMap((call) =>
-      call.slice(1),
-    );
+    // The lodge id is nested inside `hashtextextended(<id>, 0)`, not a bare argument.
+    const lockedKeys = mocks.executeRaw.mock.calls.flatMap((call) => {
+      const [strings, ...values] = call;
+      if (!Array.isArray(strings) || !("raw" in strings)) return [];
+      return Prisma.sql(strings as TemplateStringsArray, ...values).values.filter((value) => typeof value === "string");
+    });
     expect(lockedKeys).toEqual([LODGE]);
     expect(mocks.transaction).toHaveBeenCalledOnce();
   });

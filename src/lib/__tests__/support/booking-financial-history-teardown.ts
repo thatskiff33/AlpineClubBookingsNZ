@@ -96,8 +96,45 @@ async function releaseMemberMoneyJournalForTeardown(tx: Prisma.TransactionClient
     )
     SELECT j.id AS "journalId", j."eventId" FROM "MemberMoneyJournal" j WHERE j.id IN (SELECT id FROM named)`;
   if (batches.length === 0) return;
-  const journals = batches.map((batch) => batch.journalId);
-  const events = batches.map((batch) => batch.eventId);
+  await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+}
+
+/**
+ * #4520 (M8 PR 2): batches that name no booking (a Stripe fee or payout, a synthetic capture), released by their
+ * event keys: every event whose key contains `fragment` (a suite's own id prefix), with its journal. Same rules as
+ * above: teardown only, as the database owner.
+ */
+export async function releaseMemberMoneyEventsForTeardown(db: Pick<PrismaClient, "$transaction">, fragment: string): Promise<void> {
+  if (fragment.length < 8) throw new Error("A teardown fragment must name the suite's own ids");
+  await db.$transaction(async (tx) => {
+    const batches = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
+      SELECT j.id AS "journalId", e.id AS "eventId" FROM "MemberMoneyEvent" e JOIN "MemberMoneyJournal" j ON j."eventId" = e.id
+      WHERE strpos(e."eventKey", ${fragment}::text) > 0`;
+    if (batches.length > 0) await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+  });
+}
+
+/**
+ * Credit batches that may name no booking (a grant, an opening balance, a merge transfer), released by the
+ * members their lines name, with every batch holding an application that collects one of their obligations
+ * (as the per-suite copies this replaced deleted those applications). Same rules as above: teardown only,
+ * as the database owner, for the suite's own members.
+ */
+export async function releaseMemberJournalsForTeardown(db: Pick<PrismaClient, "$transaction">, memberIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(memberIds)];
+  if (ids.length === 0) return;
+  await db.$transaction(async (tx) => {
+    const batches = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
+      WITH named AS (SELECT DISTINCT "journalId" AS id FROM "MemberMoneyLine" WHERE "memberId" = ANY(${ids}::text[]))
+      SELECT j.id AS "journalId", j."eventId" FROM "MemberMoneyJournal" j
+      WHERE j.id IN (SELECT id FROM named)
+        OR j.id IN (SELECT a."journalId" FROM "MemberMoneyApplication" a
+          JOIN "MemberMoneyObligation" o ON o.id = a."obligationId" WHERE o."journalId" IN (SELECT id FROM named))`;
+    if (batches.length > 0) await deleteMemberMoneyBatches(tx, batches.map((batch) => batch.journalId), batches.map((batch) => batch.eventId));
+  });
+}
+
+async function deleteMemberMoneyBatches(tx: Prisma.TransactionClient, journals: string[], events: string[]): Promise<void> {
   await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
   // #4516 (M4c): a reservation names its obligation and its funding batch, and a release its reservation.
   const reservations = tx.$queryRaw<{ id: string }[]>`SELECT r.id FROM "MemberMoneyRefundReservation" r

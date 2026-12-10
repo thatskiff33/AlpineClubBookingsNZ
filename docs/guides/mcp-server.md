@@ -81,11 +81,19 @@ The page has four settings, saved together with **Save AI app settings**:
 
 Reading the page needs **support** view permission; saving and disconnecting
 need **support** edit. Saving is on the fresh-proof list (`INV-AUTH-010`,
-`PUT /api/admin/mcp/settings` calls `requireRecentAuth`): once the club's
-officer sign-in rules are enforced, the officer is asked to confirm it is
-them before the save goes through. While that switch is off — the shipped
-default, `OFFICER_SIGN_IN_ENFORCED` — the save goes straight through. Every save
-writes an audit row with the previous and new values.
+`PUT /api/admin/mcp/settings` calls `requireRecentAuth`): when the officer's
+last sign-in or confirmation is more than five minutes old, they are asked to
+confirm it is them before the save goes through. If officer sign-in is rolled
+back (`OFFICER_SIGN_IN_ENFORCED` set to false) the save goes straight through.
+Every save writes an audit row with the previous and new values.
+
+A required officer's connection keeps working only when the sign-in that
+approved it answered the officer challenge with an app, a passkey or a
+recovery code (`McpGrant.officerChallengeAnswered`, `INV-AUTH-012`). One
+approved after an emailed code, or before that column existed, is refused
+until the officer connects the app again. A connection approved from a
+passkey sign-in ends when that passkey is removed, even if another passkey
+remains (`INV-MCP-005`).
 
 Switching a group off, or removing a host, applies at once: those people's
 existing connections, and every connection approved for that host, are
@@ -723,7 +731,8 @@ request (both reach Stripe), marking a member's subscription paid by hand or
 reversing that (it emails the member a receipt and changes their booking
 prices; owner decision,
 [#5305](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5305#issuecomment-7200981104)),
-all three `moves-money`, and the club's Finance setup (see
+all three `moves-money`, retiring a refund note Xero cannot find (it asks
+for a fresh sign-in), and the club's Finance setup (see
 [What stays on the website](#what-stays-on-the-website-and-why)). Card entry
 stays in the browser.
 
@@ -816,7 +825,7 @@ never to confirm on a preview it received only in part.
 | `force_sync_member_xero_contact`, `force_refresh_member_xero_membership` | Forces one member's contact (creating one if Xero has none) or membership status | destructive | `POST /api/admin/xero/force-sync` (`syncType` fixed) |
 | `force_sync_booking_xero_invoice` | Forces a paid booking's invoice into Xero, even beside one made by hand | destructive | same |
 | `run_xero_link_maintenance` | The nightly link backfill and clean-up, now | destructive | `POST /api/admin/xero/link-maintenance` |
-| `list_xero_tax_override_mismatches`, `resume_xero_tax_overrides` | Invoices whose GST Xero changed, with each line's sent and kept GST in cents, and resuming the club's GST overrides once they are checked | read, destructive | `GET /api/admin/xero/tax-override-pause`, `POST …/clear` |
+| `list_xero_tax_override_mismatches`, `resume_xero_tax_overrides` | Invoices and credit notes whose GST Xero changed, with each line's sent and kept GST in cents, and resuming the club's GST overrides on both once they are checked | read, destructive | `GET /api/admin/xero/tax-override-pause`, `POST …/clear` |
 
 **Xero contacts and invoices**
 

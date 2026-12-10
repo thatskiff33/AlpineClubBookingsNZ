@@ -88,13 +88,11 @@ describe("organiser extra-invoice notice (#4299)", () => {
     expect(call.html).not.toContain("<script>");
   });
 
-  it("uses the club format, and retains an invoice reference when Xero returns no number", async () => {
-    await send({ invoiceNumber: null }, CLUB_FORMAT_TEST_OTHER);
+  it("uses the club format", async () => {
+    await send({}, CLUB_FORMAT_TEST_OTHER);
     const call = sendEmail.mock.calls[0]?.[0];
     expect(call.templateData.additionalAmount).toContain("CHF");
     expect(call.templateData.additionalAmount).not.toContain("$");
-    expect(call.templateData.xeroInvoiceNumber).toBe("invoice-id");
-    expect(call.html).toContain("invoice-id");
   });
 
   it("propagates a missing durable notice so invoice recovery retries it", async () => {

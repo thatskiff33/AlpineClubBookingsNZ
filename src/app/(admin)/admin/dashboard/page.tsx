@@ -29,14 +29,11 @@ import {
   DollarSign,
   UserCheck,
 } from "lucide-react";
-import { auth } from "@/lib/auth";
-import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
 import {
   canViewAdminHrefWithMatrix,
-  emptyAdminPermissionMatrix,
-  getAdminPermissionMatrix,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
+import { effectiveAdminPermissionMatrix } from "@/lib/effective-admin-permission";
 import { clubFormat } from "@/lib/club-format-server";
 import { bookingStatusClass, bookingStatusLabel } from "@/lib/status-colors";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
@@ -302,28 +299,14 @@ async function getStats(permissionMatrix: Promise<AdminPermissionMatrix>) {
 // Officer key cards are permission-gated via the shared admin matrix (#2091,
 // D-E3): a card is hidden — never disabled — when the actor cannot open its
 // target page. The matrix is resolved server-side exactly as the admin layout
-// does (definition-backed roles cannot be resolved client-side).
-async function getPermissionMatrix() {
-  const session = await auth();
-  const actor = session?.user
-    ? await prisma.member.findUnique({
-        where: { id: session.user.id },
-        select: {
-          id: true,
-          canLogin: true,
-          accessRoles: { select: MEMBER_ACCESS_ROLE_SELECT },
-        },
-      })
-    : null;
-  return actor ? getAdminPermissionMatrix(actor) : emptyAdminPermissionMatrix();
-}
-
+// does (definition-backed roles cannot be resolved client-side), and during a
+// role preview it is the previewed role's (#4812).
 export default async function AdminDashboardPage() {
   // Resolve the stats batch and the actor's permission matrix concurrently —
   // the auth() + member lookup no longer waits on the stats round-trip (#2091).
   // The matrix promise is shared, so the hut-leader read inside getStats can
   // skip what this actor cannot see without serialising the two.
-  const permissionMatrixPromise = getPermissionMatrix();
+  const permissionMatrixPromise = effectiveAdminPermissionMatrix();
   const [stats, permissionMatrix, money] = await Promise.all([
     getStats(permissionMatrixPromise),
     permissionMatrixPromise,

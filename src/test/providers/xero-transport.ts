@@ -2,7 +2,7 @@ import { LineAmountTypes, ObjectSerializer, type LineItem, type XeroClient } fro
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { invoiceWire } from "./round-trip-harness";
 import { strictTestClient } from "./transport-client";
-import { XeroFake, XeroValidationError } from "./xero-fake";
+import { XeroFake, XeroNotFoundError, XeroValidationError } from "./xero-fake";
 
 /**
  * An in-memory Xero session over `XeroFake` (#4908). The app reaches it only
@@ -22,9 +22,18 @@ import { XeroFake, XeroValidationError } from "./xero-fake";
  * rate. This value can be overriden if the calculated TaxAmount is not correct."
  * A line sent with a `TaxAmount` keeps it; a line sent with a tax type and none
  * gets round-half-up(line × rate / (10000 + rate)) from `XERO_FAKE_TAX_RATES`,
- * worked out here in integers, not with the app's helper. `recalculateTaxNext`
- * makes the next create or update ignore sent amounts, as a Xero that did not
- * keep them would. An update may rewrite lines but never the document's total.
+ * worked out here in integers, not with the app's helper; a credit note's
+ * lines alike (#5473). `recalculateTaxNext` makes the next create or update
+ * ignore sent amounts, as a Xero that did not keep them would. An update may
+ * rewrite lines but never the document's total.
+ *
+ * Contact groups (#5476) are made and deleted by the club in Xero, so the fake
+ * does that and the transport only reads them and adds or removes contacts; a
+ * deleted group, or removing a contact not in a group, is Xero's 404.
+ *
+ * Spend Money, Receive Money and bank transfers (#4997) are refused on or
+ * before the fake's lock date (`XeroFake.setLockDate`); the organisation read
+ * itself stays unmodelled, so a test sets the lock the app reads separately.
  *
  * Not modelled: currencies, auth, rate limits beyond what `failNext` injects,
  * payment dates, the organisation record and email. Anything absent from the
@@ -36,7 +45,7 @@ type Args<K extends keyof Api> = Api[K] extends (...args: infer P) => unknown ? 
 type Snapshot = ReturnType<XeroFake["snapshot"]>;
 
 /** The fake organisation's tax rates, in basis points, by Xero tax type. */
-export const XERO_FAKE_TAX_RATES: Readonly<Record<string, number>> = { OUTPUT2: 1500, NONE: 0 };
+export const XERO_FAKE_TAX_RATES: Readonly<Record<string, number>> = { OUTPUT2: 1500, INPUT2: 1500, NONE: 0 };
 
 /** A non-2xx reply; xero-node rejects with it serialised (`ApiError.generateError`). */
 export type XeroHttpFailure = { statusCode: number; headers?: Record<string, string>; body?: unknown };
@@ -44,11 +53,149 @@ export type XeroHttpFailure = { statusCode: number; headers?: Record<string, str
 /** A connection lost with no HTTP reply at all (a reset or timeout): an Error with a socket code and no status. */
 export type XeroTransportFailure = { transportError: "ECONNRESET" | "ETIMEDOUT" };
 
+const cents = (amount: unknown) => {
+  const value = providerAmountToCents(amount);
+  if (value === null) throw new XeroValidationError("Missing or invalid amount");
+  return value;
+};
+// Xero's total of an Inclusive or NoTax document: each line's quantity x unit
+// amount, rounded to the cent. Anything that would move the total off that sum
+// (Exclusive tax, discounts, a bare lineAmount) is refused rather than ignored.
+const linesTotalCents = (document: { lineAmountTypes?: LineAmountTypes; lineItems?: LineItem[] }) => {
+  const types = document.lineAmountTypes;
+  if (types !== LineAmountTypes.Inclusive && types !== LineAmountTypes.NoTax) {
+    throw new Error(`The Xero test transport models Inclusive and NoTax documents only, not ${String(types ?? "the Exclusive default")}`);
+  }
+  return (document.lineItems ?? []).reduce((sum, line) => {
+    if (line.discountRate != null || line.discountAmount != null) throw new Error("The Xero test transport does not model line discounts");
+    const unitCents = providerAmountToCents(line.unitAmount);
+    if (unitCents === null || line.quantity == null) throw new Error("The Xero test transport models lines with a quantity and unit amount only");
+    const lineCents = Math.round(line.quantity * unitCents);
+    if (line.lineAmount != null && providerAmountToCents(line.lineAmount) !== lineCents) throw new XeroValidationError("Line amount must equal quantity x unit amount");
+    return sum + lineCents;
+  }, 0);
+};
+// The tax Xero holds on each line of a stored (serialised) document: a sent
+// TaxAmount kept unless recalculating, else the line's own figure at its rate.
+const withLineTax = (document: Record<string, unknown>, recalculate: boolean): Record<string, unknown> => {
+  const lines = document.LineItems as Array<Record<string, unknown>> | undefined;
+  if (!lines) return document;
+  const inclusive = document.LineAmountTypes === LineAmountTypes.Inclusive;
+  return { ...document, LineItems: lines.map((line) => {
+    if (!inclusive) return { ...line, TaxAmount: 0 };
+    if (line.TaxType === undefined) return line;
+    const rate = XERO_FAKE_TAX_RATES[String(line.TaxType)];
+    if (rate === undefined) throw new XeroValidationError(`TaxType code '${String(line.TaxType)}' does not exist or cannot be used for this type of transaction`);
+    if (line.TaxAmount !== undefined && !recalculate) return line;
+    const lineCents = Math.round(Number(line.Quantity) * cents(line.UnitAmount));
+    // round-half-up(|line| × rate / (10000 + rate)), signed; exact in integers at these magnitudes.
+    const divisor = 10_000 + rate;
+    const taxCents = Math.sign(lineCents) * Math.floor((2 * Math.abs(lineCents) * rate + divisor) / (2 * divisor));
+    return { ...line, TaxAmount: taxCents / 100 };
+  }) };
+};
+
+/** What a method family needs from the session: its request runner, key minting, one-document guard and tax switch. */
+type TransportTools = {
+  call: <T>(model: string, build: () => object, operation?: string) => Promise<T>;
+  key: (value?: string) => string;
+  one: <T>(items: T[] | undefined) => T;
+  takeRecalculate: () => boolean;
+};
+
+/**
+ * Bank transactions and bank transfers: the receive overpayment (#5527), Spend
+ * and Receive Money and transfers (#4997), as Xero sends and lists them.
+ */
+function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }: TransportTools) {
+  const spendReceiveInputs = new Map<string, Record<string, unknown>>();
+  // #5527: receive-overpayment bank transactions, as Xero lists them.
+  const bankTransactionWire = (t: Snapshot["bankTransactions"][number]) => ({
+    BankTransactionID: t.bankTransactionID, OverpaymentID: t.overpaymentID, Type: "RECEIVE-OVERPAYMENT",
+    Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
+    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode, LineAmountTypes: "NoTax",
+  });
+  // #4997: Spend Money and Receive Money, with each line's tax as the create kept it.
+  const spendReceiveWire = (t: Snapshot["spendReceiveTransactions"][number]) => {
+    const input = spendReceiveInputs.get(t.bankTransactionID) ?? {};
+    const lines = (input.LineItems as Array<Record<string, unknown>> | undefined) ?? [];
+    const taxCents = lines.reduce((sum, line) => sum + cents(line.TaxAmount ?? 0), 0);
+    return {
+      ...input, BankTransactionID: t.bankTransactionID, Type: t.type,
+      Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
+      Status: t.status, Total: t.totalCents / 100, TotalTax: taxCents / 100, SubTotal: (t.totalCents - taxCents) / 100,
+      IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode,
+    };
+  };
+  const bankTransactions = () => [
+    ...fake.snapshot().bankTransactions.map(bankTransactionWire),
+    ...fake.snapshot().spendReceiveTransactions.map(spendReceiveWire),
+  ];
+  // #4997: bank transfers as Xero lists them.
+  const bankTransferWire = (t: Snapshot["bankTransfers"][number]) => ({
+    BankTransferID: t.bankTransferID, FromBankAccount: { Code: t.fromBankAccountCode }, ToBankAccount: { Code: t.toBankAccountCode },
+    Amount: t.amountCents / 100, Date: t.date, Reference: t.reference, Status: t.status,
+    FromBankTransactionID: t.fromBankTransactionID, ToBankTransactionID: t.toBankTransactionID,
+    FromIsReconciled: false, ToIsReconciled: false, CurrencyRate: 1,
+  });
+  const bankTransfers = () => fake.snapshot().bankTransfers.map(bankTransferWire);
+  const referenceWhere = (where?: string) => {
+    if (where === undefined) return () => true;
+    const reference = /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
+    if (reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+    return (item: { Reference?: string }) => item.Reference === reference;
+  };
+
+  return {
+    createBankTransactions: (...[, body, , , idempotencyKey]: Args<"createBankTransactions">) => call("BankTransactions", () => {
+      const input = one(body.bankTransactions);
+      const type = String(input.type);
+      if (type === "SPEND" || type === "RECEIVE") {
+        // #4997: Spend Money and Receive Money. The lines are read (and an
+        // unknown tax type refused) before anything is written, as Xero does.
+        const stored = withLineTax(ObjectSerializer.serialize(input, "BankTransaction"), takeRecalculate());
+        const transaction = fake.createSpendReceiveTransaction(key(idempotencyKey), {
+          type, contactID: input.contact?.contactID ?? "", bankAccountCode: input.bankAccount?.code ?? "",
+          totalCents: linesTotalCents(input), date: String(input.date ?? ""), reference: input.reference ?? "",
+          lines: ObjectSerializer.serialize(input.lineItems, "Array<LineItem>"),
+        });
+        // A replay returns the original document, so only the first request's lines are kept.
+        if (!spendReceiveInputs.has(transaction.bankTransactionID)) spendReceiveInputs.set(transaction.bankTransactionID, stored);
+        return { BankTransactions: [spendReceiveWire(transaction)] };
+      }
+      if (type !== "RECEIVE-OVERPAYMENT") throw new Error("Only receive-overpayment, spend and receive bank transactions are modelled");
+      const transaction = fake.createReceiveOverpayment(
+        key(idempotencyKey), input.contact?.contactID ?? "", input.bankAccount?.code ?? "", linesTotalCents(input), String(input.date ?? ""), input.reference ?? "",
+      );
+      return { BankTransactions: [bankTransactionWire(transaction)] };
+    }, "createBankTransactions"),
+    getBankTransactions: (...[, , where]: Args<"getBankTransactions">) =>
+      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(referenceWhere(where)) })),
+    getBankTransaction: (...[, id]: Args<"getBankTransaction">) =>
+      call("BankTransactions", () => ({ BankTransactions: bankTransactions().filter(t => t.BankTransactionID === id) })),
+    createBankTransfer: (...[, body, idempotencyKey]: Args<"createBankTransfer">) => call("BankTransfers", () => {
+      const input = one(body.bankTransfers);
+      const transfer = fake.createBankTransfer(key(idempotencyKey), {
+        fromBankAccountCode: input.fromBankAccount?.code ?? "", toBankAccountCode: input.toBankAccount?.code ?? "",
+        amountCents: cents(input.amount), date: String(input.date ?? ""), reference: input.reference ?? "",
+      });
+      return { BankTransfers: [bankTransferWire(transfer)] };
+    }, "createBankTransfer"),
+    // Xero leaves a deleted transfer out unless `includeDeleted` asks for it.
+    getBankTransfers: (...[, , where, , includeDeleted]: Args<"getBankTransfers">) =>
+      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(referenceWhere(where)).filter(t => includeDeleted || t.Status !== "DELETED") })),
+    getBankTransfer: (...[, id]: Args<"getBankTransfer">) =>
+      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(t => t.BankTransferID === id) })),
+  } satisfies Partial<Record<keyof Api, unknown>>;
+}
+
 export function xeroTransport(fake: XeroFake) {
   let sequence = 0;
   const key = (value?: string) => value ?? `transport:${++sequence}`;
   const failures: XeroHttpFailure[] = [];
   const afterApplyFailures = new Map<string, XeroHttpFailure | XeroTransportFailure>();
+  const beforeApplyFailures = new Map<string, XeroHttpFailure>();
+  const heldReplies = new Map<string, Promise<void>>();
   const invoiceInputs = new Map<string, Record<string, unknown>>();
   const contactInputs = new Map<string, Record<string, unknown>>();
   const noteInputs = new Map<string, Record<string, unknown>>();
@@ -62,13 +209,24 @@ export function xeroTransport(fake: XeroFake) {
   const call = async <T>(model: string, build: () => object, operation?: string): Promise<T> => {
     const failure = failures.shift();
     if (failure) throw reject(failure);
+    const refused = operation ? beforeApplyFailures.get(operation) : undefined;
+    if (refused && operation) {
+      beforeApplyFailures.delete(operation);
+      throw reject(refused);
+    }
     let built: object;
     try { built = build(); } catch (error) {
+      if (error instanceof XeroNotFoundError) throw reject({ statusCode: 404, body: { Message: error.message } });
       if (!(error instanceof XeroValidationError)) throw error;
       throw reject({ statusCode: 400, body: {
         ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred",
         Elements: [{ ValidationErrors: [{ Message: error.message }] }],
       } });
+    }
+    const held = operation ? heldReplies.get(operation) : undefined;
+    if (held && operation) {
+      heldReplies.delete(operation);
+      await held;
     }
     const lostReply = operation ? afterApplyFailures.get(operation) : undefined;
     if (lostReply && operation) {
@@ -77,47 +235,6 @@ export function xeroTransport(fake: XeroFake) {
       throw reject(lostReply);
     }
     return { response: { statusCode: 200, headers: {} }, body: ObjectSerializer.deserialize(built, model) } as T;
-  };
-  const cents = (amount: unknown) => {
-    const value = providerAmountToCents(amount);
-    if (value === null) throw new XeroValidationError("Missing or invalid amount");
-    return value;
-  };
-  // Xero's total of an Inclusive or NoTax document: each line's quantity x unit
-  // amount, rounded to the cent. Anything that would move the total off that sum
-  // (Exclusive tax, discounts, a bare lineAmount) is refused rather than ignored.
-  const linesTotalCents = (document: { lineAmountTypes?: LineAmountTypes; lineItems?: LineItem[] }) => {
-    const types = document.lineAmountTypes;
-    if (types !== LineAmountTypes.Inclusive && types !== LineAmountTypes.NoTax) {
-      throw new Error(`The Xero test transport models Inclusive and NoTax documents only, not ${String(types ?? "the Exclusive default")}`);
-    }
-    return (document.lineItems ?? []).reduce((sum, line) => {
-      if (line.discountRate != null || line.discountAmount != null) throw new Error("The Xero test transport does not model line discounts");
-      const unitCents = providerAmountToCents(line.unitAmount);
-      if (unitCents === null || line.quantity == null) throw new Error("The Xero test transport models lines with a quantity and unit amount only");
-      const lineCents = Math.round(line.quantity * unitCents);
-      if (line.lineAmount != null && providerAmountToCents(line.lineAmount) !== lineCents) throw new XeroValidationError("Line amount must equal quantity x unit amount");
-      return sum + lineCents;
-    }, 0);
-  };
-  // The tax Xero holds on each line of a stored (serialised) document: a sent
-  // TaxAmount kept unless recalculating, else the line's own figure at its rate.
-  const withLineTax = (document: Record<string, unknown>, recalculate: boolean): Record<string, unknown> => {
-    const lines = document.LineItems as Array<Record<string, unknown>> | undefined;
-    if (!lines) return document;
-    const inclusive = document.LineAmountTypes === LineAmountTypes.Inclusive;
-    return { ...document, LineItems: lines.map((line) => {
-      if (!inclusive) return { ...line, TaxAmount: 0 };
-      if (line.TaxType === undefined) return line;
-      const rate = XERO_FAKE_TAX_RATES[String(line.TaxType)];
-      if (rate === undefined) throw new XeroValidationError(`TaxType code '${String(line.TaxType)}' does not exist or cannot be used for this type of transaction`);
-      if (line.TaxAmount !== undefined && !recalculate) return line;
-      const lineCents = Math.round(Number(line.Quantity) * cents(line.UnitAmount));
-      // round-half-up(|line| × rate / (10000 + rate)), signed; exact in integers at these magnitudes.
-      const divisor = 10_000 + rate;
-      const taxCents = Math.sign(lineCents) * Math.floor((2 * Math.abs(lineCents) * rate + divisor) / (2 * divisor));
-      return { ...line, TaxAmount: taxCents / 100 };
-    }) };
   };
   const takeRecalculate = () => { const value = recalculateTax; recalculateTax = false; return value; };
   const one = <T>(items: T[] | undefined): T => {
@@ -193,6 +310,9 @@ export function xeroTransport(fake: XeroFake) {
   };
   // The stored input goes first so the fake's identity always wins.
   const contacts = () => fake.snapshot().contacts.map(c => ({ ...contactInputs.get(c.contactID), ContactID: c.contactID, Name: c.memberId, ContactStatus: "ACTIVE" }));
+  // #5476: groups as Xero lists them; only a single-contact read carries a contact's groups.
+  const groupWire = (g: Snapshot["contactGroups"][number]) => ({ ContactGroupID: g.contactGroupID, Name: g.name, Status: g.status });
+  const groupsOf = (contactID: string) => fake.snapshot().contactGroups.filter(g => g.contactIDs.includes(contactID)).map(groupWire);
   const contactsWhere = (where?: string) => {
     if (where === undefined) return () => true;
     const email = /^EmailAddress="([^"]*)"$/.exec(where);
@@ -234,7 +354,27 @@ export function xeroTransport(fake: XeroFake) {
       return { Invoices: invoices().filter(i => i.InvoiceID === id) };
     }),
     getContact: (...[, id]: Args<"getContact">) =>
-      call("Contacts", () => ({ Contacts: contacts().filter(c => c.ContactID === id) })),
+      call("Contacts", () => ({ Contacts: contacts().filter(c => c.ContactID === id).map(c => ({ ...c, ContactGroups: groupsOf(c.ContactID) })) })),
+    getContactGroups: (...[, where]: Args<"getContactGroups">) => call("ContactGroups", () => {
+      if (where !== undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+      return { ContactGroups: fake.snapshot().contactGroups.map(groupWire) };
+    }),
+    getContactGroup: (...[, id]: Args<"getContactGroup">) => call("ContactGroups", () => {
+      const state = fake.snapshot();
+      const group = state.contactGroups.find(g => g.contactGroupID === id);
+      if (!group) throw new XeroNotFoundError("The resource you're looking for cannot be found");
+      const names = new Map(contacts().map(c => [c.ContactID, c.Name]));
+      return { ContactGroups: [{ ...groupWire(group), Contacts: group.contactIDs.map(contactID => ({ ContactID: contactID, Name: names.get(contactID) })) }] };
+    }),
+    createContactGroupContacts: (...[, id, body, idempotencyKey]: Args<"createContactGroupContacts">) => call("Contacts", () => {
+      const contactIDs = (body.contacts ?? []).map(c => c.contactID ?? "");
+      fake.addContactsToGroup(key(idempotencyKey), id, contactIDs);
+      return { Contacts: contactIDs.map(contactID => ({ ContactID: contactID })) };
+    }, "createContactGroupContacts"),
+    deleteContactGroupContact: (...[, id, contactID]: Args<"deleteContactGroupContact">) => call("any", () => {
+      fake.removeContactFromGroup(id, contactID);
+      return {};
+    }),
     getContacts: (...[, , where, , iDs, page, , , searchTerm, pageSize]: Args<"getContacts">) => call("Contacts", () => {
       const matches = contactsWhere(where);
       const term = searchTerm?.toLowerCase();
@@ -264,9 +404,11 @@ export function xeroTransport(fake: XeroFake) {
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       const note = fake.createCreditNote(key(idempotencyKey), input.contact?.contactID ?? "", linesTotalCents(input));
-      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, ObjectSerializer.serialize(input, "CreditNote"));
+      const recalculate = takeRecalculate();
+      // #5473: a note's lines hold tax as an invoice's do; a replay keeps the first request's.
+      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, withLineTax(ObjectSerializer.serialize(input, "CreditNote"), recalculate));
       return { CreditNotes: notes().filter(n => n.CreditNoteID === note.creditNoteID) };
-    }),
+    }, "createCreditNotes"),
     updateCreditNote: (...[, id, body]: Args<"updateCreditNote">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       if (String(input.status) !== "VOIDED") throw new Error("Only credit-note void updates are modelled");
@@ -285,6 +427,7 @@ export function xeroTransport(fake: XeroFake) {
     createPrepaymentAllocations: (...[, id, body, , idempotencyKey]: Args<"createPrepaymentAllocations">) => allocateCash(id, body, idempotencyKey),
     deleteOverpaymentAllocations: (...[, id, allocationID]: Args<"deleteOverpaymentAllocations">) => deleteCash(id, allocationID),
     deletePrepaymentAllocations: (...[, id, allocationID]: Args<"deletePrepaymentAllocations">) => deleteCash(id, allocationID),
+    ...bankTransactionApi(fake, { call, key, one, takeRecalculate }),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {
@@ -299,9 +442,17 @@ export function xeroTransport(fake: XeroFake) {
     xero: strictTestClient<XeroClient>("Xero", { accountingApi: strictTestClient<Api>("Xero", api) }),
     /** Queue an HTTP failure for the next call, e.g. a 429 with `x-rate-limit-problem: day`. */
     failNext(failure: XeroHttpFailure) { failures.push(failure); },
+    /** The next call of this operation is refused before anything is written, e.g. a 429; other calls go through. */
+    failBeforeApply(operation: "createInvoices" | "createCreditNotes" | "createBankTransactions" | "createBankTransfer", failure: XeroHttpFailure) { beforeApplyFailures.set(operation, failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
-    failAfterApply(operation: "createInvoices" | "createCreditNoteAllocation" | "updateCreditNote", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
-    /** Make the next invoice create or update work every line's tax out itself, ignoring any sent (#5208). */
+    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions" | "createBankTransfer" | "createContactGroupContacts", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    /** The next call of this operation writes, then its reply waits until the returned function is called: a request still in flight while another runs. */
+    holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes"): () => void {
+      let release = () => {};
+      heldReplies.set(operation, new Promise<void>((resolve) => { release = resolve; }));
+      return release;
+    },
+    /** Make the next invoice, credit note or Spend/Receive Money create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },
   };
 }

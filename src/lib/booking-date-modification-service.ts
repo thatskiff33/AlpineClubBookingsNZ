@@ -1,4 +1,5 @@
 import { assertEditQuotedFigures, unchangedPriceQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
@@ -86,7 +87,7 @@ import {
   clampAppliedCreditToBookingPrice,
   createBookingModificationCredit,
   deriveBookingAppliedCreditCents,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -639,6 +640,7 @@ export async function modifyBookingDates({
       // edit policy, the change fee and the settlement tier above use.
       today: clubTodayDateOnly,
     }, format);
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // INV-LOCK-002: after the member-night keys, before applyPaymentAdjustments or any Payment write
 
     // #4317: every night is valued from stored data or priced fresh, so the
     // date change always prices (`INV-MOD-028`), and the headline moves only by
@@ -728,15 +730,13 @@ export async function modifyBookingDates({
       });
     }
 
-    // Settle the date change through the same policy-based machinery the batch
-    // modify path uses (#1024). netCharge folds the change fee into the price
-    // delta, so the cancellation-policy tier is applied to the fee-adjusted
-    // reduction and the member must choose card vs credit. Previously this
-    // path refunded the full Math.abs(netAmount) with no policy tier, letting a
-    // member shorten a booking inside the cancellation window and recover more
-    // than cancelling or removing guests for the same nights would return.
+    // Settle the date change through the same policy-based machinery the batch modify path
+    // uses (#1024). netCharge folds the change fee into the price delta, so the cancellation-
+    // policy tier is applied to the fee-adjusted reduction and the member must choose card vs
+    // credit. Previously this path refunded the full Math.abs(netAmount) with no policy tier,
+    // letting a member shorten a booking inside the cancellation window and recover more than
+    // cancelling or removing guests for the same nights would return.
     const netChargeCents = priceDiffCents + changeFeeCents;
-    assertEditQuotedFigures(input.quotedFigures, { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents });
     // #3954: the unpaid ask, read ONCE for this edit and handed to both the
     // options and the save, so a capture between two reads cannot split them.
     const reduction = await readReductionAgainstUnpaidAsk(tx, booking, netChargeCents);
@@ -747,13 +747,14 @@ export async function modifyBookingDates({
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
     });
+    const boundFigures = input.quotedFigures && await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub, quoted: input.quotedFigures }); // `INV-MOD-062`, `-064`: price and split, before any settlement; read only with a quote
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(
         "Choose a refund or account credit before saving",
         400,
       );
     }
-    const payments = await applyPaymentAdjustments(tx, {
+    const payments = settledAsQuoted(boundFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -761,8 +762,8 @@ export async function modifyBookingDates({
       settlementOptions,
       settlementMethod,
       todayAtClub,
-      format,
-    });
+      format, journal,
+    }));
     const {
       refundAmountCents,
       accountCreditAmountCents,
@@ -826,7 +827,7 @@ export async function modifyBookingDates({
             finalPriceCents: newFinalPriceCents,
             changeFeeCents: recordedChangeFeeCents,
           }),
-          format,
+          format, journal,
         },
         tx,
       );
@@ -1199,9 +1200,8 @@ export async function modifyBookingDates({
         accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
-        booking.payment?.id,
+        undefined, tx, // re-enters the owner key taken above
+        booking.payment?.id, journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }
     // #3653, #4992: the card refund this edit owes (an organiser's, or the member's
@@ -1286,7 +1286,6 @@ export async function modifyBookingDates({
       paymentStatus: booking.payment?.status ?? null,
       paymentSource: booking.payment?.source ?? null,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
       xeroAdditionalAmountCents,
@@ -1531,7 +1530,6 @@ async function dispatchDatePostTransactionSideEffects({
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299
       unpaidAskCancelled: result.unpaidAskCancelled,
       paymentReference: result.paymentReference,
-      xeroInvoiceNumber: result.xeroInvoiceNumber,
       // #2390: same words as the edit preview and the booking history.
       promoCoverageNote: result.promoCoverage?.message ?? null,
       refundDestination,
@@ -2004,7 +2002,6 @@ export async function adminShiftBookingDates({
       guestCount: booking.guests.length,
       finalPriceCents: booking.finalPriceCents,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       paymentSource: booking.payment?.source ?? null,
       lodgeId: booking.lodgeId,
     };
@@ -2073,7 +2070,6 @@ export async function adminShiftBookingDates({
       unpaidAskCancelled: false,
       additionalPaymentMethod: undefined,
       paymentReference: result.paymentReference,
-      xeroInvoiceNumber: result.xeroInvoiceNumber,
       refundDestination: "own",
       // A shift keeps the price, so nothing is refunded.
       refundByBankTransfer: null,

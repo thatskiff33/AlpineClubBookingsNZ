@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { GstAccountingBasis, GstReturnFrequency, Prisma } from "@prisma/client";
 import {
   calendarDateOfDateOnlyInstant,
   compareCalendarDates,
@@ -21,8 +21,10 @@ import { DEFAULT_XERO_OUTPUT_TAX_TYPE } from "@/lib/xero-tax-rendering";
  * Zealand's rate became 15%. So a deployment that never writes a row renders and
  * posts exactly what it always did. The migrations' column defaults equal these
  * values, and `club-tax-settings.test.ts` reads them to hold them together.
- * Later rows are changes a Full Admin scheduled from a future club date
- * (`club-tax-settings-write.ts`, the one writer): history is never edited.
+ * Later rows are periods a Full Admin saved (`club-tax-settings-write.ts`, the
+ * one writer), which changes a treatment already in force only over a closed
+ * past range no charge anchors in (ALP-757), so nothing rendered or posted
+ * under a period ever changes under it.
  *
  * WHICH PERIOD A CHARGE TAKES is fixed by its anchor date, never the date it is
  * rendered or posted (#4632, owner decision A): a booking keeps the treatment
@@ -60,6 +62,14 @@ export interface ClubTaxPeriod {
   xeroTaxType: string | null;
   /** The first club civil date this treatment covers. */
   effectiveFrom: CalendarDate;
+  /**
+   * How often a registered period files its GST returns, and on which basis
+   * (ALP-757). A record only: nothing splits tax by them, so neither is part of
+   * the treatment. Null on an unregistered period; null on a registered one is
+   * "not recorded".
+   */
+  returnFrequency: GstReturnFrequency | null;
+  accountingBasis: GstAccountingBasis | null;
 }
 
 /** The periods in start order. The first is the baseline; a date before it has no treatment. */
@@ -70,6 +80,8 @@ export const CLUB_TAX_SETTINGS_DEFAULTS: Readonly<ClubTaxPeriod> = Object.freeze
   taxRateBasisPoints: 1500,
   xeroTaxType: DEFAULT_XERO_OUTPUT_TAX_TYPE,
   effectiveFrom: requireCalendarDate("2010-10-01"),
+  returnFrequency: null,
+  accountingBasis: null,
 });
 
 /** The schedule of a club that never wrote a row. */
@@ -114,8 +126,24 @@ export function clubTaxCode(rateBasisPoints: number): string {
   return `GST_INCLUSIVE_${requireTaxRate(rateBasisPoints)}BP`;
 }
 
-/** A period's shape as the schema's CHECKs hold it: a registered period names a Xero code, an unregistered one none. */
-function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
+/**
+ * The rate a frozen code records: `clubTaxCode`'s inverse, so a document planned
+ * from the journal (#5473) takes each line's own GST at the rate the journal
+ * charged, not a rate read again from the settings. Null for a code it did not mint.
+ */
+export function clubTaxRateOfCode(code: string): number | null {
+  const match = /^GST_INCLUSIVE_(\d{1,5})BP$/.exec(code);
+  const rate = match ? Number(match[1]) : Number.NaN;
+  return Number.isSafeInteger(rate) && rate <= MAX_TAX_RATE_BASIS_POINTS && clubTaxCode(rate) === code ? rate : null;
+}
+
+/**
+ * A period's shape as the schema's CHECKs hold it: a registered period names a
+ * Xero code, an unregistered one none. A GST return record on an unregistered
+ * period is not refused here: the reader drops it (`periodOfRow`) and the one
+ * writer never stores one, so old rows and imports keep loading.
+ */
+export function requirePeriod(period: ClubTaxPeriod): ClubTaxPeriod {
   requireTaxRate(period.taxRateBasisPoints);
   const code = period.xeroTaxType;
   if (period.gstRegistered && (code === null || code.trim().length === 0)) {
@@ -155,16 +183,26 @@ export const CLUB_TAX_PERIOD_SELECT = {
   taxRateBasisPoints: true,
   xeroTaxType: true,
   effectiveFrom: true,
+  returnFrequency: true,
+  accountingBasis: true,
 } as const satisfies Prisma.ClubTaxSettingsSelect;
 
 type StoredPeriod = Prisma.ClubTaxSettingsGetPayload<{ select: typeof CLUB_TAX_PERIOD_SELECT }>;
 
+/**
+ * A stored row as a period. The GST return record is read only on a registered
+ * period: an unregistered row, or one written before the columns existed, reads
+ * as "not recorded" rather than failing the whole schedule (ALP-757).
+ */
 function periodOfRow(row: StoredPeriod): ClubTaxPeriod {
+  const registered = row.gstRegistered;
   return requirePeriod({
     gstRegistered: row.gstRegistered,
     taxRateBasisPoints: row.taxRateBasisPoints,
     xeroTaxType: row.xeroTaxType,
     effectiveFrom: calendarDateOfDateOnlyInstant(row.effectiveFrom),
+    returnFrequency: registered ? (row.returnFrequency ?? null) : null,
+    accountingBasis: registered ? (row.accountingBasis ?? null) : null,
   });
 }
 

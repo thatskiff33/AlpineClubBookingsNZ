@@ -48,6 +48,7 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
     correlationKeys: [],
     operationIds: [],
     unreadableOperationIds: [],
+    countedRows: [],
   }),
 }));
 
@@ -72,7 +73,9 @@ vi.mock("@/lib/xero-admin-failures", () => ({
     .fn()
     .mockResolvedValue({ activeFailedCount: 0, legacyFailedCount: 0 }),
 }));
-vi.mock("@/lib/xero-stale-operations", () => ({
+// #4322: the refund-note classifier's imports reach the outcome guard, which reads the real claim codes.
+vi.mock("@/lib/xero-stale-operations", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   STALE_PROCESSING_XERO_INBOUND_EVENT_MINUTES: 30,
   STALE_RUNNING_XERO_OPERATION_MINUTES: 30,
   countStaleProcessingXeroInboundEvents: vi.fn().mockResolvedValue(0),

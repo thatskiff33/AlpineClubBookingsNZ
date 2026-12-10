@@ -768,8 +768,8 @@ describe("database theme app-shell contract", () => {
       "src/app/(admin)/admin/rules/booking-policies/page.tsx",
       "src/app/(admin)/admin/messages/notifications/page.tsx",
       "src/app/(admin)/admin/lodge-ops/roster/[date]/print/page.tsx",
-      "src/app/(admin)/admin/setup/finance/page.tsx",
-      "src/app/(admin)/admin/setup/setup-page-client.tsx",
+      "src/app/(admin)/admin/settings/setup/finance/page.tsx",
+      "src/app/(admin)/admin/settings/setup/setup-page-client.tsx",
       "src/app/(admin)/admin/website/site-style/page.tsx",
       "src/app/(admin)/admin/finance/xero/page.tsx",
       // The Xero setup surface's markup moved to the client body when its page

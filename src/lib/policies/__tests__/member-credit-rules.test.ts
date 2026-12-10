@@ -78,6 +78,8 @@ describe("member credit policy rules", () => {
       description: "Service recovery",
       requestedById: "admin-1",
       grantAccount: "GOODWILL" as const,
+      xeroCashCreditId: null,
+      ownMoneyReceiptAccount: null,
     };
 
     expect(() =>
@@ -95,6 +97,22 @@ describe("member credit policy rules", () => {
       assertMatchingIdempotentAdjustmentRequest(original, {
         ...original,
         grantAccount: "MEMBER_OWN_MONEY",
+      })
+    ).toThrow(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
+
+    // #5204: the same key cannot convert a different Xero overpayment.
+    expect(() =>
+      assertMatchingIdempotentAdjustmentRequest(original, {
+        ...original,
+        xeroCashCreditId: "overpayment-row",
+      })
+    ).toThrow(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
+
+    // #5527: nor can it name a different account for a member's own money.
+    expect(() =>
+      assertMatchingIdempotentAdjustmentRequest(original, {
+        ...original,
+        ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK",
       })
     ).toThrow(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
   });

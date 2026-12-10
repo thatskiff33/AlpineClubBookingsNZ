@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 
@@ -12,7 +13,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { isFullAdmin } from "@/lib/access-roles";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { requireInstant } from "@/lib/club-time";
 import type { MailFeedbackSecretState } from "@/lib/email/mail-feedback/credentials";
@@ -133,7 +133,7 @@ export function MailFeedbackCard({ setup }: { setup: MailFeedbackSetup }) {
 function UnusedSecretsCard({ secrets }: { secrets: UnusedMailFeedbackSecret[] }) {
   const clubTime = useClubTime();
   const { data: session } = useSession();
-  const canWrite = session?.user ? isFullAdmin(session.user) : false;
+  const canWrite = useEffectiveIsFullAdmin();
   const [remaining, setRemaining] = useState(secrets);
   const [removing, setRemoving] = useState<string | null>(null);
   const [success, setSuccess] = useState("");
@@ -207,7 +207,7 @@ function UnusedSecretsCard({ secrets }: { secrets: UnusedMailFeedbackSecret[] })
 function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind: "relay" }> }) {
   const clubTime = useClubTime();
   const { data: session } = useSession();
-  const canWrite = session?.user ? isFullAdmin(session.user) : false;
+  const canWrite = useEffectiveIsFullAdmin();
   const guide = SERVICE_SETUP[setup.service];
 
   const [state, setState] = useState<MailFeedbackSecretState>(setup.secretState);

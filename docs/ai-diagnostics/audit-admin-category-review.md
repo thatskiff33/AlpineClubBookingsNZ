@@ -876,6 +876,13 @@ lost-record recovery adds `booking.payment.auto_refund_record_recovered`, also
 late-capture handler marked as its own but refunded some other way, named for
 the same people instead of being noted in Xero.
 
+#4322 then added one (`payment`; no totals since #5211, the per-site ledger
+`scripts/audit/audit-write-sites.ts` carries it):
+`booking.payment.unreceived_capture_refunded`, a refund of a card capture the
+booking's Xero invoice never received, named instead of being noted in Xero.
+Filed `payment` beside its #4170 sibling and read by the same people who
+reconcile the refund; nobody's readership changes.
+
 #4219 then added one more (`xero` 39 -> 40, 507 -> 508, MEASURED with
 `pnpm run audit:census`): `xero.credit_note.spent_outside_app_converged`, the credit-ledger
 convergence's own row, filed `xero` beside the other Xero rows.

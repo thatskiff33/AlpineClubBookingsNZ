@@ -33,19 +33,24 @@ import {
 import {
   getTokenSessionIssuedAtMs,
   isRevokedMemberSession,
+  issuingPasskeyStillHeld,
   loadSessionMemberSecurity,
 } from "./session-member-security";
 import { loadEffectiveModuleFlags } from "./module-settings";
 import { loadLoginSecurityRefresh } from "./login-security-settings";
 import { OFFICER_SIGN_IN_ENFORCED } from "./officer-sign-in-switch";
 import { resolveOfficerTwoFactorClaims } from "./officer-two-factor";
-import { signInChallengeOwed } from "./officer-two-factor-claims";
+import {
+  passedChallengeStillStands,
+  signInChallengeOwed,
+} from "./officer-two-factor-claims";
 import { clubTimeZone } from "./club-time/server";
 import { isSessionPastMaxAge } from "./session-max-age";
 import { isKioskSessionMember } from "./session-idle-expiry";
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
   passwordSignInOwesStrongerFactor,
+  isSignInSecondStep,
   recentAuthSignInCounts,
 } from "./recent-auth";
 
@@ -175,10 +180,22 @@ export async function refreshSessionToken(
           "Ending a session that has reached its maximum age (#4611)",
         );
       }
+      // A passkey sign-in carries the credential row that started it. Once
+      // that row is gone, the session ends even if another passkey remains.
+      const issuingPasskeyGone =
+        typeof token.passkeyCredentialId === "string" &&
+        !(await issuingPasskeyStillHeld(token.id, token.passkeyCredentialId));
+      if (issuingPasskeyGone) {
+        logger.debug(
+          { memberId: token.id },
+          "Ending a session whose passkey has been removed (#4614)",
+        );
+      }
       token.sessionInvalidated =
         token.sessionInvalidated === true ||
         isRevokedMemberSession(member, sessionIssuedAt, token.id) ||
-        pastMaxAge;
+        pastMaxAge ||
+        issuingPasskeyGone;
       token.twoFactorRequired = twoFactorRequired;
       token.officerTwoFactorRequired = officerClaims.officerTwoFactorRequired;
       token.twoFactorSatisfiesOfficer = officerClaims.twoFactorSatisfiesOfficer;
@@ -209,7 +226,12 @@ export async function refreshSessionToken(
         token.twoFactorVerifiedByChallenge = false;
       } else {
         const verifiedByChallenge =
-          token.twoFactorVerifiedByChallenge === true;
+          token.twoFactorVerifiedByChallenge === true &&
+          passedChallengeStillStands({
+            officerSignInChallenge: officerClaims.officerSignInChallenge,
+            twoFactorChallengeKind: token.twoFactorChallengeKind,
+            officerChallengeAnswered: token.officerChallengeAnswered,
+          });
         token.twoFactorVerified = verifiedByChallenge;
         token.twoFactorVerifiedByChallenge = verifiedByChallenge;
       }
@@ -275,6 +297,21 @@ export function applySessionTokenToUser(user: Session["user"], token: JWT): void
     Number.isFinite(token.lastAuthenticatedAt)
   ) {
     user.lastAuthenticatedAt = token.lastAuthenticatedAt;
+  }
+  if (
+    typeof token.lastFactorProvedAt === "number" &&
+    Number.isFinite(token.lastFactorProvedAt)
+  ) {
+    user.lastFactorProvedAt = token.lastFactorProvedAt;
+  }
+  if (
+    typeof token.lastEmailCodeProvedAt === "number" &&
+    Number.isFinite(token.lastEmailCodeProvedAt)
+  ) {
+    user.lastEmailCodeProvedAt = token.lastEmailCodeProvedAt;
+  }
+  if (isSignInSecondStep(token.signInSecondStep)) {
+    user.signInSecondStep = token.signInSecondStep;
   }
   user.twoFactorRequired = Boolean(token.twoFactorRequired);
   user.officerTwoFactorRequired = token.officerTwoFactorRequired === true;

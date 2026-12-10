@@ -12,7 +12,7 @@ import { formatCents } from "@/lib/utils";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { completeXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { answerKeptLateCaptureRefunds } from "@/lib/kept-late-capture-change-receipt";
-import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-xero-payment";
+import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
 import { amountDueOn, findRecordedPayment, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
 import { receiptUnrecordedCents, type AdditionalCaptureReceiptPlan } from "@/lib/additional-capture-receipt-payload";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";

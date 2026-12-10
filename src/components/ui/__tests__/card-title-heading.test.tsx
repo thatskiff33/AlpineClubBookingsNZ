@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
 /**
- * `CardTitle`'s opt-in heading API (#2796).
+ * `CardTitle`'s heading API (#2796).
  *
- * `CardTitle` is used in roughly 167 files. The whole safety property of the
- * opt-in prop is that **nothing changes unless a call site asks for it**, so
- * the first test here pins the default output byte-for-byte rather than
- * asserting something softer like "still a div".
+ * `CardTitle` is used in roughly 167 files. The safety property of the prop is
+ * that **a title is a heading only where its call site says so**: a title
+ * classified `"none"` renders the markup every title rendered before #2796, so
+ * the first test here pins that output byte-for-byte rather than asserting
+ * something softer like "still a div". Since #5216 the prop is required, so
+ * every call site says one or the other.
  */
 
 import { createRef } from "react";
@@ -21,20 +23,26 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-describe("CardTitle default rendering (unchanged by #2796)", () => {
-  it("emits exactly the same markup it always has when no headingLevel is given", () => {
-    const { container } = render(<CardTitle>Roster assignments</CardTitle>);
+describe('CardTitle headingLevel="none" (unchanged by #2796)', () => {
+  // "none" is a call site's recorded decision that this title is not part of
+  // the page outline. It must render exactly what every title rendered before
+  // #2796, or classifying a title as "none" would itself be a visual or
+  // semantic change.
+  it("emits exactly the same markup it always has", () => {
+    const { container } = render(
+      <CardTitle headingLevel="none">Roster assignments</CardTitle>
+    );
 
     // Byte-for-byte. If anyone adds a role, an aria-level, a class, a data
-    // attribute or a wrapper element to the DEFAULT path, this fails — which
-    // is the point: 167 call sites depend on it not moving.
+    // attribute or a wrapper element to the "none" path, this fails — which
+    // is the point: every non-heading title depends on it not moving.
     expect(container.innerHTML).toBe(
       '<div class="font-semibold leading-none tracking-tight">Roster assignments</div>'
     );
   });
 
-  it("exposes no heading to assistive technology by default", () => {
-    render(<CardTitle>Roster assignments</CardTitle>);
+  it("exposes no heading to assistive technology", () => {
+    render(<CardTitle headingLevel="none">Roster assignments</CardTitle>);
     expect(screen.queryByRole("heading")).toBeNull();
     const title = screen.getByText("Roster assignments");
     expect(title.hasAttribute("role")).toBe(false);
@@ -45,7 +53,7 @@ describe("CardTitle default rendering (unchanged by #2796)", () => {
     const { container } = render(
       <Card className="mt-2">
         <CardHeader>
-          <CardTitle>Title</CardTitle>
+          <CardTitle headingLevel="none">Title</CardTitle>
           <CardDescription>Description</CardDescription>
         </CardHeader>
         <CardContent>Content</CardContent>
@@ -65,10 +73,10 @@ describe("CardTitle default rendering (unchanged by #2796)", () => {
     );
   });
 
-  it("still merges className and forwards a ref on the default path", () => {
+  it("still merges className and forwards a ref", () => {
     const ref = createRef<HTMLDivElement>();
     render(
-      <CardTitle ref={ref} className="mt-2" id="section-title">
+      <CardTitle headingLevel="none" ref={ref} className="mt-2" id="section-title">
         Chore staffing
       </CardTitle>
     );
@@ -81,26 +89,13 @@ describe("CardTitle default rendering (unchanged by #2796)", () => {
   });
 });
 
-describe('CardTitle headingLevel="none" (#4951)', () => {
-  // "none" is a call site's recorded decision that this title is not part of
-  // the page outline. It must render exactly what an omitted prop renders, or
-  // classifying a title as "none" would itself be a visual or semantic change.
-  it("renders byte-for-byte what an omitted headingLevel renders", () => {
-    const omitted = render(<CardTitle className="mt-2">Roster assignments</CardTitle>);
-    const none = render(
-      <CardTitle headingLevel="none" className="mt-2">
-        Roster assignments
-      </CardTitle>
-    );
-    expect(none.container.innerHTML).toBe(omitted.container.innerHTML);
-    expect(none.container.innerHTML).toBe(
-      '<div class="font-semibold leading-none tracking-tight mt-2">Roster assignments</div>'
-    );
-  });
-
-  it("exposes no heading to assistive technology", () => {
-    render(<CardTitle headingLevel="none">Roster assignments</CardTitle>);
-    expect(screen.queryByRole("heading")).toBeNull();
+describe("CardTitle has no default level (#2796 D1, #5216)", () => {
+  it("does not compile without a headingLevel", () => {
+    // The type is the guard: if `headingLevel` ever becomes optional again,
+    // this directive is unused and the typecheck fails.
+    // @ts-expect-error -- headingLevel is required: a level or "none".
+    const omitted = <CardTitle>Roster assignments</CardTitle>;
+    expect(omitted.props.headingLevel).toBeUndefined();
   });
 });
 
@@ -111,7 +106,7 @@ describe("CardTitle opt-in heading semantics", () => {
     );
 
     // Same element, same classes, two extra attributes. No wrapper, no
-    // native heading tag (which `.app-theme-scope :is(h1, h2, h3, h4)` in
+    // native heading tag (which `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in
     // globals.css would restyle onto --font-heading).
     expect(container.innerHTML).toBe(
       '<div class="font-semibold leading-none tracking-tight" role="heading" aria-level="2">Chore staffing</div>'
@@ -137,7 +132,7 @@ describe("CardTitle opt-in heading semantics", () => {
     // reach the Card, so the heading must stay the direct child of CardHeader.
     const handWritten = render(
       <CardHeader>
-        <CardTitle role="heading" aria-level={2} className="text-base">
+        <CardTitle headingLevel="none" role="heading" aria-level={2} className="text-base">
           Chore staffing
         </CardTitle>
       </CardHeader>

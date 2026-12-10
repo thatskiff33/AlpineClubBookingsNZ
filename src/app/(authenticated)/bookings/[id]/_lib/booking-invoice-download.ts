@@ -24,25 +24,40 @@ import type { RateLimitResult } from "@/lib/rate-limit";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { resolveAnchoredClubTax } from "@/lib/xero-tax-anchors";
 import { isXeroConnected } from "@/lib/xero-token-store";
-import { resolveBookingDetailViewer, type BookingDetailViewer } from "./booking-detail-viewer";
+import {
+  bookingDetailEntitlementFilter,
+  resolveBookingDetailViewer,
+  type BookingDetailViewer,
+} from "./booking-detail-viewer";
 import { renderGeneratedBookingInvoice } from "./booking-invoice-generated";
+import { renderBookingStatement } from "./booking-statement-render";
 import { loadBookingDetail, type BookingDetailRecord } from "./load-booking-detail";
 
 type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
 
 /**
  * The booking invoice download (#5066), behind the booking page's Download
- * invoice and credit-note buttons, `GET /api/bookings/[id]/invoice` and
- * `GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]`.
+ * invoice, credit-note and statement buttons, `GET /api/bookings/[id]/invoice`,
+ * `GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]` and
+ * `GET /api/bookings/[id]/invoice/statement`.
  *
  * XERO OFF (slice 2, owner decision 1). The invoice is the app's own document
  * (`GENERATED`, `generatedBookingInvoiceOnOffer`, rendered by
  * `renderGeneratedBookingInvoice`); there are no credit notes. A booking in a
  * GST-registered period the club recorded is pointed at the club instead (owner
- * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The module flags
- * and the tax schedule are both read strictly: a failed read offers nothing,
- * and the download answers `SETTINGS_UNAVAILABLE`. Everything below about Xero
- * applies only while the Xero module is on.
+ * decision of 20 Nov 2026, `generatedInvoiceWaitsOnTaxPeriod`). The read carries
+ * the booking page's entitlement filter (#5459). A plain member who neither
+ * owns the booking nor is a guest on it, and anyone asking for a removed
+ * booking, gets no row and no relations — the same read as an id that does not
+ * exist. The viewer is resolved on a row that did load. Someone who cannot see
+ * the booking's money (`canSeeOwnerCredit`), and a removed booking that is
+ * nonetheless in hand, is not found before the module flags are read, so a
+ * failed settings read cannot tell them the booking exists. A removed booking
+ * is always cancelled and never on offer.
+ * For a viewer who may see a booking that is still there, the module flags and
+ * the tax schedule are both read strictly: a failed read offers nothing, and
+ * the download answers `SETTINGS_UNAVAILABLE`.
+ * Everything below about Xero applies only while the Xero module is on.
  *
  * WHICH INVOICE. Only the booking's primary Xero invoice (`Payment.xeroInvoiceId`),
  * and only when nothing says the booking has another invoice the member is
@@ -69,6 +84,13 @@ type BookingInvoiceSession = NonNullable<Awaited<ReturnType<typeof auth>>>;
  * client; the credit-note route serves only an id in the offer's list, so it
  * cannot fetch an arbitrary credit note.
  *
+ * THE STATEMENT (#5292, which contributor relays on PR #5201 and #5066 put the
+ * statement into; its design is the lane's choice from the ALP-758 plan). One PDF of the invoice number, each credit note, the
+ * payments and the balance, served only beside Xero's invoice (`XERO_INVOICE`),
+ * so it has exactly the invoice's audience and every refusal is the same "not
+ * found". The app renders it from the page's own readers
+ * (`renderBookingStatement`): no Xero call, so no connection check either.
+ *
  * Read-only apart from the audit row: the generated document makes no provider
  * call at all; the one Xero call runs outside any transaction, through the
  * metered `callXeroApi` with no retries, and never arms the process-wide outage
@@ -93,8 +115,11 @@ export type BookingInvoiceDownload =
   /** The club's module settings or tax schedule could not be read, so which document is the invoice is unknown. */
   | { kind: "SETTINGS_UNAVAILABLE" };
 
-/** Which of the booking's Xero documents a download asks for. */
-export type BookingInvoiceDocument = { kind: "INVOICE" } | { kind: "CREDIT_NOTE"; creditNoteId: string };
+/** Which of the booking's documents a download asks for: the invoice, one credit note, or the statement (#5292). */
+export type BookingInvoiceDocument =
+  | { kind: "INVOICE" }
+  | { kind: "CREDIT_NOTE"; creditNoteId: string }
+  | { kind: "STATEMENT" };
 
 /**
  * The booking's tax schedule or anchor could not be read, so whether the
@@ -199,15 +224,24 @@ async function generatedOffer(
   return offer;
 }
 
-/** `<club>-invoice-<number>.pdf` / `<club>-credit-note-<number>.pdf`, else the booking reference; header-safe characters only. */
+const FILE_NAME_STEM: Readonly<Record<BookingInvoiceDocument["kind"], string>> = {
+  INVOICE: "invoice",
+  CREDIT_NOTE: "credit-note",
+  STATEMENT: "statement",
+};
+
+/**
+ * `<club>-invoice-<number>.pdf`, `<club>-credit-note-<number>.pdf` or
+ * `<club>-statement-<invoice number>.pdf`, else the booking reference in place
+ * of the number; header-safe characters only, and never a person's name.
+ */
 export function bookingInvoiceFileName(
   clubShortName: string,
   bookingId: string,
-  document: { kind: "INVOICE" | "CREDIT_NOTE"; number: string | null },
+  document: { kind: BookingInvoiceDocument["kind"]; number: string | null },
 ): string {
   const label = (document.number?.trim() || formatBookingReference(bookingId)).replace(/[^A-Za-z0-9._-]/g, "-");
-  const stem = document.kind === "INVOICE" ? `invoice-${label}` : `credit-note-${label}`;
-  return clubDownloadFilename(clubShortName, stem, "pdf");
+  return clubDownloadFilename(clubShortName, `${FILE_NAME_STEM[document.kind]}-${label}`, "pdf");
 }
 
 const XERO_PDF_READ = {
@@ -246,18 +280,20 @@ const downloadDependencies = {
     return Buffer.from(result.body);
   },
   renderGenerated: renderGeneratedBookingInvoice,
+  renderStatement: renderBookingStatement,
 };
 
 /** The one document a download serves, once the offer has said yes to it. */
 type ServedDocument =
   | { kind: "GENERATED"; notYetApproved: boolean }
   | { kind: "XERO_INVOICE"; invoiceId: string; invoiceNumber: string | null }
-  | { kind: "XERO_CREDIT_NOTE"; creditNote: BookingCreditNote };
+  | { kind: "XERO_CREDIT_NOTE"; creditNote: BookingCreditNote }
+  | { kind: "STATEMENT"; invoiceNumber: string | null; creditNotes: BookingCreditNote[] };
 
 /**
  * Which document the offer serves for this request, or null. Every refusal —
  * audience, module, lifecycle, no invoice, a further invoice, a credit note not
- * on this booking (or any credit note with Xero off) — is the same "not found",
+ * on this booking (or any credit note or statement with Xero off) — is the same "not found",
  * so the answer reveals nothing about the booking.
  */
 function servedDocument(
@@ -272,6 +308,9 @@ function servedDocument(
   const invoiceId = booking.payment?.xeroInvoiceId;
   if (!invoiceId) return null;
   if (document.kind === "INVOICE") return { kind: "XERO_INVOICE", invoiceId, invoiceNumber: offer.invoiceNumber };
+  if (document.kind === "STATEMENT") {
+    return { kind: "STATEMENT", invoiceNumber: offer.invoiceNumber, creditNotes: offer.creditNotes };
+  }
   const creditNote = offer.creditNotes.find((note) => note.creditNoteId === document.creditNoteId);
   return creditNote ? { kind: "XERO_CREDIT_NOTE", creditNote } : null;
 }
@@ -309,6 +348,28 @@ async function fetchServedDocument(
       throw error;
     }
   }
+  if (served.kind === "STATEMENT") {
+    // The app's own records only: no Xero call, so no connection check.
+    const statement = await dependencies.renderStatement(booking, served);
+    return {
+      kind: "BODY",
+      body: statement.body,
+      // What the club issued: the document's date and the figures it
+      // printed, each as its own row shows it. `bookingTotalCents` is the
+      // printed "Booking total" without the change fee, so it is not named
+      // like the generated invoice's `totalCents` (total plus change fee).
+      metadata: {
+        source: "APP",
+        xeroInvoiceNumber: served.invoiceNumber,
+        documentDate: statement.data.documentDate,
+        bookingTotalCents: statement.summary.totalCents,
+        changeFeeCents: statement.summary.changeFeeCents,
+        balanceCents: statement.summary.balanceCents,
+        balanceWhen: statement.summary.balanceWhen,
+        creditNoteCount: served.creditNotes.length,
+      },
+    };
+  }
   let body: Buffer;
   try {
     if (!(await dependencies.xeroConnected())) return { kind: "XERO_NOT_CONNECTED" };
@@ -330,6 +391,28 @@ async function fetchServedDocument(
   };
 }
 
+/** The audit row's summary for each served document; its action is named at the write site, for the audit census. */
+const DOWNLOAD_AUDIT_SUMMARY: Readonly<Record<ServedDocument["kind"], string>> = {
+  GENERATED: "Booking invoice generated and downloaded",
+  XERO_INVOICE: "Booking invoice downloaded",
+  XERO_CREDIT_NOTE: "Booking credit note downloaded",
+  STATEMENT: "Booking statement generated and downloaded",
+};
+
+/** What the file is named for: its kind, and the Xero number it carries (none for a generated invoice). */
+function servedFileName(served: ServedDocument): Parameters<typeof bookingInvoiceFileName>[2] {
+  switch (served.kind) {
+    case "XERO_CREDIT_NOTE":
+      return { kind: "CREDIT_NOTE", number: served.creditNote.creditNoteNumber };
+    case "XERO_INVOICE":
+      return { kind: "INVOICE", number: served.invoiceNumber };
+    case "STATEMENT":
+      return { kind: "STATEMENT", number: served.invoiceNumber };
+    case "GENERATED":
+      return { kind: "INVOICE", number: null };
+  }
+}
+
 export async function prepareBookingInvoiceDownload(
   bookingId: string,
   session: BookingInvoiceSession,
@@ -337,9 +420,23 @@ export async function prepareBookingInvoiceDownload(
   request: { ipAddress: string | null; chargeBookingLimit: () => Promise<RateLimitResult> },
   dependencies = downloadDependencies,
 ): Promise<BookingInvoiceDownload> {
-  const booking = await dependencies.loadBooking(bookingId);
+  // #5459: the entitlement filter is part of the read. A plain member's request
+  // for somebody else's id, and any request for a removed booking, misses here
+  // and loads no relations — the same read as an id that does not exist. The
+  // per-member limit already ran in the route; the per-booking limit stays
+  // below, after the offer.
+  const booking = await dependencies.loadBooking(bookingId, {
+    includeDeleted: false,
+    onlyIf: bookingDetailEntitlementFilter(session.user),
+  });
   if (!booking) return { kind: "NOT_FOUND" };
   const viewer = resolveBookingDetailViewer({ session, booking });
+  // Before the module flags, so a settings outage cannot show a stranger this booking exists.
+  // A linked guest is admitted by the filter (they can open the page) and refused here.
+  if (!viewer.canSeeOwnerCredit) return { kind: "NOT_FOUND" };
+  // A removed booking is never on offer. The page treats it as not found for an
+  // officer (#5266); 503 here would set a deleted id apart from one that never existed.
+  if (booking.deletedAt) return { kind: "NOT_FOUND" };
   let modules: Awaited<ReturnType<typeof dependencies.modules>>;
   try {
     modules = await dependencies.modules();
@@ -362,11 +459,18 @@ export async function prepareBookingInvoiceDownload(
   const fetched = await fetchServedDocument(served, booking, dependencies);
   if (fetched.kind !== "BODY") return fetched;
 
+  // Booleans, not kind literals, in the action: the audit census reads every
+  // literal in it as an action name.
+  const isStatement = served.kind === "STATEMENT";
   const isCreditNote = served.kind === "XERO_CREDIT_NOTE";
   const owner = bookingOwner(booking);
   try {
     await createAuditLog({
-      action: isCreditNote ? "booking.credit_note.downloaded" : "booking.invoice.downloaded",
+      action: isStatement
+        ? "booking.statement.downloaded"
+        : isCreditNote
+          ? "booking.credit_note.downloaded"
+          : "booking.invoice.downloaded",
       memberId: session.user.id,
       actorMemberId: session.user.id,
       targetId: booking.id,
@@ -376,25 +480,13 @@ export async function prepareBookingInvoiceDownload(
       entityId: booking.id,
       category: "booking",
       outcome: "success",
-      summary: isCreditNote
-        ? "Booking credit note downloaded"
-        : served.kind === "GENERATED"
-          ? "Booking invoice generated and downloaded"
-          : "Booking invoice downloaded",
+      summary: DOWNLOAD_AUDIT_SUMMARY[served.kind],
       metadata: { bookingId: booking.id, ...fetched.metadata, onBehalf: !viewer.isBookingOwner },
       ipAddress: request.ipAddress,
     });
   } catch {
     return { kind: "AUDIT_FAILED" };
   }
-  const fileName = bookingInvoiceFileName(await dependencies.clubShortName(), booking.id, {
-    kind: isCreditNote ? "CREDIT_NOTE" : "INVOICE",
-    number:
-      served.kind === "XERO_CREDIT_NOTE"
-        ? served.creditNote.creditNoteNumber
-        : served.kind === "XERO_INVOICE"
-          ? served.invoiceNumber
-          : null,
-  });
+  const fileName = bookingInvoiceFileName(await dependencies.clubShortName(), booking.id, servedFileName(served));
   return { kind: "PDF", body: fetched.body, fileName };
 }

@@ -141,14 +141,22 @@ describe("authConfig Google provider wiring", () => {
 
 describe("buildRequestAuthConfig — per-request provider list (#2087)", () => {
   function providerIds(providers: unknown[]): unknown[] {
-    return providers.map((p) => (p as { id?: unknown }).id);
+    return providers.map((provider) => {
+      const named = provider as { id?: unknown; name?: unknown };
+      // The password provider sets `name: "credentials"` and no id. Auth.js
+      // treats that missing id as "credentials".
+      return named.id ?? named.name;
+    });
   }
 
   it("OMITS Google when the resolver returns null (unconfigured)", async () => {
     mockGetGoogleOAuthConfig.mockResolvedValue(null);
     const config = await buildRequestAuthConfig();
-    expect(config.providers).toHaveLength(2);
-    expect(providerIds(config.providers)).not.toContain("google");
+    expect(providerIds(config.providers)).toEqual([
+      "credentials",
+      "magic-link",
+      "passkey",
+    ]);
   });
 
   it("APPENDS the Google provider when credentials resolve", async () => {
@@ -157,8 +165,13 @@ describe("buildRequestAuthConfig — per-request provider list (#2087)", () => {
       clientSecret: "csecret",
     });
     const config = await buildRequestAuthConfig();
-    expect(config.providers).toHaveLength(3);
-    const google = config.providers[2] as unknown as {
+    expect(providerIds(config.providers)).toEqual([
+      "credentials",
+      "magic-link",
+      "passkey",
+      "google",
+    ]);
+    const google = config.providers[3] as unknown as {
       id: string;
       clientId?: string;
     };
@@ -167,29 +180,30 @@ describe("buildRequestAuthConfig — per-request provider list (#2087)", () => {
   });
 
   it("FAILS OPEN: a throwing resolver still yields the base providers (no throw)", async () => {
-    // The acceptance test (#2087): credentials/magic-link sign-in must survive a
-    // DB/decrypt failure in the shared config — the config resolves, Google is
-    // simply absent, and nothing throws.
+    // The acceptance test (#2087): credentials, magic-link and passkey sign-in
+    // must survive a DB/decrypt failure in the shared config — the config
+    // resolves, Google is simply absent, and nothing throws.
     mockGetGoogleOAuthConfig.mockRejectedValue(new Error("db down"));
     const config = await buildRequestAuthConfig();
-    expect(config.providers).toHaveLength(2);
-    expect(providerIds(config.providers)).not.toContain("google");
-    // Pin the SURVIVORS by identity, not just count: the magic-link Credentials
-    // provider (and the un-ided password Credentials provider) must both remain,
-    // so an identity-based base-provider derivation can never drop one.
-    expect(providerIds(config.providers)).toContain("magic-link");
+    // Pin the SURVIVORS by identity, not just count: password, magic-link and
+    // passkey must all remain, so an identity-based base-provider derivation
+    // can never drop one.
+    expect(providerIds(config.providers)).toEqual([
+      "credentials",
+      "magic-link",
+      "passkey",
+    ]);
     expect(config.callbacks).toBe(authConfig.callbacks);
   });
 
   it("derives the base providers by IDENTITY, not position (regression #2087)", async () => {
-    // A positional slice(0, 2) would silently drop magic-link if any provider
-    // were ever inserted before Google. The identity filter (drop the `google`
-    // provider) keeps every non-Google provider regardless of order.
+    // A positional slice would silently drop magic-link or passkey if a
+    // provider were inserted before Google. The identity filter (drop the
+    // `google` provider) keeps every non-Google provider regardless of order.
     mockGetGoogleOAuthConfig.mockResolvedValue(null);
     const config = await buildRequestAuthConfig();
     const ids = providerIds(config.providers);
-    expect(ids).not.toContain("google");
-    expect(ids).toContain("magic-link");
+    expect(ids).toEqual(["credentials", "magic-link", "passkey"]);
   });
 });
 
@@ -510,5 +524,44 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
 
     expect(mockRecordGoogleVerified).not.toHaveBeenCalled();
     expect(result).toBe("/admin/google/setup?googleVerifyError=1");
+  });
+});
+
+describe("signIn callback — VERIFY return path in both hub switch states (C12 part 1 #4809)", () => {
+  // The return path is Google Sign-in Setup's adminHref: its old URL while
+  // ADMIN_HUBS_LIVE is off (the cases above), its Club settings hub URL once on,
+  // so the switch moves it with the page and the round-trip takes no extra
+  // redirect. It is always relative and same-origin, and never read from the
+  // request.
+  async function verifyReturns(live: boolean) {
+    vi.resetModules();
+    vi.doMock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: live }));
+    try {
+      const { authConfig: fresh } = await import("@/lib/auth");
+      const freshSignIn = fresh.callbacks!.signIn as unknown as SignIn;
+      mockReadGoogleVerifyIntent.mockResolvedValue({ memberId: "admin-1" });
+      mockNextAuthAuth.mockResolvedValue({ user: { id: "admin-1", accessRoles: ["ADMIN"] } });
+      const verified = await freshSignIn({ account: googleAccount, profile: { sub: "s" } });
+      mockNextAuthAuth.mockResolvedValue(null);
+      const refused = await freshSignIn({ account: googleAccount, profile: { sub: "s" } });
+      return [verified, refused];
+    } finally {
+      vi.doUnmock("@/lib/admin-hubs/release");
+      vi.resetModules();
+    }
+  }
+
+  it.each([
+    [false, "/admin/google/setup"],
+    [true, "/admin/settings/google/setup"],
+  ] as const)("returns a relative same-origin path (live=%s)", async (live, base) => {
+    const returns = await verifyReturns(live);
+    expect(returns).toEqual([`${base}?googleVerified=1`, `${base}?googleVerifyError=1`]);
+    for (const target of returns) {
+      expect(typeof target).toBe("string");
+      expect(String(target).startsWith("/")).toBe(true);
+      expect(String(target).startsWith("//")).toBe(false);
+      expect(String(target)).not.toContain("://");
+    }
   });
 });

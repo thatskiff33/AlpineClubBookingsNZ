@@ -6,7 +6,7 @@ import { refundCloseOutIdentity } from "./booking-charges";
 import { eventPosted, readBookingLiveChargeCents, readBookingTaxAnchorDate } from "./booking-journal-read";
 import { lineDebtor, ownedBy, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
-import { memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
+import { memberMoneyApplicationKeys, memberMoneyEventKeys, walkMemberMoneyChain, type MemberMoneyEventKey } from "./keys";
 import type { MemberMoneyApplicationPlan, MemberMoneySource } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import {
@@ -39,6 +39,33 @@ import type { CardRefundObligationRef } from "./refund-reservations";
  */
 
 type Db = Prisma.TransactionClient;
+
+/**
+ * #5355 (review LOW 6): THE REVENUE LEG OF A CLOSE-OUT, for both its shapes (`postCloseOut`, and a declined hand-back
+ * whose debt the journal does not hold). The first close-out under a record is a fresh charge, split under the
+ * treatment in force on the booking's tax anchor date. A close-out posted AFTER an earlier one was reversed (a
+ * hand-back kept, put back on the queue and kept again) repeats the split the first reversed one at the same gross
+ * posted, read from its revenue line, so a tax setting edited in between cannot give the same kept money two treatments. The builder never
+ * apportions a split (`frozenSplitProblem`), so the copy holds only at the same gross: a different amount kept is a
+ * fresh charge.
+ */
+export async function closeOutRevenue(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], booking: { bookingId: string; lodgeId: string }, recordId: string, grossCents: number) {
+  type RevenueLine = { amountCents: number; grossCents: number | null; netCents: number | null; taxCents: number | null; taxCode: string | null };
+  const reversed: RevenueLine[] = [];
+  await walkMemberMoneyChain(memberMoneyEventKeys.refundCloseOut(recordId), async (eventKey) => {
+    const journal = (await tx.memberMoneyEvent.findUnique({ where: { eventKey },
+      select: { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "BOOKING_REVENUE" } } } } } }))?.journal ?? null;
+    if (journal?.reversedBy && journal.lines[0]) reversed.push(journal.lines[0]);
+    return journal;
+  });
+  const line = reversed.find((earlier) => (earlier.taxCode === null ? earlier.amountCents : earlier.grossCents) === grossCents);
+  const copied = line
+    ? { frozenTax: line.taxCode === null ? "untaxed" as const : { taxCode: line.taxCode, grossCents, netCents: line.netCents!, taxCents: line.taxCents! } }
+    : null;
+  return { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents, booking,
+    ...(copied ?? { taxAnchorDate: await readBookingTaxAnchorDate(tx, booking.bookingId, context.zone) }),
+    chargeIdentity: refundCloseOutIdentity(booking.bookingId, recordId), evidence: { recordId, restCents: grossCents } } as const;
+}
 
 export type PaidAnotherWayRest = "club-keeps" | "still-owed";
 
@@ -117,16 +144,33 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
   }
 
   // 3. The rest the club keeps: a retained charge, paid from the debt, and collected from what the receipts still hold.
-  if (input.rest === "club-keeps" && input.restCents > 0) posted += await postCloseOut(tx, at, { booking, rootKey: live, tip, receipts, input });
+  if (input.rest === "club-keeps" && input.restCents > 0) {
+    posted += await postCloseOut(tx, at, { booking, rootKey: live, tip, receipts, recordId: input.recordId, restCents: input.restCents,
+      eventKey: memberMoneyEventKeys.refundCloseOut(input.recordId), actorMemberId: input.actorMemberId, reason: "Part refund paid another way: the club keeps the rest" });
+  }
   return posted;
 }
 
-async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
+/**
+ * A CLOSE-OUT: the rest of a refund debt the club keeps, cleared into a retained booking charge taxed like the
+ * charge (on the booking's tax anchor date), paid from the debt's live tip for what is still open, and collected
+ * from what `receipts` still hold, in their order. One per close record (`refundCloseOutIdentity`), under `eventKey`:
+ * a part "Paid another way" close's own key, or (#5355) the chain tip of a declined hand-back's, so a hand-back kept,
+ * put back on the queue and kept again posts again. A replay of a posted key posts nothing. Returns the batches posted.
+ */
+export async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
   booking: { bookingId: string; lodgeId: string }; rootKey: string; tip: NonNullable<Awaited<ReturnType<typeof refundFamilyTip>>>;
-  receipts: ReadonlyArray<{ transactionId: string; line: { id: string } }>; input: PaidAnotherWayJournalClose;
+  receipts: ReadonlyArray<{ transactionId: string; line: { id: string } }>;
+  /** The record the kept money is the club's by: a close record, or a declined hand-back's task. */
+  recordId: string;
+  /** What the club keeps: the component's gross. */
+  restCents: number;
+  eventKey: MemberMoneyEventKey;
+  actorMemberId: string | null;
+  reason: string;
 }): Promise<number> {
-  const { booking, tip, input } = args;
-  const eventKey = memberMoneyEventKeys.refundCloseOut(input.recordId);
+  const { booking, tip, eventKey } = args;
+  const input = { recordId: args.recordId, restCents: args.restCents, actorMemberId: args.actorMemberId };
   if (await eventPosted(tx, eventKey)) return 0;
   const state = await readMemberMoneyApplicationState(tx, booking.bookingId);
   const totals = memberMoneyApplicationTotals(state);
@@ -148,11 +192,10 @@ async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveChar
   const evidence = { recordId: input.recordId, restCents: input.restCents };
   const source: MemberMoneySource = { kind: "OFFICER_FACT", id: input.recordId, version: eventKey };
   await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, source,
-    reason: "Part refund paid another way: the club keeps the rest",
+    reason: args.reason,
     legs: [
       { type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: input.restCents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence },
-      { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: input.restCents, booking,
-        taxAnchorDate: await readBookingTaxAnchorDate(tx, booking.bookingId, context.zone), chargeIdentity: refundCloseOutIdentity(booking.bookingId, input.recordId), evidence },
+      await closeOutRevenue(tx, context, booking, input.recordId, input.restCents),
     ],
     applications }, { liveChargeCents: liveAfter });
   return 1;

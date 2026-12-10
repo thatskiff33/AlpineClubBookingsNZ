@@ -212,7 +212,14 @@ function capturesRecordedAtLink(
   primaryInvoiceCashCents: number,
 ) {
   const { recorded, partial } = intentsRecordedByPrimaryCash(capturesAtBuild, primaryInvoiceCashCents);
-  return { paymentIntentIdsRecordedAtLink: recorded, ...(partial ? { partiallyRecordedCaptureAtLink: partial } : {}) };
+  // #4322: a capture refunded in full before the build is on the list at no cents; say so. Always
+  // written, empty too: its presence tells a reader the build answered, so no timestamp is guessed.
+  const refundedAtBuild = capturesAtBuild.filter((capture) => capture.netCents <= 0).map((capture) => capture.paymentIntentId);
+  return {
+    paymentIntentIdsRecordedAtLink: recorded,
+    ...(partial ? { partiallyRecordedCaptureAtLink: partial } : {}),
+    paymentIntentIdsRefundedAtBuild: refundedAtBuild,
+  };
 }
 
 /**

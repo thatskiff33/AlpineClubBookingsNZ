@@ -74,8 +74,9 @@ CI also runs independent static and container checks:
   code, and interpolated SQL reaching `$queryRawUnsafe`/`$executeRawUnsafe`.
   Each custom rule ships must-fail and must-pass fixtures in `.semgrep/tests/`,
   which the same job runs before the scan (#2686)
-- gitleaks in one pinned container over **three** scopes — the pull request's own
-  commits, the history of `main`, and the checked-out tree — preceded by
+- gitleaks in one pinned container over **three** scopes: the pull request's own
+  commits (on a pull request), the history of `main` (on every push; #5673 took
+  it off pull requests), and the checked-out tree (always). They are preceded by
   `scripts/ci/gitleaks-selftest.sh`, which plants a credential and proves the
   scanner still reports it. `Secret scan (gitleaks)` (#2686; **pending** as a
   required check, see `AGENTS.md` for the rollout order)
@@ -749,7 +750,7 @@ difference is the scope, not the scanner:
 | | `Secret scan (gitleaks)` | `Scheduled secret sweep` |
 | --- | --- | --- |
 | Runs on | every pull request and push | weekly, plus `workflow_dispatch` |
-| Scope | this pull request's commits, the history of `main`, the checked-out tree | **every** branch's history (`--all`), plus the tree |
+| Scope | on a pull request, the commits it adds; on a push, the history of `main`; the checked-out tree on both (#5673) | **every** branch's history (`--all`), plus the tree |
 | A finding | blocks the merge | opens a task; blocks nothing |
 | Branch protection | required context | no context at all — it has no `pull_request` or `push` trigger |
 
@@ -800,7 +801,7 @@ Run the sweep yourself, exactly as the scheduled job does:
 
 ```bash
 GITLEAKS_SCAN_LABEL="every branch's history" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent --all" \
+GITLEAKS_LOG_OPTS="--all" \
   bash scripts/ci/gitleaks-scan.sh git
 ```
 
@@ -959,6 +960,38 @@ push event's own pre-push commit, unless a newer merge cancelled that commit's
 run or its run stopped before the ratchet), and keys that on the event name,
 because a `pull_request` payload carries a `before` field too and it means
 something else entirely.
+
+**A push that covers several merges is judged one merge at a time** (#5686).
+When a newer merge cancels a `main` run, the next run's base is older and its
+range holds more than one merge. Judged as one change, that range could fail
+where every pull request passed: two merges each declaring an allowance for the
+same file, an allowance a later merge made unneeded, or a fragment a later
+merge trimmed. So on a push to `main` the wrapper adds `--main-push`, and the
+ratchet walks `main`'s first-parent history from the base: each merge is
+checked out into a scratch worktree and judged alone, against its own first
+parent, with only the allowance fragments in that merge's own diff counted as
+live. A fragment counts as in the merge's diff when the merge adds, copies,
+modifies, renames or changes its type, so a merge that rewords an earlier
+fragment and keeps its entry is judged with that entry live; trimming it to
+prose or deleting it is not. A run of commits pushed straight to `main`
+between merges counts as one change. The run fails if any one change would
+fail alone; the output heads each change's findings with the merge it is for,
+and the closing summary names
+each failed merge with a command to reproduce it. A merge that grew something
+without its own allowance stays red even if a later merge in the range shrinks
+it back, and growth split across two merges, neither allowing it, is red at
+the merge that crosses the line. A shallow checkout fails closed first, with a
+plain message, even for one merge (CI's checkout is full). Past that, a range
+with one change (the usual case) is judged exactly as before, and a range git
+cannot list or check out fails closed; a base that is not on `HEAD`'s
+first-parent history is judged as one change, as before, and the output says
+so. One limit: each merge's files are judged by the checking code at the
+newest commit, not the code at that merge. If a later merge in the range
+changes the ratchets' own rules, an earlier merge is judged by the newer rules
+and can be red where its own run would have been green (the next push clears
+it). The run prints one line when the range changes the ratchets' own sources,
+so such a red can be read correctly. `scripts/lib/main-push-budget.ts` holds
+the rules.
 
 Most of the time that run says exactly what the pull-request run already said,
 against exactly the same base — for a branch that was up to date, the merge
@@ -1175,6 +1208,11 @@ function's real length, it is one-shot, an unneeded one fails, and it may not
 cover a new function or carry one over 300 for the first time. The hard ceiling
 is a file rule; a function allowance has no upper bound of its own.
 [`size-allowances.d/README.md`](../size-allowances.d/README.md) has the format.
+
+On a push to `main` that covers several merges, this ratchet is judged one
+merge at a time with the file-size ratchet, each merge with only its own
+function allowances live; see the push-to-`main` notes under
+[File-size budget ratchet](#file-size-budget-ratchet).
 
 A deployment fork syncing down from upstream: see
 [Syncing a fork from upstream](#syncing-a-fork-from-upstream).
@@ -1561,6 +1599,64 @@ with no payment recorded and no card wait. The existing outbox worker sends it
 and the organiser notice; reconciliation records the organiser's transfer.
 Dry run makes only local reads and raises no invoice, email or contact.
 
+**Card refunds the app never gave a credit note (#5269).** A refund of a
+card payment for credit already used in Xero can still leave Xero showing
+that money as received when the app has no credit note for the refund. The
+dry run lists each one. It leaves out a refund the app has already noted.
+While a refund credit note for that payment can still be sent or retried
+(queued, running, waiting on a payment, or failed and still replayable,
+including a requeue), or while Xero has made a note the app has not recorded,
+the refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`, with no
+action. The finding names that operation and says to retry it, or mark it
+resolved, first. When the operation is one Xero already completed and the app
+has not recorded, do not retry it: mark it resolved. It never creates the
+credit note.
+
+`HISTORICAL_CARD_REFUND_MISSING_NOTE` names the booking, the payment, the
+invoice, the refund, the amount and the club date of a refund that has no
+note of its own, and an amount still uncovered on the payment. Several refunds
+on one payment share that amount, oldest first, so the figures together do not
+exceed it. One that has nothing left says to raise the older note first and
+run the dry run again. Raise the credit note in Xero yourself, against that
+invoice, for the amount named. When the
+finding says the date falls in a locked period, date the note in an open
+period. Then record the note you raised:
+
+```bash
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>' --credit-note-number '<number as Xero shows it>' --actor <member id>
+pnpm run xero:booking-repair --booking <bookingId> --dry-run
+```
+
+Pass `--booking` for the booking the finding names, and `--actor` as the member
+id of the person recording the note. That id is stored on the row and in the
+audit log (`xero`). `--apply` also applies every other safe action on that
+booking and sends queued Xero work, so read the booking's whole dry run first.
+This action itself creates nothing in Xero. A plain `--apply` never records
+one of these, and a run records only one. The missing-note finding names any
+other credit notes already on the payment. A note whose amount cannot be read
+is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED`, with no action.
+The key includes the figures from the dry run; if they have changed, apply
+writes nothing and the next dry run prints a new key. If a refund note on
+that payment can still be sent or retried when you record, nothing is
+recorded. The message says to check Xero for the note you raised, and to run
+the dry run again once that operation finishes. The second dry run no longer
+lists a refund once its note is recorded.
+
+`HISTORICAL_CARD_REFUND_MAYBE_COVERED` means other credit notes on the payment
+already add up to at least the card refunds, an older refund on the payment
+uses what is still uncovered, or a refund note on the payment can still be
+sent or retried (including one Xero made that the app has not recorded). A
+note for money paid another way counts, and so does a note recorded by hand
+that has no link. A note for a bank hand-back, or for a refund request, does
+not. The finding names the notes that count, or the operation to retry or
+mark resolved first. If the notes already account for the refund, do nothing:
+another note would credit it twice. When it says to raise the older note
+first, do that and run the dry run again. When it names an operation, retry
+that operation or mark it resolved before raising a note. A hand-back or a
+refund-request note does not hide a card refund that still has none of its
+own. The owner runs this command in production. An agent never does.
+
 **A supplementary invoice is only offered when the main invoice went out
 FIRST (#3199).** When a booking edit adds money the club normally raises a small
 extra Xero invoice for the difference, and whether that is right depends on
@@ -1854,7 +1950,9 @@ entered by hand in Xero would then be recorded twice. So:
 A payment whose ledger row names no booking change (even where an unpaid
 invoice names the payment), or one on a booking paid by internet banking, is
 reported `manual_review` and never applied: record it
-by hand in Xero. The tool cannot acknowledge a finding, so these come back on
+by hand in Xero. The exception (#4380) is a payment for released credit on a
+booking whose Xero invoice the cancellation cleared: the tool queues its own
+kept-payment invoice, as for any other kept payment nothing in Xero bills. The tool cannot acknowledge a finding, so these come back on
 every run after you have recorded them; that is expected, not a sign the hand
 entry failed. A payment another writer already records (the credit-release
 sweep, say) raises no finding. One on a booking whose payment row lacks its
@@ -1900,7 +1998,8 @@ planned none - the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND`
 with what was paid back: record that refund by hand in Xero against the
 invoice that records the payment. It is report-only and keeps appearing after
 you do. Where the credit-release sweep holds the payment, the close keeps
-waiting for its note, which is queued once that credit is released (#4380):
+waiting for its note, which is queued once the sweep records the payment
+(#4380; the sweep records it after the close, as it was captured):
 the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`, also
 report-only, and the dialog says the same. Do not record that refund by hand,
 or the note that follows credits it a second time. A close made
@@ -1975,7 +2074,12 @@ invoice resolved before the app sent it, and a close whose note row exists.
 Record those by hand in Xero, except a card note sent with no reply, which it
 names apart for you to check in Xero first (round 14), as the kept invoice's
 finding does. Each capture is named by one record-by-hand finding at most, and
-by none when the app raises its card note. One exception (#4383): where the
+by none when the app raises its card note. Since #4380 the same finding names
+the card refunds of a late card payment for released credit that the app
+recorded on the booking's invoice before that release: the app raised no note
+for them then and raises none now. Its wording asks you to check whether each
+was recorded by hand and record only what was not (the release's after-deploy
+step). One exception (#4383): where the
 app recorded only part of a late card payment in Xero (its invoice had less
 room than the payment, and the receipt's alert told you about the rest), its
 refund note stops at that part, and the same finding names the refund above it
@@ -2046,6 +2150,32 @@ retry by its key: `--apply --apply-action <actionKey>`. Where the invoice was
 voided and must stay voided, leave the operation failed and take the booking to
 a developer: the member's credit note stays unallocated in Xero, and no tool
 here re-raises the invoice.
+
+### A refund of card money the invoice never received (#4322)
+
+Some card payments never reach the booking's Xero invoice: a duplicate payment
+for a booking already paid, a card payment replaced by a bank transfer, or a
+second payment the invoice's own payment does not include. The app refunds or
+records the refund of such a payment without raising a Xero refund credit note,
+and writes a `booking.payment.unreceived_capture_refunded` audit entry instead
+([Audit log](guides/audit-log.md)). Nothing needs doing for it unless you
+recorded that payment in Xero by hand; then record its refund there by hand too.
+
+A note the app raised for such a refund before this change is not removed and
+is the officer's to void in Xero. The app no longer counts it as covering cash,
+so the Xero reconciliation report may list the payment as refund coverage above
+the refunded total. The app does not read that note as a card refund that
+failed later: closing a failed refund on the payment as "Paid another way"
+queues no Stripe reversal for it, and the inbound credit-note recount takes
+nothing off for it. Where such a note names its refund, the app takes it off
+the coverage. A payment-wide note raised by this release is sized without
+such refunds and marks itself so, so it is never read as answering one: if its
+card refund fails later, it is reversed as before, and it is valid, so do not
+void it. Only an older payment-wide note, queued or completed after such a refund,
+cannot be told apart; the app then decides nothing from the payment's coverage
+until an officer checks that note in Xero and voids it if it answered the
+refund. A refund no note could have answered leaves the coverage readable, so
+a card refund that failed later is still reversed as before.
 
 ### Refund credit notes with no settlement on record (#3548)
 
@@ -2343,6 +2473,7 @@ reconciles them on redeploy:
 pnpm run member-money:refund-reservations --dry-run
 pnpm run member-money:refund-reservations --reconcile
 pnpm run member-money:refund-reservations --release <reservationId> --note "<why>"
+pnpm run member-money:refund-reservations --repair-refund-families
 ```
 
 The default and `--dry-run` only read. `ANSWERABLE_RESERVATION` is one a
@@ -2361,7 +2492,25 @@ made before M4c (M9 back-posts history) or while the journal was inactive.
 `KEPT_REST_WITHOUT_CLOSE_OUT` is a part close whose record says the club kept
 the rest, whose R14 paid its debt in the journal, and whose rest has no
 close-out. A close whose debt was never in the journal posts its bank cash
-unapplied and has no debt to close out, so it is not listed. Open reservations give exit status 2.
+unapplied and has no debt to close out, so it is not listed.
+`REFUND_PAYABLE_UNBALANCED` (#5438) is a refund debt that owes less than
+nothing, or one withdrawn whole whose debts do not all net 0: before #5438, a
+whole withdrawal after a member merge left the merged-away member owing minus
+what was carried to the survivor, and the survivor owing it. It is listed once
+per debt, with `nets` (each of its entries: the obligation key, the member id
+and the cents) and `repairable`. `--repair-refund-families` closes each
+repairable debt on the surviving member, one booking per transaction; it
+changes the journal only (nobody is paid or charged) and a second run posts
+nothing. Each close is posted as the officer's, under a reason naming #5438, and
+each booking it closes writes a `payment` audit row
+(`booking-payment.refund-family.closed-by-operator`) in the same transaction.
+Its JSON gives `posted`, `closed` (each booking's closes and their legs),
+`refused` (each booking the journal refused, with its problems; the run carries
+on past it and exits 1), `failed` (the booking any other error, such as a
+timeout, stopped the run at; everything before it is committed and printed, and
+it exits 1) and the findings left after it. A row with
+`repairable: false` is never repaired: report it as a defect. Open
+reservations and unbalanced refund debts give exit status 2.
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back
@@ -2375,10 +2524,11 @@ still owes (open while the task is closed, closed while it is open, or open
 with no task row behind it); and `KEEP_WITHOUT_EVENT`, a late capture the
 treasurer kept with no keep in the journal. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
-one, or a door that does not yet post its step (two are known: a hand-back paid
-onto a group organiser's settlement mirror posts no R14, and putting a dismissed
-hand-back back on the queue posts no fresh R05). Report each as a defect;
-nothing here repairs it. During the blue/green switch that deploys M4d, the old
+one, or a door that does not yet post its step. Report each as a defect;
+nothing here repairs it. A hand-back paid onto a group organiser's settlement
+mirror, or put back on the queue after its dismissal, before the upgrade that
+posts those steps (#5480) stays listed and has no repair: acknowledge it as you
+do the blue/green ones below. During the blue/green switch that deploys M4d, the old
 colour can still raise or pay a hand-back after the new one's first event, and
 such a task is listed too: acknowledge those once the old colour has drained.
 
@@ -2386,6 +2536,144 @@ Expected until the milestone that answers unapplied refunds: a refund that
 posted unapplied (a debt raised before M4c, a Stripe dashboard refund, a merged
 debtor's) pays no refund obligation, so the receipt census keeps listing its
 booking as `OVER_COLLECTED`. Both censuses list it; nothing to repair by hand.
+
+### Back-fill Stripe balance evidence (M8, #5069)
+
+The payments cron's `stripe-balance-evidence` job stores the club's Stripe
+balance transactions and payouts every 15 minutes, from 7 days before the
+newest one stored (`INV-INT-049`). Its first run reaches back only 7 days. For
+earlier days, the owner runs the same sweep from a club day:
+
+```bash
+pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>
+```
+
+It reads Stripe only and changes nothing there. It stores each transaction once,
+so a repeat run, or one beside the cron, adds nothing. Unlike the cron's sweep,
+which gives up after 4 minutes of reading and writes nothing (its Background
+Jobs warning names this command), it has no time limit. It prints the sweep's
+JSON: transactions and payouts read and inserted, payout statuses moved, and
+anything refused. Exit 1: Stripe refused the key a read (the JSON's `message`
+is Stripe's, naming the resource; grant the restricted key that read access,
+see `DEPLOYMENT.md`), Stripe is not configured, or an error. Exit 2: Stripe
+sent a transaction that does not add up or a payout status the app does not
+know; nothing of it was stored. Report it as a defect with the ids listed.
+
+The cron's window starts from the newest transaction stored, whichever Stripe
+account or mode stored it. After any change of Stripe key, account or mode, run
+this command with `--since` the date of the change.
+
+### Report the Stripe clearing account (M8, #5069)
+
+A read-only report setting the journal's Stripe clearing account beside what
+Stripe's balance did, for a range of club days, both included:
+
+```bash
+DATABASE_URL=<non-prod copy or, read-only, production> pnpm run member-money:stripe-clearing --from <YYYY-MM-DD> --to <YYYY-MM-DD>
+```
+
+It repairs nothing and writes nothing. It reads each payout's composition from
+Stripe first, then everything else in one read-only snapshot. Its JSON gives,
+per currency:
+
+- `journal`: opening clearing, member captures (R06), refunds (R12), Stripe
+  fees (R16, `feesCents`), payouts and their returns (R17, `payoutsCents`),
+  other clearing legs, closing clearing.
+- `categories` and `listed`: every balance transaction in the range that is not
+  in the journal: `MEMBER_ITEM_NOT_JOURNALLED`, `UNRECOGNISED_PAYMENT` (a
+  payment the app did not create, with its fee), `DISPUTE` (#4911),
+  `ADJUSTMENT`, `PAYOUT`, `PAYOUT_UNATTRIBUTABLE`, `PAYOUT_FAILURE` and `OTHER`.
+  `FEE_ON_JOURNALLED_ITEM` is the fee Stripe kept on a captured or refunded
+  member item whose R16 is not posted yet (normally only until the next
+  payments cycle), or a fee Stripe charged on a payout itself. A posted fee or
+  payout is matched by Stripe id like a capture, so it is not listed.
+- `journalOnlyLegs`: clearing legs in the range no transaction in the range
+  names (a capture Stripe stamped just outside the range, a capture with no
+  intent, a kept capture).
+- `proof`: journal clearing legs matched to the range's transactions by Stripe
+  id, plus the listed items, against the sum of Stripe's `net`. A non-zero
+  `differenceCents` names the matches that disagree in `disagreements`.
+  `journalOnlyCents` is the total of `journalOnlyLegs`, which the proof does
+  not cover.
+- `verdict`: `BALANCED`, `DIFFERENCE` or `INCOMPLETE`. A proof that adds up
+  says only that the matched amounts and listed items agree; it says nothing
+  about Stripe items never stored. So the verdict is `INCOMPLETE`, with the
+  reasons in `warnings`, when the range starts before the stored evidence,
+  when neither the newest stored transaction nor the sweep's last good run
+  (`coverage.lastGoodSweepAt`) reaches the range's end, when a sweep that read
+  the range refused a transaction, or when `journalOnlyCents` is not zero.
+
+`coding` names the Xero account each leg kind is sent to: Stripe clearing
+(`stripeBankAccount`), Stripe fees (`stripeFees`, unset unless the club chose
+one), GST on Stripe fees (`stripeFeeInputGst`, used only when the club posts
+that tax separately; otherwise the report says later fees keep the tax on
+the Stripe fees leg, and that a fee already posted to this account still
+needs its Xero code) and
+Bank (`memberReceiptsBankAccount`, not a setting yet). Check them with
+the treasurer before any export sends fees or payouts to Xero.
+
+`payouts` lists each payout created in the range: what it carried (captures,
+refunds, fees, other and the payout, `leftInClearingCents` zero when it carried
+exactly what it swept) or, for a manual payout, one Stripe has not finished
+reconciling, or one it will not list, `attributable: false` and the reason. A
+payout is never attributed by amount.
+
+Exit 0 only on `BALANCED`: every Stripe movement in the range is matched to
+the journal or listed by category. `BALANCED` can still list
+`MEMBER_ITEM_NOT_JOURNALLED` items (a member capture or refund whose journal
+posting never happened); act on any such line. Exit 2: `DIFFERENCE`, the proof
+does not balance. A match whose transactions fall either side of the range's
+edge can disagree on its own; widen the range by a day before reporting a
+defect. Exit 3: `INCOMPLETE`, the proof may balance but the report cannot vouch
+for the range; act on `warnings` (back-fill with the command above, wait for
+the next sweep, or grant the key's access) and run it again. A range ending
+today stays `INCOMPLETE` until a sweep has run after it ends. Exit 1: an error.
+
+When the warning is that the range starts before the stored evidence, check
+first when the club's Stripe account took its first transaction: back-filling
+from before that adds nothing, so start the range on or after that date.
+
+**Fees and payouts in the journal (#4520).** The `stripe-provider-postings` job
+ships turned off. While `StripeProviderPostingSettings` has no row, or
+`enabled` is false, its cron row records `disabled` and posts nothing; that is
+not a warning on Background Jobs. Leave it off until the owner-captured Stripe
+sandbox recordings exist, the owner has settled whether a payout is posted
+whole, and the owner has confirmed the fee-GST treatment. That treatment is a
+setting on Finance → GST: by default, and when it has never been set, Stripe's
+tax stays on the fee leg. A Full Admin can instead post that tax to the
+input-GST account, and only a fee whose own date falls in a GST-registered
+period is recorded that way. A club not registered for GST cannot record input
+GST here. `pnpm run member-money:stripe-postings --enable` refuses while that
+second choice is saved, unless `--previous-colour-drained` is passed, because
+an older release cannot read the new account. Saving that choice while
+recording is already on is refused unless the save confirms the same thing.
+Once it is on, every payments
+cycle, after the evidence sweep, the job posts each stored fee on a
+member capture or refund whose own entry is in the journal (R16), each payout
+Stripe says is paid (R17, a manual payout too) and each return of a posted
+payout, once (`INV-MONEY-056`). `--enable` freezes the payout start at that
+moment, or at `--from`, and a later run does not move it. `--from` must be
+on or after the journal's first card capture (the earliest `capture:` event);
+an earlier instant is refused, and so is `--from` when the journal has no
+capture yet, because that start would post payouts of money the journal never
+held. `--disable` turns the job off again and does not clear the frozen start;
+turning it on later keeps that same start. A payout created
+before that instant is never posted. Back-filling older evidence with
+`member-money:stripe-evidence --since` does not move the start, so it does not
+begin posting payouts from before it; a payout after the start can still
+contain money the journal never held, and the clearing report lists what this
+posting does not cover. Background Jobs shows it as "Stripe fee and
+payout postings". A warning there names each refused balance transaction and
+why: a stored fee whose components do not add up, or a posting that conflicts
+with one already in the journal. These are retried every run and never stop
+the others. Do not edit the journal: take the transaction id and the message to
+the developer. A dispute, a payment the app did not create and a fee charged on
+its own are never posted; they stay listed in this report.
+
+Refused transactions are read from the sweep's Background Jobs records, which
+are deleted after 90 days, and the back-fill records none. So a range older
+than 90 days cannot show refused transactions: re-run the back-fill for it
+(`--since` the range's start) and read its `refused` list and exit code.
 
 ### Census the booking ledger against its money columns (#3583)
 
@@ -2920,13 +3208,231 @@ refund. Its owed figure keeps the existing attribution rule.
 Check the booking, the recorded refunds and Stripe before moving more money.
 If money remains owed, settle it with **Paid another way** in
 [Stuck States](guides/stuck-states.md), rather than another Stripe dashboard
-refund. If nothing remains owed, ask a developer to reconcile the held row. A
+refund. If nothing remains owed, a developer closes the held row with
+[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched). A
 row held under #4858 whose named refund has since failed stays on that list
 without **Paid another way** until the failed refund has gone back to the card.
 The row says why (#4492).
 A preflight read or recording failure uses normal backoff and sends nothing;
 an intent with more than 100 refunds requires investigation because the single
 page cannot establish complete evidence. No production repair runs automatically.
+
+### Repair a card refund Stuck States cannot settle (#5268)
+
+[Stuck States](guides/stuck-states.md#card-refunds-that-ask-for-a-developer)
+settles a card refund Stripe gave up on with **Paid another way**, **Try the
+card again** or **Nothing left owed**. A few rows none of those can settle.
+Each one says which procedure below applies, and that guide lists every such
+state and how a refund gets there.
+
+**The tool never moves money and never writes to Xero** (`INV-PAY-169`). It
+asks Stripe for nothing but a list of refunds, posts nothing to the booking
+ledger and changes no refunded total. It only corrects the refund's record so
+that a button can settle it, or closes a refund on proof that nothing is owed.
+Paying the member and telling Xero stay with the buttons, under their own
+locks and their own Stripe check. Its one other write keeps the member-money
+journal in step: where the refund's debt is in that journal, the amount the
+refund stops owing leaves the debt too (no cash moves), so the nightly money
+check reads the same before and after. It refuses, writing nothing, while
+that debt still holds a card refund reservation (run `pnpm run
+member-money:refund-reservations` first) or where the journal already
+disagrees with the refund (run `pnpm run booking-ledger:census` and settle
+what it reports first).
+
+```bash
+pnpm run card-refund:dead-row-repair --booking <booking id>
+pnpm run card-refund:dead-row-repair --operation <id>
+pnpm run card-refund:dead-row-repair --operation <id> --procedure A
+pnpm run card-refund:dead-row-repair --operation <id> --procedure A --apply --actor <member id> --note "<why>"
+pnpm run card-refund:dead-row-repair --operation <id> --procedure B
+pnpm run card-refund:dead-row-repair --operation <id> --procedure B --apply --actor <member id> --note "<why>"
+```
+
+Every run is a dry run unless `--apply` is given. `--apply` needs `--actor`,
+the member id of the person applying it, and a `--note` saying who asked and
+why. Both are kept on the audit entry: the actor as who did it, the note as
+its detail. A member id that matches nobody stops the run before anything is
+read. It
+needs the deployment's database, Stripe key and (for B) Xero connection, so run
+it where the other repair tools run and only as the owner directs. Exit status
+1 means refused; the report ends with the same facts as JSON, between
+`---BEGIN CARD REFUND REPAIR JSON---` and `---END CARD REFUND REPAIR JSON---`.
+
+Always in this order:
+
+1. **Find the refund.** Stuck States names the booking, not the refund. The
+   booking's id is the end of its page's address; `--booking <booking id>`
+   lists that booking's given-up card refunds with their ids.
+2. **Read the report** (procedure C, the default): what the row is, what it
+   still has to send, what each charge of its payment took and holds, the
+   refunds the app and Stripe each count on it, and what A and B would do.
+   Check it against the booking's page and the Stripe dashboard.
+3. **Dry-run the procedure the row names.** It takes the same locks as the
+   real run and says exactly what it would write, or why it refuses. A refusal
+   is an answer, not an obstacle: do not edit the database to get past one.
+4. **Make the checks the dry run asks for** (procedure A's are below), before
+   anything is applied.
+5. **Apply it**, with your member id as `--actor` and a note.
+6. **Run the dry run once more.** It reports nothing to do, and a second
+   `--apply` writes nothing.
+
+#### Procedure A: a replaced payment's refund whose charge holds less than it owes
+
+**When.** **Paid another way** answers "This superseded payment's refund no
+longer matches what its charge still holds", and the row's note under **Try
+the card again** names procedure A. A superseded payment is a card payment a
+newer one replaced, which took the member's money anyway; its refund sends
+that whole charge back. The row is stuck because some of that charge has
+already gone back as other refunds, so the charge holds less than the row
+still asks for, and the close only accepts a row that owes exactly what its
+charge holds. That happens where an edit's card refund or another refund's
+**Paid another way** came out of the charge before #4879, where a refund was
+made in the Stripe dashboard before the row was raised, or where the row keeps
+a stored plan (Stripe refused it once) and a refund of a different amount went
+back after. A dashboard refund made after a row with no stored plan was raised
+counts as part of the row and leaves no gap.
+
+Where the payment as a whole holds less than the row too, but no less than
+the charge, A still settles it: lowering the row to its charge settles both,
+and **Paid another way** and the row's note both name A. Where **Paid another
+way** instead answers "reads as holding less than both this refund and its
+charge", lowering the row to its charge would not settle it: see procedure C.
+One rule decides which (`supersededCloseShortfall`), for the close, the note
+and A alike.
+
+**What it writes.** The row's amount, lowered by exactly the gap; on a row
+with a stored plan, its one unsent slice too, by the same amount. Where the
+refund's debt is in the member-money journal, the same amount leaves the debt.
+And a critical audit entry under **Payment**
+(`booking-payment.card-refund.developer-repair-owed-lowered`). Nothing else:
+the row stays on the list, still given up on, now owing what its charge holds.
+
+**Check before applying.** The dry run lists the refunds that make up the gap
+in two groups. Lowering the row counts them as part of this refund.
+
+- **Given to other card refunds on this booking.** Each paid that other
+  refund's debt, not this one, so the member may still be owed up to that much
+  from the booking. A is refused until you have checked: compare what the
+  booking's payment still holds with the booking's price, refund any
+  difference from the booking in the ordinary way, then apply with
+  `--acknowledge-other-refunds <cents>`, giving that share in cents exactly
+  as the dry run prints it. A recomputes the share under its locks and
+  refuses any other figure, so the acknowledgement covers what you checked
+  and nothing that changed since. It is kept on the audit entry.
+- **Given to no card refund** (a Stripe dashboard refund, or one older than
+  the refund records). If one was sent for something else the member was
+  owed, such as a price decrease after an edit made before #4879, the member
+  is still owed that much. Make the same comparison, and refund any
+  difference in the ordinary way. The tool cannot tell which it was; a person
+  can.
+
+**What it refuses, writing nothing:**
+
+- a row that is not a replaced payment's refund, or one whose stored plan is
+  not exactly one unsent slice on its own charge (only that shape can be
+  lowered exactly);
+- a charge that is not on the row's own payment;
+- a row whose payment as a whole holds less than both the row and its charge
+  (procedure C's, #5656);
+- a charge holding more than the row has to send: there is nothing to lower;
+- part of the gap given to other card refunds, without
+  `--acknowledge-other-refunds <cents>` naming exactly that share, or with a
+  figure where no share went to another row;
+- a journal debt that holds a reservation or already disagrees with the row;
+- a refund on the payment that Stripe failed later and that has not gone back
+  to the card: the row's own note says to wait for it (#4492);
+- any difference between the refunds Stripe counts on the charge and the ones
+  the app counts, in either direction or in amount;
+- a charge whose refunded total differs from its recorded card refunds, which
+  means part went back by bank transfer or credit rather than the card;
+- a row asking for more than its charge took;
+- a result that would not leave the row owing exactly what the charge holds,
+  or that would move any other refund's owed figure.
+
+Where it says to take the report to the club's owner, do that: the money is
+not explained, and guessing would pay someone twice or not at all.
+
+**Afterwards.** The tool says what is next. Where the charge still holds
+money, the treasurer pays the member that amount if they have not been paid,
+then closes the row with **Paid another way**, which records the payment and
+its Xero entries as any close does. Where the charge holds nothing, close the
+row with procedure B.
+
+#### Procedure B: nothing is owed and no Stripe refund is matched
+
+**When.** The refund is not under **Card refunds Stripe gave up on**. Its row
+under **Exhausted recovery operations** says "Nothing is left owed on it, so no
+button closes it". The same state is behind "No Stripe refund on this payment
+is matched to this card refund" from **Nothing left owed**, and behind a held
+refund's note after a **Paid another way** close that paid back everything
+(#4210). The payment has nothing more to give back, because refunds of other
+amounts returned the money, so no single Stripe refund can be named as the one
+that covered this row.
+
+**What it writes.** The row goes to `SUCCEEDED` with the note "Closed by a
+developer's repair: nothing left owed on this payment and Stripe agrees with
+the app (#5268)". Where the refund's debt is in the member-money journal, what
+the row still had to send leaves the debt. And a critical audit entry under
+**Payment**
+(`booking-payment.card-refund.developer-repair-closed`). It leaves the
+**Exhausted recovery operations** count, and the health check's payment
+recovery result clears once no other row is given up on. No money figure
+changes: an open row that owes nothing and a closed one read the same.
+
+**What it refuses, writing nothing:**
+
+- anything still owed on the row: settle it with its buttons;
+- a Stripe refund matched to the row: **Nothing left owed** closes that one,
+  with no developer;
+- a row that reads $0 only because money owed back by hand on the booking is
+  counted first, while its payment still holds money;
+- a row with some of its own amount unsent whose payment reads as holding
+  nothing while one of its captured charges still holds money;
+- any card charge of the payment on which Stripe and the app count different
+  refunds, a charge whose refunded total is behind its recorded refunds, or a
+  card refund recorded against no charge;
+- Stripe not answering in full;
+- any finding above information from the booking's Xero dry run (the same read
+  as `pnpm run xero:booking-repair --booking <bookingId> --dry-run`), or that dry run
+  failing. Fix what it found with [the Xero repair](#reconcile-booking-and-xero-records),
+  then run B again.
+
+#### Procedure C: report only
+
+**When.** Any row, first. It is also the only procedure for a row the tool
+never writes:
+
+- **A refund out of the group organiser's card** that the group buttons
+  refuse because Stripe holds another live refund on that card. A refund of
+  this row's amount with nothing to match it by is recorded on the row
+  (INV-PAY-176, #4361 stage 3), then closed with Paid another way. The report
+  lists what Stripe holds on the
+  organiser's card and which of those refunds the app has recorded; the
+  treasurer compares them with the group's rows.
+- **An old whole-group refund whose plan no longer matches its cancelled
+  bookings.** #5631 will divide it across those bookings automatically, in
+  proportion to each booking's current value (owner decision, 30 Nov 2026).
+  Until that ships nothing closes the row and nothing here writes it; keep
+  the report for that issue.
+- **A replaced payment's refund whose payment as a whole reads as holding
+  less than both the row and its charge.** **Paid another way** says "reads as
+  holding less than both this refund and its charge" and the row's note names
+  procedure C. Lowering the row to its charge (A) would not settle it, and the
+  figures do not say which of them is wrong. The tests reach it only by setting
+  the figures directly, two ways: an open hand-back on the booking counted
+  first, and a payment's refunded total read above its charges' refunds.
+  Whether the app itself can produce it, and settling it, are #5656. Until that ships, no
+  procedure writes it: take the report to the club's owner, and pay nothing
+  until that is decided.
+- **A group refund that names a card payment other than the organiser's**, or
+  a replaced payment's refund whose stored plan procedure A cannot lower. Take
+  the report to the owner.
+- **A refund recorded against a different booking from its payment.** No code
+  path makes one (`card-refund-other-booking-census.test.ts` fails if one is
+  added), so the buttons say it should not happen. If one is ever seen it is a
+  defect: report it with this output, and change nothing.
+
+Procedure C takes no lock and has no `--apply`.
 
 ### Audit refunded totals left short by the old refund arithmetic (#3640)
 
@@ -3190,12 +3696,59 @@ argument.
 **Could not read.** A read that failed is retried by the next run (above). A
 note Xero sent without a status is reported and not retried: ask a
 maintainer. A note **Xero says does not exist** will never be readable, so do
-not wait for it. First check that Xero is connected to the organisation the
-note was raised in (**Admin → Finance → Xero Sync**). If it is, the app's link
-points at nothing: **Sync from Xero now** on that booking fails, reporting
-the note was not found, and no tool in the app retires such a link yet
-(#5233, which needs an owner decision on the rule). Ask a maintainer to look
-at it, giving the payment and note ids privately.
+not wait for it. The link keeps counting the note toward the payment's
+refunded total and refund-note cover until it is retired (#5233):
+
+1. Check that Xero is connected to the club's own organisation
+   (**Admin → Finance → Xero Sync**). If it is connected to another one,
+   reconnect the right organisation and run the report again; do not retire
+   anything.
+2. Open the booking the `--list` line names and use **Sync from Xero now**.
+   It lists each refund note Xero cannot find, "Xero has no such note", with
+   a **Retire** button. An invoice Xero cannot find is named too and passed
+   over.
+3. Choose **Retire**. The dialog names the connected organisation; tick that
+   it is the club's and the note is not in it, then confirm. You may be asked
+   to sign in again first.
+
+The app checks that the connection has not changed and reads the note once
+more. If Xero now has it, nothing is retired: run **Sync from Xero now**
+again. Otherwise every link to the note is recorded as DELETED and marked as
+retired, and the refunded total, the refund-note cover and the refund-note
+pointer of every payment it reaches are recounted as for a voided note; on a
+bank transfer the nightly follow-up then handles it as a voided note (#4162),
+its audit saying the note was retired, not voided. An important audit row
+records who confirmed which organisation, and each changed payment's totals.
+It needs Finance edit access. If the recount could not finish, **Sync from
+Xero now** lists the note again with **Finish recount**; confirm it the same
+way.
+
+Retiring is final: a later reading cannot bring back the note's refund-note or
+modification links, and the app has no undo. If the note turns up in the
+connected organisation afterwards (you retired against the wrong one), stop
+and ask a maintainer (#5678); do not raise a replacement note. **No procedure
+to restore the links exists yet**: it is the open question of #5678, and
+anything waiting on the note stays open until #5678 is decided.
+
+By then, on a bank transfer, the nightly voided-note follow-up (#4162, with
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` on) may already have taken the bank
+refund back out of the payment's records and put a **Refund to re-confirm**
+item on the treasurer's refund list. It says the note "was retired ...
+because Xero does not hold it" and asks whether the money has gone to the
+member. The member was paid once: do not pay them again, and leave the item
+open. Neither answer fits yet. **Yes, raise a fresh credit note** would put a
+second credit note in Xero for the one refund. **Yes, I already recorded it in
+Xero myself** with the original note's number is refused, and so is
+**Resolve by hand** on a failed refund-note job of the same payment given that
+number. Each says the credit note "was retired here because Xero did not hold
+it when it was checked, but Xero holds it now, so it cannot record this refund
+and nothing was recorded", tells you not to make a new credit note, to leave
+the item open (or the job unresolved) and to "ask a maintainer (#5678), who can
+check MAINTENANCE.md for a refund note Xero cannot find". On **Stuck States**
+the note's row says "Do not raise another credit note for it". Which answer is
+right once the links are restored is the open question of #5678: ask the
+maintainer, giving the booking and note number privately, and leave the item
+open until #5678 is decided.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or
@@ -3242,23 +3795,30 @@ Running the report is safe at any time. **`--release` on a live site is the
 owner's to run.**
 
 ```bash
-pnpm run xero:stuck-queued-report             # read-only: lists the rows, changes nothing
-pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has just listed
+pnpm run xero:stuck-queued-report                          # read-only: lists the rows, changes nothing
+pnpm run xero:stuck-queued-report --release <id> <id> ...   # fails exactly the rows you reviewed
 ```
 
 1. **Inspect.** Run the report. Each line names the row, its queue type, the
    record it belongs to (`Payment:<id>`, `GroupBookingSettlement:<id>`, ...),
    and when it was queued; every row listed holds a request that names no
-   queue type. Look the records up before going on. The output
-   names members' payments, so never post it publicly.
-2. **Release.** Run it again with `--release`. It lists the rows again and
-   moves exactly those from PENDING to FAILED with
-   `QUEUED_REQUEST_RELEASED`, each only while it is still an unclaimed,
-   unresolved PENDING row with the same queue type and stored request; any
-   other is skipped and named. It keeps each row's request, response, Xero ids
-   and keys, makes no Xero call and rewrites nothing already posted.
-3. **Check the counts.** "Released N; skipped M." A second run lists nothing
-   and releases nothing.
+   queue type. A row marked "claimed by a run" is not released by this
+   command: check it in Xero Operations instead. Look the records up before
+   going on. The report ends with the exact `--release` command for the other
+   rows. The output names members' payments, so never post it publicly.
+2. **Release.** Copy the command the report printed and run it. `--release`
+   needs the ids of the rows you reviewed; without them it changes nothing and
+   says how to pass them. It releases only if the rows it can release now
+   (stuck, and not claimed by a run) are exactly those ids (#5368). If a row
+   was stranded since your review, or a row you reviewed is no longer stuck
+   (claimed, resolved, cancelled or changed), it releases nothing, names each
+   difference and exits with an error: run the report again, review what it
+   lists, and use its new command. When the ids match, it moves all of them
+   from PENDING to FAILED with `QUEUED_REQUEST_RELEASED` in one transaction, or
+   none if one changes while it writes. It keeps each row's request, response,
+   Xero ids and keys, makes no Xero call and rewrites nothing already posted.
+3. **Check the counts.** "Released N row(s) to FAILED", then each id. A second
+   report lists none of them.
 4. **Retry.** The rows are now in Xero Operations as Failed. For each, an
    officer checks Xero for the document, then uses Retry (or resolves it by
    hand if it is there). A refund note's Retry bills only what the payment
@@ -3269,6 +3829,45 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
    conflicting invoice already in Xero), the Retry fails with the reason and
    never reports success: raise the invoice by hand if it is missing, then
    mark the operation resolved.
+
+### List the refunded totals the shared-note rule changes (#5466)
+
+Before #5466 the Xero recount counted a credit note once per payment, so a note
+with a row on one payment and an allocation to another payment's invoice
+counted on both. Since #5466 it counts once: an edit's note on the payment of
+the booking the edit was raised for, with what that payment's clamp or card cap
+leaves out on the payment whose invoice the note paid, and one test decides
+whether a payment's own refund and account-credit rows count a note
+([Xero guide](xero/ARCHITECTURE.md#shared-credit-notes)). A stored total moves
+to the new figure at that payment's next credit-note recount.
+
+**When to run it:** once, on the live deployment, after upgrading to a build
+with #5466. It decides each candidate's figure under the old rule and the new
+one from the links as they are now, so a payment a recount has already moved is
+still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
+at any time.
+
+```bash
+pnpm run xero:shared-note-owner-report         # each payment: old rule, new rule, stored, and the notes
+pnpm run xero:shared-note-owner-report --json # the same, machine-readable
+```
+
+1. **Read it.** Each line names the payment, its booking, how it was paid, its
+   refunded total and status under the old rule, the new rule and as stored,
+   and the credit notes that made it a candidate. The output names members'
+   payments, so never post it publicly.
+2. **Check each in Xero.** An edit's note belongs to the booking its edit was
+   raised for. The part that booking's payment cannot show counts on the
+   booking whose invoice the note paid: a card payment Stripe never refunded
+   the note on, or a bank transfer already refunded in full (booking A, $400
+   by bank, refunded in full, its $50 note on booking B's invoice: A stays at
+   $400 and B shows $50). What that payment cannot show of a note on an older
+   invoice another booking is still linked to counts nowhere (the same A with
+   its note on an older invoice of B: A $400, B nothing). A booking
+   cancelled at the old figure may have been refunded too much or too little.
+3. **Decide with the owner.** The report corrects nothing, and there is no
+   repair: each stored total moves at its payment's next recount. Any refund
+   or recovery for a booking already cancelled is the owner's decision.
 
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 

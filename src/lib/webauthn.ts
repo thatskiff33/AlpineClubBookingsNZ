@@ -6,6 +6,10 @@
  * delete of an unexpired row wins; a replay deletes nothing. The counter the
  * authenticator reports is accepted only when it does not go backwards, and
  * it is stored by a compare-and-set on the value verification saw.
+ *
+ * Discoverable sign-in (#4614) is passkey-sign-in.ts. It stores and consumes
+ * a challenge with a null member through the functions below, and applies
+ * the same counter rule after the signature.
  */
 
 import type { Prisma } from "@prisma/client";
@@ -49,9 +53,6 @@ const PASSKEY_CAP = 10;
 const PASSKEY_NAME_MAX = 64;
 const DEFAULT_PASSKEY_NAME = "Passkey";
 
-const COUNTER_REGRESSED =
-  /Response counter value (\d+) was lower than expected (\d+)/;
-
 export type PasskeyFailure = {
   ok: false;
   status: 400 | 409;
@@ -87,7 +88,7 @@ function relyingPartyName(rpID: string): string {
   return name === "" ? rpID : name;
 }
 
-function readClientChallenge(response: unknown): string | null {
+export function readClientChallenge(response: unknown): string | null {
   if (typeof response !== "object" || response === null || !("response" in response)) {
     return null;
   }
@@ -109,11 +110,21 @@ function readClientChallenge(response: unknown): string | null {
 }
 
 /**
+ * WebAuthn clone rule, shared by the second step and discoverable sign-in.
+ * A counter that is not zero must strictly increase. The library applies
+ * this before it checks the signature, so both ceremonies pass counter 0
+ * and call this only after the signature has been accepted.
+ */
+export function webAuthnCounterWentBackwards(stored: number, reported: number): boolean {
+  return (reported > 0 || stored > 0) && reported <= stored;
+}
+
+/**
  * Delete one unexpired challenge. Of two concurrent presents of the same
  * value, one delete matches the row.
  */
 export async function consumeWebAuthnChallenge(
-  memberId: string,
+  memberId: string | null,
   challenge: string,
   purpose: "registration" | "authentication",
 ): Promise<boolean> {
@@ -128,8 +139,8 @@ export async function consumeWebAuthnChallenge(
   return deleted.count === 1;
 }
 
-async function storeChallenge(
-  memberId: string,
+export async function storeChallenge(
+  memberId: string | null,
   challenge: string,
   purpose: "registration" | "authentication",
 ) {
@@ -157,7 +168,7 @@ export async function claimWebAuthnCounter(input: {
   return updated.count === 1;
 }
 
-async function auditPasskey(input: {
+export async function auditPasskey(input: {
   action:
     | typeof TWO_FACTOR_AUDIT_ACTIONS.passkeyRegistered
     | typeof TWO_FACTOR_AUDIT_ACTIONS.passkeyRemoved
@@ -401,32 +412,36 @@ export async function verifyPasskeyAssertion(
       credential: {
         id: stored.credentialId,
         publicKey: new Uint8Array(stored.publicKey),
-        counter: stored.counter,
+        // Zero skips the library's pre-signature counter check. The rule
+        // runs below, and only once the signature has been accepted.
+        counter: 0,
         transports: stored.transports,
       },
     });
-  } catch (error) {
-    const regressed = counterRegression(error);
-    if (regressed) {
-      await auditPasskey({
-        action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
-        memberId,
-        actor: person,
-        credentialId: stored.credentialId,
-        storedCounter: regressed.stored,
-        reportedCounter: regressed.reported,
-      });
-    }
+  } catch {
     return { ok: false, status: 400, error: "That passkey didn't work. Try again." };
   }
   if (!verified.verified) {
     return { ok: false, status: 400, error: "That passkey didn't work. Try again." };
   }
 
+  const reportedCounter = verified.authenticationInfo.newCounter;
+  if (webAuthnCounterWentBackwards(stored.counter, reportedCounter)) {
+    await auditPasskey({
+      action: TWO_FACTOR_AUDIT_ACTIONS.passkeyCounterRegressed,
+      memberId,
+      actor: person,
+      credentialId: stored.credentialId,
+      storedCounter: stored.counter,
+      reportedCounter,
+    });
+    return { ok: false, status: 400, error: "That passkey didn't work. Try again." };
+  }
+
   const advanced = await claimWebAuthnCounter({
     id: stored.id,
     verifiedCounter: stored.counter,
-    newCounter: verified.authenticationInfo.newCounter,
+    newCounter: reportedCounter,
   });
   if (!advanced) {
     await auditPasskey({
@@ -435,7 +450,7 @@ export async function verifyPasskeyAssertion(
       actor: person,
       credentialId: stored.credentialId,
       storedCounter: stored.counter,
-      reportedCounter: verified.authenticationInfo.newCounter,
+      reportedCounter,
     });
     return { ok: false, status: 400, error: "That passkey didn't work. Try again." };
   }
@@ -482,6 +497,10 @@ export async function deletePasskey(input: {
         where: { id: credential.id, memberId: input.memberId },
       });
       if (result.count !== 1) return false;
+      // The ticket names this credential. The foreign key cascades those
+      // rows when the credential goes; this delete is the same set inside
+      // the transaction, including where the database cascade is not visible.
+      await tx.webAuthnSignInTicket.deleteMany({ where: { credentialId: credential.id } });
       await auditPasskey({
         action: TWO_FACTOR_AUDIT_ACTIONS.passkeyRemoved,
         memberId: input.memberId,
@@ -516,14 +535,7 @@ class PasskeyCapError extends Error {
   }
 }
 
-function counterRegression(error: unknown): { reported: number; stored: number } | null {
-  if (!(error instanceof Error)) return null;
-  const match = COUNTER_REGRESSED.exec(error.message);
-  if (!match) return null;
-  return { reported: Number(match[1]), stored: Number(match[2]) };
-}
-
-function readCredentialId(response: unknown): string | null {
+export function readCredentialId(response: unknown): string | null {
   if (typeof response !== "object" || response === null || !("id" in response)) return null;
   const id = (response as { id?: unknown }).id;
   if (typeof id !== "string" || id.length === 0 || id.length > 1024) return null;

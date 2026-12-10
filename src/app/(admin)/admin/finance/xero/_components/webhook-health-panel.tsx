@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { ForbiddenSaveError, useSectionEditState } from "@/hooks/use-section-edit-state";
+import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
 import { XeroSyncNowButton } from "@/components/admin/xero-sync-now-button";
 
 const LOAD_FALLBACK = "Could not load webhook health.";
@@ -33,8 +33,7 @@ export function WebhookHealthPanel() {
     },
     save: async (draft) => {
       const response = await fetch(ENDPOINT, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      if (!response.ok) throw new Error(SAVE_FALLBACK);
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       const result: Health = await response.json();
       setHealth(result);
       return { hours: result.hours };

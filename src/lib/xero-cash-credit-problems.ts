@@ -28,6 +28,7 @@ import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { isResolvedInXero } from "./xero-operation-resolution";
 
@@ -94,7 +95,8 @@ export interface CashCreditOperationRecord {
   manuallyResolvedAt: Date | string | null;
 }
 
-const KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
+/** How a sentence for finance names a document's kind; every #5204 message reads it here. */
+export const XERO_CASH_CREDIT_KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
 
 const isFailed = (operation: CashCreditOperationRecord) => operation.status === "FAILED" || operation.status === "PARTIAL";
 const isActive = (operation: CashCreditOperationRecord) =>
@@ -115,7 +117,7 @@ export function cashCreditProblemsForBooking(
       (operation) =>
         (XERO_RERUNNABLE_OPERATION_STATUSES as readonly string[]).includes(operation.status) && !isResolvedInXero(operation),
     )
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareOrdinal(a.id, b.id));
   const returns = live.filter((operation) => operation.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE);
   const failedReturn = returns.find(isFailed) ?? null;
   const spends = live.filter(
@@ -130,7 +132,7 @@ export function cashCreditProblemsForBooking(
 
   const problems: XeroCashCreditProblem[] = [];
   for (const slice of slices) {
-    const kindWord = KIND_WORD[slice.xeroCashCredit.kind];
+    const kindWord = XERO_CASH_CREDIT_KIND_WORD[slice.xeroCashCredit.kind];
     const add = (kind: XeroCashCreditProblemKind, cents: number, message: string, operation: CashCreditOperationRecord | null) =>
       problems.push({
         kind,

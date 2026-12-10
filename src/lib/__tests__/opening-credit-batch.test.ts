@@ -33,6 +33,12 @@ vi.mock("@/lib/member-credit", async (importOriginal) => ({
 const audit = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/audit", () => ({ createAuditLog: audit }));
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: vi.fn().mockResolvedValue({}) }));
+vi.mock("@/lib/member-money/doors", () => ({
+  resolveBookingMoneyPostingContext: vi.fn(async () => ({ inactive: "unusable-currency" })),
+  isBookingJournalInactive: (context: { inactive?: string }) => context.inactive !== undefined,
+  postMemberCreditGrant: vi.fn(async () => null),
+  postMemberCreditGrantReversal: vi.fn(async () => null),
+}));
 vi.mock("@/lib/utils", () => ({ formatCents: (cents: number) => `$${(cents / 100).toFixed(2)}` }));
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 const lots = vi.hoisted(() => vi.fn());

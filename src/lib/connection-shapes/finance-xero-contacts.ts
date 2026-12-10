@@ -124,7 +124,8 @@ export const XERO_CONTACT_SEARCH_CONNECTION_SHAPE = connectionShapeFor<{
 
 /**
  * One open overpayment or prepayment, in cents, with the member whose contact
- * holds it and any spend or return of its credit that needs finance (#5204).
+ * holds it, any spend or return of its credit that needs finance, and where the
+ * app and Xero disagree about it, with each part's cents and advice (#5204).
  */
 const CASH_CREDIT_QUEUE_FIELDS = {
   rows: {
@@ -136,6 +137,9 @@ const CASH_CREDIT_QUEUE_FIELDS = {
     remainingCents: true,
     member: { id: true, name: true },
     problems: { kind: true, bookingId: true, cents: true, message: true, operationId: true },
+    mismatches: { kind: true, cents: true, message: true, parts: { cents: true, message: true } },
+    convertibleCents: true,
+    convertLimitedBy: true,
   },
   refreshedAt: true,
 } as const satisfies ConnectionShapeFor<XeroCashCreditQueue>;
@@ -146,7 +150,7 @@ export const XERO_CASH_CREDITS_CONNECTION_SHAPE = connectionShapeFor<XeroCashCre
 /** `POST /api/admin/xero/cash-credits`: what the refresh wrote, and the queue after it. */
 export const XERO_CASH_CREDITS_REFRESHED_CONNECTION_SHAPE = connectionShapeFor<{
   result: XeroCashCreditSnapshotResult;
-  queue: XeroCashCreditQueue;
+  queue: XeroCashCreditQueue | null;
 }>({
   result: { open: true, written: true, zeroed: true, current: true },
   queue: CASH_CREDIT_QUEUE_FIELDS,
@@ -169,13 +173,21 @@ const CONTACT_GROUP_MISMATCH_FIELDS = {
   cacheReady: true,
   lastRefreshedAt: true,
   activeRuleCount: true,
+  categoryGroupCount: true,
   membersConsidered: true,
   mismatchCount: true,
   addCount: true,
   removeCount: true,
   estimatedXeroCalls: true,
   skippedNoContact: { memberId: true, memberName: true },
-  mismatches: { memberId: true, memberName: true, ageTier: true, managedGroup: { name: true } },
+  mismatches: {
+    memberId: true,
+    memberName: true,
+    ageTier: true,
+    managedGroup: { name: true },
+    // #5476: the group the member's subscription category places them in.
+    categoryGroup: { name: true },
+  },
   informationalCount: true,
   informational: { memberId: true, memberName: true, ageTier: true, unexpectedManagedGroups: { name: true } },
 } as const satisfies ConnectionShapeFor<MemberGroupingSnapshot>;

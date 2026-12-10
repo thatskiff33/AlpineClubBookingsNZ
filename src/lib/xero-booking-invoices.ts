@@ -51,12 +51,11 @@ import {
   getHutFeeSeasonType,
   getResolvedAccountMapping,
 } from "./xero-mappings";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
 import { buildPrimaryInvoiceLines } from "@/lib/xero-primary-invoice-lines";
-import {
-  isPromoAdjustmentLineDescription,
-  promoAdjustmentLineRecord,
-} from "@/lib/xero-promo-adjustment-lines";
+import { promoAdjustmentLineRecord } from "@/lib/xero-promo-adjustment-lines";
+import { mergeBookingInvoiceLineItemDescriptions } from "@/lib/xero-booking-invoice-line-descriptions";
 import {
   retryXeroWriteWithContactRepair,
   type FindOrCreateXeroContactOptions,
@@ -75,6 +74,8 @@ import {
   getBookingInvoiceIssueDate,
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
+import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -85,7 +86,7 @@ import {
 import { reconcileBookingMoney } from "@/lib/booking-money-reconciliation";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { bookingWorthCents, isCapturedPaymentStatus, recordedChangeFeeCents } from "@/lib/booking-payment-state";
-import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import {
   cardSettleAllocatesAppliedCredit,
   cardSettleAppliedCreditCents,
@@ -99,15 +100,25 @@ import {
   unrecordedPrimaryInvoiceCash,
 } from "@/lib/xero-primary-invoice-fee-gap";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
+import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
-import { readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { readEarlierXeroAttempts, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
 export interface CreateXeroBookingInvoiceOptions
   extends FindOrCreateXeroContactOptions {
   syncOperation?: XeroOperationClaim;
+  /**
+   * #5204: set only by the outbox, whose catch gives a waiting operation back
+   * to PENDING. A card booking's applied-credit allocation that must wait (an
+   * overpayment return on its payment, say) then leaves this operation to that
+   * catch instead of failing it for an officer; the next run finds the invoice
+   * linked and re-drives the allocation. An inline run (an officer's retry) has
+   * no such catch, so it still fails.
+   */
+  allocationWaitReturnsToQueue?: boolean;
 }
 
 export interface UpdateXeroBookingInvoiceOptions
@@ -235,31 +246,6 @@ async function readStoredPrimaryInvoiceLines(
   }
 }
 
-/**
- * #5208: the lines every earlier attempt under a primary invoice's idempotency
- * key stored, read before this attempt stores its own. An operation that failed
- * after its request reached Xero leaves its key to the next, and Xero answers a
- * replay with the invoice the first request raised. A read failure is "unknown":
- * one entry no request matches, so the reply is not compared.
- */
-async function readEarlierPrimaryInvoiceRequests(idempotencyKey: string): Promise<LineItem[][]> {
-  try {
-    const operations = await prisma.xeroSyncOperation.findMany({
-      where: { idempotencyKey },
-      select: { requestPayload: true },
-      orderBy: { createdAt: "desc" },
-      take: 20,
-    });
-    return operations.flatMap(({ requestPayload }) => {
-      const { storedLines } = storedInvoiceRequestLines(requestPayload);
-      return storedLines ? [storedLines] : [];
-    });
-  } catch (error) {
-    logger.error({ err: error, idempotencyKey }, "Could not read the earlier primary invoice requests");
-    return [[]];
-  }
-}
-
 export async function createXeroInvoiceForBooking(
   bookingId: string,
   options?: CreateXeroBookingInvoiceOptions
@@ -323,17 +309,23 @@ export async function createXeroInvoiceForBooking(
     // not be stranded RUNNING when the invoice already exists: close it
     // SUCCEEDED against the existing invoice so the ops panel reads true.
     if (options?.syncOperation) {
+      // #5204 review C: a run that raised the invoice and handed itself back while its allocation
+      // waited left its own outcome on the row; that, not "skipped", is what this run completes.
+      const waited = await readWaitingInvoiceOutcome(options.syncOperation.id);
       await completeXeroSyncOperation(options.syncOperation, {
         status: "SUCCEEDED",
-        responsePayload: storedPayment === undefined ? undefined : {
+        responsePayload: waited ?? (storedPayment === undefined ? undefined : {
+          // Keep the original Xero response: later receipt retries read its amount. A receipt-derived link can carry fallback cents, not the cash sent.
           payment: storedPayment,
           skipped: true,
           reason: "Invoice already exists for this payment; link re-asserted.",
-        },
+        }),
         xeroObjectType: "INVOICE",
         xeroObjectId: booking.payment.xeroInvoiceId,
         xeroObjectNumber: booking.payment.xeroInvoiceNumber ?? null,
         xeroObjectUrl: buildXeroInvoiceUrl(booking.payment.xeroInvoiceId),
+        // #5721: the card payment the raising run recorded (its row, else its capture receipt; never asked of Xero), create-only.
+        extraLinks: await replayedPrimaryInvoicePaymentLinks(booking.payment, booking.payment.xeroInvoiceId, storedPayment),
       });
     }
     return booking.payment.xeroInvoiceId;
@@ -583,7 +575,7 @@ export async function createXeroInvoiceForBooking(
   };
 
   // #5208: what earlier attempts under this key sent; Xero may answer this one with that attempt's invoice.
-  const earlierSentLines = await readEarlierPrimaryInvoiceRequests(invoiceIdempotencyKey);
+  const earlierAttempts = await readEarlierXeroAttempts(invoiceIdempotencyKey);
   if (operationId) {
     await prisma.xeroSyncOperation.update({
       where: { id: operationId },
@@ -646,6 +638,8 @@ export async function createXeroInvoiceForBooking(
   // catch's record, not the row, is what a queued run relies on.
   let paymentResponseBody: XeroPayment | null = null;
   let paymentReceipt: Parameters<typeof recordPrimaryInvoicePaymentReceipt>[0] | null = null;
+  // #5204: the card allocation below only has to wait; the outbox's catch gives the row back to PENDING.
+  let allocationWaits = false;
   try {
     const response = await retryXeroWriteWithContactRepair({
       memberId: bookingOwner(booking).memberId,
@@ -703,8 +697,8 @@ export async function createXeroInvoiceForBooking(
       throw new Error("Failed to create Xero invoice");
     }
     // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, providerInvoiceId: createdInvoice.invoiceID,
-      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierSent: earlierSentLines });
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
+      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
 
     // Record payment against the invoice in Xero when real funds moved.
     // Xero already marks zero-total invoices as PAID and rejects $0 payments.
@@ -901,7 +895,7 @@ export async function createXeroInvoiceForBooking(
     // by hand. The operations panel's payment repair must NOT be used on an
     // email-only PARTIAL — it records a payment against an unpaid
     // Internet Banking invoice — and is refused for exactly that case
-    // (partialInvoiceOperationHasPaymentFault in xero-operation-retry.ts).
+    // (partialInvoiceOperationHasPaymentFault in xero-partial-invoice-retry.ts).
     const invoiceEmailGate = shouldEmailInvoice
       ? await resolveBookingEmailGate(
           { bookingId },
@@ -1145,15 +1139,12 @@ export async function createXeroInvoiceForBooking(
     // with the applied slice outstanding. xeroInvoiceId is already persisted above,
     // so a throw here fails the op and the retry short-circuits on it (no duplicate
     // invoice). No-op for IB / no-credit / legacy full-price captures.
-    await settleCardAppliedCreditAllocation(
-      booking.payment,
-      bookingId,
-      options?.createdByMemberId
-    );
-
-    await completeXeroSyncOperation(operationClaim!, {
-      status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
-      responsePayload: {
+    // #5204: an allocation that only has to wait (a cancel's overpayment return on
+    // this payment is unfinished) goes back to the outbox's queue rather than
+    // failing, when nothing else this run did needs an officer: the next run
+    // replays against the linked invoice and allocates once the return is done.
+    // This run's outcome, kept on the row when the allocation below only has to wait (#5204 review C).
+    const firstRunOutcome = {
         invoice: response.body,
         payment: paymentResponseBody,
         paymentError: paymentWriteError,
@@ -1183,7 +1174,21 @@ export async function createXeroInvoiceForBooking(
           // email the invoice; nothing failed and nobody asked for silence.
           withheldForEnvironment: invoiceEmailWithheldForEnvironment,
         }),
-      },
+      };
+    try {
+      await settleCardAppliedCreditAllocation(
+        booking.payment,
+        bookingId,
+        options?.createdByMemberId
+      );
+    } catch (error) {
+      allocationWaits = await handBackWaitingInvoiceRun(error, operationClaim!, firstRunOutcome, Boolean(options?.allocationWaitReturnsToQueue) && !paymentWriteError && !invoiceEmailError);
+      throw error;
+    }
+
+    await completeXeroSyncOperation(operationClaim!, {
+      status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
+      responsePayload: firstRunOutcome,
       xeroObjectType: "INVOICE",
       xeroObjectId: createdInvoice.invoiceID,
       xeroObjectNumber: createdInvoice.invoiceNumber ?? null,
@@ -1198,22 +1203,7 @@ export async function createXeroInvoiceForBooking(
           xeroObjectUrl: buildXeroInvoiceUrl(createdInvoice.invoiceID),
           role: "PRIMARY_INVOICE",
         },
-        ...(paymentResponseBody?.paymentID
-          ? [
-              {
-                localModel: "Payment",
-                localId: booking.payment.id,
-                xeroObjectType: "PAYMENT",
-                xeroObjectId: paymentResponseBody.paymentID,
-                xeroObjectNumber: paymentResponseBody.invoiceNumber ?? null,
-                role: "INVOICE_PAYMENT",
-                metadata: {
-                  invoiceId: createdInvoice.invoiceID,
-                  amount: paymentResponseBody.amount ?? booking.payment.amountCents / 100,
-                },
-              },
-            ]
-          : []),
+        ...primaryInvoicePaymentLinks(booking.payment, createdInvoice.invoiceID, paymentResponseBody),
       ],
     });
     await recordPrimaryInvoicePaymentReceipt(paymentReceipt); // its capture receipt, once the operation is closed
@@ -1223,73 +1213,13 @@ export async function createXeroInvoiceForBooking(
     // #4525 (M13): a run failing after the link records the receipt now, outside any transaction, as the end of
     // the run would have: the replay that follows a queued run cannot read the payment back. Never throws.
     if (paymentReceipt) await recordPrimaryInvoicePaymentReceipt(paymentReceipt);
-    await failXeroSyncOperation(operationClaim!, error, paymentResponseBody?.paymentID ? { error, payment: paymentResponseBody } : undefined);
+    if (!allocationWaits) {
+      await failXeroSyncOperation(operationClaim!, error, paymentResponseBody?.paymentID ? { error, payment: paymentResponseBody } : undefined);
+    }
     throw error;
   }
 }
 
-
-function copyMutableLineItemFields(lineItem: LineItem): LineItem {
-  const next: LineItem = {};
-
-  if (lineItem.lineItemID) next.lineItemID = lineItem.lineItemID;
-  if (lineItem.description) next.description = lineItem.description;
-  if (typeof lineItem.quantity === "number") next.quantity = lineItem.quantity;
-  if (typeof lineItem.unitAmount === "number") next.unitAmount = lineItem.unitAmount;
-  if (lineItem.itemCode) next.itemCode = lineItem.itemCode;
-  if (lineItem.accountCode) next.accountCode = lineItem.accountCode;
-  if (lineItem.taxType) next.taxType = lineItem.taxType;
-  if (typeof lineItem.taxAmount === "number") next.taxAmount = lineItem.taxAmount;
-  if (typeof lineItem.lineAmount === "number") next.lineAmount = lineItem.lineAmount;
-  if (lineItem.tracking) next.tracking = lineItem.tracking;
-  if (typeof lineItem.discountRate === "number") next.discountRate = lineItem.discountRate;
-  if (typeof lineItem.discountAmount === "number") next.discountAmount = lineItem.discountAmount;
-
-  return next;
-}
-
-function mergeBookingInvoiceLineItemDescriptions(
-  existingLineItems: LineItem[],
-  desiredGuestLineItems: LineItem[],
-  checkIn: Date,
-  checkOut: Date,
-  nights: number
-): LineItem[] {
-  const stayNarration = `${nights} night${nights !== 1 ? "s" : ""} - ${formatDateOnly(checkIn)} - ${formatDateOnly(checkOut)}`;
-  let guestLineIndex = 0;
-
-  return existingLineItems.map((existingLineItem) => {
-    const nextLineItem = copyMutableLineItemFields(existingLineItem);
-    const description = existingLineItem.description ?? "";
-
-    const normalizedDescription = description.trim().toLowerCase();
-    if (
-      normalizedDescription === "discount" ||
-      normalizedDescription.startsWith("discount -") ||
-      isPromoAdjustmentLineDescription(description) ||
-      // #3955 review X3: the change-fee line is not a guest's; relabelling it
-      // would put a guest's name on the fee and shift every guest after it.
-      description === CHANGE_FEE_LINE_DESCRIPTION
-    ) {
-      return nextLineItem;
-    }
-
-    const desiredLineItem = desiredGuestLineItems[guestLineIndex];
-    guestLineIndex += 1;
-
-    if (desiredLineItem?.description) {
-      nextLineItem.description = desiredLineItem.description;
-      return nextLineItem;
-    }
-
-    const dateSuffixPattern = / - \d+ nights? - \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/;
-    if (description && dateSuffixPattern.test(description)) {
-      nextLineItem.description = description.replace(dateSuffixPattern, ` - ${stayNarration}`);
-    }
-
-    return nextLineItem;
-  });
-}
 
 function readXeroAmount(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -1322,7 +1252,6 @@ function getPrimaryInvoiceUpdateSkipReason(invoice: Invoice): string | null {
   return null;
 }
 
-
 export async function updateXeroBookingInvoiceForBooking(
   bookingId: string,
   options?: UpdateXeroBookingInvoiceOptions
@@ -1330,7 +1259,7 @@ export async function updateXeroBookingInvoiceForBooking(
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
-      guests: { include: { nights: true } }, // per-night rows (issue #713)
+      guests: { orderBy: [...BOOKING_GUESTS_IN_DOCUMENT_ORDER], include: { nights: true } }, // #713 nights; same order as the create
       payment: true,
     },
   });
@@ -1357,7 +1286,6 @@ export async function updateXeroBookingInvoiceForBooking(
     getHutFeeItemCodeMap(),
     resolveXeroTaxRendering({ kind: "booking", bookingId }),
   ]);
-  const incomeCode = hutFeeMapping.code ?? "200";
   const checkIn = new Date(booking.checkIn);
   const checkOut = new Date(booking.checkOut);
   const nights = getStayNights(checkIn, checkOut).length;
@@ -1377,7 +1305,7 @@ export async function updateXeroBookingInvoiceForBooking(
     checkIn,
     checkOut,
     nights,
-    incomeCode,
+    hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
     hutFeeMapping.itemCode,
     hutFeeMapping.codeExplicitlyConfigured,
     hutFeeItemCodeMap,
@@ -1582,7 +1510,7 @@ export async function updateXeroBookingInvoiceForBooking(
       providerTotal: updated?.total ?? currentInvoice.total,
     });
     // #5208: the copied lines carry Xero's own stored tax; it must come back unchanged. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId, bookingId, providerInvoiceId: updated?.invoiceID ?? invoiceId,
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: updated?.invoiceID ?? invoiceId,
       invoiceNumber: updated?.invoiceNumber ?? currentInvoice.invoiceNumber ?? null, documentKind: "UPDATE", sent: updatedInvoice.lineItems ?? [], returned: updated?.lineItems ?? [] });
 
     return updated?.invoiceID ?? invoiceId;

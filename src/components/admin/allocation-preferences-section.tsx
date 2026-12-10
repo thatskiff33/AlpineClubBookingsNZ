@@ -14,16 +14,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import {
-  ForbiddenSaveError,
+  loadRefusalFromBody,
+  saveRefusalFromBody,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import {
   ApiRefusalError,
   MODULE_DISABLED_ERROR_CODE,
   apiErrorCodeFromBody,
-  apiErrorMessageFromBody,
   readApiErrorBody,
-  wordedForbiddenRefusal,
 } from "@/lib/api-error-message";
 import {
   BED_ALLOCATION_PRIORITY_VOCABULARY,
@@ -123,14 +122,13 @@ const UNREADABLE_SAVE_REPLY =
  * a `Response` body can only be read once, and both the code and the sentence
  * come out of it.
  *
- * `bareForbidden` is what a 403 becomes when the body carries nothing better:
- * the load wants a read-shaped sentence, the save wants the hook's shared
- * "this change was not saved" copy via {@link ForbiddenSaveError}.
+ * This card's own sentences come first; everything else, the 403 included,
+ * is the shared rule `readRest` applies: the hook's `loadRefusalFromBody` for
+ * the load, `saveRefusalFromBody` for the save (#5347).
  */
 async function refusalFor(
   response: Response,
-  fallback: string,
-  bareForbidden: () => Error,
+  readRest: (status: number, body: unknown) => Error,
 ): Promise<Error> {
   const body = await readApiErrorBody(response);
   if (apiErrorCodeFromBody(body) === MODULE_DISABLED_ERROR_CODE) {
@@ -142,10 +140,7 @@ async function refusalFor(
   if (response.status === 404) {
     return new ApiRefusalError(ALLOCATION_PREFERENCES_NOT_FOUND_REASON);
   }
-  if (response.status === 403) {
-    return wordedForbiddenRefusal(body) ?? bareForbidden();
-  }
-  return new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
+  return readRest(response.status, body);
 }
 
 /**
@@ -228,10 +223,13 @@ export function AllocationPreferencesSection({
     load: async (signal) => {
       const response = await fetch(endpoint, { cache: "no-store", signal });
       if (!response.ok) {
-        throw await refusalFor(
-          response,
-          LOAD_FALLBACK,
-          () => new ApiRefusalError(ALLOCATION_PREFERENCES_VIEW_FORBIDDEN_REASON),
+        throw await refusalFor(response, (status, body) =>
+          loadRefusalFromBody(
+            status,
+            body,
+            LOAD_FALLBACK,
+            ALLOCATION_PREFERENCES_VIEW_FORBIDDEN_REASON,
+          ),
         );
       }
       const settings = settingsOf(await response.json().catch(() => null));
@@ -254,10 +252,8 @@ export function AllocationPreferencesSection({
         body: JSON.stringify(writeBody),
       });
       if (!response.ok) {
-        throw await refusalFor(
-          response,
-          SAVE_FALLBACK,
-          () => new ForbiddenSaveError(),
+        throw await refusalFor(response, (status, body) =>
+          saveRefusalFromBody(status, body, SAVE_FALLBACK),
         );
       }
       const settings = settingsOf(await response.json().catch(() => null));
@@ -332,7 +328,7 @@ export function AllocationPreferencesSection({
         className="focus:outline-none"
       >
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle {...section.titleProps} className="text-base">
+          <CardTitle headingLevel={2} {...section.titleProps} className="text-base">
             Allocation preferences
           </CardTitle>
           {draft && !section.editing ? (
@@ -594,7 +590,7 @@ export function AllocationPreferencesPanel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Allocation preferences</CardTitle>
+        <CardTitle headingLevel={2} className="text-base">Allocation preferences</CardTitle>
       </CardHeader>
       <CardContent className="text-sm text-muted-foreground">
         {scopeReason(scope)}

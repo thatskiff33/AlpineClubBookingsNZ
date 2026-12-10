@@ -12,10 +12,10 @@ import {
   REALDB_FILE_LOCK_KEY,
   REALDB_FILE_WAIT_TIMEOUT,
   acquireRealdbFileLock,
-  isRealdbTestFile,
   serialiseRealdbFile,
   type RealdbLockClient,
 } from "./support/realdb-file-serialisation";
+import { isRealdbTestFile } from "./support/realdb-timeouts";
 import { stripComments } from "./support/strip-comments";
 
 const pgClients = vi.hoisted(() => [] as Array<Record<string, unknown>>);

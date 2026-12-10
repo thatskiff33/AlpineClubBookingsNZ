@@ -31,6 +31,9 @@ const mocks = vi.hoisted(() => ({
   revalidatePublicSite: vi.fn(),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/public-layout-cache", () => ({
   PUBLIC_LAYOUT_CACHE_TAGS: {
     modules: "public-layout:modules",
@@ -215,14 +218,14 @@ describe("Admin modules schema contract", () => {
 describe("Modules page setup affordance", () => {
   it("deep-links the analytics module at the Integrations hub", () => {
     // The card, and its setup-link map, moved out of the page in #5243.
-    const page = readRepoFile("src/app/(admin)/admin/modules/_components/module-card.tsx");
+    const page = readRepoFile("src/app/(admin)/admin/settings/modules/_components/module-card.tsx");
     const map = sliceFrom(page, "const MODULE_SETUP_HREFS", "};");
 
-    expect(map).toContain('analytics: "/admin/integrations"');
+    expect(map).toContain('analytics: adminHref("integrations")');
     // The two that were already there, so a careless rewrite of the map is caught
     // rather than silently dropping them.
     expect(map).toContain('xeroIntegration: adminHref("xero-setup")');
-    expect(map).toContain('googleLogin: "/admin/google/setup"');
+    expect(map).toContain('googleLogin: adminHref("google-setup")');
     // The route the owner ruled out must not reappear anywhere on the page.
     expect(page).not.toContain("/admin/analytics/setup");
   });

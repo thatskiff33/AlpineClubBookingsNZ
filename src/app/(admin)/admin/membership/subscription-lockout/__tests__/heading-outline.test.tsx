@@ -169,7 +169,8 @@ describe("/admin/membership/subscription-lockout heading outline (#5216)", () =>
   });
 
   it("the settings failed to load", async () => {
-    serve(() => Response.json({ error: "Lockout settings are unavailable" }, { status: 500 }));
+    // #5347: a refused request (4xx) shows the server's sentence; a 5xx shows the card's own.
+    serve(() => Response.json({ error: "Lockout settings are unavailable" }, { status: 400 }));
     await renderPage(ALL_AREAS);
     await screen.findByText("Lockout settings are unavailable");
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();

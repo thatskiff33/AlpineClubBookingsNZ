@@ -8,7 +8,7 @@ import {
   ManualRefundTaskStatus,
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
-import { postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
+import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { hasIssuedPrimaryXeroInvoice } from "@/lib/booking-payment-state";
@@ -20,7 +20,7 @@ import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTra
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
-import { requireMemberCreditRecipient } from "@/lib/member-credit";
+import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueEditFinancialReviewRefundRecovery } from "@/lib/payment-recovery";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -31,14 +31,14 @@ import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refu
 import { prisma } from "@/lib/prisma";
 import { clubToday } from "@/lib/club-time";
 import { lockBookingRowForOwnerRead, postRefundObligation, resolveBookingDoorClock, reverseKeptCapture } from "@/lib/member-money/doors";
-import { decideJournalHandBackDismissal, lockCancellationHandBackBeforeClaim, postHandBackCompletion, takesHandBackJournalLocksFirst, withdrawDismissedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { decideJournalHandBackDismissal, lockCancellationHandBackBeforeClaim, postHandBackCompletion, recordHandBackDismissal, takesHandBackJournalLocksFirst, withDismissReason } from "@/lib/manual-refund-task-hand-back-journal";
 // #3195: the $0 refusal is said by the settle SCREEN as well as thrown here, and
 // this module is `server-only` - so the sentence lives in a client-safe home and
 // both read it (`INV-SSOT`).
 import { editRefundHandBackDismissAfterCancelMessage, zeroCompletionRefusal } from "@/lib/manual-refund-task-copy";
 import { recordBankRefundVoidAnswerInTransaction } from "@/lib/bank-refund-void-answer";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { isCancelCardShortfallTask, isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
+import { isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
   isPartPaymentReviewTask, nonCancellationHandBackCompletedSnapshot, manualRefundTaskSettlementRefusal } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackRefusal, isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 // #3498: what a settle MAY repair is the plan module's; the writes are the store's.
@@ -78,6 +78,8 @@ import {
   type KeptLateCaptureXeroPlan,
 } from "@/lib/late-capture-kept-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
+import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /**
  * B5 (#2262): close a hand-back task raised when a cash-settled booking was
@@ -93,8 +95,8 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * below. DISMISSED exists for
  * "the member declined it" / "settled another way" and requires a note; it
  * moves no money and writes no allocation (#4516: `journalHandBackDismissal`
- * decides a journal hand-back's, and an allowed one withdraws its journal
- * debt exactly). For an `EDIT_FINANCIAL_REVIEW` task
+ * decides a journal hand-back's; #5355: a bank or cash one records its reason,
+ * `recordHandBackDismissal`). For an `EDIT_FINANCIAL_REVIEW` task
  * DISMISSED carries its #2797 meaning: reviewed, and THIS SYSTEM MOVED NO MONEY
  * for that occurrence — which is a real decision, and is why it is not the same
  * thing as an unknown amount. The required note is what says which decision it
@@ -116,10 +118,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * guarantee. Since #3582 an `EDIT_FINANCIAL_REVIEW` closure takes `lock(1)`
  * first, inside the transaction only — `docs/CONCURRENCY_AND_LOCKING.md`.
  */
-export async function resolveManualRefundTask(
-  input: ManualRefundTaskResolution,
-  format: ClubFormat
-) {
+export async function resolveManualRefundTask(input: ManualRefundTaskResolution, format: ClubFormat) {
   const { taskId, resolution, note, actingMemberId } = input;
   const trimmedNote = normaliseManualPaymentNote(note);
   if (resolution === "dismissed" && !trimmedNote) throw new ManualBookingPaymentError("Say why this refund is being dismissed — a note is required.", 400);
@@ -141,7 +140,7 @@ export async function resolveManualRefundTask(
   const { zone: clubZone, journal } = await resolveBookingDoorClock();
   const todayAtClub = clubToday(clubZone);
   const capacityRaceStripe = resolution === "completed" ? await readCapacityRaceStripeRefundedForTask(taskId) : null; // #4154 review (M1): a provider call, so here, bounded
-  const { chargeInvoice, ...result } = await prisma.$transaction(async (tx) => { // #3947: chargeInvoice is internal, never returned
+  const { chargeInvoice, ...result } = await finishingUnfinishedReopen(taskId, actingMemberId, () => prisma.$transaction(async (tx) => { // #3947: chargeInvoice is internal, never returned. #5355 review MEDIUM 2: run once more after finishing an older server's reopen
     // #3740 (concurrency F1): only the immutable `kind` is read unlocked. An
     // edit review takes lock(1) as this transaction's FIRST lock (INV-LOCK-002)
     // and only then reads what picks its money route, so nothing that route
@@ -164,19 +163,11 @@ export async function resolveManualRefundTask(
     }
     // #4840 (#4627): an edit review's booking row next, so the owner below is read under it, and the claim (the officer) and credit writes (the owner), each a Member KEY SHARE, follow it as member merge orders them. A late-capture approval and a journal hand-back take it here too, before any Payment row.
     if (head && (head.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || handBackJournalFirst)) await lockBookingRowForOwnerRead(tx, head.bookingId);
-    const task = await tx.manualRefundTask.findUnique({
-      where: { id: taskId },
-      select: MANUAL_REFUND_TASK_RESOLUTION_SELECT,
-    });
-    if (!task) {
-      throw new ManualBookingPaymentError("Refund task not found.", 404);
-    }
-    if (task.status !== ManualRefundTaskStatus.OPEN) {
-      throw new ManualBookingPaymentError(
-        "This refund task has already been closed.",
-        409
-      );
-    }
+    const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
+    if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
+    if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
+    if (task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW) await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx); // INV-LOCK-002: the owner's credit key under the booking row, before any Payment row; the review's credit writes re-enter it
+    assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and
     // before any write, so no input reaches a money path - and asked of
     // `manual-refund-task-settlement-rules.ts`, the one client-safe home the
@@ -191,7 +182,7 @@ export async function resolveManualRefundTask(
     // settled by paying it. The cancel counted it as going back; dismissing it
     // now would leave the cancellation's kept figure wrong. Read under lock(1)
     // (taken above for this kind), which a paid cancel also holds.
-    const journalDismissal = await decideJournalHandBackDismissal(tx, task, resolution); // #4516: under lock(1), the booking row and the Payment row, disputes and the payment's tasks re-read; before the claim
+    const journalDismissal = withDismissReason(task, await decideJournalHandBackDismissal(tx, task, resolution), resolution, input.dismissReason ?? null); // #4516: under lock(1), the booking row and the Payment row, disputes and the payment's tasks re-read; before the claim. #5355: and the reason
     if (resolution === "dismissed" && isEditRefundHandBackTask(task) && task.booking.status === BookingStatus.CANCELLED && !journalDismissal.disputeLost) { // #4516 (owner, 18 Nov 2026): a lost dispute already sent it back
       throw new ManualBookingPaymentError(editRefundHandBackDismissAfterCancelMessage(task.booking), 409); // #3949: names the organiser on a group child
     }
@@ -347,7 +338,7 @@ export async function resolveManualRefundTask(
             : ManualRefundTaskStatus.DISMISSED,
         completedByMemberId: actingMemberId,
         completedAt: now,
-        note: trimmedNote,
+        note: trimmedNote, ...CLEARED_SET_ASIDE, dismissalOutcome: journalDismissal.outcome, // #5355: what a dismissal's reason recorded (null on a completion), and no "not now" left
         // #3030: only a completion writes an amount. A dismissal deliberately
         // leaves it exactly as it was — including null — because DISMISSED means
         // "reviewed, and this system moved no money for this occurrence", and
@@ -371,13 +362,13 @@ export async function resolveManualRefundTask(
     if (claimed.count === 0) {
       throw new ManualBookingPaymentError("This refund task changed while you were closing it — refresh and try again.", 409);
     }
-    await withdrawDismissedHandBackDebt(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026): with the claim, so a lost claim leaves the debt
+    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {
       // #3835: the credit part goes back FIRST: member ledger lock before any Payment row (INV-LOCK-002).
       if ("creditBackCents" in settlementRoute && settlementRoute.creditBackCents > 0) {
         const memberId = requireMemberCreditRecipient(bookingOwner(task.booking).memberId);
-        await giveBackCancelledShareCredit({ memberId, bookingId: task.bookingId, cents: settlementRoute.creditBackCents, format, store: tx }).catch((error: unknown) => { throw settlementWriteRefusal(error); });
+        await giveBackCancelledShareCredit({ memberId, bookingId: task.bookingId, cents: settlementRoute.creditBackCents, format, store: tx, journal }).catch((error: unknown) => { throw settlementWriteRefusal(error); });
       }
       // #2797 (owner decision D2) and #3032: the money moves only NOW, after the
       // claim, so a lost claim moves nothing at all. `applyLocalRefundAllocation`
@@ -390,6 +381,7 @@ export async function resolveManualRefundTask(
       // before the club handed anything back, which is the whole reason the task
       // exists.
       let heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>> | null = null; // #4872: also names a refusal
+      const noCardRefundWillPost = isBankTransferHandBackRoute(settlementRoute) && await handBackHasNoCardRefund(tx, task, settlementRoute.paymentId); // #4097, #5290: before any backfill, as the route read it
       try {
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
@@ -397,9 +389,9 @@ export async function resolveManualRefundTask(
           heldBack = await readSupersededCaptureHeldBack(tx, settlementRoute.paymentId);
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
-            amountCents: settlementRoute.refundCents,
+            amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
-            heldBackByTransaction: heldBack.byTransaction,
+            heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
         // `account-credit` is written by the closure's re-price below, once the
@@ -453,10 +445,9 @@ export async function resolveManualRefundTask(
         await postHandBackLedgerLine({
           bookingId: task.bookingId,
           lodgeId: task.booking.lodgeId,
-          manualRefundTaskId: task.id,
-          amountCents: settlementRoute.refundCents,
+          manualRefundTaskId: task.id, amountCents: settlementRoute.refundCents,
           refundMethod: refundMethodForEditReviewRoute(settlementRoute),
-          paymentSource: task.payment?.source ?? null, cardShortfall: isCancelCardShortfallTask(task), // #4097
+          paymentSource: task.payment?.source ?? null, noCardRefundWillPost,
           officerMemberId: actingMemberId,
           store: tx,
         });
@@ -515,7 +506,7 @@ export async function resolveManualRefundTask(
                   rebase,
                   clubZone,
                   format,
-                  store: tx,
+                  store: tx, journal,
                 });
               } catch (error) {
                 throw settlementWriteRefusal(error);
@@ -554,7 +545,7 @@ export async function resolveManualRefundTask(
       settlement,
       settlementRoute,
       settlementDirection,
-      bankRefundVoidAnswer: input.resolution === "completed" ? (input.bankRefundVoidAnswer ?? null) : null,
+      bankRefundVoidAnswer: input.resolution === "completed" ? (input.bankRefundVoidAnswer ?? null) : null, dismissReason: input.dismissReason ?? null,
       store: tx,
     });
 
@@ -649,7 +640,7 @@ export async function resolveManualRefundTask(
           : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
     };
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
   if (result.recordedRefund) {
     await recordBookingEvent({

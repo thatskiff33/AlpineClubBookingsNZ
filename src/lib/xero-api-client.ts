@@ -40,6 +40,7 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
+import { markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
 import { createXeroClient } from "./xero-oauth";
@@ -676,6 +677,9 @@ export async function withXeroRetry<T>(
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
 
   let lastError: unknown;
+  // #5473 review: a refusal after a retried 5xx or timeout is marked (`markXeroErrorAfterUnansweredTry`).
+  let earlierTryUnanswered = false;
+  const afterEarlierTries = (error: unknown) => (earlierTryUnanswered ? markXeroErrorAfterUnansweredTry(error) : error);
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await fn();
@@ -708,7 +712,7 @@ export async function withXeroRetry<T>(
         if (rateLimitProblem === "day") {
           const retryAfterSec = parsedRetryAfterSec;
           rememberXeroDailyLimit(retryAfterSec);
-          throw new XeroDailyLimitError(retryAfterSec, false);
+          throw afterEarlierTries(new XeroDailyLimitError(retryAfterSec, false));
         }
 
         // Minute/app limit — retry if we have attempts left
@@ -722,7 +726,7 @@ export async function withXeroRetry<T>(
           continue;
         }
 
-        throw err;
+        throw afterEarlierTries(err);
       }
 
       if (isRetryableXeroTransientStatus(statusCode)) {
@@ -732,6 +736,7 @@ export async function withXeroRetry<T>(
             { context, attempt: attempt + 1, maxRetries: maxTransientRetries, waitSec, statusCode },
             "Xero transient API failure, retrying after backoff"
           );
+          earlierTryUnanswered = true;
           await throttle(waitSec * 1000);
           continue;
         }
@@ -742,7 +747,7 @@ export async function withXeroRetry<T>(
         throw err;
       }
 
-      throw err;
+      throw afterEarlierTries(err);
     }
   }
   throw lastError;

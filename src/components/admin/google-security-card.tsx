@@ -4,6 +4,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import Link from "next/link";
 import { ArrowRight, Loader2, Save } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { adminHref } from "@/lib/admin-hubs";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -19,7 +20,7 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import type { ModuleSettingsValues } from "@/config/modules";
@@ -78,7 +79,9 @@ export function GoogleSecurityCard({
         credentials: "same-origin",
       });
       if (!freshRes.ok) {
-        if (freshRes.status === 403) throw new ForbiddenSaveError();
+        if (freshRes.status === 403) {
+          throw await saveRefusalFromResponse(freshRes, TOGGLE_FAIL_MESSAGE);
+        }
         throw new Error(TOGGLE_FAIL_MESSAGE);
       }
       const fresh = (await freshRes.json()) as { settings: ModuleSettingsValues };
@@ -90,10 +93,7 @@ export function GoogleSecurityCard({
           settings: { ...fresh.settings, googleLogin: draft.enabled },
         }),
       });
-      if (!putRes.ok) {
-        if (putRes.status === 403) throw new ForbiddenSaveError();
-        throw new Error(TOGGLE_FAIL_MESSAGE);
-      }
+      if (!putRes.ok) throw await saveRefusalFromResponse(putRes, TOGGLE_FAIL_MESSAGE);
       return { enabled: draft.enabled };
     },
     // The confirmation depends on which way the toggle went, so it is computed
@@ -141,7 +141,7 @@ export function GoogleSecurityCard({
       <Card {...section.sectionRegionProps}>
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <CardTitle {...section.titleProps}>Google sign-in</CardTitle>
+          <CardTitle headingLevel={2} {...section.titleProps}>Google sign-in</CardTitle>
           <CardDescription>
             Let members sign in with a Google account they have linked from their
             profile. This is additive to password login — it never replaces it — and
@@ -178,7 +178,7 @@ export function GoogleSecurityCard({
             key changed). Re-enter your Client ID and Client secret and verify
             again on the{" "}
             <Link
-              href="/admin/google/setup"
+              href={adminHref("google-setup")}
               className="font-medium underline underline-offset-4"
             >
               Google sign-in setup page
@@ -196,7 +196,7 @@ export function GoogleSecurityCard({
               : "Enter your Google Cloud OAuth credentials and complete a verification round-trip"}{" "}
             on the{" "}
             <Link
-              href="/admin/google/setup"
+              href={adminHref("google-setup")}
               className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
             >
               Google sign-in setup page

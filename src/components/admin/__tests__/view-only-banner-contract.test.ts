@@ -310,12 +310,10 @@ const NOTICE = "AdminViewOnlyNotice";
  * new control in a listed file, is that judgement made again.
  */
 const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
-  "app/(admin)/admin/alpine-server/setup/alpine-server-setup.tsx": 2,
   "app/(admin)/admin/booking-desk/bookings/page.tsx": 1,
   "app/(admin)/admin/finance/subscriptions/page.tsx": 2,
   "app/(admin)/admin/finance/xero/setup/xero-completion-steps.tsx": 1,
   "app/(admin)/admin/finance/xero/setup/xero-wizard-steps.tsx": 1,
-  "app/(admin)/admin/google/setup/google-wizard-steps.tsx": 2,
   "app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx": 1,
   "app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel.tsx": 2,
   "app/(admin)/admin/membership/members/[id]/_components/member-account-access-group.tsx": 2,
@@ -325,7 +323,9 @@ const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
   // #5241: part of the credit card, split out for size; FINANCE-gated like it.
   "app/(admin)/admin/membership/members/[id]/_components/pending-credit-corrections.tsx": 1,
   "app/(admin)/admin/membership/membership-types/page.tsx": 4,
-  "app/(admin)/admin/stripe/setup/stripe-wizard-steps.tsx": 2,
+  "app/(admin)/admin/settings/alpine-server/setup/alpine-server-setup.tsx": 2,
+  "app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx": 2,
+  "app/(admin)/admin/settings/stripe/setup/stripe-wizard-steps.tsx": 2,
   "app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx": 2,
   "app/(admin)/admin/system/issue-reports/page.tsx": 3,
   "components/admin/admin-capacity-hold-controls.tsx": 2,
@@ -341,6 +341,8 @@ const KEEPS_OWN_REASON: Readonly<Record<string, number>> = {
   "components/admin/committee-photo-display-control.tsx": 1,
   "components/admin/family-groups/login-holder-section.tsx": 2,
   "components/admin/family-groups/request-review-card.tsx": 2,
+  // #5355: a leaf row action beside the queue's own Dismiss and Reduce, FINANCE-gated like them.
+  "components/admin/manual-refund-task-dismiss-reasons.tsx": 1,
   "components/admin/manual-refund-task-dispute-reduction.tsx": 1,
   "components/admin/manual-refund-task-imported-credit.tsx": 1,
   "components/admin/manual-refund-task-queue.tsx": 2,
@@ -2203,7 +2205,7 @@ describe("view-only section banner coverage (#2160)", () => {
           if (!componentRendersBanner(childSource, spec)) continue;
 
           if (
-            parent.rel === "app/(admin)/admin/setup/setup-page-client.tsx" &&
+            parent.rel === "app/(admin)/admin/settings/setup/setup-page-client.tsx" &&
             relative(SRC, target).split(sep).join("/") === "components/admin/lodge-capacity-card.tsx" &&
             spec === "LodgeCapacityCard"
           ) {

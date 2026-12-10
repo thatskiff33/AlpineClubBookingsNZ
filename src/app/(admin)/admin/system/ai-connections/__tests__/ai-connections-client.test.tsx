@@ -241,6 +241,114 @@ describe("AiConnectionsClient: the club's connections", () => {
     expect(screen.getByText("Ana Reid")).toBeTruthy();
   });
 
+  it("#5361: a failed second-page read drops page 1's connections and range", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      const page = new URL(url, "https://club.example.test").searchParams.get("page");
+      if (page === "2") return Response.json({ error: "Unavailable" }, { status: 503 });
+      return Response.json({ connections: [CONNECTIONS[0]], page: 1, pageSize: 1, total: 2 });
+    });
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("The connections could not be read.")).toBeTruthy();
+    expect(screen.queryByText("Ana Reid")).toBeNull();
+    expect(screen.getByText("Page 2 of 2")).toBeTruthy();
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+  });
+
+  it("#5361: a failed first read says so and Try again reads it again", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      reads += 1;
+      return reads === 1
+        ? Response.json({ error: "Unavailable" }, { status: 503 })
+        : Response.json({ connections: CONNECTIONS, page: 1, pageSize: 25, total: 2 });
+    });
+    render(<AiConnectionsClient connectAddress="https://club.example.test/api/mcp" />);
+
+    expect(await screen.findByText("The connections could not be read.")).toBeTruthy();
+    expect(screen.queryByText("No AI apps are connected.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Ana Reid")).toBeTruthy();
+    expect(screen.queryByText("The connections could not be read.")).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  it("#5361: a failed second page can be tried again from its own page", async () => {
+    let secondPageReads = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      const page = new URL(url, "https://club.example.test").searchParams.get("page");
+      if (page === "2") {
+        secondPageReads += 1;
+        return secondPageReads === 1
+          ? Response.json({ error: "Unavailable" }, { status: 503 })
+          : Response.json({ connections: [CONNECTIONS[1]], page: 2, pageSize: 1, total: 2 });
+      }
+      return Response.json({ connections: [CONNECTIONS[0]], page: 1, pageSize: 1, total: 2 });
+    });
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("The connections could not be read.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Ben Hale")).toBeTruthy();
+    expect(screen.getByText("Showing 2–2 of 2")).toBeTruthy();
+    expect(screen.queryByText("The connections could not be read.")).toBeNull();
+    expect(secondPageReads).toBe(2);
+  });
+
+  it("#5361: an error from one page goes as soon as the next page is asked for", async () => {
+    let releaseThirdPage: (response: Response) => void = () => {};
+    const thirdPage = new Promise<Response>((resolve) => {
+      releaseThirdPage = resolve;
+    });
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      const page = new URL(url, "https://club.example.test").searchParams.get("page");
+      if (page === "2") return Response.json({ error: "Unavailable" }, { status: 503 });
+      if (page === "3") return thirdPage;
+      return Response.json({ connections: [CONNECTIONS[0]], page: 1, pageSize: 1, total: 3 });
+    });
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("The connections could not be read.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    // Page 3 is still being read: the old banner is gone and the screen says
+    // it is reading, rather than keeping page 2's error under page 3's pager.
+    expect(await screen.findByText("Reading the connections...")).toBeTruthy();
+    expect(screen.queryByText("The connections could not be read.")).toBeNull();
+
+    releaseThirdPage(
+      Response.json({ connections: [CONNECTIONS[1]], page: 3, pageSize: 1, total: 3 }),
+    );
+    expect(await screen.findByText("Ben Hale")).toBeTruthy();
+  });
+
+  it("#5361: a failed refresh after a disconnect drops the rows it can no longer vouch for", async () => {
+    let disconnected = false;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      if (init?.method === "DELETE") {
+        disconnected = true;
+        return Response.json({ ok: true });
+      }
+      if (disconnected) return Response.json({ error: "Unavailable" }, { status: 503 });
+      return Response.json({ connections: CONNECTIONS, page: 1, pageSize: 25, total: 2 });
+    });
+    await renderPage();
+    fireEvent.click(disconnect("Desk Helper for Ben Hale"));
+
+    expect(await screen.findByText("The connections could not be read.")).toBeTruthy();
+    expect(screen.queryByText("Ana Reid")).toBeNull();
+    expect(screen.queryByText("Ben Hale")).toBeNull();
+    expect(screen.getByText("Page 1 of 1")).toBeTruthy();
+  });
+
   it("treats a connection that had already ended as gone", async () => {
     deleteStatus = 404;
     await renderPage();

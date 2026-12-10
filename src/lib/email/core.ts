@@ -1,5 +1,5 @@
 import { EMAIL_FROM } from "../email-sender";
-import { htmlToPlainText } from "../email-text";
+import { emailPlainTextFromHtml } from "./plain-text";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { recordEmailAttempt } from "./attempt-log";
@@ -320,7 +320,7 @@ export async function sendEmail({
     prepared.settings,
     EMAIL_FROM,
   );
-  const plainTextBody = text || htmlToPlainText(prepared.html);
+  const plainTextBody = text || emailPlainTextFromHtml(prepared.html);
   const normalizedRecipient = normalizeEmailAddress(to);
 
   // NOT A DESTINATION — two ways, both short-circuiting every send path without

@@ -310,13 +310,16 @@ clears the previous query's rows and totals, and offers **Try again**. #4961.
   nights. A failure after a filter change used to leave the previous search's
   rows under the new filters, which is the same defect.
 - **Try again keeps focus.** The button is `aria-disabled`, never `disabled`,
-  and the page keeps the error mounted while the retry runs.
+  and the page keeps the error mounted while the retry runs. A successful
+  retry hands focus back: to the control if it is still there, else the
+  nearest section or region around it, else the main region.
 - **A census keeps it one.** `admin-load-error-census.test.ts` fails if a file
   imports the component without being listed, or a listed empty state is no
   longer behind its load-error gate. `admin-list-load-failure.test.tsx` proves
   each page. The census is disk-scanning: run it with `pnpm run test:named`.
-- **Not every page is covered yet.** The four pages from #4961 are; others
-  join the census when they adopt the component. Its stated limits are in
+- **Not every page is covered yet.** The four pages from #4961 and the paged
+  officer queues (#5361) are; others join the census when they adopt the
+  component. Its stated limits are in
   [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md#a-list-or-total-that-fails-to-load-4961).
 
 ## INV-SSOT-008
@@ -427,3 +430,33 @@ the sidebar's Needs Attention section render that list and nothing else. #4962.
 - **One read per page.** When a page already reads a queue's rows, it hands the
   count to `getAdminPendingCounts` as `supplied` rather than scanning twice. The
   dashboard does this for uncovered hut-leader nights.
+
+## INV-SSOT-012
+
+The site's own address is read from `NEXTAUTH_URL` in one place,
+`configuredAppOrigin()` (`src/config/app-origin.ts`), which returns a bare
+http(s) origin or `null`. `getAppBaseUrl()` (`src/lib/app-url.ts`) builds on it
+and falls back to localhost. Every server-side link, redirect and callback
+address starts from one of the two. #5499.
+
+- **Why.** Thirty-three files read the setting directly, mostly email builders.
+  A setting with a trailing slash or a path gave `//` or a stray path in some
+  links and not others.
+- **Which to call.** `getAppBaseUrl()` where a link must always be built.
+  `configuredAppOrigin()` where an unset setting must give no address: a
+  provider callback the setup wizard shows, or the bootstrap identity's safe
+  default.
+- **One validity rule.** The boot check (`runtime-config.ts`) and the setup
+  readiness report judge the raw setting with `appOriginOf()`, the rule
+  `configuredAppOrigin()` applies, so a setting passes them exactly when links
+  get an origin from it. Their tests pin that parity.
+- **The guard.** A `no-restricted-syntax` arm on the mandatory set refuses a
+  direct read: dotted, bracket, template or destructured, or the name passed to
+  a call such as `readEnv("NEXTAUTH_URL")`. The modules exempt from it, each
+  with its reason, are `APP_ORIGIN_ENV_READERS` in `eslint.config.mjs`: the
+  origin reader, the passkey relying party (`INV-AUTH-009`), the sign-in session
+  configuration and the two checks that report the raw setting.
+- **The census.** `app-origin-env-read-guard.test.ts` walks `src/`, `scripts/`
+  and `prisma/` for the setting read in code, an alias included, and expects
+  exactly that list.
+- **Out of scope.** What the browser builds from its own address.

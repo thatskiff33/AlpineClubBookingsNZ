@@ -1,9 +1,11 @@
 import type { LineItem } from "xero-node";
 import type { MemberMoneyExportConflictReason } from "@prisma/client";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
+import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
 import { liveComponentGross, movedComponents } from "./components";
 import { splitStayAndFeeCents } from "./primary-invoice-plan";
-import { matchStaySlices, sliceDocumentRendering, type SliceDocumentPlan, type SliceEvent } from "./supplementary-invoice-plan";
+import type { XeroTaxOverrides } from "./primary-invoice-plan";
+import { coveredSliceDocument, matchStaySlices, sliceDocumentConflict, type SliceDocumentPlan, type SliceEvent } from "./supplementary-invoice-plan";
 
 /**
  * AN EDIT'S CREDIT NOTE, PLANNED FROM THE JOURNAL (#4525, Ledger M13;
@@ -30,6 +32,14 @@ import { matchStaySlices, sliceDocumentRendering, type SliceDocumentPlan, type S
  * TAX (#4632, #5153). The frozen mapping records the line-amount basis and tax
  * type the sender rendered the note with: the booking's own treatment, from
  * its tax anchor, as on the supplementary invoice.
+ *
+ * THE JOURNAL'S GST ON EACH LINE (#5473). A COVERED note for a registered club,
+ * with overrides ON, carries the slices' tax on its lines, negated as their
+ * cents are (a return's event moves the tax down), through the supplementary
+ * invoice's rendering (`coveredSliceDocument`). Only the edit's own note and a
+ * review share's are ever COVERED, so a give-back or billed-offset note, one
+ * netting a fee, and a booking-anchored clearing note (which records no
+ * manifest) keep Xero's own tax: a stated limit.
  */
 
 export type ModificationCreditNoteAnchor =
@@ -57,17 +67,19 @@ export interface ModificationCreditNotePlanInput {
   sliceEvent: SliceEvent | null | "AMBIGUOUS";
   /** The closures of the settled review shares the lines itemise, as the supplementary invoice reads them; an edit's note only. */
   shareEvents?: ReadonlyArray<SliceEvent | null | "AMBIGUOUS">;
+  /** #5473: whether the journal's tax goes on each line, or null when the lines are never touched (as the supplementary invoice's). */
+  taxOverrides: XeroTaxOverrides | null;
 }
 
 /** The note's plan, in the one shape every slice document's takes (`sliceDocumentRendering`). */
 export type ModificationCreditNotePlan = SliceDocumentPlan;
 
-/** Plan the edit's credit note the sender sent: its coverage or its conflict. */
+/** Plan the edit's credit note the sender sends: its lines, and their coverage or conflict. */
 export function planModificationCreditNote(input: ModificationCreditNotePlanInput): ModificationCreditNotePlan {
   const { bookingId, anchor, lines, sliceEvent } = input;
   const { stayCents, feeCents } = splitStayAndFeeCents(lines);
   const conflict = (reason: MemberMoneyExportConflictReason, problem: string): ModificationCreditNotePlan =>
-    ({ outcome: "CONFLICT", reason, problem, ...sliceDocumentRendering(input, []) });
+    sliceDocumentConflict(input, reason, problem);
 
   if (anchor.kind === "OTHER_SCOPE") {
     return conflict("COMPONENT_UNUSABLE", `a ${anchor.scope} note returns no stay slice of the journal`);
@@ -86,9 +98,8 @@ export function planModificationCreditNote(input: ModificationCreditNotePlanInpu
   });
   if (matched.outcome === "CONFLICT") return conflict(matched.reason, matched.problem);
   const { coverage } = matched;
-  const rendering = sliceDocumentRendering(input, coverage);
-  if (coverage.length === 0 || coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== rendering.lineTotalCents) {
+  if (coverage.length === 0 || coverage.reduce((sum, c) => sum + c.coveredCents, 0) !== invoiceLineItemsTotalCents(lines)) {
     return conflict("STAY_CENTS", "the lines' total is not what the slices carry");
   }
-  return { outcome: "COVERED", coverage, ...rendering };
+  return coveredSliceDocument(input, coverage, { stayTaxCents: matched.stayTaxCents, feeTaxCents: 0 });
 }

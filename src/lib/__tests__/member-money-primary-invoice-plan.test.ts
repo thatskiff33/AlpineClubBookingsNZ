@@ -232,6 +232,24 @@ describe("confirmBilledPrimaryInvoice (#4525 review)", () => {
     expect(confirmed.frozenMapping).toMatchObject({ componentTaxCodes: [] });
   });
 
+  it("writes the conflict whole: the plan's key, hash, total, lines and mapping, no coverage and no component tax codes (#5478)", () => {
+    const plan = covered();
+    if (plan.outcome !== "COVERED") throw new Error("expected a COVERED plan");
+    expect(plan.frozenMapping.componentTaxCodes).not.toEqual([]);
+    const original = [{ description: "Ana One - earlier stay", quantity: 1, unitAmount: 120 }, changeFeeLineItem(2500, mapping, BASELINE_XERO_TAX_RENDERING)];
+    // The exact object, so a field added to or dropped from the conflict fails here.
+    expect(confirmBilledPrimaryInvoice(plan, original)).toStrictEqual({
+      legacyKey: plan.legacyKey,
+      payloadHash: plan.payloadHash,
+      lineTotalCents: plan.lineTotalCents,
+      lines: plan.lines,
+      outcome: "CONFLICT",
+      reason: "STAY_CENTS",
+      problem: "the invoice Xero returned bills other lines than were planned",
+      frozenMapping: { ...plan.frozenMapping, componentTaxCodes: [] },
+    });
+  });
+
   it("names the fee when only the change-fee line differs", () => {
     const plan = covered();
     const stay = plan.lines.filter((line) => line.description !== changeFeeLineItem(2500, mapping, BASELINE_XERO_TAX_RENDERING).description);
@@ -353,3 +371,49 @@ describe("the journal's GST on each line (#5208, Option A)", () => {
 });
 
 const CHANGE_FEE_DESCRIPTION = changeFeeLineItem(1, mapping, BASELINE_XERO_TAX_RENDERING).description;
+
+/**
+ * #5473: main's primary planner, frozen before the journal-tax allocation moved
+ * into `taxLinesFromJournal`. The stored file was written by the planner as it
+ * stood and is never edited by hand: a refactor that changes one line, one tax
+ * figure, the frozen mapping or the payload hash fails here.
+ */
+describe("the primary planner's output is unchanged by #5473's shared core", () => {
+  const treatment = { registered: true as const, rateBasisPoints: 1500, taxCode: clubTaxCode(1500), xeroTaxType: "OUTPUT2" };
+  const taxedLeg = (account: PostedRevenueLeg["account"], chargeIdentity: string, grossCents: number): PostedRevenueLeg => {
+    const split = splitTaxInclusiveGross(grossCents, treatment)!;
+    return leg(account, chargeIdentity, grossCents, { amountCents: split.netCents, netCents: split.netCents, taxCents: split.taxCents, taxCode: split.taxCode });
+  };
+  /** Three stay lines of 80.00, 80.00 and 40.00: 26.09 of journal tax shares as 10.44, 10.43 and 5.22. */
+  const golden = (over: Partial<PrimaryInvoicePlanInput> = {}) => input({
+    guests: [
+      { firstName: "Ana", lastName: "One", ageTier: "ADULT", isMember: true, priceCents: 8000, nights: null },
+      { firstName: "Bo", lastName: "Two", ageTier: "ADULT", isMember: false, priceCents: 8000, nights: null },
+      { firstName: "Cy", lastName: "Three", ageTier: "CHILD", isMember: true, priceCents: 4000, nights: null },
+    ],
+    promo: { aggregateCents: 0, redemptions: [], adjustmentRows: [], firstGuest: null },
+    changeFeeCents: 2500,
+    taxOverrides: "ON",
+    postedLegs: [taxedLeg("BOOKING_REVENUE", STAY, 20_000), taxedLeg("FEE_REVENUE", "fee:a", 2500)],
+    ...over,
+  });
+  const recorded = (plan: ReturnType<typeof planPrimaryBookingInvoice>) => ({
+    outcome: plan.outcome,
+    ...(plan.outcome === "CONFLICT" ? { reason: plan.reason } : {}),
+    lines: sanitizeForJson(plan.lines),
+    frozenMapping: sanitizeForJson(plan.frozenMapping),
+    payloadHash: plan.payloadHash,
+  });
+
+  it("matches the stored plans for ON, PAUSED, unregistered and a conflict", async () => {
+    const plans = {
+      on: recorded(planPrimaryBookingInvoice(golden())),
+      paused: recorded(planPrimaryBookingInvoice(golden({ taxOverrides: "PAUSED" }))),
+      unregistered: recorded(planPrimaryBookingInvoice(golden({ taxRendering: { lineAmountTypes: LineAmountTypes.NoTax },
+        postedLegs: [leg("BOOKING_REVENUE", STAY, 20_000, { taxCode: null }), leg("FEE_REVENUE", "fee:a", 2500, { taxCode: null })] }))),
+      conflict: recorded(planPrimaryBookingInvoice(golden({ postedLegs: [taxedLeg("BOOKING_REVENUE", STAY, 19_999), taxedLeg("FEE_REVENUE", "fee:a", 2500)] }))),
+    };
+    expect((plans.on.lines as Array<{ taxAmount?: number }>).map((line) => line.taxAmount)).toEqual([10.44, 10.43, 5.22, 3.26]);
+    await expect(`${JSON.stringify(plans, null, 2)}\n`).toMatchFileSnapshot("./fixtures/primary-invoice-journal-tax.json");
+  });
+});

@@ -17,7 +17,9 @@ import {
   readPaidAnotherWayCloseShare,
 } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
-import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
+import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -149,9 +151,9 @@ import { clubFormatValues } from "@/lib/club-format-server";
  * the classification rather than an accident of which queue types happen to
  * re-drive safely today: only a refusal raised before `fn()` ran is returned to
  * PENDING; every attempted failure — including a Xero-returned 429/day — keeps
- * the replayable FAILED path. A pre-HTTP refusal sent nothing, so there is no
- * invoice, credit note or allocation to duplicate and no provider-side state for
- * a re-drive to collide with, whatever the queue type. `XeroTransientOutageError`
+ * the replayable FAILED path. On a pre-HTTP refusal the refused call sent
+ * nothing, so it left no invoice, credit note or allocation to duplicate and no
+ * provider-side state for a re-drive to collide with, whatever the queue type. `XeroTransientOutageError`
  * has only the pre-HTTP construction site, but is marked and checked the same
  * way for symmetry and to stay safe if a post-HTTP use is ever added.
  *
@@ -860,9 +862,8 @@ export async function enqueueXeroRefundCreditNoteOperation(
      */
     handBackTaskId?: string;
     /**
-     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a
-     * bank-transfer payment this note answers. Keyed and sized on that refund
-     * alone (`readCardRefundNoteShare`), as a close's note is on its record.
+     * #4312 (`INV-ADDPAY-047`): the card refund (its `stripeRefundId`) on a bank-transfer payment this note answers,
+     * keyed and sized on it alone, as a close's note is on its record (#5343: `readCardRefundNoteRoom`).
      */
     cardRefundId?: string;
   }
@@ -971,19 +972,16 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // card-note cover that would shrink it.
       noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
     } else if (options?.cardRefundId) {
-      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap.
-      const share = await readCardRefundNoteShare(db, paymentId, options.cardRefundId);
+      // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap; #5343: within a late capture's receipt.
+      const share = await readCardRefundNoteRoom(db, paymentId, options.cardRefundId, options.paymentIntentId);
       if (!share) throw new Error(`Refusing to queue a Xero refund note for payment ${paymentId}: its card refund ${options.cardRefundId} is not on this payment`);
-      noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
+      noteAmountCents = Math.min(refundAmountCents, share.roomCents);
       cardRefundCoveredCents = share.coveredCents;
     } else {
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
       // late captures the app never recorded in Xero (`INV-PAY-110`).
       const { eligibleCashCents } = await resolveRefundNoteEligibleCash(payment, db);
-      noteAmountCents = Math.max(
-        0,
-        Math.min(refundAmountCents, eligibleCashCents - coveredCents)
-      );
+      noteAmountCents = Math.max(0, Math.min(refundAmountCents, eligibleCashCents - coveredCents));
     }
     watermarkCents = coveredCents + noteAmountCents;
     if (noteAmountCents <= 0) {
@@ -998,7 +996,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
         message: options?.paidAnotherWayTaskId
           ? "This paid-another-way close's own refund credit notes already cover what it paid back."
           : options?.cardRefundId
-          ? "This card refund's own refund credit notes already cover it, or it gets no note of its own."
+          ? "This card refund's own refund credit notes already cover it, its late capture's receipt leaves no room, or it gets no note of its own."
           : "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
       };
     }
@@ -1119,6 +1117,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       ...(options?.creditsInvoiceId ? { creditsInvoiceId: options.creditsInvoiceId } : {}),
       ...(options?.handBackTaskId ? { handBackTaskId: options.handBackTaskId } : {}),
       ...(options?.cardRefundId ? { cardRefundId: options.cardRefundId } : {}),
+      ...neverReceivedSizingStamp(!options?.paidAnotherWayTaskId && !options?.cardRefundId), // #4322: every payment-wide note, including a bank transfer's canonical one
     },
     createdByMemberId: options?.createdByMemberId ?? null,
     store: db,
@@ -2269,7 +2268,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
       } else if (payload?.queueType === XERO_OUTBOX_BOOKING_INVOICE_TYPE) {
         await createXeroInvoiceForBooking(payload.bookingId, {
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
-          syncOperation: claimed,
+          syncOperation: claimed, allocationWaitReturnsToQueue: true, // #5204: a waiting card allocation comes back to this catch
         });
       } else if (payload?.queueType === XERO_OUTBOX_BOOKING_INVOICE_UPDATE_TYPE) {
         await updateXeroBookingInvoiceForBooking(payload.bookingId, {
@@ -2519,11 +2518,11 @@ export async function processQueuedXeroOutboxOperations(options?: {
         // larger, money-path blast radius, and without this same marker it would
         // be no safer — so the contained guard here is the more robust fix.)
         //
-        // Returning the row to PENDING is idempotency-neutral: nothing was sent,
-        // so the next cron simply drives the same queued work. It is deliberately
-        // BEFORE the subscription-charge error exposure below, so a genuinely
-        // un-attempted operation leaves its charge exactly as the enqueue left it
-        // (QUEUED / INVOICE_CREATED, errors cleared), which is the truth.
+        // Returning the row to PENDING is idempotency-neutral: nothing was sent, so the next cron drives the same
+        // queued work. One exception (#5368): a booking invoice refused at its applied-credit allocation is given back
+        // with the invoice already raised; the replay reuses it through `Payment.xeroInvoiceId`, raising no other. It is
+        // deliberately BEFORE the subscription-charge error exposure below, so a genuinely un-attempted operation leaves
+        // its charge exactly as the enqueue left it (QUEUED / INVOICE_CREATED, errors cleared), which is the truth.
         //
         // #5228: "the same queued work" means the queued request. The refund
         // note, booking and group invoices (and others) saved their execution

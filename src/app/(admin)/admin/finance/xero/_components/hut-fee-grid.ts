@@ -9,11 +9,15 @@
  */
 
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
-
-export const HUT_FEE_FLAT_KEY = "FLAT";
-export const HUT_FEE_SEASON_TYPES = ["WINTER", "SUMMER"] as const;
-
-export type HutFeeSeasonType = (typeof HUT_FEE_SEASON_TYPES)[number];
+// The cell key, its season types and its FLAT cell have one home, shared with
+// the mappings route and the invoice resolver (INV-SSOT).
+import {
+  FLAT_KEY,
+  SEASON_TYPES,
+  hutFeeCellKey,
+  parseHutFeeKey,
+} from "@/lib/xero-hut-fee-cell-key";
+import type { HutFeeMap, HutFeeSaveBody } from "./types";
 
 export interface HutFeeRateType {
   id: string;
@@ -21,15 +25,6 @@ export interface HutFeeRateType {
   name: string;
   bookingBehavior: "MEMBER_RATE" | "NON_MEMBER_RATE" | "BLOCK_BOOKING";
   ageGroupsApply: boolean;
-}
-
-/** Composite cell key: `${membershipTypeId}_${seasonType}_${ageTier|FLAT}`. */
-export function hutFeeCellKey(
-  membershipTypeId: string,
-  seasonType: HutFeeSeasonType,
-  ageTier: string | typeof HUT_FEE_FLAT_KEY,
-): string {
-  return `${membershipTypeId}_${seasonType}_${ageTier}`;
 }
 
 /**
@@ -49,8 +44,8 @@ export function filterHutFeeRateTypes<
 export function hutFeeCellsForType(
   type: Pick<HutFeeRateType, "ageGroupsApply">,
   tiers: readonly string[],
-): Array<string | typeof HUT_FEE_FLAT_KEY> {
-  return type.ageGroupsApply ? [...tiers] : [HUT_FEE_FLAT_KEY];
+): Array<string | typeof FLAT_KEY> {
+  return type.ageGroupsApply ? [...tiers] : [FLAT_KEY];
 }
 
 /** Every cell key across the grid (used by "copy first item to all"). */
@@ -60,11 +55,61 @@ export function allHutFeeCellKeys(
 ): string[] {
   const keys: string[] = [];
   for (const type of types) {
-    for (const season of HUT_FEE_SEASON_TYPES) {
+    for (const season of SEASON_TYPES) {
       for (const cell of hutFeeCellsForType(type, tiers)) {
         keys.push(hutFeeCellKey(type.id, season, cell));
       }
     }
   }
   return keys;
+}
+
+/**
+ * The stored mappings the grid can show: those of the given rate types. A cell
+ * of any other type (one deleted since, #5628) is left out of the form, so a
+ * save never sends back a cell the officer cannot see.
+ */
+export function hutFeeMappingsForTypes(
+  mappings: HutFeeMap = {},
+  types: ReadonlyArray<Pick<HutFeeRateType, "id">>,
+): HutFeeMap {
+  const typeIds = new Set(types.map((type) => type.id));
+  return Object.fromEntries(
+    Object.entries(mappings).filter(([key]) => {
+      const typeId = parseHutFeeKey(key)?.membershipTypeId;
+      return typeId !== undefined && typeIds.has(typeId);
+    }),
+  );
+}
+
+/**
+ * The `hutFees` body a save sends (#5707): every cell the grid holds, and an
+ * explicit `null` for each cell that was saved and is now unset, which the
+ * route deletes. The route leaves a cell the body does not name untouched, so
+ * a cleared cell that was simply left out came back on reload. "Clear all"
+ * therefore sends `null` for every saved cell.
+ */
+export function hutFeeSaveBody(saved: HutFeeMap, current: HutFeeMap): HutFeeSaveBody {
+  const body: HutFeeSaveBody = { ...current };
+  for (const key of Object.keys(saved)) {
+    if (!Object.hasOwn(current, key)) body[key] = null;
+  }
+  return body;
+}
+
+/**
+ * How many saved cells a save would delete that the grid has no column for
+ * (#5707): an all-ages code on a type that now prices by age group, or a code
+ * for an age group no longer used. Only "Clear all" unsets one, so the form
+ * says how many before the save. Counted from the save body itself, so the
+ * notice and the request cannot disagree.
+ */
+export function hiddenHutFeeClearCount(
+  saved: HutFeeMap,
+  current: HutFeeMap,
+  types: ReadonlyArray<Pick<HutFeeRateType, "id" | "ageGroupsApply">>,
+  tiers: readonly string[],
+): number {
+  const shown = new Set(allHutFeeCellKeys(types, tiers));
+  return Object.entries(hutFeeSaveBody(saved, current)).filter(([key, value]) => value === null && !shown.has(key)).length;
 }

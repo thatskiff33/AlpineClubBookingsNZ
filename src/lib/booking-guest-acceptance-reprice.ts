@@ -347,7 +347,7 @@ export async function repriceBookingAfterGuestAcceptance(
     format,
     // D-3813-5: the credit share goes back below, in full, by the clamp - so
     // #3809's tiered give-back for an ordinary edit does not run as well.
-    appliedCreditReturnedByCaller: true,
+    appliedCreditReturnedByCaller: true, journal,
   });
   // What the cash arm above could not return went on account credit, and goes
   // back the way an edit returns over-applied credit (INV-MOD-012): the applied
@@ -371,7 +371,7 @@ export async function repriceBookingAfterGuestAcceptance(
         // that fee would keep back credit the reduction returns, and the check
         // below would fail the guest's acceptance (`INV-PAY-119`).
         newWorthCents: newFinalPriceCents,
-        format,
+        format, journal,
       },
       tx,
     );
@@ -397,7 +397,7 @@ export async function repriceBookingAfterGuestAcceptance(
     newFinalPriceCents,
     // Records no change fee (`INV-PAY-119`).
     feeRecordedByThisEditCents: 0,
-    format,
+    format, journal,
     guestsForPricing: booking.guests,
     skipBookingLifecycleRules: false,
   });

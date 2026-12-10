@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
-import { isHttpUrl } from "@/lib/http-url";
+import { appOriginOf } from "@/config/app-origin";
 import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
@@ -43,6 +43,7 @@ import {
 import type { RelayMailService } from "@/lib/email/provider-message-id";
 import { buildEmailDeliveryCheck } from "@/lib/setup-readiness-email";
 import { XERO_REQUIRED_REPORT_OAUTH_SCOPES, detectLegacyProviderEnv } from "@/lib/xero-config";
+import { xeroReconnectForScopesMessage } from "@/lib/xero-granted-scopes";
 import { authSecretWeaknessReason } from "@/lib/integration-crypto";
 import { BROWSER_SENTRY_OFF_DETAIL, getBrowserSentryDsn } from "@/lib/observability/browser-sentry-config";
 import { DATA_ENCRYPTION_KEYS_ENV, DATA_ENCRYPTION_LEGACY_KEY_ENV } from "@/lib/data-encryption-key-material";
@@ -90,6 +91,7 @@ export interface SetupDatabaseSnapshot extends XeroMappingSetupSnapshot {
   // Operational Xero step shows the right guidance. Optional/undefined for older
   // callers or when no DB snapshot was taken.
   operationalXeroNeedsReentry?: boolean;
+  operationalXeroMissingScopes?: string[]; // #4997: asked-for scopes the grant lacks (`missingXeroAccountingScopes`)
   operationalXeroTokenExpiresAt: string | null;
   // DB-only Stripe credentials (#2082): metadata-only set-state of the three
   // encrypted Stripe keys, plus whether any of them fails to decrypt (the auth
@@ -467,7 +469,7 @@ function unresolvedStatuses(checks: SetupStepCheck[]): SetupStatus[] {
  * 3. When a database snapshot is available and the club is not configured, the
  *    step is *blocked* (not configured yet). With no snapshot (e.g. setup:check
  *    before the DB is reachable) and no primary config, it is a *warning*
- *    ("configure via /admin/setup") — an absent file is no longer a hard block.
+ *    ("complete Setup in the admin area") — an absent file is no longer a hard block.
  */
 function buildClubConfigCheck(
   club: ClubConfigReadResult,
@@ -480,7 +482,7 @@ function buildClubConfigCheck(
     description:
       "Club identity, contact details, bed capacity, age tiers, and default rates.",
     required: true,
-    href: "/admin/setup",
+    href: adminHref("setup"),
   };
 
   // 1. A malformed primary always blocks loudly (C1/D3), whatever the DB holds.
@@ -536,7 +538,7 @@ function buildClubConfigCheck(
           ? capacityWarningMessage(dbClubName)
           : capacity != null
             ? `${dbClubName} is configured with ${capacity} total beds.`
-            : `${dbClubName} is configured. Set the default-lodge capacity in /admin/setup if it is not yet defined.`,
+            : `${dbClubName} is configured. Set the default-lodge capacity in ${adminHref("setup")} if it is not yet defined.`,
         details: [
           "Source: database (ClubIdentitySettings / EmailMessageSetting)",
           `Club: ${dbClubName}`,
@@ -567,7 +569,7 @@ function buildClubConfigCheck(
           `Source: ${club.sourcePath}`,
           `Club: ${club.config.name}`,
           `Configured capacity: ${capacity} beds`,
-          "Admin edits in /admin/setup override these seed values in the database.",
+          `Admin edits in ${adminHref("setup")} override these seed values in the database.`,
           ...capacityDetails,
         ],
       },
@@ -582,7 +584,7 @@ function buildClubConfigCheck(
         ...base,
         status: "blocked",
         message:
-          "Club identity is not configured yet. Run pnpm run setup:wizard or open /admin/setup to enter the club name, capacity, and age tiers.",
+          `Club identity is not configured yet. Run pnpm run setup:wizard or open ${adminHref("setup")} to enter the club name, capacity, and age tiers.`,
         details: [
           "Source: database (ClubIdentitySettings / EmailMessageSetting)",
           "No persisted club identity found, and no primary config/club.json is committed.",
@@ -596,7 +598,7 @@ function buildClubConfigCheck(
       ...base,
       status: "warning",
       message:
-        "Club identity is not configured on disk and the database was not checked. Configuration lives in the database — run pnpm run setup:wizard or verify /admin/setup after migrations.",
+        `Club identity is not configured on disk and the database was not checked. Configuration lives in the database — run pnpm run setup:wizard or verify ${adminHref("setup")} after migrations.`,
       details: [
         "Source: none (config/club.json is an optional seed; club.example.json does not count)",
         "Database state was not checked.",
@@ -755,7 +757,7 @@ function buildClubTimeZoneCheck(
     description:
       "The one timezone the club runs on — which day a lodge night falls on, and what time members see.",
     required: true,
-    href: "/admin/club-time",
+    href: adminHref("club-time"),
   };
 
   // 1. The database was not checked at all.
@@ -766,7 +768,7 @@ function buildClubTimeZoneCheck(
         status: "warning",
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
           "The club's timezone is stored in the database, so it cannot be read without a database connection.",
           CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
         ],
@@ -811,11 +813,11 @@ function buildClubTimeZoneCheck(
         {
           ...base,
           status: "warning",
-          message: `The club's timezone has not been stored yet, and TZ / NEXT_PUBLIC_TZ is set to "${raw}", which is not a place — so the app will store ${CLUB_TIME_ZONE_FALLBACK}. Confirm that, or set the club's timezone at /admin/club-time.`,
+          message: `The club's timezone has not been stored yet, and TZ / NEXT_PUBLIC_TZ is set to "${raw}", which is not a place — so the app will store ${CLUB_TIME_ZONE_FALLBACK}. Confirm that, or set the club's timezone at ${adminHref("club-time")}.`,
           details: [
             "Source: none — nothing is stored in the database yet.",
             `The TZ / NEXT_PUBLIC_TZ value in the environment is "${raw}". UTC, GMT and fixed offsets such as Etc/GMT-12 name no place, so they carry no daylight-saving rules and no club's civil time can be read from one.`,
-            `To be stored: ${CLUB_TIME_ZONE_FALLBACK}, the built-in New Zealand default — there was nothing in the environment to preserve, so this is a default and not the zone this deployment was using. If the club is somewhere else, set it at /admin/club-time (or run pnpm run setup:wizard) before or after the next start; a stored zone is never overwritten.`,
+            `To be stored: ${CLUB_TIME_ZONE_FALLBACK}, the built-in New Zealand default — there was nothing in the environment to preserve, so this is a default and not the zone this deployment was using. If the club is somewhere else, set it at ${adminHref("club-time")} (or run pnpm run setup:wizard) before or after the next start; a stored zone is never overwritten.`,
             CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
           ],
         },
@@ -881,12 +883,12 @@ function buildClubTimeZoneCheck(
       {
         ...base,
         status: "warning",
-        message: `The club's timezone is ${canonical}, but nothing has confirmed it: TZ / NEXT_PUBLIC_TZ is "${raw}", which is not a place, so ${canonical} is what the app records by default. Confirm it, or set the club's timezone at /admin/club-time.`,
+        message: `The club's timezone is ${canonical}, but nothing has confirmed it: TZ / NEXT_PUBLIC_TZ is "${raw}", which is not a place, so ${canonical} is what the app records by default. Confirm it, or set the club's timezone at ${adminHref("club-time")}.`,
         details: [
           "Source: database (ClubTimeSettings)",
           `Club timezone: ${canonical}`,
           `The TZ / NEXT_PUBLIC_TZ value in the environment is "${raw}". UTC, GMT and fixed offsets such as Etc/GMT-12 name no place, so nothing in this deployment's configuration says which timezone the club is actually in — ${canonical} is the built-in New Zealand default, recorded so setup could finish rather than because anything confirmed it.`,
-          `If the club is in ${canonical}, press Acknowledge on this step. If it is not, set the club's timezone at /admin/club-time: it decides which day a lodge night falls on and what time members see, and once CT-2 lands it drives every time this site displays.`,
+          `If the club is in ${canonical}, press Acknowledge on this step. If it is not, set the club's timezone at ${adminHref("club-time")}: it decides which day a lodge night falls on and what time members see, and once CT-2 lands it drives every time this site displays.`,
           CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
         ],
       },
@@ -1011,7 +1013,7 @@ function buildEnvironmentRoleCheck(
     description:
       "Whether this installation is the club's live site or a copy — which decides whether real members can be emailed.",
     required: true,
-    href: "/admin/environment",
+    href: adminHref("environment"),
   };
 
   // 1 / 2. Nothing to report on.
@@ -1022,7 +1024,7 @@ function buildEnvironmentRoleCheck(
         status: "warning",
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
           "Half of this answer is a database setting (the safer override), so it cannot be reported from the deployment environment alone.",
           ENVIRONMENT_ROLE_VERSUS_RUNTIME_ROLE_DETAIL,
         ],
@@ -1158,7 +1160,7 @@ function buildRuntimeEnvCheck(
     missing.push("AUTH_SECRET or NEXTAUTH_SECRET");
   }
   const issues = [...missing];
-  if (hasEnv(env, "NEXTAUTH_URL") && !isHttpUrl(readEnv(env, "NEXTAUTH_URL"))) {
+  if (hasEnv(env, "NEXTAUTH_URL") && appOriginOf(readEnv(env, "NEXTAUTH_URL")) === null) {
     issues.push("NEXTAUTH_URL must be a valid http(s) URL");
   }
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
@@ -1245,7 +1247,7 @@ function buildSeedAdminCheck(
         required: true,
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
         ],
         href: adminHref("members"),
       },
@@ -1345,7 +1347,7 @@ function buildBookingPolicyCheck(
         required: true,
         message: "Database booking policies were not checked.",
         details: [
-          "Review this in /admin/setup after migrations and seed data have run.",
+          `Review this in ${adminHref("setup")} after migrations and seed data have run.`,
         ],
         href: adminHref("booking-policies"),
       },
@@ -1442,7 +1444,7 @@ function buildAgeTierCheck(
         required: true,
         message: "Database age-tier settings were not checked.",
         details: [
-          "The CLI validated config age tiers; seeded database settings are checked in /admin/setup.",
+          `The CLI validated config age tiers; seeded database settings are checked in ${adminHref("setup")}.`,
         ],
         href: adminHref("age-tier-settings"),
       },
@@ -1633,7 +1635,7 @@ function buildStripeCheck(
       "Card payments, saved payment methods, refunds, and webhooks.",
     required: true,
     // Land on the wizard where credentials are actually captured (#2082).
-    href: "/admin/stripe/setup",
+    href: adminHref("stripe-setup"),
     action: {
       type: "provider-test" as const,
       provider: "stripe" as const,
@@ -1670,7 +1672,7 @@ function buildStripeCheck(
 
   const stored = db.clubFormatCurrencyCode ?? null;
   if (stored !== null && usableClubCurrencyCode(stored) === null) {
-    const message = `The club's recorded currency, "${stored}", is not usable, so no card can be charged (card payments follow it, #3567). Set a three-letter currency with two decimal places at /admin/club-format.`;
+    const message = `The club's recorded currency, "${stored}", is not usable, so no card can be charged (card payments follow it, #3567). Set a three-letter currency with two decimal places at ${adminHref("club-format")}.`;
     return applyProgress({ ...base, status: "blocked", message, details: legacyDetails }, progress);
   }
   const secretSet = Boolean(db.stripeSecretKeySet);
@@ -1797,6 +1799,8 @@ function buildOperationalXeroCheck(
         currencyMismatch.clubCurrencyCode,
       )
     : null;
+  // #4997: a grant made before a scope joined the request lacks it until a reconnect.
+  const missingScopesSentence = enabled && connected && !needsReentry ? xeroReconnectForScopesMessage(db?.operationalXeroMissingScopes ?? []) : null;
 
   return applyProgress(
     {
@@ -1810,7 +1814,7 @@ function buildOperationalXeroCheck(
           ? "warning"
           : needsReentry
             ? "warning"
-            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null
+            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null || missingScopesSentence !== null
               ? "warning"
               : connected
                 ? "complete"
@@ -1822,7 +1826,9 @@ function buildOperationalXeroCheck(
           ? "Operational Xero credentials are captured in-app; connection state was not checked."
           : needsReentry
             ? "Xero tokens can no longer be read (the auth secret changed) — reconnect Xero from the in-app setup (Admin > Xero > Setup)."
-            : currencyMismatchSentence
+            : missingScopesSentence // First: until it is fixed, Xero refuses some of the app's writes.
+              ? missingScopesSentence
+              : currencyMismatchSentence
               ? // Ahead of the legacy-variable message: that one is tidying
                 // (the variables are ignored, and `legacyDetails` still lists
                 // them), while this one is about the books.
@@ -1837,6 +1843,7 @@ function buildOperationalXeroCheck(
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
         "Credentials are stored in-app (encrypted); no XERO_* env vars are used.",
         ...legacyDetails,
+        ...(missingScopesSentence && currencyMismatchSentence ? [currencyMismatchSentence] : []), // #4997: not lost behind the reconnect
         !db
           ? "Database connection state not checked."
           : needsReentry
@@ -1897,7 +1904,7 @@ function buildAddressAutocompleteCheck(
             ? "Addy credentials are set; values are not displayed."
             : "Address forms can still be completed manually.",
       ],
-      href: "/admin/modules",
+      href: adminHref("modules"),
     },
     progress,
   );

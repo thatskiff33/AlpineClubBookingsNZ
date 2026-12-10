@@ -89,10 +89,8 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // The per-lodge capacity try-lock reads the one boolean `pg_try_advisory_xact_lock`
   // returns. Member merge uses it where waiting would invert lodge → member
   // (#4876). The row is schema-decoded before the merge decides to refuse.
-  // #4929 (INV-LOCK-003): the second read asks `pg_locks`, a catalog view no
-  // Prisma model covers, whether this transaction holds the lodge key; its one
-  // boolean is schema-decoded before a lock-held writer proceeds.
-  "src/lib/lodge-capacity-lock.ts": 2,
+  // Its held check (#4929) asks through `advisory-key-held.ts` below.
+  "src/lib/lodge-capacity-lock.ts": 1,
   // #5265: the owner-run audit expiry backfill's refusal to apply on a
   // connection that may not change an expiry: one `has_column_privilege` call,
   // a catalog function no Prisma model exposes. Its one boolean is
@@ -114,6 +112,19 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // 900 buffer hits and 0.6-0.9 ms a page, so it scales with unreleased
   // invoices, not sync history (#4525 review, 25 Nov 2026).
   "src/lib/member-money/internal/combined-group-invoice-manifest.ts": 1,
+  // #5478: the payments cycle's sweep of primary invoices' ALREADY_COVERED
+  // conflicts with no successor manifest. "No successor" joins each conflict to
+  // the row under its key plus `|after-release`, which Prisma's relation filters
+  // cannot say. The rows (id, bookingId) are schema-decoded through
+  // `decodeRawRows`; the successor probe uses the manifest's unique
+  // (documentRole, legacyKey) index, and the scan is one role's manifests, one
+  // per primary invoice, paged 100 at a time.
+  "src/lib/member-money/internal/primary-invoice-manifest.ts": 1,
+  // #4520 (M8 PR 2): the Stripe fee and payout candidates, an anti-join on the
+  // event key each fact would post (a computed key Prisma cannot join on). It
+  // returns only ids and kinds, decoded by `decodeRawRows`; the rows are read
+  // through the model. Each probe uses `MemberMoneyEvent.eventKey`'s unique index.
+  "src/lib/member-money/internal/provider-facts.ts": 1,
   // #4042: a group organiser hand-back's alert lease reads the database's own
   // `now()` - no Prisma model exposes the server clock, and stamping the lease
   // with each replica's clock would let a skewed one take over a live lease.
@@ -142,11 +153,13 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // boolean first, also decoded, because naming the table on a `db push`
   // database that lacks it would abort the transaction.
   "src/lib/migration-finished-at.ts": 2,
-  // #4626 (INV-LOCK-001): whether this transaction holds lock(1), asked by the
-  // member-money store before a correction or reversal reads live component
-  // state. `pg_locks` is a catalog view no Prisma model covers; its one boolean
-  // is schema-decoded before the store decides.
-  "src/lib/global-lock-held.ts": 1,
+  // INV-LOCK-003, INV-SSOT-001: whether this session holds an advisory key,
+  // the one `pg_locks` read behind the global (#4626), per-lodge (#4929) and
+  // member credit-ledger (#4517) held checks. `pg_locks` is a catalog view no
+  // Prisma model covers; the columns it names (locktype, pid, granted, mode,
+  // database, classid, objid, objsubid) are that view's own, and its one
+  // boolean is schema-decoded before any caller decides.
+  "src/lib/advisory-key-held.ts": 1,
   // Server role attributes are not Prisma models; decoded before readiness uses them.
   "src/lib/setup-readiness-db.ts": 1,
 };

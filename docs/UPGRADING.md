@@ -158,6 +158,62 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### Officers must hold an authenticator app or a passkey (#4620)
+
+**Before the deploy: tell your officers.** This release switches officer
+sign-in on. There is no setting to change; the code turns it on for every
+installation. The usual migration step adds one column with a default (whether
+an AI app connection's approval answered the officer challenge).
+
+Who it covers: every Full Admin, and every officer whose role can edit Finance
+or Support & System. A role editor can add or drop a custom role under
+**Access roles → Two-factor**; Full Admin always stays covered. A Full Admin
+can turn the whole rule off for the club, or change its grace period, on the
+**Officer two-factor** card under **Admin → Login & Security**.
+
+What officers see after the deploy:
+
+- **A grace period, 14 days by default (0 to 60).** It starts the first time
+  each covered officer's session refreshes after the deploy, and a banner names
+  the last day. After it, an officer who has not set up an authenticator app or
+  a passkey can reach only the set-up pages, their profile's security card,
+  "Confirm it's you" and sign-out. An emailed code does not count.
+- **Their app or passkey at every sign-in,** even where the club-wide
+  two-factor module is off. An officer who already holds one is asked for it on
+  their next request after the deploy, and an AI app connection they approved
+  earlier must be approved again, after that app or passkey check.
+- **"Confirm it's you" before destructive admin actions** (restores,
+  credentials, roles, erasure, refunds, the member export, the configuration
+  export and the others listed
+  in [Confirm it's you](SECURITY.md#confirm-its-you-4616)) when their last
+  sign-in or confirmation is more than five minutes old. Before adding or
+  removing a sign-in factor, every member, officer or not, confirms with an
+  app or passkey they already hold; a member with neither must have signed in
+  within the last five minutes, or is asked to sign in again.
+
+**After the deploy: check who is not set up.** A Full Admin sees, on the
+**Officer two-factor** card, which covered officers have not set up an app or
+a passkey yet.
+
+**A lost factor.** Another Full Admin opens the member under **Members**,
+chooses **Reset two-factor** and confirms it's them. A club with a single Full
+Admin who loses theirs runs, on the server:
+
+```bash
+pnpm run auth:reset-factors -- --member <email>
+```
+
+Make sure whoever runs your server knows this command before the deploy. A
+reset never starts a new grace period.
+
+**Rollback.** Set `OFFICER_SIGN_IN_ENFORCED` to `false` in
+`src/lib/officer-sign-in-switch.ts` and deploy. Everything above stops at
+once, except the lost-factor reset where the club-wide module is on. No data
+needs changing either way; grace periods already started are kept for a later
+switch-on.
+
+See [Officer two-factor](SECURITY.md#officer-two-factor-4618).
+
 ### An authenticator code is accepted once (#5610)
 
 Nothing to do: the usual migration step adds one nullable column,
@@ -219,6 +275,31 @@ let a page on another hostname read it.
 
 Read `DEPLOYMENT.md` → "Hostnames and DNS records" for what turning the route
 on accepts.
+
+### Stripe balance evidence is swept every 15 minutes (#5069)
+
+What changes: the payments cron gains a `stripe-balance-evidence` task. It
+reads the club's Stripe balance transactions and payouts and stores them in
+the two tables the v0.13.2 → v0.14.0 upgrade added
+([Stripe balance evidence tables (#4520)](#stripe-balance-evidence-tables-4520)).
+It changes nothing in Stripe, posts nothing to the journal and sends nothing
+to Xero. No migration: during the blue/green switch the old colour never reads
+the tables, and the new one only adds rows.
+
+What you do, after the deploy, only if the club takes card payments:
+
+1. If the app's Stripe key is a restricted key (`rk_…`), grant it read access
+   to balance transactions and payouts, plus the objects they expand (charges,
+   refunds, disputes), as `DEPLOYMENT.md` → "Stripe restricted key" lists; the
+   dashboard's exact permission names are unverified until the owner's sandbox
+   capture. Until then Background Jobs shows a warning on "Stripe balance
+   evidence" quoting Stripe's refusal, which names what is missing, and nothing
+   is stored. A standard secret key needs nothing.
+2. The first run stores only the last 7 days. To store earlier history, run
+   `pnpm run member-money:stripe-evidence --since <YYYY-MM-DD>`
+   ([`MAINTENANCE.md`](MAINTENANCE.md#back-fill-stripe-balance-evidence-m8-5069)).
+
+A club with Stripe not configured has nothing to do: the task runs nothing.
 
 ---
 
@@ -1989,10 +2070,14 @@ payment:
    Stripe's `charge.refunded` event and queues a Xero refund credit note for
    it, so do not enter anything in Xero by hand; check Xero instead.
 
-For any extra payment you find this way, whether or not you resent its event,
-the queued credit note is wrong until #4322 is fixed: a kept payment is
-recorded by the app, but Xero never held that money. Once the note reaches Xero, delete it there if it is still a draft, or
-void it.
+For any extra payment you find this way, whether or not you resent its event:
+on a release before #4322, the queued credit note is wrong, because a kept
+payment is recorded by the app but Xero never held that money. Once the note
+reaches Xero, delete it there if it is still a draft, or void it. From #4322
+the app queues no note where the booking's Xero invoice records which card
+payments paid it and this one is not among them. Where the invoice predates
+that record, or the booking has no Xero invoice, it still queues one, and the
+same check applies. See [Maintenance](MAINTENANCE.md#a-refund-of-card-money-the-invoice-never-received-4322).
 
 **Limit.** The query cannot see whether Stripe captured a payment it shows as
 `PENDING`, `PROCESSING` or `FAILED`, so abandoned tabs are listed too, as is

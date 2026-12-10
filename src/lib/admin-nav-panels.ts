@@ -8,7 +8,7 @@
  * a section therefore appears in every panel that shows that section.
  *
  * A panel only ever NARROWS. It is applied to sections the sidebar has already
- * filtered item by item (module flags, `fullAdminOnly`, `orAccess`, the
+ * filtered item by item (module flags, the registry's `fullAdminOnly`, `orAccess`, the
  * permission matrix), and a borrowed page is looked up in those same filtered
  * sections — so no panel can show a link the full sidebar would hide. Opening a
  * page is still decided by `guardAdminLayout` and `requireAdmin`; nothing here

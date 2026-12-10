@@ -64,7 +64,7 @@ request — from an email, **Needs Attention** or the Bookings Review chip —
 shows that record pinned above the list, with a note, when it is not on the
 page you are looking at.
 
-Money is integer cents (shown as dollars); dates are NZ date-only lodge nights.
+Money is integer cents (shown in the club's currency); dates are NZ date-only lodge nights.
 Every approve/reject/decline flow asks whether to email the member, and records
 your choice in the audit log — except on a booking that has **No emails**
 switched on ([Bookings](bookings.md#turn-off-all-emails-for-one-booking)), where
@@ -502,7 +502,7 @@ group. Before you approve you set:
 
 - **Headcount to book and price** — confirm the real number with the member; the
   member's figure is only an estimate.
-- **Total price override (optional)** — a manual total. It is required when no
+- **Total price override** (in your club's currency; optional) — a manual total. It is required when no
   season covers the dates (there is no separate quote step on this path), and it
   always wins over every other pricing method.
 
@@ -739,7 +739,7 @@ therefore keeps its **All** context rather than disappearing from view.
 
 Notes and constraints:
 
-- Prices are entered in dollars and stored as integer cents; dates are NZ
+- Prices are entered as plain numbers such as `540.00` and stored as integer cents; dates are NZ
   date-only nights.
 - School group requests add per-tier guest counts and a soft group-size cap
   that warns you to confirm a club member is staying with the group.
@@ -920,6 +920,7 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A correction is refused and names the school | The club's record of that school changed while your form was open, or you edited the name after ticking the confirmation | Re-open the correction, read which school it now says the name refers to, confirm that, and save |
 | A correction says it **saved** but something afterwards did not finish | The correction is real and committed; what failed came after it — usually the bed release, because the requester accepted the hold in the same moment | Do NOT correct it again: a second attempt is refused anyway, because the first one really did save. Open the request, check whether it is still holding beds, and use **Release hold** before you quote it again |
 | The correction form says it **could not check which school this is** | The lookup that decides which school record the name refers to did not answer | Press **Try again**. Saving stays blocked until it answers, on purpose — the name decides which school gets invoiced, and that is not a question to answer blind |
+| A queue says **Booking approvals could not be loaded** (or change requests, booking requests, policy exceptions) in place of its list | The page of requests could not be read: an outage or a dropped connection. The queue shows no rows rather than ones it could not confirm, and a later page keeps its "Page 2 of 4" line | Press **Try again**, which reads the page you are on. Moving to another page or filter also clears it. After you approve or reject a request, a failed refresh shows the same message, so check the queue before deciding another. The exception is a rejection or decline the server recorded only in part: the page stays, with a warning that the queue could not be refreshed, and **Open affected booking** or the held booking is where to check |
 | The **Adjust group numbers** boxes and the correction form's child counts disagree | They do different things: the correction form changes the REQUEST — what the school asked for — while **Adjust group numbers** changes only the booking you are about to quote or approve | Correct the request when the school's numbers changed; adjust the group numbers when you are recording something about this booking alone |
 
 ## Related links

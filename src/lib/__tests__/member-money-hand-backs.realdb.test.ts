@@ -7,7 +7,7 @@ import { HAND_BACK_CENSUS_CLASSES, memberMoneyEventKeys, postMemberMoneyEvent, r
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
-import { JOURNAL_HAND_BACK_DISMISS_REFUSAL } from "@/lib/manual-refund-task-copy";
+import { HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
@@ -15,9 +15,9 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
 
 /**
- * #4516 (Ledger M4d, owner decision 14 Nov 2026, Q6): a real bank or cash hand-back the journal holds as a debt cannot
- * be dismissed until the four-way dismissal ships. Proved on PostgreSQL through the real `resolveManualRefundTask`: the
- * refused dismissal leaves the task OPEN and its R05 open, writes no journal batch and no audit row, and a later
+ * #4516 (Ledger M4d), #5355 (owner decisions 14 and 15 Nov 2026): a real bank or cash hand-back the journal holds as a
+ * debt is dismissed only with a reason (`hand-back-dismiss-reasons.realdb.test.ts` proves each). Proved on PostgreSQL
+ * through the real `resolveManualRefundTask`: a dismissal with no reason is refused, leaves the task OPEN and its R05 open, writes no journal batch and no audit row, and a later
  * "Mark paid" posts R14 applied to that same R05. A card shortfall's part to check keeps its dismissal (owner decision,
  * 15 Nov 2026), which withdraws its R05 exactly, so raising and dismissing it leaves the journal as it was.
  *
@@ -149,7 +149,7 @@ async function cleanup() {
   await db.member.deleteMany({ where: { id: { startsWith: MERGE_MEMBERS } } });
 }
 
-(RUN ? describe : describe.skip)("M4d bank and cash hand-backs on PostgreSQL: dismissal refused for now (#4516)", { timeout: 60_000 }, () => {
+(RUN ? describe : describe.skip)("M4d bank and cash hand-backs on PostgreSQL: a dismissal needs its reason (#4516, #5355)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     assertSafeRaceDbUrl(url, "M4d hand-backs");
@@ -174,8 +174,8 @@ async function cleanup() {
     expect(await family(id, r05)).toMatchObject({ paid: 0 });
     const batchesBefore = await db.memberMoneyEvent.count({ where: { sourceIdentity: { in: [id, taskId] } } });
 
-    // MUTATION: deleting the refusal in `resolveManualRefundTask` fails here: the claim writes DISMISSED.
-    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    // MUTATION: deleting the reason check (`withDismissReason`) fails here: the claim writes DISMISSED.
+    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
     expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "OPEN", note: null, completedAt: null, completedByMemberId: null });
     expect((await eventOf(r05))?.journal?.reversedBy).toBeNull();
@@ -258,8 +258,8 @@ async function cleanup() {
     expect(await balance(id, "MEMBER_RECEIVABLE")).toBe(receivableBefore + 6_000);
     expect(await db.auditLog.count({ where: { targetId: id, action: "booking-payment.manual-refund-task.dismiss" } })).toBe(1);
 
-    // MUTATION: deleting the refusal fails here: the bank part would be DISMISSED.
-    await expect(resolve(bank.taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    // MUTATION: deleting the reason check fails here: the bank part would be DISMISSED.
+    await expect(resolve(bank.taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
     expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: bank.taskId } })).toMatchObject({ status: "OPEN", completedAt: null });
     expect((await eventOf(bankR05))?.journal?.reversedBy).toBeNull();
     expect(await db.auditLog.count({ where: { targetId: id, action: "booking-payment.manual-refund-task.dismiss" } })).toBe(1);
@@ -338,7 +338,7 @@ async function cleanup() {
     raceSession.current = { user: { id: ADMIN, role: "ADMIN" } };
     try {
       const { GET } = await import("@/app/api/admin/payments/manual-refund-tasks/route");
-      const body = await (await GET(new NextRequest("http://localhost/api/admin/payments/manual-refund-tasks"))).json() as { tasks: Array<{ id: string; journalHandBackDismissRefusal: string | null; disputedHandBackLost: boolean }> };
+      const body = await (await GET(new NextRequest("http://localhost/api/admin/payments/manual-refund-tasks"))).json() as { tasks: Array<{ id: string; journalHandBackDismissRefusal: string | null; disputedHandBackLost: boolean; dismissReasons: string[] }> };
       return body.tasks.find((t) => t.id === taskId);
     } finally {
       raceSession.current = null;
@@ -409,9 +409,10 @@ async function cleanup() {
       stripeEventId: `evt_${id}_settlement` } });
 
     // MUTATION: counting every dispute on the booking (not only the task's payment's) fails here: it would dismiss.
-    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    await expect(resolve(taskId, "dismissed")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
     expect((await eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId)))?.journal?.reversedBy).toBeNull();
-    expect(await queuePreview(taskId)).toMatchObject({ journalHandBackDismissRefusal: JOURNAL_HAND_BACK_DISMISS_REFUSAL, disputedHandBackLost: false });
+    // #5355: so it asks the four-way reasons, as any bank or cash hand-back does.
+    expect(await queuePreview(taskId)).toMatchObject({ journalHandBackDismissRefusal: null, disputedHandBackLost: false, dismissReasons: ["paid-another-way", "club-keeps", "raised-in-error", "not-now"] });
   });
 
   describe("a dispute lost for part of the hand-back (owner decision, 15 Nov 2026, comment 6893252570)", () => {
@@ -681,6 +682,109 @@ async function cleanup() {
       expect(await refundPayable(id)).toMatchObject({ status: "DISAGREE", columnCents: 8_000, ledgerCents: 0 });
       await db.$transaction((tx) => withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: taskId, actorMemberId: ADMIN, reason: "census test", senderKeyPrefix: `census-${taskId}` }));
       expect(await handBackFindings()).toEqual([]);
+    });
+
+    it("#5480: a part to check reopened after its dismissal withdrew its debt: reported while its R05 is missing; the real reopen door posts it again", async () => {
+      const id = await chargedBooking([["STRIPE", 14_000], ["INTERNET_BANKING", 6_000]]);
+      const { raiseCancelCardShortfallHandBack } = await import("@/lib/cancel-card-refund-shortfall");
+      const shortfall = await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return raiseCancelCardShortfallHandBack(tx, { bookingId: id, paymentId: `${id}-payment`, refundAmountCents: 20_000, plannedCardRefundCents: 0, format: CLUB_FORMAT_TEST, journal: context, actorMemberId: names.officerId });
+      });
+      const check = shortfall!.check!;
+      const bankCents = shortfall!.bank!.cents;
+      await resolve(check.taskId, "dismissed");
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents, ledgerCents: bankCents });
+
+      // Seeded: a reopen that skipped its R05 (the gap before #5480) owes the member while the journal does not.
+      const closure = await db.manualRefundTask.findUniqueOrThrow({ where: { id: check.taskId }, select: { completedAt: true, completedByMemberId: true } });
+      await db.manualRefundTask.update({ where: { id: check.taskId }, data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
+      expect(await handBackFindings()).toEqual([`HAND_BACK_OBLIGATION_DRIFT ${check.taskId}`]);
+      expect(await refundPayable(id)).toMatchObject({ status: "DISAGREE", columnCents: bankCents, ledgerCents: bankCents + check.cents });
+      await db.manualRefundTask.update({ where: { id: check.taskId }, data: { status: "DISMISSED", ...closure } });
+
+      // MUTATION: narrowing `restoreReopenedHandBackDebt` back to dispute-loss hand-backs reports the drift again here.
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      await reopenManualRefundTask({ taskId: check.taskId, actingMemberId: names.officerId, note: "The member has not had it back" });
+      expect(await db.manualRefundTask.findUniqueOrThrow({ where: { id: check.taskId }, select: { status: true } })).toEqual({ status: "OPEN" });
+      expect((await handBackDebts(check.taskId)).map((debt) => debt.faceCents)).toEqual([check.cents, check.cents]);
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents + check.cents, ledgerCents: bankCents + check.cents });
+
+      // Dismissed again, the reposted debt is withdrawn again; nothing is left open on the closed task.
+      await resolve(check.taskId, "dismissed");
+      expect(await handBackFindings()).toEqual([]);
+      expect(await refundPayable(id)).toMatchObject({ status: "AGREE", columnCents: bankCents, ledgerCents: bankCents });
+      expect(memberMoneyConservationProblems(await state(id))).toEqual([]);
+    });
+
+    /**
+     * #5480 review: dismissed and put back on the queue once and twice, then marked paid, a part to check ends exactly as
+     * one raised and paid with no detour: one R05 live per task (the last reposted), every earlier one reversed, one R14
+     * applied to the live one, and the same booking and member balances.
+     */
+    it("#5480: a part to check dismissed and reopened (once, then twice) and marked paid ends as one paid with no detour", async () => {
+      const { raiseCancelCardShortfallHandBack } = await import("@/lib/cancel-card-refund-shortfall");
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      const checkPart = async () => {
+        const id = await chargedBooking([["STRIPE", 14_000], ["INTERNET_BANKING", 6_000]]);
+        const shortfall = await db.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          return raiseCancelCardShortfallHandBack(tx, { bookingId: id, paymentId: `${id}-payment`, refundAmountCents: 20_000, plannedCardRefundCents: 0, format: CLUB_FORMAT_TEST, journal: context, actorMemberId: names.officerId });
+        });
+        // The bank part is marked first: the check part is settled on what it leaves (`cardShortfallSettlement`).
+        await markPaid(shortfall!.bank!.taskId);
+        return { id, check: shortfall!.check! };
+      };
+      /** Signed sums (debit positive) per account on the booking, and what the member owes on it; nets of zero left out. */
+      const balances = async (bookingId: string) => {
+        const lines = await db.memberMoneyLine.findMany({ where: { bookingId }, select: { account: true, side: true, amountCents: true, memberId: true } });
+        const sums: Record<string, number> = {};
+        for (const line of lines) sums[line.account] = (sums[line.account] ?? 0) + (line.side === "DEBIT" ? 1 : -1) * line.amountCents;
+        const memberOwes = lines.filter((line) => line.account === "MEMBER_RECEIVABLE" && line.memberId === names.memberId)
+          .reduce((sum, line) => sum + (line.side === "DEBIT" ? 1 : -1) * line.amountCents, 0);
+        return { accounts: Object.fromEntries(Object.entries(sums).filter(([, cents]) => cents !== 0)), memberOwes };
+      };
+      const debtsOf = async (taskId: string) => (await db.memberMoneyObligation.findMany({
+        where: { obligationKey: { startsWith: memberMoneyEventKeys.refundObligation("hand-back", taskId) } },
+        select: { id: true, obligationKey: true, faceCents: true, journal: { select: { reversedBy: { select: { id: true } } } } } }))
+        .map((debt) => ({ id: debt.id, key: debt.obligationKey, face: debt.faceCents, live: debt.journal.reversedBy === null }));
+
+      // Control: raised and paid with no detour.
+      const plain = await checkPart();
+      await markPaid(plain.check.taskId);
+      const expected = await balances(plain.id);
+      expect(await r14Applied(plain.check.taskId)).toBe(plain.check.cents);
+
+      for (const cycles of [1, 2]) {
+        const { id, check } = await checkPart();
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          await resolve(check.taskId, "dismissed");
+          await reopenManualRefundTask({ taskId: check.taskId, actingMemberId: names.officerId, note: "The member has not had it back" });
+        }
+        const debts = await debtsOf(check.taskId);
+        // One R05 per raise and per reopen, never a duplicate or a missing one; only the last reposted is live.
+        expect(debts.map((debt) => debt.face), `cycles=${cycles}`).toEqual(Array(cycles + 1).fill(check.cents));
+        const live = debts.filter((debt) => debt.live);
+        expect(live, `cycles=${cycles}`).toHaveLength(1);
+        expect(live[0]!.key, `cycles=${cycles}`).not.toBe(memberMoneyEventKeys.refundObligation("hand-back", check.taskId));
+        expect(await db.memberMoneyJournal.count({ where: { reverses: { event: { eventKey: { startsWith: memberMoneyEventKeys.refundObligation("hand-back", check.taskId) } } } } })).toBe(cycles);
+
+        await markPaid(check.taskId);
+
+        // The R14 pays the reposted R05, by bank, for the whole part; none of it lands on a reversed one.
+        const r14 = await eventOf(memberMoneyEventKeys.handBackPaid(check.taskId));
+        expect(await r14Lines(check.taskId)).toEqual([`CREDIT BANK ${check.cents}`, `DEBIT REFUND_PAYABLE ${check.cents}`]);
+        expect(r14!.journal!.applications.map((application) => [application.obligationId, application.amountCents])).toEqual([[live[0]!.id, check.cents]]);
+        expect(await db.memberMoneyEvent.count({ where: { eventKey: { startsWith: memberMoneyEventKeys.handBackPaid(check.taskId) } } })).toBe(1);
+        expect(await balances(id), `cycles=${cycles}`).toEqual(expected);
+        expect(await handBackFindings()).toEqual([]);
+        expect(memberMoneyConservationProblems(await state(id))).toEqual([]);
+        // A replayed Mark paid on the completed task is refused and posts nothing.
+        await expect(markPaid(check.taskId)).rejects.toMatchObject({ status: 409 });
+        expect(await debtsOf(check.taskId)).toEqual(debts);
+      }
     });
 
     it("(review fix 1) a late capture whose automatic refund Stripe refused agrees while held, with a failed row on its debt, and once kept", async () => {

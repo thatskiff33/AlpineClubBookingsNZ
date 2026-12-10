@@ -714,8 +714,8 @@ also keep the selector unambiguous once a second row exists.
 ### Card titles and heading semantics (#2796)
 
 `CardTitle` (`src/components/ui/card.tsx`) renders a `<div>`. It *looks* like a
-heading and every card in the product uses it as one, but until a call site says
-otherwise it carries no `role`, so it does not appear in a screen reader's
+heading and every card in the product uses it as one, but unless its call site
+gives it a level it carries no `role`, so it does not appear in a screen reader's
 heading list — one of the two main ways an assistive-technology user navigates a
 page — and `getByRole("heading", …)` can never match it.
 
@@ -737,20 +737,21 @@ Four rules, and they are all deliberate:
    they navigate by. The owner decided this on #2796 (D1, 13 Aug 2026): no
    default, and every `CardTitle` says whether it is a heading — a level from
    1 to 6, or `headingLevel="none"` when the call site has looked and decided
-   it is not part of the outline. `"none"` renders exactly what an omitted prop
-   renders.
+   it is not part of the outline. `"none"` renders exactly what every title
+   rendered before #2796. Since #5216 the prop is required, so leaving it out
+   does not compile.
 2. **Pick the level from the page's real outline.** Find the page's `<h1>`, do
    not skip a level, and go one deeper for a card rendered inside another card's
    `CardContent`. If the page has no `<h1>` at all, that is a different bug —
    fix that first rather than inventing a level under nothing.
 3. **It is ARIA (`role="heading" aria-level={n}`), not a native `<h2>`.**
-   `.app-theme-scope :is(h1, h2, h3, h4)` in `src/app/globals.css` puts real
+   `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in `src/app/globals.css` puts real
    heading tags on `--font-heading` (League Spartan) at specificity (0,1,1), and
    the rule is unlayered, so a native heading inside a card would restyle the
    title and a Tailwind utility could not override it without `!important`. A
    `<div>` carrying the role is identical to look at and identical to assistive
    technology, and it is the pattern `roster-editor.tsx` had already proved
-   here. The prop is therefore purely additive: with no `headingLevel`, the
+   here. The prop is therefore purely additive: with `headingLevel="none"`, the
    emitted markup is byte-identical to what it has always been, pinned by
    `src/components/ui/__tests__/card-title-heading.test.tsx`.
 4. **Do not hand-write `role="heading" aria-level={n}` on a `CardTitle`.** That
@@ -761,43 +762,16 @@ Four rules, and they are all deliberate:
    renders — a positive assertion of that shape can never pass, and a negative
    one (`toHaveCount(0)`) passes *vacuously*, which is worse.
 
-**The census enforces D1 while the sweep finishes** (#4951,
-`INV-PUB-006`). `src/components/ui/__tests__/card-title-classification-census.test.ts`
-fails when any `CardTitle` under `src/app/(public)`, `src/app/(authenticated)`,
-`src/app/(website-dynamic)`, `src/app/(website)`, `src/components/website`,
-the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
-`src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
-`src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
-`src/components/admin/booking-requests`), the Membership area
-(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
-Website, Messages and System areas and the admin home
-(`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
-`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`),
-those hubs' page folders from before the admin hubs move (#4468), or in the
-shared cards it lists omits `headingLevel`, and holds the count of unclassified
-titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
-landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
-Bookings sweep, 128 after the Membership sweep, 81 after the Website,
-Messages and System sweep, #5216). It fails both ways: a new unclassified title
-must be classified rather than raise the number, and a sweep that classifies
-titles lowers the constant in the same change and adds what it swept to the
-census's forbidden roots or shared-file list, so it cannot regress. The member
-sweep covered the components several kinds of page share (the booking editor,
-the edit-booking panel, the guest-consent card, the officer's cards on
-`/bookings/[id]`) and the public website, including the membership application
-page. The Finance sweep covered the Finance hub, the `/finance` workspace and
-the refund and Xero activity cards they draw. The Bookings sweep covered the
-Bookings and Fees & booking rules hubs, the booking-policy sections and
-booking-request queues they draw, and the member-guest policy card. The
-Membership sweep covered the Members hub's screens, the member page's cards,
-and the committee, family-group, induction and subscription-lockout cards they
-draw. The Website, Messages and System sweep covered those hubs and the admin
-home, the website editors, notice editor, message-board retention, Stuck States
-refund and dashboard handover cards they draw, and the hub card grid
-(`AdminHubSectionCards`), whose caller passes its cards' level. The remaining
-admin and lodge screens are swept by area. When the baseline
-reaches zero, `headingLevel` becomes required by the type and the census
-retires.
+**The type and a census enforce D1** (#4951, `INV-PUB-006`). The sweep
+(#4951, then #5216 area by area: the member screens and public website, then
+the Finance, Bookings, Membership, Website, Messages and System, Lodge, and
+Club settings and setup areas) classified every title under a falling
+baseline, from 253 unclassified titles to none. At zero, `headingLevel` became
+required by `CardTitle`'s type, and
+`src/components/ui/__tests__/card-title-classification-census.test.ts` now
+fails any title in production code that omits it, naming the line, so the
+rule holds even if the type were loosened. There is no baseline to raise: a
+new card title says its level, or `"none"`, when it is written.
 
 A screen's heading test asserts its outline with
 `src/lib/__tests__/support/heading-outline.ts`: exactly one named level-1
@@ -972,7 +946,7 @@ Use these ownership boundaries when adding new code:
 | Policy rules | `src/lib/policies/` | Pricing, age-tier, cancellation, change-fee, minimum-stay, member-credit, and booking-route decisions live as testable policy helpers. |
 | Operational Xero | `src/lib/xero-*.ts` | Import the focused module that owns the behavior. The `src/lib/xero.ts` compatibility facade was retired in #4930, and the module-graph census fails any import of it. |
 | Admin/member services | `src/lib/admin-member-xero-actions.ts`, `src/lib/member-serialization.ts`, `src/lib/member-lifecycle-actions.ts`, `src/lib/membership-cancellation-*.ts` | Shared admin/member request wrappers, DTO shape, lifecycle actions, and cancellation workflows live outside page files. |
-| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. Relative imports only, so `next.config.ts` can load it. |
+| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. C12 part 1 (#4809) moved the setup pages and the four setup wizards under `/admin/settings`, and part 2 the other nine Club settings pages (`modules`, `security`, `access-roles`, `privacy-retention`, `club-time`, `club-format`, `environment`, `config-transfer`, `integrations`), the switch still off; every Club settings page now lives under its hub. C13 (#4810) gives every hub but Home a landing at its root. C15 (#4812) adds a view-only Preview as role, switched by `ADMIN_PREVIEW_LIVE` (`src/lib/admin-preview-release.ts`), the registry's one preview importer; see [Role preview](#role-preview-c15-4812). A hub root admits when a page of that hub would open on its own area: a named any-admin page, a finance page filed under another hub, and the fee console or Rooms & Beds OR admission do not open a root. The hub menu and that page list only the pages an officer can already open, and a hub is in the menu only when its root would open. Relative imports only, so `next.config.ts` can load it. |
 | Business logic | `src/lib/` | Keep money in integer cents, dates as New Zealand date-only lodge nights, and external calls outside long database transactions where practical. |
 | Database | `prisma/schema.prisma`, `prisma/migrations/` | Schema changes must include deployable migrations and respect the blue/green migration policy. |
 | Operations | `scripts/`, `deploy/`, Compose files | Deployment helpers should be reusable by forks through environment overrides. |
@@ -1203,6 +1177,7 @@ The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
 (`DeadCardRefundsPanel` -> `POST /api/admin/payments/card-refunds/[id]/paid-another-way`
+and `.../dashboard-answer`, which records which Stripe refund paid the debt)
 -> `closeCardRefundPaidAnotherWay`) is gated `finance:edit` in the panel and the
 route, with the section's own finance banner (`INV-PAY-122`). Under the same
 finance:view gate it lists the closes Stripe paid as well
@@ -1805,10 +1780,11 @@ notification settings panels, and two capacity cards. The last two panels were
 previously written up as blanket exemptions "because they are list sections";
 that is no longer the reason: list sections are in scope (see the per-row shape
 below), and these panels have not yet been brought onto the pattern. The
-capacity cards were touched in #2724 but remain explicit, owner-accepted
-departures under #3441: `/admin/lodges/[id]` edits one per-lodge capacity field
-without Edit/Cancel and enables Save only when the value differs from the saved
-value; the setup `LodgeCapacityCard` edits capacity, hut-leader lookahead and
+capacity cards were touched in #2724 but
+remain explicit, owner-accepted departures under #3441: `/admin/lodges/[id]`
+edits one per-lodge capacity field without Edit/Cancel and enables Save
+only when the value differs from the saved value; the setup
+`LodgeCapacityCard` edits capacity, hut-leader lookahead and
 school soft-cap fields without Edit/Cancel, and its Save is not dirty-gated.
 Once a lodge is selected, its own disabled prop checks loading or saving.
 Both retain a view-only banner and a permission-gated Save button. This
@@ -1911,23 +1887,38 @@ Returning locally-computed values instead (as the email sign-in link and Google
 sign-in cards do, because neither route returns the stored row) is safe only
 while those routes cannot normalise what they store: they reject out-of-range
 input rather than clamping it, so the client value always matches storage. The
-same shortcut against a normalising route would silently diverge. Each card
+same shortcut against a normalising route would silently diverge. A save made
+of several writes calls the state's `reseed` with each part as its write
+answers, so a later write's failure leaves only the unsaved part dirty and a
+retry resends only that; a section that must not read until something else
+holds sets `loadOnMount: false` and starts the load with `reload` (the Xero
+Account Mappings panel does both, #5752). Each card
 keeps its own `save` callback — the
 GET-fresh-then-merge step above, multi-endpoint writes, and per-endpoint failure
-copy all stay local — and throws what the hook's `saveRefusalFromResponse` returns for a refused save.
-That helper returns a `ForbiddenSaveError`, which maps to the shared
-`ADMIN_FORBIDDEN_SAVE_REASON` copy, or the
-route's own worded 403 ("Two-factor verification required") when it carries
-one: only the bare word "Forbidden" or an unreadable body, such as a proxy's
-HTML page, becomes the shared copy (`wordedForbiddenRefusal`).
-A new card uses `saveRefusalFromResponse` and nothing else for a refused save: its callback
-throws what `saveRefusalFromResponse` returns for every non-2xx reply. It does
-not test for a 403 and throw `ForbiddenSaveError` itself, which shows the shared
-copy even when the server sent a more useful sentence; a card that still does
-is not a model to copy (#5347). Any other sentence the
-officer should read is thrown as an `ApiRefusalError`
-(`src/lib/api-error-message.ts`; `apiRefusalFromResponse` reads a route's
-refusal into one). Everything else (a request that never got an answer, an
+copy all stay local — and throws what the hook's `saveRefusalFromResponse`
+returns for every non-2xx reply. That is the only reading of a refused save: a
+403 keeps the route's own worded refusal ("Two-factor verification required"),
+and only the bare word "Forbidden" or an unreadable body, such as a proxy's
+HTML page, becomes the shared `ADMIN_FORBIDDEN_SAVE_REASON` copy
+(`wordedForbiddenRefusal`). A refused `load` throws what
+`loadRefusalFromResponse(res, fallback, viewForbiddenReason)` returns: the same
+rule, except that a bare or unreadable 403 shows the card's own sentence about
+viewing it, never the raw word "Forbidden". Every other status follows one rule
+in both helpers: a 4xx shows the route's JSON `error` sentence, and a 5xx or a
+reply with no readable sentence shows the fallback the card passed (#5347). A
+card whose reply needs status-specific copy of its own (the allocation
+preferences card's module-off, signed-out and not-found sentences) parses the
+body once, handles those, and hands the rest to `saveRefusalFromBody` or
+`loadRefusalFromBody`. A card whose requests go through a request helper of
+its own hands that helper's status and parsed body to `saveRefusalFromBody`:
+the Xero Account Mappings panel reads them from `fetchJson`'s
+`XeroRequestError`, with `fetchJson`'s wording of the reply as the fallback, so
+the account route's worded 503 (#5235) stays on screen (#5752). The error a bare 403 becomes is not exported, so a card
+cannot throw it itself, and `section-edit-refusal-census.test.ts` refuses, in
+any file using the hook, a 403 status test that skips these helpers,
+`apiRefusalFromResponse` and the shared reason named directly. Any other
+sentence the officer should read is thrown as an `ApiRefusalError`
+(`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
 its `loadErrorFallback` when it has a `load`, never the browser's own words such
 as "Failed to fetch" (#4976). Feedback rendering stays
@@ -2044,18 +2035,27 @@ approvals, change requests, public requests, policy exceptions, the
 membership cancellation and archive queues, both deletion-request
 queues, the maintenance queue and the communications send history (which has
 no filter, and returns to page 1 after a send, where the new send is) — do so
-today: pending filters (the maintenance queue's is Open) read oldest first, a filter change returns to page 1, the page is kept in the URL
+today: pending filters (the maintenance queue's are Open and In progress) read oldest first, a filter change returns to page 1, the page is kept in the URL
 wherever the screen keeps its filter there (not the deletion-request queues,
 the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
-the officer has left never replaces the list, the pager stays mounted through a
+the officer has left never replaces the list, rows render only through the
+hook's `rowsFor` and the range line shows only once the page asked for is
+received, and every failed list read is reported with `fail` and said in place
+of the rows by the shared `AdminLoadError` with a Try again, so a failed read
+or refresh never leaves rows the screen could not read, or the officer without
+a way to read again (#5361; the one exception, a refresh straight after a
+recorded decision, is stated on the hook), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The
 policy exceptions queue merges two tables, so it counts each and reads each only
 to the end of the page asked for: its total is exact.
 `admin-queue-pagination-census.test.ts` fails a client file that reads a capped
-queue route without the hook and the pager. The other paged admin lists
+queue route without the hook and the pager, or that renders its list from state
+rather than the hook's `rowsFor` rows: the state behind `rowsFor`'s argument, or
+a `useState` list of its own, used as a list in the render. It does not follow a
+row list handed to a child by property, or read outside the screen's own file. The other paged admin lists
 (bookings, members, payments, subscriptions, waitlist, audit log, Xero inbound
 events and operations, promo redemptions) page through their own state rather
 than the hook, show the range line once the list has more than one page, and
@@ -2087,10 +2087,11 @@ reset button that posts to `/api/admin/security/two-factor-reset/[memberId]`.
 Both writes go through `fetchWithRecentAuth` and are in `STEP_UP_ROUTES`. The
 rule lives in `second-factor-enrolment.ts`; the session claims in
 `officer-two-factor-claims.ts`; the gate in `two-factor-gate.ts`; the reset in
-`officer-factor-reset.ts`. All of it is inert while `OFFICER_SIGN_IN_ENFORCED`
-is false, except the reset button and its route, which follow
-`factorResetAvailable` (`factor-reset-availability.ts`): the club-wide
-two-factor module on, or the switch on.
+`officer-factor-reset.ts`. `OFFICER_SIGN_IN_ENFORCED` is true (#4620) and is
+the one-line rollback: set false, all of it is inert except the reset button
+and its route, which follow `factorResetAvailable`
+(`factor-reset-availability.ts`): the club-wide two-factor module on, or the
+switch on.
 
 Browser-facing API routes treat an unexpected exception as operator-only
 diagnostic data: the complete error is sent to the structured logger, while the
@@ -2154,6 +2155,36 @@ The source of truth is `prisma/schema.prisma`. Key domains are:
   school's identity lives in. Added and linked but read by nothing yet — see
   "Organisations, and the school that is currently a person" below.
 
+#### Role preview (C15 #4812)
+
+A Full Admin can view admin as one access role, view only, behind
+`ADMIN_PREVIEW_LIVE` (`src/lib/admin-preview-release.ts`, which reads
+`ADMIN_HUBS_LIVE`). `readHonouredAdminPreview` in `src/lib/admin-preview.ts` is
+the only reader of the cookie. It honours one only for a Full Admin on a fresh
+read of their roles, and intersects the role's matrix with theirs, so a preview
+never widens the person behind it.
+
+- `requireAdmin` narrows the session it hands back to the previewed role and
+  refuses every write (any method but GET, HEAD and OPTIONS, plus the Xero
+  connect GETs) before the handler. The finance API guard does the same. The
+  preview control `/api/admin/preview-role` is the one exemption.
+- Both read the method and path through `readProxyStampedRequest`. The proxy
+  stamps them on every admin and finance route; an unstamped request fails
+  closed, except that `requireAdmin` still admits an explicit view-level read.
+- Any write outside those guards that decides admin, officer or kiosk standing
+  for itself calls `refuseWhilePreviewing` (`src/lib/admin-preview-refusal.ts`)
+  in the handler. `checkLodgeAuth` refuses every kiosk write itself.
+  `admin-preview-write-census.test.ts` fails on a handler that names a standing
+  helper without one.
+- Screens show controls for the previewed role at view level:
+  `effectiveAdminPermission` and its siblings in
+  `src/lib/effective-admin-permission.ts` on the server, the hooks in
+  `src/hooks/use-admin-area-edit-access.ts` and `useEffectiveIsFullAdmin` in
+  the browser. `admin-preview-page-census.test.ts` fails on an admin or finance
+  screen that passes the session's own roles to a role helper.
+- The admin layout shows the picker and the bar. The member and lodge layouts
+  show a one-line notice with Exit (`readPreviewNotice`).
+
 ### Member money journal (#4513)
 
 The journal records booking charges, payment receipts and card refunds alongside
@@ -2191,12 +2222,13 @@ those callers. Writers implement the existing advisory tiers
 read-only snapshot. See [deployment grants](../DEPLOYMENT.md#member-money-journal-grants-m1)
 and [lodge scoping](multi-lodge/lodge-scoping-contract.md#member-money-journal-4513).
 
-`XeroTaxOverrideMismatch` (#5208) is the GST-override pause: one club-wide row
-per Xero sync operation whose invoice came back holding other line tax than the
-journal's tax the app sent on it (`src/lib/xero-tax-override-safeguard.ts`).
-While any row has no `clearedAt`, new primary invoices are sent without line tax
-amounts; a finance officer clearing the rows (`clearedByMemberId`, `clearNote`)
-resumes them. Rows are written once; only the clear columns change. See
+`XeroTaxOverrideMismatch` (#5208, #5473) is the GST-override pause: one
+club-wide row per Xero sync operation whose document (a primary invoice, a
+supplementary invoice or an edit credit note, named by `documentRole`) came
+back holding other line tax than the journal's tax the app sent on it
+(`src/lib/xero-tax-override-safeguard.ts`). While any row has no `clearedAt`,
+all three kinds are sent without line tax amounts; a finance officer clearing
+the rows (`clearedByMemberId`, `clearNote`) resumes them. Rows are written once; only the clear columns change. See
 [Xero tax treatment](xero/ARCHITECTURE.md#tax-treatment) and
 [lodge scoping](multi-lodge/lodge-scoping-contract.md#xero-gst-override-pause-5208).
 
@@ -2903,7 +2935,9 @@ and level, and the sidebar still filters item by item through
 since #4797). That function answers an `ANY_ADMIN_ADMISSION_PATHS`
 entry with the same any-one-area rule `canOpenAdminPath` applies to the page, so
 a link and the page it opens cannot disagree (#3596); the fee console's OR rule
-still reaches the sidebar through its own `orAccess` flag. A finance-only administrator reaches the shell and
+still reaches the sidebar through its own `orAccess` flag. A page only a Full Admin
+may open is the registry's `fullAdminOnly`: the sidebar looks that flag up for
+the link's page and does not keep a second copy on the item. A finance-only administrator reaches the shell and
 Finance and nothing else, apart from the surfaces an owner decision opened to
 every administrator by name — the lodge names, the AI Diagnostics shell, and a
 read-only view of the club's currency and locale (#3596) — each pinned in the
@@ -3322,7 +3356,10 @@ database overlap guards. Annual rows independently record billing basis and
 proration policy per type. `FamilyGroup.billingMembershipId` is an explicit
 finance-owned recipient validated against active group members; membered groups
 without one are visible billing exceptions. Provider item/account codes remain
-Xero mappings. During the one-release bridge, entrance amount reads are
+Xero mappings. A type's hut-fee `XeroItemCodeMapping` rows are keyed to it
+with a cascading foreign key, so deleting or merging a type deletes them and a
+merge's target never inherits the source's codes (#5628). During the
+one-release bridge, entrance amount reads are
 schedule-first and use mapping amounts only as fallback. The admin settings
 page presents types as an ordered policy list; create/edit opens a dedicated
 editor for identity, behavior, allowed tiers, and Xero rule configuration, while
@@ -3719,7 +3756,7 @@ reference):
 ```mermaid
 flowchart TD
     Leader["app cron-leader<br/>(CRON_ENABLED=true)"]
-    Leader --> Q15["Every 15 min<br/>once-ever-alert-sweep, payment-recovery,<br/>internet-banking-hold-release, xero-waiting-invoice-reaper,<br/>late-capture-held-alert, credit-release-asks,<br/>duplicate-capture-kept-alert, combined-invoice-cover-release,<br/>xero-outbox, xero-operation-replay, xero-inbound-reconcile,<br/>xero-credit-note-outside-spend-mirror"]
+    Leader --> Q15["Every 15 min<br/>once-ever-alert-sweep, payment-recovery,<br/>internet-banking-hold-release, xero-waiting-invoice-reaper,<br/>late-capture-held-alert, credit-release-asks,<br/>duplicate-capture-kept-alert, combined-invoice-cover-release,<br/>stripe-balance-evidence, xero-outbox, xero-operation-replay, xero-inbound-reconcile,<br/>xero-credit-note-outside-spend-mirror"]
     Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry, bounce-mailbox"]
     Leader --> Q3h["Every 3 h<br/>additional-payment-reminders, confirm-pending,<br/>placeholder-guest-name-reminders, pre-arrival-reminders,<br/>purge-booking-requests, quote-expiry-reminders,<br/>school-attendee-confirmations, group-settlement-reaper,<br/>policy-exception-hold-reaper, hosting-coverage-reevaluation"]
     Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, booking-money-census,<br/>hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
@@ -3745,7 +3782,8 @@ flowchart TD
 | `late-capture-held-alert` | Every 15 minutes | Re-announce a card payment captured after its booking was cancelled and held for a treasurer's approval, while it is still waiting, when nobody has received its alert yet (#3635). A task of the payments cycle; the once-ever claim makes a delivered alert a no-op |
 | `credit-release-asks` | Every 15 minutes | Ask the member by card for credit that was released when a credit note was spent in Xero, record the card payment on the booking's own invoice, and close a request Xero shows paid (#4253, `INV-ADDPAY-045`, `INV-ADDPAY-046`). Raising a request is off until an operator sets the `CREDIT_RELEASE_ASK`/`WRITER` `XeroSyncCursor` row to `enabled: true`; releases from before that are asked for in audited batches only while the `BACKLOG` row is enabled too (`INV-ADDPAY-050`). A task of the payments cycle (`src/lib/payments-cron-runner.ts`) |
 | `duplicate-capture-kept-alert` | Every 15 minutes | Deliver an owed alert for a card payment kept on a paid or completed booking with no other payment the app counts as settling it and no record of which payment settled it, when a crash or a failed send left it undelivered (#4285, `INV-PAY-043`). A task of the payments cycle; tries a marker an hour after it was owed, re-judged first in one read-only snapshot (waiting only while a card refund that may take from this capture is in flight; who else holds money read the way an admin is told, so a capture behind a dead cancel or a duplicate refund that failed later is named; a booking cancelled since, told with the cancellation's recorded refund, a card refund read as the booking page reads it (not sent while a refund Stripe failed later is owed again; an organiser-card child's as its debt to the organiser's card) and a shortfall part as its hand-back task stands; every alert showing what the card still holds after card refunds), and the once-a-day cooldown still holds, so a send whose cooldown was claimed just before a crash waits about 24 hours |
-| `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
+| `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525), and each released child's own primary invoice's (#5478); then re-plans every primary invoice `ALREADY_COVERED` conflict with no successor. Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; oldest VOID operation first, at most 5,000 invoices a run, then at most 1,000 primary conflicts from a random start; a warning when either is capped or a release or re-plan fails; changes nothing in Xero |
+| `stripe-balance-evidence` | Every 15 minutes | Read the club's Stripe balance transactions and payouts and store them as evidence for the Stripe clearing report and the later fee and payout postings (#5069, `INV-INT-049`): every page from 7 days before the newest stored transaction, each payout created in that window, and a fresh read of each payout still pending or in transit. Reads Stripe before any write; stores each transaction once (insert-only) and moves a payout's status only forward. Runs nothing when Stripe is not configured; a read Stripe refuses (the warning quotes Stripe's message) or one past its 4-minute budget is a warning, not a failure, and writes nothing. The last task of the payments cycle; changes nothing in Stripe |
 | `waitlist-processor` | Every 30 minutes | Expire offers and advance waitlist |
 | `email-retry` | Every 30 minutes | Sweep the owed notices (capped per run, #5433), then retry failed email sends |
 | `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, over IMAP and TLS, apply each standard delivery status notification about an email the app sent to that address, mark each bounce report it handled as read, and count other mail without opening it (#5517, `INV-INT-048`); SKIPPED with no mailbox |
@@ -3760,7 +3798,7 @@ flowchart TD
 | `xero-bank-refund-void-follow-up` | Daily | Right after the link cleanup: undo each voided bank-transfer refund note and put it back on the refund list (#4162; report-only until `XERO_ENABLE_BANK_REFUND_VOID_WRITES=true`) |
 | `xero-reconciliation-report` | Daily | Send the Xero reconciliation report |
 | `xero-credit-sync-check` | Daily | Reconcile BookingApp's stamped applied credit against Xero's live invoice allocations and warn admins on drift with the exact amount (#2501); read-only, self-throttled |
-| `xero-cash-credit-refresh` | Daily (in the credit-sync check's slot) | Refresh the snapshot of unallocated Xero overpayments and prepayments the finance queue shows (#5204); reads Xero, writes only that snapshot, and a failed read changes nothing |
+| `xero-cash-credit-refresh` | Daily 02:50 (own Sentry monitor, after the credit-sync check) | Refresh the snapshot of unallocated Xero overpayments and prepayments the finance queue shows (#5204); reads Xero, writes only that snapshot, and a failed read changes nothing |
 | `finance-daily-sync` | Daily when the finance dashboard module is enabled | Refresh finance report/invoice/balance snapshots from the operational Xero connection |
 | `data-pruning` | Daily | Prune expired tokens/logs and idle login-throttle rows, and run audit retention |
 | `draft-cleanup` | Daily | Delete expired draft bookings; leave out and report any that financial history names (`INV-MONEY-043`) |

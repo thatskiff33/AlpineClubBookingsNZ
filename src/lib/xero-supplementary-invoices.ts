@@ -15,13 +15,13 @@ import {
 import { prisma } from "./prisma";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
-import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
-import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised, readOrganiserExtraState } from "@/lib/organiser-extra-state";
+import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoice-notices";
+import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised } from "@/lib/organiser-extra-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
-import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { asRecord } from "@/lib/xero-json";
+import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import {
   buildXeroIdempotencyKey,
@@ -47,6 +47,7 @@ import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { queueWaitingPaidAnotherWayNote } from "@/lib/paid-another-way-receipt-note";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { isCalendarDate } from "@/lib/club-time";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import {
@@ -60,7 +61,9 @@ import {
 } from "@/lib/xero-modification-line-items";
 import type { ClubFormat } from "@/lib/club-format";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
+import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
+import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
 export async function createXeroSupplementaryInvoice(params: {
   bookingId: string;
@@ -149,6 +152,8 @@ export async function createXeroSupplementaryInvoice(params: {
   // non-positive net belongs to the credit-note paths, so complete the
   // operation as skipped rather than billing a gross fee the member never paid.
   const netAmountCents = priceDiffCents + changeFeeCents;
+  // #5749 (`INV-MONEY-001`): refused before anything is sent. The payment link's builder refuses a fraction of a cent, and by then Xero holds the payment.
+  if (!Number.isSafeInteger(netAmountCents)) throw new Error(`Supplementary invoice net amount must be whole cents, got ${netAmountCents}`);
   if (netAmountCents <= 0) {
     if (syncOperation) {
       await completeXeroSyncOperation(syncOperation, {
@@ -235,7 +240,6 @@ export async function createXeroSupplementaryInvoice(params: {
   // exactly to the net charge by construction (the #1163 exact-total rule).
   if (!itemised.lineItems && priceDiffCents !== 0) {
     const lineMapping = refundMapping ?? incomeMapping;
-    const lineCode = lineMapping.code ?? "200";
     const li: LineItem = {
       /**
        * #3193: WHY THE MEMBER IS BEING ASKED TWICE, on the document itself.
@@ -254,11 +258,8 @@ export async function createXeroSupplementaryInvoice(params: {
       quantity: 1,
       unitAmount: priceDiffCents / 100,
       ...xeroLineTax(taxRendering),
+      ...hutFeeMappingLineCodes(lineMapping),
     };
-    if (lineMapping.itemCode) li.itemCode = lineMapping.itemCode;
-    if (!lineMapping.itemCode || lineCode !== "200" || lineMapping.codeExplicitlyConfigured) {
-      li.accountCode = lineCode;
-    }
     lineItems.push(li);
   }
 
@@ -311,21 +312,6 @@ export async function createXeroSupplementaryInvoice(params: {
   const supplementaryInvoiceIssueDate =
     keptCaptureOn ?? xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
 
-  const buildInvoice = (resolvedContactId: string): Invoice => ({
-    type: Invoice.TypeEnum.ACCREC,
-    contact: { contactID: resolvedContactId },
-    lineItems,
-    date: supplementaryInvoiceIssueDate,
-    dueDate: supplementaryInvoiceDueDate,
-    reference: organiserBilling
-      ? `Group place ${storedShortBookingId(bookingId)} extra (combined invoice: ${originalInvoiceId})`
-      : shortfallReviewTaskId
-      ? `Further supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`
-      : `Supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`,
-    status: Invoice.StatusEnum.AUTHORISED,
-    lineAmountTypes: taxRendering.lineAmountTypes,
-  });
-
   // #3193: a second ask is anchored on the review task whose share it bills, so
   // the link it writes cannot be mistaken for the booking change's own invoice
   // by any of the reads that decide whether one is already going out.
@@ -341,6 +327,25 @@ export async function createXeroSupplementaryInvoice(params: {
     priceDiffCents,
     changeFeeCents,
   });
+  // #5473: planned against the journal before it is sent, as the primary invoice is (#5208): a COVERED plan's lines carry the journal's GST unless paused.
+  const manifestRequest = { bookingId, legacyKey: invoiceIdempotencyKey, lines: lineItems, taxRendering, priceLines: itemised.record, itemisedShareTaskIds: itemised.itemisedShareTaskIds,
+    anchor: shortfallReviewTaskId ? { kind: "SECOND_ASK" as const, modificationId: bookingModificationId, taskId: shortfallReviewTaskId } : { kind: "MODIFICATION" as const, modificationId: bookingModificationId } };
+  const send = await planXeroLineTaxSend(invoiceIdempotencyKey, lineItems, (taxOverrides) => planSupplementaryInvoiceLines({ ...manifestRequest, taxOverrides }));
+  const buildInvoice = (resolvedContactId: string): Invoice => ({
+    type: Invoice.TypeEnum.ACCREC,
+    contact: { contactID: resolvedContactId },
+    lineItems: send.lines,
+    date: supplementaryInvoiceIssueDate,
+    dueDate: supplementaryInvoiceDueDate,
+    reference: organiserBilling
+      ? `Group place ${storedShortBookingId(bookingId)} extra (combined invoice: ${originalInvoiceId})`
+      : shortfallReviewTaskId
+      ? `Further supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`
+      : `Supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`,
+    status: Invoice.StatusEnum.AUTHORISED,
+    lineAmountTypes: taxRendering.lineAmountTypes,
+  });
+
   /**
    * EVERY QUEUED SUPPLEMENTARY INVOICE KEEPS ITS QUEUED PAYLOAD (#3193 fix
    * round for a second ask; #3641 review round for all of them).
@@ -434,6 +439,7 @@ export async function createXeroSupplementaryInvoice(params: {
   }
 
   let createdInvoiceId: string;
+  let billedLines: LineItem[] = [];
   let sentPayment: { paymentId: string; key: string; reference: string; bankCode: string } | null = null; // #4525: once Xero returns its id
   try {
     const response = await retryXeroWriteWithContactRepair({
@@ -474,6 +480,10 @@ export async function createXeroSupplementaryInvoice(params: {
       throw new Error("Failed to create supplementary Xero invoice");
     }
     createdInvoiceId = created.invoiceID;
+    billedLines = created.lineItems ?? [];
+    // #5473: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
+    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: created.invoiceID,
+      invoiceNumber: created.invoiceNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: billedLines, earlierAttempts: send.earlierAttempts });
 
     let paymentResponseBody: XeroPayment | null = null;
     let paymentError: unknown = null;
@@ -546,26 +556,9 @@ export async function createXeroSupplementaryInvoice(params: {
       );
     }
 
-    if (organiserBilling) {
-      // F4: a cancel or reduction may already have reserved a waiver of this
-      // invoice while it was queued. The organiser is told only what is still
-      // owed after it, and nothing at all when the waiver covers the invoice.
-      const extras = await readOrganiserExtraState(prisma, bookingId);
-      const waivedCents = extras.invoices.find((row) => row.modificationId === bookingModificationId)?.waivedCents ?? 0;
-      const dueCents = netAmountCents - waivedCents;
-      if (dueCents > 0) {
-        const place = bookingOwner(booking).member;
-        await sendGroupOrganiserExtraInvoiceEmail({
-          billing: organiserBilling,
-          bookingModificationId,
-          invoiceId: created.invoiceID,
-          invoiceNumber: created.invoiceNumber,
-          amountCents: dueCents,
-          placeName: `${place.firstName} ${place.lastName}`.trim(),
-          modificationType: bookingModification?.modificationType ?? "BATCH_MODIFY",
-        }, params.format);
-      }
-    }
+    // Who is told this invoice's number: the organiser (#4299) or an Internet Banking member (#5528).
+    await sendSupplementaryInvoiceNotices({ booking, organiserBilling, bookingModificationId, bookingModification, netAmountCents,
+      invoice: { invoiceID: createdInvoiceId, invoiceNumber: created.invoiceNumber }, requestedRecordPayment }, params.format);
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {
@@ -605,10 +598,7 @@ export async function createXeroSupplementaryInvoice(params: {
                 xeroObjectId: paymentResponseBody.paymentID,
                 xeroObjectNumber: paymentResponseBody.invoiceNumber ?? null,
                 role: "SUPPLEMENTARY_INVOICE_PAYMENT",
-                metadata: {
-                  invoiceId: created.invoiceID,
-                  amountCents: netAmountCents,
-                },
+                metadata: invoicePaymentLinkMetadata({ invoiceId: created.invoiceID, amountCents: netAmountCents }),
               },
             ]
           : []),
@@ -621,18 +611,9 @@ export async function createXeroSupplementaryInvoice(params: {
 
   // #4525 (ALP-436): what this invoice bills of the journal, recorded once the
   // operation has completed. Never throws; nothing about the send changes.
-  await recordSupplementaryInvoiceManifest({
-    bookingId,
-    anchor: shortfallReviewTaskId
-      ? { kind: "SECOND_ASK", modificationId: bookingModificationId, taskId: shortfallReviewTaskId }
-      : { kind: "MODIFICATION", modificationId: bookingModificationId },
-    legacyKey: invoiceIdempotencyKey,
-    lines: lineItems,
-    taxRendering,
-    priceLines: itemised.record,
-    itemisedShareTaskIds: itemised.itemisedShareTaskIds,
-    providerInvoiceId: createdInvoiceId,
-  });
+  // #5473: re-planned under the mode the send used (none when no plan was made), held to what was sent and returned.
+  await recordSupplementaryInvoiceManifest({ ...manifestRequest, taxOverrides: send.taxOverrides, sentLines: send.lines, billedLines,
+    earlierAttempts: send.earlierAttempts, providerInvoiceId: createdInvoiceId });
 
   // #3924 round 8 (owner, 8 Oct 2026: "Raise a refund note for all";
   // `INV-PAY-122`): this invoice may be the receipt of a late card charge

@@ -1,5 +1,5 @@
 import { PAYMENTS_CRON_SENTRY_MONITOR_SLUG } from "@/lib/payments-cron-jobs";
-import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
+import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 /**
  * THE CLUB'S CIVIL-TIME ZONE FOR EVERY SCHEDULED JOB (CT-5, #2869; epic #2988).
@@ -249,6 +249,7 @@ export async function register() {
           never `declaration.raw`, which is operator text.
         */
         const { default: logger } = await import("./lib/logger");
+        const { adminHref } = await import("./lib/admin-hubs");
         logger.info(
           {
             scope: "environment-role",
@@ -259,11 +260,11 @@ export async function register() {
           },
           `This installation is running as a COPY: its environment role is NON_PRODUCTION, decided by ${
             resolution.decidedBy === "database-safer-override"
-              ? "the safer override in this database, which an administrator switched on — it can be switched off again at /admin/environment"
+              ? `the safer override in this database, which an administrator switched on — it can be switched off again at ${adminHref("environment")}`
               : "this deployment's own APP_ENVIRONMENT_ROLE=non-production setting"
           }. Application email to members and writes to the club's real Xero organisation are held back on a copy rather than sent. If this IS the club's live site then that answer is wrong: ${
             resolution.decidedBy === "database-safer-override"
-              ? "switch the safer override off at /admin/environment"
+              ? `switch the safer override off at ${adminHref("environment")}`
               : "set APP_ENVIRONMENT_ROLE=production in this deployment's environment and restart"
           }. See docs/guides/environment-role.md.`,
         );
@@ -363,7 +364,6 @@ export async function register() {
     let isXeroLinkCleanupCronRunning = false;
     let isXeroReportCronRunning = false;
     let isXeroReplayCronRunning = false;
-    let isXeroCreditSyncCronRunning = false;
     let isPaymentsCronRunning = false;
     let isWaitlistCronRunning = false;
 
@@ -640,41 +640,22 @@ export async function register() {
     // BookingApp's stamped applied credit against Xero's live invoice
     // allocations and warns admins on drift. Read-only, fail-safe, and
     // internally throttled to ~daily, so a mid-cycle overlap simply skips.
-    cron.default.schedule("45 2 * * *", async () => {
-      if (isXeroCreditSyncCronRunning) {
-        logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Already running, skipping");
-        return;
-      }
-      isXeroCreditSyncCronRunning = true;
-      logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Reconciling BookingApp credit against Xero allocations");
+    const { scheduleDailyXeroTask } = await import("./lib/xero-daily-cron");
+    const dailyXeroDeps = { cron, Sentry, logger, reportCronError, timezone: cronTimeZone(), monitorConfig: sentryCronMonitorConfig };
+    scheduleDailyXeroTask(dailyXeroDeps, {
+      task: "credit-sync", schedule: "45 2 * * *", resultKey: "creditSyncCheck",
+      name: "Xero credit-sync check", starting: "Reconciling BookingApp credit against Xero allocations",
+      failure: "Error in the Xero credit-sync check",
+    });
 
-      const checkInId = Sentry.captureCheckIn(
-        { monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "in_progress" },
-        sentryCronMonitorConfig("45 2 * * *", { checkinMargin: 10, maxRuntime: 30 })
-      );
-
-      try {
-        const { runXeroCronTaskList } = await import(
-          "./lib/xero-cron-runner"
-        );
-        const result = await runXeroCronTaskList(["credit-sync", "cash-credits"], { taskLabel: "credit-sync" });
-        logger.info(
-          { job: XERO_CRON_JOB_NAMES["credit-sync"], result: result.creditSyncCheck, cashCredits: result.cashCreditRefresh },
-          "Xero credit-sync check complete"
-        );
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "ok" });
-      } catch (err) {
-        reportCronError({ tag: XERO_CRON_JOB_NAMES["credit-sync"], err, message: "Error in the Xero credit-sync check or cash-credit refresh" });
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "error" });
-      } finally {
-        isXeroCreditSyncCronRunning = false;
-      }
-    }, { timezone: cronTimeZone() });
-
-    logger.info(
-      { job: XERO_CRON_JOB_NAMES["credit-sync"] },
-      `Scheduled Xero credit-sync check (daily at 2:45 AM ${cronTimeZone()})`
-    );
+    // #5204, #5359: the finance queue's snapshot of unallocated Xero
+    // overpayments and prepayments, five minutes later under its own Sentry
+    // monitor, so a failed or slow Xero read alerts under its own name.
+    scheduleDailyXeroTask(dailyXeroDeps, {
+      task: "cash-credits", schedule: XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, resultKey: "cashCreditRefresh",
+      name: "Xero overpayment and prepayment refresh", starting: "Refreshing unallocated Xero overpayments and prepayments",
+      failure: "Error refreshing Xero overpayments and prepayments",
+    });
 
     // Xero outbox and replay workers (every 15 minutes)
     cron.default.schedule("*/15 * * * *", async () => {

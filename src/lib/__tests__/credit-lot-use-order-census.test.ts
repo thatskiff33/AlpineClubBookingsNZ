@@ -69,6 +69,9 @@ const LOT_USE_READERS: Record<string, string> = {
     "the one lot loader: the allocation engine plans from it (`gatherAppliedCreditLots`), and the " +
     "early warning (#4220) replays the engine's fill from it, so this order decides which note is " +
     "allocated, what is minted, and which spent note a booking's credit lands on.",
+  "src/lib/member-money/internal/credit-posting.ts > creditRowsInUseOrder":
+    "#4517 (M5b): the credit doors read lots and applied rows in this order, then take each lot's " +
+    "journal remaining. The same order the allocation engine uses, so the journal spends the lot it would.",
 };
 
 /**
@@ -79,6 +82,9 @@ const LOT_USE_READERS: Record<string, string> = {
  */
 const LOT_ORDER_CONSUMERS = ["planAppliedCreditAllocation", "fillLotsInOrder", "freeCreditLots"] as const;
 const LOT_ORDER_CONSUMER_CALLS: Record<string, string> = {
+  "fillLotsInOrder @ src/lib/own-money-receipt-recovery.ts > recoverOwnMoneyReceipt":
+    "#5527: the receipt withdrawal replays the engine's fill, over lots from loadFreeCreditLots and the engine's own " +
+    "draw (engineDrawCentsByMember), to tell whether the engine will take any of the receipt lot.",
   "planAppliedCreditAllocation @ src/lib/xero-applied-credit-allocation.ts > allocateAppliedCreditForBooking":
     "the engine's one plan, fed by gatherAppliedCreditLots (checked below), which reads through loadFreeCreditLots.",
   "fillLotsInOrder @ src/lib/xero-applied-credit-plan.ts > planAppliedCreditAllocation":

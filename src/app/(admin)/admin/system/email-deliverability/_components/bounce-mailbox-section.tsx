@@ -1,7 +1,7 @@
 "use client";
 
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { useState } from "react";
-import { useSession } from "next-auth/react";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
@@ -15,9 +15,12 @@ import { Radio } from "@/components/ui/radio";
 import { SecretInput } from "@/components/ui/secret-input";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
-import { isFullAdmin } from "@/lib/access-roles";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+  useSectionEditState,
+} from "@/hooks/use-section-edit-state";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -45,6 +48,9 @@ const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 const SIGN_IN_ENDPOINT = "/api/admin/email-bounce-mailbox/sign-in";
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
+// A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
+export const BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the bounce mailbox settings. Support view access is required. Refresh the page to see the latest permissions.";
 
 const EMPTY_DRAFT: Draft = {
   host: "",
@@ -197,9 +203,9 @@ function BounceMailboxPasswordFields({ draft, setDraft, status, editing }: Draft
  */
 export function BounceMailboxSection() {
   const canEditSupport = useAdminAreaEditAccess("support");
-  const { data: session } = useSession();
+  const effectiveFullAdmin = useEffectiveIsFullAdmin();
   const canEdit =
-    canEditSupport === undefined ? undefined : canEditSupport && Boolean(session?.user && isFullAdmin(session.user));
+    canEditSupport === undefined ? undefined : canEditSupport && effectiveFullAdmin;
   const [status, setStatus] = useState<BounceMailboxStatus | null>(null);
   const [confirmingTurnOff, setConfirmingTurnOff] = useState(false);
   const [turningOff, setTurningOff] = useState(false);
@@ -212,7 +218,9 @@ export function BounceMailboxSection() {
     initial: EMPTY_DRAFT,
     load: async (signal) => {
       const res = await fetch(ENDPOINT, { signal });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK);
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
+      }
       const payload = (await res.json()) as BounceMailboxStatus;
       setStatus(payload);
       return toDraft(payload);
@@ -253,12 +261,12 @@ export function BounceMailboxSection() {
     setTurningOff(true);
     try {
       const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
       section.setSuccess("Bounce reading turned off and the saved password or sign-in removed.");
     } catch (err) {
-      turnOffFailure.fail(refusalMessageOr(err, TURN_OFF_FALLBACK));
+      turnOffFailure.fail(saveErrorMessage(err, TURN_OFF_FALLBACK));
     } finally {
       setTurningOff(false);
     }
@@ -286,13 +294,13 @@ export function BounceMailboxSection() {
           ...(current.clientSecret ? { clientSecret: current.clientSecret } : {}),
         }),
       });
-      if (!res.ok) throw await apiRefusalFromResponse(res, SIGN_IN_FALLBACK);
+      if (!res.ok) throw await saveRefusalFromResponse(res, SIGN_IN_FALLBACK);
       const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
       if (new URL(authorizationUrl).protocol !== "https:") throw new Error(SIGN_IN_FALLBACK);
       markSignInStarted();
       window.location.assign(authorizationUrl);
     } catch (err) {
-      signInFailure.fail(refusalMessageOr(err, SIGN_IN_FALLBACK));
+      signInFailure.fail(saveErrorMessage(err, SIGN_IN_FALLBACK));
       setStartingSignIn(false);
     }
   }

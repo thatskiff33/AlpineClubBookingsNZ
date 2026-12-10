@@ -24,10 +24,10 @@ export function LodgeRules({
     <div className="display-lodge-rules">
       {docs.map((doc) => (
         <section key={doc.title} className="display-rules-doc display-card">
-          <h4 className="display-card-title">
+          <h2 className="display-card-title">
             <span className="display-card-icon">›</span>
             {doc.title}
-          </h4>
+          </h2>
           <div
             className="display-rules-body"
             // Sanitised upstream (getSanitizedLodgeInstructions → serialiser).

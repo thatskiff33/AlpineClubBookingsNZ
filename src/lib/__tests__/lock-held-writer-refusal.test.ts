@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // The writers import the app client; these tests hand every writer its own db.
 vi.mock("@/lib/prisma", () => ({ prisma: {}, default: {} }));
@@ -41,8 +42,9 @@ type Lookup = (args: { where?: Record<string, unknown> }) => unknown;
 function fakeDb(options: { globalHeld: boolean; heldLodges: readonly string[]; lookups: Record<string, Lookup> }) {
   const touched: string[] = [];
   const lodgeProbes: string[] = [];
-  const $queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    const sql = strings.join("?");
+  const $queryRaw = vi.fn(async (strings: TemplateStringsArray, ...nested: unknown[]) => {
+    // The held checks pass their key as a nested `Prisma.sql` fragment.
+    const { sql, values } = Prisma.sql(strings, ...(nested as Prisma.Sql[]));
     if (sql.includes("pg_locks") && sql.includes("hashtextextended")) {
       lodgeProbes.push(String(values[0]));
       return [{ held: options.heldLodges.includes(String(values[0])) }];

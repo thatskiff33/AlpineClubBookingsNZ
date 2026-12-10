@@ -1,8 +1,8 @@
 "use client";
+import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { useState, useEffect, useCallback } from "react";
 import {
   Card,
@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import {
   Dialog,
@@ -45,7 +46,6 @@ import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
   useAdminAreaEditAccess,
 } from "@/hooks/use-admin-area-edit-access";
-import { isFullAdmin } from "@/lib/access-roles";
 import {
   DELETION_APPROVAL_RELEASED_DISCLOSURE,
   DELETION_APPROVAL_RELEASED_LEAD,
@@ -151,16 +151,13 @@ export default function DeletionRequestsClient({
   // to rejection, on a path where future bookings may already have been
   // cancelled. The route requires Full Admin (403 otherwise) and stays the
   // authority; hiding the control for everyone else keeps the UI honest.
-  const { data: session } = useSession();
-  const canReleaseApprovalClaim = session?.user
-    ? isFullAdmin(session.user)
-    : false;
+  const canReleaseApprovalClaim = useEffectiveIsFullAdmin();
   const [statusFilter, setStatusFilter] = useState("PENDING");
   // INV-OPS-020: each list pages through the shared hook, so a status change
   // returns both to page 1 and a slower read for a page left behind never
   // replaces the one shown. The page stays in memory, as the filter does.
   const requestsPage = useAdminQueuePage({ filterKey: statusFilter });
-  const { page, setPage, receive, beginLoad } = requestsPage;
+  const { page, setPage, receive, fail, beginLoad } = requestsPage;
   const adminInitiatedPage = useAdminQueuePage({ filterKey: statusFilter });
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -187,7 +184,7 @@ export default function DeletionRequestsClient({
   const [reviewNote, setReviewNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async ({ afterRecordedDecision = false } = {}) => {
     const isCurrent = beginLoad();
     setLoading(true);
     setError(null);
@@ -205,12 +202,13 @@ export default function DeletionRequestsClient({
       return true;
     } catch {
       if (!isCurrent()) return true;
-      setError("Failed to load deletion requests.");
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail("Failed to load deletion requests.", { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, statusFilter, page]);
+  }, [beginLoad, fail, receive, statusFilter, page]);
 
   useEffect(() => {
     fetchRequests();
@@ -262,7 +260,7 @@ export default function DeletionRequestsClient({
       message: recoveryBase,
     });
     setRecoveryAttentionVersion((version) => version + 1);
-    const refreshed = await fetchRequests();
+    const refreshed = await fetchRequests({ afterRecordedDecision: true });
     // The refresh outcome belongs in the durable recovery, not the ordinary
     // action region, so it cannot steal focus from this warning.
     setError(null);
@@ -372,7 +370,7 @@ export default function DeletionRequestsClient({
             message: recoveryBase,
           });
           setRecoveryAttentionVersion((version) => version + 1);
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           setError(null);
           setDeletionRecovery((current) =>
             current
@@ -418,7 +416,7 @@ export default function DeletionRequestsClient({
             `${String(body.error)}${cancelledCopy}${
               refreshed
                 ? ""
-                : " The deletion queue could not be refreshed, so reload the page before deciding it."
+                : " The deletion queue could not be refreshed, so use Try again or reload the page before deciding it."
             }`,
           );
           return;
@@ -516,7 +514,7 @@ export default function DeletionRequestsClient({
             message: recoveryBase,
           });
           setRecoveryAttentionVersion((version) => version + 1);
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           // The refresh outcome is folded into the durable recovery below; do
           // not duplicate it in the ordinary action region or steal focus.
           setError(null);
@@ -617,7 +615,7 @@ export default function DeletionRequestsClient({
       them.
     </AdminViewOnlySectionBanner>
   );
-
+  const shownData = requestsPage.rowsFor(data);
   return (
     <div>
       {viewOnlyBanner}
@@ -638,7 +636,7 @@ export default function DeletionRequestsClient({
             <div>
               <CardTitle headingLevel={2}>Member self-service requests</CardTitle>
               <CardDescription>
-                {data ? `${data.total} total` : "Loading..."}
+                {requestsPage.loadError ? null : requestsPage.total === null ? "Loading..." : `${requestsPage.total} total`}
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
@@ -732,18 +730,27 @@ export default function DeletionRequestsClient({
               ) : undefined
             }
           />
-          {loading && (
+          {/* #5361: a failed read is said in place of the rows, with Try again. */}
+          {requestsPage.loadError && (
+            <AdminLoadError
+              title="Deletion requests could not be loaded"
+              message={requestsPage.loadError}
+              onRetry={() => fetchRequests()}
+              data-testid="deletion-requests-load-error"
+            />
+          )}
+          {!requestsPage.loadError && loading && (
             <p className="text-sm text-muted-foreground py-4">Loading...</p>
           )}
-          {!loading && data && data.requests.length === 0 && (
+          {!requestsPage.loadError && !loading && shownData && shownData.requests.length === 0 && (
             <p className="text-sm text-muted-foreground py-4">
               No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
               deletion requests.
             </p>
           )}
-          {!loading && data && data.requests.length > 0 && (
+          {!requestsPage.loadError && !loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
-              {data.requests.map((req) => {
+              {shownData.requests.map((req) => {
                 // #2627: a request whose started approval was released is
                 // PENDING again, but it is NOT an ordinary pending request — an
                 // approval may already have cancelled the member's future
@@ -1120,7 +1127,7 @@ function AdminInitiatedDeletionSection({
   /** Owned by the parent, whose status filter and Reset drive it. */
   queuePage: ReturnType<typeof useAdminQueuePage>;
 }) {
-  const { page, receive, beginLoad } = queuePage;
+  const { page, receive, fail, beginLoad } = queuePage;
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("membership");
   const [data, setData] = useState<LifecycleApiResponse | null>(null);
@@ -1159,11 +1166,12 @@ function AdminInitiatedDeletionSection({
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setError("Failed to load admin-initiated deletion requests.");
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail("Failed to load admin-initiated deletion requests.");
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, statusFilter, page]);
+  }, [beginLoad, fail, receive, statusFilter, page]);
 
   useEffect(() => {
     fetchRequests();
@@ -1242,7 +1250,7 @@ function AdminInitiatedDeletionSection({
   // renderer speaks PENDING, so translate before rendering.
   const renderStatus = (status: string) =>
     statusBadge(status === "REQUESTED" ? "PENDING" : status);
-
+  const shownData = queuePage.rowsFor(data);
   return (
     <Card>
       <CardHeader>
@@ -1251,7 +1259,7 @@ function AdminInitiatedDeletionSection({
           Permanent hard-delete requests raised by an admin from a member
           record. A different admin must approve or reject each request.
           Filtered by the status selector above.
-          {data ? ` ${data.total} total` : ""}
+          {queuePage.loadError || queuePage.total === null ? "" : ` ${queuePage.total} total`}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -1272,16 +1280,27 @@ function AdminInitiatedDeletionSection({
             ) : undefined
           }
         />
-        {loading && <p className="text-sm text-muted-foreground py-4">Loading...</p>}
-        {!loading && data && data.requests.length === 0 && (
+        {/* #5361: as the self-service queue above. */}
+        {queuePage.loadError && (
+          <AdminLoadError
+            title="Admin-initiated deletion requests could not be loaded"
+            message={queuePage.loadError}
+            onRetry={() => fetchRequests()}
+            data-testid="admin-initiated-deletion-requests-load-error"
+          />
+        )}
+        {!queuePage.loadError && loading && (
+          <p className="text-sm text-muted-foreground py-4">Loading...</p>
+        )}
+        {!queuePage.loadError && !loading && shownData && shownData.requests.length === 0 && (
           <p className="text-sm text-muted-foreground py-4">
             No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
             admin-initiated deletion requests.
           </p>
         )}
-        {!loading && data && data.requests.length > 0 && (
+        {!queuePage.loadError && !loading && shownData && shownData.requests.length > 0 && (
           <div className="divide-y">
-            {data.requests.map((req) => {
+            {shownData.requests.map((req) => {
               const isOwnRequest =
                 req.requestedByMemberId === sessionMemberId;
               const isUnconfirmed = unconfirmedRequestId === req.id;

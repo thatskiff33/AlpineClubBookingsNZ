@@ -9,9 +9,11 @@ import {
 } from "@/hooks/use-admin-area-edit-access";
 import { useClubFormat } from "@/components/club-format-provider";
 import { MoneyInput } from "@/components/ui/money-input";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * THE MONTHLY DIAGNOSTICS BUDGET, shown and edited (AID-7, #2378, owner decision 3).
@@ -72,6 +74,11 @@ type BudgetState =
  * A leading "$" is tolerated because people paste one; everything after that is
  * the canonical exact parser's job (#2685), which is also what refuses "12.005"
  * outright rather than quietly deciding which cent the person meant.
+ *
+ * THE PARSE IS DELIBERATELY UNCHANGED BY #5748, which changed wording only:
+ * one leading literal "$" is stripped for EVERY club, whatever its currency,
+ * because what is parsed must not change. The label and the refusal name the
+ * club's currency; this line does not.
  */
 function normalizeBudgetDraft(value: string): string {
   return value.trim().replace(/^\$/, "");
@@ -187,7 +194,7 @@ export function DiagnosticsBudgetCard({
           off.
         </p>
         <p className="mt-2">
-          <Link className="underline" href="/admin/modules">
+          <Link className="underline" href={adminHref("modules")}>
             Open Feature modules
           </Link>
         </p>
@@ -232,7 +239,7 @@ export function DiagnosticsBudgetCard({
       // parser sees it, so it is not listed; a thousands separator and a leading
       // zero are refused and were previously unexplained (#2685 review).
       setSaveError(
-        "Enter an amount in dollars and cents, for example 25.00 — no thousands separator or leading zero.",
+        invalidAmountMessage(format, { refuses: "no thousands separator or leading zero" }),
       );
       return;
     }
@@ -294,7 +301,7 @@ export function DiagnosticsBudgetCard({
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
           <label htmlFor={inputId} className="font-medium">
-            Monthly budget
+            {amountFieldLabel("Monthly budget", format)}
           </label>
           <MoneyInput
             id={inputId}

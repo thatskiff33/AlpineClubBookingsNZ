@@ -9,6 +9,7 @@
  * now use `useAutoLoadOncePerOpening`.
  */
 
+import * as React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,6 +29,46 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 vi.mock("@/components/club-time-provider", () => ({
   useClubTime: () => ({ instantDateTime: () => "a date" }),
 }));
+
+// The design-system Select as a native <select>, named by its trigger's label,
+// so a save can make a real change first (#5735: an unchanged form cannot save).
+vi.mock("@/components/ui/select", () => {
+  const SelectTrigger = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
+  const Select = ({
+    value,
+    onValueChange,
+    children,
+  }: {
+    value?: string;
+    onValueChange?: (value: string) => void;
+    children?: React.ReactNode;
+  }) => {
+    const trigger = React.Children.toArray(children).find(
+      (child): child is React.ReactElement<{ "aria-label"?: string }> =>
+        React.isValidElement(child) && child.type === SelectTrigger,
+    );
+    return (
+      <select
+        aria-label={trigger?.props["aria-label"]}
+        value={value}
+        onChange={(event) => onValueChange?.(event.target.value)}
+      >
+        {children}
+      </select>
+    );
+  };
+  return {
+    Select,
+    SelectTrigger,
+    SelectContent: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+    SelectValue: () => null,
+    SelectItem: ({ value, children }: { value: string; children?: React.ReactNode }) => (
+      <option value={value}>{children}</option>
+    ),
+    SelectGroup: ({ children }: { children?: React.ReactNode }) => <optgroup>{children}</optgroup>,
+    SelectLabel: ({ children }: { children?: React.ReactNode }) => <option disabled>{children}</option>,
+  };
+});
 
 import { MappingsPanel } from "../mappings-panel";
 
@@ -136,6 +177,27 @@ describe("MappingsPanel — auto-load runs once per opening (#5203)", () => {
     expect(mappingsRequests()).toBe(1);
   });
 
+  it("Refresh retries a failed load when the admin has opened editing on nothing", async () => {
+    // A refresh pressed while editing keeps the unsaved edits by not reading
+    // the saved mappings again (#5753). With nothing loaded there are no edits
+    // to keep, and Refresh is the only retry on screen.
+    render(panel(true));
+    await screen.findByText("Xero is unreachable");
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mappings" }));
+    mockFetchJson.mockImplementation(async (url: string) =>
+      url.startsWith(MAPPINGS_URL) ? { goodwillWriteOffs: { code: "429", itemCode: null } } : referenceRead(url),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Xero reference data" }));
+
+    // The saved mappings are read and shown, and the editor that had nothing in it is closed.
+    await screen.findByText("429");
+    expect(mappingsRequests()).toBe(2);
+    expect(screen.queryByText("Xero is unreachable")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit Mappings" })).toBeTruthy();
+  });
+
   it("disconnecting and reconnecting Xero loads again after a failed load", async () => {
     const { rerender } = render(panel(true));
     await screen.findByText("Xero is unreachable");
@@ -183,5 +245,65 @@ describe("MappingsPanel — auto-load runs once per opening (#5203)", () => {
     await settle();
     // Once the first read settles the reopened section loads once, not in a loop.
     expect(mappingsRequests()).toBe(2);
+  });
+});
+
+describe("MappingsPanel — a deleted membership type's item-code cell is never sent back (#5628)", () => {
+  const ITEM_CODES_URL = "/api/admin/xero/item-code-mappings";
+  const LIVE_CELL = "type-full_WINTER_ADULT";
+  // A cell of a type the grid does not show: deleted, or merged into another.
+  const GONE_CELL = "type-gone_WINTER_ADULT";
+  const storedCells = {
+    [LIVE_CELL]: { itemCode: "HUT-FULL" },
+    [GONE_CELL]: { itemCode: "HUT-GONE" },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.startsWith(MAPPINGS_URL)) return {};
+      // Both the load and the save's answer carry the gone type's cell.
+      if (url.startsWith(ITEM_CODES_URL)) return { hutFees: storedCells, entranceFees: {} };
+      if (url.startsWith("/api/admin/xero/items")) return { items: [{ code: "JOIN-A", name: "Joining fee" }], cache: null };
+      if (url.startsWith("/api/admin/membership-types") && init?.method === undefined) {
+        return {
+          membershipTypes: [
+            { id: "type-full", key: "FULL", name: "Full", isActive: true, bookingBehavior: "MEMBER_RATE", ageGroupsApply: true },
+          ],
+        };
+      }
+      return referenceRead(url);
+    });
+  });
+
+  /** The hut-fee cells of every item-code save the panel sent. */
+  function savedHutFeeBodies(): Array<Record<string, unknown>> {
+    return mockFetchJson.mock.calls
+      .filter(([url, init]) => String(url).startsWith(ITEM_CODES_URL) && init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init.body)).hutFees);
+  }
+
+  async function saveOnce(expectedSaves: number) {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+    // A real change, so the save is allowed (#5735). Each save's answer carries
+    // no joining-fee code, so the next save can set it again.
+    fireEvent.change(screen.getByRole("combobox", { name: "Xero item for Adult joining fee" }), {
+      target: { value: "JOIN-A" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(savedHutFeeBodies()).toHaveLength(expectedSaves));
+    await settle();
+  }
+
+  it("leaves the cell out of the first save after loading and out of the next save after a save's answer", async () => {
+    render(panel(true));
+    await settle();
+
+    await saveOnce(1);
+    await saveOnce(2);
+
+    for (const body of savedHutFeeBodies()) {
+      expect(body).toEqual({ [LIVE_CELL]: { itemCode: "HUT-FULL" } });
+    }
   });
 });

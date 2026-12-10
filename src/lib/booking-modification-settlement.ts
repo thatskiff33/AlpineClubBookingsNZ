@@ -203,7 +203,7 @@ async function reserveBookingModificationCardRefund(
   }
   // #5212 (`INV-PAY-160`): any failure rolls the edit back, a payment with no
   // Stripe intent included (`NoRefundPaymentIntentError`). The settlement sent
-  // that payment's reduction to the treasurer instead (`editRefundHasCardToReturnTo`),
+  // that payment's reduction to the treasurer instead (`bookingHasCardToRefund`),
   // so a card refund is owed here only where this write can record its debt.
   await enqueueBookingModificationRefundRecovery({
     bookingId, paymentId, bookingModificationId, amountCents: pendingRefundAmountCents,

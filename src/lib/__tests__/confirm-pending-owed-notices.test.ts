@@ -658,13 +658,13 @@ describe("the retired saved card's notices", () => {
     cancelledBooking({ status: "PENDING", checkIn: new Date("2026-07-15T00:00:00.000Z"), checkOut: new Date("2026-07-17T00:00:00.000Z"), payment: null, parentBooking: null, ...overrides });
 
   async function owe(overrides: Partial<Parameters<typeof recordSavedCardUnusableNoticesOwed>[1]> = {}) {
-    const recorded = await recordSavedCardUnusableNoticesOwed(tx(), { bookingId: "b1", facts, claimReleased: true, amountCents: 14000, paymentIntentId: "pi_1", ...overrides });
+    const recorded = await recordSavedCardUnusableNoticesOwed(tx(), { bookingId: "b1", facts, release: { kind: "released" }, amountCents: 14000, paymentIntentId: "pi_1", ...overrides });
     db.booking = pendingBooking();
     return recorded;
   }
 
   it("records nothing when the clear cannot key its markers, so the clear still commits, and sends both unkeyed as before #5433 (round 1, item 5)", async () => {
-    const owedNotices = await recordSavedCardUnusableNoticesOwed(tx(), { bookingId: "not an id", facts, claimReleased: true, amountCents: 1, paymentIntentId: "pi_1" });
+    const owedNotices = await recordSavedCardUnusableNoticesOwed(tx(), { bookingId: "not an id", facts, release: { kind: "released" }, amountCents: 1, paymentIntentId: "pi_1" });
     expect(owedNotices.recorded).toBe(false);
     expect(owed.store.rows.size).toBe(0);
 
@@ -710,6 +710,44 @@ describe("the retired saved card's notices", () => {
     expect(officers.paymentFailure).not.toHaveBeenCalled();
   });
 
+  it("#5727: an unkeyed notice (sent as before #5433) also skips the owner's email when the release found the booking cancelled", async () => {
+    const owedNotices = await recordSavedCardUnusableNoticesOwed(tx(), { bookingId: "not an id", facts, release: { kind: "not-ours", statusFound: "CANCELLED" }, amountCents: 1, paymentIntentId: "pi_1" });
+    expect(owedNotices.recorded).toBe(false);
+
+    await deliverSavedCardUnusableNotices(pendingBooking({ id: "not an id", status: "CANCELLED" }) as never, owedNotices, CLUB_FORMAT_TEST);
+
+    expect(core.sends).toEqual([]);
+    expect(officers.paymentFailure).toHaveBeenCalledTimes(1);
+  });
+
+  // #5727: the release found the booking cancelled or paid during the charge,
+  // so the delivery right after the clear skips the owner's email. It clears
+  // that marker under its claim, so a later sweep neither sends it nor keeps
+  // retrying it; the officers' alert goes and is cleared as usual.
+  it.each([
+    ["CANCELLED", 'The booking was left as it is: its status is "Cancelled".'],
+    ["PAID", "The booking was already paid."],
+  ])("a booking %s during the charge: the owner is never emailed, now or by a later sweep, and both markers are cleared", async (status, sentence) => {
+    const recorded = await owe({ release: { kind: "not-ours", statusFound: status as "CANCELLED" | "PAID" } });
+    db.booking = pendingBooking({ status });
+
+    await deliverSavedCardUnusableNotices(db.booking as never, recorded, CLUB_FORMAT_TEST);
+
+    expect(core.sends).toEqual([]);
+    expect(officers.paymentFailure).toHaveBeenCalledTimes(1);
+    const [alert] = officers.paymentFailure.mock.calls[0] as [{ errorMessage: string }];
+    expect(alert.errorMessage).toContain(sentence);
+    expect(alert.errorMessage).not.toContain("save a new card");
+    expect(owed.store.rows.size).toBe(0);
+
+    const swept = await sweep(SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS, new Date(NOW.getTime() + 8 * DAY));
+
+    expect(swept).toMatchObject({ checked: 0, delivered: 0, cleared: 0, expired: 0 });
+    expect(core.sends).toEqual([]);
+    expect(officers.paymentFailure).toHaveBeenCalledTimes(1);
+    expect(alerts.unsent).not.toHaveBeenCalled();
+  });
+
   it("past the end of the check-in day alerts the officers once instead of asking the owner for a card", async () => {
     await owe();
     db.booking = pendingBooking({ checkIn: new Date("2026-07-05T00:00:00.000Z"), checkOut: new Date("2026-07-07T00:00:00.000Z") });
@@ -721,10 +759,10 @@ describe("the retired saved card's notices", () => {
   });
 
   it.each([
-    ["CONFIRMED, though the clear recorded the claim handed back", "CONFIRMED", true, "still marked confirmed but unpaid", "stays pending"],
-    ["PENDING, though the clear recorded the claim not handed back (an officer put it right since)", "PENDING", false, "The booking stays pending", "confirmed but unpaid"],
-  ])("words a delayed alert from the booking's status when it is sent: %s (round 1, item 9)", async (_label, status, claimReleased, says, never) => {
-    await owe({ claimReleased });
+    ["CONFIRMED, though the clear recorded the claim handed back", "CONFIRMED", { kind: "released" } as const, "still marked confirmed but unpaid", "stays pending"],
+    ["PENDING, though the clear recorded the claim not handed back (an officer put it right since)", "PENDING", { kind: "deferred" } as const, "The booking stays pending", "confirmed but unpaid"],
+  ])("words a delayed alert from the booking's status when it is sent: %s (round 1, item 9)", async (_label, status, release, says, never) => {
+    await owe({ release });
     db.booking = pendingBooking({ status });
 
     await sweep(SAVED_CARD_UNUSABLE_NOTICE_DELIVERERS.filter((d) => d.kind === "saved-card-unusable-officers"), new Date(NOW.getTime() + HOUR));

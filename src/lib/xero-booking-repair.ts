@@ -32,6 +32,8 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { labelPaidBackRefundRequests } from "./xero-booking-repair-request-notes";
 import { classifyOrganiserBillingRepair, withOrganiserBillingFindings } from "./xero-booking-repair-organiser-billing";
+import { HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX, historicalCardRefundRepair } from "./xero-booking-repair-historical-card-refunds";
+import { assertHistoricalCardRefundRecording, refuseUnknownHistoricalCardRefundActor } from "./xero-booking-repair-historical-card-refund-record";
 
 const MAX_APPLY_PASSES = 3;
 
@@ -122,9 +124,10 @@ async function withLateCaptureCardRefundsByHand(
     if (intents.length === 0) continue;
     const byHand = await deps.readLateCaptureCardRefundsByHand(payment.id, intents);
     context.lateCaptureCardRefundsByHand = new Map(
-      [...byHand].map(([intent, { byHandCents, mayBeInXeroCents, aboveRecordedCents }]) => [
+      [...byHand].map(([intent, { byHandCents, mayBeInXeroCents, aboveRecordedCents, sweptBeforeCutover }]) => [
         intent,
         {
+          ...(sweptBeforeCutover ? { sweptBeforeCutover } : {}),
           cents: byHandCents,
           amountLabel: formatCents(byHandCents, format),
           mayBeInXeroCents,
@@ -151,7 +154,19 @@ async function runSinglePass(
   for (const context of contexts) {
     // #4299 (F5): an organiser-paid bank place's billing findings join its ordinary ones.
     const ordinary = classifyBookingContext(labelPaidBackRefundRequests(context, format));
-    bookings.push(withOrganiserBillingFindings(ordinary, await classifyOrganiserBillingRepair(context, deps)));
+    const withOrganiser = withOrganiserBillingFindings(ordinary, await classifyOrganiserBillingRepair(context, deps));
+    // #5269: card refunds made before each one got its own note. Read-only here.
+    const payment = context.booking.payment;
+    if (!payment || payment.source !== "INTERNET_BANKING") {
+      bookings.push(withOrganiser);
+      continue;
+    }
+    const historical = await historicalCardRefundRepair({ bookingId: context.booking.id, paymentId: payment.id }, deps.prisma, format);
+    bookings.push(historical.findings.length === 0 ? withOrganiser : {
+      ...withOrganiser,
+      findings: [...withOrganiser.findings, ...historical.findings],
+      actions: [...withOrganiser.actions, ...historical.actions],
+    });
   }
   return buildPassReport(pass, bookings);
 }
@@ -168,11 +183,24 @@ export async function runBookingXeroRepair(
    * Only honored in apply mode.
    */
   applyActionKeys?: string[];
+  /** #5269: the Xero number of a credit note already raised by hand, for one historical card-refund action. */
+  creditNoteNumber?: string;
+  /** #5269: the member recording that note. Required with the historical action. */
+  actorMemberId?: string;
   dependencies?: Partial<RepairDependencies>;
 }): Promise<BookingXeroRepairRunReport> {
   const scope = options?.scope ?? { all: true };
   const apply = options?.apply ?? false;
   const forcedActionKeys = new Set(apply ? options?.applyActionKeys ?? [] : []);
+  assertHistoricalCardRefundRecording({
+    apply,
+    actionKeys: [...forcedActionKeys],
+    creditNoteNumber: options?.creditNoteNumber,
+    actorMemberId: options?.actorMemberId,
+  });
+  if (apply && [...forcedActionKeys].some((key) => key.startsWith(HISTORICAL_CARD_REFUND_NOTE_ACTION_PREFIX))) {
+    await refuseUnknownHistoricalCardRefundActor(options?.actorMemberId ?? "");
+  }
   if ([...forcedActionKeys].filter((key) => key.startsWith("queue:organiser-historical:")).length > 50) {
     throw new Error("Review and apply at most 50 historical organiser invoices per run.");
   }
@@ -207,7 +235,9 @@ export async function runBookingXeroRepair(
       deps,
       xeroConnectionAvailable,
       format,
-      forcedActionKeys
+      forcedActionKeys,
+      options?.creditNoteNumber,
+      options?.actorMemberId,
     );
     if (!hasStateChanges) {
       break;

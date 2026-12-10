@@ -131,7 +131,7 @@ async function openDecisionForm() {
 }
 
 describe("the officer decision form labels who reads what, before submission", () => {
-  it("keeps a permanent alert and focuses and scrolls load failures", async () => {
+  it("keeps the permanent action alert, and says a load failure in place of the list (#5361)", async () => {
     const loadGate = deferred<Response>();
     fetchMock.mockImplementation(async (input: unknown) => {
       if (String(input).includes("/api/admin/booking-exception-requests?")) {
@@ -146,18 +146,18 @@ describe("the officer decision form labels who reads what, before submission", (
     expect(alert).toBeEmptyDOMElement();
     expect(alert).toHaveClass("sr-only");
     loadGate.resolve(jsonResponse({ error: "Queue service unavailable" }, 503));
-    expect(await screen.findByText("Queue service unavailable")).toBeInTheDocument();
+    // The shared AdminLoadError says it, with its own announcement and retry;
+    // the officer's action-failure region stays empty, as for the other queues.
+    const loadError = await screen.findByTestId("policy-exceptions-load-error");
+    expect(loadError).toHaveTextContent("Queue service unavailable");
+    expect(loadError).toHaveAttribute("role", "alert");
     expect(document.getElementById("policy-exception-error")).toBe(alert);
-    expect(alert).not.toHaveClass("sr-only");
+    expect(alert).toBeEmptyDOMElement();
+    expect(alert).toHaveClass("sr-only");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(
       screen.queryByText(/No requested booking-policy exception requests/i),
     ).not.toBeInTheDocument();
-    await expectRecoveryAlertToHoldFocus(alert);
-    expect(scrollIntoView).toHaveBeenCalledWith({
-      behavior: "smooth",
-      block: "center",
-    });
   });
 
   it("retries the current filter from the load-failure alert", async () => {
@@ -184,6 +184,7 @@ describe("the officer decision form labels who reads what, before submission", (
         )
         .every(([input]) => String(input).includes("status=REQUESTED")),
     ).toBe(true);
+    expect(screen.queryByTestId("policy-exceptions-load-error")).not.toBeInTheDocument();
     const alert = document.getElementById("policy-exception-error");
     expect(alert).toBeEmptyDOMElement();
     expect(alert).toHaveClass("sr-only");

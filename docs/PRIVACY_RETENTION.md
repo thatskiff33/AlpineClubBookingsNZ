@@ -127,10 +127,10 @@ the Image Manager, member photos, the club logo and a configuration restore
 
 | Type | Removed | Kept |
 | --- | --- | --- |
-| JPEG, PNG, WebP | Everything not needed to draw the picture: EXIF (GPS, camera, owner, dates), XMP, IPTC, Content Credentials, comments, text chunks, embedded thumbnails, extra pictures appended after the main one | The picture, its colour profile, any animation, and the EXIF rotation alone so portraits stay upright |
+| JPEG, PNG, WebP | Everything not needed to draw the picture: EXIF (GPS, camera, owner, dates), XMP, IPTC, Content Credentials, comments, text chunks, embedded thumbnails, extra pictures appended after the main one | The picture, its colour profile, any animation, and the EXIF rotation alone, from the EXIF block browsers read (#5360), so portraits stay upright |
 | GIF | Comments, plain-text blocks, XMP and every other application block, anything after the end of the file | The frames, their timing and transparency, and the looping setting |
 | AVIF (still) | EXIF and XMP items, every property and box not needed to draw the picture, the handler name, data-reference paths, unknown brand names | The picture and its colour information (`colr`, which can hold a colour profile); removed parts are blanked in place so the picture's bytes are unchanged |
-| SVG | Metadata, comments, `title` and `desc`, editor attributes and file paths, scripts, event handlers, outside links, any text outside the drawing's text elements | The drawing: shapes, gradients, clips, masks, patterns, filters, styles, drawn text, and embedded photos cleaned the same way |
+| SVG | Metadata, comments, the DOCTYPE, `title` and `desc`, editor attributes and file paths, scripts, event handlers, outside links, any text outside the drawing's text elements | The drawing: shapes, gradients, clips, masks, patterns, filters, styles, drawn text, and embedded photos cleaned the same way |
 
 Two limits remain, because removing them would mean decoding or redrawing the
 picture:
@@ -146,7 +146,11 @@ An upload is **refused**, with a plain message asking for a fresh copy from an
 image editor, when the app cannot confirm it is clean: a damaged or truncated
 file, an animated AVIF, a file that opens like an SVG but is not an SVG drawing
 (for example, its root is not in the SVG namespace), or an
-SVG that reaches outside itself (an `@import` or an outside `url()`). Nothing is stored in that case. A configuration restore
+SVG that reaches outside itself (an `@import` or an outside `url()`), or one
+holding an `x-svg-style` tag, a name the cleaner uses for its own work. An SVG
+whose DOCTYPE declares its own entities (in square brackets) is refused before
+cleaning; a plain DOCTYPE, as drawing editors write it, is accepted and removed
+(#5360). Nothing is stored in that case. A configuration restore
 stops at its dry run and names the file.
 
 **Images uploaded before this release are not altered** (owner decision,
@@ -202,6 +206,7 @@ kinds stay as they were either way:
 | `SessionReauthChallenge` | Proof a signed-in member just confirmed who they are | Until used or expired (two minutes); deleted with the member | Delete on use, expiry housekeeping, or member erasure |
 | `WebAuthnCredential` | Passkey public key, name and use counter | While the member keeps the passkey; deleted with the member | Delete when the member removes it, or on member erasure |
 | `WebAuthnChallenge` | Single-use passkey challenge | Two minutes; deleted with the member | Delete on use, expiry housekeeping, or member erasure |
+| `WebAuthnSignInTicket` | One-minute passkey sign-in ticket (hash only) | 60 seconds; deleted with the member | Delete on use, expiry housekeeping, or member erasure |
 | `MemberApplication` | Application, family and nominator information | Rejected: default 1 year after reviewedAt, configurable, only when enabled; other statuses kept for application / membership administration | Delete eligible rejected applications; keep other applications |
 | `NominationToken` | Applicant nomination and nominator identity | Application administration; removed with deleted application | Delete with application |
 | `PartnerInviteToken` | Invitation recipient, inviter and family link | Until expired / confirmed under existing invitation cleanup | Delete through existing invitation cleanup |
@@ -251,6 +256,7 @@ kinds stay as they were either way:
 | `AlertCooldown` | Alert deduplication keys that may reference an entity; on a `once-ever-owed:` row (#5255), a stored admin alert: booking, payment or Xero operation ids, an amount and the alert's message, or (#5469) an email suppression's id, a complaint type and an email log id, never a member's name or email address | Kept for the operational purpose while needed; an owed alert row until its alert is sent or for 7 days | Keep; the payments cron's `once-ever-alert-sweep` deletes an owed alert row once sent or after 7 days |
 | `OwedNotice` | A notice a committed change still owes: its kind, the subject's id (a booking today), the event time, and ids and whole numbers only (#5433) | Until the notice is sent, its subject has moved on, or it passes its cut-off (seven days at most for the bump notices), and never past twice its kind's maximum age. A marker of a kind the running release does not deliver is left in place, since a newer release may own it, and reported in an error log once it is over a week old | Delete by its own sweep; a marker of an unknown kind is deleted by the release that knows it, or by an operator (`docs/UPGRADING.md`); no new retention job |
 | `PaymentRecoveryOperation` | Payment, refund, recovery and officer decision evidence | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `CardRefundDashboardAnswer` | Which Stripe refund made outside the app paid a card-refund debt, or that it paid none, and the officer who recorded it | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `PromoRedemption` | Member promotion entitlement, guest targets and applied discounts | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `PromoRedemptionAllocation` | Member promotion entitlement, guest targets and applied discounts | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `PromoRedemptionGuestTarget` | Member promotion entitlement, guest targets and applied discounts | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |

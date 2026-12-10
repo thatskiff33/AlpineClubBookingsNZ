@@ -69,3 +69,8 @@ d7d8618d9b3a40143f34b06c10b4f1494fffcc3a:src/lib/__tests__/xero-partial-repair-c
 # of plain words in the next. Not a credential; the paragraph has since been
 # re-wrapped so the current text no longer matches the rule.
 ffdacbb228e60c5d014a2cbccf6598a2cdd9fcc9:docs/invariants/adult-member-hosting.md:generic-api-key:589
+
+# #5628 (PR #5705): a realdb fixture's membership type key, a plain upper-case
+# test label for the "type deleted while a save is in progress" case. Not a
+# credential; the file now builds it rather than quoting it.
+5d2f28c58b1fbcb95eefd7e93e4f81f8fff86ab7:src/lib/__tests__/membership-type-xero-item-codes.realdb.test.ts:generic-api-key:254

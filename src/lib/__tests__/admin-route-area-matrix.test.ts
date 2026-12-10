@@ -64,9 +64,12 @@ for (const { rawPath, resolverPath } of routes) {
 //   - pending-counts: the cross-area badge aggregate.
 //   - menu-role: the sidebar preference (C14 #4811). The catch-all is not the
 //     gate; the handler admits any admin and answers 404 while hubs are off.
+//   - preview-role: view-only role preview (C15 #4812). The catch-all is not
+//     the gate; the handler is Full Admin only and answers 404 while hubs are off.
 const OVERVIEW_ALLOWLIST = [
   "/api/admin/pending-counts",
   "/api/admin/menu-role",
+  "/api/admin/preview-role",
 ] as const;
 
 // Frozen snapshot of the COMPLETE /api/admin route -> area assignment, derived
@@ -83,6 +86,8 @@ const OVERVIEW_ALLOWLIST = [
 //   - /api/admin/pending-counts -> overview (the cross-area badge aggregate).
 //   - /api/admin/menu-role -> overview (the sidebar preference; the handler's
 //     any-admin check is the gate, not this catch-all).
+//   - /api/admin/preview-role -> overview (the preview control; the handler's
+//     Full Admin check is the gate, not this catch-all).
 //   - member-prefix finance carve-outs (credits, xero-link/push/unlink) ->
 //     finance via SPECIAL_ROUTE_AREA_PATTERNS, not membership.
 const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
@@ -254,6 +259,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // than `finance:edit`; both divergences are pinned in
   // `admin-route-authorization-proof.test.ts`.
   "/api/admin/club-tax": "finance",
+  "/api/admin/stripe-fee-tax": "finance",
   // CT-1 (#2989): the club-timezone maintenance API. `support` is the area — it
   // is installation configuration, alongside /api/admin/modules and
   // /api/admin/config-transfer — but the AREA is not the gate here. Both verbs
@@ -485,6 +491,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // #4368 (owner, 25 Oct 2026): a dead card refund's no-money close and its re-arm, gated as the close is.
   "/api/admin/payments/card-refunds/[id]/nothing-left-owed": "finance",
   "/api/admin/payments/card-refunds/[id]/try-card-again": "finance",
+  "/api/admin/payments/card-refunds/[id]/dashboard-answer": "finance",
   "/api/admin/payments/manual-refund-tasks": "finance",
   "/api/admin/payments/manual-refund-tasks/[id]": "finance",
   // #3498 (owner decision D2): putting a dismissed money task back on the queue
@@ -494,6 +501,9 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/payments/manual-refund-tasks/[id]/reduce-by-lost-dispute": "finance",
   "/api/admin/payments/manual-refund-tasks/[id]/account-credit": "finance",
   "/api/admin/pending-counts": "overview",
+  // View-only role preview (C15 #4812). The path has no area of its own, so it
+  // lands on the overview catch-all; the handler's Full Admin check is the gate.
+  "/api/admin/preview-role": "overview",
   "/api/admin/privacy-hosting": "content",
   "/api/admin/privacy-retention": "support",
   "/api/admin/promo-codes": "bookings",
@@ -572,6 +582,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/xero/operations": "finance",
   "/api/admin/xero/operations/[id]/mark-failed": "finance",
   "/api/admin/xero/operations/[id]/mark-non-replayable": "finance",
+  "/api/admin/xero/operations/[id]/receipt-recovery": "finance",
   "/api/admin/xero/operations/[id]/requeue": "finance",
   "/api/admin/xero/operations/[id]/resolve": "finance",
   "/api/admin/xero/operations/[id]/retry": "finance",
@@ -579,6 +590,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/xero/operations/retry-all": "finance",
   "/api/admin/xero/organisation": "finance",
   "/api/admin/xero/records/[localModel]/[localId]": "finance",
+  "/api/admin/xero/refund-notes/retire-not-found": "finance",
   "/api/admin/xero/search-contacts": "finance",
   "/api/admin/xero/status": "finance",
   "/api/admin/xero/sync-contacts": "finance",
@@ -686,6 +698,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/book": "bookings",
   "/admin/booking-approvals": "bookings",
   "/admin/booking-change-requests": "bookings",
+  "/admin/booking-desk": "overview",
   // #5005: opening the import page is a bookings read; its API also needs finance.
   "/admin/booking-import": "bookings",
   "/admin/booking-import/[id]": "bookings",
@@ -724,6 +737,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/family-groups": "membership",
   "/admin/fee-configuration": "finance",
   "/admin/fees": "bookings",
+  "/admin/finance": "overview",
   "/admin/food-orders": "lodge",
   "/admin/google/setup": "finance",
   "/admin/health": "support",
@@ -738,6 +752,7 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/lockers": "membership",
   "/admin/lodge": "lodge",
   "/admin/lodge-instructions": "lodge",
+  "/admin/lodge-ops": "overview",
   "/admin/lodges": "lodge",
   "/admin/lodges/[id]": "lodge",
   "/admin/lodges/[id]/central-lodge": "lodge",
@@ -750,10 +765,12 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/members": "membership",
   "/admin/members/[id]": "membership",
   "/admin/members/[id]/merge": "membership",
+  "/admin/membership": "overview",
   "/admin/membership-cancellations": "membership",
   "/admin/membership-setup": "membership",
   "/admin/membership-types": "membership",
   "/admin/message-board": "membership",
+  "/admin/messages": "overview",
   "/admin/modules": "support",
   "/admin/mountain-conditions": "content",
   "/admin/notices": "membership",
@@ -768,11 +785,14 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/promo-codes": "bookings",
   "/admin/refund-requests": "finance",
   "/admin/reports": "finance",
+  "/admin/gst": "finance",
   "/admin/rooms-beds": "lodge",
   "/admin/roster": "lodge",
   "/admin/roster/[date]/print": "lodge",
+  "/admin/rules": "overview",
   "/admin/seasons": "bookings",
   "/admin/security": "support",
+  "/admin/settings": "overview",
   "/admin/setup": "support",
   "/admin/setup/finance": "finance",
   "/admin/setup/foundations": "support",
@@ -784,9 +804,11 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/subscription-categories": "membership",
   "/admin/subscription-lockout": "membership",
   "/admin/subscriptions": "finance",
+  "/admin/system": "overview",
   "/admin/testing/route-error": "overview",
   "/admin/video-meetings/setup": "finance",
   "/admin/waitlist": "bookings",
+  "/admin/website": "overview",
   "/admin/work-parties": "lodge",
   "/admin/xero": "finance",
   "/admin/xero/member-grouping": "finance",

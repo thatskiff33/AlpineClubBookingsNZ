@@ -43,9 +43,11 @@ type Row = {
   allocationPlan: unknown;
   paymentTransactionId: string | null;
   bookingId: string;
+  paymentId: string;
   paymentIntentId: string;
   createdAt: Date;
   succeededAt: Date | null;
+  lastError?: string | null;
 };
 
 function row(over: Partial<Row> = {}): Row {
@@ -61,6 +63,7 @@ function row(over: Partial<Row> = {}): Row {
     allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000 }],
     paymentTransactionId: null,
     bookingId: "booking-1",
+    paymentId: "pay-1",
     paymentIntentId: "pi_open",
     createdAt: RAISED_AT,
     succeededAt: null,
@@ -161,6 +164,78 @@ describe("with no row that counted it, one new row owes it", () => {
     const tx = fakeTx({ rows: [row({ status: "SUCCEEDED", succeededAt: new Date("2026-06-20T00:00:10.000Z") })] });
     expect(await keep(tx)).toMatchObject({ debt: { outcome: "raised" } });
     expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("an open dead row recorded as this dashboard refund's answer is re-planned from its mark, and the answer undone", async () => {
+    const dead = row({
+      status: "FAILED",
+      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+      nextRetryAt: null,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
+    });
+    const rows = [dead];
+    const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
+    const updateMany = vi.fn<(args: { where: { status?: unknown }; data: Record<string, unknown> }) => Promise<{ count: number }>>(async () => ({ count: 1 }));
+    const tx = {
+      ...fakeTx({ rows }),
+      paymentRecoveryOperation: {
+        findMany: vi.fn(async () => rows),
+        findUnique: vi.fn(async () => dead),
+        createMany: vi.fn(async () => ({ count: 1 })),
+        updateMany,
+        findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
+      },
+      cardRefundDashboardAnswer: {
+        findMany: vi.fn(async () => answers.filter((answer) => answer.undoneAt === null)),
+        create: vi.fn(async () => ({})),
+        updateMany: vi.fn(async (args: { data: { undoneAt?: Date } }) => {
+          if (args.data.undoneAt) answers[0].undoneAt = args.data.undoneAt;
+          return { count: 1 };
+        }),
+      },
+    };
+    expect(await keep(tx as never)).toMatchObject({ debt: { outcome: "re-planned-dead", operationId: "op-open", stripeRefundId: "re_1" } });
+    expect(answers[0].undoneAt).toBeInstanceOf(Date);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const plan = (updateMany.mock.calls[0]?.[0].data.allocationPlan as Array<Record<string, unknown>>) ?? [];
+    expect(plan[0]).toMatchObject({ paymentTransactionId: "txn-1", amountCents: 4_000, failedRefundIds: ["re_1"] });
+    expect(plan[0].madeRefundId).toBeUndefined();
+  });
+
+  it("a row closed with Paid another way is not reopened: the answer is undone and the failure is owed the failed-later way", async () => {
+    const closed = row({
+      status: "SUCCEEDED",
+      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+      succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }],
+      lastError: "Paid another way by the treasurer.",
+    });
+    const rows = [closed];
+    const answers = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: "op-open", undoneAt: null as Date | null }];
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const tx = {
+      ...fakeTx({ rows }),
+      paymentRecoveryOperation: {
+        findMany: vi.fn(async () => rows),
+        findUnique: vi.fn(async () => closed),
+        createMany: vi.fn(async () => ({ count: 1 })),
+        updateMany,
+        findUniqueOrThrow: vi.fn(async () => ({ id: "op-new" })),
+      },
+      cardRefundDashboardAnswer: {
+        findMany: vi.fn(async () => answers.filter((answer) => answer.undoneAt === null)),
+        create: vi.fn(async () => ({})),
+        updateMany: vi.fn(async (args: { data: { undoneAt?: Date } }) => {
+          if (args.data.undoneAt) answers[0].undoneAt = args.data.undoneAt;
+          return { count: 1 };
+        }),
+      },
+    };
+    const decided = await keep(tx as never);
+    expect(closed.status).toBe("SUCCEEDED");
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(answers[0].undoneAt).toBeInstanceOf(Date);
+    expect(decided.debt?.operationId).not.toBe("op-open");
   });
 
   it("takes the charge's own intent when the refund names none, and raises nothing for a charge with none", async () => {
@@ -417,7 +492,7 @@ describe("the officers' alert", () => {
     ["raised-dead", /will not be asked for again automatically: pay the member another way and close it under "Card refunds Stripe gave up on" on the Stuck states page: settle it with "Paid another way", never with a new refund in the Stripe dashboard\.$/],
     ["raised-backlog", /before this release .* check whether the member has already been paid back, and close it under "Card refunds Stripe gave up on" on the Stuck states page: settle it with "Paid another way", never with a new refund in the Stripe dashboard\.$/],
     // #4210 (#4361 decision 7): settle it with Paid another way, never a new dashboard refund.
-    ["raised-after-paid-another-way", /\$40\.00 failed after the card refund that made it was closed "Paid another way"\. .*not asked for again automatically\. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. If nothing is left owed, there is nothing to close there: ask a developer to reconcile it\.$/],
+    ["raised-after-paid-another-way", /\$40\.00 failed after the card refund that made it was closed "Paid another way"\. .*not asked for again automatically\. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md\.$/],
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
   ] as const)("says what a %s decision means, once", async (outcome, words) => {
@@ -533,7 +608,7 @@ describe("#4210: held for an officer when the row that made it was closed Paid a
       debt: { outcome: "raised-after-paid-another-way", operationId: "op-new", bookingId: "booking-1", paymentIntentId: "pi_1", amountCents: 4_000, stripeRefundId: "re_1" },
     });
     expect(inserted(tx)).toMatchObject({ status: "PENDING", idempotencyKey: "card_refund_failed_later_re_1", amountCents: 4_000, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
-    expect(String(inserted(tx)?.lastError)).toMatch(/closed "Paid another way".*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. .*ask a developer to reconcile it \(#4210\)/);
+    expect(String(inserted(tx)?.lastError)).toMatch(/closed "Paid another way".*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. .*ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md \(#4210\)/);
     // Stripe sent nothing for it: the held row carries no "Stripe may have refunded" warning.
     expect(lastErrorSuggestsStripeMayHaveRefunded(String(inserted(tx)?.lastError))).toBe(false);
   });

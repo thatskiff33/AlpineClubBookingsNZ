@@ -72,6 +72,16 @@ function renderItem(
 }
 
 describe("OperationItem summary + raw toggle", () => {
+  it("offers receipt recovery actions instead of archive or resolve", () => {
+    renderItem(makeOperation({ status: "PARTIAL", replayable: true, requestPayload: {
+      queueType: "OWN_MONEY_OVERPAYMENT", memberCreditId: "lot", amountCents: 30000,
+      receiptAccount: "MEMBER_RECEIPTS_BANK", bankAccountCode: "091", receivedOn: "2026-07-01", approvedContactId: null,
+    } }));
+    expect(screen.getByRole("button", { name: "Record the receipt again" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Withdraw this credit" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Mark non-replayable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resolve (fixed in Xero)" })).toBeNull();
+  });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(
       makeOperation({

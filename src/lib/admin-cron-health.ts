@@ -18,7 +18,7 @@ import {
   PRIVACY_DATA_PRUNE_JOB_NAME,
 } from "@/lib/privacy-retention-shared";
 import { PAYMENTS_CRON_JOB_NAMES, type PaymentsCronTask } from "@/lib/payments-cron-jobs";
-import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
+import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 const DAILY_STALE_AFTER_MINUTES = 36 * 60;
 const THREE_HOURLY_STALE_AFTER_MINUTES = 6 * 60 + 30;
@@ -34,8 +34,9 @@ const PAYMENTS_CRON_HEALTH_LABELS: Record<PaymentsCronTask, string> = {
   lateCaptureHeldAlert: "Held late payment alert",
   duplicateCaptureKeptAlert: "Kept card payment alert",
   combinedInvoiceCoverRelease: "Combined group invoice cover release",
-  // #4253: asks for credit released after a Xero credit note was spent, records its payment.
-  creditReleaseAsks: "Released credit payment requests",
+  stripeBalanceEvidence: "Stripe balance evidence", // #5069
+  stripeProviderPostings: "Stripe fee and payout postings", // #4520
+  creditReleaseAsks: "Released credit payment requests", // #4253: credit released after a Xero note was spent
 };
 
 type CronHealthStatus =
@@ -453,12 +454,12 @@ export function getAdminCronJobDefinitions(
     ),
     defineCronJob(
       {
-        // #5204: runs in the credit-sync slot, right after it.
+        // #5204, #5359: its own slot, five minutes after the credit-sync check.
         jobName: XERO_CRON_JOB_NAMES["cash-credits"],
         label: "Xero overpayments and prepayments",
-        schedule: "45 2 * * *",
+        schedule: XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE,
         timezone: clubTimeZone,
-        expectedLocalTime: `02:45 daily in ${clubTimeZone}`,
+        expectedLocalTime: `02:50 daily in ${clubTimeZone}`,
         staleAfterMinutes: DAILY_STALE_AFTER_MINUTES,
       },
       globalDisabledReason

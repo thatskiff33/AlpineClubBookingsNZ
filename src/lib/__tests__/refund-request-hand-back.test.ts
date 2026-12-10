@@ -31,8 +31,12 @@ import {
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 
-function tx(count = 1) {
-  return { manualRefundTask: { createMany: vi.fn(async () => ({ count })) } };
+function tx(count = 1, source = "INTERNET_BANKING") {
+  return {
+    manualRefundTask: { createMany: vi.fn(async () => ({ count })) },
+    // #5290 (PR #5650 review): the raise reads the booking's payment to record whether no card could carry it.
+    booking: { findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "pay-1", source, stripePaymentIntentId: null } })) },
+  };
 }
 
 const APPEAL_KEY = "refund-request-hand-back:req-1";
@@ -57,6 +61,9 @@ describe("raising an approved appeal's hand-back (D-3813-7)", () => {
           raisedAmountCents: 10000,
           kind: "CANCELLED_BOOKING_HAND_BACK",
           occurrenceKey: APPEAL_KEY,
+          // #5290 (PR #5650 review): recorded at the raise like every hand-back. An appeal's is only ever raised on a
+          // bank-paid booking today, where the record is never read; it is kept so the raise has one shape.
+          reviewContext: { noCardRefundAtRaise: true },
         }),
       ],
       skipDuplicates: true,
@@ -195,6 +202,10 @@ describe("the queue payload marks an appeal's hand-back for the card", () => {
       partPaymentReviewXeroPaidCents: null,
       occurrenceKey: APPEAL_KEY,
       reviewContext: null,
+      // #5355: no officer has set this refund aside.
+      setAsideAt: null,
+      setAsideNote: null,
+      setAsideBy: null,
       reason: "r",
       createdAt: new Date("2026-07-01T00:00:00.000Z"),
       booking: {

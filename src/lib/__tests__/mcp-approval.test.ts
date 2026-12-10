@@ -13,15 +13,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMcpGrantStore, liveRefreshToken, mcpGrant, type McpGrantStore } from "./support/mcp-grant-store";
 
-const { db, modules, buildSession, requireActiveSession, checkLimit, audit, authMock } = vi.hoisted(() => ({
-  authMock: vi.fn(),
-  db: {} as Record<string, unknown>,
-  modules: vi.fn(),
-  buildSession: vi.fn(),
-  requireActiveSession: vi.fn(),
-  checkLimit: vi.fn(),
-  audit: vi.fn(),
-}));
+const { db, modules, buildSession, requireActiveSession, checkLimit, audit, authMock, approvingPasskey } =
+  vi.hoisted(() => ({
+    authMock: vi.fn(),
+    db: {} as Record<string, unknown>,
+    modules: vi.fn(),
+    buildSession: vi.fn(),
+    requireActiveSession: vi.fn(),
+    checkLimit: vi.fn(),
+    audit: vi.fn(),
+    approvingPasskey: vi.fn(
+      async (): Promise<
+        { kind: "read"; credentialId: string | null } | { kind: "unreadable" }
+      > => ({ kind: "read", credentialId: null }),
+    ),
+  }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/app-url", () => ({ getAppBaseUrl: () => "https://club.example.test" }));
@@ -35,6 +41,7 @@ vi.mock("@/lib/auth", () => ({ auth: authMock }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSession,
   requireActiveSessionUser: vi.fn(),
+  TWO_FACTOR_REQUIRED_ERROR: "Two-factor verification required",
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: checkLimit,
@@ -42,6 +49,10 @@ vi.mock("@/lib/rate-limit", () => ({
   rateLimiters: { mcpApprove: "mcp-approve" },
 }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAudit: audit }));
+vi.mock("@/lib/mcp/approving-passkey", () => ({
+  APPROVING_SIGN_IN_UNREADABLE_MESSAGE: "We couldn't confirm your sign-in.",
+  readApprovingPasskey: approvingPasskey,
+}));
 vi.mock("@/lib/audit", () => ({ getAuditRequestContext: () => ({ ip: "203.0.113.9" }) }));
 
 import { DELETE } from "@/app/api/member/mcp-grants/[id]/route";
@@ -125,6 +136,7 @@ beforeEach(() => {
   requireActiveSession.mockResolvedValue({ ok: true, session: { user: memberUser } });
   checkLimit.mockResolvedValue({ success: true });
   audit.mockResolvedValue(undefined);
+  approvingPasskey.mockResolvedValue({ kind: "read", credentialId: null });
 });
 
 // ---------------------------------------------------------------------------
@@ -166,7 +178,12 @@ describe("mcpAuthorizeParamsFromQuery", () => {
 
 describe("mcpApprovingSignIn", () => {
   it("carries when the approving sign-in happened", () => {
-    expect(mcpApprovingSignIn(memberUser)).toEqual({ sessionIssuedAt, twoFactorVerified: false });
+    expect(mcpApprovingSignIn(memberUser)).toEqual({
+      sessionIssuedAt,
+      twoFactorVerified: false,
+      officerChallengeAnswered: false,
+      passkeyCredentialId: null,
+    });
   });
 
   it("counts two-factor only when the sign-in both needed and passed it", () => {
@@ -188,6 +205,33 @@ describe("mcpApprovingSignIn", () => {
       mcpApprovingSignIn(user({ twoFactorRequired: false, officerSignInChallenge: true, twoFactorVerified: false }))
         ?.twoFactorVerified,
     ).toBe(false);
+  });
+
+  // #4620: the approving session's refresh has already refused an emailed
+  // pass for a required officer, so only a verified officer session records it.
+  it("records that the officer challenge was answered only for a verified officer session", () => {
+    const user = (extra: object) => ({ ...(memberUser as object), ...extra }) as never;
+    expect(
+      mcpApprovingSignIn(user({ officerSignInChallenge: true, twoFactorVerified: true }))
+        ?.officerChallengeAnswered,
+    ).toBe(true);
+    expect(
+      mcpApprovingSignIn(user({ officerSignInChallenge: true, twoFactorVerified: false }))
+        ?.officerChallengeAnswered,
+    ).toBe(false);
+    expect(
+      mcpApprovingSignIn(user({ twoFactorRequired: true, twoFactorVerified: true }))
+        ?.officerChallengeAnswered,
+    ).toBe(false);
+  });
+
+  it("carries the passkey that signed in, and nothing for any other sign-in", () => {
+    const user = (extra: object) => ({ ...(memberUser as object), ...extra }) as never;
+    expect(mcpApprovingSignIn(user({ passkeyCredentialId: "cred-row" }))?.passkeyCredentialId).toBe(
+      "cred-row",
+    );
+    expect(mcpApprovingSignIn(user({ passkeyCredentialId: "" }))?.passkeyCredentialId).toBeNull();
+    expect(mcpApprovingSignIn(memberUser)?.passkeyCredentialId).toBeNull();
   });
 
   it("is absent for a session that does not say when it signed in", () => {
@@ -318,6 +362,21 @@ const approve = (scope: "READ" | "READ_WRITE" = "READ", params: object = authori
 });
 
 describe("POST /api/member/mcp-grants", () => {
+  it("records the passkey that signed in, so removing it ends the connection", async () => {
+    approvingPasskey.mockResolvedValue({ kind: "read", credentialId: "cred-row" });
+    const response = await POST(decisionRequest(approve()));
+    expect(response.status).toBe(200);
+    expect(store.state.grants[0]).toMatchObject({ passkeyCredentialId: "cred-row" });
+  });
+
+  it("refuses, storing nothing, when the sign-in cookie cannot be read", async () => {
+    approvingPasskey.mockResolvedValue({ kind: "unreadable" });
+    const response = await POST(decisionRequest(approve()));
+    expect(response.status).toBe(403);
+    expect(store.state.grants).toHaveLength(0);
+    expect(store.state.codes).toHaveLength(0);
+  });
+
   it("records an approval and sends the browser back to the app with a single-use code", async () => {
     const response = await POST(decisionRequest(approve()));
     expect(response.status).toBe(200);
@@ -338,6 +397,7 @@ describe("POST /api/member/mcp-grants", () => {
       status: "ACTIVE",
       scope: "READ",
       sessionIssuedAt,
+      passkeyCredentialId: null,
     });
     // Only the code's hash is kept, bound to the address and the PKCE challenge.
     expect(store.state.codes).toEqual([

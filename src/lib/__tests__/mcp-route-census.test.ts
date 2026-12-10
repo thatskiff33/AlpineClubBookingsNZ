@@ -531,10 +531,13 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       ["src/app/api/admin/internet-banking-settings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/fee-configuration/route.ts", "POST", "club-setup"],
       ["src/app/api/admin/club-tax/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/stripe-fee-tax/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/xero/account-mappings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/xero/item-code-mappings/route.ts", "PUT", "club-setup"],
       ["src/app/api/admin/integrations/credentials/route.ts", "GET", "club-setup"],
       ["src/app/api/admin/xero/connect/route.ts", "GET", "club-setup"],
+      // #5527, a lane choice: recovering a stuck own-money receipt rests on finance reading Xero.
+      ["src/app/api/admin/xero/operations/[id]/receipt-recovery/route.ts", "POST", "reads-xero-first"],
     ];
     for (const [file, method, reason] of ownerDecided) {
       expect(classifyMcpRoute(file, method), `${method} ${file}`).toEqual({ kind: "excluded", reason });

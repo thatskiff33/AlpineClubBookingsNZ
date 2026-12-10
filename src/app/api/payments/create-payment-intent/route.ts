@@ -2,10 +2,7 @@ import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
-import {
-  bookingOwner,
-  bookingOwnerProviderMetadata,
-} from "@/lib/booking-owner";
+import { bookingOwner, bookingOwnerProviderMetadata } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -15,6 +12,7 @@ import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
 import { CreatePaymentIntentSchema } from "@/types/payments";
 import { auth } from "@/lib/auth";
+import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import logger from "@/lib/logger";
 import { BookingEventType, BookingStatus, PaymentSource } from "@prisma/client";
@@ -64,6 +62,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { BELOW_STRIPE_MINIMUM_MEMBER_BODY, BelowStripeMinimumError, chargeCurrencyRefusal, isLocalChargeRefusal, localChargeRefusal, stripeChargeCurrency, UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE as CURRENCY_REFUSED } from "@/lib/stripe-charge-currency";
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
+import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
@@ -100,7 +99,7 @@ export async function POST(request: NextRequest) {
     if (!session?.user?.id) {
       return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
     }
-    const inactiveResponse = await requireActiveSessionUser(session.user.id);
+    const inactiveResponse = (await requireActiveSessionUser(session.user.id)) ?? (await refuseWhilePreviewing(session.user.id));
     if (inactiveResponse) {
       return inactiveResponse;
     }
@@ -384,7 +383,7 @@ export async function POST(request: NextRequest) {
             // ordering means the property does not depend on that.
             const creditElection = await consumeStoredCreditElection(tx, {
               format,
-              bookingId,
+              bookingId, journal: journal ?? undefined,
             });
 
             // Nothing left to pay? Settle here, in the same transaction that
@@ -698,10 +697,9 @@ export async function POST(request: NextRequest) {
       } else if ((reuseRefusal = await supersededIntentReuseRefusal(prisma, existingIntent)) !== null) {
         // #4300 (`INV-PAY-138`): never hand a superseded intent out again; mint fresh, or wait while it is paid.
         if (reuseRefusal === "wait") return NextResponse.json({ ...SUPERSEDED_PAYMENT_PROCESSING_BODY, creditElection }, { status: 409 });
-      } else if (
-        existingIntent.client_secret &&
-        existingIntent.status !== "canceled"
-      ) {
+      } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
+        // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
+        if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         return NextResponse.json({
           clientSecret: existingIntent.client_secret,
           paymentIntentId: existingIntent.id,

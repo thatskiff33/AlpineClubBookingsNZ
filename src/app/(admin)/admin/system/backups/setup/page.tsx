@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { BackLink } from "@/components/admin/back-link";
 import { BackupSetupWizard } from "./backup-setup-wizard";
-import { getAdminPage } from "@/lib/admin-hubs";
+import { getAdminPage, adminLink } from "@/lib/admin-hubs";
 
 export const metadata: Metadata = {
   title: getAdminPage("backups-setup").label,
@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 export default function BackupSetupPage() {
   return (
     <div className="max-w-6xl p-6">
-      <BackLink href="/admin/integrations" label="Integrations" />
+      <BackLink {...adminLink("integrations")} />
       <h1 className="mt-2 mb-2 text-2xl font-bold">{getAdminPage("backups-setup").label}</h1>
       <p className="mb-6 text-muted-foreground">
         Set up durable, off-site (S3) database backups step by step, then run a

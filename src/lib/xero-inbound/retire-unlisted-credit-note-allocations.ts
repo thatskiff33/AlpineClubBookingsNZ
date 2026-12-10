@@ -9,9 +9,10 @@
  * sets the link inactive.
  *
  * A voided reading of a modification note turns off every link it still has
- * (#5289 A), deciding each bank-transfer payment's total as a removal does; a
- * voided reading of any other note turns nothing off, since the recount
- * already leaves a voided note out. A live reading that a stored snapshot of
+ * (#5289 A), deciding each bank-transfer payment's total as a removal does,
+ * and names every card payment its allocations reached for the sync's
+ * recount (#5562); a voided reading of any other note turns
+ * nothing off, since the recount already leaves a voided note out. A live reading that a stored snapshot of
  * the note refuses — a newer one, or a void — turns nothing off either. And a link whose own
  * stamp is newer than this reading is left as the newer write recorded it,
  * under that link's row lock. That covers the write for an invoice this
@@ -36,7 +37,8 @@ import { readingIsCurrent } from "@/lib/xero-account-credit-note-reading";
 import { type BankTransferFloorAlert, sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { bankTransferPaymentIdsOfInvoices, bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
-import { decideXeroRefundedColumns } from "./xero-refunded-columns";
+import { decideXeroRefundedColumns, lastPerPayment } from "./xero-refunded-columns";
+import { readCardPaymentsCountingNoteAllocations } from "./shared-note-owner";
 
 /** #4449: the bank-transfer payment an allocation write decides, its invoice, and the note the alert names. */
 export type DecidedPayment = { id: string; invoiceId: string; creditNoteId: string | null };
@@ -90,14 +92,14 @@ function storedAllocationStampIsNewer(storedMetadata: unknown, readingAt: Date |
 export async function writeCurrentCreditNoteAllocation(
   link: XeroObjectLinkInput,
   options: { payment?: DecidedPayment } = {},
-): Promise<{ written: boolean; floorAlert: BankTransferFloorAlert | null }> {
+): Promise<{ written: boolean; floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean }> {
   const readingAt = readRefundNoteSnapshotAt(link.metadata);
   const { payment } = options;
   return prisma.$transaction(async (tx) => {
     if (payment) await lockPaymentForRefundedTotal(tx, payment.id);
     const written = await writeLockedAllocation(tx, link, readingAt);
-    const floorAlert = payment ? await decideBankTransferRefundedTotal(tx, payment, written) : null;
-    return { written, floorAlert };
+    const decided = payment ? await decideBankTransferRefundedTotal(tx, payment, written) : { floorAlert: null, leftUnproven: false };
+    return { written, ...decided };
   }, payment ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
 }
 
@@ -145,6 +147,16 @@ async function writeLockedAllocation(tx: Prisma.TransactionClient, link: XeroObj
   return true;
 }
 
+/** What deciding one bank-transfer payment's total returns: its floor alert, and whether it left an unproven status (#3911). */
+export type BankTransferRefundedDecision = { floorAlert: BankTransferFloorAlert | null; leftUnproven: boolean };
+
+/**
+ * #3911: where a writer that holds only Payment rows collects the payments it
+ * left with no proof of capture, for the recount after its commit to decide
+ * (`directRecountPaymentIds`, `recountUnprovenPayments`).
+ */
+export type UnprovenPaymentIds = string[];
+
 /**
  * #4449: the bank-transfer payment's refunded total as its links now record
  * it, under the Payment row lock this transaction holds, through the step
@@ -168,18 +180,25 @@ async function writeLockedAllocation(tx: Prisma.TransactionClient, link: XeroObj
  * (`withHeldFloorAlerts`), so each payment is alerted once per sync attempt.
  * #5289 B: the outbound completion of a note's own allocation decides through
  * this too, under the Payment row it took first (`completeUnderPaymentRows`).
+ *
+ * #3911: `leftUnproven` says it wrote the figure and left the status because a
+ * total falling to nothing had no proof of capture (`unrefundedStatus`). Only
+ * the recount decides that status, under `lock(1)`, which this transaction
+ * cannot take after the Payment row, so every caller hands such a payment to a
+ * recount after its commit (`UnprovenPaymentIds`).
  */
 export async function decideBankTransferRefundedTotal(
   tx: Prisma.TransactionClient,
   target: DecidedPayment,
   linkWritten: boolean,
-): Promise<BankTransferFloorAlert | null> {
+): Promise<BankTransferRefundedDecision> {
+  const decidedNothing: BankTransferRefundedDecision = { floorAlert: null, leftUnproven: false };
   const payment = await tx.payment.findUnique({
     where: { id: target.id },
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, updatedAt: true, booking: { select: { organiserSettled: true } } },
   });
-  if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return null;
-  if ((await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return null;
+  if (!payment || payment.source !== PaymentSource.INTERNET_BANKING) return decidedNothing;
+  if ((await bankTransferPaymentIdsOfInvoices([target.invoiceId], tx)).get(target.invoiceId) !== payment.id) return decidedNothing;
   const linked = await decideLinkedRefundedTotalCents(tx, [payment]);
   const decided = await decideXeroRefundedColumns(tx, {
     payment,
@@ -187,12 +206,12 @@ export async function decideBankTransferRefundedTotal(
     correctionCents: linked.get(payment.id)?.correctionCents ?? 0,
     creditNoteId: target.creditNoteId,
   });
-  const floorAlert = decided.floorAlert;
+  const result = { floorAlert: decided.floorAlert, leftUnproven: decided.unprovenUnrefund !== null };
   const changes = {
     ...(decided.refundedAmountCents !== payment.refundedAmountCents ? { refundedAmountCents: decided.refundedAmountCents } : {}),
     ...(decided.status && decided.status !== payment.status ? { status: decided.status } : {}),
   };
-  if (Object.keys(changes).length === 0 && !linkWritten) return floorAlert;
+  if (Object.keys(changes).length === 0 && !linkWritten) return result;
   // A claim on the row as re-read under its lock (`INV-LOCK-002`). The lock
   // means nothing can move it in between, so a lost claim is a broken
   // invariant: thrown, it rolls back the allocation write with it, and the
@@ -204,7 +223,7 @@ export async function decideBankTransferRefundedTotal(
     data: { ...changes, updatedAt },
   });
   if (claimed.count !== 1) throw new Error(`Refunded-total claim lost under the Payment row lock (#4449): ${payment.id}`);
-  return floorAlert;
+  return result;
 }
 
 /**
@@ -282,8 +301,7 @@ export async function withHeldFloorAlerts<T>(run: (held: HeldFloorAlerts) => Pro
 /** The held alerts for payments the recount did not decide; a failure to send is logged, never thrown. */
 async function sendFloorAlertsNotRecounted(alerts: readonly BankTransferFloorAlert[], recountedPaymentIds: ReadonlySet<string>): Promise<void> {
   try {
-    const lastByPaymentId = new Map(alerts.filter((alert) => !recountedPaymentIds.has(alert.paymentId)).map((alert) => [alert.paymentId, alert] as const));
-    await sendFloorAlerts([...lastByPaymentId.values()]);
+    await sendFloorAlerts(lastPerPayment(alerts.filter((alert) => !recountedPaymentIds.has(alert.paymentId))));
   } catch (err) {
     logger.error({ err, paymentIds: alerts.map((alert) => alert.paymentId) }, "Failed to send held bank-transfer floor alerts (#4449)");
   }
@@ -300,38 +318,51 @@ function holdOrCollect(alert: BankTransferFloorAlert | null, held: BankTransferF
  * note's write names the payment `bankTransferPaymentIdsByInvoiceId` finds,
  * whose refunded total that write decides; its floor alert is held for the
  * sync (`withHeldFloorAlerts`) as soon as it returns or, with no holder, sent after the loop.
+ * #3911: a payment a write left with no proof of capture goes in `unprovenPaymentIds`.
  */
 export async function writeCurrentCreditNoteAllocations(
   links: readonly XeroObjectLinkInput[],
-  input: { isModificationNote: boolean; heldFloorAlerts?: BankTransferFloorAlert[] },
+  input: { isModificationNote: boolean; heldFloorAlerts?: BankTransferFloorAlert[]; unprovenPaymentIds?: UnprovenPaymentIds },
 ): Promise<void> {
   const byInvoiceId = await bankTransferPaymentIdsByInvoiceId(links, input.isModificationNote);
   const floorAlerts: BankTransferFloorAlert[] = [];
   for (const link of links) {
-    const { floorAlert } = await writeCurrentCreditNoteAllocation(link, decidedPaymentOf(link, byInvoiceId));
+    const target = decidedPaymentOf(link, byInvoiceId);
+    const { floorAlert, leftUnproven } = await writeCurrentCreditNoteAllocation(link, target);
     holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts);
+    if (target.payment && leftUnproven) input.unprovenPaymentIds?.push(target.payment.id);
   }
   await sendFloorAlerts(floorAlerts);
 }
 
-/** What a removal pass did: the links it turned off, and (#5289 A) the payments whose totals it decided. */
-export type RetiredAllocations = { retired: number; decidedPaymentIds: string[] };
+/**
+ * What a removal pass did: the links it turned off, (#5289 A) the payments
+ * whose totals it decided, and (#5562) for a cancelled reading the card
+ * payments its allocations reached, whose totals only the recount decides.
+ */
+export type RetiredAllocations = { retired: number; decidedPaymentIds: string[]; cardPaymentIds: string[]; unprovenPaymentIds: string[] };
+
+const retiredNothing = (): RetiredAllocations => ({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [], unprovenPaymentIds: [] });
 
 /**
  * The payments a note's sync hands its recount by id
  * (`repairRefundedPaymentBusinessState`): those the note links, those whose
  * mirror its void turned off (#4291), and, #5289 A, for a cancelled reading
- * the payments its removal decided, which nothing else finds once their
- * links are off. Each once.
+ * the payments its removal decided or the card payments its allocations
+ * reached (#5562), which
+ * nothing else finds once their links are off; and, #3911, whatever the
+ * reading, the payments a removal left in a refunded status with no proof of
+ * capture, whose status only the recount decides (and alerts on). Each once.
  */
 export function directRecountPaymentIds(input: {
   linkedPaymentIds: readonly string[];
   voidedMirrorPaymentIds: readonly string[];
   status: unknown;
   removedPaymentIds: readonly string[];
+  unprovenPaymentIds?: readonly string[];
 }): string[] {
   const removed = isIncludedRefundCreditNoteStatus(input.status) ? [] : input.removedPaymentIds;
-  return [...new Set([...input.linkedPaymentIds, ...input.voidedMirrorPaymentIds, ...removed])];
+  return [...new Set([...input.linkedPaymentIds, ...input.voidedMirrorPaymentIds, ...removed, ...(input.unprovenPaymentIds ?? [])])];
 }
 
 /**
@@ -348,6 +379,19 @@ export function directRecountPaymentIds(input: {
  * other note turns nothing off: the recount already leaves a voided note out.
  * Nor does a reading that carries no status: it says neither which invoices
  * the note still credits nor that it was cancelled.
+ *
+ * #5562: a card payment on an allocated invoice is not decided here: its total
+ * is Stripe-led and only the recount decides it, through the same step
+ * (`decideXeroRefundedColumns`: the raise-only floor of #1353, its
+ * `refund-ledger-divergence` alert, the status rule). So a cancelled reading
+ * also returns every card payment the note's allocations reached
+ * (`readCardPaymentsCountingNoteAllocations`), read after the removal from every
+ * link on or off, so a retried sync that finds none left on still hands them
+ * to the recount. A bank-transfer payment is not among them: the removal
+ * decides it under its row, and a retry that finds its link already off
+ * does not recount it again (#4449). Without the card list, a card payment
+ * that is not the note's anchor keeps a total Xero no longer supports,
+ * unchecked, until another writer decides it.
  */
 export async function retireUnlistedCreditNoteAllocations(input: {
   creditNoteId: string;
@@ -360,12 +404,12 @@ export async function retireUnlistedCreditNoteAllocations(input: {
   priorSnapshots: readonly unknown[];
   listedInvoiceIds: ReadonlySet<string>;
 }): Promise<RetiredAllocations> {
-  if (typeof input.status !== "string") return { retired: 0, decidedPaymentIds: [] };
+  if (typeof input.status !== "string") return retiredNothing();
   const cancelled = !isIncludedRefundCreditNoteStatus(input.status);
-  if (cancelled && !input.isModificationNote) return { retired: 0, decidedPaymentIds: [] };
+  if (cancelled && !input.isModificationNote) return retiredNothing();
   const currentSnapshots = await readStoredCreditNoteSnapshots(input.creditNoteId);
   if (!readingMayRetireAllocations(input.readingMetadata, [...input.priorSnapshots, ...currentSnapshots])) {
-    return { retired: 0, decidedPaymentIds: [] };
+    return retiredNothing();
   }
 
   // One order, so a removal that fails part-way has turned off a known prefix. #4449, #5289 C: each
@@ -377,11 +421,12 @@ export async function retireUnlistedCreditNoteAllocations(input: {
   const readingAt = readRefundNoteSnapshotAt(input.readingMetadata);
   let retired = 0;
   const decidedPaymentIds = new Set<string>();
+  const unprovenPaymentIds = new Set<string>();
   const floorAlerts: BankTransferFloorAlert[] = [];
   for (const { link, invoiceId, paymentId } of unlisted) {
     // A removal's own write carries only its snapshot stamp, so its alert is told the note here.
     const payment = input.isModificationNote && paymentId ? { id: paymentId, invoiceId, creditNoteId: input.creditNoteId } : undefined;
-    const { written: turnedOff, floorAlert } = await writeCurrentCreditNoteAllocation(
+    const { written: turnedOff, floorAlert, leftUnproven } = await writeCurrentCreditNoteAllocation(
       {
         ...link,
         active: false,
@@ -392,8 +437,10 @@ export async function retireUnlistedCreditNoteAllocations(input: {
     );
     if (turnedOff) retired += 1;
     if (payment) decidedPaymentIds.add(payment.id);
+    if (payment && leftUnproven) unprovenPaymentIds.add(payment.id);
     holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts);
   }
   await sendFloorAlerts(floorAlerts);
-  return { retired, decidedPaymentIds: [...decidedPaymentIds] };
+  const cardPaymentIds = cancelled ? await readCardPaymentsCountingNoteAllocations(input.creditNoteId, prisma) : [];
+  return { retired, decidedPaymentIds: [...decidedPaymentIds], cardPaymentIds, unprovenPaymentIds: [...unprovenPaymentIds] };
 }

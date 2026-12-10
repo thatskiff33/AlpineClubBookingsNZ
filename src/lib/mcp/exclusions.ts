@@ -54,12 +54,17 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "privacy-request":
     "Part of answering a person's request for their own data, which a Full Admin does on the website after proving who they are again.",
   "switched-off": "Does nothing but answer that it is switched off.",
+  "role-preview":
+    "Starts or ends a Full Admin's view-only preview of another role, a website session control an AI app must never start or end.",
   // Finance (ALP-721). Finance setup is a recorded exception to the rule that
   // an officer area's configuration is an action (owner decision, #5305
   // comment 7131138226, item 4).
   "club-setup":
     "Sets up the club's money and its links to other services: the bank account members pay into, fees, tax settings, finance-report, accounting and item-code mappings, Xero contact grouping, integration credentials, the Xero and Stripe connections, the Xero member import and webhook health check, and the analytics, MiroTalk, Google and Alpine Central Server integration settings, which an officer changes on the website.",
   "service-export": "An export another system collects with its own shared key, not something a person asks for.",
+  // #5527: the two ways out of a stuck own-money receipt.
+  "reads-xero-first":
+    "Records a member's own-money receipt in Xero again, or withdraws that credit, which a finance officer decides after reading Xero themselves, on the website.",
   // Support & System (ALP-724). The officer gate offers an action by admin
   // area and level (`INV-MCP-009`); these routes admit only a Full Admin.
   "full-admin":
@@ -231,9 +236,10 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       // The maintenance form opened from the lodge's QR code.
       "GET /api/lodge-maintenance/[token]",
       "POST /api/lodge-maintenance/[token]",
-      // Files: the invoice and credit note PDFs, and the booking's calendar entry.
+      // Files: the invoice, credit note and statement PDFs, and the booking's calendar entry.
       "GET /api/bookings/[id]/invoice",
       "GET /api/bookings/[id]/invoice/credit-notes/[creditNoteId]",
+      "GET /api/bookings/[id]/invoice/statement",
       "GET /api/booking-calendar/[id]",
       // A school confirms its attendees through the link emailed to it.
       "POST /api/school-bookings/confirm-attendees",
@@ -389,6 +395,9 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "POST /api/admin/subscriptions/[id]/manual-payment",
     ],
   },
+  // #5527: recording a stuck own-money receipt again, or withdrawing its
+  // credit, rests on a finance officer's own reading of the bank line in Xero.
+  { reason: "reads-xero-first", routes: ["POST /api/admin/xero/operations/[id]/receipt-recovery"] },
   // Handlers that call `requireRecentAuth` without being on `STEP_UP_ROUTES`
   // (which lists the destructive operations, #4619). A connection never holds
   // a fresh proof (`INV-MCP-005`); the census finds every such handler.
@@ -420,6 +429,8 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "GET /api/admin/club-tax",
       "PUT /api/admin/club-tax",
       "DELETE /api/admin/club-tax",
+      "GET /api/admin/stripe-fee-tax",
+      "PUT /api/admin/stripe-fee-tax",
       "GET /api/admin/fee-configuration",
       "POST /api/admin/fee-configuration",
       "GET /api/admin/integrations/analytics",
@@ -473,11 +484,12 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   },
   // AI Diagnostics answers a question with its own model.
   { reason: "site-helper", routes: ["POST /api/admin/ai-diagnostics/ask"] },
-  // Configuration bundles are zip files uploaded and downloaded.
+  // Configuration bundles are zip files. The export is on the fresh-proof list
+  // because it can include door codes. Planning and resealing do not hand the
+  // codes out.
   {
     reason: "needs-browser",
     routes: [
-      "POST /api/admin/config-transfer/export",
       "POST /api/admin/config-transfer/plan",
       "POST /api/admin/config-transfer/reseal",
     ],
@@ -500,12 +512,27 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "DELETE /api/admin/menu-role",
     ],
   },
+  // Preview as role (C15, #4812): the Full Admin's start and Exit control
+  // for a view-only preview (whose other methods answer only 405).
+  {
+    reason: "role-preview",
+    routes: [
+      "GET /api/admin/preview-role",
+      "POST /api/admin/preview-role",
+      "PUT /api/admin/preview-role",
+      "PATCH /api/admin/preview-role",
+      "DELETE /api/admin/preview-role",
+    ],
+  },
 
   // The bounce mailbox setup card's own read (#5517): the server and user
   // name it edits. Its changes need a fresh proof, and whether the job is
   // reading bounces shows in the health action's background jobs.
   { reason: "website-flow", routes: ["GET /api/admin/email-bounce-mailbox"] },
 
+  // The Retire dialog's own read of the connected Xero organisation (#5233),
+  // which only matters beside its retire, fresh-proof through `STEP_UP_ROUTES`.
+  { reason: "website-flow", routes: ["GET /api/admin/xero/refund-notes/retire-not-found"] },
   // Answers with a redirect into the old finance dashboard, not with data.
   { reason: "website-flow", routes: ["GET /api/finance/legacy-dashboard/auth"] },
   // The paid-booking import screen's own reads (#5005): the batches and one

@@ -331,7 +331,7 @@ jobs:
       # gate on findings so the alerts still publish.
       - name: Upload Semgrep SARIF to code scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/semgrep-output/semgrep-results.published.sarif
           category: semgrep
@@ -371,6 +371,24 @@ jobs:
   # gate as skipped, i.e. as satisfied.) Keep every condition in this job at STEP
   # level, where a skip leaves the job — and so the required context — a real
   # pass or a real failure.
+  #
+  # #5673: WHICH git scope runs now depends on the event, and the two
+  # conditions are exact complements, so every event runs exactly one of them.
+  # On a pull request the job scans the commits the pull request ADDS and not
+  # the history of `main`: that history is identical for every pull request,
+  # it is scanned on every push to `main` by this same job, and weekly with
+  # every other branch by `gitleaks-scheduled.yml`, so re-reading it cost 6.7
+  # of the job's 7.6 minutes on every pull request (median of 7 runs, 2 Dec
+  # 2026) and found nothing a pull request could cause. On every other event
+  # (today, a push) the history of `main` is scanned exactly as before; a new
+  # trigger added later gets the history of `main` too (not of the ref that
+  # triggered it; it gets that ref's tree), because the condition is
+  # `!= 'pull_request'`. With the history step gone from a pull request, the
+  # range is all a pull request's run reads from history, so working it out
+  # moved into `scripts/ci/gitleaks-pr-range.sh`, which fails closed (or falls
+  # back to the head's whole history) on every unusable range and is tested
+  # in `scripts/ci/gitleaks-pr-range.test.ts`. The tree scan still runs on
+  # every event. Still step-level conditions only, for the reason above.
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-26.04
@@ -405,10 +423,14 @@ jobs:
       - name: Prove the secret scanner still fails on a planted secret
         run: bash scripts/ci/gitleaks-selftest.sh
 
-      # Runs first of the real scans because it is the precise signal: a finding
-      # here was introduced by THIS pull request, which is a different
-      # conversation from a finding somewhere in five thousand commits of
-      # history.
+      # On a pull request this is the ONLY history scan (#5673): a finding here
+      # was introduced by THIS pull request. The range is `base..head`, every
+      # commit the pull request adds on every parent path, each patch scanned
+      # on its own, so a secret added and later removed is still caught.
+      # `gitleaks-pr-range.sh` works the range out and refuses to pass on an
+      # unusable one: a missing or malformed SHA, a shallow clone or a missing
+      # head fails; a missing base, unrelated histories or an empty range
+      # falls back to the head's whole history. Its header has the table.
       #
       # The two SHAs go through `env:` rather than straight into the script.
       # `${{ }}` interpolated into a `run:` block is substituted before bash sees
@@ -426,12 +448,14 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITLEAKS_SCAN_LABEL: this pull request's own commits
-        run: |
-          GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}" \
-            bash scripts/ci/gitleaks-scan.sh git
+        run: bash scripts/ci/gitleaks-pr-range.sh
 
       # The history scan is scoped to `main`, and the scope is resolved here so
       # a missing ref fails loudly instead of silently scanning nothing.
+      #
+      # Skipped on a pull request since #5673 (see the job's header): every
+      # push to `main` still runs it over the whole history. The condition is
+      # the exact complement of the range step's, so no event runs neither.
       #
       # It used to be `--log-opts=--all`, which was wrong in a way that only
       # bites once the check is REQUIRED. `actions/checkout` with
@@ -447,6 +471,7 @@ jobs:
       # but it belongs in a scheduled non-blocking job where red is a task rather
       # than a merge freeze — see docs/MAINTENANCE.md.
       - name: Resolve the history scan scope
+        if: github.event_name != 'pull_request'
         run: |
           scope="$(git rev-parse --verify --quiet refs/remotes/origin/${GITHUB_BASE_REF:-main} || true)"
           if [ -z "$scope" ]; then
@@ -475,22 +500,27 @@ jobs:
       # unflagged, "3 commits scanned … no leaks found", exit 0; flagged,
       # "4 commits scanned … leaks found: 1", exit 1. `--diff-merges=cc` does NOT
       # work — gitleaks cannot parse a combined diff.
-      # `scripts/ci/gitleaks-selftest.sh` re-proves this every run.
+      # `scripts/ci/gitleaks-selftest.sh` re-proves this every run. Since #5673
+      # `gitleaks-scan.sh` adds the flag to every git scan itself and refuses a
+      # caller option that would change merge handling, so no caller writes it.
       #
       # Measured cost of the flag on this repository's history: 5,101 commits /
       # 77.47 MB before, 7,335 commits / 333.65 MB after, which is 1.8x the wall
       # clock (184s -> 338s on the reference machine; ~75s -> ~140s expected on a
       # runner). It stays far inside the ~21m `Playwright E2E` gate, so it adds
-      # nothing to time-to-merge.
+      # nothing to time-to-merge. (By 2 Dec 2026 it measured 6.7 minutes on a
+      # runner, which is why #5673 took it off pull requests.)
       - name: Scan the history of main
+        if: github.event_name != 'pull_request'
         env:
           GITLEAKS_SCAN_LABEL: the history of main
         run: |
-          GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}" \
+          GITLEAKS_LOG_OPTS="${HISTORY_SCAN_SCOPE}" \
             bash scripts/ci/gitleaks-scan.sh git
 
-      # Present-tense content, independent of commit topology. The two scans
-      # above read PATCHES, so what they see depends on how history was shaped;
+      # Present-tense content, independent of commit topology. The patch scans
+      # above (the range on a pull request, the history of `main` on any other
+      # event) read PATCHES, so what they see depends on how history was shaped;
       # this one reads the checked-out FILES, so whatever is in the tree right
       # now is covered however it got there. It is also the only scope that
       # covers the pull request's merge PREVIEW — the tree `actions/checkout`
@@ -706,8 +736,18 @@ jobs:
       # `next build` in CI, including the Docker image builds (as the
       # Dockerfile's build-only NODE_OPTIONS arg) and scripts/e2e-stack.sh,
       # uses this same value; `require-test-shards.test.mjs` keeps them equal.
+      #
+      # The step also proves from the build's own log that Next's type check
+      # ran (#5675). The E2E test image's build skips that check on purpose, so
+      # this required job is where the app project's types are checked before a
+      # merge; if a change turned the skip on here too (behind a condition the
+      # unit tests cannot see, or through a `.env` file Next reads), the job
+      # would otherwise stay green. `pipefail` keeps a failed build failing.
       - name: Build
-        run: pnpm run build
+        shell: bash
+        run: |
+          pnpm run build 2>&1 | tee "$RUNNER_TEMP/next-build.log"
+          bash scripts/ci/check-build-type-checked.sh "$RUNNER_TEMP/next-build.log"
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
@@ -793,7 +833,7 @@ jobs:
     timeout-minutes: 130
     permissions:
       contents: read
-      actions: read # poll this run attempt's shard, typecheck, lint, build and real-PostgreSQL jobs
+      actions: read # poll this run attempt's shard, typecheck, lint, build, real-PostgreSQL and race-protocol jobs
       # The concurrency-declaration gate fetches the CURRENT PR body from the
       # pulls API so a body edit can flip the check green on a plain re-run.
       pull-requests: read
@@ -852,6 +892,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # #5308: the branch name picks the PR's own `pr-notes/<branch>.md`,
+          # read at PR_HEAD_SHA when the description lacks this section. A branch
+          # name is the author's text, so it is passed here and never written
+          # into a `run:` line.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: node scripts/ci/check-pr-concurrency-declaration.mjs
 
       # #2452: a code-bearing PR must carry its changelog entry as a
@@ -895,6 +940,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # #5308: as on the concurrency step, `env:` only.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: node scripts/ci/check-pr-plan-deviation.mjs
 
       # #4463: a PR over 800 changed lines (`linguist-generated` files in
@@ -1101,25 +1148,26 @@ jobs:
       # it runs after this job's own gates, so the required job does real work
       # before it waits (#4425). One poll of this run attempt gates the unit
       # shards, the three jobs `verify` used to run in series, and (#4907,
-      # owner decision 11 Nov 2026) every real-PostgreSQL suite in
-      # `realdb-all`. The script refuses absent, duplicate, skipped and failed
-      # jobs, fails at once on the first failure, and times out rather than
-      # making `verify` vacuously green. `realdb-all` is the slowest of them
-      # (18-25 minutes, median 23, over the 14 successful `main` push runs of
-      # 12-14 Nov 2026, measured for #4907).
+      # owner decision 11 Nov 2026) every real-PostgreSQL suite, in the four
+      # `realdb-all` shards (#5670: `--matrix`, held to the gate's one shard
+      # count, `EXPECTED_SHARD_COUNT`, which the unit shards share), and the
+      # advisory-lock race protocol, which has its own job (#5672: `--job`).
+      # The script refuses absent, duplicate, skipped and failed jobs and a shard
+      # number or count that does not belong; it fails at once on the first
+      # failure, and times out rather than making `verify` vacuously green.
       #
       # The wait (#5222) is the runner queue an awaited job may sit in, then
       # the longest `timeout-minutes` among them (the test shards' 45), then
       # 5 minutes' grace: 60 + 45 + 5 = 110. On 17 Nov 2026 `realdb-all`
-      # queued for 37 minutes and ran 24, past the old flat 45-minute wait,
-      # and `verify` went red over a green run. GitHub ends each job at its
-      # own limit and the gate fails at once on that result, so the wait only
-      # fires for a job that never gets a runner. `require-test-shards.test.mjs`
+      # (then one job) queued for 37 minutes and ran 24, past the old flat
+      # 45-minute wait, and `verify` went red over a green run. GitHub ends
+      # each job at its own limit and the gate fails at once on that result,
+      # so the wait only fires for a job that never gets a runner. `require-test-shards.test.mjs`
       # pins the run allowance to the jobs' limits and this job's timeout.
-      - name: Require the unit-test shards, typecheck, lint, build and real-PostgreSQL suites to pass
+      - name: Require the unit-test shards, typecheck, lint, build, real-PostgreSQL suites and race protocol to pass
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --job Typecheck --job Lint --job "Production build" --job "Real-PostgreSQL suites (all)"
+        run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build" --job "Advisory-lock race protocol"
 
       # #3432: deliberately LAST. Keep the detailed base-selection contract
       # above beside the full-history checkout it depends on; placing this
@@ -1147,6 +1195,8 @@ jobs:
     # #2672 raised this from 15: this job also hosts every opt-in real-Postgres
     # lock harness, and the member-merge shared-double suite added below drives
     # ten real merge/writer interleavings whose own describe budget is 120s each.
+    # #5672 moved the advisory-lock race protocol out to its own job; the limit
+    # is unchanged, not re-measured.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1297,10 +1347,10 @@ jobs:
           DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}
         run: pnpm exec prisma migrate deploy
 
-      - name: Test advisory-lock race protocol against dedicated PostgreSQL
-        env:
-          RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts
+      # #5672: the advisory-lock race protocol itself
+      # (`concurrency-lock-races.realdb.test.ts`, 8.9 of this job's 11.7
+      # minutes) runs in the job `advisory-lock-races` below, in parallel with
+      # this one. Every race suite from here on stays in this job.
 
       # #2672: the member-merge partner-share safety case is a set of claims
       # about PostgreSQL itself — that a widened lodge derivation really makes a
@@ -1308,8 +1358,8 @@ jobs:
       # that `BookingGuest.memberId`'s FK really fences a guest-row insert behind
       # merge's `Member … FOR UPDATE`. A mock can pin the SHAPE of those queries
       # and the EXISTENCE of the refusal; only this suite can pin the behaviour.
-      # It self-skips without the env vars (same #1881 harness and database as
-      # the step above), so it MUST stay wired or the whole proof silently
+      # It self-skips without the env vars (same #1881 harness, on the race
+      # database migrated above), so it MUST stay wired or the whole proof silently
       # becomes a no-op — `review-findings-contracts.test.ts` fails if it goes
       # missing. Its describe carries a 120s per-test budget of its own, so no
       # --testTimeout override is needed here.
@@ -1606,6 +1656,118 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: bash scripts/check-partial-indexes.sh
 
+  # #5672: the advisory-lock race protocol, in a job of its own. One vitest
+  # file (`concurrency-lock-races.realdb.test.ts`, which imports about forty
+  # suites in one process) took 8.9 of `migration-drift`'s 11.7 minutes (median
+  # of 7 PR runs, 2 Dec 2026), so the job that carried it was the longest in CI.
+  # Only that step moved: it runs here against a race service of its own, in
+  # parallel with `migration-drift`, which keeps every other race suite and all
+  # of its drift checks (and its name and required status). The other race
+  # suites stay put because they take little time next to this one, so moving
+  # them too would only add them to the longest job. A suite from there that
+  # runs long enough to matter can move here, or to a job like this, on
+  # measured times.
+  #
+  # The step is the one `migration-drift` ran, unchanged, and it runs on every
+  # pull request and push: there is no change-scope step here, as there was none
+  # before it (a proof that imports app code must run on every change, #4433).
+  # The same file is also in the real-PostgreSQL shards (#5670), which report
+  # later; this is the check that reports first.
+  #
+  # BLOCKING through `verify`, as the real-PostgreSQL shards are (#4907): no
+  # status context of its own and no branch-protection change. `verify`'s
+  # same-attempt poll requires this job by its `name:` (`--job`) and fails on
+  # any result but success, a skip, a cancellation, a timeout or a missing job
+  # included. So this job never has a job-level condition, a `needs:` or an
+  # advisory flag, and no job names it in `needs:`;
+  # `race-protocol-ci-job.test.ts` pins all of it, and
+  # `require-test-shards.test.mjs` pins the poll's behaviour. Through `verify`
+  # it also gates the release: `publish-ghcr-images` needs `verify`, as it
+  # needs `migration-drift`, which carried this step before.
+  advisory-lock-races:
+    name: Advisory-lock race protocol
+    runs-on: ubuntu-26.04
+    # About 8.9 minutes for the test step, plus checkout, install, generate and
+    # migrate: about 11 expected as a job (an estimate until its first runs).
+    # 25 is about twice that, for growth of the
+    # one file as suites are imported into it, and stays under the test
+    # shards' 45, so the gate's wait is unchanged (CONTRIBUTING.md, "How long
+    # a gate waits"). The PR that added this job records its first times.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    services:
+      concurrency-race-postgres:
+        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: concurrency_race_1881
+        ports:
+          # Docker selects an available high port; never reserve one fixed host port.
+          - 127.0.0.1:55442-65535:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d concurrency_race_1881"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # A placeholder that parses through the app's env validation; nothing
+      # listens there. The endpoint step below only writes
+      # CONCURRENCY_RACE_DATABASE_URL: the migrate step sets DATABASE_URL in its
+      # own step env, and the harness points Prisma at the race URL itself
+      # before it connects.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
+    steps:
+      # Full history, as `migration-drift` checked out before this step moved:
+      # the proof's own environment is not changed by the move.
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # The pnpm version comes from `packageManager` in package.json (#3673).
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # #5193: any `pg_dump` or `psql` a suite in the harness runs comes from
+      # the service's own image, never the runner's client, as in
+      # `migration-drift`.
+      - name: Use the PostgreSQL client tools of the service's image
+        run: bash scripts/ci/postgres-client-from-service.sh "${{ job.services.concurrency-race-postgres.id }}"
+
+      - name: Generate Prisma client
+        run: pnpm run db:generate
+
+      # #1881: never let the opt-in real-Postgres lock harness silently skip in
+      # CI. The same loopback-only, high-port, dedicated-name guard
+      # `migration-drift` applies before any writer touches the database.
+      - name: Resolve dedicated race database endpoint
+        env:
+          CONCURRENCY_RACE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881
+        run: |
+          pnpm exec tsx -e 'import { assertSafeRaceDbUrl } from "./src/lib/__tests__/support/race-db-url"; assertSafeRaceDbUrl(process.env.CONCURRENCY_RACE_DATABASE_URL ?? "", "CI endpoint");'
+          printf 'CONCURRENCY_RACE_DATABASE_URL=%s\n' "$CONCURRENCY_RACE_DATABASE_URL" >> "$GITHUB_ENV"
+
+      - name: Migrate dedicated advisory-lock race database
+        env:
+          DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}
+        run: pnpm exec prisma migrate deploy
+
+      - name: Test advisory-lock race protocol against dedicated PostgreSQL
+        env:
+          RUN_CONCURRENCY_RACE_TESTS: "1"
+        run: pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts
+
   # #2418: data-REWRITING migrations, executed against a real PostgreSQL holding
   # realistic pre-state.
   #
@@ -1715,41 +1877,65 @@ jobs:
   # `test-shard` job sets neither that nor a database, so until this job only the
   # few files named in `migration-drift` and `data-migration-verification` ever
   # ran against PostgreSQL; a new realdb file was green in CI while proving
-  # nothing. The files take turns on the one race database (#4367: an advisory
-  # lock in `vitest.setup.ts`), so the run is as long as the files one after
-  # another.
+  # nothing. Inside one shard the files take turns on its race database (#4367:
+  # an advisory lock in `vitest.setup.ts`), so a shard is as long as its files
+  # one after another.
+  #
+  # #5670: four shards, each with its own PostgreSQL service, each running
+  # `scripts/ci/realdb-files.mjs --shard <i>/4`: the sorted list dealt
+  # round-robin, so every file runs in exactly one shard. The shard count is
+  # in the matrix, the `name:` and `REALDB_SHARD`; the census and the gate's
+  # tests hold all three to the gate's one shard count
+  # (`EXPECTED_SHARD_COUNT` in `require-test-shards.mjs`, shared with the unit
+  # shards), so a fifth real-database shard needs the gate changed too.
   #
   # BLOCKING through `verify` (#4907, owner decision 11 Nov 2026, option B):
-  # it is not a branch-protection context of its own; `verify`'s same-attempt
-  # poll names it by its `name:` and fails on any result but success, a skip,
-  # a cancellation, a timeout or a missing job included. So it never has a
-  # job-level `if:` or `needs:` (a skip would fail `verify` on every PR), and
-  # no job may name it in `needs:`; `realdb-ci-coverage-census.test.ts` fails
-  # on either, and on any reference besides that one poll. Through `verify` it
-  # also gates the release: `publish-ghcr-images` needs `verify`, so a red,
-  # cancelled or timed-out run on `main` publishes no image for that commit
+  # no shard is a branch-protection context of its own; `verify`'s same-attempt
+  # poll requires every shard by its `name:` (`--matrix`) and fails on any
+  # result but success for any of them, a skip, a cancellation, a timeout or a
+  # missing shard included. So the job never has a job-level `if:` or `needs:`
+  # (a skip would fail `verify` on every PR), and no job may name it in
+  # `needs:`; `realdb-ci-coverage-census.test.ts` fails on either, and on any
+  # reference besides that one poll. Through `verify` it also gates the
+  # release: `publish-ghcr-images` needs `verify`, so a red, cancelled or
+  # timed-out shard on `main` publishes no image for that commit
   # (`deployment-image-contracts.test.ts` pins both links).
   #
   # The file list is `scripts/ci/realdb-files.mjs`: every realdb file minus
   # `scripts/ci/realdb-quarantine.txt`. The census reads the same two sources,
-  # so a new realdb file is either run here or named in the quarantine.
+  # so a new realdb file is either run by exactly one shard or named in the
+  # quarantine.
   # The per-file steps in `migration-drift` and `data-migration-verification`
   # stay: they report sooner, inside their own required jobs. The last step
-  # fails the job when a listed file skipped itself or never ran
-  # (`scripts/ci/check-realdb-ran.mjs`), so a suite whose gate is unset cannot
-  # read as green. The one suite that
+  # fails the shard when a file on its list skipped itself or never ran
+  # (`scripts/ci/check-realdb-ran.mjs`, given the same `--shard`), so a suite
+  # whose gate is unset cannot read as green. The one suite that
   # cannot share this process (booking-ledger-history-seed, run by
   # `scripts/booking-ledger-seed-gate.sh`) is in the quarantine file.
   realdb-all:
-    name: Real-PostgreSQL suites (all)
+    name: Real-PostgreSQL suites (${{ matrix.shard }}/4)
     runs-on: ubuntu-26.04
-    # PR CI measured this job at 9m02s (#4476). By 8 Nov 2026 it took 16-18
-    # minutes on `main` and was cancelled at the old 20-minute limit in 4 of 7
-    # runs, so a cancelled run proved nothing (#4793). By 25 Nov 2026 it took
-    # 32-35 minutes on `main` and PR runs were cancelled at the 35-minute
-    # limit; 45, the test shards' own limit, gives about 30% headroom until the suite
-    # is split, without lengthening the shard gate's wait (#5222).
-    timeout-minutes: 45
+    # As one job, PR CI measured it at 9m02s (#4476). By 8 Nov 2026 it took
+    # 16-18 minutes on `main` and was cancelled at the old 20-minute limit in 4
+    # of 7 runs, so a cancelled run proved nothing (#4793); by 25 Nov, 32-35
+    # minutes. On 2 Dec 2026 its one test step took 36.5 minutes (median job
+    # 33 minutes over 7 PR runs), so #5670 split it into four shards. One
+    # recent run's per-file times put the largest round-robin share at about
+    # 30% of the files' time, so 11 minutes of that step, plus checkout,
+    # install and migrate; 25 is about twice that, for an uneven deal and growth.
+    # The four shards' first times are recorded on #5670's PR. A shard that
+    # nears 25 needs a deal by measured time or a fifth shard (which means
+    # giving the gate a count of its own for this matrix), not a longer limit
+    # (the `verify` gate's run allowance stays the test shards' 45).
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 1
+          - 2
+          - 3
+          - 4
     permissions:
       contents: read
     services:
@@ -1769,9 +1955,15 @@ jobs:
           --health-retries 10
     env:
       RUN_CONCURRENCY_RACE_TESTS: "1"
-      # Parses through the app's env validation; the race endpoint step below
-      # replaces it with the real race URL for every later step.
+      # A placeholder that parses through the app's env validation; nothing
+      # listens there. The endpoint step below only writes
+      # CONCURRENCY_RACE_DATABASE_URL (and the data-migration URL): the migrate
+      # step sets DATABASE_URL in its own step env, and the suites that use
+      # Prisma point it at the race URL themselves before they connect.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
+      # This shard, as `realdb-files.mjs` and `check-realdb-ran.mjs` read it.
+      # A malformed value stops both scripts; it never means "every file".
+      REALDB_SHARD: ${{ matrix.shard }}/4
     steps:
       # Full history: some suites in a whole-directory run read the repository's
       # own git history (#2909), and a shallow clone fails them with an error
@@ -1823,29 +2015,31 @@ jobs:
       - name: Use the PostgreSQL client tools of the service's image
         run: bash scripts/ci/postgres-client-from-service.sh "${{ job.services.concurrency-race-postgres.id }}"
 
-      # One `vitest run` over every file, so the log shows each one executed.
-      # The list is a script, not a shell glob: a glob would not reach a file in
-      # a new directory, and the census could not measure it. The script's
-      # output is captured with a failing command, never `mapfile < <(...)`
-      # (which hides its exit status), and an empty list stops the step: with no
-      # paths `vitest run` would run the whole unit suite instead.
-      - name: Run every real-PostgreSQL suite
+      # One `vitest run` over this shard's files, so the log shows each one
+      # executed. The list is a script, not a shell glob: a glob would not reach
+      # a file in a new directory, and the census could not measure it. The
+      # script's output is captured with a failing command, never
+      # `mapfile < <(...)` (which hides its exit status), and an empty list
+      # stops the step: with no paths `vitest run` would run the whole unit
+      # suite instead.
+      - name: Run this shard's real-PostgreSQL suites
         run: |
           set -euo pipefail
-          files_text=$(node scripts/ci/realdb-files.mjs)
+          files_text=$(node scripts/ci/realdb-files.mjs --shard "$REALDB_SHARD")
           if [ -z "$files_text" ]; then
-            echo "scripts/ci/realdb-files.mjs listed no files" >&2
+            echo "scripts/ci/realdb-files.mjs listed no files for shard $REALDB_SHARD" >&2
             exit 1
           fi
           mapfile -t files <<< "$files_text"
-          echo "Running ${#files[@]} real-PostgreSQL files"
+          echo "Running ${#files[@]} real-PostgreSQL files (shard $REALDB_SHARD)"
           pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/realdb-report.json" "${files[@]}"
 
       # A suite that skips itself, or a path Vitest matched to nothing, reads as
-      # green above. This fails the job unless every listed file ran tests, none
-      # of them skipped.
+      # green above. This fails the shard unless every file on its list ran
+      # tests, none of them skipped. It reads the same shard's list: checked
+      # against another list it fails on files the run never collected.
       - name: Require every listed suite to have really run
-        run: node scripts/ci/check-realdb-ran.mjs "$RUNNER_TEMP/realdb-report.json"
+        run: node scripts/ci/check-realdb-ran.mjs "$RUNNER_TEMP/realdb-report.json" --shard "$REALDB_SHARD"
 
   # #2686: the CRITICAL half of this job is a REQUIRED status check, so the job
   # carries an explicit `name:` — the required context is

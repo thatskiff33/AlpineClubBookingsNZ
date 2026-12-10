@@ -1070,6 +1070,61 @@ const CLIENT_IP_HEADER_ADAPTER_FILES = ["src/lib/rate-limit-http.ts"];
 /** The client-IP arm as bare selectors, read by its guard test. */
 export const CLIENT_IP_HEADER_ARMS = CLIENT_IP_HEADER_RESTRICTIONS.map((entry) => entry.selector);
 
+// #5499 — the site's own address read anywhere but the modules whose job is to
+// read it. `configuredAppOrigin()` (src/config/app-origin.ts) turns
+// `NEXTAUTH_URL` into a bare origin, and `getAppBaseUrl()` builds on it; 33
+// files had read the setting directly, so a value with a trailing slash or a
+// path gave `https://club.example//admin` in some emails and not others. The
+// same spellings the environment-format arm closes are closed here, plus the
+// setting's name passed to a call, which is how a wrapper (`readEnv("...")`)
+// reads it. An alias (`const env = process.env; env.NEXTAUTH_URL`) is past any
+// selector; the census in app-origin-env-read-guard.test.ts closes that.
+const APP_ORIGIN_ENV = '"NEXTAUTH_URL"';
+const APP_ORIGIN_ENV_MESSAGE =
+  "#5499: Read the site's own address with getAppBaseUrl() from @/lib/app-url, or configuredAppOrigin() from @/config/app-origin where an unset setting must give no address at all (a provider callback, the bootstrap identity). Both return a bare origin, so `${origin}/path` never doubles a slash or keeps a path the setting happened to carry; a direct read of NEXTAUTH_URL does neither.";
+const APP_ORIGIN_ENV_RESTRICTIONS = [
+  `MemberExpression[object.object.name="process"][object.property.name="env"][property.name=${APP_ORIGIN_ENV}]`,
+  `MemberExpression[object.object.name="process"][object.property.name="env"][property.value=${APP_ORIGIN_ENV}]`,
+  `MemberExpression[object.object.name="process"][object.property.name="env"][property.type="TemplateLiteral"]:has(TemplateElement[value.raw=${APP_ORIGIN_ENV}])`,
+  `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.name=${APP_ORIGIN_ENV}]`,
+  `VariableDeclarator[init.object.name="process"][init.property.name="env"] > ObjectPattern > Property[key.value=${APP_ORIGIN_ENV}]`,
+  `CallExpression > Literal[value=${APP_ORIGIN_ENV}]`,
+].map((selector) => ({ selector, message: APP_ORIGIN_ENV_MESSAGE }));
+
+/**
+ * The modules allowed to read `NEXTAUTH_URL` itself, each with its reason. The
+ * guard test reads this list, so a reason cannot go missing.
+ */
+export const APP_ORIGIN_ENV_READERS = [
+  {
+    file: "src/config/app-origin.ts",
+    reason: "The one reader: turns the setting into a bare http(s) origin, or null.",
+  },
+  {
+    file: "src/lib/webauthn-relying-party.ts",
+    reason:
+      "The passkey relying party (`INV-AUTH-009`): its id must stay byte-identical to what existing passkeys were registered under, so it reads the setting as written rather than through the origin helper.",
+  },
+  {
+    file: "src/lib/session-cookie.ts",
+    reason:
+      "Sign-in configuration: mirrors Auth.js's own `AUTH_URL ?? NEXTAUTH_URL` read, path included, so the session cookie it names and decodes is the one next-auth sets.",
+  },
+  {
+    file: "src/lib/runtime-config.ts",
+    reason: "The boot check: reports the raw setting as missing or malformed, which an origin helper would hide.",
+  },
+  {
+    file: "src/lib/setup-readiness.ts",
+    reason: "The setup readiness report: names and validates the raw setting for the operator, as the boot check does.",
+  },
+];
+
+const APP_ORIGIN_ENV_READER_FILES = APP_ORIGIN_ENV_READERS.map((entry) => entry.file);
+
+/** The site-address arm as bare selectors, read by its guard test. */
+export const APP_ORIGIN_ENV_ARMS = APP_ORIGIN_ENV_RESTRICTIONS.map((entry) => entry.selector);
+
 const HOST_CLOCK_RESTRICTIONS = [...NO_HOST_CLOCK_FACE];
 
 const ENVIRONMENT_ZONE_RESTRICTIONS = [
@@ -2603,6 +2658,7 @@ const ALWAYS_RESTRICTED_IN_SRC = [
   ...RETIRED_FORMAT_CONSTANT_RESTRICTIONS,
   ...ENVIRONMENT_FORMAT_RESTRICTIONS,
   ...CLIENT_IP_HEADER_RESTRICTIONS,
+  ...APP_ORIGIN_ENV_RESTRICTIONS,
 ];
 
 /**
@@ -2643,6 +2699,12 @@ export const SRC_RESTRICTION_EXEMPTIONS = [
     omits: CLIENT_IP_HEADER_RESTRICTIONS,
     reason:
       "The one home of the caller-IP rule (#5399): last X-Forwarded-For address, then X-Real-IP. The rule exists to make every other file call getClientIp() / clientIpFromHeaders() instead of reading a client-address header, and to take FORWARDED_FOR_HEADER from here when writing one; the helper has to name them somewhere.",
+  },
+  {
+    files: APP_ORIGIN_ENV_READER_FILES,
+    omits: APP_ORIGIN_ENV_RESTRICTIONS,
+    reason:
+      "The modules whose job is to read the site's address itself (#5499): the one origin reader, the passkey relying party, the sign-in session configuration and the two checks that report the raw setting. Each carries its own reason on `APP_ORIGIN_ENV_READERS` above; every other file goes through getAppBaseUrl() or configuredAppOrigin().",
   },
   {
     files: ["prisma/**/*.{ts,tsx}"],
@@ -2893,6 +2955,18 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-syntax": srcRestrictedSyntaxWithout(
         CLIENT_IP_HEADER_RESTRICTIONS,
+        ...DATE_RENDERING_RESTRICTIONS,
+      ),
+    },
+  },
+  {
+    // The modules that read `NEXTAUTH_URL` itself (#5499). Reasons are on
+    // `APP_ORIGIN_ENV_READERS` above. Only that group is dropped; the rendering
+    // arms are re-stated for the reason the zone block above gives.
+    files: APP_ORIGIN_ENV_READER_FILES,
+    rules: {
+      "no-restricted-syntax": srcRestrictedSyntaxWithout(
+        APP_ORIGIN_ENV_RESTRICTIONS,
         ...DATE_RENDERING_RESTRICTIONS,
       ),
     },

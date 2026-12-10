@@ -38,7 +38,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { AdminSidebar } from "@/components/admin-sidebar";
-import { ADMIN_PAGES } from "@/lib/admin-hubs";
+import { ADMIN_PAGES, activeAdminHref } from "@/lib/admin-hubs";
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -83,19 +83,19 @@ describe("the sidebar's active link over a moved hub", () => {
     stubPendingCounts();
   });
 
-  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members and Lodge hubs have moved, and nothing else has", () => {
+  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members, Lodge and Club settings hubs have moved, and nothing else has", () => {
     const moved = ADMIN_PAGES.filter((page) => page.moved);
     expect(moved.length).toBeGreaterThan(0);
     expect(new Set(moved.map((page) => page.hub))).toEqual(
-      new Set(["finance", "website", "rules", "system", "messages", "bookings", "members", "lodge-ops"]),
+      new Set(["finance", "website", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
     expect(moved.find((page) => page.id === "payments")?.hubPath).toBe(
       "/admin/finance/payments",
     );
-    // Every Finance page, so the nested Xero cases below are both moved.
+    // Every Finance page has moved. The hub root is the unmoved landing.
     expect(
       ADMIN_PAGES.filter((page) => page.hub === "finance" && !page.moved).map((page) => page.id),
-    ).toEqual([]);
+    ).toEqual(["finance-landing"]);
   });
 
   it.each([
@@ -143,19 +143,68 @@ describe("the sidebar's active link over a moved hub", () => {
     ["Hut Leaders' hub URL", "/admin/lodge-ops/hut-leaders", ["Hut Leaders"]],
     ["the roster print sheet's hub URL", "/admin/lodge-ops/roster/2026-07-01/print", ["Chore Roster"]],
     ["Lodge Maintenance's hub URL", "/admin/lodge-ops/maintenance-reports", ["Lodge Maintenance"]],
+    // C12 part 1 (#4809): Setup, and Finance Setup beneath it, which has no menu
+    // entry of its own.
+    ["Setup's old URL", "/admin/setup", ["Setup"]],
+    ["Setup's hub URL", "/admin/settings/setup", ["Setup"]],
+    ["Finance Setup's hub URL", "/admin/settings/setup/finance", ["Setup"]],
+    // C12 part 2 (#4809): the other nine Club settings pages, each at the
+    // address the menu still uses and at its hub URL.
+    ["Modules' old URL", "/admin/modules", ["Modules"]],
+    ["Modules' hub URL", "/admin/settings/modules", ["Modules"]],
+    ["Login & Security's old URL", "/admin/security", ["Login & Security"]],
+    ["Login & Security's hub URL", "/admin/settings/security", ["Login & Security"]],
+    ["Access Roles' old URL", "/admin/access-roles", ["Access Roles"]],
+    ["Access Roles' hub URL", "/admin/settings/access-roles", ["Access Roles"]],
+    ["Privacy & Retention's old URL", "/admin/privacy-retention", ["Privacy & Retention"]],
+    ["Privacy & Retention's hub URL", "/admin/settings/privacy-retention", ["Privacy & Retention"]],
+    ["Club Time Zone's old URL", "/admin/club-time", ["Club Time Zone"]],
+    ["Club Time Zone's hub URL", "/admin/settings/club-time", ["Club Time Zone"]],
+    ["Club Currency & Locale's old URL", "/admin/club-format", ["Club Currency & Locale"]],
+    ["Club Currency & Locale's hub URL", "/admin/settings/club-format", ["Club Currency & Locale"]],
+    ["Environment Safety's old URL", "/admin/environment", ["Environment Safety"]],
+    ["Environment Safety's hub URL", "/admin/settings/environment", ["Environment Safety"]],
+    ["Export & Import's old URL", "/admin/config-transfer", ["Export & Import"]],
+    ["Export & Import's hub URL", "/admin/settings/config-transfer", ["Export & Import"]],
+    ["Integrations' old URL", "/admin/integrations", ["Integrations"]],
+    ["Integrations' hub URL", "/admin/settings/integrations", ["Integrations"]],
   ])("highlights the same link at %s (%s)", async (_label, pathname, expected) => {
     await expect(activeLabels(pathname)).resolves.toEqual([...expected].sort());
   });
 
   it("leaves an unmoved page's highlight as it was", async () => {
-    await expect(activeLabels("/admin/security")).resolves.toEqual(["Login & Security"]);
-    // Login & Security (a Settings page) has not moved, so its hub path is
-    // served by nothing and lights nothing.
-    await expect(activeLabels("/admin/settings/security")).resolves.toEqual([]);
+    // Home's dashboard and each other hub's landing are unmoved (C13 #4810).
+    // Today's sidebar does not draw those roots, so nothing lights there.
+    expect(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.id).sort()).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
+    await expect(activeLabels("/admin/dashboard")).resolves.toEqual([]);
+    // So a page that has not moved is a synthetic copy of Login & Security,
+    // read by the function the sidebar calls: its old URL lights its link, and
+    // its hub path is served by nothing and lights nothing.
+    const securityUnmoved = ADMIN_PAGES.map((page) =>
+      page.id === "security" ? { ...page, moved: false } : page,
+    );
+    expect(activeAdminHref("/admin/security", ["/admin/security"], securityUnmoved)).toBe(
+      "/admin/security",
+    );
+    expect(activeAdminHref("/admin/settings/security", ["/admin/security"], securityUnmoved)).toBe("");
   });
 
-  it("highlights nothing at the hub's own root, which is no page yet (C13)", async () => {
+  it("highlights nothing at a hub root in today's sidebar, which does not list the landing", async () => {
     await expect(activeLabels("/admin/finance")).resolves.toEqual([]);
+    await expect(activeLabels("/admin/settings")).resolves.toEqual([]);
     await expect(activeLabels("/admin/booking-desk")).resolves.toEqual([]);
     await expect(activeLabels("/admin/membership")).resolves.toEqual([]);
   });

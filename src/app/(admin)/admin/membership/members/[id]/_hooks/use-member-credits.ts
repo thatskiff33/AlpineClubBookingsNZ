@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useClubFormat } from "@/components/club-format-provider";
 import {
   ApiRefusalError,
   apiErrorMessageFromBody,
@@ -9,22 +10,28 @@ import {
   refusalMessageOr,
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
-import type { AdminCreditGrantAccount } from "@/lib/admin-credit-grant-account";
+import { OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE, type AdminCreditGrantAccount, type OwnMoneyReceiptAccount, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input";
 import type {
   CreditHistoryItem,
+  OwnMoneyReceiptAccountCodes,
   PendingCreditAdjustmentItem,
   PendingCreditDeductionCorrectionItem,
 } from "../_types";
 
 export function useMemberCredits(id: string) {
+  const format = useClubFormat();
   const [creditBalance, setCreditBalance] = useState<number>(0);
   const [creditHistory, setCreditHistory] = useState<CreditHistoryItem[]>([]);
   const [pendingAdjustmentRequests, setPendingAdjustmentRequests] = useState<
     PendingCreditAdjustmentItem[]
   >([]);
   const [pendingCorrections, setPendingCorrections] = useState<PendingCreditDeductionCorrectionItem[]>([]);
+  const [ownMoneyDocumentNotice, setOwnMoneyDocumentNotice] = useState<OwnMoneyDocumentNotice | null>(null);
   const [cancellingCorrectionId, setCancellingCorrectionId] = useState<string | null>(null);
+  // #5527: which receipt accounts have a Xero code; an unmapped one cannot be chosen.
+  const [ownMoneyReceiptAccounts, setOwnMoneyReceiptAccounts] = useState<OwnMoneyReceiptAccountCodes>({});
   const [creditLoading, setCreditLoading] = useState(true);
   const [creditError, setCreditError] = useState("");
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
@@ -53,6 +60,8 @@ export function useMemberCredits(id: string) {
       setCreditHistory(data.history);
       setPendingAdjustmentRequests(data.pendingRequests ?? []);
       setPendingCorrections(data.pendingCorrections ?? []);
+      setOwnMoneyReceiptAccounts(data.ownMoneyReceiptAccounts ?? {});
+      setOwnMoneyDocumentNotice(data.ownMoneyDocumentNotice ?? null);
     } catch {
       setCreditError("Failed to load credits");
     } finally {
@@ -60,7 +69,10 @@ export function useMemberCredits(id: string) {
     }
   };
 
-  const handleAdjustmentSubmit = async (grantAccount: AdminCreditGrantAccount | null) => {
+  const handleAdjustmentSubmit = async (
+    grantAccount: AdminCreditGrantAccount | null,
+    ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null = null,
+  ) => {
     /*
       #2685: the exact parser, and the SIGNED one — a credit adjustment can be a
       debit, so "-25.00" is a real amount here. `parseFloat` used to accept a
@@ -70,9 +82,7 @@ export function useMemberCredits(id: string) {
     */
     const cents = parseSignedDecimalDollarsToCents(adjustmentAmount);
     if (cents === null) {
-      setAdjustmentError(
-        "Enter an amount in dollars and cents, for example 25.00 (or -25.00 to take credit away)",
-      );
+      setAdjustmentError(invalidAmountMessage(format, { negative: "to take credit away" }));
       return;
     }
     if (cents === 0) {
@@ -85,6 +95,10 @@ export function useMemberCredits(id: string) {
     }
     if (cents > 0 && !grantAccount) {
       setAdjustmentError("Choose which account this credit belongs to.");
+      return;
+    }
+    if (cents > 0 && grantAccount === "MEMBER_OWN_MONEY" && !ownMoneyReceiptAccount) {
+      setAdjustmentError(OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE);
       return;
     }
     const idempotencyKey = adjustmentIdempotencyKey ?? crypto.randomUUID();
@@ -102,6 +116,8 @@ export function useMemberCredits(id: string) {
           description: adjustmentDescription.trim(),
           idempotencyKey,
           ...(cents > 0 ? { grantAccount } : {}),
+          // #5527: a member's own money says where it arrived; the app records the Xero receipt there.
+          ...(cents > 0 && grantAccount === "MEMBER_OWN_MONEY" ? { ownMoneyReceiptAccount } : {}),
         }),
       });
       const data = await readApiObjectOrEmpty(res);
@@ -134,6 +150,7 @@ export function useMemberCredits(id: string) {
   const handleReviewAdjustmentRequest = async (
     requestId: string,
     decision: "APPROVE" | "REJECT",
+    ownMoneyConfirmation?: OwnMoneyGrantConfirmation,
   ) => {
     setReviewingAdjustmentId(requestId);
     setAdjustmentError("");
@@ -141,7 +158,7 @@ export function useMemberCredits(id: string) {
       const res = await fetch(`/api/admin/members/${id}/credits/${requestId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, ...(decision === "APPROVE" && ownMoneyConfirmation ? { ownMoneyConfirmation } : {}) }),
       });
       if (!res.ok) {
         throw await apiRefusalFromResponse(res, "Failed to review adjustment");
@@ -183,6 +200,8 @@ export function useMemberCredits(id: string) {
     creditHistory,
     pendingAdjustmentRequests,
     pendingCorrections,
+    ownMoneyReceiptAccounts,
+    ownMoneyDocumentNotice,
     cancellingCorrectionId,
     handleCancelCorrection,
     creditLoading,

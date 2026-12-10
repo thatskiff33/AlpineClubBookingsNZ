@@ -381,6 +381,9 @@ describe("member credit policy properties", () => {
       description: fc.constantFrom("desc-a", "desc-b"),
       requestedById: fc.constantFrom("admin-1", "admin-2"),
       grantAccount: fc.constantFrom("MEMBER_OWN_MONEY" as const, "GOODWILL" as const, null),
+      xeroCashCreditId: fc.constantFrom("overpayment-row", null),
+      // #5527: the account a member's own money arrived in is part of the request.
+      ownMoneyReceiptAccount: fc.constantFrom("MEMBER_RECEIPTS_BANK" as const, "STRIPE_BANK" as const, null),
     });
     fc.assert(
       fc.property(requestArb, requestArb, (request, expected) => {
@@ -389,7 +392,9 @@ describe("member credit policy properties", () => {
           request.amountCents === expected.amountCents &&
           request.description === expected.description &&
           request.requestedById === expected.requestedById &&
-          request.grantAccount === expected.grantAccount;
+          request.grantAccount === expected.grantAccount &&
+          request.xeroCashCreditId === expected.xeroCashCreditId &&
+          request.ownMoneyReceiptAccount === expected.ownMoneyReceiptAccount;
         const call = () =>
           assertMatchingIdempotentAdjustmentRequest(request, expected);
         if (identical) {

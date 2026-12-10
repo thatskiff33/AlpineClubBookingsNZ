@@ -12,6 +12,7 @@ import {
   bankTransferPaymentsOfInvoiceWhere,
   bankTransferPaymentsOfNoteAllocations,
   decisionInvoiceIdsOf,
+  paymentsOfInvoices,
 } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 
 type Payment = { id: string; source: string; xeroInvoiceId: string | null };
@@ -32,14 +33,16 @@ function store(payments: Payment[], links: Link[]) {
     const creditNoteId = (where.metadata as { equals: string }).equals;
     return links.filter((link) => link.xeroObjectType === "ALLOCATION" && link.active && (link.metadata as { creditNoteId?: string })?.creditNoteId === creditNoteId);
   });
-  type PaymentWhere = { source?: string; OR?: Array<{ xeroInvoiceId?: { in: string[] }; id?: { in: string[] } }>; xeroInvoiceId?: { in: string[] } };
+  type PaymentWhere = { source?: string; OR?: Array<{ xeroInvoiceId?: { in: string[] }; id?: { in: string[] } }>; xeroInvoiceId?: { in: string[] }; id?: { in: string[] } };
   const paymentFindMany = vi.fn(async ({ where }: { where: PaymentWhere }) =>
-    // Two shapes: the settle's filter (a source and an OR), or any payment stamped with one of these invoices.
+    // Three shapes: the settle's filter (a source and an OR), payments by id, or any payment stamped with one of these invoices.
     payments.filter((payment) =>
       where.OR
         ? payment.source === where.source &&
           where.OR.some((clause) => clause.xeroInvoiceId?.in.includes(payment.xeroInvoiceId ?? "") || clause.id?.in.includes(payment.id))
-        : where.xeroInvoiceId!.in.includes(payment.xeroInvoiceId ?? ""),
+        : where.id
+          ? where.id.in.includes(payment.id)
+          : where.xeroInvoiceId!.in.includes(payment.xeroInvoiceId ?? ""),
     ),
   );
   return { db: { xeroObjectLink: { findMany: linkFindMany }, payment: { findMany: paymentFindMany } } as never, linkFindMany };
@@ -180,5 +183,44 @@ describe("bankTransferPaymentsOfNoteAllocations (#5289 A)", () => {
         orderBy: [{ xeroObjectId: "asc" }, { localModel: "asc" }, { localId: "asc" }, { role: "asc" }],
       }),
     );
+  });
+});
+
+describe("paymentsOfInvoices (#5466, `INV-SSOT`: which payment an invoice names)", () => {
+  // Card A stamped with inv-a; bank B stamped with inv-b and still linked to its older inv-b-old; bank C unstamped,
+  // linked only to inv-c; bank D and E both linked to inv-de (the settle matches neither); card F stamped with inv-f
+  // and still linked to its older inv-f-old.
+  const payments: Payment[] = [
+    { id: "pay-a", source: "STRIPE", xeroInvoiceId: "inv-a" },
+    { id: "pay-b", source: "INTERNET_BANKING", xeroInvoiceId: "inv-b" },
+    { id: "pay-c", source: "INTERNET_BANKING", xeroInvoiceId: null },
+    { id: "pay-d", source: "INTERNET_BANKING", xeroInvoiceId: null },
+    { id: "pay-e", source: "INTERNET_BANKING", xeroInvoiceId: null },
+    { id: "pay-f", source: "STRIPE", xeroInvoiceId: "inv-f" },
+  ];
+  const links = [
+    invoiceLink("pay-b", "inv-b-old"), invoiceLink("pay-c", "inv-c"), invoiceLink("pay-d", "inv-de"), invoiceLink("pay-e", "inv-de"), invoiceLink("pay-f", "inv-f-old"),
+  ];
+  const invoices = ["inv-c", "inv-b-old", "inv-a", "inv-b", "inv-de", "inv-none", "inv-a", "inv-f-old"];
+
+  it("MUTATION: names a stamped payment by its invoice, else the settle's one bank transfer, else the one payment linked to it, an older invoice included, in invoice order", async () => {
+    const { db } = store(payments, links);
+    // inv-f-old: card F's older invoice, named by its link (review N1, a card B). inv-de: two links, so nobody.
+    expect([...(await paymentsOfInvoices(invoices, db, { decisionInvoiceOnly: false }))]).toEqual([
+      ["inv-a", "pay-a"], ["inv-b", "pay-b"], ["inv-b-old", "pay-b"], ["inv-c", "pay-c"], ["inv-f-old", "pay-f"],
+    ]);
+  });
+
+  it("MUTATION (decisionInvoiceOnly): keeps a transfer only by the invoice its refunded total reads, never an older one", async () => {
+    const { db } = store(payments, links);
+    expect([...(await paymentsOfInvoices(invoices, db, { decisionInvoiceOnly: true }))]).toEqual([
+      ["inv-a", "pay-a"], ["inv-b", "pay-b"], ["inv-c", "pay-c"],
+    ]);
+  });
+
+  it("reads nothing for no invoice", async () => {
+    const { db, linkFindMany } = store(payments, links);
+    expect((await paymentsOfInvoices([], db, { decisionInvoiceOnly: true })).size).toBe(0);
+    expect(linkFindMany).not.toHaveBeenCalled();
   });
 });

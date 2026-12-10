@@ -53,22 +53,29 @@ only the ID heading lines were added.
 
 ### INV-INT-006
 
-- A single club-level mode governs member auto-grouping: `NONE`,
-  `MEMBERSHIP_TYPE`, or `MEMBERSHIP_TYPE_AND_AGE` (`XeroGroupingSettings`
-  singleton). Grouping rules live in one table, `XeroContactGroupRule`
-  (`MANAGED` = the group the sync adds; `ACCEPTED` = tolerated, never removed).
+- A single club-level mode governs member auto-grouping by membership type and
+  age: `NONE`, `MEMBERSHIP_TYPE`, or `MEMBERSHIP_TYPE_AND_AGE`
+  (`XeroGroupingSettings` singleton). Its rules live in one table,
+  `XeroContactGroupRule` (`MANAGED` = the group the sync adds; `ACCEPTED` =
+  tolerated, never removed). Subscription category is a second, independent
+  axis with its own table (`INV-INT-050`).
 
 ### INV-INT-007
 
-- The system NEVER deletes a Xero contact group. It only adds/removes a
-  contact's *membership* of groups in the "managed universe" = groupIds
-  referenced by ACTIVE rules that are applicable under the current mode.
-  Xero groups not referenced by any active rule are never touched.
+- The system NEVER creates, renames or deletes a Xero contact group. It only
+  adds/removes a contact's *membership* of groups in the "managed universe" =
+  groupIds referenced by ACTIVE rules that are applicable under the current
+  mode, plus every group a subscription category is mapped to (`INV-INT-050`).
+  Xero groups outside that universe are never touched.
 
 ### INV-INT-008
 
-- `NONE` mode is a total no-op — the per-member sync short-circuits before any
-  Xero call, and the cancellation path performs no managed removals.
+- Grouping is inactive when the mode is `NONE` and no subscription category
+  is mapped (`isXeroGroupingActive`, the one predicate every short-circuit
+  asks). Inactive grouping is a total no-op — the per-member sync
+  short-circuits before any Xero call, the dry run has no diff, and the
+  cancellation path performs no managed removals. `NONE` with a category
+  mapped groups by category alone.
 
 ### INV-INT-009
 
@@ -378,7 +385,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
-  Member's own money stays on `hutFeeRefunds` (`INV-PAY-023`). Pinned by
+  Own money is a receipt now (`INV-PAY-174`). Pinned by
   `xero-account-mapping-registry.test.ts`,
   `goodwill-write-off-account.test.ts`.
 
@@ -854,7 +861,12 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   email outcome the retry fence and booking page read back is stored under
   `invoiceSend...` keys, defined in
   `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
-  reads as no email fault only where its payment leg ran.
+  reads as no email fault only where its payment leg ran. Since #5718 the group
+  and subscription invoices store theirs there too, and
+  `xero-stored-completion-key-census.test.ts` fails on a completion key
+  spelled in `src/lib` source that the redactor blanks, unless listed with its
+  reason. It cannot see keys from a provider response, a method call or a
+  later mutation (its header lists these).
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued
@@ -874,7 +886,7 @@ server-bound transfer, both ways, is refused locally.
   `servernz-api.ts` refuses a server-bound request with
   `ServerNzVersionMismatchError` before any request is built; every function
   that reaches the server goes through it, and the only opt-out is the version
-  call itself. Callers that hold a single-flight claim or an attempt counter
+  call itself. Callers holding a single-flight claim or attempt counter
   ask first (`checkServerVersion` / `isServerSyncPaused`), so a pause takes no
   claim and burns no attempt.
 - **Integer equality, never a float.** `compareServerVersions` in
@@ -885,21 +897,22 @@ server-bound transfer, both ways, is refused locally.
 - **Nothing stored says "mismatch".** The row holds the server's last ANSWER
   (`ServerNzSettings.serverVersion`: NULL never asked, `"unknown"` for a 404,
   else `major.minor`); the mismatch is computed on every read against
-  `SERVERNZ_EXPECTED_SERVER_VERSION`, so upgrading this site is changing that
-  constant and nothing is reset.
+  `SERVERNZ_EXPECTED_SERVER_VERSION`, so an upgrade changes that constant
+  and resets nothing.
 - **A failed check never pauses.** Unreachable or refused keeps the stored
   answer and reports "could not check"; a NULL answer allows, after one inline
-  check. A 404 IS an answer (the server predates versioning) and pauses.
+  check. A 404 is an answer (server predates versioning) and pauses.
 - **Shown, and resumes by itself.** The nightly sync checks before its claim,
-  so a matching answer resumes syncing with no manual step; the setup page,
-  the lodges panel and the Daily digest show the two numbers while they
-  differ, and a lodge-only recipient gets only that entry, as its own
+  so a matching answer resumes syncing unaided; the setup page, lodges panel
+  and Daily digest show both numbers while they differ, the Needs Attention
+  queue flags it, and a lodge-only recipient gets only that entry, as its own
   template (`INV-PRIV` masking).
 
 Pinned by `servernz-api-version.test.ts`, `servernz-api-version-gate.test.ts`,
 `servernz-version-check.test.ts`, `cron-alpine-server-sync.test.ts`,
 `club-post-sharing.test.ts`, `club-post-mirror.test.ts`,
-`admin-daily-digest-server-version.test.ts`.
+`admin-daily-digest-server-version.test.ts`, `admin-pending-counts.test.ts`,
+`admin-work-queues.test.tsx`.
 
 ## Alpine Central Server free-beds answer (triyder/AlpineClubBookingsNZ#62)
 
@@ -986,8 +999,8 @@ Pinned by `xero-invoicing-guard.test.ts`, the subscription-billing `route.test.t
 
 An outbound Xero row with an outbox queue type is PENDING only while its stored
 request is a queued request the outbox can claim and send under that queue
-type. A row the outbox cannot claim is skipped on every pass, and nothing fails
-or alerts.
+type. Otherwise the outbox skips it on every pass, and nothing fails or
+alerts.
 
 - **The column claims.** The outbox builds its claim from the immutable
   `queueType` column and reads the stored request only through
@@ -1005,10 +1018,10 @@ or alerts.
 - **Stuck rows are not sent from a guess.** The scan leaves out a PENDING row
   whose request names no queue type (`NAMES_NO_QUEUE_TYPE`), so nothing waits
   behind it; the run counts it (`unclaimableRequest`) and the cron run warns.
-  The owner's `pnpm run xero:stuck-queued-report --release` fails exactly the
-  rows still as listed (`QUEUED_REQUEST_RELEASED`), keeping request, response,
-  Xero ids and keys. A refund note's Retry bills only what is still
-  uncovered.
+  The owner's `pnpm run xero:stuck-queued-report --release <ids>` fails
+  the reviewed rows only if exactly those are releasable
+  (`QUEUED_REQUEST_RELEASED`), keeping request, response, Xero ids and keys. A
+  refund note's Retry bills only what is uncovered.
 - **No new lock.** Each write is a status- and claim-guarded compare-and-set
   (`INV-LOCK-001`), with no new key, order (`INV-LOCK-002`) or site
   (`INV-LOCK-003`).
@@ -1251,6 +1264,101 @@ Pinned by `delivery-status-notification.test.ts`,
 one on PostgreSQL.
 
 ### INV-INT-049
+
+Stripe's balance transactions and payouts are evidence the app reads and
+stores; it never changes them, and never infers one from another fact.
+
+- **One sweep.** The payments cron's `stripe-balance-evidence` job
+  (`stripe-balance-evidence-sync.ts`) and its `--since` back-fill read
+  Stripe through read-only wrappers (`stripe-balance-read.ts`). A pull, not
+  webhooks. A club with Stripe unconfigured runs nothing.
+- **Read first.** Every Stripe call comes before the first write, and no
+  transaction is open while Stripe is called.
+- **Stored once.** A balance transaction is one insert-only row keyed by
+  Stripe's id; a repeat or racing sweep stores nothing more. A payout head's
+  status moves only forward, claimed on the status read.
+- **As Stripe sent it.** Integer cents, `amount - fee = net`, `fee_details`
+  summing to `fee`, currency as sent. A row that breaks a rule, or a payout
+  status the app does not know, is refused and counted, never stored. The
+  intent, refund and payout ids come only from the transaction's own source.
+- **Matched by id.** `classifyStripeBalanceTransaction` is the one
+  classification: R06 and R12 by event key, a payment the app did not create
+  by its intent or charge, a dispute by category or id. Never by amount or
+  time.
+- **Never guessed.** The clearing report attributes a payout only from
+  Stripe's own listing of it; a manual, unreconciled or unlistable payout is
+  reported as unattributable, with the reason.
+- **A refused read, or one past its time budget,** is a warning on Background
+  Jobs, not a failure, and writes nothing. A report that cannot vouch for its
+  range says `INCOMPLETE`, never balanced.
+
+Pinned by `stripe-balance-evidence.test.ts`,
+`stripe-balance-classification.test.ts`, `stripe-clearing-report.test.ts`,
+`stripe-balance-evidence-sync.test.ts` and the two `realdb` suites of those
+names on PostgreSQL.
+
+## Xero grouping by subscription category (#5476)
+
+### INV-INT-050
+
+A club may put members in existing Xero contact groups by their
+subscription category, beside the type and age axis.
+
+- **Opt in.** `XeroSubscriptionCategoryGroup` maps a category to one existing
+  Xero group; no row means the axis is off and nothing changes. Mapping and
+  clearing are finance edit, audited `XERO_CATEGORY_GROUP_SET` and
+  `XERO_CATEGORY_GROUP_CLEARED`.
+- **Which category.** The member's current-season
+  `SeasonalMembershipAssignment.subscriptionCategoryId`, at the same season as
+  the type axis. Null, or no assignment, is Individual, which may be mapped.
+  Until the new season's category is set, a sync groups the member as
+  Individual, as the type axis falls back to the default type.
+- **Placement.** A member is added to their category's group and removed from
+  every other mapped group. A member whose category has no group is removed
+  from all of them and added to none.
+- **One axis per group.** A group a `XeroContactGroupRule` names is refused as
+  a category group (409), and the reverse. The check takes no lock, so two
+  officers saving one group to both axes at once can both succeed; the merge
+  (`INV-INT-051`) still never removes a group either axis keeps.
+- **Leaving members behind.** Clearing a mapping, re-pointing it, or deleting
+  the category (its mapping cascades; the delete audit names it) takes that
+  group out of the universe: nobody is removed from it, now or later.
+- **No automatic re-sync.** A mapping change, and a new season, re-groups
+  nobody. Members move on their next trigger (a current-season category,
+  type or age change; the bulk category save reconciles every changed member
+  once a category is mapped) or by the dry-run-first bulk re-sync
+  (`INV-INT-015`).
+- **Not portable.** Group ids belong to one Xero organisation, so mappings
+  are not in Export & Import.
+
+Pinned by `xero-member-grouping.test.ts`, `xero-member-grouping-loaders.test.ts`,
+`xero-category-groups-sync.test.ts` and the member-grouping `route.test.ts`.
+
+### INV-INT-051
+
+Both grouping axes are planned against one read of the contact and merged,
+and a club that maps no category writes exactly what it wrote before.
+
+- **One read.** `syncManagedXeroContactGroupForMember` reads the contact once,
+  plans each axis with `planMemberGroupingSync` and merges them with
+  `planMemberGroupingAxes`: at most one add per axis, type first, each under
+  its own add key; removals are either axis's, less any group either axis
+  keeps the member in. The rest of `INV-INT-014` holds per add.
+- **Unchanged without a mapping.** The ledger payload and its idempotency
+  key, the rules fingerprint and the planned digest are byte-identical to the
+  pre-category code while no category is mapped. A mapping, a re-pointed
+  mapping or a planned category add moves them, so a dry run recorded before
+  the change is refused (`rules_changed`).
+- **Off the outbox.** Like the type axis, the sync calls Xero directly,
+  outside transactions, through `callXeroApi`'s retry and rate limits. A
+  failure is a `FAILED` ledger row; repair is the dry run and bulk re-sync.
+
+Pinned by `xero-category-groups-sync.test.ts`, `xero-member-grouping.test.ts`
+and `xero-member-grouping-resync.test.ts`.
+
+## Google and Microsoft bounce mailbox sign-in (#5518)
+
+### INV-INT-052
 
 A Google Workspace or Gmail, or Microsoft 365 or Outlook, bounce mailbox
 (#5518) is read by the `INV-INT-048` job, signing in by OAuth through the

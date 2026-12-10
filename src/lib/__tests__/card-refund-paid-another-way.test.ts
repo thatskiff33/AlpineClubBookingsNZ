@@ -49,7 +49,7 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", () => ({
 // #4383 review M1: no capped capture carries a note raised before #4383 here; the realdb proof covers one.
 vi.mock("@/lib/late-capture-card-notes-in-xero", () => ({ readLateCapturePreCapOverNoteCents: async () => 0 }));
 vi.mock("@/lib/refund-note-eligible-cash", () => ({
-  resolveRefundNoteEligibleCash: async () => ({ eligibleCashCents: await mocks.noteEligibleCashCents() }),
+  resolveRefundNoteEligibleCash: async () => ({ eligibleCashCents: await mocks.noteEligibleCashCents(), neverReceivedPaymentIntentIds: [] }),
 }));
 // #5017 review (money M1): the cover also reads earlier closes' unlinked notes and unlinked reversals.
 // No earlier close here, so both are nothing; `card-refund-paid-another-way-xero.test.ts` drives them.
@@ -236,6 +236,7 @@ import {
   PAID_ANOTHER_WAY_MARKER,
 } from "@/lib/card-refund-paid-another-way";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
+import { SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL } from "@/lib/card-refund-repair-copy";
 import { getNetCollectedPaymentParts } from "@/lib/payment-net-collected";
 import { openCardRefundOwedCents } from "@/lib/open-card-refund-owed";
 import { CAPACITY_RACE_REFUND_EVENT_REASON } from "@/lib/booking-events";
@@ -1312,6 +1313,22 @@ describe("a close that must not happen writes nothing", () => {
       mocks.findOperation.mockResolvedValue(superseded());
       mocks.findPayment.mockResolvedValue(payment(superseded(), { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" }));
       await expectRefusal(close(10_000, "Bank transfer", "full", 10_000), 409);
+      expect(mocks.claim).not.toHaveBeenCalled();
+    });
+
+    it("delta review 1: MUTATION: both short, the payment no shorter than the charge, names procedure A, not C", async () => {
+      // The charge holds $100 of the row's $150 and the payment as a whole $100: lowering the row to the charge settles both.
+      mocks.findOperation.mockResolvedValue(superseded());
+      mocks.findPayment.mockResolvedValue(payment(superseded(), { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" }));
+      mocks.findTransaction.mockResolvedValue({ paymentId: "p-1", amountCents: 15_000, refundedAmountCents: 5_000 });
+      const both = close(10_000, "Bank transfer", "full", 10_000);
+      await expectRefusal(both, 409);
+      await expect(both).rejects.toMatchObject({ message: SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL });
+      // The payment shorter than the charge: lowering the row would not settle it, so C.
+      mocks.findPayment.mockResolvedValue(payment(superseded(), { refundedAmountCents: 12_000, status: "PARTIALLY_REFUNDED" }));
+      const paymentShort = close(8_000, "Bank transfer", "full", 8_000);
+      await expectRefusal(paymentShort, 409);
+      await expect(paymentShort).rejects.toMatchObject({ message: SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL });
       expect(mocks.claim).not.toHaveBeenCalled();
     });
 

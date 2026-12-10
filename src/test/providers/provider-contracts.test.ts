@@ -1,9 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import synthetic from "./fixtures/provider-contracts.json";
 import { StripeFake } from "./stripe-fake";
+import { BankTransaction, LineAmountTypes, ObjectSerializer } from "xero-node";
 import { XeroFake } from "./xero-fake";
+import { xeroTransport } from "./xero-transport";
 import { invoiceWire, invoiceWireDueCents } from "./round-trip-harness";
 import { scanForSecrets } from "@/lib/diagnostics/knowledge/secret-scan";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
@@ -80,6 +83,22 @@ it("provider fixture provenance is complete for its kind and carries nothing pri
   for (const id of ["txn_1Q0abcdEFGH12345", "py_1Q0abcdEFGH12345", "seti_1Q0abcdEFGH12345"]) expect(withField(id)).toEqual(["a Stripe object id; replace it with a local alias"]);
 });
 
+/**
+ * The SDK fields a balance-transaction or payout fixture may pin (#5069). Each list is checked against the stripe-node
+ * types by the compiler, so a fixture naming a field Stripe's object does not have fails here, and a renamed type value
+ * fails the typecheck.
+ */
+const BALANCE_TRANSACTION_FIELDS = ["id", "type", "reporting_category", "amount", "fee", "net", "currency", "fee_details", "source"] as const satisfies readonly (keyof Stripe.BalanceTransaction)[];
+const FEE_DETAIL_FIELDS = ["type", "amount", "currency", "description", "application"] as const satisfies readonly (keyof Stripe.BalanceTransaction.FeeDetail)[];
+const PAYOUT_FIELDS = ["id", "amount", "currency", "status", "automatic", "failure_balance_transaction", "reconciliation_status"] as const satisfies readonly (keyof Stripe.Payout)[];
+const BALANCE_TRANSACTION_TYPES = ["charge", "refund", "payout", "payout_failure", "stripe_fee", "adjustment"] as const satisfies readonly Stripe.BalanceTransaction.Type[];
+const PAYOUT_STATUSES = ["paid", "failed", "pending"] as const satisfies readonly Stripe.Payout["status"][];
+const PAYOUT_RECONCILIATION = ["completed", "not_applicable"] as const satisfies readonly Stripe.Payout.ReconciliationStatus[];
+
+/** The HTTP reply a xero-node rejection carries: it rejects with that reply as JSON text. */
+const rejection = (promise: Promise<unknown>) =>
+  promise.then(() => { throw new Error("expected Xero to refuse"); }, (error: string) => (JSON.parse(error) as { response: unknown }).response);
+
 /** Fixed expectations are authored separately in JSON; never regenerate from the fake. */
 describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.capturedOn ? `, captured ${provenance.capturedOn}` : "; sandbox conformance unverified"})`, () => {
   it("pins Xero partial payment, allocation refusal, allocation removal, void and payment deletion", () => {
@@ -102,6 +121,34 @@ describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.captu
     expect(invoiceWireDueCents(xero)).toEqual([8000]);
   });
 
+  it("pins Xero Spend Money, a bank transfer, the locked-period refusal and the re-used-key answer (#4997)", async () => {
+    const xero = new XeroFake();
+    const session = xeroTransport(xero);
+    const api = session.xero.accountingApi;
+    const contactID = xero.createContact("contact", "Stripe").contactID;
+    const spend = (date: string): BankTransaction => ({
+      type: BankTransaction.TypeEnum.SPEND, contact: { contactID }, bankAccount: { code: "606" }, date, reference: "txn-alias-1 2026-11-03",
+      lineAmountTypes: LineAmountTypes.Inclusive, status: BankTransaction.StatusEnum.AUTHORISED,
+      lineItems: [{ description: "Stripe fee", quantity: 1, unitAmount: 3.2, accountCode: "404", taxType: "INPUT2", taxAmount: 0.42 }],
+    });
+    const created = (await api.createBankTransactions(session.tenantId, { bankTransactions: [spend("2026-11-03")] }, undefined, undefined, "fee-key")).body.bankTransactions![0]!;
+    const wire = ObjectSerializer.serialize(created, "BankTransaction") as Record<string, unknown> & { LineItems: unknown[] };
+    expect(wire).toMatchObject(fixtures.xero.spendMoney);
+    expect(wire.LineItems[0]).toMatchObject(fixtures.xero.spendMoneyLine);
+    // The same key with another date is Xero's mismatch, never a second or re-dated document.
+    expect(await rejection(api.createBankTransactions(session.tenantId, { bankTransactions: [spend("2026-11-04")] }, undefined, undefined, "fee-key")))
+      .toMatchObject(fixtures.xero.reusedKeyError);
+    const transfer = (await api.createBankTransfer(session.tenantId, { bankTransfers: [{
+      fromBankAccount: { code: "606" }, toBankAccount: { code: "090" }, amount: 1180, date: "2026-11-05", reference: "payout-alias-1 2026-11-05",
+    }] }, "payout-key")).body.bankTransfers![0]!;
+    expect(ObjectSerializer.serialize(transfer, "BankTransfer")).toMatchObject(fixtures.xero.bankTransfer);
+    xero.setLockDate("2026-10-31");
+    expect(await rejection(api.createBankTransfer(session.tenantId, { bankTransfers: [{
+      fromBankAccount: { code: "606" }, toBankAccount: { code: "090" }, amount: 640, date: "2026-10-30", reference: "payout-alias-2 2026-10-30",
+    }] }, "held-key"))).toMatchObject(fixtures.xero.lockedPeriodError);
+    expect(xero.snapshot().bankTransfers).toHaveLength(1);
+  });
+
   it("pins Stripe partial capture, pending/success/failed-later refund and dashboard refund", () => {
     const stripe = new StripeFake();
     const i = stripe.createIntent("intent", "member-a", 8000);
@@ -119,5 +166,46 @@ describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.captu
     expect(stripe.snapshot().events.at(-1)?.data.object).toMatchObject(fixtures.stripe.refundedCharge);
     // Webhook payloads are point-in-time copies, not references to mutable state.
     expect(stripe.snapshot().events[1].data.object).toMatchObject(fixtures.stripe.pending);
+  });
+
+  it("pins Stripe balance transactions and payouts to the SDK's own fields (#5069)", () => {
+    const balance = Object.values(fixtures.stripe.balanceTransactions);
+    for (const txn of balance) {
+      expect(Object.keys(txn).filter((field) => !(BALANCE_TRANSACTION_FIELDS as readonly string[]).includes(field))).toEqual([]);
+      expect(BALANCE_TRANSACTION_TYPES).toContain(txn.type);
+      for (const detail of txn.fee_details) expect(Object.keys(detail).filter((field) => !(FEE_DETAIL_FIELDS as readonly string[]).includes(field))).toEqual([]);
+      // Stripe's own arithmetic, which the evidence mapping refuses a row for breaking.
+      expect(txn.amount - txn.fee).toBe(txn.net);
+      expect(txn.fee_details.reduce((sum, detail) => sum + detail.amount, 0)).toBe(txn.fee);
+    }
+    expect(new Set(balance.map((txn) => txn.type))).toEqual(new Set(BALANCE_TRANSACTION_TYPES));
+    for (const payout of Object.values(fixtures.stripe.payouts)) {
+      expect(Object.keys(payout).filter((field) => !(PAYOUT_FIELDS as readonly string[]).includes(field))).toEqual([]);
+      expect(PAYOUT_STATUSES).toContain(payout.status);
+      expect(PAYOUT_RECONCILIATION).toContain(payout.reconciliation_status);
+    }
+  });
+
+  it("pins Stripe's fee, refund, payout, payout failure, Stripe fee, adjustment and dispute movements", () => {
+    const stripe = new StripeFake();
+    const i = stripe.createIntent("intent", "member-a", 8000);
+    stripe.capture("capture", i.id, 5000);
+    stripe.refund("refund", i.id, 2000, "pending");
+    const paid = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(paid.id, "in_transit");
+    stripe.settlePayout(paid.id, "paid");
+    expect(stripe.snapshot().payouts[0]).toMatchObject(fixtures.stripe.payouts.paid);
+    expect(stripe.stripeFee(500)).toMatchObject(fixtures.stripe.balanceTransactions.stripeFee);
+    expect(stripe.adjustment(-300)).toMatchObject(fixtures.stripe.balanceTransactions.adjustment);
+    expect(stripe.dispute(i.id, 1000)).toMatchObject(fixtures.stripe.balanceTransactions.dispute);
+    expect(stripe.failPayout(paid.id)).toMatchObject(fixtures.stripe.balanceTransactions.payoutFailure);
+    expect(stripe.snapshot().payouts[0]).toMatchObject(fixtures.stripe.payouts.failed);
+    expect(stripe.payout("manual", { automatic: false, amount: 1000 })).toMatchObject(fixtures.stripe.payouts.manual);
+    const [charge, refund, payout] = stripe.snapshot().balanceTransactions;
+    expect(charge).toMatchObject(fixtures.stripe.balanceTransactions.charge);
+    expect(refund).toMatchObject(fixtures.stripe.balanceTransactions.refund);
+    expect(payout).toMatchObject(fixtures.stripe.balanceTransactions.payout);
+    // The automatic payout carried the capture net of its fee, less the refund.
+    expect(paid.amount).toBe(fixtures.stripe.balanceTransactions.charge.net + fixtures.stripe.balanceTransactions.refund.net);
   });
 });

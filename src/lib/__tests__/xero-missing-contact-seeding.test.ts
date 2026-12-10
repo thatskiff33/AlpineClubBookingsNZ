@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     organisation: { findMany: vi.fn() },
     xeroContactCache: { findMany: vi.fn() },
     xeroGroupingSettings: { findUnique: vi.fn() },
+    xeroSubscriptionCategoryGroup: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     xeroObjectLink: { findFirst: vi.fn() },
     xeroSyncOperation: { create: vi.fn(), findFirst: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -74,6 +75,7 @@ import {
 import { getXeroMissingContactSnapshot } from "@/lib/xero-missing-contact-seeding";
 import { runXeroMissingContactSeedingChunk } from "@/lib/xero-missing-contact-seeding-run";
 import {
+  CALLS_PER_MEMBER_WITH_GROUPING,
   DEFAULT_SEEDING_CHUNK,
   DEFAULT_SEEDING_CHUNK_WITH_GROUPING,
   SeedingPlanChangedError,
@@ -930,10 +932,22 @@ describe("the chunk is sized from what a member really costs (#2939 review)", ()
     expect(snapshot.chunkSize).toBeLessThan(DEFAULT_SEEDING_CHUNK);
   });
 
+  // #5476: a mapped subscription category runs the same grouping tail.
+  it("uses the SMALLER size when only a subscription category is mapped", async () => {
+    givenTree({ members: [member()], groupingMode: "NONE" });
+    mocks.prisma.xeroSubscriptionCategoryGroup.findMany.mockResolvedValueOnce([
+      { subscriptionCategoryId: "cat-couple", groupId: "g-couple", groupName: "Couples", subscriptionCategory: { isBuiltIn: false } },
+    ]);
+
+    const snapshot = await getXeroMissingContactSnapshot();
+
+    expect(snapshot.chunkSize).toBe(DEFAULT_SEEDING_CHUNK_WITH_GROUPING);
+  });
+
   it("keeps every size inside half a minute of Xero's budget", async () => {
     // The arithmetic, not the literals: 60 calls a minute, half of it spent.
     expect(DEFAULT_SEEDING_CHUNK * 2).toBeLessThanOrEqual(30);
-    expect(DEFAULT_SEEDING_CHUNK_WITH_GROUPING * 4).toBeLessThanOrEqual(30);
+    expect(DEFAULT_SEEDING_CHUNK_WITH_GROUPING * CALLS_PER_MEMBER_WITH_GROUPING).toBeLessThanOrEqual(30);
   });
 
   it("stops on its wall-clock budget and returns what it did", async () => {

@@ -130,6 +130,12 @@ const NOT_ENVIRONMENT_SAFETY_READS: Allowance[] = [
     reason: "Secure cookie attribute on the admin menu-role preference cookie.",
   },
   {
+    file: "src/lib/admin-preview.ts",
+    reads: 1,
+    reason:
+      "Secure cookie attribute on the view-only admin role preview cookie. The route does not read NODE_ENV.",
+  },
+  {
     // #3228 moved this read out of `pin-login/route.ts`. Three routes now write
     // this cookie (sign in, renew, lock) and the attribute set — `Secure`
     // included — belongs to the session module, so they cannot disagree about

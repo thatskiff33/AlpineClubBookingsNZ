@@ -11,8 +11,12 @@
  * C4 (#4801) has moved the Website pages, C5 (#4802) the Finance pages, C6
  * (#4803) the Fees & booking rules pages, C7 (#4804) the Help & system pages,
  * C8 (#4805) the Messages & email pages, C9 (#4806) the Members pages, C10
- * (#4807) the Bookings pages and C11 (#4808) the Lodge pages under
- * `/admin/lodge-ops`: their files live under the hub,
+ * (#4807) the Bookings pages, C11 (#4808) the Lodge pages under
+ * `/admin/lodge-ops` and C12 (#4809) the Club settings pages under
+ * `/admin/settings` (part 1 the setup pages and the four setup wizards; part 2
+ * `modules`, `security`, `access-roles`, `privacy-retention`, `club-time`,
+ * `club-format`, `environment`, `config-transfer` and `integrations`): their
+ * files live under the hub,
  * the old URL is served from that file by a `beforeFiles` rewrite, and the hub
  * URL redirects back. Links go through `adminHref`, which keeps returning the
  * old URL until the switch is on.
@@ -137,8 +141,8 @@ export interface AdminMenuDestination {
 /**
  * Every menu destination (`isAdminMenuDestination`), in hub order, linked as
  * `adminHref` links it under today's switch. The command palette's index is
- * built from it (S2 #4797), and C13's hub menu will be: neither keeps a page
- * list of its own.
+ * built from it (S2 #4797). C13's hub menu (`src/lib/admin-hub-menu.ts`)
+ * filters this same list and is not imported here.
  */
 export const ADMIN_MENU_DESTINATIONS: readonly AdminMenuDestination[] = ADMIN_PAGES.filter(
   isAdminMenuDestination,
@@ -570,7 +574,7 @@ export function retiredAdminPageHref(
  * - On: the old URL redirects (307) to the hub URL; no rewrites.
  *
  * Next passes the request's query through both. A page whose hub path is its
- * old path (Home's dashboard) has nothing to redirect.
+ * old path (Home's dashboard, and each hub-root landing) has nothing to redirect.
  *
  * The order is fixed, static paths before dynamic ones, as defence in depth
  * only: a hub path keeps its page's relative path, so even if `/notices/:id`

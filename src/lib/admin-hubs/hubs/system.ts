@@ -1,14 +1,24 @@
-import { defineHub } from "../define";
+import { defineHub, hubRoot } from "../define";
 
 /**
- * Help & system. `ai-assistant` is placed here on the plan's recommendation,
- * pending the owner's answer on #4480.
+ * Help & system. The owner placed `ai-assistant` here on 11 Nov 2026 (decision
+ * pop-up in the independent review session, recorded on #4468), and put the
+ * four setup wizards in Club settings beside Integrations.
  */
 export const SYSTEM_HUB = defineHub({
   key: "system",
   label: "Help & system",
   prefix: "system",
   pages: [
+    {
+      id: "system-landing",
+      label: "Help & system",
+      oldPath: hubRoot("system"),
+      area: "overview",
+      kind: "landing",
+      landing: true,
+      moved: false,
+    },
     {
       // S1 (#4796): its integration readiness section is what was
       // `/admin/setup/integrations`, which was `support` too.

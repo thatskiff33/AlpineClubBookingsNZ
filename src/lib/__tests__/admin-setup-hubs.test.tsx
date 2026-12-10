@@ -10,7 +10,7 @@ import {
 vi.mock("@/lib/module-settings", () => ({
   loadEffectiveModuleFlags: vi.fn(),
 }));
-vi.mock("@/app/(admin)/admin/setup/permission-matrix", () => ({
+vi.mock("@/app/(admin)/admin/settings/setup/permission-matrix", () => ({
   loadAdminSetupPermissionMatrix: vi.fn(),
 }));
 vi.mock("@/components/admin/finance-report-mappings-panel", () => ({
@@ -41,20 +41,20 @@ vi.mock("@/components/admin/analytics-integration-card", () => ({
 import AppearanceHubPage from "@/app/(admin)/admin/website/appearance/page";
 import DisplayHubPage from "@/app/(admin)/admin/lodge-ops/display/page";
 import BookingsSetupHubPage from "@/app/(admin)/admin/rules/bookings-setup/page";
-import FinanceSetupPage from "@/app/(admin)/admin/setup/finance/page";
-import FoundationsSetupHubPage from "@/app/(admin)/admin/setup/foundations/page";
+import FinanceSetupPage from "@/app/(admin)/admin/settings/setup/finance/page";
+import FoundationsSetupHubPage from "@/app/(admin)/admin/settings/setup/foundations/page";
 import { IntegrationReadinessSection } from "@/app/(admin)/admin/system/health/_components/integration-readiness-section";
 import {
   financeSetupLinks,
   foundationsSetupSections,
   setupHubCards,
-} from "@/app/(admin)/admin/setup/hub-cards";
+} from "@/app/(admin)/admin/settings/setup/hub-cards";
 import { AdminHubSectionCards } from "@/components/admin-hub-page";
 import { adminHref, adminLink, getAdminPage } from "@/lib/admin-hubs";
 import { BedDouble, Coins, MessageSquareText } from "lucide-react";
-import IntegrationsHubPage from "@/app/(admin)/admin/integrations/page";
+import IntegrationsHubPage from "@/app/(admin)/admin/settings/integrations/page";
 import MembershipSetupHubPage from "@/app/(admin)/admin/membership/membership-setup/page";
-import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/setup/permission-matrix";
+import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/settings/setup/permission-matrix";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 
 const allOn: FeatureFlags = Object.fromEntries(

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { readXeroConnection } from "@/lib/xero-connection";
 import { exemptClearRefusalWhileOpeningCreditsMapped } from "@/lib/xero-opening-credits-exempt-guards";
 import { xeroTaxCategoryRateProblem, type MappedXeroTaxCategory } from "@/lib/xero-tax-categories";
-import { readXeroTaxRates } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 /**
  * THE ONE WRITER of the club's tax category mappings (#5209), behind `PUT` and
@@ -19,7 +19,7 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
  * Xero cannot be read the mapping is refused, never saved on a guess.
  *
  * SERIALIZABLE, AND NO ADVISORY LOCK (`INV-LOCK-001`): one table plus its audit
- * row, the `scheduleClubTaxChange` shape. A sender reads the mapping outside
+ * row, the `saveClubTaxPeriod` shape. A sender reads the mapping outside
  * its own transaction and either finds the old code or the new one; both were
  * valid when saved. The connection is re-read inside the transaction so a
  * reconnect to another organisation between the Xero read and the write cannot
@@ -42,6 +42,7 @@ import { readXeroTaxRates } from "@/lib/xero-tax-rates";
 export type XeroTaxCategoryWriteRefusal =
   | { refused: "not-connected" }
   | { refused: "xero-unreadable" }
+  | { refused: "xero-reconnected" }
   | { refused: "xero-code"; message: string }
   | { refused: "unchanged" }
   | { refused: "not-found" }
@@ -70,9 +71,10 @@ export async function mapXeroTaxCategory({
 
   let rates;
   try {
-    rates = await readXeroTaxRates({ fresh: true });
-  } catch {
-    return { refused: "xero-unreadable" };
+    // #5368: only rates from the organisation the mapping is saved for.
+    rates = await readXeroTaxRatesForMappings({ tenantId }, { fresh: true });
+  } catch (error) {
+    return { refused: error instanceof XeroTaxRatesOrganisationMismatchError ? "xero-reconnected" : "xero-unreadable" };
   }
   const problem = xeroTaxCategoryRateProblem(rates, category, taxType);
   if (problem) return { refused: "xero-code", message: problem };
@@ -95,7 +97,7 @@ export async function mapXeroTaxCategory({
           action: "XERO_TAX_CATEGORY_MAPPED",
           actor: { memberId: actingMemberId },
           entity: { type: "XeroTaxCategoryMapping", id: category },
-          // Installation configuration, like CLUB_TAX_TREATMENT_SCHEDULED.
+          // Installation configuration, like CLUB_TAX_PERIOD_SAVED.
           category: "admin",
           severity: "important",
           outcome: "success",

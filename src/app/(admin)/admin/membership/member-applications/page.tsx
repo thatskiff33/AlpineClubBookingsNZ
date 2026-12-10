@@ -8,6 +8,7 @@ import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { Button } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { adminHref } from "@/lib/admin-hubs";
 import { parseAdminListPageParam, setAdminListPageParam } from "@/lib/admin-list-page";
@@ -185,9 +186,10 @@ export default function MemberApplicationsPage() {
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   });
-  const { page, setPage, receive, beginLoad } = queuePage;
+  const { page, setPage, receive, fail, beginLoad, loadError } = queuePage;
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  // `null` until a read has returned: 0 is a count, not "not read yet".
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [replacementQueries, setReplacementQueries] = useState<Record<string, string>>({});
   const [replacementResults, setReplacementResults] = useState<Record<string, MemberSearchResult[]>>({});
@@ -196,9 +198,9 @@ export default function MemberApplicationsPage() {
   const [searchingReplacementKey, setSearchingReplacementKey] = useState<string | null>(null);
   const [error, setErrorMessage] = useState("");
   const [errorAttentionKey, setErrorAttentionKey] = useState(0);
-  const [loadError, setLoadError] = useState("");
   const successRef = useRef<HTMLDivElement>(null);
-  // Only action failures request attention; background loads use loadError.
+  // Only action failures request attention; a failed list read is the hook's
+  // `loadError`, said by AdminLoadError in place of the list.
   function setError(value: string) {
     setErrorMessage(value);
     if (value) setErrorAttentionKey((key) => key + 1);
@@ -232,7 +234,6 @@ export default function MemberApplicationsPage() {
     // the list now shown, nor its error or loading end (INV-OPS-020).
     const isCurrent = beginLoad();
     setLoading(true);
-    setLoadError("");
 
     try {
       const params = new URLSearchParams();
@@ -245,7 +246,7 @@ export default function MemberApplicationsPage() {
         // Read the refusal safely, then drop it if the officer has moved on.
         const refusal = await apiErrorMessageFromResponse(response, "Could not load member applications.");
         if (!isCurrent()) return;
-        setLoadError(refusal);
+        fail(refusal);
         return;
       }
 
@@ -266,7 +267,7 @@ export default function MemberApplicationsPage() {
         return next;
       });
     } catch {
-      if (isCurrent()) setLoadError("Could not load member applications.");
+      if (isCurrent()) fail("Could not load member applications.");
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -600,7 +601,7 @@ export default function MemberApplicationsPage() {
       decline, or otherwise act on them.
     </AdminViewOnlySectionBanner>
   );
-
+  const listedApplications = queuePage.rowsFor(applications);
   return (
     <div>
       {viewOnlyBanner}
@@ -613,9 +614,11 @@ export default function MemberApplicationsPage() {
           <h1 className="text-3xl font-bold tracking-tight text-foreground">
             {getAdminPage("member-applications").label}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Pending committee review: <strong>{pendingCount}</strong>
-          </p>
+          {pendingCount === null || loadError ? null : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Pending committee review: <strong>{pendingCount}</strong>
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -650,21 +653,22 @@ export default function MemberApplicationsPage() {
         error={error}
         attentionKey={errorAttentionKey}
       />
-      <div
-        role="alert"
-        aria-atomic="true"
-        className={loadError ? "rounded-md border border-danger-6 bg-danger-3 p-3 text-sm text-danger-11" : "sr-only"}
-      >
-        {loadError}
-      </div>
 
-      {loading ? (
+      {/* #5361: a failed read is said in place of the rows, with Try again. */}
+      {loadError ? (
+        <AdminLoadError
+          title="Member applications could not be loaded"
+          message={loadError}
+          onRetry={() => loadApplications()}
+          data-testid="applications-load-error"
+        />
+      ) : loading ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             Loading applications...
           </CardContent>
         </Card>
-      ) : applications.length === 0 ? (
+      ) : listedApplications === null ? null : listedApplications.length === 0 ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             No applications match this filter.
@@ -672,7 +676,7 @@ export default function MemberApplicationsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {applications.map((application) => (
+          {listedApplications.map((application) => (
             <Card key={application.id}>
               <CardHeader className="space-y-4">
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">

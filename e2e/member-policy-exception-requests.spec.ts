@@ -6,7 +6,7 @@ import {
   test,
 } from "./helpers/accessibility";
 
-import { loginPersona, storageStatePath } from "./helpers/auth";
+import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, WAITLISTER } from "./helpers/fixtures";
 import {
   bookSelfToReviewStep,
@@ -256,6 +256,10 @@ async function submitRequest(page: Page, explanation: string, label: RegExp) {
  * first card is a different request the moment anything else is waiting.
  */
 async function openOfficerDecisionForm(page: Page, requestId: string) {
+  // The decision is a listed step-up route (src/lib/step-up-routes.ts) and the
+  // stored admin sign-in is stale. Prove it first, so the decision's one PATCH
+  // is the one the callers wait for, not a refusal ahead of "Confirm it's you".
+  await proveRecentAuth(page, E2E_ADMIN.email);
   await page.goto("/admin/booking-requests?tab=exceptions");
   const card = page.locator(`[data-request-id="${requestId}"]`);
   await expect(card).toBeVisible({ timeout: 30_000 });

@@ -22,8 +22,8 @@ import {
 const on = (schedule: ClubTaxSchedule, date: string) => clubTaxTreatmentOn(schedule, requireCalendarDate(date));
 const schedule: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "TAX005", effectiveFrom: requireCalendarDate("2027-04-01") },
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2028-04-01") },
+  { gstRegistered: true, taxRateBasisPoints: 1500, xeroTaxType: "TAX005", effectiveFrom: requireCalendarDate("2027-04-01"), returnFrequency: null, accountingBasis: null },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2028-04-01"), returnFrequency: null, accountingBasis: null },
 ];
 
 describe("xeroTaxRenderingOf (#4632)", () => {

@@ -18,10 +18,9 @@ import {
   describeGuestRateMembershipLabel,
   type HutFeeItemCodeResolver,
 } from "./xero-mappings";
-import {
-  applyHutFeeLineCodes,
-  resolveHutFeeLineItemCode,
-} from "@/lib/xero-hut-fee-line-codes";
+import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { resolveHutFeeLineItemCode } from "@/lib/xero-hut-fee-line-codes";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { formatDateOnly } from "@/lib/date-only";
 import { buildGuestInvoiceLines, type GuestInvoiceLineGuest } from "@/lib/booking-guest-invoice-lines";
 import { BASELINE_XERO_TAX_RENDERING, xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
@@ -55,7 +54,7 @@ export function buildInvoiceLineItems(
   checkIn: Date,
   checkOut: Date,
   nights: number,
-  accountCode: string = "200",
+  accountCode: string = DEFAULT_HUT_FEE_ACCOUNT_CODE,
   itemCode?: string | null,
   accountCodeExplicitlyConfigured: boolean = false,
   itemCodeResolver?: HutFeeItemCodeResolver,

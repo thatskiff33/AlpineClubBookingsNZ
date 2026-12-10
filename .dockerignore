@@ -3,6 +3,10 @@
 node_modules
 .next
 .artifacts
+# #5675: tool caches written into the workspace during CI (the image scanner's
+# database is about 1.7 GB). In the build context they change nothing in the
+# image but miss the layer cache from the source copy on.
+.cache
 .env
 .env.*
 !.env.example

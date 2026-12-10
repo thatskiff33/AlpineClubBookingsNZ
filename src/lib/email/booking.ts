@@ -5,7 +5,7 @@ import {
   bookingCancelledRefundSentence,
   type BookingCancelledRefundMethod,
   type BookingModifiedRefundDestination,
-  bookingModifiedRefundSentence, internetBankingAskSentence,
+  bookingModifiedRefundSentence, internetBankingAskNote,
   organiserBilledSentence,
 } from "@/lib/booking-modified-email-copy";
 import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
@@ -70,6 +70,7 @@ import { supersededRefundOwingSentence } from "@/lib/superseded-additional-refun
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { loadEmailMessageSettingsForLodge } from "@/lib/email-message-settings";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
+import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import { sendEmail, type EmailSendOutcome } from "./core";
 import { BOOKING_CONFIRMED_TEMPLATE_NAME } from "./booking-confirmed-template";
 import { SAVED_CARD_CHARGE_FAILED_TEMPLATE, SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE } from "./owed-notice-templates";
@@ -1470,8 +1471,7 @@ export async function sendBookingModifiedEmail(params: {
    */
   unpaidAskCancelled: boolean;
   additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: the amount now due, not an addition (`additionalAskEmailTerms`)
-  paymentReference?: string | null;
-  xeroInvoiceNumber?: string | null;
+  paymentReference?: string | null; // #5528: no invoice number is taken (`internetBankingAskNote`)
   // #2390: the plain-English sentence about who a capped promotion still covers
   // after this edit. Flows into the shared change rows, so the HTML email, the
   // admin-editable body, the edit preview and the booking's own history all
@@ -1514,12 +1514,14 @@ export async function sendBookingModifiedEmail(params: {
   const changeSummary = bookingModificationSummaryRows(params, format)
     .map((row) => `${row.label}: ${row.value}\n`)
     .join("");
-  const xeroInvoicePaymentContext = params.xeroInvoiceNumber
-    ? ` Xero invoice ${params.xeroInvoiceNumber} will be used for payment.`
-    : " A Xero invoice and payment reference will be used for payment.";
-  const paymentReferenceContext = params.paymentReference
-    ? ` Payment reference: ${params.paymentReference}.`
-    : "";
+  // #5528 review (`INV-PAY-170`): a linked Internet Banking addition says its
+  // own invoice will follow only while Xero is on. With it switched off the
+  // invoice is not promised: it is raised only if the club is still connected
+  // to Xero, and then its notice says an early payer need not pay again. Read
+  // only where that sentence could be said.
+  const xeroInvoicingOff =
+    params.additionalAmountCents > 0 && params.additionalPaymentMethod === "INTERNET_BANKING" &&
+    params.asksAmountNowDue !== true && !(await isXeroInvoicingEnabled());
   // #3827: the refund sentence is the template's own (D-3813-6), and a split
   // payment's credit share follows it (D-3813-5).
   const settlementNote =
@@ -1538,7 +1540,9 @@ export async function sendBookingModifiedEmail(params: {
         ? `Account credit of ${formatMoneyCents(accountCreditAmountCents, format)} has been added for future bookings.`
         : params.additionalAmountCents > 0
           ? params.additionalPaymentMethod === "INTERNET_BANKING"
-            ? `${internetBankingAskSentence(formatMoneyCents(params.additionalAmountCents, format), params.asksAmountNowDue === true)}${xeroInvoicePaymentContext}${paymentReferenceContext} Xero reconciliation confirms the payment before it is treated as paid.`
+            ? internetBankingAskNote({ amount: formatMoneyCents(params.additionalAmountCents, format),
+                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference,
+                changeInvoiceFollows: !xeroInvoicingOff })
             : `An additional payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.`
           : (params.billedToOrganiserCents ?? 0) > 0
             ? organiserBilledSentence(formatMoneyCents(params.billedToOrganiserCents!, format))
@@ -1559,7 +1563,7 @@ export async function sendBookingModifiedEmail(params: {
     to: params.email,
     subject: `Booking Modified - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() =>
-      bookingModifiedTemplate({ ...params, calendarUpdateNote: calendarNote }, format),
+      bookingModifiedTemplate({ ...params, xeroInvoicingOff, calendarUpdateNote: calendarNote }, format),
     ),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-modified",
@@ -1589,7 +1593,8 @@ export async function sendBookingModifiedEmail(params: {
       additionalAmount: formatMoneyCents(params.additionalAmountCents, format),
       additionalPaymentMethod: params.additionalPaymentMethod ?? "",
       paymentReference: params.paymentReference ?? "",
-      xeroInvoiceNumber: params.xeroInvoiceNumber ?? "",
+      // #5528: empty, kept so a saved override renders; it held only the primary's number.
+      xeroInvoiceNumber: "",
       paymentNote,
       calendarUpdateNote: calendarNote,
     },

@@ -204,6 +204,8 @@ vi.mock("@/lib/payment-transactions", () => ({
   lockPaymentForRefundedTotal: vi.fn(),
   upsertPaymentIntentTransaction: (...args: unknown[]) =>
     mockUpsertPaymentIntentTransaction(...args),
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/email", () => ({
@@ -219,6 +221,8 @@ vi.mock("@/lib/payment-recovery", () => ({
   enqueueBookingModificationRefundRecovery: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/member-credit", () => ({
+  // #4517 M5b review M1: the edit doors' owner key before any Payment write.
+  lockBookingOwnerCreditLedger: async () => undefined,
   createBookingModificationCredit: vi.fn().mockResolvedValue({ id: "credit_1" }),
   deriveBookingAppliedCreditCents: vi.fn().mockResolvedValue(0),
   clampAppliedCreditToBookingPrice: vi.fn().mockResolvedValue({
@@ -2684,6 +2688,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
       undefined,
       expect.anything(),
       "p1",
+      expect.anything(), // #5290: the edit's journal context
     );
   });
 
@@ -3517,7 +3522,6 @@ describe("bookingModifiedTemplate", () => {
       additionalAmountCents: 5000,
       additionalPaymentMethod: "INTERNET_BANKING",
       paymentReference: "BOOKING-IB-1",
-      xeroInvoiceNumber: "INV-1001",
       refundByBankTransfer: null,
       appliedCreditGivenBackCents: 0,
       unpaidAskCancelled: false,
@@ -3525,7 +3529,7 @@ describe("bookingModifiedTemplate", () => {
     }, CLUB_FORMAT_TEST);
 
     expect(html).toContain("additional Internet Banking payment");
-    expect(html).toContain("INV-1001");
+    expect(html).toContain("A separate invoice for this change will follow.");
     expect(html).toContain("BOOKING-IB-1");
     expect(html).toContain("Xero reconciliation confirms");
   });

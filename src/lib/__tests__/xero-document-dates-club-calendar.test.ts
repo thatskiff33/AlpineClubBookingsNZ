@@ -101,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
     // #3635: the refund note names a kept late capture's own invoice first;
     // these bookings have none.
     manualRefundTask: { findMany: async () => [] },
+    // #5473: the GST overrides are on; nothing has paused them.
+    xeroTaxOverrideMismatch: { findFirst: async () => null },
     payment: { findUnique: mocks.paymentFindUnique, update: mocks.paymentUpdate },
     booking: {
       findUnique: mocks.bookingFindUnique,
@@ -695,13 +697,16 @@ describe.each(CLUB_DAY_CASES)(
           booking: { findUnique: async () => ({ status: "PAID" }) },
           memberCredit: {
             // #3836: the engine's one batch predicate, read from the same aggregate mock.
-            groupBy: async ({ where }: { where: { appliedToBookingId: { in: string[] } } }) => {
+            groupBy: async ({ by, where }: { by: string[]; where: { appliedToBookingId: { in: string[] } } }) => {
+              // #5204: the lot loader also reads each member's noteless deductions. None here.
+              if (by[0] === "memberId") return [];
               const { _sum } = await mocks.memberCreditAggregate();
               return where.appliedToBookingId.in.map((appliedToBookingId) => ({ appliedToBookingId, _sum }));
             },
             findUnique: async () => null,
             aggregate: mocks.memberCreditAggregate,
-            findMany: mocks.memberCreditFindMany,
+            findMany: ({ where }: { where: { approvalRequest?: unknown } }) =>
+              where.approvalRequest ? [] : mocks.memberCreditFindMany({ where }),
             updateMany: mocks.memberCreditUpdateMany,
           },
           memberCreditNoteAllocation: {

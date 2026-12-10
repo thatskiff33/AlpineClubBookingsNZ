@@ -18,6 +18,7 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import { GroupBookingStatus, type Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { storedXeroInvoiceSendSkipped } from "@/lib/xero-booking-invoice-outcome";
 import {
   completeXeroSyncOperation,
   failXeroSyncOperation,
@@ -180,7 +181,8 @@ async function closeAbandonedGroupSettlementInvoice(params: {
       abandonedAfterInvoiceCreation: true,
       invoiceTotalDiffersFromSettlement: totalMismatch,
       createInvoice: params.createResponse,
-      invoiceEmailSuppressed: true,
+      // #5718: never emailed, under a key the redactor keeps (`INV-INT-026`).
+      ...storedXeroInvoiceSendSkipped(),
     },
     xeroObjectType: "INVOICE",
     xeroObjectId: invoice.id,

@@ -100,7 +100,36 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
   },
   // #5208: the GST safeguard compares the journal's planned line tax with Xero's reply.
   "src/lib/xero-tax-override-safeguard.ts": {
-    reason: "the line tax overrides a primary invoice sent, compared with Xero's reply (a type import)",
+    reason: "the line tax overrides a primary invoice, supplementary invoice or edit credit note sent, compared with Xero's reply, and the flagged document's role (type imports)",
+    importOnly: false,
+  },
+  // #5473: the three document roles the safeguard names, as the finance card words them.
+  "src/lib/xero-tax-override-document.ts": {
+    reason: "the export document roles that carry the journal's GST, named on the finance card (a type import of the role enum)",
+    importOnly: false,
+  },
+  // #5473: the slice documents' one send-time planner carries the overrides mode its plan was made under.
+  "src/lib/xero-line-tax-send.ts": {
+    reason: "the line tax overrides mode a supplementary invoice or edit credit note was planned and sent under (a type import)",
+    importOnly: false,
+  },
+  // #5069 (M8 PR 1b): Stripe balance transactions matched to the journal by event key, and the clearing report.
+  "src/lib/stripe-balance-classification.ts": {
+    reason: "classifies a Stripe balance transaction by the R06/R12/R16/R17 event key its ids name (the key builders; no read or write)",
+    importOnly: false,
+  },
+  "src/lib/stripe-clearing-report.ts": {
+    reason: "the read-only clearing report reads every Stripe clearing leg, and whether any input-GST leg is posted, through the boundary in its READ ONLY snapshot",
+    importOnly: true,
+  },
+  // #4520: a past GST period cannot be unmarked while a Stripe fee in it was posted as input GST.
+  "src/lib/club-tax-settings-write.ts": {
+    reason: "the tax-schedule writer counts input-GST legs on stripe-fee events dated in a past range, through the boundary (one read, no journal write)",
+    importOnly: true,
+  },
+  // #4520: the switch refuses a payout start before the journal's first capture. It reads that event and posts nothing.
+  "src/lib/stripe-provider-posting-settings.ts": {
+    reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
     importOnly: false,
   },
 };
@@ -114,7 +143,7 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
  */
 const DOORS: Record<string, string> = {
   "src/lib/payment-reconciliation.ts": "R06 and R08 beside settle and reversal",
-  "src/lib/payment-transactions.ts": "R06 additional capture with explicit collect or hold",
+  "src/lib/payment-transactions.ts": "R06 additional capture with explicit collect or hold; #5290 the receipt of card money Stripe has no record of, collected",
   "src/lib/payment-recovery.ts": "R06 superseded captures held",
   "src/lib/saved-card-charge-settle.ts": "R06 newly captured attempts held",
   "src/lib/stripe-webhook-service.ts": "R06 cancelled-primary capture held",
@@ -132,8 +161,12 @@ const DOORS: Record<string, string> = {
   "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05); an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
   "src/lib/card-refund-paid-another-way-rest.ts": "R14 for a paid-another-way close, its reservations closed, a kept rest's close-out",
+  // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair, after its claim.
+  "src/lib/card-refund-dead-row-repair.ts": "the developer's repair: a dead card refund row's debt lowered (part withdrawal) by what the row stops owing",
   "scripts/member-money-refund-reservations.ts": "dry-run-first refund census; exact reconciliation of reservations",
   "src/lib/card-refund-reservation-operator.ts": "the owner's audited OPERATOR release of a reservation nothing can answer",
+  // #5438: the owner-run repair closing each refund family withdrawn whole after a member merge, one booking per transaction.
+  "src/lib/refund-family-repair.ts": "the owner's audited close (posted as OFFICER) of a refund family a whole withdrawal left unbalanced after a merge",
   // #4516 review L1: a superseded intent's first request, answered to its open reservation by the one cash writer.
   "src/lib/superseded-first-request-answer.ts": "the one cash writer answering a superseded row's first request to its open reservation",
 
@@ -154,12 +187,17 @@ const DOORS: Record<string, string> = {
   // #4525 (M13): each capture sender's receipt manifest, after it stores a Xero payment id.
   "src/lib/additional-capture-receipt-send.ts": "M13: a change capture's receipt legs, each leg's capture receipt",
   "src/lib/xero-kept-late-capture-invoice.ts": "M13: a kept late capture's payment, its capture receipt",
-  "src/lib/capture-receipt-senders.ts": "M13: the primary invoice's Stripe payment (raised or replayed) and a PARTIAL repair's payment, their capture receipts",
+  "src/lib/capture-receipt-senders.ts": "M13: records capture receipts for the primary invoice's Stripe payment and a PARTIAL repair's payment; reads the primary receipt to link its payment on replay",
   "src/lib/xero-card-refund-reversal-invoice.ts": "M13: a failed-later refund reversal invoice's export manifest, after its operation completes",
   // #4525 (ALP-437): the organiser's combined group invoice.
   "src/lib/xero-group-settlement-invoices.ts": "M13: the combined group invoice's export manifest, after a kept bind, and replayed on its already-bound returns",
   "src/lib/xero-group-settlement-invoice-voids.ts": "M13: a combined group invoice's coverage released once Xero holds it void or holds no such invoice",
   "src/lib/payments-cron-runner.ts": "M13: the payments cycle's sweep releasing a combined invoice's coverage once its finished VOID ended it",
+  // #4520 (M8 PR 2): R16 and R17 from the stored Stripe balance evidence, each fact in its own short transaction.
+  "src/lib/stripe-provider-postings.ts": "R16 Stripe fees and R17 payouts and their returns, from the balance evidence, by the classification",
+  // #4517 (M5b): the app's credit writers, through the credit doors. Outside spend, officer grants and merge stay out (M5c).
+  "src/lib/member-credit.ts": "R09 grants, R10 applications, give-backs and restores, and an opening batch's R11 grants and their reversals",
+  "src/lib/member-credit-age-up.ts": "R11 goodwill for an age-up credit, tagged age-up, with no person's approval",
 };
 /**
  * M3b (#4627): the doors' callers, which resolve the posting context BEFORE
@@ -179,6 +217,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-batch-modification-service.ts",
   "src/lib/booking-date-modification-service.ts",
   "src/lib/booking-guest-removal-service.ts",
+  // #5290: an edit's account credit passes the edit's context to the refund allocator, for an intentless row's receipt.
+  "src/lib/member-credit.ts",
   "src/lib/cron-confirm-pending.ts",
   "src/app/api/payments/charge-saved-method/route.ts",
   "src/lib/group-cancel.ts",
@@ -214,6 +254,11 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-import/write.ts",
   // #5005 child D: an imported refund given as credit resolves the journal; its withdrawal posts through the hand-back journal door.
   "src/lib/booking-import/refund-credit.ts",
+  // #4517 (M5b): opening credit and an age-up's lot resolve the journal before the transaction that posts the grant.
+  "src/lib/opening-credit-batch.ts",
+  "src/lib/subscription-age-up-credit.ts",
+  // #4517 (M5b): the one-off heal of a cancelled booking's unreversed applied credit resolves the journal before each restore.
+  "src/lib/orphaned-applied-credit-backfill.ts",
 ];
 /** Anything a context resolver may say about the journal: the `./doors` entry, the resolvers and the context type. */
 const RESOLVER_VOCABULARY = /["']@\/lib\/member-money\/doors["']|\bresolveBookingMoneyPostingContext\b|\bresolveBookingDoorClock\b|\bMemberMoneyPostingContext\b|\bBookingJournalContext\b/g;
@@ -222,8 +267,8 @@ const BOUNDARY = "src/lib/member-money/";
 const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
-/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), and M13's invoice, edit credit note, refund-note, capture-receipt, failed-later reversal and combined group invoice manifests (#4525). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|reconcileMadeRefundReservations|releaseReservationByOperator|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover)\b/;
+/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), and M5b's credit doors (#4517). */
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's
@@ -389,6 +434,15 @@ describe("member money journal writer and reader boundaries (#4513, #4627)", () 
     const callers = productionSourceFiles(ROOT).filter((file) => !file.startsWith(BOUNDARY) && command.test(readFileSync(join(ROOT, file), "utf8")));
     expect(callers, "a door calls the reservation engine directly; M4c's senders go through ./doors").toEqual([]);
     expect('reserveMemberMoneyRefund(tx, plan)').toMatch(command);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("names the four app credit plans only from the posting door, and leaves outside spend inert (#4517)", () => {
+    const textOf = (file: string) => stripComments(readFileSync(join(ROOT, file), "utf8"));
+    const names = (pattern: RegExp) => productionSourceFiles(ROOT).filter((file) => file !== `${BOUNDARY}internal/credit-plan.ts` && pattern.test(textOf(file)));
+    expect(names(/\bplanCredit(?:Grant|Application|GiveBack|Restore)\b/), "M5b posts through credit-posting.ts; M5c adds its own door the same way")
+      .toEqual([`${BOUNDARY}internal/credit-posting.ts`]);
+    expect(names(/\bplanCreditOutsideSpend\b/), "outside spend stays inert until M5c").toEqual([]);
+    expect("await postMemberMoneyEvent(tx, context, planCreditRestore(input));").toMatch(/\bplanCreditRestore\b/);
   }, CENSUS_TIMEOUT_MS);
 
   it("admits exactly the M3b and M3c doors as posting callers (#4627, #4628)", () => {

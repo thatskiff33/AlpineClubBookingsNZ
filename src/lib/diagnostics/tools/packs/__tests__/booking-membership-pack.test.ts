@@ -2957,6 +2957,7 @@ const FORBIDDEN_RELATIONS = [
   "SessionReauthChallenge",
   "WebAuthnCredential",
   "WebAuthnChallenge",
+  "WebAuthnSignInTicket",
   "NominationToken",
   "PartnerInviteToken",
   "GuestChoreToken",

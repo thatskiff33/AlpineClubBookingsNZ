@@ -727,6 +727,16 @@ Minimum production categories:
   `STRIPE_SECRET_KEY` / `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` /
   `STRIPE_WEBHOOK_SECRET` env vars still present are ignored and flagged in setup
   readiness — see the **Upgrade: DB-only provider credentials** runbook below.
+- Stripe restricted key (#5069): the secret key may be a restricted key
+  (`rk_…`) instead of the standard one. Besides the access the Stripe setup
+  wizard lists, it needs read access to balance transactions and payouts, plus
+  read access to the objects they expand (charges, refunds, disputes): the
+  payments cron's `stripe-balance-evidence` task reads them all and changes
+  none. The exact names of these permissions in the Stripe dashboard are
+  unverified until the owner's sandbox capture (`docs/TESTING.md`). If one is
+  missing, Background Jobs shows a warning on "Stripe balance evidence" that
+  quotes Stripe's own refusal, which names the resource still missing, and no
+  evidence is stored; payments and refunds are unaffected.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at
   **Admin > Xero > Setup** (#2080; Full Admin only) and stored encrypted; the
@@ -735,7 +745,8 @@ Minimum production categories:
   dashboard. Configure the Xero app with the exact operational scopes requested
   by `src/lib/xero-config.ts`: `openid`, `profile`, `email`,
   `accounting.contacts`, `accounting.invoices`, `accounting.payments`,
-  `accounting.settings.read`, `accounting.reports.profitandloss.read`,
+  `accounting.banktransactions` (#4997), `accounting.settings.read`,
+  `accounting.reports.profitandloss.read`,
   `accounting.reports.balancesheet.read`,
   `accounting.reports.banksummary.read`, and `offline_access`. Do not grant the
   stale generic all-reports scope; reconnect Xero from `/admin/integrations`
@@ -2085,6 +2096,14 @@ docker compose --env-file .env.staging -p tacbookings-staging \
   -f docker-compose.yml -f docker-compose.staging.yml run --rm seed
 ```
 
+The staging app is published on `127.0.0.1:${STAGING_HTTP_PORT}` (default
+port 3001), so only the machine running the stack can reach it, like the
+staging database and mail catcher. To browse to a staging machine from another
+computer by its network address, set `STAGING_HTTP_BIND` in `.env.staging` to
+`0.0.0.0` (every interface) or one interface's address, then recreate the app
+container. A staging site served through Caddy needs no change: Caddy reaches
+the app over the Compose network.
+
 See `docs/STAGING_ACCESSIBILITY.md` for route coverage and Lighthouse guidance.
 Use Stripe test mode, Xero demo credentials, non-production email settings, and
 synthetic data.
@@ -2717,7 +2736,7 @@ truth. The public POST endpoints are:
 | Endpoint | Task(s) | Typical cadence | Recorded `CronJobRun.jobName` |
 | -------- | ------- | --------------- | ----------------------------- |
 | `POST /api/cron` | General cron cycle: pending booking confirmation, group-settlement reaper, abandoned policy-exception capacity-hold reaper, pre-arrival reminders, booking-request retention purge, quote-expiry reminders, school attendee confirmations, and placeholder guest-name reminders. | Every 3 hours in the cron leader. | `confirm-pending`, `group-settlement-reaper`, `placeholder-guest-name-reminders`, `policy-exception-hold-reaper`, `pre-arrival-reminders`, `purge-booking-requests`, `quote-expiry-reminders`, `school-attendee-confirmations` |
-| `POST /api/cron/payments?task=recovery` | The payments cycle: a sweep that gives back a once-ever admin alert claim with no email behind it and re-sends a raised-once alert (#5255), durable Stripe payment recovery (with a read-back of card refunds still recorded pending, so one Stripe failed is owed again, #4104), expired Internet Banking hold release, stale `WAITING_PAYMENT` Xero outbox reaping, a retry of the held late-capture alert for any approval still open, and delivery of an owed alert for a card payment kept on a paid booking that nothing else paid for (#4285), and the released-credit requests (raise, record the card payment in Xero, close when Xero shows paid; raising is off until an operator enables it, see `docs/xero/ARCHITECTURE.md`), and the release of a combined group invoice's ledger cover once its void has finished (#4525). The cron leader runs the same cycle itself (`src/lib/payments-cron-runner.ts`), so no external scheduler is needed; each task is error-isolated and records its own run. | Every 15 minutes in the cron leader. | `once-ever-alert-sweep`, `payment-recovery`, `internet-banking-hold-release`, `xero-waiting-invoice-reaper`, `late-capture-held-alert`, `credit-release-asks`, `duplicate-capture-kept-alert`, `combined-invoice-cover-release` |
+| `POST /api/cron/payments?task=recovery` | The payments cycle: a sweep that gives back a once-ever admin alert claim with no email behind it and re-sends a raised-once alert (#5255), durable Stripe payment recovery (with a read-back of card refunds still recorded pending, so one Stripe failed is owed again, #4104), expired Internet Banking hold release, stale `WAITING_PAYMENT` Xero outbox reaping, a retry of the held late-capture alert for any approval still open, and delivery of an owed alert for a card payment kept on a paid booking that nothing else paid for (#4285), and the released-credit requests (raise, record the card payment in Xero, close when Xero shows paid; raising is off until an operator enables it, see `docs/xero/ARCHITECTURE.md`), and the release of a combined group invoice's ledger cover once its void has finished (#4525), and a read-only sweep storing Stripe's balance transactions and payouts as evidence (#5069). The cron leader runs the same cycle itself (`src/lib/payments-cron-runner.ts`), so no external scheduler is needed; each task is error-isolated and records its own run. | Every 15 minutes in the cron leader. | `once-ever-alert-sweep`, `payment-recovery`, `internet-banking-hold-release`, `xero-waiting-invoice-reaper`, `late-capture-held-alert`, `credit-release-asks`, `duplicate-capture-kept-alert`, `combined-invoice-cover-release`, `stripe-balance-evidence` |
 | `POST /api/cron/xero?task=memberships` | Optional Xero-backed membership status refresh. | Daily when `XERO_ENABLE_DAILY_MEMBERSHIP_REFRESH=true` and the Xero module is effectively enabled. | `xero-membership-refresh` |
 | `POST /api/cron/xero?task=outbox` | Process queued outbound Xero operations. | Every 15 minutes when the Xero module is effectively enabled. | `xero-outbox` |
 | `POST /api/cron/xero?task=retries` | Replay failed retryable Xero operations. | Every 15 minutes when the Xero module is effectively enabled. | `xero-operation-replay` |

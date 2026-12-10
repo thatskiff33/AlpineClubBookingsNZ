@@ -116,6 +116,28 @@ const OVERVIEW_ALLOWLIST: Record<string, string> = {
   // overview (view) is exactly the right requirement.
   "/admin/dashboard":
     "Admin landing dashboard — cross-area entry point; overview view is correct.",
+  // Each other hub's root is its landing (C13 #4810). The map area is overview.
+  // Admission is the exact-path rule in canOpenAdminPathWithMatrix: the root
+  // opens only when a page of that hub would, and a child such as
+  // /admin/finance/x123 does not inherit the area.
+  "/admin/booking-desk":
+    "Bookings hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/finance":
+    "Finance hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/lodge-ops":
+    "Lodge hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/membership":
+    "Members hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/messages":
+    "Messages hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/rules":
+    "Fees & booking rules hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/settings":
+    "Club settings hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/system":
+    "Help & system hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
+  "/admin/website":
+    "Website hub landing. Map area is overview; admission is the exact-path rule, not the area and not children.",
   // Read-only aggregate counts (pending applications, bookings, refunds, …) that
   // drive the sidebar badges. It spans every area by design, so it is gated at
   // the overview level rather than any single area; each underlying detail route
@@ -127,6 +149,8 @@ const OVERVIEW_ALLOWLIST: Record<string, string> = {
   // answers 404 while hubs are off, before authentication.
   "/api/admin/menu-role":
     "Sidebar role-menu preference. The overview catch-all is not the gate; the handler's any-admin check is, and the route 404s while hubs are off.",
+  "/api/admin/preview-role":
+    "View-only role preview. The overview catch-all is not the gate; the handler's Full Admin check is, and the route 404s while hubs are off.",
   // The AI Diagnostics workspace shell (AID-7, #2378). It resolves to `overview`
   // here, and that is the area the SIDEBAR and command palette use for the link —
   // but since #2975 it is no longer what ADMITS the page. Owner decision Q6 and

@@ -14,6 +14,16 @@ export { isBookingJournalInactive, type BookingJournalContext } from "./internal
 // One statement, kept outside the boundary (`../booking-row-lock`) so a lock-only caller names no journal module (#4845).
 export { lockBookingRowForOwnerRead } from "../booking-row-lock";
 export { postBookingLedgerJournal, postMemberMergeTransfer, postPendingBookingJournal } from "./internal/booking-posting";
+// #4517 (M5b): the app's credit writers. Outside spend stays uncalled until M5c.
+export {
+  postMemberCreditApplication,
+  postMemberCreditGiveBack,
+  postMemberCreditGrant,
+  postMemberCreditGrantReversal,
+  postMemberCreditRestore,
+  postUnjournaledBookingCreditApplications,
+  lockUnjournaledCreditApplicationMembers,
+} from "./internal/credit-posting";
 // #4628 (M3c): a bank-transfer booking's charge before settlement, planned by the legacy side.
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext } from "./internal/door-context";
@@ -24,28 +34,36 @@ export { postBookingReceipts, type BookingReceiptDecision } from "./internal/boo
 // a "Paid another way" close's R14, and which debt a recovery row pays.
 export { closeKeptCaptureReturn, postRefundObligation, withdrawRefundObligation, type RefundObligationDoor } from "./internal/refund-obligations";
 // #4516 (M4d): bank and cash hand-backs, and a late capture the treasurer keeps.
-export { postHandBackObligation, postHandBackPayment, postKeptCapture, reverseKeptCapture } from "./internal/hand-backs";
-// #5197: a dispute-loss hand-back reopened after a late win, or by an officer, owes its debt again.
+export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseHandBackCloseOut, reverseKeptCapture } from "./internal/hand-backs";
+// #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { restoreHandBackObligation } from "./internal/hand-backs";
 export { reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
 export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
+// #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).
+export { planDeadCardRefundDebtLowering, type CardRefundRepairDebtLowering } from "./internal/card-refund-repair-debt";
 export { cardRefundObligationOfRecoveryKey, resolveCardRefundObligation, type CardRefundRecoveryRow } from "./internal/refund-obligation-map";
 export { MemberMoneyReservationRefused } from "./internal/store";
 
 // #4525 (M13): the primary booking invoice's export manifest, planned beside the sender's lines and recorded after its link.
 export { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "./internal/primary-invoice-manifest";
 // #4525 (ALP-436): a supplementary invoice's manifest, recorded after its operation completes.
-export { recordSupplementaryInvoiceManifest } from "./internal/supplementary-invoice-manifest";
+export { planSupplementaryInvoiceLines, recordSupplementaryInvoiceManifest } from "./internal/supplementary-invoice-manifest";
 // #4525 (ALP-753): an edit's credit note's manifest, recorded after its operation completes.
-export { recordModificationCreditNoteManifest } from "./internal/modification-credit-note-manifest";
+export { planModificationCreditNoteLines, recordModificationCreditNoteManifest } from "./internal/modification-credit-note-manifest";
 // #4525 (M13): a refund credit note's and its payment's export manifests, recorded after each send.
 export { recordRefundNoteManifest, recordRefundNotePaymentManifest, type RefundNoteDoor } from "./internal/refund-note-manifest";
 // #4525 (M13): a capture receipt's export manifest, recorded by each capture sender after it stores a Xero payment id.
 export { recordCaptureReceiptManifest, type CaptureReceiptManifestInput } from "./internal/capture-receipt-manifest";
+// #5721: the Xero payment a capture receipt recorded, for a replay whose row lost it. A read.
+export { readCaptureReceiptManifestPayment } from "./internal/capture-receipt-manifest";
 // #4525 (M13): a failed-later refund's reversal invoice's export manifest, recorded after its operation completes.
 export { recordFailedLaterRefundReversalManifest } from "./internal/refund-note-manifest";
 // #4525 (ALP-437): the organiser's combined group invoice's manifest, recorded once the invoice is kept, and released when it is void or gone.
 export { recordCombinedGroupInvoiceManifest, releaseCombinedGroupInvoiceManifest } from "./internal/combined-group-invoice-manifest";
 // #4525 review: the payments cycle's sweep that releases a combined invoice's cover once its VOID has ended it.
 export { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } from "./internal/combined-group-invoice-manifest";
+
+// #4520 (M8 PR 2): Stripe fees (R16) and payouts (R17) from the balance evidence, each fact in its own short transaction.
+export { readStripeProviderFactCandidates, postStripeProviderFact, type StripeProviderFact } from "./internal/provider-facts";
+export { resolveStripeProviderFactClock } from "./internal/door-context";

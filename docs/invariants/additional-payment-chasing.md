@@ -1603,12 +1603,11 @@ _Legacy: settles tasks raised before #4317._
   the day Stripe took it, never a second invoice. An edit's own money stays on
   its supplementary invoice.
 - **It is a sweep.** `planCreditReleasePayments` re-derives from the ledger chain
-  which captures collected credit-release money; the payment's `XeroObjectLink`
-  (role `CREDIT_RELEASE_PAYMENT`) is the only marker of done, and the Xero key
-  makes a repeat harmless.
+  which captures collected credit-release money; its `CREDIT_RELEASE_PAYMENT`
+  link is the only marker of done, and the Xero key makes a repeat harmless.
 - **It fails closed.** An invoice not open, owing less than the card took, or a
-  chain that cannot be traced records nothing and alerts the officers once a day.
-  Retries are at least an hour apart and capped at five.
+  chain that cannot be traced records nothing and alerts officers daily.
+  Retries: hourly at most, five at most.
 - **Xero paying first closes the request.** An unpaid request that carries
   nothing, or carried only earlier credit-release requests [INV-ADDPAY-049], is
   closed when Xero shows its invoice paid: the card payment is
@@ -1616,15 +1615,17 @@ _Legacy: settles tasks raised before #4317._
   under the global key fences the row and writes the money as bank cash.
 - **Never the gap invoice's cash** (#4494). The #3980 gap invoice treats the
   sweep's share as taken, all of a held capture (`readCreditReleaseCaptureShare`).
-  Overlap means a gap invoice's cents plus the sweep's share exceed the gross
-  capture. The sweep holds and alerts where an overlapping gap may have paid,
+  Overlap: gap invoice cents plus the sweep's share exceed the capture.
+  The sweep holds and alerts where an overlapping gap may have paid,
   or cannot send (non-replayable, or queued over seven days); it waits while
   an unsent one can. Its send, Retry or PARTIAL repair records no payment on
   overlap, still naming its captures unless provably never sent.
 - **No new advisory key.** Home: `credit-release-xero-payment.ts`,
   `credit-release-ask-close.ts`.
 - **A recorded capture's refund raises one credit note** (#4493) on that
-  invoice. A replay raises none. A late capture stays #4380.
+  invoice; a replay, none. A late capture (#4380) waits silently while
+  undecided; owed a receipt, recorded as captured, unless the cancel cleared
+  the invoice.
 
 ### INV-ADDPAY-047
 
@@ -1632,26 +1633,27 @@ _Legacy: settles tasks raised before #4317._
   on its `PaymentRefund` row** (#4312, owner decision 24 Oct 2026). On an
   `INTERNET_BANKING` payment its note names the refund (`cardRefundId`) and
   answers its amount less its own notes (`readCardRefundNoteShare`), never the
-  canonical note (`INV-ADDPAY-020`). One key for row and Xero
-  (`cardRefundNoteKey`), so two writers share one row; a `perDelta` link.
-  The invoice it credits is read from the refund (`queueCardRefundOwnNotes`).
+  canonical note (`INV-ADDPAY-020`). One key (`cardRefundNoteKey`) for the row
+  and Xero; a `perDelta` link. Its invoice is `queueCardRefundOwnNotes`.
 - **Each writer asks where it first knows the refund.** A refund request's
-  approval and replay, for each refund made, on any outcome
-  (`replayNotingEachRefund`, `INV-PAY-118`); any other replay, only for
-  re-sends whose failures were own-noted and for late-capture refunds;
-  `charge.refunded`, for a refund it first records, by its metadata
-  (`cardRefundDoorOf`); a late capture's note, per refund.
+  approval and replay, each refund, any outcome (`replayNotingEachRefund`,
+  `INV-PAY-118`); any other replay, only re-sends whose failures were
+  own-noted, and late-capture refunds; `charge.refunded`, a refund it first
+  records, by its metadata (`cardRefundDoorOf`); a late capture's note, per
+  refund.
 - **A re-send is paired with its failures only by the replay's record**
   (#4104). The replay marks the slice it sent with the refund it made
-  (`madeRefundId`), compare-and-set on its plan; that refund is sized less the
-  failures' own notes, a chain followed through marks
-  (`cardRefundFailuresAnsweredBy`). A dashboard refund is noted in full. A
-  re-send never enters the canonical delta: one recorded first is left to its
-  row's replay, or marked on a dead row (`pairResendRecordedFirst`).
+  (`madeRefundId`), compare-and-set; sized less the failures' own
+  notes, the chain followed through marks (`cardRefundFailuresAnsweredBy`).
+  A dashboard refund is noted in full. A re-send never enters the canonical delta: one
+  recorded first is left to its row's replay, or marked on a dead row
+  (`pairResendRecordedFirst`).
 - **Never for a historical refund.** Only a refund Stripe made since the
   marker migration finished qualifies (`madeSinceCardRefundNoteCutover`);
   none if the marker never finished, when the approval takes the one note. An
-  older one keeps its fold and the #4230 deploy note's list.
+  older one keeps its fold. The repair lists a refund the app never noted,
+  and a blocking or unrecorded operation to check, and records a hand-made note;
+  it never raises one (#5269).
 - **No new term in a reader.** Coverage, gap, recount and the repair check
   (`INV-ADDPAY-043`) count its link; the hand-back cash reader never does. A voided one is
   never undone as a bank refund (`card-refund`, `INV-ADDPAY-042`).

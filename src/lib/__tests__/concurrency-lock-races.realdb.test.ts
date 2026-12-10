@@ -281,6 +281,10 @@ import "./kept-settle-failed-card-refund.realdb.test";
 import "./allocation-floor-alert-once.realdb.test";
 // #5289 A: a correction voided in Xero comes back off its bank-transfer payment, through the REAL sync.
 import "./voided-modification-note-recount.realdb.test";
+// #5562: and a card payment on its allocated invoice is handed to the recount, whose raise-only floor keeps it and alerts.
+import "./voided-modification-note-card-recount.realdb.test";
+// #3911: and a group joiner or a payment with no records is never marked paid without proof, raced under lock(1).
+import "./voided-note-unproven-unrefund.realdb.test";
 // #5289 D, F: the bank-transfer floor adds back the corrections the links count, alerts nothing while a
 // refund note is queued, and a kept settle's floor alert is recorded with its total and sent exactly once.
 import "./bank-transfer-floor-corrections.realdb.test";
@@ -329,6 +333,13 @@ import "./organiser-child-refund.realdb.test";
 // row. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-3372-paw-` fixtures.
 import "./card-refund-paid-another-way.realdb.test";
+// #5268 reuses it to prove the developer's repair of a dead card refund no
+// button can settle (`INV-PAY-169`): a superseded payment's refund lowered to
+// what its charge holds and then closed by "Paid another way" for exactly that,
+// a row that owes nothing closed, and every refusal, dry run and report writing
+// nothing. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its
+// own `race-5268-` fixtures.
+import "./card-refund-dead-row-repair.realdb.test";
 // #4083 reuses it to prove a card refund Stripe answered failed or canceled
 // stays owed: the edit's enqueue is one row whose refused plan reads back
 // exactly, "Refunds owed" counts it until a retry makes it, and the runner moves
@@ -405,6 +416,9 @@ import "./card-refund-failed-later-after-paid-another-way.realdb.test";
 // Stripe check running before any send after a re-arm. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-4368-` fixtures.
 import "./card-refund-dead-row-actions.realdb.test";
+// #5535 reuses it to prove a dashboard refund's exact answer never marks a
+// debt another claim holds, and the runner holds on an answer it did not read.
+import "./card-refund-dashboard-answer.realdb.test";
 // #4147 reuses it to prove the booking-ledger census reads a capacity race's
 // cancel by its own refund rows: through the REAL capacity race, back-post and
 // recovery runner, a refund still being sent is IN_FLIGHT_REFUND (the back-post
@@ -459,6 +473,12 @@ import "./booking-ledger-group-settlement.realdb.test";
 // one (live, and re-driven after its plan froze) neither skips nor double-counts
 // it. Its describe stays skipped unless the shared race flag is set.
 import "./ib-group-child-hand-back.realdb.test";
+// #5355 reuses it to prove the four-way Dismiss of a bank or cash hand-back: each
+// answer's journal entry after a won status claim, reopen, netting, and the races
+// between two answers and against Mark paid (one winner, the loser writes nothing).
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
+// `race-5355-` fixtures.
+import "./hand-back-dismiss-reasons.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while
@@ -581,6 +601,11 @@ import "./subscription-age-up.realdb.test";
 // refunded capture still holds. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it
 // owns and cleans its own `race-4131-` fixtures.
 import "./late-capture-own-charge-refund.realdb.test";
+// #5343 reuses it to prove a late capture's per-refund notes on a bank transfer
+// stay within what its capped receipt recorded, queued and sent, through the
+// real webhook and outbox worker. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it
+// owns and cleans its own `race-5343-` fixtures.
+import "./late-capture-card-refund-note-cap.realdb.test";
 // #4149 reuses it to prove a late capture whose automatic refund went out while
 // its record did not is recorded exactly once - by the nightly self-heal's check
 // or a webhook redelivery, racing each other - and that the self-heal's gap no
@@ -881,6 +906,9 @@ import "./officer-two-factor.realdb.test";
 // unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-4445-`
 // links.
 import "./xero-object-link-metadata-merge.realdb.test";
+// #5721 reuses it to prove a create-only link write keeps a row already recorded (its metadata, a retirement),
+// and that racing writers leave one row; it owns and cleans its own `race-5721-` links.
+import "./xero-object-link-create-only.realdb.test";
 // #4657 reuses it to prove the erased-member contact status check keeps a
 // concurrent writer's link metadata; it owns and cleans its own `race-4657-` links.
 import "./xero-erased-contact-status-metadata.realdb.test";
@@ -1119,8 +1147,9 @@ function deferred() {
  * Measured with `process.hrtime.bigint()`, never `Date.now()`: since #2481 every
  * test file runs with `Date` frozen, so a `Date.now()` deadline can never expire
  * — the poller would spin against PostgreSQL until the test was killed, with no
- * lock named. This file is not in the fast local gate; it runs in CI's required
- * `Migration drift check` job, so the failure would surface at its least useful.
+ * lock named. This file is not in the fast local gate; it runs in CI's
+ * `Advisory-lock race protocol` job (`advisory-lock-races`, which `verify`
+ * requires), so the failure would surface at its least useful.
  */
 const LOCK_POLL_TIMEOUT_MS = 5_000;
 

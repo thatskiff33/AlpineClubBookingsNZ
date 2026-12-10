@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "crypto";
 import { isIP } from "net";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 export const XERO_OAUTH_STATE_COOKIE = "xero_oauth_state";
 // The internal admin page to return to after the OAuth round-trip (#2080): the
@@ -39,7 +40,7 @@ export function sanitizeXeroOAuthReturnPath(
 }
 
 function getOAuthCookieDomain(requestUrl?: string): string | undefined {
-  const candidates = [process.env.NEXTAUTH_URL, requestUrl];
+  const candidates = [configuredAppOrigin(), requestUrl];
 
   for (const candidate of candidates) {
     if (!candidate) {
@@ -103,9 +104,8 @@ export function getOAuthStateCookieOptions(
   requestUrl?: string,
   maxAgeSeconds: number = XERO_OAUTH_STATE_MAX_AGE_SECONDS,
 ) {
-  const nextAuthUrl = process.env.NEXTAUTH_URL;
   const isSecure =
-    nextAuthUrl?.startsWith("https://") ||
+    configuredAppOrigin()?.startsWith("https://") ||
     requestUrl?.startsWith("https://") ||
     process.env.NODE_ENV === "production";
   const domain = getOAuthCookieDomain(requestUrl);

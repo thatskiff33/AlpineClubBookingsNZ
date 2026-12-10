@@ -48,24 +48,12 @@
 import type { AdminPermissionArea } from "../admin-permissions";
 import type { FeatureFlagKey } from "../../config/schema";
 import { ADMIN_HUBS, ADMIN_PAGES } from "./index";
-import { hubRoot, type AdminHubPage, type AdminPageAdmission } from "./define";
+import { hubRoot, pathCovers, staticHead, type AdminHubPage, type AdminPageAdmission } from "./define";
 
 const ADMIN_ROOT = "/admin";
 
-/** `candidate` is `root` or sits beneath it, `/`-anchored as every resolver matches. */
-function nestsUnder(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
 function depth(path: string): number {
   return path.split("/").length;
-}
-
-/** The page's path up to its first dynamic segment: the deepest prefix a rule can name. */
-function staticHead(path: string): string {
-  const segments = path.split("/");
-  const firstDynamic = segments.findIndex((segment) => segment.startsWith("["));
-  return firstDynamic === -1 ? path : segments.slice(0, firstDynamic).join("/");
 }
 
 /** Every directory from `/admin/<first segment>` down to `path`, shortest first. */
@@ -80,7 +68,7 @@ function parentOf(path: string): string {
 
 function headOf(page: AdminHubPage): string {
   const head = staticHead(page.oldPath);
-  if (!nestsUnder(head, ADMIN_ROOT) || head === ADMIN_ROOT) {
+  if (!pathCovers(ADMIN_ROOT, head) || head === ADMIN_ROOT) {
     throw new Error(`admin security map: ${page.id}'s path ${page.oldPath} has no static directory under ${ADMIN_ROOT}`);
   }
   return head;
@@ -104,7 +92,7 @@ function relocate(page: AdminHubPage, oldPrefix: string): string {
   const tail = page.oldPath.slice(oldPrefix.length);
   const relocated = page.hubPath.slice(0, page.hubPath.length - tail.length);
   const root = HUB_ROOTS.get(page.hub);
-  if (!page.hubPath.endsWith(tail) || !root || !nestsUnder(relocated, root)) {
+  if (!page.hubPath.endsWith(tail) || !root || !pathCovers(root, relocated)) {
     throw new Error(`admin security map: ${oldPrefix} has no place in ${page.id}'s hub path ${page.hubPath}`);
   }
   return relocated;
@@ -124,7 +112,7 @@ function relocateIntoHubs<T>(
   return rules.flatMap(({ prefix, value }) => {
     const byHub = new Map<string, Set<string>>();
     for (const page of pages) {
-      if (!nestsUnder(page.oldPath, prefix)) continue;
+      if (!pathCovers(prefix, page.oldPath)) continue;
       const places = byHub.get(page.hub) ?? new Set<string>();
       places.add(relocate(page, prefix));
       byHub.set(page.hub, places);
@@ -256,7 +244,7 @@ export function buildAdmissionPaths(
     const beneath = pages.find(
       (other) =>
         other !== page &&
-        [other.oldPath, other.hubPath].some((path) => own.some((root) => nestsUnder(path, root))),
+        [other.oldPath, other.hubPath].some((path) => own.some((root) => pathCovers(root, path))),
     );
     if (beneath) {
       throw new Error(
@@ -307,7 +295,7 @@ function deriveOldPathGates(pages: readonly AdminHubPage[], flag: FeatureFlagKey
 
   const gates: string[] = [];
   for (const directory of shortestFirst(gatedBeneath)) {
-    if (gates.some((gate) => nestsUnder(directory, gate))) continue;
+    if (gates.some((gate) => pathCovers(gate, directory))) continue;
     const uniform = !hasOwnPage.has(directory) && !freeBeneath.has(directory);
     if (ownGated.has(directory) || uniform) gates.push(directory);
   }

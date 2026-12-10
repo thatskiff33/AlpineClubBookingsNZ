@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useSectionEditState } from "@/hooks/use-section-edit-state"
-import { ApiRefusalError, apiErrorMessageFromBody } from "@/lib/api-error-message"
+import { ApiRefusalError, apiErrorMessageFromBody, wordedForbiddenRefusal } from "@/lib/api-error-message"
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy"
 
 export interface RosterGuest {
@@ -73,6 +73,7 @@ type DraftAssignment = {
 
 type RosterDraft = { assignments: DraftAssignment[] }
 
+/** A bare 403's copy; a worded 403 keeps its own sentence (#5347). */
 const PERMISSION_COPY =
   "Roster not saved. Your account no longer has Lodge edit access. Ask a full admin to update it."
 /**
@@ -304,7 +305,7 @@ export function RosterEditor({
       const details = isRecord(errorBody.details) ? errorBody.details : {}
       if (!response.ok) {
         const message = response.status === 403
-          ? PERMISSION_COPY
+          ? wordedForbiddenRefusal(errorBody)?.message ?? PERMISSION_COPY
           : response.status >= 500
             ? NETWORK_COPY
             : apiErrorMessageFromBody(errorBody, REFUSED_COPY)

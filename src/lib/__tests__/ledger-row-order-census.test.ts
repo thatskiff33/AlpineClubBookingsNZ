@@ -72,6 +72,9 @@ const RELATION_READ_KEYS = new Set(["select", "include", "where", "orderBy", "ta
  * they decide.
  */
 const UNORDERED_ROW_SETS: Record<string, string> = {
+  // #4380: the refunded captures among those the credit-release sweep recorded.
+  "src/lib/credit-release-xero-payment.ts > followUpRecordedLateCaptures":
+    "the intents of refunded captures, filtered to the late ones as a set; each gets the idempotent follow-up, whatever the order.",
   // #4516 (Ledger M4b): receipt selections are sets of row ids, and the hook walks settlement lines, not rows.
   "src/lib/credit-release-ask-close.ts > creditReleaseReceiptRowIds":
     "a set of W8 row ids, read before and after the close's own write; the difference is what it collects, whatever the order.",
@@ -142,10 +145,10 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
   "src/lib/xero-applied-credit-ledger-state.ts > SETTLED_BY_CANCEL_BOOKING_SELECT":
     "reads only each row's status for paymentHasCaptureEvidence, which asks whether ANY row was captured " +
     "(#4220: the select appliedCreditSettledByCancel and its batched form share).",
-  "src/lib/xero-inbound/linked-refunded-total.ts > paymentsCountingInvoiceCorrections":
+  "src/lib/xero-inbound/invoice-correction-payments.ts > paymentsCountingInvoiceCorrections":
     "receiptCountsInvoiceCorrections asks whether every captured IB receipt carries a stored-figure " +
     "reason (`.every` / `.filter`), not which comes first.",
-  "src/lib/xero-inbound/modification-note-refunds.ts > uncapturedPrimaryStatus":
+  "src/lib/xero-inbound/modification-note-refunds.ts > unrefundedStatus":
     "asks whether ANY row was captured, then latestTransactionOfKind, which compares createdAt and " +
     "insertionSeq itself and so returns the same row in any input order.",
   "src/lib/xero-inbound/settle-from-cash.ts > decideInternetBankingReceiptFigure":

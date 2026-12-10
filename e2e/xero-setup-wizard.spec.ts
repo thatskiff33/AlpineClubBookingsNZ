@@ -1,6 +1,6 @@
 import { type BrowserContext, expect, test } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
-import { storageStatePath } from "./helpers/auth";
+import { adminUrl } from "./helpers/admin-url";
+import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { overrideModules, setModuleSettings, type ModuleSettings } from "./helpers/modules";
 import { resetXeroSetupWizard } from "./helpers/reset";
@@ -60,6 +60,9 @@ test.afterAll(async () => {
 
 test("operator reaches Connected to <Org> entirely in-app", async () => {
   const page = await adminContext.newPage();
+  // Saving credentials is a listed step-up write (src/lib/step-up-routes.ts):
+  // the stored admin sign-in is stale, so answer "Confirm it's you".
+  await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/xero/setup");
 
   // Step 1 — create-app instructions with copy-paste-exact values.
@@ -116,7 +119,7 @@ test("operator reaches Connected to <Org> entirely in-app", async () => {
   // that marker once and strips it (#2394 review, F1) — otherwise every later
   // return to this step re-fires a forced live Xero read with nobody pressing
   // anything. So assert the landing page, then that the marker is gone.
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("xero-setup")));
+  await expect(page).toHaveURL(adminUrl("xero-setup"));
   await expect(
     page.getByText(new RegExp(`Connected to\\s+${MOCK_XERO_ORG_NAME}`, "i")),
   ).toBeVisible({ timeout: 30_000 });

@@ -39,6 +39,21 @@ underlying model.
    members can't be removed until those members are moved off it.
 4. Assign the role to people on **Admin → Members**; this page only defines it.
 
+### Preview admin as a role
+
+Once admin hubs are switched on, a Full Admin can check what a role sees
+without changing anyone's roles.
+
+1. In any admin page, choose a role under **Preview as role**.
+2. Admin now shows only that role's menu and pages. A bar says which role you
+   are previewing and when the preview ends (two hours after you started it).
+3. Nothing can be changed during a preview. Saves, bookings, payments and kiosk
+   actions are refused with "Preview is view only", including on the member
+   and lodge pages, which show a short notice with an **Exit** button.
+4. Choose **Exit** to stop. Signing out or signing in again also stops it.
+
+Starting and stopping a preview are recorded in the audit log.
+
 ## Settings reference
 
 Each custom role carries a name, a description, and a permission level per admin
@@ -64,8 +79,7 @@ area:
 (`USER`), and Organisation (`ORG`) — are code-defined, shown for reference, and
 can never be edited or deleted here.
 
-**Two-factor** (shown once officer sign-in is switched on, #4620). Each custom
-role has a choice:
+**Two-factor**. Each custom role has a choice:
 
 | Choice | Meaning |
 | --- | --- |

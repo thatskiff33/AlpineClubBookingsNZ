@@ -25,17 +25,24 @@ vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
   loadClubTaxSchedule: h.schedule,
 }));
 vi.mock("@/lib/xero-connection", () => ({ readXeroConnection: h.connection }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.rates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRatesForMappings: h.rates,
+}));
 
 import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
-import { loadXeroTaxCategoryMappings, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
+import {
+  assertXeroLineTaxSentToJudgedOrganisation,
+  loadXeroTaxCategoryMappings,
+  resolveXeroCategoryLineTax,
+} from "@/lib/xero-tax-category-mappings";
 
 const TENANT = "tenant-connected";
 const ANCHOR = { kind: "instant", at: requireInstant(new Date("2026-06-15T00:00:00.000Z")) } as const;
 const REGISTERED: ClubTaxSchedule = [CLUB_TAX_SETTINGS_DEFAULTS];
 const UNREGISTERED: ClubTaxSchedule = [
   CLUB_TAX_SETTINGS_DEFAULTS,
-  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01") },
+  { gstRegistered: false, taxRateBasisPoints: 0, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-01-01"), returnFrequency: null, accountingBasis: null },
 ];
 const rate = (taxType: string, overrides: Partial<XeroTaxRateOption> = {}): XeroTaxRateOption => ({
   taxType,
@@ -58,7 +65,7 @@ beforeEach(() => {
 
 describe("resolveXeroCategoryLineTax (#5209)", () => {
   it("gives income the schedule's own code, with no mapping or Xero read", async () => {
-    await expect(resolveXeroCategoryLineTax(ANCHOR, "SALES_TAX_ON_INCOME")).resolves.toEqual({ taxType: "OUTPUT2" });
+    await expect(resolveXeroCategoryLineTax(ANCHOR, "SALES_TAX_ON_INCOME")).resolves.toEqual({ lineTax: { taxType: "OUTPUT2" }, judged: null });
     expect(h.rows).not.toHaveBeenCalled();
     expect(h.rates).not.toHaveBeenCalled();
   });
@@ -69,13 +76,18 @@ describe("resolveXeroCategoryLineTax (#5209)", () => {
     ["ZERO_RATED", "ZEROCODE"],
   ] as const)("gives %s its mapped code", async (category, taxType) => {
     h.rows.mockResolvedValue([mapping(category, taxType)]);
-    await expect(resolveXeroCategoryLineTax(ANCHOR, category)).resolves.toEqual({ taxType });
+    await expect(resolveXeroCategoryLineTax(ANCHOR, category)).resolves.toEqual({
+      lineTax: { taxType },
+      judged: { category, tenantId: TENANT },
+    });
+    // #5368: the rates are asked for the organisation the mapping was read for.
+    expect(h.rates).toHaveBeenCalledWith({ tenantId: TENANT });
   });
 
   it("names no tax type for any category while the anchor's period is unregistered", async () => {
     h.schedule.mockResolvedValue(UNREGISTERED);
     for (const category of ["SALES_TAX_ON_INCOME", "SALES_TAX_ON_EXPENSES", "EXEMPT", "ZERO_RATED"] as const) {
-      expect(await resolveXeroCategoryLineTax(ANCHOR, category)).toEqual({});
+      expect(await resolveXeroCategoryLineTax(ANCHOR, category)).toEqual({ lineTax: {}, judged: null });
     }
   });
 
@@ -129,6 +141,24 @@ describe("resolveXeroCategoryLineTax (#5209)", () => {
   });
 });
 
+describe("assertXeroLineTaxSentToJudgedOrganisation (#5368)", () => {
+  it("passes a line sent to the organisation it was judged in, and a line that judged no mapping", () => {
+    expect(() => assertXeroLineTaxSentToJudgedOrganisation({ judged: { category: "EXEMPT", tenantId: TENANT } }, TENANT)).not.toThrow();
+    expect(() => assertXeroLineTaxSentToJudgedOrganisation({ judged: null }, "tenant-other")).not.toThrow();
+  });
+
+  it("refuses a line about to be sent to another organisation, with the reconnect reason", () => {
+    let error: unknown;
+    try {
+      assertXeroLineTaxSentToJudgedOrganisation({ judged: { category: "EXEMPT", tenantId: TENANT } }, "tenant-other");
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(XeroTaxCategoryUnavailableError);
+    expect(error).toMatchObject({ category: "EXEMPT", reason: "rates-other-organisation" });
+  });
+});
+
 describe("loadXeroTaxCategoryMappings (#5209)", () => {
   it("marks each row by whether it was chosen in the organisation connected now", async () => {
     h.rows.mockResolvedValue([mapping("EXEMPT", "EXEMPTCODE"), mapping("ZERO_RATED", "ZEROCODE", "tenant-before")]);
@@ -152,7 +182,7 @@ describeExemptLineContract("a synthetic Exempt sender", {
     h.rates.mockResolvedValue([rate("EXEMPTCODE", { rateBasisPoints: exemptRateIsZero ? 0 : 1500 })]);
   },
   async renderLine() {
-    const line = { description: "Opening credit used", unitAmount: -20, ...(await resolveXeroCategoryLineTax(ANCHOR, "EXEMPT")), accountCode: "2100" };
+    const line = { description: "Opening credit used", unitAmount: -20, ...(await resolveXeroCategoryLineTax(ANCHOR, "EXEMPT")).lineTax, accountCode: "2100" };
     writes += 1;
     return line;
   },

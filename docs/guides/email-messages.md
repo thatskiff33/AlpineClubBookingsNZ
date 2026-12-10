@@ -147,8 +147,16 @@ payment we asked for has been cancelled, so you no longer need to pay it."
 (#3954). An amount still to pay is named by one rule at every edit: on a
 booking the club asks by card it reads "An additional payment of $X is
 required.", also while the card request waits to be retried; on a booking paid
-by internet banking it names an Internet Banking payment against the Xero
-invoice; any other amount still to pay is named without a method (#4052). On a
+by internet banking it reads "An additional Internet Banking payment of $X is
+required. A separate invoice for this change will follow.", with the booking's
+payment reference; any other amount still to pay is named without a method
+(#4052). The change is billed on its own Xero invoice, raised after the edit is
+saved, so this message names no invoice number and `{{xeroInvoiceNumber}}` is
+always empty on it; **Invoice for Your Booking Change** sends the number. While
+the club has Xero switched off, the "will follow" sentence is left out and the
+member pays by the reference alone (#5528). If the club is still connected to
+Xero, the invoice may be raised anyway; its notice then tells a member who has
+already paid by the reference not to pay again. On a
 booking paid with account credit whose Xero invoice is not linked yet, the
 change raises that invoice, and the sentence reads "The amount now due on this
 booking is $X by Internet Banking. This replaces any earlier amount we asked
@@ -211,6 +219,20 @@ reads "The extra $X for this change has been invoiced to the group organiser,
 because the group organiser paid for this booking. There is nothing for you to
 pay." instead of asking them for a payment.
 
+**Invoice for Your Booking Change** (`booking-change-invoice`, #5528) goes to
+the member once Xero has created the separate invoice a **Booking Modified**
+message said would follow: a change that raised what a booking paid by
+internet banking costs, after its first invoice was linked.
+`{{xeroInvoiceNumber}}` is the invoice's number (its Xero id if Xero gave none),
+`{{additionalAmount}}` what it bills and `{{paymentReference}}` the booking's
+bank reference. It also tells a member who already paid that amount using the
+reference that they do not need to pay again. It is sent once per invoice. As
+the member's payment instruction it is sent whatever the officer chose about
+emailing the member for the edit; the booking's **No emails** switch still
+withholds it. It is not sent for a change asked of a card, a group joiner's
+place the organiser pays for (they get **Group Organiser Extra Invoice**), or a
+booking cancelled before the invoice was raised.
+
 **Payment Refunded** (`superseded-payment-refunded`, #3340) tells a member that
 a charge on a payment request the club had already replaced was refunded, with
 `{{refundedAmount}}` and `{{owingSentence}}` saying what came back and what is
@@ -255,9 +277,12 @@ its own; like every block token, it renders complete lines or nothing at all.
 In your own override wording the token renders exactly as the built-in
 message does: three tappable icons (a calendar-file tile, Google Calendar,
 Outlook.com) after the "Add this stay to your calendar:" lead-in. A mail app
-that blocks images shows the three service names instead — members never see
-the written-out addresses. Place the token on its own line inside your
-wording and Preview to see the row in place.
+that blocks images shows the three service names instead. A mail app that
+shows only the plain-text version of the message lists each link on its own
+line: the service name, then the full web address (#5717). Place the token on
+its own line inside your wording and Preview to see the row in place. Only the
+Booking Confirmed message carries this calendar row: no other message's sender
+builds the calendar links.
 
 When a booking whose confirmation offered those calendar links is later
 cancelled or bumped, the download link stops working, but an entry the member
@@ -697,7 +722,10 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > - the **Saved Card Charge Failed** email and the officers' **Admin Payment
 >   Failure** alert when a saved card is found unusable. That alert now says the
 >   owner is emailed separately rather than that they have been emailed, and a
->   delayed copy says Stripe's own message was not kept.
+>   delayed copy says Stripe's own message was not kept. Since #5727 the
+>   email is not sent at all when the booking was cancelled or paid while the
+>   card was being charged; officers still get the alert, without the line
+>   about the owner's email.
 >
 > A late email is not sent once the booking has moved on: a cancellation
 > notice once the booking is no longer cancelled, a payment link once the

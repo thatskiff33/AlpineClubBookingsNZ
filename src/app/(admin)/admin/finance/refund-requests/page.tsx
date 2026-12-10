@@ -1,4 +1,7 @@
 "use client"
+
+import { OwnMoneyGrantConfirmationRecord, OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, ownMoneyConfirmationForNotice, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { fetchWithRecentAuth } from "@/components/confirm-its-you"
 
 import Link from "next/link"
@@ -7,8 +10,11 @@ import { useSession } from "next-auth/react"
 import { useSearchParams } from "next/navigation"
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync"
 import {
-  adminCreditGrantAccountLabel,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
+  adjustmentApprovalBlock,
+  adjustmentSourceLabel,
+  OWN_MONEY_RECEIPT_STATUS_LABEL,
+  type OwnMoneyReceiptAccount,
+  type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
@@ -17,6 +23,7 @@ import { FocusedActionError } from "@/components/focused-action-error"
 import { useActionFailure } from "@/hooks/use-action-failure"
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button"
 import { OpeningCreditBatchesCard } from "@/components/admin/opening-credit-batches-card"
+import { AdminLoadError } from "@/components/admin/admin-load-error"
 import { Pagination } from "@/components/admin/admin-pagination"
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page"
 import { parseAdminListPageParam, setAdminListPageParam } from "@/lib/admin-list-page"
@@ -35,6 +42,7 @@ import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice"
 import { getCancellationSettlementBreakdown, type CancellationCreditEntry } from "@/lib/payment-status-display"
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path"
 import { adminHref, getAdminPage } from "@/lib/admin-hubs"
+import { amountFieldLabel } from "@/lib/amount-field-copy"
 import { useClubTime } from "@/components/club-time-provider"
 import { parseInstant, type BoundClubTime, formatStayDateOrNull } from "@/lib/club-time"
 import { MoneyInput } from "@/components/ui/money-input"
@@ -135,11 +143,20 @@ interface AdminActor {
 }
 
 interface CreditApprovalRequestData {
+  ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   id: string
   memberId: string
   amountCents: number
   description: string
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null
+  /** #5204: set when the request converts a Xero overpayment or prepayment. */
+  xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null
+  /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
+  ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null
+  /** #5527: the approver's stored different-money confirmation, shown on a decided request. */
+  ownMoneyGrantConfirmation?: unknown
+  /** #5527: finance withdrew the approved receipt credit (the money never arrived). */
+  receiptWithdrawn?: boolean
   status: "PENDING" | "APPROVED" | "REJECTED"
   createdAt: string
   reviewedAt: string | null
@@ -154,6 +171,8 @@ interface CreditApprovalRequestData {
   approvedCredit: {
     id: string
     createdAt: string
+    /** #5527: where the credit's Xero receipt stands; null for any other credit. */
+    receiptStatus?: OwnMoneyReceiptStatus | null
   } | null
 }
 
@@ -190,16 +209,16 @@ export default function RefundRequestsPage() {
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   })
-  const { page, setPage, receive, beginLoad } = refundPage
+  const { page, setPage, receive, fail, beginLoad, loadError } = refundPage
   const [reviewingRefundId, setReviewingRefundId] = useState<string | null>(null)
   const [reviewingCreditId, setReviewingCreditId] = useState<string | null>(null)
+  const [creditConfirmations, setCreditConfirmations] = useState<Record<string, OwnMoneyGrantConfirmation>>({})
   const [adminNotes, setAdminNotes] = useState("")
   const [approvedAmount, setApprovedAmount] = useState("")
   const [processingRefund, setProcessingRefund] = useState(false)
-  // A failed queue load stays a passive box. A refused approve, reject or
-  // credit review is the officer's own action, so it takes focus and is
-  // re-announced when the same refusal repeats (#4975).
-  const [loadError, setLoadError] = useState("")
+  // A refused approve, reject or credit review is the officer's own action,
+  // so it takes focus and is re-announced when the same refusal repeats
+  // (#4975). A failed queue load stays a passive box, held by the paging hook.
   const actionFailure = useActionFailure()
   const { fail: failAction, clear: clearActionFailure } = actionFailure
   // #1792: the pending approve/reject action waiting on the admin's notify-or-not
@@ -229,7 +248,6 @@ export default function RefundRequestsPage() {
     // the list now shown, nor its error or loading end (INV-OPS-020).
     const isCurrent = beginLoad()
     setLoading(true)
-    setLoadError("")
     clearActionFailure()
 
     try {
@@ -257,13 +275,13 @@ export default function RefundRequestsPage() {
       receive(refundData, refundRows.length)
       setCreditApprovals(Array.isArray(creditData) ? creditData : [])
     } catch {
-      if (isCurrent()) setLoadError("Failed to load review queue")
+      if (isCurrent()) fail("Failed to load review queue")
     } finally {
       if (isCurrent()) setLoading(false)
     }
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
-  }, [beginLoad, clearActionFailure, filter, page, receive, setCreditApprovals, setLoadError, setLoading, setRefundRequests])
+  }, [beginLoad, clearActionFailure, fail, filter, page, receive, setCreditApprovals, setLoading, setRefundRequests])
 
   useEffect(() => {
     fetchRequests()
@@ -404,7 +422,9 @@ export default function RefundRequestsPage() {
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
+          body: JSON.stringify({ decision, ...(decision === "APPROVE" && request.ownMoneyReceiptAccount && request.ownMoneyDocumentNotice ? {
+            ownMoneyConfirmation: ownMoneyConfirmationForNotice(request.ownMoneyDocumentNotice, creditConfirmations[request.id]),
+          } : {}) }),
         }
       )
 
@@ -447,7 +467,7 @@ export default function RefundRequestsPage() {
     setApprovedAmount(max > 0 ? formatCentsPlain(Math.min(requested || max, max)) : "")
   }
 
-  const totalItems = refundRequests.length + creditApprovals.length
+  const queue = refundPage.rowsFor({ refundRequests, creditApprovals })
 
   /*
     #2160: the view-only explanation lives here, once, at the top of the section —
@@ -476,22 +496,6 @@ export default function RefundRequestsPage() {
         </p>
       </div>
 
-      {loadError && (
-        <div
-          role="alert"
-          className="bg-destructive/10 text-destructive px-4 py-3 rounded-md"
-        >
-          {loadError}
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => setLoadError("")}
-            className="ml-2 h-auto p-0 text-inherit underline"
-          >
-            Dismiss
-          </Button>
-        </div>
-      )}
       <FocusedActionError
         id="refund-review-action-error"
         error={actionFailure.error}
@@ -530,23 +534,31 @@ export default function RefundRequestsPage() {
           through a load, so a keyboard user's focus survives a page change
           (INV-OPS-020). */}
       <div className="space-y-8">
-        {loading ? (
+        {/* #5361: a failed read is said in place of the rows, with Try again. */}
+        {loadError ? (
+          <AdminLoadError
+            title="Refund requests could not be loaded"
+            message={loadError}
+            onRetry={() => fetchRequests()}
+            data-testid="refund-requests-load-error"
+          />
+        ) : loading ? (
           <div className="text-center py-8">Loading...</div>
-        ) : totalItems === 0 ? (
+        ) : queue === null ? null : queue.refundRequests.length + queue.creditApprovals.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             No {filter === "ALL" ? "" : filter.toLowerCase() + " "}refund appeals or credit approvals found.
           </div>
         ) : null}
 
-        {!loading && refundRequests.length > 0 && (
+        {!loading && queue && queue.refundRequests.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Refund Appeals</h2>
-              <Badge variant="secondary">{refundPage.total ?? refundRequests.length}</Badge>
+              <Badge variant="secondary">{refundPage.total ?? queue.refundRequests.length}</Badge>
             </div>
 
             <div className="space-y-4">
-              {refundRequests.map((req) => {
+              {queue.refundRequests.map((req) => {
                 const payment = req.booking.payment
                 const settlement = payment
                   ? getCancellationSettlementBreakdown(
@@ -687,7 +699,7 @@ export default function RefundRequestsPage() {
                       {isReviewing && (
                         <div className="border-t pt-4 mt-3 space-y-3">
                           <div className="space-y-2">
-                            <Label htmlFor="approvedAmount">Refund Amount ($)</Label>
+                            <Label htmlFor="approvedAmount">{amountFieldLabel("Refund Amount", format)}</Label>
                             <MoneyInput
                               id="approvedAmount"
                               value={approvedAmount}
@@ -775,22 +787,23 @@ export default function RefundRequestsPage() {
           </section>
         )}
 
-        {refundPage.pagination && refundRequests.length > 0 ? (
+        {refundPage.pagination && (refundPage.total ?? 0) > 0 ? (
           <Pagination {...refundPage.pagination} aria-label="Refund appeal pages" />
         ) : null}
 
-        {!loading && creditApprovals.length > 0 && (
+        {!loading && queue && queue.creditApprovals.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Manual Credit Approvals</h2>
-              <Badge variant="secondary">{creditApprovals.length}</Badge>
+              <Badge variant="secondary">{queue.creditApprovals.length}</Badge>
             </div>
 
             <div className="space-y-4">
-              {creditApprovals.map((request) => {
+              {queue.creditApprovals.map((request) => {
                 const isOwnRequest = session?.user?.id === request.requestedBy.id
                 const isReviewing = reviewingCreditId === request.id
-                const accountMissing = request.amountCents > 0 && !request.grantAccount
+                // #5527: a request from before receipts, or one with no account, can only be rejected.
+                const approvalBlock = adjustmentApprovalBlock(request)
                 const creditLedgerHref = buildHrefWithReturnTo(
                   `${adminHref("member-detail", { id: request.member.id })}#account-credit`,
                   currentRefundRequestsPath
@@ -868,13 +881,22 @@ export default function RefundRequestsPage() {
                         {request.amountCents > 0 && (
                           <p className="text-sm mt-2">
                             <span className="text-muted-foreground">Xero account: </span>
-                            {request.grantAccount
-                              ? adminCreditGrantAccountLabel(request.grantAccount)
-                              : GRANT_ACCOUNT_MISSING_MESSAGE}
+                            {adjustmentSourceLabel(request)}
                           </p>
                         )}
+                        {request.status === "PENDING" && approvalBlock && approvalBlock !== adjustmentSourceLabel(request) ? (
+                          <p className="text-sm mt-2 text-warning-11">{approvalBlock}</p>
+                        ) : null}
                       </div>
 
+                      {request.status === "PENDING" && request.ownMoneyReceiptAccount && (
+                        <OwnMoneyGrantDocuments
+                          notice={request.ownMoneyDocumentNotice}
+                          confirmation={creditConfirmations[request.id]}
+                          onConfirm={isOwnRequest ? undefined : (confirmation) => setCreditConfirmations((current) => ({ ...current, [request.id]: confirmation }))}
+                          disabled={!canEditFinance || isReviewing}
+                        />
+                      )}
                       {request.status !== "PENDING" && (
                         <div className="border-t pt-3 mt-3 text-sm space-y-1">
                           <p>
@@ -904,6 +926,16 @@ export default function RefundRequestsPage() {
                               )}
                             </p>
                           )}
+                          {request.receiptWithdrawn ? (
+                            <p className="text-warning-11">{OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION}</p>
+                          ) : null}
+                          <OwnMoneyGrantConfirmationRecord stored={request.ownMoneyGrantConfirmation} />
+                          {request.approvedCredit?.receiptStatus ? (
+                            <p className={request.approvedCredit.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : request.approvedCredit.receiptStatus === "WAITING" ? "text-warning-11" : undefined}>
+                              <span className="text-muted-foreground">Xero receipt:</span>{" "}
+                              {OWN_MONEY_RECEIPT_STATUS_LABEL[request.approvedCredit.receiptStatus]}
+                            </p>
+                          ) : null}
                         </div>
                       )}
 
@@ -915,7 +947,7 @@ export default function RefundRequestsPage() {
                             </span>
                           ) : (
                             <>
-                              {!accountMissing && (
+                              {!approvalBlock && (
                                 <ViewOnlyActionButton
                                   canEdit={canEditFinance}
                                   describeReason={false}

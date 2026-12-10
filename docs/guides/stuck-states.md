@@ -84,6 +84,13 @@ Never a new dashboard refund. A charge-backed row offers:
 - **Nothing left owed** - shown instead of the other two once a later Stripe
   refund on the payment covers the refund, and the row reads **nothing left
   owed** ([Nothing left owed](#nothing-left-owed)).
+- **Record the Stripe refund** - shown when a refund made in the Stripe
+  dashboard could have paid this debt and the app will not guess which one
+  (INV-PAY-176). Record that it paid this debt, or that it paid none of these
+  debts. Recording it never closes the row: once nothing is left owed, close it
+  with **Nothing left owed**. Undo stays available until the row is closed.
+  Neither choice sends money or puts the row back in the queue. Use **Try the
+  card again** when the member is still owed.
 
 **Before you pay the member another way, check Stripe.** Open the payment in the
 Stripe dashboard and compare its refunds with this refund's amount. A row that
@@ -165,7 +172,8 @@ pay the member another way and close:
   with a new refund in the Stripe dashboard. After a close that paid back
   everything, nothing is left to close here: the row stays in the **Exhausted
   recovery operations** count, and the health check's payment recovery result
-  stays red, so ask a developer to reconcile it.
+  stays red, until a developer closes it with procedure B of
+  [the written repair](#card-refunds-that-ask-for-a-developer).
 
 A refund whose retries had already run out when it failed stays here too, with
 the failure noted on it.
@@ -208,7 +216,7 @@ refund here:
      nil and less than what is owed. A problem with the amount is shown once
      you have typed it or left the box. Then answer **What happens to the
      rest?** Nothing is chosen for you, and the close waits for an answer:
-     - **The club keeps the rest**: the dialog says in dollars how much will
+     - **The club keeps the rest**: the dialog says how much will
        no longer be owed.
      - **The rest is still owed to the member**: the dialog says how much
        stays on this list.
@@ -396,7 +404,12 @@ could pay the member more than they are owed:
 
 Where **Paid another way** cannot close the refund for a different reason - a
 refund that replaces a superseded payment whose charge no longer holds exactly
-what it owes - the row says to ask a developer instead.
+what it owes - the row says to ask a developer to follow procedure A of
+[the written repair](#card-refunds-that-ask-for-a-developer). That includes a
+refund whose payment as a whole holds less too, as long as it holds no less
+than the charge. Where the payment holds less than both the refund and its
+charge, the row names procedure C instead: the figures do not say which is
+wrong, so do not pay it until that is decided (#5656).
 
 If the list changes while the dialog is open, for example someone else
 settles the refund, the request is refused and the list refreshes.
@@ -424,18 +437,49 @@ any refund Stripe fails later.
 
 A refund with nothing left owed and no Stripe refund matched to it is not
 listed - for example when the payment holds nothing more to refund because of
-a refund of another amount. It still shows in the **Exhausted recovery operations** count: ask a
-developer to reconcile it.
+a refund of another amount. It still shows in the **Exhausted recovery
+operations** count, and its row there says to ask a developer to follow
+procedure B of [the written repair](#card-refunds-that-ask-for-a-developer),
+which closes it once Stripe, the app and Xero agree.
 
 The rows under **Exhausted recovery operations** name each operation's
 booking and owner and what it was for. A row that is also on **Card refunds
-Stripe gave up on** says to settle it there (#4959).
+Stripe gave up on** says to settle it there (#4959). A card refund that is not
+on that list says which procedure closes it (#5268).
+
+### Card refunds that ask for a developer
+
+A few card refunds Stripe gave up on cannot be settled by any button. Each one
+says so and names a procedure of the written repair in
+[Repair a card refund Stuck States cannot settle](../MAINTENANCE.md#repair-a-card-refund-stuck-states-cannot-settle-5268).
+A developer follows it with you; it is a dry run first, it never moves money
+and it never writes to Xero. Paying the member and recording it stay with the
+buttons here. This is every such state (#5268):
+
+| What you see | How a refund gets there | Can it still happen? | What settles it |
+| --- | --- | --- | --- |
+| **Paid another way** answers "This superseded payment's refund no longer matches what its charge still holds"; the row's note under **Try the card again** says "Paid another way cannot close it either, so" and names procedure A | Other refunds have already come out of the replaced card payment's charge, so it holds less than the refund asks for. Before #4879 an edit's review by card refund, or closing a different refund as paid another way, could do it | Yes. Refunds from before #4879 remain. A refund made in the Stripe dashboard on that charge before the refund was raised does the same, and so does one of a different amount on a refund that keeps a stored plan. On a refund with no stored plan, a dashboard refund made after it was raised counts as part of it and leaves no gap | A developer runs **procedure A**, which lowers the refund to what the charge holds. Where part of the gap paid another refund on the booking, it stops until the developer confirms that part is refunded from the booking. You then pay the rest and close it with **Paid another way** |
+| **Paid another way** answers "This superseded payment's refund cannot be closed here: its payment as a whole reads as holding less than both this refund and its charge"; the row's note says "Paid another way cannot close it either, because its payment as a whole reads as holding less than both this refund and its charge" | The payment's figures read less than both the refund and its charge, so lowering the refund to the charge would not settle it. The tests reach it only by setting the figures directly, two ways: an open hand-back on the booking counted first, and a payment's refunded total read above its charges' refunds | Not known: no test produces it through the app's own screens, and whether one can is part of #5656 | **Procedure C** reports it and writes nothing. No procedure settles it until #5656 ships: the report goes to the club's owner. Do not pay anything on it until that is decided |
+| The refund is not on this list; its row under **Exhausted recovery operations** says "Nothing is left owed on it, so no button closes it" | The payment has nothing more to give back because refunds of other amounts returned the money, so no one Stripe refund covers this one. A refund held after a **Paid another way** close that paid back everything is the same state: its note ends "If nothing is left owed, there is nothing to close there" | Yes | A developer runs **procedure B**, which closes it once Stripe, the app and Xero agree |
+| **Nothing left owed** answers "No Stripe refund on this payment is matched to this card refund" | The same state as the row above, met from a list that was open while the refunds changed | Yes | Refresh the list. If the refund has left it, **procedure B** |
+| "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
+| "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
+| A group refund's button answers "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", or "Stripe holds another refund on the organiser's card" | Stripe holds a refund on the organiser's card that carries nothing to match it by: one made in the Stripe dashboard, or an older one. The app cannot tell whose refund it was | Yes, until #4361 stage 3 lets you match a dashboard refund here | **Procedure C** reports what Stripe holds on that card and writes nothing. Compare it with the group's rows. No procedure closes it until #4361 stage 3 ships |
+| An old whole-group refund's **Paid another way** answers "This old whole-group refund's plan no longer matches its cancelled bookings" | A group cancelled before refunds were made per joiner, whose bookings no longer take the whole planned refund | Only for those old refunds. New group refunds are per joiner | **Procedure C** reports it and writes nothing. No procedure closes it until #5631 ships: that will divide the refund across the bookings in proportion to what each one is now worth, with nothing for you to choose (owner decision, 30 Nov 2026) |
+| "This refund does not match the group organiser's card payment" | A group refund recorded against a card payment that is not the organiser's | Not expected | **Procedure C** reports it and writes nothing; the report goes to the owner |
+| "This card refund is recorded against a different booking from its payment, which should not happen" | Nothing in the app makes one. The check stays as a safeguard | No | **Procedure C** reports it. If you ever see it, it is a defect to report, not a refund to settle |
+
+A refund that only waits is not on this table. Where a row says a refund
+Stripe failed later has to go back to the card first (#4492), wait for that;
+no developer is needed.
+
 
 ### Pick the refund a voided bank refund note recorded
 
-**Voided bank refund notes to answer** (finance view to see it, finance edit to
-act; #4162) lists bank refunds whose Xero credit note was voided where the app
-could not tell which refund the note was for. Each row shows the booking, the
+**Voided or retired bank refund notes to answer** (finance view to see it,
+finance edit to act; #4162) lists bank refunds whose Xero credit note was voided
+in Xero, or retired because Xero does not hold it (#5233), where the app could
+not tell which refund the note was for. Each row shows the booking, the
 note's amount, its number and the day the app found it voided.
 
 1. Press **Pick the refund**. The dialog lists the payment's bank refunds that
@@ -471,6 +515,14 @@ If Stripe failed that refund later and the app sent it again, the voided note
 may also have stood for the refund sent in its place: check whether that
 refund has a credit note of its own in Xero for its full amount, and if not,
 raise one by hand for what is missing.
+A **retired** note (an operator retired it because Xero did not hold it, #5233)
+is always called retired on its row, never voided. Its rows never ask you to
+raise a note again: a card refund's row says "Do not raise another credit note
+for it: ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note
+Xero cannot find", and a refund that still has a live note in part says only to
+record the answer. Leave the row until the maintainer answers; no way to restore
+the note's links exists yet (#5678).
+
 Any other row with nothing to pick says why in one line -
 no bank refund left that the note could have recorded, the payment's records no
 longer holding it, or a credit note resolved by hand in Xero with no amount the

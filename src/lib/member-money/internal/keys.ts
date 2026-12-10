@@ -25,8 +25,14 @@ function revision(value: number): string {
   return String(value);
 }
 
+/** The prefix of every key a builder makes for any id, read off the builder itself (`INV-SSOT`). */
+export const eventKeyPrefixOf = (build: (id: string) => string) => build("x").slice(0, -1);
+
 /** What every closure key of one review task starts with (`memberMoneyEventKeys.reviewClose`): its closures, found by prefix. */
 export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(taskId, "task id")}:`;
+
+/** What every `memberMoneyEventKeys.credit` key starts with, so the verifier can join a restore link to its application. */
+export const CREDIT_EVENT_KEY_PREFIX = "credit:";
 
 export const memberMoneyEventKeys = {
   /** R01: once per booking, as the legacy confirmation posts once (`INV-MONEY-033`). */
@@ -60,7 +66,26 @@ export const memberMoneyEventKeys = {
   /** D4: one transfer per merge of two members. */
   merge: (fromMemberId: string, toMemberId: string) =>
     key(`merge:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
+  /**
+   * #4517 (M5a): R09, R10 and R11 post once per legacy `MemberCredit` row (a grant, an application or a give-back),
+   * so the row names its event. A restore is a row too, but takes its own prefix (`creditRestore`).
+   */
+  credit: (memberCreditId: string) => key(`${CREDIT_EVENT_KEY_PREFIX}${part(memberCreditId, "member credit id")}`),
+  /** R10 restore: one per restore row, the new lot a cancellation hands back (`restoreCreditFromBooking`). */
+  creditRestore: (restoreRowId: string) => key(`credit-restore:${part(restoreRowId, "restore row id")}`),
+  /** D4 for credit: one transfer of the merged-away member's lots per merge of two members. */
+  mergeCredit: (fromMemberId: string, toMemberId: string) =>
+    key(`merge-credit:${part(fromMemberId, "merged-away member id")}:${part(toMemberId, "surviving member id")}`),
   capture: (id: string) => key(`capture:${part(id, "capture intent")}`),
+  /**
+   * #4520 (M8 PR 2): R16, the fee Stripe kept on one balance transaction, all its `fee_details` components in one
+   * batch. A balance transaction is immutable and carries one fee, so once per transaction.
+   */
+  stripeFee: (balanceTransactionId: string) => key(`stripe-fee:${part(balanceTransactionId, "balance transaction")}`),
+  /** R17: a paid payout's transfer from Stripe clearing to the bank, named by the payout's own `payout` transaction. */
+  stripePayout: (balanceTransactionId: string) => key(`stripe-payout:${part(balanceTransactionId, "balance transaction")}`),
+  /** R17's opposite: the payout returned, named by its `payout_failure` or `payout_cancel` transaction. */
+  stripePayoutReturn: (balanceTransactionId: string) => key(`stripe-payout-return:${part(balanceTransactionId, "balance transaction")}`),
   receipt: (transactionId: string, settlementLineId: string) => key(`receipt:${part(transactionId, "transaction")}:${part(settlementLineId, "settlement line")}`),
   collect: (receipt: MemberMoneyEventKey) => key(`collect|${receipt}`),
   chargeOpen: (id: string) => key(`charge-open:${part(id, "booking")}`),
@@ -90,6 +115,17 @@ export const memberMoneyEventKeys = {
   },
   /** The rest of a hand-back's debt, withdrawn when a reduced hand-back is dismissed (its debt is no longer whole). */
   handBackRestWithdrawn: (taskId: string) => key(`hand-back-rest-withdrawn:${part(taskId, "task")}`),
+  /**
+   * #5268 review: a dead card refund row's debt lowered by the developer's repair, named by the row and what explains
+   * the lowering, sorted: procedure A names the Stripe refunds already on its charge, procedure B "closed". A further
+   * lowering of one row needs a further refund, so each names a different set, and a replay finds its batch.
+   */
+  cardRefundRepairLowered: (operationId: string, explainedBy: readonly string[]) => {
+    if (explainedBy.length === 0) throw new Error("A card refund repair's lowering names what explains it.");
+    const ids = [...explainedBy].map((id) => part(id, "explanation")).sort();
+    if (ids.some((id) => id.includes(","))) throw new Error("An explanation in a card refund repair key must contain no ','.");
+    return key(`card-refund-repair-lowered:${part(operationId, "operation")}|${ids.join(",")}`);
+  },
   /** #4516 review M1: one close-out per close record, so two kept rests of one debt each post their own. */
   refundCloseOut: (recordId: string) => key(`refund-close-out:${part(recordId, "close record")}`),
   keptCapture: (id: string) => key(`kept-capture:${part(id, "capture")}`),
@@ -100,6 +136,17 @@ export const memberMoneyEventKeys = {
    * owner that now collects it as a zero-net stand-in, so its application keeps the obligation's debtor.
    */
   mergeFollow: (event: MemberMoneyEventKey, to: string) => key(`merge-follow|${event}|${nestedPart(to)}`),
+  /**
+   * #5438 (owner decision, 27 Nov 2026): a refund family withdrawn whole after a merge closes on the survivor. Named by
+   * the R05's exact reversal and the family's tip, so a replay of the withdrawal, or the repair, finds the one close.
+   * The reversal key holds no '|'; the tip, an obligation key, follows it verbatim.
+   */
+  refundSuccessorClose: (reversal: MemberMoneyEventKey, tipKey: string) => {
+    if (reversal.includes("|") || typeof tipKey !== "string" || tipKey.length === 0 || tipKey.trim() !== tipKey) {
+      throw new Error("A refund successor close names an exact reversal key and a non-empty tip obligation key.");
+    }
+    return key(`refund-successor-close|${reversal}|${tipKey}`);
+  },
   /** An exact whole-batch reversal: the database allows one per journal, so the journal names it. */
   reversal: (journalId: string) => key(`reversal:${part(journalId, "journal id")}`),
 } as const;
@@ -122,10 +169,15 @@ const SUCCESSOR = "|for|";
 export const memberMoneyApplicationKeys = {
   application: (event: MemberMoneyEventKey, sourceIdentity: string, obligationKey: string) =>
     `${event}|${nestedPart(sourceIdentity)}|${obligationKey}`,
+  /** #4517 (M5a): what a partial credit give-back keeps applied, collected again once per application it releases. */
+  creditKeep: (event: MemberMoneyEventKey, releasedApplicationId: string, obligationKey: string) =>
+    memberMoneyApplicationKeys.application(event, `${releasedApplicationId}:keep`, obligationKey),
   successor: (obligationKey: string, debtorKind: "MEMBER" | "ORGANISATION", id: string) =>
     `${obligationKey}${SUCCESSOR}${debtorKind}|${nestedPart(id)}`,
+  /** What every successor of `obligationKey` starts with, at any depth of its chain. */
+  successorPrefix: (obligationKey: string) => `${obligationKey}${SUCCESSOR}`,
   /** Whether `candidate` is a successor `successor` built from `obligationKey`, at any depth of its chain. */
-  succeeds: (candidate: string, obligationKey: string) => candidate.startsWith(`${obligationKey}${SUCCESSOR}`),
+  succeeds: (candidate: string, obligationKey: string) => candidate.startsWith(memberMoneyApplicationKeys.successorPrefix(obligationKey)),
   /** The root key a successor chain started from: the key itself for a root obligation. */
   root: (obligationKey: string) => obligationKey.split(SUCCESSOR)[0]!,
 };

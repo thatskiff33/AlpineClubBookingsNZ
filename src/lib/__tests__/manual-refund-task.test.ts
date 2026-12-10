@@ -117,15 +117,26 @@ const mocks = vi.hoisted(() => ({
 // proved in its own suites and against Postgres; this suite tests what it
 // always tested.
 // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`), not on this fake store.
+// #5290: whether Stripe holds a record of the payment is read from the ledger this fake store does not model;
+// every card payment here has one. The no-record route is proved on PostgreSQL (`modification-refund-prepersist`).
+vi.mock("@/lib/refundable-card-intent", () => ({
+  readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
+  paymentHasRefundableCardIntent: vi.fn(async () => true),
+  bookingHasCardToRefund: vi.fn(async (_store: unknown, booking: { payment: { source: string } | null }) => booking.payment?.source === "STRIPE"),
+}));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
   postRefundObligation: vi.fn(async () => null),
   withdrawRefundObligation: vi.fn(async () => false),
   closeKeptCaptureReturn: vi.fn(async () => false),
   // #4516 (M4d): R14 and the keep's reversal write the journal, not this fake store.
   postHandBackPayment: vi.fn(async () => 0),
+  postBookingReceipts: vi.fn(async () => 0), // #5290: the completion's receipt catch-up, journal-only
   postKeptCapture: vi.fn(async () => false),
   reverseKeptCapture: vi.fn(async () => false),
+  postHandBackCloseOut: vi.fn(async () => "posted"), // #5355: a declined hand-back's close-out
 }));
 
 vi.mock("@/lib/booking-ledger-modification-sync", () => ({
@@ -135,7 +146,8 @@ vi.mock("@/lib/booking-ledger-modification-sync", () => ({
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/booking-ledger-hand-back", () => ({
+vi.mock("@/lib/booking-ledger-hand-back", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-ledger-hand-back")),
   postHandBackLedgerLine: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -200,7 +212,7 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
 // #4159 round 3: a race's completion reads the payment's Xero note coverage first - none here; the correction suite owns it.
 vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [] }),
+  readResolvedRefundCreditNoteCoverage: async () => ({ coveredCents: 0, correlationKeys: [], operationIds: [], unreadableOperationIds: [], countedRows: [] }),
   sumRefundCreditNoteCoverageCents: async () => mocks.noteCoverage(),
 }));
 vi.mock("@/lib/capacity-race-refunded-total-correction", async (importOriginal) => ({
@@ -294,6 +306,8 @@ vi.mock("@/lib/member-credit", () => {
     }
   }
   return {
+    // #4517 M5b review M1: the edit review's owner key before its claim and any Payment row.
+    lockBookingOwnerCreditLedger: async () => undefined,
     createBookingModificationCredit: (...a: unknown[]) =>
       mocks.createBookingModificationCredit(...a),
     giveBackAppliedCredit: (...a: unknown[]) => mocks.giveBackAppliedCredit(...a),
@@ -312,9 +326,10 @@ vi.mock("@/lib/member-credit", () => {
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
-import { closeKeptCaptureReturn, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
+import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
+import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { EDIT_REFUND_HAND_BACK_DISMISS_AFTER_CANCEL_MESSAGE } from "@/lib/manual-refund-task-settlement-rules";
-import { DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, DISPUTED_HAND_BACK_REDUCED_REFUSAL, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, editRefundHandBackDismissAfterCancelMessage, JOURNAL_HAND_BACK_DISMISS_REFUSAL } from "@/lib/manual-refund-task-copy";
+import { DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL, DISPUTED_HAND_BACK_REDUCE_BEFORE_PAYING, DISPUTED_HAND_BACK_REDUCED_REFUSAL, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, editRefundHandBackDismissAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE, REVIEW_CREDIT_DISPUTED_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
 import { GROUP_ORGANISER_HAND_BACK_DISMISS_MESSAGE } from "@/lib/group-organiser-hand-back-rules";
 import { completionMessage } from "@/lib/manual-refund-task-copy";
@@ -743,7 +758,7 @@ describe("resolveManualRefundTask", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         bookingId: "booking-1",
@@ -761,14 +776,14 @@ describe("resolveManualRefundTask", () => {
     );
   });
 
-  it("#4516 (owner decision, 14 Nov 2026): refuses dismissing a cash hand-back with a 409 and writes nothing", async () => {
+  it("#5355 (owner decisions, 14 and 15 Nov 2026): a cash hand-back's dismissal with no reason is refused (400) and writes nothing", async () => {
     await expect(resolveManualRefundTask({
       taskId: "task-1",
       resolution: "dismissed",
       note: "member asked us to keep it",
       actingMemberId: "admin-1",
       recordedNightPrices: null,
-    }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+    }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
     expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
     expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
@@ -778,14 +793,13 @@ describe("resolveManualRefundTask", () => {
     expect(vi.mocked(postHandBackPayment)).not.toHaveBeenCalled();
   });
 
-  // #4516 (owner decision, 14 Nov 2026, Q6): until the four-way dismissal ships, a real bank or cash hand-back the
-  // journal holds as a debt (`refusesJournalHandBackDismissal`) is never dismissed. MUTATION: deleting the refusal in
-  // `resolveManualRefundTask` fails every "refuses" case here, because the claim then writes DISMISSED. Owner
-  // decision, 15 Nov 2026: a card shortfall's part to check keeps its dismissal; MUTATION: refusing it again (dropping
-  // `isDismissibleCheckPart` from the guard) fails the "dismisses" cases.
-  describe("#4516: dismissing a real bank or cash hand-back is refused, a part to check and every other kind keep their dismissal", () => {
-    const dismissTask = () => resolveManualRefundTask({
-      taskId: "task-1", resolution: "dismissed", note: "member said keep it", actingMemberId: "admin-1", recordedNightPrices: null,
+  // #5355 (owner decisions, 14 and 15 Nov 2026): a real bank or cash hand-back the journal holds as a debt is dismissed
+  // only with the reason it records (`withDismissReason`). MUTATION: dropping the reason check in `withDismissReason`
+  // fails every "refuses" case here, because the claim then writes DISMISSED. Owner decision, 15 Nov 2026: a card
+  // shortfall's part to check keeps its plain dismissal; MUTATION: asking it a reason fails the "dismisses" cases.
+  describe("#4516, #5355: a real bank or cash hand-back's dismissal needs its reason, a part to check and every other kind keep their dismissal", () => {
+    const dismissTask = (dismissReason: "club-keeps" | "raised-in-error" | null = null) => resolveManualRefundTask({
+      taskId: "task-1", resolution: "dismissed", note: "member said keep it", actingMemberId: "admin-1", recordedNightPrices: null, dismissReason,
     }, CLUB_FORMAT_TEST);
     const withFacts = async (facts: Record<string, unknown>) =>
       mocks.manualRefundTaskFindUnique.mockResolvedValue({ ...(await mocks.manualRefundTaskFindUnique()), ...facts });
@@ -796,10 +810,10 @@ describe("resolveManualRefundTask", () => {
       ["a card shortfall's bank part", { occurrenceKey: "cancel-card-shortfall:booking-1" }],
       ["an edit hand-back on a live booking", { occurrenceKey: "edit-refund-hand-back:mod-1", booking: { memberId: "member-1", lodgeId: "lodge-1", status: "PAID", payment: null } }],
       ["a refund request's bank part", { occurrenceKey: "refund-request-hand-back:req-1" }],
-    ])("refuses %s with a 409, before the claim, writing nothing", async (_label, facts) => {
+    ])("refuses %s with no reason (400), before the claim, writing nothing", async (_label, facts) => {
       await withFacts(facts);
 
-      await expect(dismissTask()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await expect(dismissTask()).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
       expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
@@ -902,10 +916,10 @@ describe("resolveManualRefundTask", () => {
       expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
     });
 
-    it("#4516 (review): a lost group-settlement dispute filed on the booking (no payment) is not this task's: generic refusal", async () => {
+    it("#4516 (review): a lost group-settlement dispute filed on the booking (no payment) is not this task's: it asks the reason", async () => {
       mocks.stripeDisputeFindMany.mockResolvedValue([dispute("LOST", "dp_settlement", 100_000, null)]);
 
-      await expect(dismissTask()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await expect(dismissTask()).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
       expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
     });
@@ -1018,10 +1032,127 @@ describe("resolveManualRefundTask", () => {
       expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledTimes(1);
     });
 
-    it("CONTROL: an edit's hand-back with no dispute is still refused (the four-way dismissal is later)", async () => {
+    it("CONTROL: an edit's hand-back with no dispute asks the four-way reason", async () => {
       await withFacts(EDIT);
-      await expect(dismissTask()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await expect(dismissTask()).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("#5355: a reason on a disputed card payment's hand-back (INV-PAY-157's own rules) is refused, writing nothing", async () => {
+      mocks.stripeDisputeFindMany.mockResolvedValue([dispute("LOST")]);
+      await expect(dismissTask("raised-in-error")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_NOT_THIS_TASK });
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+    });
+
+    it("#5355: a reason on a card shortfall's part to check is refused: it keeps its plain Dismiss", async () => {
+      await withFacts({ occurrenceKey: "cancel-card-shortfall:booking-1:check" });
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_NOT_THIS_TASK });
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+    });
+
+    // #5355 (owner decision, 14 Nov 2026): "the member declined, so the club keeps it" is a close-out, posted only after
+    // a won claim, with the outcome written in that same claim. MUTATION: posting before the claim fails the order
+    // assertion; dropping the outcome from the claim fails the data assertion.
+    it.each([
+      ["a cash cancellation's hand-back", { occurrenceKey: null }],
+      ["a card shortfall's bank part", { occurrenceKey: "cancel-card-shortfall:booking-1" }],
+    ])("#5355: member declined on %s: lock(1), booking row, Payment row, claim with CLUB_KEEPS, then the close-out", async (_label, facts) => {
+      await withFacts(facts);
+
+      await dismissTask("club-keeps");
+
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "task-1", status: ManualRefundTaskStatus.OPEN },
+        data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: "CLUB_KEEPS" }),
+      }));
+      expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+      expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
+      expect(vi.mocked(postHandBackCloseOut)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({
+        bookingId: "booking-1", taskId: "task-1", paymentId: "payment-1", amountCents: 9000, actorMemberId: "admin-1",
+      }));
+      expect(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(postHandBackCloseOut).mock.invocationCallOrder[0]!);
+      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+      expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
+      expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        action: "booking-payment.manual-refund-task.dismiss", metadata: expect.objectContaining({ dismissReason: "club-keeps" }),
+      }), tx);
+    });
+
+    // Review: a debt whose open cents drifted from the task's amount is kept at neither figure. MUTATION: ignoring the
+    // close-out's answer lets the dismissal commit.
+    it("#5355: member declined is refused (409) when the books' open debt differs from the task's amount", async () => {
+      await withFacts({ occurrenceKey: null });
+      vi.mocked(postHandBackCloseOut).mockResolvedValueOnce("debt-differs");
+
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message: HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS });
+    });
+
+    // Review LOW 4: each exclusion says its own reason: an edit's is the owner's Q3, an appeal's a lane decision (#5740),
+    // and a task with no amount is told so, never that an edit or appeal promised it.
+    it.each([
+      ["an edit hand-back on a live booking (owner, Q3)", EDIT, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.edit],
+      ["a refund request's bank part (lane decision)", { occurrenceKey: "refund-request-hand-back:req-1" }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED.appeal],
+      ["a cancellation's hand-back with no amount", { occurrenceKey: null, amountCents: null }, HAND_BACK_CLUB_KEEPS_NOT_OFFERED["no-amount"]],
+    ])("#5355: member declined is refused on %s, before the claim, writing nothing", async (_label, facts, message) => {
+      await withFacts(facts);
+
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409, message });
+
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a cash cancellation's hand-back", { occurrenceKey: null }],
+      ["an edit hand-back on a live booking", EDIT],
+      ["a refund request's bank part", { occurrenceKey: "refund-request-hand-back:req-1" }],
+    ])("#5355: raised in error on %s withdraws the debt exactly after the claim, with RAISED_IN_ERROR in it", async (_label, facts) => {
+      await withFacts(facts);
+
+      await dismissTask("raised-in-error");
+
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED, dismissalOutcome: "RAISED_IN_ERROR" }),
+      }));
+      expect(vi.mocked(withdrawRefundObligation)).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({
+        scope: "hand-back", id: "task-1", part: expect.objectContaining({ amountCents: "open" }), reason: expect.stringMatching(/raised in error/),
+      }));
+      expect(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(withdrawRefundObligation).mock.invocationCallOrder[0]!);
+      // lock(1), booking row, then its Payment row before the claim, for every kind (an appeal's part took none before #5355).
+      expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
+      expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+    });
+
+    it("#5355 (INV-PAY-117): raised in error on a cancelled booking's edit refund keeps the after-cancel refusal", async () => {
+      await withFacts({ ...EDIT, booking: { ...EDIT.booking, status: "CANCELLED" } });
+      await expect(dismissTask("raised-in-error")).rejects.toMatchObject({ status: 409 });
+      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(vi.mocked(withdrawRefundObligation)).not.toHaveBeenCalled();
+    });
+
+    it("#5355: a lost claim posts no close-out and no withdrawal", async () => {
+      mocks.manualRefundTaskUpdateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(dismissTask("club-keeps")).rejects.toMatchObject({ status: 409 });
+      expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("#5355: paid another way is the Mark paid completion, its reason audited; refused on a task that asks none", async () => {
+      await resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: "paid at the lodge", actingMemberId: "admin-1", confirmedAmountCents: null,
+        direction: null, recordedNightPrices: null, handedBackInCash: true, dismissReason: "paid-another-way" }, CLUB_FORMAT_TEST);
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: ManualRefundTaskStatus.COMPLETED }) }));
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledTimes(1);
+      expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        action: "booking-payment.manual-refund-task.complete", metadata: expect.objectContaining({ dismissReason: "paid-another-way" }),
+      }), tx);
+
+      vi.clearAllMocks();
+      await withFacts({ occurrenceKey: "cancel-card-shortfall:booking-1:check" });
+      await expect(resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: "x", actingMemberId: "admin-1", confirmedAmountCents: null,
+        direction: null, recordedNightPrices: null, handedBackInCash: false, dismissReason: "paid-another-way" }, CLUB_FORMAT_TEST))
+        .rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_NOT_THIS_TASK });
     });
 
     it("CONTROL: a completion of the same hand-back is not refused", async () => {
@@ -1216,7 +1347,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(result.amountCents).toBe(9000);
     expect(result.amountAmended).toBe(false);
   });
@@ -1358,7 +1489,8 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       tx,
       // The booking has no captured payment in this fixture, so there is nothing
       // to write a refund allocation against.
-      undefined
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
 
     // CREDITED, not REFUNDED. `booking-narrative.ts` turns the first
@@ -1604,6 +1736,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
 
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 2000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
       expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
         expect.objectContaining({ type: BookingEventType.CREDITED, amountCents: 5000 }),
@@ -1627,6 +1760,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       });
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 2000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -1640,6 +1774,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 5000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -1705,6 +1840,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       expect(mocks.giveBackAppliedCredit).not.toHaveBeenCalled();
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 5000, "booking-1", "mod-1", undefined, tx, "payment-9",
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -2555,7 +2691,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       "mod-1",
       undefined,
       tx,
-      "payment-9"
+      "payment-9",
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
   });
 
@@ -2680,7 +2817,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.createBookingModificationCredit).not.toHaveBeenCalled();
     expect(mocks.memberCreditFindUnique).not.toHaveBeenCalled();
@@ -2706,7 +2843,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       amountCents: 9000,
       refundMethod: "internet-banking",
       paymentSource: null,
-      cardShortfall: false,
+      noCardRefundWillPost: false,
       officerMemberId: "admin-1",
       store: tx,
     });
@@ -2840,7 +2977,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       paymentId: "payment-1",
       amountCents: 6000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         type: BookingEventType.REFUNDED,
@@ -2902,17 +3039,18 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       });
     }
 
-    function dismiss() {
+    function dismiss(dismissReason: "raised-in-error" | null = "raised-in-error") {
       return resolveManualRefundTask({
         taskId: "task-1",
         resolution: "dismissed",
         note: "member said keep it",
         actingMemberId: "admin-1",
         recordedNightPrices: null,
+        dismissReason,
       }, CLUB_FORMAT_TEST);
     }
 
-    it("refuses the dismissal, under lock(1), before any claim", async () => {
+    it("refuses the dismissal (#5355: as raised in error), under lock(1), before any claim", async () => {
       editRefundTaskOn("CANCELLED");
 
       await expect(dismiss()).rejects.toMatchObject({
@@ -2925,24 +3063,24 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
     });
 
-    it("#4516: on a live booking it is refused too, with the journal hand-back sentence", async () => {
+    it("#5355: on a live booking a dismissal with no reason is refused, asking for one", async () => {
       editRefundTaskOn("PAID");
 
-      await expect(dismiss()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await expect(dismiss(null)).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
     });
 
-    it("#4516: a CANCELLATION's own hand-back on a cancelled booking gets the journal sentence, not this one", async () => {
+    it("#5355: a CANCELLATION's own hand-back on a cancelled booking is not this rule's: raised in error dismisses it", async () => {
       editRefundTaskOn("CANCELLED");
       mocks.manualRefundTaskFindUnique.mockResolvedValue({
         ...(await mocks.manualRefundTaskFindUnique()),
         occurrenceKey: null,
       });
 
-      await expect(dismiss()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await dismiss();
 
-      expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dismissalOutcome: "RAISED_IN_ERROR" }) }));
     });
   });
 
@@ -3091,9 +3229,9 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
         orderBy: { createdAt: "asc" },
         select: { idempotencyKey: true, status: true, attempts: true, nextRetryAt: true, lastError: true },
       });
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-bank"], heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-bank"], heldBackByTransaction: expect.any(Map), journal: expect.anything() });
       expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(
-        expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, paymentSource: "STRIPE", cardShortfall: true }),
+        expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, paymentSource: "STRIPE", noCardRefundWillPost: true }),
       );
       // #4516 (M4d): a cancellation's own hand-back takes lock(1), then its booking row, then (mocked) its Payment row.
       expect(mocks.executeRaw).toHaveBeenCalledTimes(2);
@@ -3157,7 +3295,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       mocks.capacityRaceRecoveryRows.mockReturnValueOnce([{ status: "SUCCEEDED", attempts: 1, nextRetryAt: null, lastError: null }]);
       await complete();
-      expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, cardShortfall: true }));
+      expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, noCardRefundWillPost: true }));
       expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment-1", 2000, expect.objectContaining({ refundMethod: "internet-banking", paidAnotherWayTaskId: "task-9" }));
     });
 
@@ -3192,7 +3330,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       await complete();
 
       expect(mocks.paymentTransactionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ paymentId: "payment-1", stripePaymentIntentId: "pi_race" }) }));
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-race"], onlyTransactionIds: ["txn-race"], heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-race"], onlyTransactionIds: ["txn-race"], heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
 
     it("MUTATION: an empty plan with no captured row for the race's intent - refused before any write, still OPEN, naming the blocker, the dismissal and the Xero note by hand", async () => {
@@ -3322,7 +3460,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       await expect(complete()).rejects.toMatchObject({
         status: 400,
-        message: expect.stringMatching(/leave this task open for now, because it cannot be dismissed yet\. If it really is owed, take it to the treasurer before paying anything/),
+        message: expect.stringMatching(/dismiss this task as raised in error\. If it really is owed, take it to the treasurer before paying anything/),
       });
     });
 
@@ -3371,7 +3509,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
         paymentId: "payment-1",
         amountCents: 10000,
         store: tx,
-       heldBackByTransaction: expect.any(Map),});
+       heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
       expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           type: BookingEventType.REFUNDED,
@@ -3457,7 +3595,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       expect(mocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
     });
 
-    it("#4516 (owner decision, 14 Nov 2026): its dismissal is refused under lock(1) and the booking row, writing nothing", async () => {
+    it("#5355: its dismissal with no reason is refused under lock(1) and the booking row, writing nothing", async () => {
       appealTask();
 
       await expect(resolveManualRefundTask({
@@ -3466,7 +3604,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
         note: "paid in person",
         actingMemberId: "admin-1",
         recordedNightPrices: null,
-      }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
       // lock(1), then the booking row; refused before any claim, so the debt stays open.
       expect(mocks.executeRaw).toHaveBeenCalledTimes(2);
@@ -3571,15 +3709,17 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       },
     });
 
-    // #4516: the dismissal itself is now refused, so still no note.
-    await expect(resolveManualRefundTask({
+    // #5355: the member declined it, so the club keeps it: a dismissal that records a close-out and still no note.
+    await resolveManualRefundTask({
       taskId: "task-1",
       resolution: "dismissed",
       note: "member asked us to keep it",
       actingMemberId: "admin-1",
       recordedNightPrices: null,
-    }, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409 });
+      dismissReason: "club-keeps",
+    }, CLUB_FORMAT_TEST);
 
+    expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: ManualRefundTaskStatus.DISMISSED }) }));
     expect(mocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
   });
 
@@ -4776,7 +4916,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
       paymentId: "payment-9",
       amountCents: 4500,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.createBookingModificationCredit).not.toHaveBeenCalled();
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
   });
@@ -4836,7 +4976,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
         paymentId: "payment-9",
         amountCents: 20000,
         store: tx,
-       heldBackByTransaction: expect.any(Map),});
+       heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     }
     expect(mocks.txPaymentFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "payment-9" } })
@@ -4865,7 +5005,8 @@ describe("#3194 - a review raised before the member paid still refunds to their 
       "mod-1",
       undefined,
       tx,
-      undefined
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
@@ -5547,7 +5688,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       paymentId: "payment-1",
       amountCents: 2500,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     // #4838: the Payment row before the capture is read, and so before the claim.
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
@@ -5612,7 +5753,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       await complete();
 
       expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
 
     it("leaves a NULL-kind row with any other reason alone: a cancellation's own hand-back asks nothing of a capture", async () => {
@@ -5621,7 +5762,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       await complete();
 
       expect(mocks.paymentTransactionFindMany).not.toHaveBeenCalled();
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
   });
 
@@ -6142,8 +6283,8 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
       direction: "REFUND_TO_MEMBER",
       recordedNightPrices: null,
     }, CLUB_FORMAT_TEST);
-  const dismiss = () =>
-    resolveManualRefundTask({ taskId: "task-9", resolution: "dismissed", note: "settled another way", actingMemberId: "admin-1", recordedNightPrices: null }, CLUB_FORMAT_TEST);
+  const dismiss = (dismissReason: "raised-in-error" | null = "raised-in-error") =>
+    resolveManualRefundTask({ taskId: "task-9", resolution: "dismissed", note: "settled another way", actingMemberId: "admin-1", recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
 
   for (const [label, key, snapshotKind] of [
     ["an edit's", "edit-refund-hand-back:mod-1", "edit_refund_hand_back_completed"],
@@ -6184,9 +6325,24 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
           expect.objectContaining({ metadata: expect.objectContaining({ settlementRoute: "group-settlement-mirror" }) }),
           expect.anything(),
         );
+        // #5480: the journal pays the debt the raise posted (R14), by bank, funded from no receipt (the mirror has
+        // none), after the mirror write. MUTATION: gating `postHandBackCompletion` on `local-allocation` again fails here.
+        expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({
+          bookingId: "booking-1", taskId: "task-9", cents: 1500, account: "BANK", fundingTransactionIds: [], actorMemberId: "admin-1",
+        }));
+        expect(mocks.paymentUpdate.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(postHandBackPayment).mock.invocationCallOrder[0]!);
       });
     }
   }
+
+  it("#5480: a mirror hand-back's R14 is a bank payment even when the officer ticks cash: the organiser is paid by transfer", async () => {
+    groupChildTask("edit-refund-hand-back:mod-1", "PAID");
+
+    await resolveManualRefundTask({ taskId: "task-9", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null,
+      direction: "REFUND_TO_MEMBER", handedBackInCash: true, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+
+    expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ taskId: "task-9", account: "BANK" }));
+  });
 
   // #3949 review: a refund-direction review on such a child took the ledger route and was refused the same way.
   const groupChildReview = (bookingStatus: string) =>
@@ -6224,6 +6380,9 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
     expect(mocks.paymentUpdate).toHaveBeenCalledWith({ where: { id: "payment-1" }, data: { refundedAmountCents: 2000, status: "PARTIALLY_REFUNDED" } });
     expect(postHandBackLedgerLine).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 2000, refundMethod: "internet-banking" }));
     expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalled();
+    // #5480: as on the ledger route, the journal records the review's refund debt, then pays it by bank onto no receipt.
+    expect(vi.mocked(postRefundObligation)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ scope: "review", id: "task-1", amountCents: 2000 }));
+    expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ taskId: "task-1", cents: 2000, account: "BANK", fundingTransactionIds: [] }));
   });
 
   it("review: on a cancelled child it is refused before the claim, as the card twin's is - no part becomes the joiner's credit", async () => {
@@ -6279,7 +6438,7 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
     expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("#4516: refuses dismissing an edit's on a live child, and an appeal's after the cancel, moving nothing", async () => {
+  it("#5355: refuses dismissing an edit's on a live child, and an appeal's after the cancel, with no reason, moving nothing", async () => {
     for (const [key, status] of [["edit-refund-hand-back:mod-1", "PAID"], ["refund-request-hand-back:req-1", "CANCELLED"]] as const) {
       vi.clearAllMocks();
       mocks.transaction.mockImplementation(async (fn: (store: typeof tx) => Promise<unknown>) => fn(tx));
@@ -6287,7 +6446,7 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
       mocks.planKeptLateCaptureXeroRecord.mockResolvedValue({ kind: "none" });
       groupChildTask(key, status);
 
-      await expect(dismiss()).rejects.toMatchObject({ status: 409, message: JOURNAL_HAND_BACK_DISMISS_REFUSAL });
+      await expect(dismiss(null)).rejects.toMatchObject({ status: 400, message: HAND_BACK_DISMISS_REASON_REQUIRED });
 
       expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();

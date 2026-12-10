@@ -32,6 +32,8 @@ vi.mock("@/lib/prisma", async () => {
   const { honourSelect } = await import("@/lib/__tests__/helpers/prisma-mocks");
   return {
     prisma: {
+      // #4620: a required officer's first refresh stamps the grace start.
+      $executeRaw: vi.fn().mockResolvedValue(1),
       member: {
         findUnique: honourSelect(mockFindUnique, "Member"),
         findFirst: mockFindFirst,
@@ -618,6 +620,39 @@ describe("auth session refresh", () => {
     expect(session?.user.sessionIssuedAt).toBe(1_723_456_789_000);
   });
 
+  it.each([
+    ["EMAIL", "EMAIL"],
+    ["RECOVERY", "RECOVERY"],
+    ["TOTP_ENROLMENT", undefined],
+    ["EMAIL_ENROLMENT", undefined],
+    [42, undefined],
+  ] as const)(
+    "projects the sign-in's second step %s only when it is a known kind (INV-AUTH-008)",
+    async (stored, projected) => {
+      const session = await authConfig.callbacks.session?.({
+        session: { user: { id: "member-1" } },
+        token: { id: "member-1", signInSecondStep: stored },
+      } as never);
+      expect(session?.user.signInSecondStep).toBe(projected);
+    },
+  );
+
+  it.each([
+    ["lastFactorProvedAt", 1_723_456_789_000, 1_723_456_789_000],
+    ["lastEmailCodeProvedAt", 1_723_456_789_000, 1_723_456_789_000],
+    ["lastEmailCodeProvedAt", "1723456789000", undefined],
+    ["lastEmailCodeProvedAt", Number.NaN, undefined],
+  ] as const)(
+    "projects %s only when it is a finite epoch millisecond (INV-AUTH-008)",
+    async (field, stored, projected) => {
+      const session = await authConfig.callbacks.session?.({
+        session: { user: { id: "member-1" } },
+        token: { id: "member-1", [field]: stored },
+      } as never);
+      expect((session?.user as unknown as Record<string, unknown> | undefined)?.[field]).toBe(projected);
+    },
+  );
+
   // ---------------------------------------------------------------------------
   // #1367 (F14): definition-backed custom access roles must reach every
   // session.user-based admin check. The enum-only accessRoles claim drops them
@@ -1104,9 +1139,68 @@ describe("auth session refresh", () => {
       expect(unchallenged).toEqual(expect.objectContaining({ twoFactorVerified: false }));
 
       const challenged = await authConfig.callbacks.jwt?.({
-        token: { ...token, twoFactorVerifiedByChallenge: true },
+        token: { ...token, twoFactorVerifiedByChallenge: true, twoFactorChallengeKind: "TOTP" },
       } as never);
       expect(challenged).toEqual(expect.objectContaining({ twoFactorVerified: true }));
+    });
+
+    // #4620: the switch-on, or a new officer role, starts the officer's
+    // challenge mid-session. A pass with an emailed code under the club-wide
+    // module, or one whose step was never recorded, does not answer it.
+    for (const twoFactorChallengeKind of ["EMAIL", "EMAIL_ENROLMENT", undefined]) {
+      it(`asks again after a ${twoFactorChallengeKind ?? "unrecorded"} pass once the officer challenge is owed`, async () => {
+        signedInMember({ twoFactorEnabled: true, twoFactorMethod: "EMAIL", passkey: true });
+        mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
+        officerClaims(true);
+        const refreshed = await authConfig.callbacks.jwt?.({
+          token: {
+            id: "member-1",
+            sessionIssuedAt: Date.now(),
+            twoFactorVerified: true,
+            twoFactorVerifiedByChallenge: true,
+            twoFactorChallengeKind,
+          },
+        } as never);
+        expect(refreshed).toEqual(
+          expect.objectContaining({ twoFactorVerified: false, twoFactorVerifiedByChallenge: false }),
+        );
+      });
+    }
+
+    it("keeps an officer verified after the code that sets up their app", async () => {
+      // Setting up an app finishes sign-in; asking for that same app again
+      // straight away would prove nothing more.
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "TOTP" });
+      officerClaims(true);
+      mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+      const enrolled = await authConfig.callbacks.jwt?.({
+        token: { id: "member-1", sessionIssuedAt: Date.now() },
+        trigger: "update",
+        session: {
+          user: { twoFactorChallengeToken: `TOTP_ENROLMENT.${"ab".repeat(32)}` },
+        },
+      } as never);
+      expect(enrolled).toEqual(
+        expect.objectContaining({
+          twoFactorChallengeKind: "TOTP_ENROLMENT",
+          twoFactorVerified: true,
+        }),
+      );
+    });
+
+    it("keeps an emailed-code pass under the module while no officer challenge is owed", async () => {
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "EMAIL" });
+      mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
+      officerClaims(false);
+      const refreshed = await authConfig.callbacks.jwt?.({
+        token: {
+          id: "member-1",
+          sessionIssuedAt: Date.now(),
+          twoFactorVerifiedByChallenge: true,
+          twoFactorChallengeKind: "EMAIL",
+        },
+      } as never);
+      expect(refreshed).toEqual(expect.objectContaining({ twoFactorVerified: true }));
     });
 
     it("does not challenge an officer who has only an emailed code", async () => {
@@ -1140,6 +1234,8 @@ describe("auth session refresh", () => {
     mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
     const signedIn = await signIn("credentials");
     expect(signedIn).toEqual(expect.objectContaining({ lastAuthenticatedAt: Date.now() }));
+    // A password is never a proof with a factor, so it cannot add one (#4620 decision).
+    expect(signedIn).not.toHaveProperty("lastFactorProvedAt");
   });
 
   it("does not stamp an emailed-link sign-in", async () => {
@@ -1181,9 +1277,57 @@ describe("auth session refresh", () => {
     expect(stamped).toEqual(
       expect.objectContaining({
         lastAuthenticatedAt: Date.now(),
+        lastFactorProvedAt: Date.now(),
+        signInSecondStep: "TOTP",
         twoFactorVerified: true,
       }),
     );
+  });
+
+  it("finishes sign-in on an authenticator-app enrolment but leaves the stamp as it was", async () => {
+    // Adding a factor never starts the clock (INV-AUTH-008): the code that sets
+    // up a new app proves only that the caller holds that app.
+    signedInMember();
+    mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+    const enrolled = await authConfig.callbacks.jwt?.({
+      token: {
+        id: "member-1",
+        sessionIssuedAt: Date.now(),
+        lastAuthenticatedAt: 1_000,
+      },
+      trigger: "update",
+      session: {
+        user: { twoFactorChallengeToken: `TOTP_ENROLMENT.${"ab".repeat(32)}` },
+      },
+    } as never);
+    expect(enrolled).toEqual(
+      expect.objectContaining({
+        lastAuthenticatedAt: 1_000,
+        twoFactorVerified: true,
+      }),
+    );
+    expect(enrolled).not.toHaveProperty("lastFactorProvedAt");
+    expect(enrolled).not.toHaveProperty("signInSecondStep");
+  });
+
+  it("finishes sign-in on an emailed-code enrolment but writes no proof time and no second step", async () => {
+    // Lane decision, 2 Dec 2026 (#5585 re-review): enrolling an emailed code
+    // must not start the five-minute clock for changing factors.
+    signedInMember();
+    mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+    const enrolled = await authConfig.callbacks.jwt?.({
+      token: { id: "member-1", sessionIssuedAt: Date.now(), lastAuthenticatedAt: 1_000 },
+      trigger: "update",
+      session: {
+        user: { twoFactorChallengeToken: `EMAIL_ENROLMENT.${"ab".repeat(32)}` },
+      },
+    } as never);
+    expect(enrolled).toEqual(
+      expect.objectContaining({ lastAuthenticatedAt: 1_000, twoFactorVerified: true }),
+    );
+    expect(enrolled).not.toHaveProperty("lastFactorProvedAt");
+    expect(enrolled).not.toHaveProperty("lastEmailCodeProvedAt");
+    expect(enrolled).not.toHaveProperty("signInSecondStep");
   });
 
   it("does not stamp a recovery-code sign-in, and does not read a proof kind off the session", async () => {
@@ -1206,9 +1350,13 @@ describe("auth session refresh", () => {
     } as never);
     expect(finished?.twoFactorVerified).toBe(true);
     expect(finished).not.toHaveProperty("lastAuthenticatedAt");
+    // A recovery code never adds a factor or replaces the codes (INV-AUTH-008).
+    expect(finished).not.toHaveProperty("lastFactorProvedAt");
+    expect(finished).not.toHaveProperty("lastEmailCodeProvedAt");
+    expect(finished?.signInSecondStep).toBe("RECOVERY");
   });
 
-  it("an emailed code does not stamp and does not clear a password stamp", async () => {
+  it("an emailed code does not stamp, does not clear a password stamp, and writes only its own proof time", async () => {
     signedInMember();
     mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
     const token = `EMAIL.${"ab".repeat(32)}`;
@@ -1241,6 +1389,12 @@ describe("auth session refresh", () => {
     } as never);
     expect(fresh?.twoFactorVerified).toBe(true);
     expect(fresh).not.toHaveProperty("lastAuthenticatedAt");
+    // The emailed code is never a step-up, and never stands in for an app or
+    // passkey the member holds: its own time is read only for a member who
+    // holds neither (INV-AUTH-008, lane decision of 2 Dec 2026).
+    expect(fresh).not.toHaveProperty("lastFactorProvedAt");
+    expect(fresh?.lastEmailCodeProvedAt).toBe(Date.now());
+    expect(fresh?.signInSecondStep).toBe("EMAIL");
   });
 
   it("does not stamp a challenge minted before the proof prefix existed", async () => {
@@ -1253,6 +1407,8 @@ describe("auth session refresh", () => {
     } as never);
     expect(consumed?.twoFactorVerified).toBe(true);
     expect(consumed).not.toHaveProperty("lastAuthenticatedAt");
+    expect(consumed).not.toHaveProperty("lastFactorProvedAt");
+    expect(consumed).not.toHaveProperty("signInSecondStep");
   });
 
   it("does not stamp when the authenticator-app challenge is rejected", async () => {
@@ -1326,4 +1482,39 @@ describe("auth session refresh", () => {
       expect.objectContaining({ lastAuthenticatedAt: Date.now() }),
     );
   });
+
+  it.each([
+    ["an authenticator app", "TOTP", true],
+    ["a passkey", "PASSKEY", true],
+    ["the password", "PASSWORD", false],
+    ["an unprefixed token", null, false],
+  ] as const)(
+    "a step-up with %s writes the factor-proof time only when it used a factor",
+    async (_name, factor, writesFactorTime) => {
+      signedInMember();
+      mockConsumeSessionReauthChallenge.mockResolvedValue(true);
+      const secret = "cd".repeat(32);
+      const stepped = await authConfig.callbacks.jwt?.({
+        token: { id: "member-1", sessionIssuedAt: Date.now(), lastFactorProvedAt: 1_000 },
+        trigger: "update",
+        session: {
+          user: {
+            reauthChallengeToken: factor ? `${factor}.${secret}` : secret,
+            lastFactorProvedAt: 9_999_999_999_999,
+            lastEmailCodeProvedAt: 9_999_999_999_999,
+            signInSecondStep: "EMAIL",
+          },
+        },
+      } as never);
+      expect(stepped).toEqual(
+        expect.objectContaining({
+          lastAuthenticatedAt: Date.now(),
+          lastFactorProvedAt: writesFactorTime ? Date.now() : 1_000,
+        }),
+      );
+      // How the sign-in was completed is never taken from the client payload.
+      expect(stepped).not.toHaveProperty("signInSecondStep");
+      expect(stepped).not.toHaveProperty("lastEmailCodeProvedAt");
+    },
+  );
 });

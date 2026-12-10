@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   today: vi.fn(),
 }));
 
+// The NZD-only fill guard (ALP-877) reads the club's format: pin it to NZD.
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => ({ currencyCode: "NZD", locale: "en-NZ" }) }));
 vi.mock("@/lib/servernz-settings", () => ({ loadServerNzSettings: mocks.loadServerNzSettings }));
 vi.mock("@/lib/central-lodge-link", () => ({ resolveLocalLodgeForCentralId: mocks.resolveLocalLodgeForCentralId }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
@@ -194,6 +196,22 @@ describe("syncOwnOtherLodgesFromFees (#77)", () => {
         entityId: "ol-1",
         details: "Winter rate, Adult: $40.00 to $45.00; Summer season end date: blank to 2027-03-31 (lodge saved)",
       }),
+    );
+  });
+
+  it("keeps the stored audit text's old shape exactly, whatever the club's currency (#5748)", async () => {
+    // Stored text must not change: no thousands separator, a leading "$", two
+    // places. The audit text never reads the club's format (the sync reads it
+    // only for the NZD-only fill guard, ALP-877), so its shape is fixed.
+    mocks.otherLodgeFindUnique.mockResolvedValue({ ...stored, winterRateAdultCents: 120_000 });
+    await syncOwnOtherLodgesFromFees("lodge saved", "admin-1");
+    const { details } = mocks.createAuditLog.mock.calls[0][0];
+    expect(details).toMatch(/^Winter rate, Adult: \$1200\.00 to \$45\.00/);
+  });
+
+  it("states the central server's limit in its NZ dollars (#5748)", () => {
+    expect(FEES_FILL_PROBLEM_TEXT["rate-too-high"]).toBe(
+      "Not filled: a Non-Member rate on the Fees page is over 99999.99 NZD, more than the central server takes.",
     );
   });
 

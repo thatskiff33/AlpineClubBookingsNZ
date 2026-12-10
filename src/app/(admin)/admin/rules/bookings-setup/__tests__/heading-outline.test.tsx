@@ -19,7 +19,7 @@ import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
 const access = vi.hoisted(() => ({ canEdit: true as boolean | undefined }));
 
 vi.mock("@/lib/module-settings", () => ({ loadEffectiveModuleFlags: vi.fn() }));
-vi.mock("@/app/(admin)/admin/setup/permission-matrix", () => ({
+vi.mock("@/app/(admin)/admin/settings/setup/permission-matrix", () => ({
   loadAdminSetupPermissionMatrix: vi.fn(),
 }));
 vi.mock("next/link", () => ({
@@ -33,7 +33,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 }));
 
 import BookingsSetupHubPage from "@/app/(admin)/admin/rules/bookings-setup/page";
-import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/setup/permission-matrix";
+import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/settings/setup/permission-matrix";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 
 const ALL_ON = Object.fromEntries(MODULE_KEYS.map((key) => [key, true])) as FeatureFlags;

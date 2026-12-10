@@ -54,6 +54,8 @@ import {
 import {
   hubRoot,
   isAdminMenuDestination,
+  isHubRootLanding,
+  pathCovers,
   type AdminHubPage,
   type AdminRetiredPage,
 } from "@/lib/admin-hubs/define";
@@ -141,13 +143,8 @@ function diskCensus(
   return [...missing, ...duplicated, ...stale];
 }
 
-/** `path` equals `root` or sits beneath it, `/`-anchored as every resolver matches. */
-function nestsUnder(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
-}
-
 function nestsEitherWay(a: string, b: string): boolean {
-  return nestsUnder(a, b) || nestsUnder(b, a);
+  return pathCovers(a, b) || pathCovers(b, a);
 }
 
 const APPROVED_HUBS = [
@@ -194,26 +191,29 @@ describe("every admin page is registered exactly once", () => {
   });
 
   it("expects a moved page at its hub path, not its old path", () => {
-    // A page that has not moved yet, played against a synthetic tree. The
-    // Lodge hub moved whole in C11 (#4808), so the specimen is a Settings page.
-    const pages = ADMIN_PAGES.map((page) =>
-      page.id === "modules" ? { ...page, moved: true } : page,
+    // A page that has not moved yet, played against a synthetic tree. Club
+    // settings moved whole in C12 part 2 (#4809) and only the dashboard hub
+    // is left, so the specimen is a synthetic unmoved copy of a Settings page
+    // and the tree before its move is built from today's.
+    const unmovedPages = ADMIN_PAGES.map((page) =>
+      page.id === "modules" ? { ...page, moved: false } : page,
     );
-    const specimen = pages.find((page) => page.id === "modules")!;
-    const afterMove = ON_DISK_PAGE_PATHS.filter((p) => p !== specimen.oldPath).concat(
-      specimen.hubPath,
+    const specimen = getAdminPage("modules");
+    expect(specimen.moved).toBe(true);
+    const beforeMove = ON_DISK_PAGE_PATHS.filter((p) => p !== specimen.hubPath).concat(
+      specimen.oldPath,
     );
 
-    expect(diskCensus(pages, afterMove)).toEqual([]);
+    expect(diskCensus(unmovedPages, beforeMove)).toEqual([]);
     // Flagged moved, but the file never left: the hub path is missing and the
     // old path is unregistered.
-    expect(diskCensus(pages, ON_DISK_PAGE_PATHS)).toEqual([
-      `${PAGE_FILE_BY_PATH.get(specimen.oldPath)} (${specimen.oldPath}) has no registry entry`,
+    expect(diskCensus(ADMIN_PAGES, beforeMove)).toEqual([
+      `${specimen.oldPath} (${specimen.oldPath}) has no registry entry`,
       `modules is moved, but no page.tsx serves ${specimen.hubPath}`,
     ]);
     // Moved on disk, but the registry was not told.
-    expect(diskCensus(ADMIN_PAGES, afterMove)).toEqual([
-      `${specimen.hubPath} (${specimen.hubPath}) has no registry entry`,
+    expect(diskCensus(unmovedPages, ON_DISK_PAGE_PATHS)).toEqual([
+      `${PAGE_FILE_BY_PATH.get(specimen.hubPath)} (${specimen.hubPath}) has no registry entry`,
       `modules is not moved, but no page.tsx serves ${specimen.oldPath}`,
     ]);
   });
@@ -310,6 +310,11 @@ describe("each entry's admission is what today's code gives its old path", () =>
 
     const drift: string[] = [];
     for (const page of ADMIN_PAGES) {
+      // A hub root admits when a page of that hub would open on its own
+      // area. Any-admin pages, finance pages filed under another hub, and
+      // the fee console or Rooms & Beds OR admission do not open it. The
+      // hub menu tests that rule.
+      if (isHubRootLanding(page)) continue;
       const probe = resolverPath(page);
       for (const grid of grids) {
         const actual = canOpenAdminPath(
@@ -359,6 +364,44 @@ describe("each entry's admission is what today's code gives its old path", () =>
         .map((page) => page.oldPath)
         .sort(),
     ).toEqual(fullAdminOnly.sort());
+  });
+
+  it("does not hand-set fullAdminOnly on a sidebar link", () => {
+    // The visibility test above still passes if a second flag is written beside
+    // `adminLink` and then ignored. The sidebar may name `fullAdminOnly` only
+    // as a property read off the registry (`page.fullAdminOnly`,
+    // `?.fullAdminOnly`). A field (`fullAdminOnly:` / `fullAdminOnly?:`), a
+    // shorthand property, an assignment, or a computed key (`["fullAdminOnly"]`)
+    // is a second definition. So is a quoted list of the flagged pages' paths
+    // (`FULL_ADMIN_HREFS`), which never has to say the flag's name. The lookup
+    // map is every registered page: menu destinations alone would drop the
+    // flag the day a flagged page stopped being one.
+    const source = stripComments(
+      fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8"),
+    );
+    const mentions = [...source.matchAll(/\bfullAdminOnly\b/g)];
+    expect(mentions.length).toBeGreaterThan(0);
+    const handSet = mentions.flatMap((match) => {
+      const at = match.index ?? 0;
+      const propertyRead = source[at - 1] === ".";
+      const defined = /^\s*[=:]/.test(source.slice(at + match[0].length));
+      return propertyRead && !defined
+        ? []
+        : [source.slice(Math.max(0, at - 24), at + match[0].length + 16).replace(/\s+/g, " ")];
+    });
+    expect(handSet).toEqual([]);
+
+    const flaggedHrefs = ADMIN_PAGES.filter((page) => page.fullAdminOnly).flatMap((page) => [
+      page.oldPath,
+      page.hubPath,
+    ]);
+    const listed = flaggedHrefs.filter(
+      (href) =>
+        source.includes(`"${href}"`) || source.includes(`'${href}'`) || source.includes("`" + href + "`"),
+    );
+    expect(listed).toEqual([]);
+    expect(source).toMatch(/ADMIN_PAGES\.map\(\(page\) => \[page\.oldPath, page\]\)/);
+    expect(source).not.toMatch(/ADMIN_MENU_DESTINATIONS\.map\(\(\{ page \}\) => \[page\.oldPath, page\]\)/);
   });
 });
 
@@ -449,7 +492,7 @@ function hubPrefixCollisions(
     if (flags.length > 0) reasons.push(`${probe} needs the module(s) ${flags.join(", ")}`);
   }
 
-  const foreign = (path: string) => nestsUnder(path, root) && !owned.rules.includes(path);
+  const foreign = (path: string) => pathCovers(root, path) && !owned.rules.includes(path);
   for (const mapPrefix of sources.routeMapPrefixes) {
     if (foreign(mapPrefix)) reasons.push(`the route-map prefix ${mapPrefix} sits under it`);
   }
@@ -460,7 +503,7 @@ function hubPrefixCollisions(
     if (foreign(special)) reasons.push(`the special path ${special} sits under it`);
   }
   for (const page of sources.pagePaths) {
-    if (nestsUnder(page, root) && !owned.pages.includes(page)) {
+    if (pathCovers(root, page) && !owned.pages.includes(page)) {
       reasons.push(`the existing page ${page} sits under it`);
     }
   }
@@ -488,7 +531,7 @@ describe("the hub prefix census", () => {
     for (const hub of ADMIN_HUBS) {
       const rules = adminHubOwnedPaths(hub.key);
       expect(rules.length, hub.key).toBeGreaterThan(0);
-      expect(rules.filter((rule) => !nestsUnder(rule, hubRoot(hub.prefix))), hub.key).toEqual([]);
+      expect(rules.filter((rule) => !pathCovers(hubRoot(hub.prefix), rule)), hub.key).toEqual([]);
     }
     expect(hubPrefixCollisions("finance").join("\n")).toMatch(
       /the route-map prefix \/admin\/finance\/payments sits under it/,
@@ -522,11 +565,13 @@ describe("the hub prefix census", () => {
   it("lets a hub own the pages that have moved under it, and no others", () => {
     // C5 (#4802) moved every Finance page, so their files sit under the hub.
     const financeHubPaths = [
+      "/admin/finance",
       "/admin/finance/payments",
       "/admin/finance/internet-banking",
       "/admin/finance/refund-requests",
       "/admin/finance/subscriptions",
       "/admin/finance/reports",
+      "/admin/finance/gst",
       "/admin/finance/xero",
       "/admin/finance/xero/member-grouping",
       "/admin/finance/xero/unallocated-payments",
@@ -539,7 +584,9 @@ describe("the hub prefix census", () => {
     const pages = ADMIN_PAGES.map((page) =>
       page.id === "payments" ? { ...page, moved: false } : page,
     );
-    expect(ownedPagePaths("finance", pages)).toEqual(financeHubPaths.slice(1));
+    expect(ownedPagePaths("finance", pages)).toEqual(
+      financeHubPaths.filter((path) => path !== "/admin/finance/payments"),
+    );
     expect(hubPrefixCollisions("finance", ownedBy("finance", pages))).toEqual([
       "the existing page /admin/finance/payments sits under it",
     ]);
@@ -550,6 +597,7 @@ describe("the hub prefix census", () => {
     // console's bookings-OR-finance rule followed it there, generated from its
     // entry, so it is the hub's own rule and no collision.
     expect(ownedPagePaths("rules")).toEqual([
+      "/admin/rules",
       "/admin/rules/fees",
       "/admin/rules/fee-configuration",
       "/admin/rules/seasons",
@@ -577,6 +625,7 @@ describe("the hub prefix census", () => {
     // any-admin admission and the AI pages' module gates followed them there,
     // generated from their entries, so they are the hub's own rules.
     expect(ownedPagePaths("system")).toEqual([
+      "/admin/system",
       "/admin/system/health",
       "/admin/system/issue-reports",
       "/admin/system/stuck-states",
@@ -605,6 +654,7 @@ describe("the hub prefix census", () => {
     // root: each page's area, and the Communications, Member Notices and
     // Message Board module gates, followed it there as a rule of its own.
     expect(ownedPagePaths("messages")).toEqual([
+      "/admin/messages",
       "/admin/messages/notifications",
       "/admin/messages/communications",
       "/admin/messages/notices",
@@ -616,8 +666,9 @@ describe("the hub prefix census", () => {
       "/admin/messages/notification-rules",
       "/admin/messages/notification-recipients",
     ]);
-    expect(adminHubOwnedPaths("messages")).not.toContain("/admin/messages");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/messages");
+    expect(adminHubOwnedPaths("messages")).toContain("/admin/messages");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/messages");
+    expect(getAdminRouteRequirement("/admin/messages", "GET")?.area).toBe("overview");
     expect(hubPrefixCollisions("messages", ownedBy("messages"))).toEqual([]);
     // Owning nothing, the moved pages and the rules generated for them are reported.
     const unowned = hubPrefixCollisions("messages").join("\n");
@@ -632,6 +683,7 @@ describe("the hub prefix census", () => {
     // permission area, so no rule is generated AT its root. The induction
     // module gate followed the three induction pages there as a rule of its own.
     expect(ownedPagePaths("members")).toEqual([
+      "/admin/membership",
       "/admin/membership/members",
       "/admin/membership/members/[id]",
       "/admin/membership/members/[id]/merge",
@@ -649,8 +701,9 @@ describe("the hub prefix census", () => {
       "/admin/membership/subscription-lockout",
       "/admin/membership/subscription-categories",
     ]);
-    expect(adminHubOwnedPaths("members")).not.toContain("/admin/membership");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/membership");
+    expect(adminHubOwnedPaths("members")).toContain("/admin/membership");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/membership");
+    expect(getAdminRouteRequirement("/admin/membership", "GET")?.area).toBe("overview");
     // The hub's key is `members`; the prefix the census probes is `membership`.
     expect(hubPrefixCollisions("membership", ownedBy("members"))).toEqual([]);
     // Owning nothing, the moved pages and the rules generated for them are reported.
@@ -666,6 +719,7 @@ describe("the hub prefix census", () => {
     // stays the overview catch-all. The bed-allocation and waitlist module
     // gates followed their pages and are owned with them.
     expect(ownedPagePaths("bookings")).toEqual([
+      "/admin/booking-desk",
       "/admin/booking-desk/bookings",
       "/admin/booking-desk/booking-requests",
       "/admin/booking-desk/booking-approvals",
@@ -677,8 +731,8 @@ describe("the hub prefix census", () => {
       "/admin/booking-desk/waitlist",
     ]);
     expect(getAdminRouteRequirement("/admin/booking-desk", "GET")?.area).toBe("overview");
-    expect(adminHubOwnedPaths("bookings")).not.toContain("/admin/booking-desk");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/booking-desk");
+    expect(adminHubOwnedPaths("bookings")).toContain("/admin/booking-desk");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/booking-desk");
     expect(hubPrefixCollisions("booking-desk", ownedBy("bookings"))).toEqual([]);
     const unowned = hubPrefixCollisions("booking-desk").join("\n");
     expect(unowned).toMatch(/\/admin\/booking-desk\/bed-allocation \(bedAllocation prefix\) sits under it/);
@@ -694,6 +748,7 @@ describe("the hub prefix census", () => {
     // catch-all. Each page's module gate followed it and is owned with it.
     const owned = ownedPagePaths("lodge-ops");
     expect(owned).toEqual([
+      "/admin/lodge-ops",
       "/admin/lodge-ops/lodges",
       "/admin/lodge-ops/lodges/[id]",
       "/admin/lodge-ops/lodges/[id]/central-lodge",
@@ -722,18 +777,79 @@ describe("the hub prefix census", () => {
       "/admin/lodge-ops/lockers",
       "/admin/lodge-ops/calendar",
     ]);
-    expect(owned).not.toContain("/admin/lodge-ops");
-    expect(ADMIN_PAGES.filter((entry) => entry.hub === "lodge-ops" && !entry.moved)).toEqual([]);
+    expect(owned).toContain("/admin/lodge-ops");
+    expect(
+      ADMIN_PAGES.filter((entry) => entry.hub === "lodge-ops" && !entry.moved).map((entry) => entry.id),
+    ).toEqual(["lodge-ops-landing"]);
     expect(getAdminRouteRequirement("/admin/lodge-ops", "GET")?.area).toBe("overview");
     expect(hubPrefixCollisions("lodge-ops", ownedBy("lodge-ops"))).toEqual([]);
-    expect(adminHubOwnedPaths("lodge-ops")).not.toContain("/admin/lodge-ops");
-    expect(TODAYS_SOURCES.routeMapPrefixes).not.toContain("/admin/lodge-ops");
+    expect(adminHubOwnedPaths("lodge-ops")).toContain("/admin/lodge-ops");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/lodge-ops");
     const unowned = hubPrefixCollisions("lodge-ops").join("\n");
     expect(unowned).toMatch(/the existing page \/admin\/lodge-ops\/display sits under it/);
     expect(unowned).toMatch(/the existing page \/admin\/lodge-ops\/lodge sits under it/);
     expect(unowned).toMatch(/\/admin\/lodge-ops\/lodge \(kiosk prefix\) sits under it/);
     expect(unowned).toMatch(/\/admin\/lodge-ops\/lockers \(lockers prefix\) sits under it/);
     expect(unowned).toMatch(/the route-map prefix \/admin\/lodge-ops\/rooms-beds sits under it/);
+  });
+
+  it("lets the Club settings hub own all sixteen of its pages, and not its root (C12 #4809)", () => {
+    // Part 1 moved `setup` (with `finance` and `foundations`) and the four
+    // `*/setup` wizards under `/admin/settings`; part 2 moved the other nine.
+    const settings = ADMIN_PAGES.filter((entry) => entry.hub === "settings");
+    expect(settings.filter((entry) => entry.moved).map((entry) => entry.id)).toEqual([
+      "setup",
+      "setup-finance",
+      "setup-foundations",
+      "modules",
+      "security",
+      "access-roles",
+      "privacy-retention",
+      "club-time",
+      "club-format",
+      "environment",
+      "config-transfer",
+      "integrations",
+      "stripe-setup",
+      "google-setup",
+      "alpine-server-setup",
+      "video-meetings-setup",
+    ]);
+    expect(settings.filter((entry) => !entry.moved).map((entry) => entry.id)).toEqual([
+      "settings-landing",
+    ]);
+    const owned = ownedPagePaths("settings");
+    expect(owned).toEqual([
+      "/admin/settings",
+      "/admin/settings/setup",
+      "/admin/settings/setup/finance",
+      "/admin/settings/setup/foundations",
+      "/admin/settings/modules",
+      "/admin/settings/security",
+      "/admin/settings/access-roles",
+      "/admin/settings/privacy-retention",
+      "/admin/settings/club-time",
+      "/admin/settings/club-format",
+      "/admin/settings/environment",
+      "/admin/settings/config-transfer",
+      "/admin/settings/integrations",
+      "/admin/settings/stripe/setup",
+      "/admin/settings/google/setup",
+      "/admin/settings/alpine-server/setup",
+      "/admin/settings/video-meetings/setup",
+    ]);
+    // The hub root is the landing: overview on the map, and owned with the hub.
+    expect(owned).toContain("/admin/settings");
+    expect(TODAYS_SOURCES.routeMapPrefixes).toContain("/admin/settings");
+    expect(getAdminRouteRequirement("/admin/settings", "GET")?.area).toBe("overview");
+    expect(hubPrefixCollisions("settings", ownedBy("settings"))).toEqual([]);
+    // Unmoved in the registry, so the file under the hub is not the hub's.
+    const pages = ADMIN_PAGES.map((page) =>
+      page.id === "google-setup" ? { ...page, moved: false } : page,
+    );
+    expect(hubPrefixCollisions("settings", ownedBy("settings", pages))).toEqual([
+      "the existing page /admin/settings/google/setup sits under it",
+    ]);
   });
 
   /**
@@ -778,7 +894,7 @@ describe("the entries' shape", () => {
           page.hubPath === root
             ? root
             : `${root}${page.oldPath.slice("/admin".length)}`;
-        return nestsUnder(page.hubPath, root) && page.hubPath === expected
+        return pathCovers(root, page.hubPath) && page.hubPath === expected
           ? []
           : [`${page.id}: ${page.hubPath}`];
       }),
@@ -786,23 +902,38 @@ describe("the entries' shape", () => {
     expect(drift).toEqual([]);
   });
 
-  it("lets only Home's dashboard be a hub root; every other root is left for C13's landing page", () => {
+  it("lets Home's dashboard and each other hub's landing be that hub's root", () => {
     const roots = ADMIN_PAGES.filter((page) =>
       ADMIN_HUBS.some((hub) => page.hubPath === hubRoot(hub.prefix)),
     ).map((page) => page.id);
-    expect(roots).toEqual(["dashboard"]);
+    expect(roots.sort()).toEqual(
+      [
+        "bookings-landing",
+        "dashboard",
+        "finance-landing",
+        "lodge-ops-landing",
+        "members-landing",
+        "messages-landing",
+        "rules-landing",
+        "settings-landing",
+        "system-landing",
+        "website-landing",
+      ].sort(),
+    );
   });
 
-  it("has moved the Website, Finance, Fees & booking rules, Help & system, Messages & email, Bookings, Members and Lodge hubs, and nothing else (C4 #4801, C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807, C11 #4808)", () => {
+  it("has moved the Website, Finance, Fees & booking rules, Help & system, Messages & email, Bookings, Members, Lodge and Club settings hubs, and nothing else (C4 #4801, C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807, C11 #4808, C12 #4809)", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.moved)
         .map((page) => page.id)
         .sort(),
     ).toEqual([
+      "access-roles",
       "age-tier-settings",
       "ai-assistant",
       "ai-connections",
       "ai-diagnostics",
+      "alpine-server-setup",
       "appearance",
       "audit-log",
       "background-jobs",
@@ -827,9 +958,12 @@ describe("the entries' shape", () => {
       "bookings-setup",
       "calendar",
       "chores",
+      "club-format",
       "club-identity",
+      "club-time",
       "committee",
       "communications",
+      "config-transfer",
       "deletion-requests",
       "display",
       "display-builder",
@@ -842,16 +976,20 @@ describe("the entries' shape", () => {
       "display-templates",
       "email-deliverability",
       "email-messages",
+      "environment",
       "family-groups",
       "fee-configuration",
       "fees",
       "food-orders",
+      "google-setup",
+      "gst",
       "health",
       "hut-leaders",
       "image-manager",
       "induction",
       "induction-print",
       "induction-settings",
+      "integrations",
       "internet-banking",
       "issue-reports",
       "lockers",
@@ -873,6 +1011,7 @@ describe("the entries' shape", () => {
       "membership-setup",
       "membership-types",
       "message-board",
+      "modules",
       "mountain-conditions",
       "notice-detail",
       "notice-new",
@@ -882,6 +1021,7 @@ describe("the entries' shape", () => {
       "notifications",
       "page-content",
       "payments",
+      "privacy-retention",
       "promo-codes",
       "refund-requests",
       "reports",
@@ -889,14 +1029,20 @@ describe("the entries' shape", () => {
       "roster",
       "roster-print",
       "seasons",
+      "security",
+      "setup",
+      "setup-finance",
+      "setup-foundations",
       "site-banners",
       "site-content",
       "site-style",
+      "stripe-setup",
       "stuck-states",
       "subscription-categories",
       "subscription-lockout",
       "subscriptions",
       "testing-route-error",
+      "video-meetings-setup",
       "waitlist",
       "work-parties",
       "xero",
@@ -906,13 +1052,28 @@ describe("the entries' shape", () => {
       "xero-unallocated-payments",
     ]);
     expect(new Set(ADMIN_PAGES.filter((page) => page.moved).map((page) => page.hub))).toEqual(
-      new Set(["website", "finance", "rules", "messages", "system", "bookings", "members", "lodge-ops"]),
+      new Set(["website", "finance", "rules", "messages", "system", "bookings", "members", "lodge-ops", "settings"]),
     );
-    // Each of those hubs moved whole: no page of theirs was left behind. The
-    // only unmoved pages are Home's and Settings'.
+    // Each of those hubs moved whole: no page of theirs was left behind. Club
+    // settings moved in two parts (C12 #4809), the setup pages and the four
+    // wizards first and its other nine pages second. What remains unmoved is
+    // Home's dashboard and each other hub's landing (C13 #4810).
     expect(
       new Set(ADMIN_PAGES.filter((page) => !page.moved).map((page) => page.hub)),
-    ).toEqual(new Set(["dashboard", "settings"]));
+    ).toEqual(
+      new Set([
+        "dashboard",
+        "bookings",
+        "rules",
+        "finance",
+        "members",
+        "lodge-ops",
+        "website",
+        "messages",
+        "system",
+        "settings",
+      ]),
+    );
   });
 
   /**
@@ -929,7 +1090,7 @@ describe("the entries' shape", () => {
             (other) =>
               !other.moved &&
               other.oldPath !== page.oldPath &&
-              nestsUnder(other.oldPath, page.oldPath),
+              pathCovers(page.oldPath, other.oldPath),
           )
           .map((other) => `${page.id} is moved but ${other.id} beneath it is not`),
       );
@@ -1019,15 +1180,20 @@ describe("which pages are menu and palette destinations", () => {
 
   it("classifies every page from its path and its file", () => {
     const drift = ADMIN_PAGES.flatMap((page) => {
-      const expected = page.oldPath.startsWith("/admin/testing/")
-        ? "test"
-        : isRedirectStub(page)
-          ? "stub"
-          : page.oldPath.endsWith("/print")
-            ? "print"
-            : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
-              ? "detail"
-              : "page";
+      const hub = ADMIN_HUBS.find((candidate) => candidate.key === page.hub);
+      const landingRoot =
+        hub !== undefined && hub.key !== "dashboard" && page.oldPath === hubRoot(hub.prefix);
+      const expected = landingRoot
+        ? "landing"
+        : page.oldPath.startsWith("/admin/testing/")
+          ? "test"
+          : isRedirectStub(page)
+            ? "stub"
+            : page.oldPath.endsWith("/print")
+              ? "print"
+              : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
+                ? "detail"
+                : "page";
       return expected === page.kind ? [] : [`${page.id}: registry ${page.kind}, expected ${expected}`];
     });
     expect(drift).toEqual([]);
@@ -1048,7 +1214,7 @@ describe("which pages are menu and palette destinations", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.kind === "test").map((page) => page.id),
     ).toEqual(["testing-route-error"]);
-    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(18);
+    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(27);
   });
 });
 
@@ -1071,12 +1237,14 @@ describe("adminHref", () => {
   });
 
   it("links the hub path only when the switch is on AND the page has moved", () => {
-    // Modules (a Settings page) has not moved, so the switch alone does not
-    // send it to its hub path. The member page has (C9), so it does once the
+    // A page that has not moved is not sent to its hub path by the switch
+    // alone. Every hub but the dashboard has moved whole since C12 part 2
+    // (#4809), so the unmoved specimen is a synthetic copy of Modules (a
+    // Settings page). The member page has moved (C9), so it does go once the
     // switch is on.
-    const page = ADMIN_PAGES.find((candidate) => candidate.id === "modules")!;
-    const moved = { ...page, moved: true };
-    expect(page.moved).toBe(false);
+    const moved = ADMIN_PAGES.find((candidate) => candidate.id === "modules")!;
+    const page = { ...moved, moved: false };
+    expect(moved.moved).toBe(true);
     expect(resolveAdminHref(page, true)).toBe(page.oldPath);
     expect(resolveAdminHref(moved, false)).toBe(page.oldPath);
     expect(resolveAdminHref(moved, true)).toBe(page.hubPath);
@@ -1422,7 +1590,7 @@ describe("retired pages", () => {
 
   it("have no page left on disk, at or beneath their old path", () => {
     const left = ADMIN_RETIRED_PAGES.flatMap((retired) =>
-      ON_DISK_PAGE_PATHS.filter((page) => nestsUnder(page, retired.oldPath)).map(
+      ON_DISK_PAGE_PATHS.filter((page) => pathCovers(retired.oldPath, page)).map(
         (page) => `${retired.oldPath}: ${page}`,
       ),
     );
@@ -1441,7 +1609,7 @@ describe("retired pages", () => {
           ? []
           : [`${retired.oldPath}: ${target.id} has no anchor ${retired.anchor}`]),
         ...ADMIN_PAGES.filter((page) =>
-          [page.oldPath, page.hubPath].some((p) => nestsUnder(p, retired.oldPath)),
+          [page.oldPath, page.hubPath].some((p) => pathCovers(retired.oldPath, p)),
         ).map((page) => `${retired.oldPath}: still ${page.id}'s path`),
       ];
     });
@@ -1518,6 +1686,42 @@ describe("retired pages", () => {
     "each redirects once, temporarily for now, to its tab, query kept (live=%s)",
     async (live) => {
       await expect(walkRegistry(ADMIN_PAGES, live)).resolves.toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "keeps the three retired setup URLs one hop and first, now that setup has moved (C12 part 1 #4809, live=%s)",
+    async (live) => {
+      const rules = buildAdminUrlRules(live);
+      const retiredSetup = ADMIN_RETIRED_PAGES.filter((retired) =>
+        retired.oldPath.startsWith("/admin/setup/"),
+      ).map((retired) => retired.oldPath);
+      expect(retiredSetup.sort()).toEqual([
+        "/admin/setup/booking-rules",
+        "/admin/setup/cancellation",
+        "/admin/setup/integrations",
+      ]);
+      // Each is matched before `/admin/setup`'s own rule, whose pattern is exact.
+      const setupRule = rules.redirects.findIndex(
+        (rule) => rule.source === (live ? "/admin/setup" : "/admin/settings/setup"),
+      );
+      expect(setupRule).toBeGreaterThan(-1);
+      for (const oldPath of retiredSetup) {
+        expect(rules.redirects.findIndex((rule) => rule.source === oldPath)).toBeLessThan(setupRule);
+      }
+      await expect(resolveThrough(rules, "/admin/setup/booking-rules?x=1")).resolves.toEqual({
+        kind: "redirect",
+        status: 307,
+        url: live ? "/admin/rules/bookings-setup?x=1" : "/admin/bookings-setup?x=1",
+      });
+      // Nothing is served beneath the moved setup directory at a retired name:
+      // no rewrite captures a retired URL, even with the redirects taken away,
+      // and the hub-side spelling of one is answered by no rule at all.
+      for (const oldPath of retiredSetup) {
+        await expect(resolveThrough(rules, oldPath, "rewrites"), oldPath).resolves.toEqual({ kind: "none" });
+        const hubSide = oldPath.replace(/^\/admin\/setup\//, "/admin/settings/setup/");
+        await expect(resolveThrough(rules, hubSide), hubSide).resolves.toEqual({ kind: "none" });
+      }
     },
   );
 
@@ -1767,14 +1971,17 @@ async function walkRegistry(
 }
 
 describe("buildAdminUrlRules", () => {
-  it("returns the retired redirects and the Website, Finance, Rules, Help & system, Messages, Bookings, Members and Lodge pages' move rules", () => {
+  it("returns the retired redirects and the Website, Finance, Rules, Help & system, Messages, Bookings, Members, Lodge and Club settings pages' move rules", () => {
     // C4 (#4801) moved the Website pages under `/admin/website`, C5 (#4802)
     // the Finance pages under `/admin/finance`, C6 (#4803) the Fees & booking
     // rules pages under `/admin/rules`, C7 (#4804) the Help & system pages
     // under `/admin/system`, C8 (#4805) the Messages & email pages under
     // `/admin/messages`, C9 (#4806) the Members pages under `/admin/membership`,
     // C10 (#4807) the Bookings pages under `/admin/booking-desk` and C11
-    // (#4808) the Lodge pages under `/admin/lodge-ops`. Off: each hub URL redirects to the old URL, and a
+    // (#4808) the Lodge pages under `/admin/lodge-ops`, and C12 (#4809) the
+    // Club settings pages under `/admin/settings`: part 1 the setup pages and
+    // the four setup wizards, part 2 the other nine. Off: each hub URL
+    // redirects to the old URL, and a
     // beforeFiles rewrite serves the old URL from the moved file. On: the old
     // URL redirects to the hub URL, and there are no rewrites. Retired pages
     // still come first. Bookings Setup, System Health, and the three retired
@@ -1819,10 +2026,12 @@ describe("buildAdminUrlRules", () => {
     // Static paths in old-path order, then the dynamic pages, fewest
     // dynamic segments first, their `[name]` segments as Next's `:name`.
     const staticMoves = [
+      ["/admin/access-roles", "/admin/settings/access-roles"],
       ["/admin/age-tier-settings", "/admin/rules/age-tier-settings"],
       ["/admin/ai-assistant", "/admin/system/ai-assistant"],
       ["/admin/ai-connections", "/admin/system/ai-connections"],
       ["/admin/ai-diagnostics", "/admin/system/ai-diagnostics"],
+      ["/admin/alpine-server/setup", "/admin/settings/alpine-server/setup"],
       ["/admin/appearance", "/admin/website/appearance"],
       ["/admin/appearance/identity", "/admin/website/appearance/identity"],
       ["/admin/audit-log", "/admin/system/audit-log"],
@@ -1847,8 +2056,11 @@ describe("buildAdminUrlRules", () => {
       ["/admin/bookings-setup", "/admin/rules/bookings-setup"],
       ["/admin/calendar", "/admin/lodge-ops/calendar"],
       ["/admin/chores", "/admin/lodge-ops/chores"],
+      ["/admin/club-format", "/admin/settings/club-format"],
+      ["/admin/club-time", "/admin/settings/club-time"],
       ["/admin/committee", "/admin/membership/committee"],
       ["/admin/communications", "/admin/messages/communications"],
+      ["/admin/config-transfer", "/admin/settings/config-transfer"],
       ["/admin/deletion-requests", "/admin/membership/deletion-requests"],
       ["/admin/display", "/admin/lodge-ops/display"],
       ["/admin/display/builder", "/admin/lodge-ops/display/builder"],
@@ -1861,15 +2073,19 @@ describe("buildAdminUrlRules", () => {
       ["/admin/display/templates", "/admin/lodge-ops/display/templates"],
       ["/admin/email-deliverability", "/admin/system/email-deliverability"],
       ["/admin/email-messages", "/admin/messages/email-messages"],
+      ["/admin/environment", "/admin/settings/environment"],
       ["/admin/family-groups", "/admin/membership/family-groups"],
       ["/admin/fee-configuration", "/admin/rules/fee-configuration"],
       ["/admin/fees", "/admin/rules/fees"],
       ["/admin/food-orders", "/admin/lodge-ops/food-orders"],
+      ["/admin/google/setup", "/admin/settings/google/setup"],
+      ["/admin/gst", "/admin/finance/gst"],
       ["/admin/health", "/admin/system/health"],
       ["/admin/hut-leaders", "/admin/lodge-ops/hut-leaders"],
       ["/admin/image-manager", "/admin/website/image-manager"],
       ["/admin/induction", "/admin/membership/induction"],
       ["/admin/induction/settings", "/admin/membership/induction/settings"],
+      ["/admin/integrations", "/admin/settings/integrations"],
       ["/admin/internet-banking", "/admin/finance/internet-banking"],
       ["/admin/issue-reports", "/admin/system/issue-reports"],
       ["/admin/lockers", "/admin/lodge-ops/lockers"],
@@ -1884,6 +2100,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/membership-setup", "/admin/membership/membership-setup"],
       ["/admin/membership-types", "/admin/membership/membership-types"],
       ["/admin/message-board", "/admin/messages/message-board"],
+      ["/admin/modules", "/admin/settings/modules"],
       ["/admin/mountain-conditions", "/admin/website/mountain-conditions"],
       ["/admin/notices", "/admin/messages/notices"],
       ["/admin/notices/new", "/admin/messages/notices/new"],
@@ -1892,20 +2109,27 @@ describe("buildAdminUrlRules", () => {
       ["/admin/notifications", "/admin/messages/notifications"],
       ["/admin/page-content", "/admin/website/page-content"],
       ["/admin/payments", "/admin/finance/payments"],
+      ["/admin/privacy-retention", "/admin/settings/privacy-retention"],
       ["/admin/promo-codes", "/admin/rules/promo-codes"],
       ["/admin/refund-requests", "/admin/finance/refund-requests"],
       ["/admin/reports", "/admin/finance/reports"],
       ["/admin/rooms-beds", "/admin/lodge-ops/rooms-beds"],
       ["/admin/roster", "/admin/lodge-ops/roster"],
       ["/admin/seasons", "/admin/rules/seasons"],
+      ["/admin/security", "/admin/settings/security"],
+      ["/admin/setup", "/admin/settings/setup"],
+      ["/admin/setup/finance", "/admin/settings/setup/finance"],
+      ["/admin/setup/foundations", "/admin/settings/setup/foundations"],
       ["/admin/site-banners", "/admin/website/site-banners"],
       ["/admin/site-content", "/admin/website/site-content"],
       ["/admin/site-style", "/admin/website/site-style"],
+      ["/admin/stripe/setup", "/admin/settings/stripe/setup"],
       ["/admin/stuck-states", "/admin/system/stuck-states"],
       ["/admin/subscription-categories", "/admin/membership/subscription-categories"],
       ["/admin/subscription-lockout", "/admin/membership/subscription-lockout"],
       ["/admin/subscriptions", "/admin/finance/subscriptions"],
       ["/admin/testing/route-error", "/admin/system/testing/route-error"],
+      ["/admin/video-meetings/setup", "/admin/settings/video-meetings/setup"],
       ["/admin/waitlist", "/admin/booking-desk/waitlist"],
       ["/admin/work-parties", "/admin/lodge-ops/work-parties"],
       ["/admin/xero", "/admin/finance/xero"],
@@ -2134,6 +2358,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/admin-hubs-registry.test.ts": "this suite",
     "src/lib/__tests__/admin-hub-route-parity.test.ts":
       "C2's census: each page's old and hub path answer as main's hand-written map did",
+    "src/lib/__tests__/admin-hub-menu-palette.test.ts":
+      "C13 (#4810): a sidebar row and a palette landing exist exactly when that root admits a sweep grid",
     "src/lib/__tests__/admin-route-area-matrix.test.ts":
       "the reviewed page -> area pin, one row per registered page",
     "src/lib/__tests__/admin-route-authorization-proof.test.ts":
@@ -2143,6 +2369,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/coverage-matrix-areas.test.ts":
       "takes COVERAGE_MATRIX.md's areas from the registry's old paths",
     "next.config.ts": "C3: the redirects and beforeFiles rewrites are generated",
+    "prisma/seed.ts":
+      "C12 part 2 (#4809): the defaulted time-zone note names Club Time Zone's adminHref",
     "scripts/diagnose-calendar-access.ts":
       "C11 (#4808): the operator diagnostic prints the admin Calendar address as adminHref",
     "src/components/admin-sidebar.tsx":
@@ -2152,15 +2380,20 @@ describe("the registry is inert", () => {
       "C9: the Members links and badges are adminLink and adminHref; " +
       "C10: the Bookings links and the Booking Requests badge are adminLink and adminHref; " +
       "C11 part 1 (#4808): the Lobby Display and Lodges links are adminLink; " +
-      "C11 (#4808): and the other Lodge Operations links",
+      "C11 (#4808): and the other Lodge Operations links; C12 part 1 (#4809): the Setup link is adminLink; " +
+      "C12 part 2 (#4809): and the other nine Club settings links",
     "src/lib/admin-work-queues.ts":
       "#4962: each officer work queue's link and label are adminLink and adminHref",
     "src/lib/__tests__/admin-work-queues.test.tsx":
       "#4962: pins the manual refund queue to the Payments page's adminHref",
     "src/lib/__tests__/admin-work-queue-census.test.ts":
       "#4962: resolves the dashboard's adminHref links to find a stray queue link",
-    "src/components/admin-sidebar-controls.tsx":
-      "C14: the role menu lists one link per hub, in registry order, at the hub root",
+    "src/lib/__tests__/hub-landing-routes.test.ts":
+      "C13 (#4810): each landing directory is that hub's prefix",
+    "src/lib/admin-hub-menu.ts":
+      "C13 (#4810): the hub menu, the palette's landings and each landing page filter ADMIN_MENU_DESTINATIONS",
+    "src/components/admin/hub-landing.tsx":
+      "C13 (#4810): a hub landing lists the pages of that hub this officer can already open",
     "src/lib/admin-page-revalidation.ts": "C3: revalidateAdminPage revalidates a page's file path",
     "src/components/help-widget/help-widget-admin.tsx":
       "C3: admin help reads the pathname through canonicalAdminPathname",
@@ -2185,7 +2418,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/rules/bookings-setup/page.tsx": "S1: its cards link with adminHref",
     "src/app/(admin)/admin/system/health/_components/integration-readiness-section.tsx":
       "S1: its cards link with adminHref; its id is the registry's anchor",
-    "src/app/(admin)/admin/setup/setup-page-client.tsx":
+    "src/app/(admin)/admin/settings/setup/setup-page-client.tsx":
       "S1: the cards for the merged setup pages link with adminHref; C8: and the Notifications & Email card; " +
       "#4968: its heading is the registry label",
     "src/app/(admin)/admin/messages/notifications/page.tsx":
@@ -2196,7 +2429,9 @@ describe("the registry is inert", () => {
     "src/lib/setup-readiness.ts":
       "S1: the cancellation step links the Settings tab; C5: Xero setup; " +
       "C6: the booking policies, age tier and seasons steps; C7: the System Health steps; " +
-      "C9: the members step",
+      "C9: the members step; C12 part 1 (#4809): the Club Config and Stripe steps, and the prose naming Setup; " +
+      "C12 part 2 (#4809): the Club Time Zone, Environment Safety and Modules steps, and the prose naming " +
+      "Club Time Zone and Club Currency & Locale",
     "src/lib/setup-readiness-xero-mapping.ts":
       "#5235: the mappings step, moved out of setup-readiness.ts; C5: Xero Setup's label; " +
       "#4972: the step opens Xero Setup at its mapping step",
@@ -2222,6 +2457,8 @@ describe("the registry is inert", () => {
       "C14: the role switcher decides which hubs to list from the registry's menu destinations",
     "src/app/api/admin/menu-role/route.ts":
       "C14: the save route 404s while ADMIN_HUBS_LIVE is off, before authentication",
+    "src/lib/admin-preview-release.ts":
+      "C15: Preview as role ships with the hubs; ADMIN_PREVIEW_LIVE re-reads the switch for every preview surface",
     "src/lib/__tests__/admin-menu-role.test.ts":
       "C14: the seeded menu table is the registry's hub labels",
     "src/lib/__tests__/admin-nav-panels.test.tsx":
@@ -2229,14 +2466,14 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/website/appearance/identity/page.tsx":
       "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/site-style/page.tsx":
-      "C4: its back link is adminLink; C8: the Email Messages link is adminHref",
+      "C4: its back link is adminLink; C8: the Email Messages link is adminHref; C12 part 1 (#4809): and the Setup link",
     "src/app/(admin)/admin/website/site-content/page.tsx": "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/site-banners/page.tsx": "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/page-content/page.tsx": "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/image-manager/page.tsx": "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/mountain-conditions/page.tsx":
       "C4: its back link is adminLink",
-    "src/app/(admin)/admin/setup/foundations/page.tsx":
+    "src/app/(admin)/admin/settings/setup/foundations/page.tsx":
       "#4968: its title is the registry label and its back link adminLink; its cards moved to setup/hub-cards.ts",
     "src/app/(admin)/admin/rules/booking-policies/cancellation/page.tsx":
       "C4: the public-pages link is adminHref; C6: its back link is adminLink",
@@ -2269,22 +2506,26 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/finance/xero/_components/webhook-amber-badge.tsx":
       "C5: the webhook setup link is adminHref; #4972: it is built by the shared Xero Setup step helper",
     "src/app/(admin)/admin/finance/xero/_components/xero-setup-page-client.tsx":
-      "C5: its back link is adminHref",
+      "C5: its back link is adminHref; C12 part 2 (#4809): it is adminLink to Integrations",
     "src/app/(admin)/admin/finance/xero/setup/xero-completion-steps.tsx":
       "C5: the Xero admin link is adminHref",
-    "src/app/(admin)/admin/integrations/page.tsx":
-      "C5: the Xero setup card is adminHref; C7: and the backup setup and AI assistant cards",
-    "src/app/(admin)/admin/modules/_components/module-card.tsx":
-      "C5: the Xero module setup link is adminHref; #5243: moved here from the Modules page",
-    "src/app/(admin)/admin/setup/finance/page.tsx":
+    "src/app/(admin)/admin/settings/integrations/page.tsx":
+      "C5: the Xero setup card is adminHref; C7: and the backup setup and AI assistant cards; " +
+      "C12 part 2 (#4809): the permission check on its own address is adminHref",
+    "src/app/(admin)/admin/settings/modules/_components/module-card.tsx":
+      "C5: the Xero module setup link is adminHref; #5243: moved here from the Modules page; " +
+      "C12 part 1 (#4809): and the Google sign-in one; " +
+      "C12 part 2 (#4809): and the analytics and Alpine Central Server ones, to Integrations",
+    "src/app/(admin)/admin/settings/setup/finance/page.tsx":
       "#4968: its heading is the registry label and its back link adminLink; its cards moved to setup/hub-cards.ts",
-    "src/app/(admin)/admin/stripe/setup/page.tsx": "C5: the payments link is adminHref",
+    "src/app/(admin)/admin/settings/stripe/setup/page.tsx":
+      "C5: the payments link is adminHref; C12 part 2 (#4809): its back link is adminLink to Integrations",
     "src/components/admin/booking-requests/booking-approvals-panel.tsx":
       "C5: the refunds link is adminHref; C10: the booking record and the changes tab",
     "src/components/admin/subscription-lockout-settings-panel.tsx":
       "C5: the Xero setup links are adminHref; C6: the fee console and age tier links",
     "src/lib/__tests__/asset-url-404.test.ts":
-      "C5: the beforeFiles pin follows the moved Website and Finance pages",
+      "C5: the beforeFiles pin follows the moved Website and Finance pages; C12 part 1 (#4809): and Setup",
     "src/lib/admin-member-detail-helpers.ts":
       "C5: the member back-link label is the registry label of the Bookings or Finance page it returns to",
     "src/lib/audit-query.ts":
@@ -2295,10 +2536,12 @@ describe("the registry is inert", () => {
     "src/lib/diagnostics/page-context/__tests__/registry.test.ts":
       "C5: a diagnostics row's file is the hub path once its page has moved",
     "src/lib/email-message-audit-defaults.ts":
-      "C5: default email deep links use adminHref; C10: and the Bookings, Waitlist and Bed Allocation ones",
+      "C5: default email deep links use adminHref; C10: and the Bookings, Waitlist and Bed Allocation ones; " +
+      "C12 part 1 (#4809): and the Central Server Version one",
     "src/lib/email-templates/admin-finance.ts": "C5: finance alert buttons use adminHref",
     "src/lib/email-templates/admin-ops.ts":
-      "C5: the digest's finance links use adminHref; C10: and its Bookings links",
+      "C5: the digest's finance links use adminHref; C10: and its Bookings links; " +
+      "C12 part 1 (#4809): and its Alpine Central Server setup button",
     "src/lib/email-templates/admin-xero-reports.ts": "C5: the report buttons use adminHref",
     "src/lib/email/admin-alerts-booking-money-census.ts": "#4910: the Stuck States review link is adminHref",
     "src/lib/email/admin-alerts-finance.ts": "C5: payment review links use adminHref",
@@ -2308,7 +2551,8 @@ describe("the registry is inert", () => {
     "src/lib/email/admin-alerts-late-capture.ts": "C5: the payments review links are adminHref",
     "src/lib/email/admin-alerts-settlement.ts": "C5: the payments review links are adminHref",
     "src/lib/finance-dashboard-page/sync-health-view.ts": "C5: the Xero admin link is adminHref",
-    "src/lib/finance-sync-health.ts": "C5: the Xero admin link is adminHref",
+    "src/lib/finance-sync-health.ts":
+      "C5: the Xero admin link is adminHref; C12 part 1 (#4809): and the Finance Setup mappings link",
     "src/lib/stuck-state-dashboard.ts":
       "C5, C7: stuck-state links use adminHref; C7: the voided bank refund notes row is adminAnchorHref; " +
       "C9: the unreachable-members rows use adminHref; " +
@@ -2327,7 +2571,8 @@ describe("the registry is inert", () => {
     "src/lib/contextual-help/questions-admin.ts":
       "C5: the Finance pages' question chips are keyed by each page's registry old path; C6: and Seasons'; " +
       "C7: and the Audit Log's; C8: and Communications'; C9: and the Members and Applications chips; " +
-      "C10: and the Bookings pages'; C11 (#4808): and the Roster's",
+      "C10: and the Bookings pages'; C11 (#4808): and the Roster's; C12 part 1 (#4809): and Setup's; " +
+      "C12 part 2 (#4809): and Modules'",
     "src/app/(admin)/admin/finance/payments/page.tsx": "C5: its own address is adminHref",
     "src/app/(admin)/admin/finance/refund-requests/page.tsx": "C5: its own address is adminHref",
     "src/app/(admin)/admin/finance/subscriptions/page.tsx": "C5: its own address is adminHref",
@@ -2385,7 +2630,9 @@ describe("the registry is inert", () => {
     "src/lib/contextual-help/admin/setup-and-configuration.ts":
       "C6: the Bookings Setup help is keyed by its registry old path; " +
       "C8: and Notifications & Email's and Booking Messages'; " +
-      "C9: and the Members setup pages'; C11 (#4808): and Rooms & Beds'",
+      "C9: and the Members setup pages'; C11 (#4808): and Rooms & Beds'; " +
+      "C12 part 1 (#4809): and the three setup pages'; " +
+      "C12 part 2 (#4809): and Integrations', Modules', Club Time Zone's, Club Currency & Locale's and Access Roles'",
     "src/app/(admin)/admin/system/audit-log/page.tsx": "C7: its own address is adminHref",
     "src/app/(admin)/admin/system/background-jobs/page.tsx": "C7: its back link is adminLink",
     "src/app/(admin)/admin/system/email-deliverability/email-deliverability-client.tsx": "C7: its back link is adminLink",
@@ -2475,7 +2722,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/membership/membership-setup/page.tsx": "C9: its cards are adminLink",
     "src/app/(admin)/admin/membership/subscription-lockout/page.tsx":
       "C9: its back link is adminLink; #4968: its heading is the registry label",
-    "src/app/(admin)/admin/privacy-retention/privacy-retention-client.tsx": "C9: the member link is adminHref",
+    "src/app/(admin)/admin/settings/privacy-retention/privacy-retention-client.tsx": "C9: the member link is adminHref",
     "src/app/(admin)/admin/rules/promo-codes/promo-redemptions-panel.tsx": "C9: the member link is adminHref",
     "src/components/admin/booking-requests/booking-change-request-finished-stay.tsx":
       "C9: the member link is adminHref",
@@ -2530,19 +2777,40 @@ describe("the registry is inert", () => {
       "#4968: no setup card links to the page it is shown on",
     "src/lib/__tests__/setup-page-view-only.test.tsx":
       "#4968: the Setup heading assertion reads the registry label",
-    "src/app/(admin)/admin/setup/hub-cards.ts":
+    "src/app/(admin)/admin/settings/setup/hub-cards.ts":
       "#4968: the setup cards, titled with registry labels and linked with adminHref; C9: the Membership & Members card is adminHref; #4972: the Xero Mappings card opens Xero Setup at its mapping step",
-    "src/app/(admin)/admin/alpine-server/setup/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/settings/alpine-server/setup/page.tsx":
+      "#4968: its heading is the registry label; C12 part 2 (#4809): its back link is adminLink to Integrations",
     "src/app/(admin)/admin/lodge-ops/chores/page.tsx": "#4968: its heading is the registry label",
-    "src/app/(admin)/admin/config-transfer/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/settings/config-transfer/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/settings/config-transfer/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/integrations/__tests__/heading-outline.test.tsx":
+      "#5216: the level-2 card titles the outline test expects are the setup pages' registry labels",
+    "src/app/(admin)/admin/membership/subscription-categories/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/modules/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/alpine-server/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/setup/finance/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/video-meetings/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/modules/page.tsx":
+      "#5216: its h1, visible or hidden while the modules load, is the registry label",
     "src/app/(admin)/admin/lodge-ops/roster/page.tsx":
       "#4968: its heading is the registry label; C11 (#4808): the print link is adminHref",
     "src/app/(admin)/admin/lodge-ops/roster/[date]/print/page.tsx": "C11 (#4808): its back link is adminHref",
     "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/rules/age-tier-settings/__tests__/heading-outline.test.tsx":
       "#5216: the h1 the outline test expects is the page's registry label",
-    "src/app/(admin)/admin/system/backups/setup/page.tsx": "#4968: its heading is the registry label",
-    "src/app/(admin)/admin/video-meetings/setup/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/system/backups/setup/page.tsx":
+      "#4968: its heading is the registry label; C12 part 2 (#4809): its back link is adminLink to Integrations",
+    "src/app/(admin)/admin/settings/video-meetings/setup/page.tsx":
+      "#4968: its heading is the registry label; C12 part 2 (#4809): its back link is adminLink to Integrations",
     "src/app/(admin)/admin/system/backups/setup/backup-setup-wizard.tsx":
       "#4968: the wizard card is titled with the page's registry label, as its page heading is",
     "src/components/admin/booking-policies/booking-periods-section.tsx":
@@ -2569,9 +2837,11 @@ describe("the registry is inert", () => {
       "C17: the browser suite's one source of admin URLs re-exports adminHref and adminTabHref",
     "e2e/admin-hubs.spec.ts":
       "C17: the on-state hub specs are generated from ADMIN_PAGES, ADMIN_RETIRED_PAGES and ADMIN_HUBS_LIVE",
+    "e2e/admin-hubs-off-state.spec.ts":
+      "C17: the off-state smoke spec picks one moved page per hub from ADMIN_HUBS and skips on ADMIN_HUBS_LIVE",
     "src/lib/__tests__/admin-url-census.test.ts":
       "C17: pins adminUrlPattern against the registry in both switch states",
-    "src/app/(admin)/admin/alpine-server/setup/alpine-server-setup.tsx": "C11 part 1 (#4808): the Lodges link is adminHref",
+    "src/app/(admin)/admin/settings/alpine-server/setup/alpine-server-setup.tsx": "C11 part 1 (#4808): the Lodges link is adminHref",
     "src/app/(admin)/admin/lodge-ops/display/page.tsx":
       "C11 part 1 (#4808): the hub's cards are adminHref, titled with their pages' registry labels",
     "src/app/(admin)/admin/lodge-ops/display/builder/page.tsx":
@@ -2607,9 +2877,45 @@ describe("the registry is inert", () => {
       "C11 part 1 (#4808): pins the Display Settings stub's redirect to Display Devices' adminHref",
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
-    "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules, Members, Website, Messages or System folder is a moved page's old path",
-  };
+    "src/lib/auth.ts":
+      "C12 part 1 (#4809): the Google verify callback returns to Google Sign-in Setup's adminHref, a relative same-origin path",
+    "src/app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx":
+      "C12 part 1 (#4809): the verify round-trip's callbackUrl is Google Sign-in Setup's adminHref; " +
+      "C12 part 2 (#4809): the Login & Security link is adminHref",
+    "src/components/admin/google-security-card.tsx":
+      "C12 part 1 (#4809): the Google sign-in setup links are adminHref",
+    "src/app/(admin)/admin/lodge-ops/lodges/_components/other-lodges-panel.tsx":
+      "C12 part 1 (#4809): the Alpine Central Server setup link is adminHref",
+      "src/app/(admin)/admin/settings/google/setup/page.tsx":
+      "C12 part 2 (#4809): its back link is adminLink to Integrations",
+    "src/app/(admin)/admin/system/ai-assistant/page.tsx":
+      "C12 part 2 (#4809): its back link is adminLink to Integrations",
+    "src/app/(admin)/admin/system/backups/page.tsx":
+      "C12 part 2 (#4809): its back link is adminLink to Integrations",
+    "src/app/(admin)/admin/settings/privacy-retention/page.tsx":
+      "C12 part 2 (#4809): the layout guard's fallback, its own address, is adminHref",
+    "src/app/(admin)/admin/system/ai-diagnostics/_components/diagnostics-budget-card.tsx":
+      "C12 part 2 (#4809): the Modules link is adminHref",
+    "src/components/admin/maintenance/maintenance-settings-section.tsx":
+      "C12 part 2 (#4809): the Modules link is adminHref",
+    "src/components/admin/member-guest-settings-card.tsx":
+      "C12 part 2 (#4809): the Modules link is adminHref",
+    "src/components/help-widget/diagnostics-view.tsx":
+      "C12 part 2 (#4809): the Modules link is adminHref",
+    "src/components/admin/card-payments-refused-banner.tsx":
+      "C12 part 2 (#4809): the Club Currency & Locale link is adminHref",
+    "src/lib/setup-readiness-environment-role.ts":
+      "C12 part 2 (#4809): the step's prose names Environment Safety's adminHref",
+    "src/lib/config-self-heal-club-format.ts":
+      "C12 part 2 (#4809): the repair notes name Club Currency & Locale's adminHref",
+    "src/lib/config-self-heal-steps.ts":
+      "C12 part 2 (#4809): the repair note names Club Time Zone's adminHref",
+    "src/lib/diagnostics/tools/packs/booking-evidence.ts":
+      "C12 part 2 (#4809): the no-time-zone error names Club Time Zone's adminHref",
+    "src/instrumentation.node.ts":
+      "C12 part 2 (#4809): the boot log lines name Environment Safety's adminHref, loaded with the logger " +
+      "inside the non-production branch",
+};
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;
 

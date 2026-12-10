@@ -143,6 +143,9 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-051` | A birthday that starts liability bills the remaining whole months |
 | `INV-MONEY-052` | A dearer age tier raises one top-up for the difference |
 | `INV-MONEY-053` | A cheaper age tier credits the invoice or the member, never both |
+| `INV-MONEY-054` | Each credit lot is one member liability, never below zero |
+| `INV-MONEY-055` | A credit restore is a new lot linked to its applications |
+| `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 
 ## Booking Dates And Capacity
 
@@ -398,6 +401,14 @@ Prefix `INV-PAY`.
 | `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
 | `INV-PAY-167` | Overpayment-backed credit is allocated at spend, handed back at restore |
 | `INV-PAY-168` | A refused overpayment spend or return stops for finance, flagged |
+| `INV-PAY-169` | A dead card refund no button settles gets a written developer repair |
+| `INV-PAY-170` | A linked Internet Banking increase's invoice follows; its number is emailed |
+| `INV-PAY-171` | An edit hand-back with no Stripe record closes by Mark paid back |
+| `INV-PAY-172` | An operator retires a refund note Xero cannot find, as a void |
+| `INV-PAY-173` | An overpayment becomes credit by two-person approval, capped, noteless |
+| `INV-PAY-174` | Member's own money credit is one app-created Xero overpayment |
+| `INV-PAY-175` | A bank or cash hand-back's Dismiss asks why and records it |
+| `INV-PAY-176` | One live answer per Stripe dashboard refund; no time-and-amount tie-break |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -519,6 +530,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-061` | An edit's card refund and its replay send one Stripe request |
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
+| `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
 
 ### Adult-member hosting
 
@@ -956,9 +968,9 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-003` | External provider calls stay outside long database transactions without a documented reason |
 | `INV-INT-004` | Email, Xero and payment failures affecting business outcomes are visible and retryable |
 | `INV-INT-005` | Logs, webhooks, Sentry, PR comments never expose secrets, tokens, personal data |
-| `INV-INT-006` | One club-level mode governs Xero member auto-grouping; one rules table |
-| `INV-INT-007` | Xero contact groups are never deleted; only managed membership changes |
-| `INV-INT-008` | `NONE` mode is a total no-op on per-member sync and cancellation |
+| `INV-INT-006` | One club-level mode governs type and age grouping; one rules table |
+| `INV-INT-007` | Xero groups are never created or deleted; only managed membership changes |
+| `INV-INT-008` | Inactive grouping (`NONE`, no category mapped) is a total no-op |
 | `INV-INT-009` | Rules target a canonical age-tier set; empty set is the wildcard |
 | `INV-INT-010` | Grouping resolution is pure and mode-driven, most-specific first, with deterministic tie-breaks |
 | `INV-INT-011` | Add-suppression: a member already in a matched accepted group is skipped |
@@ -999,7 +1011,10 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 | `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
 | `INV-INT-048` | A mailbox bounce acts only for an email sent to that address |
-| `INV-INT-049` | A Google or Microsoft bounce mailbox signs in through the club's app |
+| `INV-INT-049` | Stripe balance evidence is read first, stored once, matched by id |
+| `INV-INT-050` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
+| `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
+| `INV-INT-052` | A Google or Microsoft bounce mailbox signs in through the club's app |
 
 ## Operations
 
@@ -1087,6 +1102,7 @@ ten pre-split domain headings the index keeps verbatim.
 | `INV-SSOT-009` | A charge's dedup key and display name share one builder only |
 | `INV-SSOT-010` | An admin page's heading is its registry label; a census holds it |
 | `INV-SSOT-011` | Officer work queues: one registry, one counter, both admin surfaces |
+| `INV-SSOT-012` | The site address is read from `NEXTAUTH_URL` in one module |
 
 ## Authentication
 
@@ -1114,6 +1130,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
 | `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
 | `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
+| `INV-AUTH-016` | Passkey sign-in needs no email and counts as both steps |
 
 ## AI App Connections
 

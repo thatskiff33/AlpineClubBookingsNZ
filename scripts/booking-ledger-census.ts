@@ -30,7 +30,8 @@ import {
   type BookingLedgerCensusReport,
 } from "../src/lib/booking-ledger-projection-census-report";
 import { censusBookingLedgerProjection } from "../src/lib/booking-ledger-projection-census-store";
-import { bookingJournalInactiveReason } from "../src/lib/member-money";
+import { bookingJournalInactiveReason, listUnjournaledCreditRows, type UnjournaledCreditFinding } from "../src/lib/member-money";
+import { withReadOnlySnapshot } from "../src/lib/read-only-snapshot";
 import { prisma } from "../src/lib/prisma";
 import { formatCents, formatSignedCents } from "../src/lib/utils";
 
@@ -167,6 +168,16 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
   return out.join("\n");
 }
 
+/** A credit row with no journal event, classed, and why the door would leave it. Not a gate. */
+function unjournaledCreditSection(rows: readonly UnjournaledCreditFinding[]): string {
+  const out = ["", `Unjournaled member credit (M9 back-posts these; they do not hold the gate): ${rows.length}`];
+  for (const row of rows.slice(0, EXAMPLES)) {
+    out.push(`  ${row.creditId}  ${row.class}  ${row.reason}`);
+  }
+  if (rows.length > EXAMPLES) out.push("  … (--json for all)");
+  return out.join("\n");
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   // Refuse before reading anything; the write itself refuses again (`wx`).
@@ -176,7 +187,23 @@ async function main(): Promise<void> {
   const acknowledgements = options.acknowledged ? readAcknowledgements(options.acknowledged) : [];
   // #4627: a club whose currency no card can be charged in has an inactive journal; one finding says so.
   const report = await censusBookingLedgerProjection(prisma, { acknowledgements, journalInactive: bookingJournalInactiveReason(format) });
-  process.stdout.write(options.json ? `${JSON.stringify(report, null, 2)}\n` : `${summary(report, format)}\n`);
+  // The gate report is printed before the credit walk. That walk is not a gate, and a slow history must not swallow the verdict.
+  if (!options.json) process.stdout.write(`${summary(report, format)}\n`);
+  let unjournaledCredit: UnjournaledCreditFinding[] = [];
+  let unjournaledCreditError: string | undefined;
+  try {
+    unjournaledCredit = await withReadOnlySnapshot(prisma, (tx) => listUnjournaledCreditRows(tx), { timeout: 120_000 });
+  } catch (error: unknown) {
+    unjournaledCreditError = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Unjournaled credit census failed; the booking-ledger gate above is unchanged: ${unjournaledCreditError}\n`);
+  }
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ ...report, unjournaledCredit, ...(unjournaledCreditError ? { unjournaledCreditError } : {}) }, null, 2)}\n`);
+  } else if (unjournaledCreditError) {
+    process.stdout.write(`\nUnjournaled member credit (M9 back-posts these; they do not hold the gate): unavailable (${unjournaledCreditError})\n`);
+  } else {
+    process.stdout.write(`${unjournaledCreditSection(unjournaledCredit)}\n`);
+  }
   if (options.draft) process.stderr.write(`${writeDraft(options.draft, draftBookingLedgerAcknowledgements(report))}\n`);
   if (options.failOnGap && report.verdict !== "GATE_OPEN") process.exitCode = 2;
 }

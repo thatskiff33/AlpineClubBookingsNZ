@@ -59,13 +59,13 @@
  *   cookie; an update is re-issued by the next refresh.
  * - An invalidated, unreadable or absent token gets the ordinary window.
  */
-import { getToken } from "next-auth/jwt";
 import { isKioskSessionMember } from "./member-roles";
 import {
   getTokenSessionIssuedAtMs,
   isRevokedMemberSession,
   loadSessionMemberSecurity,
 } from "./session-member-security";
+import { authEnvUrl, readSessionCookie } from "./session-cookie";
 
 /** Idle window of an ordinary account's session, in seconds. */
 export const ACCOUNT_SESSION_IDLE_SECONDS = 8 * 60 * 60;
@@ -101,17 +101,6 @@ export function sessionIdleSecondsForClaims(
     : ACCOUNT_SESSION_IDLE_SECONDS;
 }
 
-/** The app's Auth.js URL, which `next-auth` puts in place of the request's. */
-function authEnvUrl(): URL | null {
-  const envUrl = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL;
-  if (!envUrl) return null;
-  try {
-    return new URL(envUrl);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Is this request Auth.js's `session` action? Mirrors `next-auth`'s base path
  * (`setEnvDefaults`: the `AUTH_URL`/`NEXTAUTH_URL` path when it is not `/`,
@@ -129,23 +118,6 @@ function isSessionAction(
     new URL(request.url).pathname.replace(/\/+$/, "") ===
     `${base.replace(/\/+$/, "")}/session`
   );
-}
-
-/**
- * The name Auth.js gives the session cookie for this request. Mirrors
- * `@auth/core`'s `init` (`useSecureCookies ?? url.protocol === "https:"`) over
- * the URL `next-auth`'s route handlers pass it (`reqWithEnvURL`: the
- * `AUTH_URL`/`NEXTAUTH_URL` origin when set, else the request's own). The name
- * is also the key-derivation salt, so a wrong guess decodes nothing and falls
- * back to the ordinary window rather than reading the wrong cookie.
- */
-function sessionCookieName(
-  request: Request,
-  useSecureCookies: boolean | undefined,
-): string {
-  const protocol = (authEnvUrl() ?? new URL(request.url)).protocol;
-  const secure = useSecureCookies ?? protocol === "https:";
-  return `${secure ? "__Secure-" : ""}authjs.session-token`;
 }
 
 /**
@@ -188,16 +160,13 @@ export async function resolveRequestSessionIdleSeconds(
   if (!isSessionAction(request, config.basePath)) {
     return ACCOUNT_SESSION_IDLE_SECONDS;
   }
-  const cookie = request.headers.get("cookie");
-  if (!cookie) return ACCOUNT_SESSION_IDLE_SECONDS;
   try {
-    const cookieName = sessionCookieName(request, config.useSecureCookies);
-    const claims = await getToken({
-      req: { headers: new Headers({ cookie }) },
+    const read = await readSessionCookie(request.headers.get("cookie"), {
       secret: config.secret,
-      cookieName,
-      salt: cookieName,
+      requestUrl: new URL(request.url),
+      useSecureCookies: config.useSecureCookies,
     });
+    const claims = read.status === "decoded" ? read.claims : null;
     if (
       !claims ||
       sessionIdleSecondsForClaims(claims) !== KIOSK_ACCOUNT_SESSION_IDLE_SECONDS

@@ -310,6 +310,9 @@ interface ContactGroupMismatch {
     name: string | null
   } | null
   addGroupId: string | null
+  /** #5476: the subscription-category group and its planned add; absent from an older server. */
+  categoryGroup?: { id: string; name: string | null } | null
+  categoryAddGroupId?: string | null
   removeGroupIds: string[]
 }
 
@@ -344,6 +347,8 @@ export interface ContactGroupMismatchResponse {
   cacheReady: boolean
   lastRefreshedAt: string | null
   activeRuleCount: number
+  /** #5476: categories mapped to a Xero group; absent from an older server. */
+  categoryGroupCount?: number
   membersConsidered: number
   mismatchCount: number
   addCount: number
@@ -493,6 +498,8 @@ type MappingValue = {
 export type AccountMappings = Record<XeroMappingWritableKey, MappingValue>
 
 export type HutFeeMap = Record<string, { itemCode: string }>
+// The `hutFees` body of a save: a cell's item code, or `null` to delete the cell (#5707).
+export type HutFeeSaveBody = Record<string, HutFeeMap[string] | null>
 // Item-code-only since #1931 (E5): joining-fee amounts live in the JoiningFee
 // schedule (fee-configuration page), not on Xero item-code mapping rows.
 export type EntranceFeeMap = Record<string, { itemCode: string | null }>

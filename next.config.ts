@@ -6,6 +6,7 @@ import { buildAdminUrlRules } from "./src/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "./src/lib/admin-hubs/release";
 import { PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR } from "./src/lib/release-nonce-seed";
 import { APP_VERSION_ENV_VAR } from "./src/lib/app-version";
+import { SKIP_BUILD_TYPECHECK_ENV_VAR, SKIP_BUILD_TYPECHECK_ON } from "./src/lib/skip-build-typecheck";
 import { version } from "./package.json";
 
 /**
@@ -74,6 +75,22 @@ const nextConfig: NextConfig = {
     [PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR]: resolvePublicWebsiteNonceSeed(),
     [APP_VERSION_ENV_VAR]: version,
   },
+  /**
+   * Skip Next's own type check when the build is the E2E test image's (#5675).
+   * Only the exact value `1` of the `Dockerfile`'s `SKIP_BUILD_TYPECHECK` build
+   * argument turns it on; anything else, including unset, leaves Next's default
+   * (check on), so every other build still type checks. `ignoreBuildErrors` only
+   * skips the check: Next still validates `tsconfig.json`, writes `next-env.d.ts`
+   * and compiles identically (`type-check.js`, "Skipping validation of types").
+   * The required `Typecheck` and `Production build` jobs check the same types,
+   * and `Production build` fails if its own log shows the check skipped
+   * (`scripts/ci/check-build-type-checked.sh`). Keep this the ONLY place
+   * `ignoreBuildErrors` is set: `next-config-skip-typecheck.test.ts` counts it.
+   * `docs/E2E_PLAYWRIGHT.md`: "The test image skips Next's type check (#5675)".
+   */
+  ...(process.env[SKIP_BUILD_TYPECHECK_ENV_VAR] === SKIP_BUILD_TYPECHECK_ON
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   images: {
     deviceSizes: [640, 750, 828, 1080, 1200, 1536, 1920, 2048, 3840],
   },
@@ -178,9 +195,13 @@ const nextConfig: NextConfig = {
    * hub URL and there are no rewrites. C4 (#4801) has moved the Website pages,
    * C5 (#4802) the Finance pages, C6 (#4803) the Fees & booking rules pages,
    * C7 (#4804) the Help & system pages, C8 (#4805) the Messages & email pages,
-   * C9 (#4806) the Members pages, C10 (#4807) the Bookings pages and C11
-   * (#4808) the Lodge pages under `/admin/lodge-ops`, so those rules are live
-   * while the switch stays off.
+   * C9 (#4806) the Members pages, C10 (#4807) the Bookings pages, C11
+   * (#4808) the Lodge pages under `/admin/lodge-ops` and C12 (#4809) the Club
+   * settings pages under `/admin/settings` (part 1 the setup pages and the
+   * four setup wizards; part 2 `modules`, `security`, `access-roles`,
+   * `privacy-retention`, `club-time`, `club-format`, `environment`,
+   * `config-transfer` and `integrations`), so those rules are live while the
+   * switch stays off.
    *
    * The pages S1 (#4796) merged into others (`src/lib/admin-hubs/retired.ts`)
    * each have a redirect in both states, FIRST in the list so no moved page's

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
@@ -117,6 +118,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
     site: "reverseOneRow#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#5005 child B: reversing an imported free stay claims its import row under the keys a manual-payment reversal takes (global, then the lodge capacity key), so a concurrent edit, cancel or second reversal of the booking is excluded while it re-checks \"untouched\". A paid stay reverses through reverseManualBookingPayment's own site; the cancel that follows is cancelBooking's.",
+  },
+  {
+    site: "repairBookingRefundFamilies#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor, debiting every later debt in the family that still owes and crediting the original. It joins the withdrawal doors' cohort (an appeal's release_claim, the late-capture keep, a hand-back's dismissal) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
   },
   {
     site: "writeOneBooking#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -531,7 +536,21 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "lockDeadCardRefundRow#1",
     tier: "GLOBAL",
     reason:
-      "#4368 review D (INV-SSOT): the ONE lock(1) of every settlement of a dead card refund row, in card-refund-dead-row-lock.ts - 'Paid another way' (closeCardRefundPaidAnotherWay) and the two no-money settlements, each with its own refusals. 'PAID ANOTHER WAY': #3372 (owner, 7 Oct 2026: 'Count + add close action'): closing a dead card refund as paid another way moves the payment's refundedAmountCents and closes a refund debt in one commit, and every edit, acceptance, paid cancel and refund appeal reads those two separately to size a refund net of what is promised back - under lock(1) the close cannot commit between the two reads. First lock of its transaction, then the operation re-read, then the Payment row (lockPaymentForRefundedTotal, #3924 round 4) BEFORE the payment is read - every refunded-total writer without lock(1) - every Stripe refund recorder, and a cancellation hand-back's completion - takes the Payment row first, so the owed figure cannot move between the read and the allocation, and under it the owed figure is checked against the one the treasurer saw (expectedOwedCents, a 409 when it moved, #3924 round 7) - then, for a late capture's refund only (#3924 round 6), the approval task's row before it reads the capture's Xero receipt; under that row the close also puts a receipt row that failed before reaching Xero from FAILED back to PENDING (status-guarded; a lost claim is re-read, and an officer's resolve or withdrawal of that row is a 409, round 8); one that may already have reached Xero is left FAILED for an officer (round 9). The task row's note-step holders, each in a transaction of its own: the receipt's worker in two - the receipt's link, then the waiting close's note (round 7, C9) - and the same note step run by a change's invoice sent for the capture (round 8, including its retry from its own row, round 9), by the repair tool's QUEUE_PAID_ANOTHER_WAY_REFUND_NOTE action (round 8), and by the nightly credit reconciliation (round 9); none of them holds another lock. Its other holders: the dismissal, reopen and approval claims (the resolution's status-fenced claim, whose dismissal queues the kept receipt under the row it holds; a late capture's task takes no lock(1) there, resolveManualRefundTask#1), and the kept-capture enqueue the repair tool's QUEUE_KEPT_LATE_CAPTURE_INVOICE runs in a transaction of its own; none of them takes lock(1) or the Payment row after the task row. Then the status-guarded claim, the allocation (re-taking the row it holds), and the close's hand-back task and ledger line; the Xero note, or the late capture's receipt, is an outbox row kicked after the commit, so no provider call runs under it. 'NOTHING LEFT OWED' AND 'TRY THE CARD AGAIN': #4368 (owner decision 25 Oct 2026, INV-PAY-149): the one lock(1) of the two no-money settlements of a dead card refund on Stuck States - 'Nothing left owed' (closeCardRefundNothingLeftOwed: the row to SUCCEEDED, naming the later Stripe refund that covers it) and 'Try the card again' (tryDeadCardRefundAgain: the row re-armed with rearmedPaymentRecoveryOperationData for the runner, whose INV-PAY-145 Stripe check runs before any send). Each changes whether a refund debt is open, owed or in flight, which every edit, acceptance, paid cancel and refund appeal reads separately to size a refund net of what is promised back, and each must exclude 'Paid another way' (closeCardRefundPaidAnotherWay#1) on the same row (#4492): all three claim it with the same status-guarded updateMany - dead (deadCardRefundOperationWhere) and on the plan read (onPlanWhere) - under the same keys, so whichever commits second matches nothing and writes nothing. First lock of its transaction, then the row re-read, then the Payment row (lockPaymentForRefundedTotal) BEFORE the payment is read - every refunded-total writer without lock(1), the failed-later writer among them, takes that row first - so the owed figure, the recorded refunds and the payment's other card refund rows cannot move between the read and the claim. Then the claim and the audit row; no money, no journal, no Xero row and no provider call. #4851: the same lock and claim also settle a dead refund out of the group organiser's card - closeGroupCardRefundPaidAnotherWay (accept either-group) and tryOrganiserChildCardRefundAgain (accept organiser-child). No new advisory key. Stripe is read before the transaction.",
+      "#4368 review D (INV-SSOT): the ONE lock(1) of every settlement of a dead card refund row, in card-refund-dead-row-lock.ts - 'Paid another way' (closeCardRefundPaidAnotherWay) and the two no-money settlements, each with its own refusals. 'PAID ANOTHER WAY': #3372 (owner, 7 Oct 2026: 'Count + add close action'): closing a dead card refund as paid another way moves the payment's refundedAmountCents and closes a refund debt in one commit, and every edit, acceptance, paid cancel and refund appeal reads those two separately to size a refund net of what is promised back - under lock(1) the close cannot commit between the two reads. First lock of its transaction, then the operation re-read, then the Payment row (lockPaymentForRefundedTotal, #3924 round 4) BEFORE the payment is read - every refunded-total writer without lock(1) - every Stripe refund recorder, and a cancellation hand-back's completion - takes the Payment row first, so the owed figure cannot move between the read and the allocation, and under it the owed figure is checked against the one the treasurer saw (expectedOwedCents, a 409 when it moved, #3924 round 7) - then, for a late capture's refund only (#3924 round 6), the approval task's row before it reads the capture's Xero receipt; under that row the close also puts a receipt row that failed before reaching Xero from FAILED back to PENDING (status-guarded; a lost claim is re-read, and an officer's resolve or withdrawal of that row is a 409, round 8); one that may already have reached Xero is left FAILED for an officer (round 9). The task row's note-step holders, each in a transaction of its own: the receipt's worker in two - the receipt's link, then the waiting close's note (round 7, C9) - and the same note step run by a change's invoice sent for the capture (round 8, including its retry from its own row, round 9), by the repair tool's QUEUE_PAID_ANOTHER_WAY_REFUND_NOTE action (round 8), and by the nightly credit reconciliation (round 9); none of them holds another lock. Its other holders: the dismissal, reopen and approval claims (the resolution's status-fenced claim, whose dismissal queues the kept receipt under the row it holds; a late capture's task takes no lock(1) there, resolveManualRefundTask#1), and the kept-capture enqueue the repair tool's QUEUE_KEPT_LATE_CAPTURE_INVOICE runs in a transaction of its own; none of them takes lock(1) or the Payment row after the task row. Then the status-guarded claim, the allocation (re-taking the row it holds), and the close's hand-back task and ledger line; the Xero note, or the late capture's receipt, is an outbox row kicked after the commit, so no provider call runs under it. 'NOTHING LEFT OWED' AND 'TRY THE CARD AGAIN': #4368 (owner decision 25 Oct 2026, INV-PAY-149): the one lock(1) of the two no-money settlements of a dead card refund on Stuck States - 'Nothing left owed' (closeCardRefundNothingLeftOwed: the row to SUCCEEDED, naming the later Stripe refund that covers it) and 'Try the card again' (tryDeadCardRefundAgain: the row re-armed with rearmedPaymentRecoveryOperationData for the runner, whose INV-PAY-145 Stripe check runs before any send). Each changes whether a refund debt is open, owed or in flight, which every edit, acceptance, paid cancel and refund appeal reads separately to size a refund net of what is promised back, and each must exclude 'Paid another way' (closeCardRefundPaidAnotherWay#1) on the same row (#4492): all three claim it with the same status-guarded updateMany - dead (deadCardRefundOperationWhere) and on the plan read (onPlanWhere) - under the same keys, so whichever commits second matches nothing and writes nothing. First lock of its transaction, then the row re-read, then the Payment row (lockPaymentForRefundedTotal) BEFORE the payment is read - every refunded-total writer without lock(1), the failed-later writer among them, takes that row first - so the owed figure, the recorded refunds and the payment's other card refund rows cannot move between the read and the claim. Then the claim and the audit row; no money, no journal, no Xero row and no provider call. #4851: the same lock and claim also settle a dead refund out of the group organiser's card - closeGroupCardRefundPaidAnotherWay (accept either-group) and tryOrganiserChildCardRefundAgain (accept organiser-child). #5268 (INV-PAY-169): the developer's repair of a row no button can settle (repairDeadCardRefund, card-refund-dead-row-repair.ts, accept charge-backed) takes the same lock and claim to lower a superseded refund (and a stored plan's one unsent slice) to what its charge still holds (the claim also on the amount it read) or to close a row that owes nothing; no money and no Xero row, and Stripe and the Xero dry run are read before the transaction. Its one journal write lowers the row's live refund debt by what the row stops owing, decided under these keys before the claim and posted after it (planDeadCardRefundDebtLowering: the Payment row it already holds, the debtor read plainly, no booking row). No new advisory key. Stripe is read before the transaction.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "answerDashboardRefund#1",
+    tier: "GLOBAL",
+    reason:
+      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. No money, no Xero row and no provider call. No new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "undoDashboardRefundAnswer#1",
+    tier: "GLOBAL",
+    reason:
+      "#5535 (INV-PAY-176): undoing an officer's or the automatic dashboard-refund answer clears the slice mark and can restore the re-send hold through markPaymentRecoveryOperationFailed. It changes what a dead row owes, so it takes the same order as answerDashboardRefund#1 and lockDeadCardRefundRow#1: lock(1) first, then the Payment row, then guarded updateMany claims. The exhaustion email is sent after commit. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -539,6 +558,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "#4162 (owner decisions 17 and 18 Oct 2026, INV-ADDPAY-042): the one lock(1) of every writer of a voided bank-transfer refund note - the nightly follow-up's undo or spare marker (followUpVoidedBankRefundNote), a person's pick of the refund an unmatched note recorded (pickRefundForUnmatchedVoid, the same undo), and a person's answer where nothing can be picked (markUnmatchedBankRefundVoidAnswered). The undo takes the refund back out of the payment's transactions (unwindLocalRefundAllocation), reverses its BANK_REFUND line, recomputes the refunded total (reconcilePaymentAggregates) and raises one open follow-up hand-back in one commit - the settlement money and open hand-backs every edit, acceptance, paid cancel and refund appeal reads separately to size a refund, so under lock(1) it cannot commit between those reads. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal) BEFORE anything about the payment is read - every refunded-total writer without lock(1) takes that row first - then the note re-classified under both. The claim is the follow-up's unique occurrence key (createMany skipDuplicates), inserted before any money moves; a lost claim moves nothing. A marker takes the link row last and NOWAIT, after the Payment row: the inbound link write and #4161's heal take the link first, so a busy link defers instead of waiting with the Payment row held. The nightly run takes it only for a spare or an undo, classified unlocked first. No provider call, no email, no booking event; refused while report-only for a person.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "recordHistoricalCardRefundNote#1",
+    tier: "GLOBAL",
+    reason:
+      "#5269 (INV-ADDPAY-047): the booking repair records a credit note the treasurer already raised in Xero for a card refund made before the app raised one itself. It writes the same fact claimResolveRecordingRefundNote#1 and the #4162 answer write - a succeeded refund-note create row and the payment's REFUND_CREDIT_NOTE link (writeHandMadeRefundNoteLink) - so a note is recorded once, on any payment. Under lock(1) whichever commits second sees the first and refuses. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal) before the gap is re-read, then the note's create rows and links, then the link row last through the link funnel, then one audit row (`xero`) naming the member who recorded it (`--actor`). A note larger than the gap still to record, a note already recorded, or this payment's own retired link throws and the transaction rolls back, so nothing is written. A gap that has closed, an action key whose figures changed, or a refund note that can still be sent or retried, found on the re-read, returns before any write. The Xero check (verifyHandMadeRefundNote) runs before the transaction and the re-read (reconcileHandMadeNoteAfterRecording) after the commit, so no provider call is held under it. A Xero lock date cannot block the recording: nothing is created in Xero. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -559,7 +585,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "resolveManualRefundTask#1",
     tier: "GLOBAL",
     reason:
-      "#3582: an EDIT_FINANCIAL_REVIEW closure posts booking-ledger lines, and whether the booking is confirmed on the ledger must be asked under the key the settle asks it under, or a closure and a first settle could both see 'not yet' and both post. Taken for that task kind, a group organiser's hand-back, a non-cancellation hand-back, a late-capture approval and a journal hand-back (#4516 M4d), as the transaction's first lock — before the booking row (edit review, late-capture approval and journal hand-back), the claim, the payment-row allocation and the re-price's promotion key — so it orders global before anything narrower as every edit door does; the Stripe refund and the Xero leg run after the commit, so it is never held across a provider round trip. Order: global → member-credit (#3791, account-credit route only) → the per-anchor xero-supplementary-invoice key LAST (#3947, owner decision 22 Oct 2026: an invoice-route review charge queues its edit's supplementary invoice in this transaction through enqueueEditReviewChargeInvoiceInTransaction, so the next share, behind it on this key, sees it; only the outbox row is written, the kick runs after the commit, and no holder of that key takes another). #4042: also taken for a group organiser's hand-back, which each later joiner's claim grows under this key while it is OPEN, so a growth and a completion never interleave. #3949 (INV-PAY-137): an edit's or appeal's hand-back on a joiner the organiser paid for by Internet Banking then takes the child's Payment row (lockPaymentForRefundedTotal) before its cap read and holds it to the mirror write - global, then the row.",
+      "#3582: an EDIT_FINANCIAL_REVIEW closure posts booking-ledger lines, and whether the booking is confirmed on the ledger must be asked under the key the settle asks it under, or a closure and a first settle could both see 'not yet' and both post. Taken for that task kind, a group organiser's hand-back, a non-cancellation hand-back, a late-capture approval and a journal hand-back (#4516 M4d), as the transaction's first lock — before the booking row (edit review, late-capture approval and journal hand-back), the claim, the payment-row allocation and the re-price's promotion key — so it orders global before anything narrower as every edit door does; the Stripe refund and the Xero leg run after the commit, so it is never held across a provider round trip. Order: global → member-credit (#3791, account-credit route only) → the per-anchor xero-supplementary-invoice key LAST (#3947, owner decision 22 Oct 2026: an invoice-route review charge queues its edit's supplementary invoice in this transaction through enqueueEditReviewChargeInvoiceInTransaction, so the next share, behind it on this key, sees it; only the outbox row is written, the kick runs after the commit, and no holder of that key takes another). #4042: also taken for a group organiser's hand-back, which each later joiner's claim grows under this key while it is OPEN, so a growth and a completion never interleave. #5355 (INV-PAY-175): the four-way Dismiss of a journal hand-back is this transaction too - 'member declined' (a close-out) and 'raised in error' (the debt withdrawn) take this key, the booking row, then the Payment row, then the status-guarded claim, and post only after a won claim; 'paid another way' is the completion itself. A settlement-money transition that must exclude Mark paid, so global (INV-LOCK-001). #3949 (INV-PAY-137): an edit's or appeal's hand-back on a joiner the organiser paid for by Internet Banking then takes the child's Payment row (lockPaymentForRefundedTotal) before its cap read and holds it to the mirror write - global, then the row. #5355: its transaction, which finishingUnfinishedReopen runs, and runs once more after finishUnfinishedReopen#1 when it finds an OPEN task still carrying a dismissalOutcome (assertNoUnfinishedReopen, before its claim, under the locks above).",
     invariant: "INV-LOCK-002",
   },
   {
@@ -645,6 +671,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "Reverting settlement children races the settle path for the same settlement; both take this key, so the reaper either loses cleanly to a payment that already captured or wins and reverts under the sorted child-lodge keys.",
+    invariant: "INV-LOCK-002",
+  },
+  {
+    site: "decideUnprovenUnrefund#1",
+    tier: "GLOBAL",
+    reason:
+      "#3911: a voided edit credit note's un-refund of a bank-transfer payment with no proof of capture (a group joiner the organiser paid for, or no payment records) reads the organiser's combined settlement to decide the joiner's status, so it must exclude the group settle, the reaper's release, cancel and capture, which all take this key; it takes this key first and then the Payment row, the order every lock(1) holder that writes a Payment takes them.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1003,7 +1036,14 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "reopenInTransaction#1",
     tier: "GLOBAL",
     reason:
-      "DISMISSED -> OPEN puts a settled money question back in the global settlement cohort, so it serialises with cancel, capture and refund. (It once also re-armed the pending-review fence; #4343 stopped edit reviews being reopened and #4344 wave C2 retired the fence.) It makes no provider call, so the bounded exception that keeps resolveManualRefundTask lock-free does not apply. #4124: an approved appeal's task is measured by the appeal's ceiling, which nets the payment's open card refund debts, so for that task it takes the Payment row (lockPaymentForRefundedTotal) after this key and before the ceiling's reads, as the approval does. #4343: an EDIT_FINANCIAL_REVIEW is refused before the claim. #5197: the core both reopenManualRefundTask (an officer) and reopenHandBackAfterLateWin (a lost Stripe dispute later won; every lock wait bounded by lock_timeout) run. A dispute-loss hand-back takes its booking row (lockBookingRowForOwnerRead) right after the task read, re-reads the task, then its Payment row: exactly its Dismiss and Reduce order (this key, booking row, Payment row), so the restored R05, which reads its debtor under the booking row, adds no Payment -> booking edge. The late win's (dispute, task) marker is written with the claim. No provider call; no new key.",
+      "DISMISSED -> OPEN puts a settled money question back in the global settlement cohort, so it serialises with cancel, capture and refund. (It once also re-armed the pending-review fence; #4343 stopped edit reviews being reopened and #4344 wave C2 retired the fence.) It makes no provider call, so the bounded exception that keeps resolveManualRefundTask lock-free does not apply. #4124: an approved appeal's task is measured by the appeal's ceiling, which nets the payment's open card refund debts, so for that task it takes the Payment row (lockPaymentForRefundedTotal) after this key and before the ceiling's reads, as the approval does. #4343: an EDIT_FINANCIAL_REVIEW is refused before the claim. #5197: the core both reopenManualRefundTask (an officer) and reopenHandBackAfterLateWin (a lost Stripe dispute later won; every lock wait bounded by lock_timeout) run. A dispute-loss hand-back takes its booking row (lockBookingRowForOwnerRead) right after the task read, re-reads the task, then its Payment row: exactly its Dismiss and Reduce order (this key, booking row, Payment row), so the restored R05, which reads its debtor under the booking row, adds no Payment -> booking edge. #5480: every journal hand-back takes the booking row there, as any one's R05 may be restored; an appeal's Payment row follows it. #5355: so does a hand-back the member declined (CLUB_KEEPS), whose close-out the claim's caller reverses before the restore, in its keep's order. The late win's (dispute, task) marker is written with the claim. No provider call; no new key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "finishUnfinishedReopen#1",
+    tier: "GLOBAL",
+    reason:
+      "#5355 (review MEDIUM 2): finishes a reopen an older server made during a blue-green deploy, which set a four-way dismissal's task OPEN but left its dismissalOutcome (and a kept hand-back's close-out) in place. Run by finishingUnfinishedReopen only after a closure door (resolveManualRefundTask, setAsideManualRefundTask, reduceDisputedHandBack, giveImportedRefundAsCredit) found that state under its own locks and rolled back before its claim, in a transaction of its own. Exactly reopenInTransaction's order and key: this key first, the task read, its booking row (lockBookingRowForOwnerRead), the task re-read, then a kept hand-back's Payment row (lockPaymentForRefundedTotal); then a claim guarded on status OPEN and the outcome it read, the close-out reversed (restoreReopenedHandBackDebt) and an audit row. No provider call; no new key.",
     invariant: "INV-LOCK-001",
   },
   // ── A Stripe dispute event reporting a dispute WON (#5197) ──
@@ -1016,18 +1056,18 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   // ── Reducing a disputed card payment's hand-back by a dispute lost for part of it ──
   {
-    site: "reduceDisputedHandBack#1",
+    site: "reduceDisputedHandBackOnce#1",
     tier: "GLOBAL",
     reason:
-      "#4516 (owner decision, 15 Nov 2026, comment 6893252570): reducing a disputed card payment's hand-back lowers the task's amountCents, which every edit, acceptance, paid cancel and refund appeal reads beside refundedAmountCents to size a refund net of what is still promised back (refundableCashNetOfOpenHandBacks), and it must exclude that hand-back's completion and dismissal, which take this key first. The same order as that dismissal: this key, then the booking row (lockBookingRowForOwnerRead), the task re-read, then the Payment row and the booking's disputes re-read (decideJournalHandBackDismissal), then the claim guarded on status OPEN and the amount read, then the journal's part withdrawal (under the Payment row) and the audit row. A lost claim writes nothing. No provider call; no new key.",
+      "#4516 (owner decision, 15 Nov 2026, comment 6893252570): reducing a disputed card payment's hand-back lowers the task's amountCents, which every edit, acceptance, paid cancel and refund appeal reads beside refundedAmountCents to size a refund net of what is still promised back (refundableCashNetOfOpenHandBacks), and it must exclude that hand-back's completion and dismissal, which take this key first. The same order as that dismissal: this key, then the booking row (lockBookingRowForOwnerRead), the task re-read, then the Payment row and the booking's disputes re-read (decideJournalHandBackDismissal), then the claim guarded on status OPEN and the amount read, then the journal's part withdrawal (under the Payment row) and the audit row. A lost claim writes nothing. No provider call; no new key. #5355: the body of the exported door, which finishingUnfinishedReopen runs, and runs once more after finishUnfinishedReopen#1 when it finds an OPEN task still carrying a dismissalOutcome (assertNoUnfinishedReopen, before its claim, under the locks above).",
     invariant: "INV-LOCK-002",
   },
   // ── Giving a cancelled imported booking's refund as account credit ──
   {
-    site: "giveImportedRefundAsCredit#1",
+    site: "giveImportedRefundAsCreditOnce#1",
     tier: "GLOBAL",
     reason:
-      "#5005 child D (owner decision O1, 11 Nov 2026): the officer's second way to settle a cancelled imported booking's hand-back. It must exclude that task's Mark paid back and dismissal (resolveManualRefundTask takes this key first for a journal hand-back), and it moves refundedAmountCents, which every edit, appeal and paid cancel reads beside the open hand-backs to size a refund. The completion's order: this key, the booking row (lockBookingRowForOwnerRead), the task re-read, the member credit ledger, the Payment row, then the claim guarded on status OPEN and the amount shown, the allocation, the cancellation credit, the journal withdrawal and the Xero note's outbox row. A lost claim writes nothing. No provider call; no new key.",
+      "#5005 child D (owner decision O1, 11 Nov 2026): the officer's second way to settle a cancelled imported booking's hand-back. It must exclude that task's Mark paid back and dismissal (resolveManualRefundTask takes this key first for a journal hand-back), and it moves refundedAmountCents, which every edit, appeal and paid cancel reads beside the open hand-backs to size a refund. The completion's order: this key, the booking row (lockBookingRowForOwnerRead), the task re-read, the member credit ledger, the Payment row, then the claim guarded on status OPEN and the amount shown, the allocation, the cancellation credit, the journal withdrawal and the Xero note's outbox row. A lost claim writes nothing. No provider call; no new key. #5355: the body of the exported door, which finishingUnfinishedReopen runs, and runs once more after finishUnfinishedReopen#1 when it finds an OPEN task still carrying a dismissalOutcome (assertNoUnfinishedReopen, before its claim, under the locks above).",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1194,7 +1234,27 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // back, after member-lifecycle keys are already held; a miss is the existing
   // partner-share lodge 409, not a wait, so it adds no lodge-after-member edge.
   "src/lib/lodge-capacity-lock.ts": 2,
-  "src/lib/member-credit.ts": 1,
+  // The per-member credit-ledger key: `lockMemberCreditLedger`, moved here from
+  // `member-credit.ts` (which re-exports it) so the member-money store can
+  // assert the key without importing the credit module (#4517, M5a).
+  "src/lib/member-credit-ledger-lock.ts": 1,
+  // #5204 (`INV-PAY-173`): `lockXeroCashCreditDocument` takes
+  // `pg_advisory_xact_lock(hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>))`
+  // - a NEW keyspace in its own namespace, keyed on one Xero overpayment or
+  // prepayment. It caps converting the document into member credit at Xero's
+  // balance less the credit already converted from it: the member's credit
+  // ledger key alone cannot, because a member merge can leave the document's
+  // credit with two members, whose approvals would each fit under one balance.
+  // TWO writers take it through this one helper, each LAST, after
+  // `lockMemberCreditLedger`: the conversion's approval in
+  // `reviewAdminAdjustmentRequest` (after the request's status checks, before
+  // the PENDING -> APPROVED claim), and #5527's stamp of the app's own receipt
+  // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
+  // pinned below). No global or lodge key, and no writer takes them the other
+  // way round, so no edge can reverse. Their Xero calls run before the
+  // transaction. Raced in `xero-cash-credit-conversion-race.realdb.test.ts`
+  // and `xero-own-money-receipt.realdb.test.ts`.
+  "src/lib/xero-cash-credit-conversion.ts": 1,
   "src/lib/member-lifecycle-actions.ts": 2,
   // #2593: one canonical helper mints member-lifecycle:{memberId}; it
   // de-duplicates and sorts ids before acquisition. Deletion, bulk update,
@@ -1746,7 +1806,8 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer
-  // (`assertEnrolmentNotSuperseded`) and by `deletePasskey`, then re-read. No
+  // (`assertEnrolmentNotSuperseded`), by `deletePasskey` and by
+  // `issuePasskeySignInTicket`, then re-read. No
   // advisory key, never after another row lock in those transactions. See
   // docs/CONCURRENCY_AND_LOCKING.md -> "Second-factor member row".
   "src/lib/officer-factor-reset.ts": 1,
@@ -1777,7 +1838,12 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // a disputed card payment's hand-back, a cancellation's or (owner decision,
   // 18 Nov 2026) a dispute-held edit's (`decideJournalHandBackDismissal`, which
   // then re-reads the booking's disputes and the payment's tasks), whose R05 withdrawal after the claim
-  // re-takes it. The order a "Paid another way" close takes
+  // re-takes it. #5355: every journal hand-back's dismissal takes it there now
+  // (an appeal's bank part too), before the claim of a four-way answer ("member
+  // declined": the close-out; "raised in error": the withdrawal, each re-taking
+  // it); and the reopen of a kept hand-back takes it after lock(1) and the
+  // booking row, before the claim and the close-out's reversal. "Not now" takes
+  // no lock at all (a status-guarded updateMany). No new key. The order a "Paid another way" close takes
   // the Payment row and that task's row in; #4824: an approval's plan
   // (`planLateCaptureApprovalRefund`) takes it first, before it reads what the
   // capture holds; #4838: so does a #2700 hand-back's still-owed check
@@ -2000,7 +2066,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
         unsettledSymbols.add(symbolOfKey(site.key));
         unsettledSymbols.add(symbolOfKey(site.qualifiedKey));
         problems.push(
-          `UNCLASSIFIABLE lock argument: ${site.rel}:${site.line} in ${site.symbol} takes an advisory lock whose first argument this scan cannot read. It is treated as Tier 2 until a human says otherwise — write the key as the literal 1, or as hashtext(...)/hashtextextended(...), or classify it here explicitly. It is deliberately NOT counted as scoped.`,
+          `UNCLASSIFIABLE lock argument: ${site.rel}:${site.line} in ${site.symbol} takes an advisory lock whose first argument this scan cannot read. It is treated as Tier 2 until a human says otherwise — write the key as the literal 1, or as hashtext(...)/hashtextextended(...), or as one interpolation of a same-file function whose body is only a return of those calls, or classify it here explicitly. It is deliberately NOT counted as scoped.`,
         );
         continue;
       }
@@ -2204,8 +2270,57 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     inOrder(normalise, ["if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);", "REFUND_NOTE_LINK_ROLES.some(", "client.payment.findUnique("]);
     expect(sync).toContain("return isRefundNoteLinkOf(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);");
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
-    inOrder(repairs, ["await lockPaymentForRefundedTotal(tx, payment.id);", "readCountedNoteRows(input.creditNoteId, [payment.id], tx)"]);
+    // The re-read of the note's rows is one closure (`noteStoppedCounting`), run only under a Payment row lock by both transactions that take it.
+    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (await noteStoppedCounting(tx)) return \"recount\" as const;"]);
+    expect(repairs.match(/noteStoppedCounting\(tx\)/g)).toHaveLength(1);
+    // #3911: the un-refund with no proof of capture takes lock(1), then the Payment row, and only then re-reads the note's rows,
+    // the payment (the claim), the capture rule and the organiser's settlement, before its one guarded write.
+    inOrder(text("src/lib/xero-inbound/unproven-unrefund.ts"), [
+      "await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;",
+      "await lockPaymentForRefundedTotal(tx, asRead.id);",
+      "await input.noteStoppedCounting?.(tx)",
+      "tx.payment.findFirst(",
+      "unrefundedStatus(",
+      "tx.groupBookingSettlement.findFirst(",
+      "tx.payment.updateMany({ where: asRead, data })",
+    ]);
     inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
+  });
+
+  // #5527 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): the receipt stamp takes no
+  // global or lodge key. Inside one transaction it checks its claim first, then
+  // the lot owner's credit-ledger key, then the document's key (the order a
+  // conversion's approval takes them), re-reads the lot, and only then stamps
+  // and completes; the Xero calls and the snapshot row's write come before the
+  // transaction, so no row write lock is carried into the keys.
+  it("keeps the own-money receipt stamp on claim -> member key -> document key -> re-read -> guarded stamp -> completion", () => {
+    const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-own-money-overpayment.ts")?.text ?? "");
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
+    const stamp = text.slice(text.indexOf("async function stampReceipt("), text.indexOf("async function leaveForFinance("));
+    inOrder(stamp, [
+      "prisma.$transaction(",
+      "ownRunningClaim(claim)",
+      "await lockMemberCreditLedger(ownerAtRead, tx);",
+      "await lockXeroCashCreditDocument(tx, documentRowId);",
+      "tx.memberCredit.findUnique(",
+      "tx.memberCredit.updateMany({ where: { id: payload.memberCreditId, xeroCashCreditId: null }",
+      "completeXeroSyncOperation(claim,",
+    ]);
+    const run = text.slice(text.indexOf("export async function createOwnMoneyOverpayment("));
+    inOrder(run, ["findReceiptsInXero(reference)", "createReceiptInXero(", "receiptDocumentRow(", "stampReceipt("]);
+    // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
+    const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
+    const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
+    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
+    const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
+    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a
@@ -2263,21 +2378,29 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
     const afterTheWrites = ["writeCurrentCreditNoteAllocation(", "holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts)", "sendFloorAlerts(floorAlerts)"];
-    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "writeCurrentCreditNoteAllocation(link, decidedPaymentOf(link, byInvoiceId))", ...afterTheWrites.slice(1)]);
+    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)]);
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
     inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites]);
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
-    const sync = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note.ts")?.text ?? "");
-    inOrder(sync, [
-      "await withHeldFloorAlerts(async (held) => {",
-      "writeCurrentCreditNoteAllocations(allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts })",
+    // #5233: that tail is one function, which the sync and the operator's retirement of a note Xero cannot find both call
+    // after their status writes (`writeCreditNoteLinks`), seeding it with those writes' held alerts.
+    const tail = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note-reading-recount.ts")?.text ?? "");
+    inOrder(tail, [
+      "return withHeldFloorAlerts(async (held) => {",
+      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, unprovenPaymentIds, heldFloorAlerts: held.alerts })",
       "const removal = await retireUnlistedCreditNoteAllocations({",
       "heldFloorAlerts: held.alerts,",
       "removal.decidedPaymentIds",
       "held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()])",
       "repairRefundedPaymentBusinessState(",
-      "return { refundedPaymentRepair, voidedMirrorAuditLinks };",
+      "}, input.statusFloorAlerts);",
     ]);
+    for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
+      const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
+      // #3911: the status writes' unproven payments are handed to the same recount.
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts, statusUnprovenPaymentIds,"]);
+      expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
+    }
     // The held alerts are sent in a finally, so a failed sync still sends them.
     inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"]);
   });
@@ -2426,6 +2549,25 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
         "every participant provably shares one key — call the helper instead " +
         "of rebuilding the expression (INV-LOCK-002)."
     ).toEqual([]);
+  });
+
+  it("names the member credit-ledger key only in member-credit-ledger-lock.ts, and the journal store asserts it before reading a lot (#4517)", () => {
+    const offenders = sources
+      .filter(({ rel }) => rel !== "src/lib/member-credit-ledger-lock.ts")
+      .filter(({ text }) => stripComments(text).includes('"member-credit-ledger"'))
+      .map(({ rel }) => rel);
+    expect(offenders, "the per-member credit key is derived only in its leaf; take lockMemberCreditLedger instead").toEqual([]);
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    const caps = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/credit-caps.ts")?.text ?? "");
+    const check = caps.slice(caps.indexOf("export async function checkMemberCreditBatch("));
+    inOrder(check, ["await assertMemberCreditLedgerLockHeld(db, memberId,", "await postedCreditCents(", "throw new MemberMoneyPlanError("]);
+    const store = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/store.ts")?.text ?? "");
+    const write = store.slice(store.indexOf("export async function writeMemberMoneyBatch("));
+    inOrder(write, ["await replay(db, draft, false);", "await checkMemberCreditBatch(db, draft);", "await db.memberMoneyEvent.createMany("]);
   });
 });
 
@@ -2590,5 +2732,255 @@ describe("the masking rule (#3196, INV-SSOT-004)", () => {
     const sites = collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]);
     expect(sites).toHaveLength(1);
     expect(sites[0]?.line).toBe(source.split("\n").findIndex((line) => line.includes("pg_advisory")) + 1);
+  });
+});
+
+describe("member credit-ledger key on the reduction mint and the charge hook (#4517)", () => {
+  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const between = (text: string, start: string, end: string) => {
+    const from = text.indexOf(start);
+    const to = end ? text.indexOf(end, from + start.length) : -1;
+    return text.slice(from, to === -1 ? undefined : to);
+  };
+
+  it("takes the key at the start of a reduction mint, after the caller's lock(1) and lodge key where that path has one", () => {
+    const mint = between(source("src/lib/member-credit.ts"), "export async function createBookingModificationCredit", "async function postReductionGrant");
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeGreaterThan(0);
+    expect(mint.indexOf("await lockMemberCreditLedger(memberId, db)")).toBeLessThan(mint.indexOf("memberCredit.create"));
+
+    // Each edit door, scoped to its own function: lock(1), the lodge key, the roster-date and member-night keys, then the
+    // owner's credit key, before applyPaymentAdjustments or any Payment write, and before the mint re-enters it.
+    const at = (body: string, needle: string, label: string) => {
+      const index = body.indexOf(needle);
+      expect(index, `${label}: ${needle}`).not.toBe(-1);
+      return index;
+    };
+    for (const [file, start, end, roster] of [
+      ["src/lib/booking-date-modification-service.ts", "export async function modifyBookingDates(", "async function dispatchDatePostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+      ["src/lib/booking-guest-removal-service.ts", "export async function removeBookingGuestInTransaction(", "export async function loadSeasonRateData(", "await removeGuestChoreAssignments("],
+      ["src/lib/booking-batch-modification-service.ts", "export async function modifyBookingBatch(", "async function dispatchBatchPostTransactionSideEffects(", "await lockRosterDateRangesAndDates("],
+    ] as const) {
+      const door = between(source(file), start, end);
+      const memberKey = at(door, "await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx)", file);
+      expect(memberKey, file).toBeGreaterThan(at(door, "SELECT pg_advisory_xact_lock(1)", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, "await acquireLodgeCapacityLock(", file));
+      expect(memberKey, file).toBeGreaterThan(at(door, roster, file));
+      // INV-LOCK-002: member-night keys before the member-credit key, where the door has the guard.
+      const nights = door.indexOf("await assertNoBookingMemberNightConflicts(");
+      if (nights !== -1) expect(memberKey, `${file}: credit key after the member-night keys`).toBeGreaterThan(nights);
+      expect(memberKey, `${file}: member key before payment.`).toBeLessThan(at(door, "applyPaymentAdjustments(tx", file));
+      for (const paymentWrite of ["tx.payment.upsert(", "tx.payment.update("]) {
+        const write = door.indexOf(paymentWrite);
+        if (write !== -1) expect(memberKey, `${file}: member key before ${paymentWrite}`).toBeLessThan(write);
+      }
+      expect(memberKey, file).toBeLessThan(at(door, "await createBookingModificationCredit(", file));
+    }
+
+    // The review completion: under lock(1) and the booking row, the owner's key before the claim's credit
+    // writes and every Payment row it takes. No lodge key on this path.
+    const review = source("src/lib/manual-refund-task-resolution.ts");
+    const reviewKey = at(review, "await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx)", "review");
+    expect(reviewKey).toBeGreaterThan(at(review, "pg_advisory_xact_lock(1)", "review"));
+    expect(reviewKey).toBeGreaterThan(at(review, "await lockBookingRowForOwnerRead(", "review"));
+    for (const later of ["giveBackCancelledShareCredit({", "lockPaymentForRefundedTotal(tx", "writeEditReviewAccountCredit({"]) {
+      expect(reviewKey, `review: member key before ${later}`).toBeLessThan(at(review, later, "review"));
+    }
+    expect(review).not.toContain("acquireLodgeCapacityLock");
+    const shift = source("src/lib/booking-date-modification-service.ts").slice(
+      source("src/lib/booking-date-modification-service.ts").indexOf("export async function adminShiftBookingDates"),
+    );
+    expect(shift).not.toContain("createBookingModificationCredit(");
+
+    const hook = source("src/lib/member-money/internal/credit-posting.ts");
+    const applications = between(hook, "export async function postUnjournaledBookingCreditApplications", "export async function listUnjournaledCreditRows");
+    expect(at(applications, "await lockCreditMembersSorted(db, pending)", "hook")).toBeGreaterThan(0);
+
+    // A group settlement posts several children's R01s: every child's credit members, sorted once, before the first.
+    const group = between(source("src/lib/booking-ledger-group-settlement-sync.ts"), "export async function postGroupSettlementLedgerLines(", "export async function postGroupSettlementRefundLedgerLine(");
+    const groupKeys = at(group, "await lockUnjournaledCreditApplicationMembers(", "group settlement");
+    expect(groupKeys).toBeLessThan(at(group, "await postBookingLedgerJournal(", "group settlement"));
+    expect(groupKeys).toBeLessThan(at(group, "await postUnjournaledBookingCreditApplications(", "group settlement"));
+  });
+});
+
+describe("a same-file key builder stays a scoped key", () => {
+  const tiers = (source: string) =>
+    collectAdvisoryLockSites([{ rel: "src/lib/probe.ts", text: source }]).map((site) => site.tier);
+
+  it("reads an interpolated hashtextextended builder as scoped", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function acquireLodgeCapacityLock(tx, lodgeId: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lodgeCapacityKey(lodgeId)})`;",
+      "}",
+    ].join("\n"))).toEqual(["SCOPED"]);
+  });
+
+  it("reads a bound pair of hashtext fragments as scoped", () => {
+    expect(tiers([
+      "function memberCreditLedgerKey(memberId: string): { pair: readonly [Prisma.Sql, Prisma.Sql] } {",
+      "  return {",
+      "    pair: [",
+      "      Prisma.sql`hashtext(${namespace})`,",
+      "      Prisma.sql`hashtext(${memberId})`,",
+      "    ],",
+      "  };",
+      "}",
+      "export async function lockMemberCreditLedger(memberId: string, tx) {",
+      "  const key = memberCreditLedgerKey(memberId);",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})`;",
+      "}",
+    ].join("\n"))).toEqual(["SCOPED"]);
+  });
+
+  it("leaves an unknown interpolation unclassified", () => {
+    expect(tiers([
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${mystery(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("does not count a builder that returns key 1 as scoped", () => {
+    expect(tiers([
+      "function key(id: string) {",
+      "  return Prisma.sql`1`;",
+      "}",
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it.each([
+    [
+      "a raw fragment beside the hash",
+      [
+        "function key(id: string) {",
+        "  const hidden = Prisma.raw('1');",
+        "  return Prisma.sql`hashtextextended(${id}, 0)`;",
+        "}",
+      ],
+    ],
+    [
+      "a join of hash fragments",
+      [
+        "function key(id: string) {",
+        "  return Prisma.join([Prisma.sql`hashtextextended(${id}, 0)`]);",
+        "}",
+      ],
+    ],
+    [
+      "a ternary of two hash fragments",
+      [
+        "function key(id: string, other: string) {",
+        "  return flag ? Prisma.sql`hashtextextended(${id}, 0)` : Prisma.sql`hashtextextended(${other}, 0)`;",
+        "}",
+      ],
+    ],
+    [
+      "a second return of another hash fragment",
+      [
+        "function key(id: string, other: string) {",
+        "  if (flag) return Prisma.sql`hashtextextended(${id}, 0)`;",
+        "  return Prisma.sql`hashtextextended(${other}, 0)`;",
+        "}",
+      ],
+    ],
+    [
+      "a hash fragment it does not return",
+      [
+        "function key(id: string) {",
+        "  void Prisma.sql`hashtextextended(${id}, 0)`;",
+        "  return 1;",
+        "}",
+      ],
+    ],
+    [
+      "SQL after the hash call",
+      [
+        "function key(id: string) {",
+        "  return Prisma.sql`hashtextextended(${id}, 0) * 0 + 1`;",
+        "}",
+      ],
+    ],
+    [
+      "a return of another function",
+      [
+        "function one() {",
+        "  return Prisma.sql`1`;",
+        "}",
+        "function key(id: string) {",
+        "  void Prisma.sql`hashtextextended(${id}, 0)`;",
+        "  return one();",
+        "}",
+      ],
+    ],
+  ])("does not count a builder with %s as scoped", (_shape, builder) => {
+    // Reading only the hash fragments would call the lock scoped and hide
+    // whatever else the function emits, including key 1.
+    expect(tiers([
+      ...builder,
+      "export async function lock(tx, id: string) {",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key(id)})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("follows one typed binding of a hash builder", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function lock(tx, lodgeId: string) {",
+      "  const key: Prisma.Sql = lodgeCapacityKey(lodgeId);",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;",
+      "}",
+    ].join("\n"))).toEqual(["SCOPED"]);
+  });
+
+  it("does not follow a typed binding that is assigned again", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function lock(tx, lodgeId: string) {",
+      "  let key: Prisma.Sql = lodgeCapacityKey(lodgeId);",
+      "  key = Prisma.sql`1`;",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("does not follow a binding whose property is replaced", () => {
+    expect(tiers([
+      "function memberCreditLedgerKey(memberId: string): { pair: readonly [Prisma.Sql, Prisma.Sql] } {",
+      "  return {",
+      "    pair: [",
+      "      Prisma.sql`hashtext(${namespace})`,",
+      "      Prisma.sql`hashtext(${memberId})`,",
+      "    ],",
+      "  };",
+      "}",
+      "export async function lock(tx, memberId: string) {",
+      "  const key = memberCreditLedgerKey(memberId);",
+      "  key.pair = [Prisma.sql`1`, Prisma.sql`1`];",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key.pair[0]}, ${key.pair[1]})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
+  });
+
+  it("does not follow a binding that is not a plain call", () => {
+    expect(tiers([
+      "function lodgeCapacityKey(lodgeId: string) {",
+      "  return Prisma.sql`hashtextextended(${lodgeId}, 0)`;",
+      "}",
+      "export async function lock(tx, lodgeId: string, other) {",
+      "  const key = flag ? lodgeCapacityKey(lodgeId) : other;",
+      "  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;",
+      "}",
+    ].join("\n"))).toEqual(["UNCLASSIFIED"]);
   });
 });

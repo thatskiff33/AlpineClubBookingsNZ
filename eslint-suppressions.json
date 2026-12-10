@@ -93,7 +93,7 @@
       "count": 1
     }
   },
-  "src/app/(admin)/admin/config-transfer/page.tsx": {
+  "src/app/(admin)/admin/settings/config-transfer/page.tsx": {
     "accessibility/minimum-text-size": {
       "count": 1
     },
@@ -361,7 +361,7 @@
       "count": 3
     }
   },
-  "src/app/(admin)/admin/privacy-retention/privacy-retention-client.tsx": {
+  "src/app/(admin)/admin/settings/privacy-retention/privacy-retention-client.tsx": {
     "design-system/no-raw-input": {
       "count": 1
     }
@@ -824,7 +824,7 @@
   },
   "src/components/admin/booking-requests/policy-exception-requests-panel.tsx": {
     "design-system/no-raw-button": {
-      "count": 2
+      "count": 1
     },
     "design-system/no-raw-input": {
       "count": 1

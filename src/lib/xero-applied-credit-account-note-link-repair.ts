@@ -202,6 +202,8 @@ async function retireAndRecount(paymentId: string, stale: AccountNoteLinkCandida
   if (recount.unsettledPaymentIds?.length) {
     result.needsAttention.push({ paymentId, reason: "the recount lost its claim twice to a concurrent writer" });
   }
+  // #5466: under `shared-note-owner.ts` a retired row moves no note onto another payment (D1); the recount above
+  // follows into the payments this one's edit notes spill into (D2), so no other recount is needed here.
   // An inbound sync of the note that read the link before it was retired
   // writes it back active (and recounts the note in again).
   const reactivated = await prisma.xeroObjectLink.count({ where: { id: { in: retired.map((candidate) => candidate.linkId) }, active: true } });

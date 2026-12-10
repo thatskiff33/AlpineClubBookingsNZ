@@ -163,7 +163,8 @@ import {
   adminPagePaths,
   allAdminPaths,
 } from "@/lib/__tests__/helpers/admin-route-enumeration";
-import { ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import {
   adminApiRouteGates,
   handlersWithMultipleGuards,
@@ -310,8 +311,25 @@ function satisfies(grid: Grid, gate: EffectiveGate): boolean {
  * would be a tautology. It calls each rule's own published predicate because a
  * SECOND SPELLING of the fee rule is how the two copies of it drifted apart in
  * the first place.
+ *
+ * A hub root (C13 #4810) opens when a page of that hub would open on its own
+ * area. A named any-admin page, and a finance page filed under another hub,
+ * do not open that hub (#2984). The fee console's OR and Rooms & Beds' OR
+ * stay on those pages and do not open the hub.
  */
 function pageAdmitsExpected(grid: Grid, pathname: string): boolean {
+  const landing = ADMIN_PAGES.find(
+    (page) => isHubRootLanding(page) && page.hubPath === pathname,
+  );
+  if (landing) {
+    return ADMIN_MENU_DESTINATIONS.some((destination) => {
+      if (destination.page.hub !== landing.hub) return false;
+      if (isAnyAdminAdmissionPath(destination.href)) return false;
+      const requirement = mapRequirement(destination.href, "GET");
+      if (requirement.area === "finance" && destination.page.hub !== "finance") return false;
+      return hasAdminAreaAccess(grid.member, requirement);
+    });
+  }
   if (isAnyAdminAdmissionPath(pathname)) {
     return hasAdminPortalAccess(grid.member);
   }
@@ -415,9 +433,18 @@ describe("the admin route tree this proof runs over", () => {
     // makes every sweep below pass by asserting nothing.
     expect(adminPagePaths.length).toBeGreaterThan(80);
     expect(adminApiPaths.length).toBeGreaterThan(200);
-    // Every page on disk is a registry path, and every page has a hub twin.
+    // Every page on disk is a registry path. A landing's file is its only
+    // path (its old path and hub path are the same root). Every other page
+    // still has a distinct hub twin, so the registry stays about twice those
+    // pages, plus one path per landing.
+    const landingRoots = new Set(
+      ADMIN_PAGES.filter((page) => isHubRootLanding(page)).map((page) => page.hubPath),
+    );
+    const pagesWithATwin = adminPagePaths.filter((pathname) => !landingRoots.has(pathname));
     expect(adminPagePaths.filter((pathname) => !registryPagePaths.includes(pathname))).toEqual([]);
-    expect(registryPagePaths.length).toBeGreaterThan(2 * adminPagePaths.length - 5);
+    expect(registryPagePaths.length).toBeGreaterThan(
+      2 * pagesWithATwin.length + landingRoots.size - 5,
+    );
   });
 
   it("resolves every discovered path through the real route map", () => {
@@ -521,6 +548,12 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     why: "STRICTER than the map, same reason as the PUT above: cancelling a scheduled change is the same decision undone.",
   },
   {
+    pathname: "/api/admin/stripe-fee-tax",
+    method: "PUT",
+    gate: "Full Admin only",
+    why: "STRICTER than the map's finance:edit (#4520, follow-up to #5777, INV-CONFIG-001). Choosing whether the GST Stripe charges on its fee stays in the fee or posts as input GST changes every fee the journal records after the choice, so it is Full Admin, the #3596 precedent for how a club's money is recorded. The read stays finance:view.",
+  },
+  {
     pathname: "/api/admin/xero/tax-categories",
     method: "PUT",
     gate: "Full Admin only",
@@ -531,6 +564,12 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     method: "DELETE",
     gate: "Full Admin only",
     why: "STRICTER than the map, same reason as the PUT above: clearing a mapping stops that category's lines from sending.",
+  },
+  {
+    pathname: "/api/admin/xero/refund-notes/retire-not-found",
+    method: "GET",
+    gate: "finance:edit",
+    why: "STRICTER than the map (#5233, INV-PAY-172). The read asks Xero live for the connected organisation's name and tenant, which only the Retire dialog shows, to the Finance editor about to confirm it before retiring a refund-note link; the POST beside it does the retirement at finance:edit with a fresh sign-in.",
   },
   {
     pathname: "/api/admin/club-time-zone",
@@ -615,6 +654,48 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     method: "OPTIONS",
     gate: "any admitted admin",
     why: "The menu preference is not an area (C14 #4811). Any admitted officer may reach the route; a non-POST verb then answers 405. The path falls through to the overview catch-all, which is not the gate. While hubs are off every verb answers 404 before this check.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "GET",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Preview is a Full Admin control. The path falls through to the overview catch-all, which is not the gate. While hubs are off every verb answers 404 before this check. A finance-only officer is not admitted.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "POST",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Starting a view-only preview is Full Admin. The path falls through to the overview catch-all, which is not the gate. While hubs are off the handler answers 404 before this check.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "PUT",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "PATCH",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "DELETE",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Ending a view-only preview is Full Admin. The path falls through to the overview catch-all, which is not the gate. While hubs are off the handler answers 404 before this check.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "HEAD",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
+  },
+  {
+    pathname: "/api/admin/preview-role",
+    method: "OPTIONS",
+    gate: "Full Admin only",
+    why: "STRICTER than the map (C15 #4812). Only POST and DELETE are this route; any other verb is Full Admin and then 405. The overview catch-all is not the gate.",
   },
   {
     pathname: "/api/admin/xero/member-grouping",
@@ -1179,7 +1260,11 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
       // everything else must refuse.
       if (result.ok && !isAnyAdminAdmissionPath(pathname)) admitted.push(pathname);
     }
-    expect(admitted).toEqual([]);
+    // `/admin/finance` is the Finance section the #2984 text already names:
+    // every other page in that hub is area finance. A root outside that hub
+    // stays closed, including one a named exception or a finance settings
+    // page would otherwise have pulled open.
+    expect(admitted.sort()).toEqual(["/admin/finance"]);
   }, 120_000);
 
   it("is refused EVERY admin API route outside finance, read and write, by attempt", async () => {

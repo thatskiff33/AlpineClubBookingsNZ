@@ -26,7 +26,9 @@ import {
 } from "@/lib/__tests__/helpers/focus";
 import { ApiRefusalError } from "@/lib/api-error-message";
 import {
-  ForbiddenSaveError,
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromBody,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "../use-section-edit-state";
@@ -128,7 +130,7 @@ function StagedSection({
   return (
     <Card {...section.sectionRegionProps}>
       <CardHeader>
-        <CardTitle {...section.titleProps}>{title}</CardTitle>
+        <CardTitle headingLevel={2} {...section.titleProps}>{title}</CardTitle>
         {!section.editing && showEdit ? (
           <button
             type="button"
@@ -222,6 +224,43 @@ describe("useSectionEditState", () => {
     expect(result.current.success).toBe("Saved");
   });
 
+  // #5752: a save made of two requests stores the first part as soon as its
+  // request answers, so a failure in the second leaves only that part dirty.
+  it("keeps what `reseed` stored when a later request of the same save fails", async () => {
+    let fail = true;
+    const save = vi.fn(async (draft: Draft): Promise<Draft> => {
+      if (!fail) return draft;
+      fail = false;
+      // The first request stores a clamped size; the second then fails.
+      section.current.reseed({ minGroupSize: draft.minGroupSize + 1 });
+      throw new ApiRefusalError("The second part was not saved.");
+    });
+    const { result: section } = renderSection({ save });
+
+    act(() => section.current.startEditing());
+    act(() => section.current.setDraft({ minGroupSize: 9, enabled: true }));
+    await act(async () => {
+      await section.current.save();
+    });
+
+    expect(section.current.error).toBe("The second part was not saved.");
+    expect(section.current.editing).toBe(true);
+    // The stored part is re-seeded in both; the unsaved part is still dirty.
+    expect(section.current.saved).toEqual({ minGroupSize: 10, enabled: false });
+    expect(section.current.draft).toEqual({ minGroupSize: 10, enabled: true });
+    expect(section.current.dirty).toBe(true);
+
+    await act(async () => {
+      await section.current.save();
+    });
+    // The retry is compared with the re-seeded snapshot.
+    expect(save).toHaveBeenLastCalledWith(
+      { minGroupSize: 10, enabled: true },
+      { minGroupSize: 10, enabled: false },
+    );
+    expect(section.current.saved).toEqual({ minGroupSize: 10, enabled: true });
+  });
+
   it("computes the success message from the saved value when it is conditional", async () => {
     const { result } = renderSection({
       successMessage: (saved) => (saved.enabled ? "On." : "Off."),
@@ -236,9 +275,9 @@ describe("useSectionEditState", () => {
     expect(result.current.success).toBe("On.");
   });
 
-  it("maps ForbiddenSaveError to the shared 403 copy and stays in edit mode", async () => {
-    const save = vi.fn(async () => {
-      throw new ForbiddenSaveError();
+  it("maps a bare 403 refusal to the shared 403 copy and stays in edit mode", async () => {
+    const save = vi.fn(async (): Promise<Draft> => {
+      throw saveRefusalFromBody(403, { error: "Forbidden" }, "Save failed.");
     });
     const { result } = renderSection({ save });
 
@@ -540,6 +579,62 @@ describe("useSectionEditState", () => {
       // Reloading drops back to read-only, discarding any in-flight edit.
       expect(result.current.editing).toBe(false);
     });
+
+    // #5752: the Xero Account Mappings panel must not read until it is opened
+    // and Xero is connected, so the caller decides when the load runs.
+    it("with loadOnMount false, loads nothing until the section asks, then loads as on mount", async () => {
+      const load = vi.fn(async () => ({ minGroupSize: 8, enabled: true }));
+      const { result } = renderHook(() =>
+        useSectionEditState<Draft>({
+          load,
+          loadErrorFallback: LOAD_FALLBACK,
+          loadOnMount: false,
+          save: async (draft) => draft,
+          successMessage: "Saved",
+          saveErrorFallback: SAVE_FALLBACK,
+        }),
+      );
+
+      await act(async () => {});
+      expect(load).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(false);
+      expect(result.current.draft).toBeNull();
+
+      await act(async () => {
+        await result.current.reload();
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(result.current.draft).toEqual({ minGroupSize: 8, enabled: true });
+      expect(result.current.saved).toEqual({ minGroupSize: 8, enabled: true });
+    });
+
+    it("reload runs the loader it is given in place of `load`, for that one request", async () => {
+      const load = vi.fn(async () => ({ minGroupSize: 8, enabled: true }));
+      const { result } = renderHook(() =>
+        useSectionEditState<Draft>({
+          load,
+          loadErrorFallback: LOAD_FALLBACK,
+          save: async (draft) => draft,
+          successMessage: "Saved",
+          saveErrorFallback: SAVE_FALLBACK,
+        }),
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => {
+        await result.current.reload(async () => ({ minGroupSize: 2, enabled: false }));
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(result.current.saved).toEqual({ minGroupSize: 2, enabled: false });
+
+      // Its failure is worded as `load`'s is.
+      await act(async () => {
+        await result.current.reload(async () => {
+          throw new Error("Failed to fetch");
+        });
+      });
+      expect(result.current.error).toBe(LOAD_FALLBACK);
+    });
   });
 
   describe("returning focus when the editor closes (#4087)", () => {
@@ -768,7 +863,7 @@ describe("useSectionEditState", () => {
       return (
         <Card {...section.sectionRegionProps}>
           <CardHeader>
-            <CardTitle {...section.titleProps}>Group discount</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Group discount</CardTitle>
             <select aria-label="Scope">
               <option>Club-wide</option>
             </select>
@@ -903,7 +998,8 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
 
   it("reads an HTML 403 as the shared permission refusal", async () => {
     const err = await saveRefusalFromResponse(htmlPage(403), SAVE_FALLBACK);
-    expect(err).toBeInstanceOf(ForbiddenSaveError);
+    expect(err).not.toBeInstanceOf(ApiRefusalError);
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
   });
 
   it("reads the bare word Forbidden as the shared permission refusal", async () => {
@@ -911,7 +1007,7 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
       Response.json({ error: "Forbidden" }, { status: 403 }),
       SAVE_FALLBACK,
     );
-    expect(err).toBeInstanceOf(ForbiddenSaveError);
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
   });
 
   it("keeps a worded JSON 403's own sentence", async () => {
@@ -920,8 +1016,7 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
       SAVE_FALLBACK,
     );
     expect(err).toBeInstanceOf(ApiRefusalError);
-    expect(err).not.toBeInstanceOf(ForbiddenSaveError);
-    expect(err.message).toBe("Two-factor verification required");
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe("Two-factor verification required");
   });
 
   it("reads an HTML 5xx as the fallback, never the page's text", async () => {
@@ -930,12 +1025,84 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
     expect(err.message).toBe(SAVE_FALLBACK);
   });
 
-  it("keeps a JSON 5xx's own error sentence", async () => {
+  // One rule for every refusal that is not a 403 (#5347): a 4xx keeps the
+  // route's JSON sentence, a 5xx never shows the server's text.
+  it("keeps a JSON 4xx's own error sentence", async () => {
+    const err = await saveRefusalFromResponse(
+      Response.json({ error: "Name is required" }, { status: 400 }),
+      SAVE_FALLBACK,
+    );
+    expect(err).toBeInstanceOf(ApiRefusalError);
+    expect(err.message).toBe("Name is required");
+  });
+
+  it("reads a JSON 4xx with no sentence as the fallback", async () => {
+    const err = await saveRefusalFromResponse(
+      Response.json({ ok: false }, { status: 409 }),
+      SAVE_FALLBACK,
+    );
+    expect(err.message).toBe(SAVE_FALLBACK);
+  });
+
+  it("reads a JSON 5xx as the fallback, never the server's own text", async () => {
     const err = await saveRefusalFromResponse(
       Response.json({ error: "Settings store unavailable" }, { status: 500 }),
       SAVE_FALLBACK,
     );
     expect(err).toBeInstanceOf(ApiRefusalError);
-    expect(err.message).toBe("Settings store unavailable");
+    expect(err.message).toBe(SAVE_FALLBACK);
+  });
+});
+
+describe("loadRefusalFromResponse (#5347)", () => {
+  const VIEW_FORBIDDEN = "Your admin role cannot view these settings.";
+  const htmlPage = (status: number) =>
+    new Response("<!DOCTYPE html><html><body>Forbidden</body></html>", {
+      status,
+      headers: { "Content-Type": "text/html" },
+    });
+
+  it("reads the bare word Forbidden as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Forbidden" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err).toBeInstanceOf(ApiRefusalError);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("reads an HTML 403 as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(403), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("keeps a worded JSON 403's own sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Two-factor verification required" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err.message).toBe("Two-factor verification required");
+  });
+
+  it("reads an HTML 5xx as the load fallback", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(502), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(LOAD_FALLBACK);
+  });
+
+  it("reads a JSON 5xx as the load fallback and keeps a JSON 4xx's sentence", async () => {
+    const fault = await loadRefusalFromResponse(
+      Response.json({ error: "connect ECONNREFUSED" }, { status: 503 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(fault.message).toBe(LOAD_FALLBACK);
+    const refused = await loadRefusalFromResponse(
+      Response.json({ error: "Choose a lodge first" }, { status: 400 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(refused.message).toBe("Choose a lodge first");
   });
 });

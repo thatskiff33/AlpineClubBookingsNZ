@@ -133,6 +133,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
+import type { SharedNoteRecountProblem } from "@/lib/xero-inbound/shared-note-recount";
 
 export type StripeRefundNoteLinkPlannedAction =
   | "keep-active"
@@ -211,6 +212,8 @@ export interface StripeRefundNoteLinkRepairApplyResult {
   reactivatedLinks: number;
   deactivatedLinks: number;
   skippedPayments: Array<{ paymentId: string; reason: string }>;
+  /** #5466: repaired payments' edit notes whose shared recount did not settle; they catch up at their next sync. */
+  sharedNoteRecountProblems: SharedNoteRecountProblem[];
 }
 
 interface AssessableLink {
@@ -683,6 +686,7 @@ export async function applyStripeRefundNoteLinkRepairs(
   let reactivatedLinks = 0;
   let deactivatedLinks = 0;
   const skippedPayments: Array<{ paymentId: string; reason: string }> = [];
+  const sharedNoteRecountProblems: SharedNoteRecountProblem[] = [];
 
   for (const plan of report.plans) {
     if (!plan.repairable) {
@@ -859,6 +863,18 @@ export async function applyStripeRefundNoteLinkRepairs(
       },
       "Repaired Stripe refund credit-note link coverage (#2901/#2902)"
     );
+    // #5466: a row turned on or off moves this payment's figure as its booking's edit notes' anchor, and so their D2
+    // spill. Loaded at call time: the recount reaches the bank floor, which imports this module (no static cycle). A
+    // load failure is reported like any recount problem; the commit stands and the run goes on.
+    if (outcome.reactivated + outcome.deactivated > 0) {
+      try {
+        const { recountEditNotesOfBookingAfterCommit } = await import("@/lib/xero-inbound/shared-note-recount");
+        sharedNoteRecountProblems.push(...(await recountEditNotesOfBookingAfterCommit(plan.bookingId, "stripe-refund-note-link-repair")));
+      } catch (error) {
+        logger.error({ err: error, bookingId: plan.bookingId, writer: "stripe-refund-note-link-repair" }, "Could not start the recount of the payments a booking's edit notes reach; their next recount catches up (#5466)");
+        sharedNoteRecountProblems.push({ creditNoteId: "unknown", reason: `booking ${plan.bookingId}'s recount could not start: ${error instanceof Error ? error.message : String(error)}` });
+      }
+    }
   }
 
   return {
@@ -867,6 +883,7 @@ export async function applyStripeRefundNoteLinkRepairs(
     reactivatedLinks,
     deactivatedLinks,
     skippedPayments,
+    sharedNoteRecountProblems,
   };
 }
 

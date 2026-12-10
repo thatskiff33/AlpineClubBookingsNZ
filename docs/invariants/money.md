@@ -1206,14 +1206,16 @@ From Ledger M4d (#4516), a hand-back the club pays by bank or in cash
 (`isJournalHandBackTask`) posts its refund debt (R05, scope `hand-back`) with
 its task, in the raise's transaction; marking it paid posts R14
 (`hand-back-paid:<task>`), funded only from the receipts that completion
-allocated. Cash is never refused for a cap: the applied part trims to what is
-open and the rest debits the owner's receivable. A task raised before M4d has
-no debt, so its payment posts unapplied. Dismissing a real bank or cash
-hand-back is refused for now (owner decision, 14 Nov 2026); a card shortfall's
+allocated (on a group child's mirror, an edit review's too: by bank, unfunded,
+#5480). Cash is never refused for a cap: the applied part trims to what is open
+and the rest debits the owner's receivable. A task raised before M4d has no
+debt, so its payment posts unapplied. Dismissing a real bank or cash
+hand-back asks why (`INV-PAY-175`); a card shortfall's
 part to check, and a disputed card payment's hand-back once a lost dispute
 covers it, dismiss and withdraw the debt exactly, and a dispute lost for part
-of one reduces it by those cents. A kept late capture closes its unpaid,
-unreserved capture-return R05, then posts its keep (`kept-capture:<intent>`);
+of one reduces it by those cents. A reopen posts the withdrawn debt again
+(#5480). A kept late capture closes its unpaid, unreserved capture-return R05,
+then posts its keep (`kept-capture:<intent>`);
 approving it later reverses the keep first. Every `ManualRefundTask` creation
 in production code is classified as posting R05 (its own function calls
 `postHandBackObligation`), recorded by another step, or not a debt
@@ -1290,3 +1292,84 @@ Xero holds voided, deleted or not yet approved is not a paid one: the credit
 waits. A voided season charge re-billed on another, or not re-billed by the
 season's end, fails the operation for Finance. Never credit one share twice or
 refund through Stripe.
+
+## INV-MONEY-054
+
+Member credit is one liability per lot and member: the creating `MemberCredit`
+row, named with its member on every `MEMBER_CREDIT` leg. Lot credits less
+debits, and booking debits less credits, never go below zero. An application,
+a restore, or a batch reversing an application names its booking on every
+credit leg. Only a grant, an application, a restore or a reversal puts credit
+on a lot. Before its first write, and only while the caller's transaction
+holds each credited member's `lockMemberCreditLedger` (derived only in
+`member-credit-ledger-lock.ts`), the store refuses either cap as
+`C5_credit_lot_cap`, not a refund cap. Under their own messages it refuses a
+grant or restore onto a lot with a posted line, and lots that disagree with a
+batch's applications: the receivable leg names the lot that paid it, and a
+give-back returns credit only there. The verifier reports
+`credit_lot_overdrawn` and `credit_batch_shape`, decided by `credit-caps.ts`.
+`credit-plan.ts` takes the caller's slices per spend and never orders lots.
+`CREDIT_LOT_USE_ORDER` is the only lot order; the application door walks it
+over grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
+approved R11 grant debits `GOODWILL`, or own money as `BANK` or
+`STRIPE_CLEARING`, from one map keyed by the receipt account, with no revenue
+or GST. A system approval is allowed only for classification `age-up`. An R09
+cancellation or reduction credited to account debits the receivable or the
+refund debt, never both, and that reduction credit is not posted a second
+time. A row the door cannot take whole posts no event, so `credit:<id>` or
+`credit-restore:<id>` stays unused for back-post, including over the live
+charge, an unjournaled give-back and a merged member.
+Pins:
+`member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
+`member-money-credit-doors.test.ts`, `member-money-credit.realdb.test.ts`,
+`member-money-credit-writers.realdb.test.ts`, `member-money-store.test.ts`.
+
+## INV-MONEY-055
+
+A cancellation's credit restore is a `CREDIT_RESTORE` on its own new lot,
+whatever its date, never a newly issued credit or a reversal of the
+applications it restores: a partial restore leaves them posted. It links each
+applying credit row it restores (source kind `CREDIT`, version `restore`), and
+the store refuses a restore with no link, a link naming no posted forward
+`CREDIT_APPLICATION` of the member on the restore's booking (a give-back row is
+never linked), or a row already restored; the
+links' unique key backs the last. A link records where the credit came from,
+not how much is left: the linked application may since have been reversed by
+a partial give-back and collected again, and the per-booking cap bounds the
+amount. A reversed restore keeps its links, so its
+rows are never restored again. The verifier reports
+`restore_without_application` for an unlinked restore, a link without its
+application, or a booking whose credit returned exceeds what was applied.
+Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
+`member-money-credit-restore.realdb.test.ts`, `member-money-credit-plan.test.ts`,
+`member-money-credit-caps.test.ts`.
+
+## INV-MONEY-056
+
+The journal records a Stripe fee (R16) and a payout (R17) only from stored
+balance evidence, keyed `stripe-fee:<txn>`, `stripe-payout:<txn>`,
+`stripe-payout-return:<txn>`, never an amount or a time, so each posts once.
+R16 posts the fee Stripe kept on a member capture or refund once that item's
+R06 or R12 is journalled, in journal currency: one leg per `fee_details`
+component, either side, against one Stripe clearing leg. Stripe's `tax`
+component is never member GST.
+`StripeProviderPostingSettings.feeTaxTreatment` chooses its account: absent or
+`STRIPE_FEES` keeps it a Stripe fees leg; `INPUT_GST` posts it to input GST
+only for a GST-registered fee date, otherwise on the fee. A club not registered
+for GST cannot record input GST here. An unread GST history refuses the fee,
+not a payout or its return. Saving input GST while postings are on is refused
+unless that save confirms the previous version has drained. The plan builder
+refuses a FEE that does not match the treatment in force, and any other shape
+for a FEE or provider-fact TRANSFER: no debtor, obligation or application.
+Postings stay off until the owner confirms that choice and the other activation
+preconditions. R17 posts Dr Bank, Cr Stripe clearing for the payout amount once
+the stored head is PAID, manual payouts included, only from the frozen start,
+which does not move; the return is the
+opposite only after that R17. A dispute, a payment the app did not create and
+a fee charged on its own post nothing. Each fact posts in its own short
+unlocked transaction. A plan refusal or conflict is named and the run goes
+on; any other error is raised after facts already posted, and the cron row
+fails.
+Pins: `stripe-provider-postings.realdb.test.ts`, `member-money-plan.test.ts`,
+`stripe-clearing-report.test.ts`, `stripe-fee-tax-treatment.test.ts`,
+`stripe-provider-fact-clock.test.ts`.

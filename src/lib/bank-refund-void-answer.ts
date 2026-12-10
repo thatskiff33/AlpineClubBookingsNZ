@@ -3,11 +3,12 @@ import { z } from "zod";
 
 import {
   BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE,
-  BANK_REFUND_VOID_ANSWER_REQUIRED_MESSAGE,
+  bankRefundVoidAnswerRequiredMessage,
   bankRefundVoidCompletionMessage,
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
   handMadeNoteAlreadyRecordedMessage,
+  handMadeNoteRetiredMessage,
   readBankRefundVoidFollowUpContext,
   type BankRefundVoidAnswer,
 } from "@/lib/bank-refund-void-follow-up-copy";
@@ -22,6 +23,7 @@ import { callXeroApi, getAuthenticatedXeroClient, XeroDailyLimitError } from "@/
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
+import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -115,6 +117,12 @@ const HAND_MADE_NOTE_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker:
 /** What the "already in Xero" check needs of the follow-up's payment: the invoice it credits, or the owner's contact. */
 export interface HandMadeNoteExpectation {
   expectedAmountCents: number;
+  /**
+   * `"exact"` (the default) requires the note's total to be the expected amount.
+   * `"at-most"` accepts a smaller live note, never a larger one (#5269: a
+   * historical card refund's hand-made note may cover only the gap still open).
+   */
+  amountRule?: "exact" | "at-most";
   /** The payment's Xero invoice: the note must belong to its contact and be allocated to no other invoice. */
   xeroInvoiceId: string | null;
   /** The booking owner's Xero contact, used when the payment has no invoice. */
@@ -124,10 +132,10 @@ export interface HandMadeNoteExpectation {
 /**
  * Read the hand-made note from Xero and check it. No transaction is open; the
  * caller passes the result into the completion. The note must be AUTHORISED
- * or PAID, a sales credit note for exactly the amount, for the payment's
- * contact (its Xero invoice's, else the booking owner's), and allocated to no
- * other invoice (review, money 3). Refuses with a 400/409 whose message the
- * treasurer reads.
+ * or PAID, a sales credit note for the amount (`amountRule`, exact unless the
+ * caller says at most), for the payment's contact (its Xero invoice's, else
+ * the booking owner's), and allocated to no other invoice (review, money 3).
+ * Refuses with a 400/409 whose message the treasurer reads.
  */
 export async function verifyHandMadeRefundNote(
   input: { creditNoteNumber: string; format: ClubFormat } & HandMadeNoteExpectation,
@@ -193,9 +201,18 @@ export async function verifyHandMadeRefundNote(
     throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
   }
   const amountCents = providerAmountToCents(note.total);
-  if (amountCents !== input.expectedAmountCents) {
+  const amountRule = input.amountRule ?? "exact";
+  const amountFits =
+    amountCents !== null &&
+    (amountRule === "at-most" ? amountCents > 0 && amountCents <= input.expectedAmountCents : amountCents === input.expectedAmountCents);
+  if (!amountFits) {
+    const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format);
+    const expected =
+      amountRule === "at-most"
+        ? `at most ${formatCents(input.expectedAmountCents, input.format)}`
+        : formatCents(input.expectedAmountCents, input.format);
     throw new ManualBookingPaymentError(
-      `Credit note ${number} is for ${amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format)} in Xero, not ${formatCents(input.expectedAmountCents, input.format)}, so it does not record this refund.`,
+      `Credit note ${number} is for ${shown} in Xero, not ${expected}, so it does not record this refund.`,
       409,
     );
   }
@@ -325,6 +342,8 @@ export async function recordHandMadeRefundNoteLink(
   // the Payment row. The write below keeps that void and refuses it.
   const ownVoided = (link: (typeof tracked)[number]) =>
     ownMirror(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);
+  // #5233: a note retired on this payment is refused before the already-recorded check.
+  refuseRetiredOwnRefundNote(tracked, { paymentId: input.paymentId, creditNoteNumber: input.note.creditNoteNumber, door: "answer" });
   // #4321 (#4265, `INV-INT-025`): nor a note a credit-note create row records
   // that is resolved by hand in Xero - with no live link, that row counts the
   // note as its own refund's coverage - or that is not SUCCEEDED, so an
@@ -356,6 +375,28 @@ export async function recordHandMadeRefundNoteLink(
       changed: `Credit note ${input.note.creditNoteNumber} changed in Xero while this answer was being recorded, so nothing was recorded. Refresh and try again.`,
     },
   });
+}
+
+/**
+ * #5233 (`INV-PAY-172`, `INV-SSOT`, PR #5648 review): THE pre-check both hand-made-note writers run on the note's
+ * links - the #4162 answer (`recordHandMadeRefundNoteLink`) and "Resolve by hand" (`claimResolveRecordingRefundNote`) -
+ * under their locks and before their "already recorded" check. This payment's own refund-note link, retired by an
+ * operator because Xero did not hold the note, then found in Xero after all (retired against the wrong organisation),
+ * is refused with the door's own sentence before anything is written. Otherwise the answer's link write would keep the
+ * retirement and refuse it as voided, which it never was, and the resolve would call the note another refund's; both
+ * would send the person to make a second note for the one refund. Each caller holds `lock(1)` and then the Payment
+ * row, and a retirement takes the Payment row before the link (as a void does, #4200), so one that committed before
+ * the caller took that row is visible here; a later one waits for the caller's commit. A retired link on another
+ * payment is left to the "already recorded" refusal.
+ */
+export function refuseRetiredOwnRefundNote(
+  links: ReadonlyArray<{ localModel: string; localId: string; role: string; metadata: unknown }>,
+  input: { paymentId: string; creditNoteNumber: string; door: "answer" | "resolve" },
+): void {
+  const retiredHere = links.some(
+    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && retiredNotFoundInXero(link),
+  );
+  if (retiredHere) throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.creditNoteNumber, input.door), 409);
 }
 
 /**
@@ -484,14 +525,17 @@ export async function reconcileHandMadeNoteAfterRecording(
  *   tracked refund-note link; nothing is queued.
  */
 export async function recordBankRefundVoidAnswerInTransaction(input: {
-  task: { id: string; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; booking: { payment: { xeroInvoiceId: string | null } | null } };
+  task: { id: string; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; reviewContext: unknown; booking: { payment: { xeroInvoiceId: string | null } | null } };
   route: { kind: string; paymentId?: string | null; refundCents?: number } | null;
   answer: ResolvedBankRefundVoidAnswer | null;
   actingMemberId: string;
   store: Prisma.TransactionClient;
 }): Promise<void> {
   const followUp = isBankRefundVoidFollowUpTask(input.task);
-  if (followUp && !input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_REQUIRED_MESSAGE, 400);
+  if (followUp && !input.answer) {
+    const retired = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.retiredNotFoundInXero ?? false;
+    throw new ManualBookingPaymentError(bankRefundVoidAnswerRequiredMessage(retired), 400);
+  }
   if (!followUp && input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE, 400);
   const { answer, route } = input;
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;

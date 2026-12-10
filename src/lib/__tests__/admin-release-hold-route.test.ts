@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   getClientIp: vi.fn(() => "203.0.113.9"),
 }));
 
+vi.mock("@/lib/require-recent-auth", () => ({
+  requireRecentAuth: async () => ({ ok: true }),
+}));
 vi.mock("@/lib/session-guards", () => ({
   requireAdmin: mocks.requireAdmin,
 }));

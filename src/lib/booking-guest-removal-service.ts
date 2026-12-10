@@ -72,7 +72,7 @@ import {
 } from "@/lib/edit-night-valuation";
 import {
   createBookingModificationCredit,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { lockRosterDates } from "@/lib/roster-lock";
@@ -732,6 +732,7 @@ export async function removeBookingGuestInTransaction({
   // The canonical decision is complete while the departing guest and all of
   // its targets still exist. Only now may the destructive half start.
   const choreWarnings = await removeGuestChoreAssignments(tx, guestId);
+  await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
   await tx.bookingGuest.delete({ where: { id: guestId } });
   const priceDiffCents = d3CompatibleBookingMoneyBuildUpCents(moneyBuildUpSelection);
   // Owner rule (#1100): a booking left with only non-adults must go through
@@ -783,7 +784,7 @@ export async function removeBookingGuestInTransaction({
     settlementOptions,
     settlementMethod,
     todayAtClub,
-    format,
+    format, journal,
   });
 
   // Run the same lifecycle transitions the batch path applies (#1041):
@@ -800,7 +801,7 @@ export async function removeBookingGuestInTransaction({
     newFinalPriceCents,
     // A removal records no change fee on an unpaid payment (`INV-PAY-119`).
     feeRecordedByThisEditCents: 0,
-    format,
+    format, journal,
     guestsForPricing,
     skipBookingLifecycleRules:
       actorRole === "ADMIN" && !usesActiveBookingEditLifecycle(booking.status),
@@ -998,9 +999,8 @@ export async function removeBookingGuestInTransaction({
       paymentImpact.accountCreditAmountCents,
       bookingId,
       bookingModification.id,
-      undefined,
-      tx,
-      booking.payment?.id,
+      undefined, tx, // re-enters the owner key taken above
+      booking.payment?.id, journal, // #5290: the journal an intentless card row's receipt posts to
     );
   }
   // #3653, #4992: the card refund this edit owes (an organiser's, or the member's

@@ -101,8 +101,16 @@ export async function queueCardRefundOwnNotes(params: {
  * the invoice the credit-release sweep recorded when it has none (#4493).
  * The own note and the canonical delta both ask here (`INV-SSOT-001`).
  */
-export async function invoiceACardRefundCredits(paymentIntentId: string): Promise<string | null> {
-  return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId));
+export async function invoiceACardRefundCredits(
+  paymentIntentId: string,
+  store?: Parameters<typeof findAdditionalCaptureReceiptInvoiceId>[1],
+): Promise<string | null> {
+  // A caller who omits the client leaves each read on its own default. Passing
+  // that default in would be a second argument the live writers do not make.
+  if (!store) {
+    return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId));
+  }
+  return (await findAdditionalCaptureReceiptInvoiceId(paymentIntentId, store)) ?? (await readCreditReleaseReceiptInvoiceId(paymentIntentId, store));
 }
 
 /**
@@ -279,9 +287,11 @@ type SendNotingRefunds = <R extends { refunds: ReadonlyArray<MadeRefund> }>(call
  *   except a refund of a capture the credit-release sweep has recorded
  *   (#4493). That one is its own note when it qualifies
  *   (`readCardRefundNoteShare`), so a canonical note already on the payment
- *   cannot swallow it. The others, on a bank transfer, are a duplicate
- *   capture's or a superseded intent's refund, of money Xero never received.
- *   Each door records its refund the moment Stripe answers, so this sync is
+ *   cannot swallow it. A refund of a capture the booking's invoice never
+ *   received (a duplicate capture's, or a superseded intent's on a bank
+ *   transfer) never reaches here: `queueRecordedCardRefundNotes` asks
+ *   `findCapturesXeroNeverReceived` first and queues nothing for it (#4322),
+ *   whichever door made it. Each door records its refund the moment Stripe answers, so this sync is
  *   seldom the first to (ARCHITECTURE, "A later refund folded into the first
  *   note").
  */

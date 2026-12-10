@@ -22,7 +22,7 @@ Find it at **Admin → Rates & Policies → Booking Policies**
 (`/admin/booking-policies`). Every setting here needs **bookings edit** access;
 a view-only role can read the policies but not change them.
 
-All money is integer cents (entered as dollars); all dates are NZ date-only
+All money is integer cents (entered as a plain number such as `25.00`); all dates are NZ date-only
 lodge nights. When the club runs more than one lodge, a **Rules for** selector
 lets you set per-lodge overrides that *replace* (never merge with) the club-wide
 rules — see
@@ -452,7 +452,7 @@ into every lodge.
 | --- | --- | --- | --- | --- |
 | Members First booking policy | Cancellation | Hold non-member guests provisionally vs "First Paid, First In" | on | Club-wide only |
 | Non-member confirmation threshold | Cancellation | Days before check-in that non-member bookings stay pending | 7 | 1–365 days |
-| Cancellation refund rows | Cancellation | Refund % (card and credit) and fixed fees per days-before-stay threshold | 14→100%, 7→50%, 0→0% | Fees entered in dollars, stored as cents; the highest matching threshold wins |
+| Cancellation refund rows | Cancellation | Refund % (card and credit) and fixed fees per days-before-stay threshold | 14→100%, 7→50%, 0→0% | Fees entered as a plain number such as `25.00`, stored as cents; the highest matching threshold wins |
 | Cross-lodge waitlist queue order | Cancellation | How cross-lodge waitlists are ranked | Own lodge first | Multi-lodge only |
 | Period name / dates / rules | Periods | A named date-range override of the cancellation policy | none | NZ date-only; replaces the default for matching check-ins |
 | Group discount enabled | Group Discount | Charge all guests at member rates for big bookings | off | — |

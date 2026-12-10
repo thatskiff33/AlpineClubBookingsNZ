@@ -143,6 +143,18 @@ describe("malformed body on the admin credit routes (#5407)", () => {
       message: "Adjustment approved and applied",
     });
   });
+
+  it("passes the different-money confirmation through the approval route used by the browser and MCP", async () => {
+    const ownMoneyConfirmation = { confirmed: true, snapshot: "a".repeat(64) };
+    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE" });
+    mocks.getMemberCreditBalance.mockResolvedValue(2500);
+    const response = await reviewAdjustmentRequest(
+      jsonRequest("/api/admin/members/member-1/credits/req-1", { decision: "APPROVE", ownMoneyConfirmation }, { method: "PATCH" }),
+      { params: Promise.resolve({ id: "member-1", requestId: "req-1" }) },
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.reviewAdminAdjustmentRequest).toHaveBeenCalledWith("member-1", "req-1", "APPROVE", financeAdminSession.user.id, "127.0.0.1", ownMoneyConfirmation);
+  });
 });
 
 describe("admin member credit routes", () => {
@@ -212,10 +224,31 @@ describe("admin member credit routes", () => {
         description: "Goodwill credit",
         idempotencyKey: "9a13b0af-7ffc-451b-a50b-81f6fb8630f4",
         grantAccount: "MEMBER_OWN_MONEY",
+        ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK",
       }),
     });
     const response = await createAdjustmentRequest(request, { params: Promise.resolve({ id: "member-1" }) });
     expect(response.status).toBe(409);
+  });
+
+  // #5527: a member's own money names where it arrived, and the route passes that, not the note account.
+  it("forwards where a member's own money arrived, and refuses own money that does not say", async () => {
+    const post = (body: Record<string, unknown>) => createAdjustmentRequest(new NextRequest("http://localhost/api/admin/members/member-1/credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" },
+      body: JSON.stringify({ amountCents: 2500, description: "Paid twice", idempotencyKey: "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", ...body }),
+    }), { params: Promise.resolve({ id: "member-1" }) });
+    mocks.createAdminAdjustmentRequest.mockResolvedValue({ request: { id: "req-1", status: "PENDING" }, replayed: false });
+
+    expect((await post({ grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(200);
+    expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalledWith(
+      "member-1", 2500, "Paid twice", "admin-1", "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", { ownMoneyReceiptAccount: "STRIPE_BANK" }, "127.0.0.1",
+    );
+    mocks.createAdminAdjustmentRequest.mockClear();
+    expect((await post({ grantAccount: "MEMBER_OWN_MONEY" })).status).toBe(400);
+    expect((await post({ grantAccount: "GOODWILL", ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(400);
+    expect((await post({ amountCents: -2500, ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(400);
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
   });
 
   it("passes the idempotency key through and returns replay metadata", async () => {
@@ -329,5 +362,65 @@ describe("per-area gate on POST /api/admin/members/[id]/credits (#2921)", () => 
 
     expect(response.status).toBe(200);
     expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalled();
+  });
+});
+
+// #5204: Convert on the unallocated-payments queue is this POST naming the Xero
+// overpayment or prepayment. Seeing a member's credit (and a conversion waiting
+// for its second officer) needs finance view; converting needs finance edit.
+describe("converting a Xero overpayment through POST /api/admin/members/[id]/credits (#5204)", () => {
+  const routeParams = { params: Promise.resolve({ id: "member-1" }) };
+  const convert = (body: Record<string, unknown> = {}) =>
+    new NextRequest("http://localhost/api/admin/members/member-1/credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" },
+      body: JSON.stringify({
+        amountCents: 4_000,
+        description: "Overpaid subscription",
+        idempotencyKey: "3e6f1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+        xeroCashCreditId: "cash-row",
+        ...body,
+      }),
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireActiveSessionUser.mockResolvedValue(null);
+    mocks.getClientIp.mockReturnValue("127.0.0.1");
+    mocks.createAdminAdjustmentRequest.mockResolvedValue({ request: { id: "req-1", status: "PENDING" }, replayed: false });
+  });
+
+  it("lets a finance editor convert, naming the document and no account", async () => {
+    mocks.auth.mockResolvedValue(financeAdminSession);
+    const response = await createAdjustmentRequest(convert(), routeParams);
+    expect(response.status).toBe(200);
+    expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalledWith(
+      "member-1", 4_000, "Overpaid subscription", expect.any(String), "3e6f1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+      { xeroCashCreditId: "cash-row" }, "127.0.0.1",
+    );
+  });
+
+  it("refuses Convert to a finance viewer and to an admin with no finance access", async () => {
+    for (const session of [readOnlyAdminSession, contentAdminSession]) {
+      mocks.auth.mockResolvedValue(session);
+      expect((await createAdjustmentRequest(convert(), routeParams)).status).toBe(403);
+    }
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses a conversion that deducts or names a grant account, before anything is written", async () => {
+    mocks.auth.mockResolvedValue(financeAdminSession);
+    expect((await createAdjustmentRequest(convert({ amountCents: -4_000 }), routeParams)).status).toBe(400);
+    expect((await createAdjustmentRequest(convert({ grantAccount: "MEMBER_OWN_MONEY" }), routeParams)).status).toBe(400);
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
+  });
+
+  it("answers a refused conversion with its reason", async () => {
+    const { MemberCreditValidationError } = await import("@/lib/policies/member-credit");
+    mocks.auth.mockResolvedValue(financeAdminSession);
+    mocks.createAdminAdjustmentRequest.mockRejectedValue(new MemberCreditValidationError("Only $30.00 of this overpayment is left to convert."));
+    const response = await createAdjustmentRequest(convert(), routeParams);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Only $30.00 of this overpayment is left to convert." });
   });
 });

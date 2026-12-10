@@ -24,7 +24,7 @@ import {
 } from "@/lib/booking-money-lines";
 import type { PromoCodeAdjustment } from "@/lib/booking-promo-redemptions";
 import { bookingCancelledRefundMade, bookingCancelledRefundSentence, type BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
-import { type BookingModifiedRefundDestination, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskSentence, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
+import { type BookingModifiedRefundDestination, CHANGE_INVOICE_ALREADY_PAID_SENTENCE, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { escapeHtml } from "./escape";
 import {
@@ -38,6 +38,7 @@ import {
   formatCents,
   heading,
   infoTable,
+  invoiceQueryContactSentence,
   layout,
   multilineBlock,
   muted,
@@ -54,6 +55,7 @@ import {
 import { bookingPaymentDueNote, type BookingPaymentDueInstruction } from "@/lib/email-payment-due-note";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /**
  * The "how to get to the lodge" block: travel note, and the door code when the
@@ -451,9 +453,11 @@ export function bookingModifiedTemplate(params: {
   additionalAmountCents: number;
   billedToOrganiserCents?: number; // #4299: invoiced to the group organiser instead (see `sendBookingModifiedEmail`)
   unpaidAskCancelled: boolean; // #3954: the drop cancelled the unpaid additional payment; required
-  additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: see `internetBankingAskSentence`
+  additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: see `internetBankingAskNote`
+  /** #5528 review: the club has Xero switched off, so no change invoice is promised (`internetBankingAskNote`). Absent: on. */
+  xeroInvoicingOff?: boolean;
+  // #5528: the bank reference only; the email names no invoice number (`internetBankingAskNote`).
   paymentReference?: string | null;
-  xeroInvoiceNumber?: string | null;
   // #2390: see bookingModificationSummaryRows — it renders as one more change
   // row, so the HTML and the flat body stay identical.
   promoCoverageNote?: string | null;
@@ -490,7 +494,6 @@ export function bookingModifiedTemplate(params: {
     additionalAmountCents,
     additionalPaymentMethod,
     paymentReference,
-    xeroInvoiceNumber,
     promoCoverageNote,
     promoChangeNotAppliedNote,
   } = params;
@@ -537,14 +540,13 @@ export function bookingModifiedTemplate(params: {
     );
   } else if (additionalAmountCents > 0) {
     if (additionalPaymentMethod === "INTERNET_BANKING") {
-      const invoiceContext = xeroInvoiceNumber
-        ? ` Xero invoice ${escapeHtml(xeroInvoiceNumber)} will be used for payment.`
-        : " A Xero invoice and payment reference will be used for payment.";
-      const referenceContext = paymentReference
-        ? ` Payment reference: ${escapeHtml(paymentReference)}.`
-        : "";
       settlementNote = alertBox(
-        `${internetBankingAskSentence(formatCents(additionalAmountCents, format), params.asksAmountNowDue === true)}${invoiceContext}${referenceContext} Xero reconciliation confirms the payment before it is treated as paid.`,
+        escapeHtml(internetBankingAskNote({
+          amount: formatCents(additionalAmountCents, format),
+          asksAmountNowDue: params.asksAmountNowDue === true,
+          paymentReference,
+          changeInvoiceFollows: params.xeroInvoicingOff !== true,
+        })),
         "warning"
       );
     } else {
@@ -574,6 +576,41 @@ export function bookingModifiedTemplate(params: {
   `);
 }
 
+/**
+ * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * number of the supplementary invoice an Internet Banking booking's change is
+ * billed on, sent once Xero has created it. The "Booking Modified" email said
+ * a separate invoice would follow; this is that invoice. The bank reference is
+ * the booking's, as on every Internet Banking payment.
+ */
+export function bookingChangeInvoiceTemplate(data: {
+  firstName: string;
+  checkIn: Date;
+  checkOut: Date;
+  amountCents: number;
+  xeroInvoiceNumber: string;
+  /** The booking's bank reference (`sendBookingChangeInvoiceEmail` says what stands in for a missing one). */
+  paymentReference: string;
+},
+  format: ClubFormat,
+): string {
+  return layout(`
+    ${heading("Invoice for Your Booking Change")}
+    ${paragraph(`Hi ${escapeHtml(data.firstName)}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.`)}
+    ${infoTable([
+      { label: "Check-in", value: emailCalendarDay(data.checkIn) },
+      { label: "Check-out", value: emailCalendarDay(data.checkOut) },
+      { label: "Amount to pay", value: formatCents(data.amountCents, format) },
+      { label: "Invoice number", value: escapeHtml(data.xeroInvoiceNumber) },
+      { label: "Payment reference", value: escapeHtml(data.paymentReference) },
+    ])}
+    ${paragraph("Please quote the payment reference above when you pay, so the club can match your payment to your booking.")}
+    ${paragraph(escapeHtml(CHANGE_INVOICE_ALREADY_PAID_SENTENCE))}
+    ${invoiceQueryContactSentence()}
+    ${button("View Booking", BASE_URL + "/bookings")}
+  `);
+}
+
 export function setupIntentFailedTemplate(data: { firstName: string; checkIn: Date; checkOut: Date }): string {
   // #2256: these had the right locale but no `timeZone`, so they rendered in
   // whatever zone the sending process happened to run in — a 2026-04-15T23:30Z
@@ -585,7 +622,7 @@ export function setupIntentFailedTemplate(data: { firstName: string; checkIn: Da
     ${paragraph("Hi " + escapeHtml(data.firstName) + ",")}
     ${alertBox("We were unable to save your card details for your upcoming booking (" + dates + "). Your booking is still held, but we won't be able to charge you automatically when it's confirmed.", "warning")}
     ${paragraph("Please log in and update your payment method to avoid your booking being cancelled.")}
-    ${button("Update Payment Method", (process.env.NEXTAUTH_URL || "http://localhost:3000") + "/bookings")}
+    ${button("Update Payment Method", getAppBaseUrl() + "/bookings")}
     ${supportContactSentence("If you need help, contact the club at ")}
   `);
 }

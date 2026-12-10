@@ -213,7 +213,10 @@ describe("healOrphanedAppliedCredits", () => {
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
       "m1",
       "bk1",
-      expect.anything()
+      expect.anything(),
+      undefined,
+      undefined,
+      undefined,
     );
     // Critical money audit with a null actor and the member as subject.
     expect(mocks.createAuditLog).toHaveBeenCalledWith(

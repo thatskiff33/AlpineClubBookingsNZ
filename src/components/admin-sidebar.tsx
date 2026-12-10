@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Users,
   Wallet,
+  Percent,
   ArrowRightLeft,
   BookOpen,
   CalendarDays,
@@ -73,6 +74,7 @@ import { isFeatureHrefVisible } from "@/config/feature-routes";
 import {
   ADMIN_HUBS,
   ADMIN_MENU_DESTINATIONS,
+  ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
   activeAdminHref,
   adminLink,
@@ -84,6 +86,7 @@ import {
   isAdminMenuDestination,
   type AdminHubPage,
 } from "@/lib/admin-hubs/define";
+import { visibleLandings } from "@/lib/admin-hub-menu";
 import type { FeatureFlags } from "@/config/schema";
 import {
   canAccessConsolidatedFeesPage,
@@ -104,6 +107,7 @@ import {
 import {
   ADMIN_NAV_PANELS,
   NEEDS_ATTENTION_LABEL,
+  adminNavPageKey,
   projectAdminNavPanel,
   type AdminNavPanelKey,
 } from "@/lib/admin-nav-panels";
@@ -125,8 +129,6 @@ interface NavSection {
     href: string;
     label: string;
     icon: typeof LayoutDashboard;
-    /** Shown only to Full Admins (e.g. access-role management). */
-    fullAdminOnly?: boolean;
     /**
      * Custom visibility predicate replacing the single-area prefix check. Used
      * by the consolidated /admin/fees console (#1933, E7), whose admission is OR
@@ -248,6 +250,7 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
       { ...adminLink("internet-banking"), icon: Landmark },
       { ...adminLink("refund-requests"), icon: RotateCcw },
       { ...adminLink("reports"), icon: BarChart2 },
+      { ...adminLink("gst"), icon: Percent },
       { ...adminLink("xero"), icon: RefreshCw },
       { ...adminLink("xero-member-grouping"), icon: Users },
       { ...adminLink("xero-unallocated-payments"), icon: Wallet },
@@ -303,11 +306,7 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
       { ...adminLink("health"), icon: Activity },
       { ...adminLink("email-deliverability"), icon: Mail },
       { ...adminLink("background-jobs"), icon: Clock },
-      {
-        href: "/admin/privacy-retention",
-        label: "Privacy & Retention",
-        icon: Shield,
-      },
+      { ...adminLink("privacy-retention"), icon: Shield },
       { ...adminLink("backups"), icon: DatabaseBackup },
       { ...adminLink("ai-assistant"), icon: Bot },
       {
@@ -338,65 +337,30 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
   {
     label: "Setup & Configuration",
     items: [
-      { href: "/admin/setup", label: "Setup", icon: ListChecks },
-      { href: "/admin/modules", label: "Modules", icon: Puzzle },
-      {
-        href: "/admin/security",
-        label: "Login & Security",
-        icon: LockKeyhole,
-      },
+      { ...adminLink("setup"), icon: ListChecks },
+      { ...adminLink("modules"), icon: Puzzle },
+      { ...adminLink("security"), icon: LockKeyhole },
       { ...adminLink("lodges"), icon: Building2 },
       { ...adminLink("membership-setup"), icon: BadgeCheck },
       { ...adminLink("appearance"), icon: Palette },
       { ...adminLink("bookings-setup"), icon: BedDouble },
-      {
-        href: "/admin/integrations",
-        label: "Integrations",
-        icon: Plug,
-      },
+      { ...adminLink("integrations"), icon: Plug },
       { ...adminLink("notifications"), icon: Bell },
       // Chores is lodge-scoped (#130, ADR-005) — reached via the lodge hub's
       // "Chores" card, not a standalone sidebar entry. The command palette
       // offers it (S2 #4797); the page picks a lodge itself.
-      {
-        href: "/admin/access-roles",
-        label: "Access Roles",
-        icon: Shield,
-        fullAdminOnly: true,
-      },
-      {
-        href: "/admin/config-transfer",
-        label: "Export & Import",
-        icon: ArrowRightLeft,
-        fullAdminOnly: true,
-      },
-      {
-        // The one persisted IANA club timezone (CT-1 #2989, epic #2988). Full
-        // Admin like Access Roles and Export & Import beside it, and the route
-        // enforces that itself.
-        href: "/admin/club-time",
-        label: "Club Time Zone",
-        icon: Globe,
-        fullAdminOnly: true,
-      },
+      { ...adminLink("access-roles"), icon: Shield },
+      { ...adminLink("config-transfer"), icon: ArrowRightLeft },
+      { ...adminLink("club-time"), icon: Globe },
       {
         // The one persisted currency and locale (#3563). UNLIKE its Full-Admin
         // neighbours, any admin sees it (#3596): all may VIEW, only a Full Admin
         // may change. It is an `ANY_ADMIN_ADMISSION_PATHS` entry, so the matrix
         // check admits every admin, not just its `support` map area.
-        href: "/admin/club-format",
-        label: "Club Currency & Locale",
+        ...adminLink("club-format"),
         icon: Coins,
       },
-      {
-        // Is this the club's live site or a copy (ENV-SAFETY 1 #3034, epic
-        // #2986)? Full Admin like Access Roles, Export & Import and Club Time
-        // Zone beside it, and the route enforces that itself.
-        href: "/admin/environment",
-        label: "Environment Safety",
-        icon: ServerCog,
-        fullAdminOnly: true,
-      },
+      { ...adminLink("environment"), icon: ServerCog },
       { ...adminLink("committee"), icon: UsersRound },
     ],
   },
@@ -425,16 +389,20 @@ export function getVisibleAdminNavSections(
         .filter(
           (item) =>
             isFeatureHrefVisible(item.href, features) &&
-            (!item.fullAdminOnly || isFullAdmin) &&
+            (!PAGE_BY_OLD_PATH.get(adminNavPageKey(item.href))?.fullAdminOnly ||
+              isFullAdmin) &&
             (!permissionMatrix ||
               (item.orAccess
                 ? item.orAccess(permissionMatrix)
                 : canViewAdminHrefWithMatrix(permissionMatrix, item.href))),
         )
         .map((item) => {
-          const id = PAGE_ID_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
-          return id
-            ? { ...item, label: adminPageLabel({ id, label: item.label }, { hutLeaderLabel }) }
+          // The item keeps its own label. A queue that opens a page (Silent
+          // Xero Webhook on the Xero page) must not take that page's name.
+          // Hut Leaders is the one id that substitutes the club's term.
+          const page = PAGE_BY_OLD_PATH.get(canonicalAdminPathname(item.href));
+          return page
+            ? { ...item, label: adminPageLabel({ id: page.id, label: item.label }, { hutLeaderLabel }) }
             : item;
         }),
     }))
@@ -453,9 +421,18 @@ export function adminPageLabel(
   return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
-/** A page's old path -> its registry id, so a sidebar link finds `adminPageLabel`. */
-const PAGE_ID_BY_OLD_PATH: ReadonlyMap<string, string> = new Map(
-  ADMIN_MENU_DESTINATIONS.map(({ page }) => [page.oldPath, page.id]),
+/**
+ * Every registered page by its old path, menu destination or not.
+ * `canonicalAdminPathname` makes a moved page's hub path and its old path the
+ * same key. Full Admin visibility looks a link up with `adminNavPageKey`,
+ * which drops a query, so a deep link follows the page it opens. Building
+ * this from menu destinations alone would drop `fullAdminOnly` the day a
+ * flagged page stopped being one, and the link would show to everyone. The
+ * label lookup does not drop the query: it only needs the page id, and the
+ * item's own label is what gets shown.
+ */
+const PAGE_BY_OLD_PATH: ReadonlyMap<string, AdminHubPage> = new Map(
+  ADMIN_PAGES.map((page) => [page.oldPath, page]),
 );
 
 /** A single searchable entry in the admin feature palette (#2092). */
@@ -509,10 +486,12 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
 
 /**
  * The admin feature palette's index (#2092), built from the hub registry (S2
- * #4797), in three parts, each grouped under a hub:
+ * #4797), in four parts, each grouped under a hub:
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
- *   print, stub, test or retired page), linked at its `adminHref`, matched on
- *   its registry keywords and its old sidebar section name;
+ *   print, stub, test, landing or retired page), linked at its `adminHref`,
+ *   matched on its registry keywords and its old sidebar section name;
+ * - while the hubs switch is on, each landing whose root would open,
+ *   at the hub root (`visibleLandings`);
  * - every retired page (`ADMIN_RETIRED_PAGES`), under its old name, linked at
  *   the tab or section of the page that now holds it (`retiredAdminPageHref`,
  *   its redirect's own target) and offered exactly when that page is;
@@ -571,6 +550,14 @@ export function getAdminFeatureSearchIndex(
         ]
       : [];
   });
+  const landings = visibleLandings(features, permissionMatrix, isFullAdmin).map(
+    (page) => ({
+      href: page.hubPath,
+      label: page.label,
+      section: hubLabel(page),
+      keywords: [] as string[],
+    }),
+  );
   const queueViews = buildAdminQueueViews(clubToday).flatMap((view) => {
     const page = getAdminPage(view.page);
     return offers(view.href, page)
@@ -584,7 +571,7 @@ export function getAdminFeatureSearchIndex(
         ]
       : [];
   });
-  return [...pages, ...retired, ...queueViews];
+  return [...pages, ...landings, ...retired, ...queueViews];
 }
 
 type AdminNavBadgeMap = Record<string, number>;
@@ -921,7 +908,13 @@ function SidebarBody({
       )}
       <SidebarSearchButton onOpen={onNavigate} />
       {hubMenu ? (
-        <HubMenuLinks keys={menuHubKeys} onNavigate={onNavigate} />
+        <HubMenuLinks
+          keys={menuHubKeys}
+          features={features}
+          permissionMatrix={permissionMatrix}
+          isFullAdmin={isFullAdmin}
+          onNavigate={onNavigate}
+        />
       ) : (
         <SidebarLinks
           features={features}

@@ -1,3 +1,6 @@
+import { CLUB_CURRENCY_FALLBACK } from "@/lib/club-format";
+import { isCalendarDate } from "@/lib/club-time";
+
 import { createReplayWriter } from "./replay-write";
 
 /** Stateful, cent-based subset of Xero Accounting. No transport or credentials. */
@@ -18,8 +21,36 @@ type CashCredit = {
   cashCreditID: string; kind: "OVERPAYMENT" | "PREPAYMENT"; contactID: string; date: string;
   totalCents: number; remainingCents: number; status: "AUTHORISED" | "PAID" | "VOIDED";
 };
+/**
+ * #5527: a receive-overpayment bank transaction: money into a bank account that
+ * Xero holds as an overpayment for the contact. Two ids, as in Xero: the bank
+ * transaction's own, and the overpayment's, which allocations name.
+ */
+type BankTransaction = {
+  bankTransactionID: string; overpaymentID: string; contactID: string; bankAccountCode: string; date: string;
+  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED"; isReconciled: boolean; currencyCode: string;
+};
+/**
+ * #4997: a Spend Money or Receive Money bank transaction: money out of, or into,
+ * a bank account, coded to the lines' accounts. `totalCents` is the lines'
+ * tax-inclusive sum; the transport keeps each line's tax.
+ */
+type SpendReceiveTransaction = {
+  bankTransactionID: string; type: "SPEND" | "RECEIVE"; contactID: string; bankAccountCode: string; date: string;
+  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED" | "VOIDED"; isReconciled: boolean; currencyCode: string;
+};
+/** #4997: money moved between two of the organisation's bank accounts. */
+type BankTransfer = {
+  bankTransferID: string; fromBankAccountCode: string; toBankAccountCode: string; amountCents: number; date: string;
+  reference: string; fromBankTransactionID: string; toBankTransactionID: string; status: "AUTHORISED" | "DELETED";
+};
 /** #5204: part of an overpayment or prepayment applied to one invoice. */
 type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
+/**
+ * #5476: a contact group the club made in Xero. A deleted group keeps its id
+ * and its status reads DELETED, as in Xero; it takes no more contacts.
+ */
+type ContactGroup = { contactGroupID: string; name: string; status: "ACTIVE" | "DELETED"; contactIDs: string[] };
 
 export class XeroValidationError extends Error {
   readonly response;
@@ -27,6 +58,14 @@ export class XeroValidationError extends Error {
     super(message);
     this.name = "XeroValidationError";
     this.response = { statusCode: 400, body: { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred", Elements: [{ ValidationErrors: [{ Message: message }] }] } };
+  }
+}
+
+/** #5476: Xero's 404: the group, or the contact's membership of it, is not there. */
+export class XeroNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "XeroNotFoundError";
   }
 }
 
@@ -41,9 +80,26 @@ export class XeroFake {
   private allocations = new Map<string, Allocation>();
   private cashCredits = new Map<string, CashCredit>();
   private cashAllocations = new Map<string, CashAllocation>();
+  private bankTransactions = new Map<string, BankTransaction>();
+  private contactGroups = new Map<string, ContactGroup>();
+  private spendReceiveTransactions = new Map<string, SpendReceiveTransaction>();
+  private bankTransfers = new Map<string, BankTransfer>();
   /** #5204: while set, Xero refuses to change an allocation, as after a lock date or a closed period. */
   private periodLocked = false;
-  private readonly write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+  /**
+   * #4997: the organisation's effective lock date (YYYY-MM-DD), or null. A
+   * Spend Money, Receive Money or bank transfer dated on or before it is
+   * refused and nothing is written. A test moves it with `setLockDate`.
+   * It is separate from `periodLocked`, which models only the allocation
+   * refusals #5204 needs, with no date.
+   */
+  private lockDate: string | null = null;
+  private write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+
+  /** #5527: Xero forgets every idempotency key, as it does after its window: a resent key is a new request. */
+  expireIdempotencyKeys() {
+    this.write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+  }
 
   private cents(value: number) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new XeroValidationError("Amount must be positive integer cents");
@@ -190,6 +246,48 @@ export class XeroFake {
     });
   }
 
+  /**
+   * #5527: a receive overpayment into a bank account, as a RECEIVE-OVERPAYMENT
+   * bank transaction makes it: the overpayment and the bank line together.
+   */
+  createReceiveOverpayment(key: string, contactID: string, bankAccountCode: string, totalCents: number, date: string, reference: string) {
+    return this.write(key, ["receive-overpayment", contactID, bankAccountCode, totalCents, date, reference], () => {
+      this.get(this.contacts, contactID);
+      this.cents(totalCents);
+      if (!bankAccountCode.trim()) throw new XeroValidationError("A bank account must be specified");
+      const cashCredit: CashCredit = {
+        cashCreditID: `${this.idPrefix}overpayment-${this.cashCredits.size + 1}`,
+        kind: "OVERPAYMENT", contactID, date, totalCents, remainingCents: totalCents, status: "AUTHORISED",
+      };
+      this.cashCredits.set(cashCredit.cashCreditID, cashCredit);
+      const transaction: BankTransaction = {
+        bankTransactionID: `${this.idPrefix}bank-transaction-${this.bankTransactions.size + 1}`, overpaymentID: cashCredit.cashCreditID,
+        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: CLUB_CURRENCY_FALLBACK,
+      };
+      this.bankTransactions.set(transaction.bankTransactionID, transaction);
+      return transaction;
+    });
+  }
+
+  /** #5527: the treasurer matches the bank statement line to this transaction. */
+  reconcileBankTransaction(bankTransactionID: string) {
+    this.get(this.bankTransactions, bankTransactionID).isReconciled = true;
+  }
+
+  editBankTransaction(bankTransactionID: string, changes: Partial<Pick<BankTransaction, "bankAccountCode" | "reference" | "currencyCode">>) {
+    Object.assign(this.get(this.bankTransactions, bankTransactionID), changes);
+  }
+
+  /** #5527: the treasurer deletes the transaction, and its overpayment with it. */
+  deleteBankTransaction(bankTransactionID: string) {
+    const transaction = this.get(this.bankTransactions, bankTransactionID);
+    const cashCredit = this.get(this.cashCredits, transaction.overpaymentID);
+    if (cashCredit.remainingCents !== cashCredit.totalCents) throw new XeroValidationError("Overpayment has allocations");
+    transaction.status = "DELETED";
+    cashCredit.status = "VOIDED";
+    cashCredit.remainingCents = 0;
+  }
+
   voidCashCredit(cashCreditID: string) {
     const cashCredit = this.get(this.cashCredits, cashCreditID);
     if (cashCredit.remainingCents !== cashCredit.totalCents) throw new XeroValidationError("Overpayment has allocations");
@@ -243,10 +341,124 @@ export class XeroFake {
     this.periodLocked = locked;
   }
 
+  /** #4997: set (or clear, with null) the organisation's lock date, as the treasurer does in Xero's settings. */
+  setLockDate(date: string | null) {
+    if (date !== null && !isCalendarDate(date)) throw new Error("A lock date is YYYY-MM-DD");
+    this.lockDate = date;
+  }
+
+  private assertOpen(date: string) {
+    if (!isCalendarDate(date)) throw new XeroValidationError("A valid date must be specified");
+    // Synthetic wording; the owner's sandbox capture (docs/TESTING.md) pins Xero's own.
+    if (this.lockDate !== null && date <= this.lockDate) throw new XeroValidationError(`The document date cannot be on or before the lock date (${this.lockDate})`);
+  }
+
+  /**
+   * #4997: a Spend Money (SPEND) or Receive Money (RECEIVE) bank transaction
+   * of `totalCents`, the lines' tax-inclusive sum. The date is part of the
+   * replay identity, so a key reused with another date, or other lines, is
+   * Xero's mismatch.
+   */
+  createSpendReceiveTransaction(key: string, input: {
+    type: SpendReceiveTransaction["type"]; contactID: string; bankAccountCode: string; totalCents: number; date: string; reference: string;
+    /** The lines as sent (accounts, tax): part of the replay identity only, as Xero compares the whole body. */
+    lines?: unknown;
+  }) {
+    return this.write(key, ["spend-receive", input.type, input.contactID, input.bankAccountCode, input.totalCents, input.date, input.reference, input.lines ?? null], () => {
+      this.get(this.contacts, input.contactID);
+      this.cents(input.totalCents);
+      if (!input.bankAccountCode.trim()) throw new XeroValidationError("A bank account must be specified");
+      this.assertOpen(input.date);
+      const transaction: SpendReceiveTransaction = {
+        bankTransactionID: `${this.idPrefix}${input.type.toLowerCase()}-${this.spendReceiveTransactions.size + 1}`,
+        type: input.type, contactID: input.contactID, bankAccountCode: input.bankAccountCode, date: input.date,
+        reference: input.reference, totalCents: input.totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: CLUB_CURRENCY_FALLBACK,
+      };
+      this.spendReceiveTransactions.set(transaction.bankTransactionID, transaction);
+      return transaction;
+    });
+  }
+
+  /**
+   * #4997: a bank transfer between two bank accounts. Xero makes a bank line
+   * on each side; their ids are on the transfer.
+   */
+  createBankTransfer(key: string, input: { fromBankAccountCode: string; toBankAccountCode: string; amountCents: number; date: string; reference: string }) {
+    return this.write(key, ["bank-transfer", input.fromBankAccountCode, input.toBankAccountCode, input.amountCents, input.date, input.reference], () => {
+      this.cents(input.amountCents);
+      if (!input.fromBankAccountCode.trim() || !input.toBankAccountCode.trim()) throw new XeroValidationError("A from and a to bank account must be specified");
+      if (input.fromBankAccountCode === input.toBankAccountCode) throw new XeroValidationError("The from and to bank accounts must be different");
+      this.assertOpen(input.date);
+      const n = this.bankTransfers.size + 1;
+      const transfer: BankTransfer = {
+        bankTransferID: `${this.idPrefix}bank-transfer-${n}`, ...input, status: "AUTHORISED",
+        fromBankTransactionID: `${this.idPrefix}bank-transfer-${n}-from`, toBankTransactionID: `${this.idPrefix}bank-transfer-${n}-to`,
+      };
+      this.bankTransfers.set(transfer.bankTransferID, transfer);
+      return transfer;
+    });
+  }
+
+  /** #4997: the treasurer deletes or voids a Spend or Receive Money in Xero; it stays listed with that status. */
+  removeSpendReceiveTransaction(bankTransactionID: string, status: "DELETED" | "VOIDED") {
+    this.get(this.spendReceiveTransactions, bankTransactionID).status = status;
+  }
+
+  /** #4997: the treasurer deletes a transfer in Xero; it stays listed as DELETED. */
+  deleteBankTransfer(bankTransferID: string) {
+    this.get(this.bankTransfers, bankTransferID).status = "DELETED";
+  }
+
+  /** #5476: the club makes a contact group in Xero by hand; the app never creates one. */
+  createContactGroup(name: string) {
+    const group: ContactGroup = { contactGroupID: `${this.idPrefix}contact-group-${this.contactGroups.size + 1}`, name, status: "ACTIVE", contactIDs: [] };
+    this.contactGroups.set(group.contactGroupID, group);
+    return structuredClone(group);
+  }
+
+  /** #5476: the club deletes the group in Xero. Its contacts leave it with it. */
+  deleteContactGroup(contactGroupID: string) {
+    const group = this.get(this.contactGroups, contactGroupID);
+    group.status = "DELETED";
+    group.contactIDs = [];
+  }
+
+  private activeGroup(contactGroupID: string) {
+    const group = this.contactGroups.get(contactGroupID);
+    if (!group || group.status !== "ACTIVE") throw new XeroNotFoundError("The resource you're looking for cannot be found");
+    return group;
+  }
+
+  /**
+   * #5476: add contacts to a group. A contact already in it stays in it once;
+   * a deleted or unknown group is Xero's 404.
+   */
+  addContactsToGroup(key: string, contactGroupID: string, contactIDs: string[]) {
+    return this.write(key, ["contact-group-add", contactGroupID, contactIDs], () => {
+      const group = this.activeGroup(contactGroupID);
+      for (const contactID of contactIDs) {
+        this.get(this.contacts, contactID);
+        if (!group.contactIDs.includes(contactID)) group.contactIDs.push(contactID);
+      }
+      return { contactGroupID, contactIDs };
+    });
+  }
+
+  /** #5476: Xero's DELETE takes no key; a contact not in the group is a 404. */
+  removeContactFromGroup(contactGroupID: string, contactID: string) {
+    const group = this.activeGroup(contactGroupID);
+    if (!group.contactIDs.includes(contactID)) throw new XeroNotFoundError("The resource you're looking for cannot be found");
+    group.contactIDs = group.contactIDs.filter((id) => id !== contactID);
+  }
+
   /** Snapshots are detached: a retained read can arrive after a later void. */
   snapshot() {
     return structuredClone({
       contacts: [...this.contacts.values()], cashCredits: [...this.cashCredits.values()], cashAllocations: [...this.cashAllocations.values()], payments: [...this.payments.values()], allocations: [...this.allocations.values()],
+      bankTransactions: [...this.bankTransactions.values()],
+      spendReceiveTransactions: [...this.spendReceiveTransactions.values()],
+      bankTransfers: [...this.bankTransfers.values()],
+      contactGroups: [...this.contactGroups.values()],
       invoices: [...this.invoices.values()].map(i => ({ ...i, amountPaidCents: this.paid(i.invoiceID), amountCreditedCents: this.credited(i.invoiceID), amountDueCents: i.status === "VOIDED" ? 0 : i.totalCents - this.paid(i.invoiceID) - this.credited(i.invoiceID) })),
       creditNotes: [...this.creditNotes.values()].map(n => ({ ...n, remainingCreditCents: n.status === "VOIDED" ? 0 : this.remaining(n) })),
     });

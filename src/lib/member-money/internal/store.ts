@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import logger from "../../logger";
 import type {
   MemberMoneyAccount,
   MemberMoneyExportConflictReason,
@@ -9,7 +10,9 @@ import type {
   Prisma,
 } from "@prisma/client";
 import { MAX_INTEGER_CENTS } from "../../money-input";
+import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
+import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
@@ -141,6 +144,9 @@ async function postedComponents(
  * caller's transaction holds the key; the first charge of a new identity needs
  * none. If a check refuses, the key is looked up once more: a concurrent poster
  * of this same event may have committed in between, and its batch is the answer.
+ * A batch that moves member credit refuses unless the caller holds each member's
+ * credit-ledger key, and then on its lot caps (`checkMemberCreditBatch`); that key
+ * serialises same-key posters, so its refusal needs no second replay lookup.
  */
 export async function writeMemberMoneyBatch(
   db: Db,
@@ -160,6 +166,7 @@ export async function writeMemberMoneyBatch(
   })) {
     await assertGlobalLockHeld(db, "A member-money charge of a component that already has posted legs");
   }
+  await checkMemberCreditBatch(db, draft);
   let batch: BuiltBatch;
   try {
     const posted = await postedComponents(db, [...draft.corrections, ...reversed]);
@@ -372,6 +379,11 @@ async function sourceCapture(db: Db, kind: string, id: string, bookingId: string
  */
 export interface ApplicationCheck { liveChargeCents: number }
 
+/** C2: a batch that raises a booking's collected total may not take it above the live charge. The credit door skips by this rule. */
+export function collectExceedsLiveCharge(input: { beforeCents: number; afterCents: number; liveChargeCents: number }): boolean {
+  return input.afterCents > input.beforeCents && input.afterCents > input.liveChargeCents;
+}
+
 /** All cap refusals precede the first write. Cash legs are never resized or inferred here. */
 async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[], applicationIds: string[], check?: ApplicationCheck): Promise<ApplicationState | null> {
   if (batch.applications.length === 0) return null;
@@ -424,7 +436,7 @@ async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[],
   const before = memberMoneyApplicationTotals(originalState).collected;
   const after = memberMoneyApplicationTotals(state).collected;
   const liveCharge = check?.liveChargeCents ?? await readBookingLiveChargeCents(db, bookingId);
-  if (after > before && after > liveCharge) problems.push("C2: collect exceeds the booking's live charge");
+  if (collectExceedsLiveCharge({ beforeCents: before, afterCents: after, liveChargeCents: liveCharge })) problems.push("C2: collect exceeds the booking's live charge");
   if (problems.length) throw new MemberMoneyPlanError(problems);
   return originalState;
 }
@@ -541,7 +553,8 @@ async function nextCoverageGeneration(db: Db, role: MemberMoneyExportDocumentRol
  * The whole components of `components` an invoice-family document still covers
  * (no release on its manifest), by `account` and `chargeIdentity`, with the
  * covering manifest's role, settlement and provider invoice. What a combined group invoice checks
- * before it claims a child's components (ALP-437).
+ * before it claims a child's components (ALP-437), and a primary invoice before
+ * it claims its booking's (#5478): either one's plan is then ALREADY_COVERED.
  */
 export async function readLiveInvoiceCoverage(
   db: Db,
@@ -560,7 +573,8 @@ export async function readLiveInvoiceCoverage(
   return rows.map(({ manifest, ...row }) => ({ ...row, ...manifest }));
 }
 
-const COVERED_AFTER_RELEASE = "|after-release";
+/** What `coveredAfterReleaseKey` appends; exported only for a SQL read that joins a conflict to its successor. */
+export const COVERED_AFTER_RELEASE = "|after-release";
 /**
  * The key of the one manifest that covers what an `ALREADY_COVERED` conflict
  * under `conflictKey` could not, once the cover it met is released (#4525,
@@ -593,6 +607,53 @@ export async function isCoverableConflict(db: Db, role: MemberMoneyExportDocumen
     select: { id: true },
   });
   return successor === null;
+}
+
+const COVERAGE_RACE_LOST_TWICE = Symbol("coverageRaceLostTwice");
+
+/**
+ * Whether `error` is the P2002 `retryLostCoverageRace` rethrew after a second
+ * loss, which it has already warned of as leaving no manifest row. A caller
+ * that logs an ordinary P2002 as "the first row stands" skips that line for
+ * this one: no first row of this document stands.
+ */
+export function isCoverageRaceLostTwice(error: unknown): boolean {
+  return typeof error === "object" && error !== null && COVERAGE_RACE_LOST_TWICE in error;
+}
+
+/**
+ * Run a manifest's short transaction, and once more if a COVERED plan lost the
+ * race for its unique coverage key (P2002). The loser rolled back whole, so it
+ * would be left with no manifest; the fresh transaction's precheck sees the
+ * winner and records CONFLICT `ALREADY_COVERED` (#5537, #5553). A second P2002
+ * means this document has no manifest row: it is warned here, with `context`
+ * (its role and keys), marked (`isCoverageRaceLostTwice`) and rethrown.
+ * `plannedCover` and `context` are read
+ * after the attempt fails, so a
+ * plan made inside the transaction can report itself.
+ */
+export async function retryLostCoverageRace<T>(
+  attempt: () => Promise<T>,
+  plannedCover: () => boolean,
+  context: () => { role: MemberMoneyExportDocumentRole } & Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!plannedCover() || !isPrismaKnownUniqueConstraintError(error)) throw error;
+  }
+  try {
+    return await attempt();
+  } catch (error) {
+    if (isPrismaKnownUniqueConstraintError(error)) {
+      logger.warn({ ...context(), err: error },
+        "An export document lost its coverage race twice; no manifest row was recorded for it (#5553)");
+      if (typeof error === "object" && error !== null) {
+        Object.defineProperty(error, COVERAGE_RACE_LOST_TWICE, { value: true });
+      }
+    }
+    throw error;
+  }
 }
 
 /**

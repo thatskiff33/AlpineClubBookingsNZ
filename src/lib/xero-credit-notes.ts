@@ -17,6 +17,7 @@
 import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
+import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { mayRecordAsCanonicalRefundNote, readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import {
@@ -39,7 +40,8 @@ import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
+import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
   buildXeroIdempotencyKey,
@@ -50,11 +52,9 @@ import {
   startXeroSyncOperation,
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
-import {
-  callXeroApi,
-  getAuthenticatedXeroClient,
-} from "./xero-api-client";
+import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { getResolvedAccountMapping } from "./xero-mappings";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { retryXeroWriteWithContactRepair, type FindOrCreateXeroContactOptions } from "./xero-contacts";
 import {
@@ -407,12 +407,12 @@ export async function createXeroCreditNote(
       closeCoveredCents = share.coveredCents;
       evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
     } else if (cardRefundId !== null) {
-      // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record.
-      const share = await readCardRefundNoteShare(prisma, paymentId, cardRefundId);
+      // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record; #5343: within a late capture's receipt.
+      const share = await readCardRefundNoteRoom(prisma, paymentId, cardRefundId, lateCaptureIntent);
       if (!share) throw new Error(`Refusing to create a Xero refund credit note for payment ${paymentId}: its card refund ${cardRefundId} is not on this payment`);
-      uncoveredCents = share.uncoveredCents;
+      uncoveredCents = share.roomCents;
       cardRefundCoveredCents = share.coveredCents;
-      evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents };
+      evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents, noteRoomCents: share.roomCents };
     } else {
       // #3635 round-3 R1: the cash a note may answer, the figure the enqueue
       // capped against, never refunds of late captures Xero never received.
@@ -435,11 +435,7 @@ export async function createXeroCreditNote(
           throw new Error(`A "Paid another way" close on payment ${paymentId} kept changing while its card note was sized; the note will be retried`);
         }
         closesUncoveredCents = after;
-        eligible = await resolveRefundNoteEligibleCash({
-          id: payment.id,
-          bookingId: payment.bookingId,
-          refundedAmountCents: payment.refundedAmountCents,
-        });
+        eligible = await resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
       }
       const { evidence, eligibleCashCents } = eligible;
       uncoveredCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
@@ -574,6 +570,7 @@ export async function createXeroCreditNote(
     // mode; `perDelta` marks the row of a per-refund note as its link is marked.
     ...(isDeltaMode ? { watermarkCents: effectiveWatermarkCents ?? watermarkCents } : {}),
     ...(perRefundNote ? { perDelta: true } : {}),
+    ...neverReceivedSizingStamp(isDeltaMode && (options?.paidAnotherWayTaskId ?? null) === null && cardRefundId === null), // #4322: the eligible-cash sizing, kept on the executed payload
   };
 
   // Idempotency guard: skip if a credit note already covers this payment/delta.
@@ -966,7 +963,6 @@ export async function createUnappliedXeroCreditNote(
     options,
   );
   const refundMapping = await getResolvedAccountMapping("hutFeeRefunds");
-  const accountCode = refundMapping.code ?? "200";
   // #4632: a note returns money under the treatment the booking was charged under.
   const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId: payment.booking.id });
 
@@ -999,13 +995,8 @@ export async function createUnappliedXeroCreditNote(
     quantity: 1,
     unitAmount: refundAmountCents / 100,
     ...xeroLineTax(taxRendering),
+    ...hutFeeMappingLineCodes(refundMapping),
   };
-  if (refundMapping.itemCode) {
-    creditLineItem.itemCode = refundMapping.itemCode;
-  }
-  if (!refundMapping.itemCode || accountCode !== "200" || refundMapping.codeExplicitlyConfigured) {
-    creditLineItem.accountCode = accountCode;
-  }
 
   // Club calendar day, for the same reason as the refund note above
   // (INV-DATE-019, #2834), read once outside the closure.

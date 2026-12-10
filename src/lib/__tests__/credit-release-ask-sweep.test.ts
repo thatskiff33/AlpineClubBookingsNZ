@@ -50,7 +50,7 @@ beforeEach(() => {
   mocks.prisma.payment.findFirst.mockResolvedValue({ id: "pay-1" });
   // Created by this call: the ordinary case.
   mocks.enqueue.mockResolvedValue(true);
-  mocks.record.mockResolvedValue({ recorded: 0, held: 0, failed: 0, waiting: 0 });
+  mocks.record.mockResolvedValue({ recorded: 0, held: 0, failed: 0, waiting: 0, refunded: 0 });
   mocks.close.mockResolvedValue({ closed: 0, left: 0 });
 });
 
@@ -141,6 +141,13 @@ describe("runCreditReleaseAskSweep", () => {
     expect(result.enqueued).toBe(1);
     expect(result.backlogEnqueued).toBe(0);
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("#4380: reports the late captures the record step left alone as refunded, apart from those waiting", async () => {
+    mocks.record.mockResolvedValue({ recorded: 1, held: 0, failed: 0, waiting: 2, refunded: 3 });
+    await expect(runCreditReleaseAskSweep()).resolves.toMatchObject({
+      payments: { recorded: 1, held: 0, failed: 0, waiting: 2, refunded: 3 },
+    });
   });
 
   it("a failing step never stops the next, and the sweep still reports the failure", async () => {

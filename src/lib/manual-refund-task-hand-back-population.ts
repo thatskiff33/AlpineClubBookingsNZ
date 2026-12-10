@@ -2,7 +2,9 @@ import type { ManualRefundTaskKind } from "@prisma/client";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
-import { editRefundHandBackOccurrenceKey, isCardRefundPaidAnotherWayTask, isPartPaymentReviewTask } from "@/lib/manual-refund-task-settlement-rules";
+import {
+  cancelCardShortfallPart, editRefundHandBackOccurrenceKey, isCardRefundPaidAnotherWayTask, isNonCancellationHandBackTask, isPartPaymentReviewTask,
+} from "@/lib/manual-refund-task-settlement-rules";
 
 /**
  * #4516 (Ledger M4d): WHICH MANUAL REFUND TASKS THE MEMBER-MONEY JOURNAL RECORDS AS A HAND-BACK DEBT. A plain module
@@ -46,4 +48,9 @@ export function isJournalHandBackTask(task: HandBackFacts): boolean {
   if (isOrganiserExtraRacedHandBackTask(task)) return false;
   if (isLateCaptureHandBackTask({ kind: task.kind, reason: task.reason ?? "" })) return false;
   return true;
+}
+
+/** A cancellation's own journal hand-back: not a card shortfall part, nor an edit's or an appeal's hand-back. */
+export function isCancellationOwnHandBack(task: HandBackFacts): boolean {
+  return isJournalHandBackTask(task) && !isNonCancellationHandBackTask(task) && cancelCardShortfallPart(task) === null;
 }

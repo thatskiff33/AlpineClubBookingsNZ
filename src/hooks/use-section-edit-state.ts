@@ -88,30 +88,93 @@ import {
  */
 
 /**
- * Throw this from a `save` callback when the write was rejected with 403. The
- * hook maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
- * the defence-in-depth case behind the UI gating (#1927): a stale tab still
+ * What a bare or unreadable 403 on a save becomes. NOT EXPORTED, on purpose
+ * (#5347): a card cannot test for a 403 and throw it itself, which is how a
+ * worded 403 ("Confirm it's you before continuing.") used to be overwritten by
+ * the shared copy. A `save` callback gets one only from
+ * {@link saveRefusalFromResponse} or {@link saveRefusalFromBody}, and the hook
+ * maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is the
+ * defence-in-depth case behind the UI gating (#1927): a stale tab still
  * showing live editors because the actor's permissions were narrowed after the
- * page loaded.
+ * page loaded. `section-edit-refusal-census.test.ts` holds the cards to it.
  */
-export class ForbiddenSaveError extends Error {}
+class ForbiddenSaveError extends Error {}
 
 /**
  * Read a refused save into the error a `save` callback throws, parsing the
- * body once and never as text (ALP-749). A 403 keeps the route's own worded
- * refusal ("Two-factor verification required") and otherwise — the bare word
- * "Forbidden", or an HTML page from the proxy in front of the app — becomes a
- * {@link ForbiddenSaveError}. Any other status throws the route's sentence, or
- * `fallback` when the body carries none.
+ * body once and never as text (ALP-749). See {@link saveRefusalFromBody} for
+ * the rule.
  */
 export async function saveRefusalFromResponse(
   response: Response,
   fallback: string,
 ): Promise<Error> {
-  const body = await readApiErrorBody(response);
-  if (response.status === 403) {
-    return wordedForbiddenRefusal(body) ?? new ForbiddenSaveError();
+  return saveRefusalFromBody(response.status, await readApiErrorBody(response), fallback);
+}
+
+/**
+ * Read a refused load into the error a `load` callback throws. See
+ * {@link loadRefusalFromBody} for the rule.
+ */
+export async function loadRefusalFromResponse(
+  response: Response,
+  fallback: string,
+  viewForbiddenReason: string,
+): Promise<ApiRefusalError> {
+  return loadRefusalFromBody(
+    response.status,
+    await readApiErrorBody(response),
+    fallback,
+    viewForbiddenReason,
+  );
+}
+
+/**
+ * {@link saveRefusalFromResponse} for a body the card has already parsed,
+ * because it reads its own codes out of it first. A 403 keeps the route's own
+ * worded refusal ("Two-factor verification required"), and otherwise — the
+ * bare word "Forbidden", or an HTML page from the proxy in front of the app —
+ * becomes the shared permission refusal. Any other status follows
+ * {@link otherRefusal}.
+ */
+export function saveRefusalFromBody(
+  status: number,
+  body: unknown,
+  fallback: string,
+): Error {
+  if (status === 403) return wordedForbiddenRefusal(body) ?? new ForbiddenSaveError();
+  return otherRefusal(status, body, fallback);
+}
+
+/**
+ * {@link loadRefusalFromResponse} for an already-parsed body: the same rule as
+ * {@link saveRefusalFromBody}, except that a 403 carrying nothing better than
+ * the bare word "Forbidden" (or an unreadable page) shows
+ * `viewForbiddenReason`, the card's own sentence about viewing it. The shared
+ * save reason ("this change was not saved") is the wrong tense for a read, and
+ * the bare word is no sentence at all (#5347).
+ */
+export function loadRefusalFromBody(
+  status: number,
+  body: unknown,
+  fallback: string,
+  viewForbiddenReason: string,
+): ApiRefusalError {
+  if (status === 403) {
+    return wordedForbiddenRefusal(body) ?? new ApiRefusalError(viewForbiddenReason);
   }
+  return otherRefusal(status, body, fallback);
+}
+
+/**
+ * A refusal that is not a 403, the same on every card (#5347): a 4xx shows the
+ * route's own JSON `error` sentence ("Name is required"), because a refused
+ * request is something the officer can act on; a 5xx, or any reply with no
+ * readable sentence (an HTML error page), shows the card's `fallback`, because
+ * a server fault's text is internal detail and not a sentence for an officer.
+ */
+function otherRefusal(status: number, body: unknown, fallback: string): ApiRefusalError {
+  if (status >= 500) return new ApiRefusalError(fallback);
   return new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
 }
 
@@ -135,7 +198,8 @@ type LoadOptions<T> =
   | {
       /**
        * Fetch the persisted value. When provided it runs once on mount (and
-       * again via `reload`), and `loading` starts `true`. The `AbortSignal` is
+       * again via `reload`), and `loading` starts `true` — unless
+       * `loadOnMount` is `false`. The `AbortSignal` is
        * aborted on unmount; an `AbortError` is swallowed rather than surfaced
        * as an error.
        *
@@ -148,8 +212,16 @@ type LoadOptions<T> =
       load: (signal: AbortSignal) => Promise<T>;
       /** Shown for a failed load that is not an `ApiRefusalError`. */
       loadErrorFallback: string;
+      /**
+       * Run `load` on mount. Defaults to `true`. A section that must not read
+       * until something else holds — the Xero Account Mappings panel loads
+       * only once it is opened and Xero is connected (#5203, #5752) — sets
+       * `false` and starts the load itself with `reload`; `loading` then
+       * starts `false`.
+       */
+      loadOnMount?: boolean;
     }
-  | { load?: undefined; loadErrorFallback?: undefined };
+  | { load?: undefined; loadErrorFallback?: undefined; loadOnMount?: undefined };
 
 export type UseSectionEditStateOptions<T extends object> = LoadOptions<T> & {
   /**
@@ -162,9 +234,11 @@ export type UseSectionEditStateOptions<T extends object> = LoadOptions<T> & {
    * Persist `draft` and return the AUTHORITATIVE value to re-seed both the
    * draft and the snapshot from — the parsed server response wherever the write
    * returns one. `saved` is the current snapshot, so a callback can skip an
-   * endpoint whose slice of the draft did not change. Throw
-   * {@link ForbiddenSaveError} for a 403 and an `ApiRefusalError` for a
-   * sentence the officer should read; anything else shows `saveErrorFallback`.
+   * endpoint whose slice of the draft did not change; a save made of several
+   * requests stores each part as it answers with the state's `reseed`. Throw
+   * what {@link saveRefusalFromResponse} returns for a refused reply, and an
+   * `ApiRefusalError` for any other sentence the officer should read; anything
+   * else shows `saveErrorFallback`.
    */
   save: (draft: T, saved: T | null) => Promise<T>;
   /** Success message, or a function of the saved value when it is conditional. */
@@ -265,8 +339,23 @@ export interface SectionEditState<T extends object> {
   /** Spread on the card's visible title: the name `sectionRegionProps` points at. */
   titleProps: { id: string };
   save: () => Promise<void>;
-  /** Re-run `load`, clearing both messages first. No-op without a `load`. */
-  reload: () => Promise<void>;
+  /**
+   * Re-seed these fields of both the draft and the snapshot now, from inside
+   * a `save` callback made of several requests (#5752). Once one request has
+   * answered, its part is stored, so it is re-seeded from that answer at once:
+   * if a later request then fails, the stored part is no longer dirty and a
+   * retry sends only what failed. The value the callback returns still
+   * re-seeds everything after a save that succeeds. No-op while either is
+   * `null`.
+   */
+  reseed: (stored: Partial<T>) => void;
+  /**
+   * Run `load` again, clearing both messages first — or, for this one request,
+   * `loadInstead` in its place (a forced refresh of cached reference data, say),
+   * re-seeding and wording its failure exactly as `load`. No-op without a
+   * `load`.
+   */
+  reload: (loadInstead?: (signal: AbortSignal) => Promise<T>) => Promise<void>;
 }
 
 function shallowEqual<T extends object>(a: T, b: T) {
@@ -288,7 +377,9 @@ export function useSectionEditState<T extends object>(
 
   const [draft, setDraftState] = useState<T | null>(initial ?? null);
   const [saved, setSaved] = useState<T | null>(initial ?? null);
-  const [loading, setLoading] = useState(Boolean(options.load));
+  const [loading, setLoading] = useState(
+    Boolean(options.load) && options.loadOnMount !== false,
+  );
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const editorFocus = useEditorFocusReturn({
@@ -314,12 +405,15 @@ export function useSectionEditState<T extends object>(
     callbacks.current = options;
   });
 
-  const runLoad = useCallback(async (signal: AbortSignal) => {
+  const runLoad = useCallback(async (
+    signal: AbortSignal,
+    loadInstead?: (signal: AbortSignal) => Promise<T>,
+  ) => {
     const options = callbacks.current;
     if (options.load === undefined) return;
     setLoading(true);
     try {
-      const next = await options.load(signal);
+      const next = await (loadInstead ?? options.load)(signal);
       if (signal.aborted) return;
       setSaved(next);
       setDraftState(next);
@@ -333,17 +427,17 @@ export function useSectionEditState<T extends object>(
   }, []);
 
   useEffect(() => {
-    if (!callbacks.current.load) return;
+    if (!callbacks.current.load || callbacks.current.loadOnMount === false) return;
     const controller = new AbortController();
     void runLoad(controller.signal);
     return () => controller.abort();
   }, [runLoad]);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (loadInstead?: (signal: AbortSignal) => Promise<T>) => {
     if (!callbacks.current.load) return;
     setError("");
     setSuccess("");
-    await runLoad(new AbortController().signal);
+    await runLoad(new AbortController().signal, loadInstead);
   }, [runLoad]);
 
   const dirty =
@@ -363,6 +457,11 @@ export function useSectionEditState<T extends object>(
         ? update(current)
         : { ...current, ...update };
     });
+  }, []);
+
+  const reseed = useCallback((stored: Partial<T>) => {
+    setSaved((current) => (current === null ? current : { ...current, ...stored }));
+    setDraftState((current) => (current === null ? current : { ...current, ...stored }));
   }, []);
 
   useReturnAttention(saveFocusReturn, saveFailureKey);
@@ -434,6 +533,7 @@ export function useSectionEditState<T extends object>(
     sectionRegionProps: editorFocus.regionProps,
     titleProps: editorFocus.titleProps,
     save,
+    reseed,
     reload,
   };
 }

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   isMemberOfficerTwoFactorRequired: vi.fn(),
   executeRaw: vi.fn(),
   recordTwoFactorClear: vi.fn(),
+  ticketDelete: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -52,6 +53,7 @@ vi.mock("@/lib/prisma", () => {
     sessionReauthChallenge: deleteMany(),
     webAuthnCredential: deleteMany(),
     webAuthnChallenge: deleteMany(),
+    webAuthnSignInTicket: { deleteMany: mocks.ticketDelete },
   };
   return {
     prisma: { $transaction: (run: (client: typeof tx) => unknown) => run(tx) },
@@ -66,7 +68,11 @@ function graceStampBinding(): unknown {
     (strings as readonly string[]).join("?").includes("twoFactorGraceStartedAt"),
   );
   expect(stamping).toBeDefined();
-  return stamping?.[1];
+  // The value bound right after `WHEN`: the template part before value k is strings[k].
+  const strings = stamping![0] as readonly string[];
+  const k = strings.findIndex((part) => part.trimEnd().endsWith("WHEN"));
+  expect(k).toBeGreaterThanOrEqual(0);
+  return stamping![k + 1];
 }
 
 function reset() {
@@ -81,6 +87,7 @@ describe("factor reset and the officer grace stamp (ALP-810)", () => {
     mocks.switchOn.value = false;
     mocks.executeRaw.mockReset().mockResolvedValue(1);
     mocks.recordTwoFactorClear.mockReset().mockResolvedValue(undefined);
+    mocks.ticketDelete.mockReset().mockResolvedValue({ count: 0 });
     mocks.isMemberOfficerTwoFactorRequired.mockReset().mockResolvedValue(true);
   });
 
@@ -90,12 +97,21 @@ describe("factor reset and the officer grace stamp (ALP-810)", () => {
     expect(mocks.isMemberOfficerTwoFactorRequired).not.toHaveBeenCalled();
     // The reset itself is still written and audited.
     expect(mocks.recordTwoFactorClear).toHaveBeenCalledTimes(1);
+    expect(mocks.ticketDelete).toHaveBeenCalledWith({ where: { memberId: "member-2" } });
   });
 
   it("closes a required officer's grace once officer sign-in is on", async () => {
     mocks.switchOn.value = true;
     expect((await reset()).ok).toBe(true);
     expect(graceStampBinding()).toBe(true);
+    // A stamp moved past an ahead reset is pulled back to this reset. COALESCE
+    // alone would keep that later stamp and leave grace open (INV-AUTH-012).
+    const stamping = mocks.executeRaw.mock.calls.find(([strings]) =>
+      (strings as readonly string[]).join("?").includes("twoFactorGraceStartedAt"),
+    );
+    expect((stamping![0] as readonly string[]).join("?")).toContain(
+      'LEAST(COALESCE("twoFactorGraceStartedAt"',
+    );
   });
 
   it("leaves a member the rule does not require unstamped with officer sign-in on", async () => {

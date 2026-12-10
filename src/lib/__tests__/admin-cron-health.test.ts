@@ -14,6 +14,7 @@ import {
   FINANCE_SYNC_CRON_SCHEDULE,
 } from "@/lib/finance-sync-cron-config";
 import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
+import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE } from "@/lib/xero-cron-jobs";
 
 /**
  * CT-5 (#2869): every definition names the CLUB's persisted timezone, which the
@@ -311,6 +312,10 @@ describe("admin cron health", () => {
       "duplicate-capture-kept-alert",
       // #4525 review: the combined group invoice cover-release sweep.
       "combined-invoice-cover-release",
+      // #5069: the Stripe balance evidence sweep.
+      "stripe-balance-evidence",
+      // #4520: the Stripe fee and payout postings from that evidence.
+      "stripe-provider-postings",
     ]) {
       expect(
         definitions.find((definition) => definition.jobName === jobName)
@@ -347,6 +352,25 @@ describe("admin cron health", () => {
       schedule: "25 2 * * *",
       staleAfterMinutes: 2160,
     });
+  });
+
+  // #5359: the refresh left the credit-sync check's 02:45 slot for its own.
+  it("shows the Xero overpayment and prepayment refresh in its own 02:50 slot", () => {
+    const definitions = getAdminCronJobDefinitions(CLUB_TIME_ZONE, {
+      CRON_ENABLED: "true",
+    } as unknown as NodeJS.ProcessEnv);
+
+    expect(
+      definitions.find((definition) => definition.jobName === "xero-cash-credit-refresh")
+    ).toMatchObject({
+      schedule: XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE,
+      expectedLocalTime: `02:50 daily in ${CLUB_TIME_ZONE}`,
+      staleAfterMinutes: 2160,
+    });
+    expect(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE).toBe("50 2 * * *");
+    expect(
+      definitions.find((definition) => definition.jobName === "xero-credit-sync-check")
+    ).toMatchObject({ schedule: "45 2 * * *" });
   });
 
   it("describes the daily Xero membership refresh as an optional disabled safety net", () => {

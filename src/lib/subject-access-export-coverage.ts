@@ -69,6 +69,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   SessionReauthChallenge: SECRET,
   WebAuthnCredential: SECRET,
   WebAuthnChallenge: SECRET,
+  WebAuthnSignInTicket: SECRET,
   MemberApplication: "applications",
   NominationToken: SECRET,
   PartnerInviteToken: SECRET,
@@ -122,6 +123,9 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   AlertCooldown: OPERATIONAL,
   OwedNotice: OPERATIONAL,
   PaymentRecoveryOperation: OPERATIONAL,
+  // The same financial evidence as a refund row: a payment that may be shared,
+  // a Stripe refund id, and the officer who answered. Not filtered to one subject.
+  CardRefundDashboardAnswer: SHARED,
   PromoRedemption: "additionalRecords.PromoRedemption",
   PromoRedemptionAllocation: "additionalRecords.PromoRedemptionAllocation",
   PromoRedemptionGuestTarget: SHARED,
