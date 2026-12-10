@@ -304,8 +304,14 @@ test("Preview as role is view-only, and Exit restores the full menu", async ({
 
 /**
  * What each seeded persona's palette must offer and refuse, written by hand
- * from the role's areas so it is not the palette's own filter read back. Labels
- * and addresses still come from the registry. `ADMIN` is the Full Admin.
+ * from the role's areas in `admin-permissions.ts` so it is not the palette's
+ * own filter read back. Labels and addresses still come from the registry.
+ * `ADMIN` is the Full Admin. The palette offers every page the officer may
+ * open, not only their menu's hubs: the Booking and Membership Officers hold
+ * finance view, so they are offered Payments, and the Treasurer holds bookings
+ * and membership view. The first `offers` entry is the one the test opens.
+ * Every label here names one palette entry: "Members" is not used because the
+ * Members hub landing carries the same label as the Members page.
  */
 const PALETTE_PERSONAS: Record<
   "ADMIN" | Exclude<keyof typeof ROLE_PERSONAS, "LODGE">,
@@ -313,10 +319,22 @@ const PALETTE_PERSONAS: Record<
 > = {
   ADMIN: { offers: ["page-content", "payments", "family-groups"], refuses: [] },
   ADMIN_READONLY: { offers: ["payments", "page-content", "family-groups"], refuses: [] },
-  ADMIN_BOOKINGS: { offers: ["bookings", "seasons"], refuses: ["page-content", "payments"] },
-  ADMIN_MEMBERSHIP: { offers: ["members", "family-groups"], refuses: ["page-content", "payments"] },
-  ADMIN_CONTENT: { offers: ["page-content"], refuses: ["payments", "bookings", "family-groups"] },
-  FINANCE_ADMIN: { offers: ["payments"], refuses: ["page-content", "bookings", "family-groups"] },
+  ADMIN_BOOKINGS: {
+    offers: ["bookings", "seasons", "lodges", "payments"],
+    refuses: ["page-content", "club-identity"],
+  },
+  ADMIN_MEMBERSHIP: {
+    offers: ["family-groups", "bookings", "payments"],
+    refuses: ["page-content", "lodges"],
+  },
+  ADMIN_CONTENT: {
+    offers: ["page-content", "club-identity"],
+    refuses: ["payments", "bookings", "family-groups"],
+  },
+  FINANCE_ADMIN: {
+    offers: ["payments", "bookings", "family-groups"],
+    refuses: ["page-content", "lodges"],
+  },
   FINANCE_USER: { offers: ["payments"], refuses: ["page-content", "bookings", "family-groups"] },
 };
 
