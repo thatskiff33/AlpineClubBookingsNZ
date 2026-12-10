@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { adminHrefPattern, adminUrlPattern } from "../../../e2e/helpers/admin-url";
+import { adminHrefPattern, adminUrl, adminUrlPattern } from "../../../e2e/helpers/admin-url";
 import { adminHref, getAdminPage, resolveAdminHref } from "@/lib/admin-hubs";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { stripComments } from "./support/strip-comments";
@@ -27,6 +27,16 @@ import { stripComments } from "./support/strip-comments";
 const ORIGIN = "http://localhost:3001";
 
 describe("adminUrlPattern", () => {
+  it.each([false, true])("matches each named dynamic segment exactly once (live=%s)", (live) => {
+    const record = getAdminPage("xero-record");
+    const href = resolveAdminHref(record, live, { localModel: "invoice", localId: "123" });
+    const pattern = adminUrl("xero-record", {}, live);
+    expect(`${ORIGIN}${href}?tab=x#details`).toMatch(pattern);
+    expect(`${ORIGIN}${href}/extra`).not.toMatch(pattern);
+    expect(`${ORIGIN}${href.replace("invoice/", "")}`).not.toMatch(pattern);
+    expect(`${ORIGIN}${href}`).not.toMatch(adminUrl("xero-record", {}, !live));
+  });
+
   const payments = getAdminPage("payments");
   const oldHref = resolveAdminHref(payments, false);
   const hubHref = resolveAdminHref(payments, true);

@@ -9,6 +9,7 @@
 // `toHaveURL`, a `waitForURL`, a `[href…]` selector and a
 // `toHaveAttribute("href", …)`; `adminHrefPattern` is the matcher for the last.
 import { escapeRegExp } from "@/lib/escape-regexp";
+import { getAdminPage, servedAdminPathname, type AdminPageId } from "@/lib/admin-hubs";
 
 export { adminHref, adminTabHref } from "@/lib/admin-hubs";
 
@@ -44,7 +45,14 @@ function targetSource(
   } else {
     rest = "(?:[?#].*)?";
   }
-  return `${escapeRegExp(path)}${segment}${rest}`;
+  const pathPattern = path.split("/").map((part) =>
+    /^\[[^\]]+\]$/.test(part) ? "[^/?#]+" : escapeRegExp(part),
+  ).join("/");
+  return `${pathPattern}${segment}${rest}`;
+}
+
+export function adminUrl(id: AdminPageId, options: AdminUrlPatternOptions = {}, live?: boolean): RegExp {
+  return adminUrlPattern(servedAdminPathname(getAdminPage(id).oldPath, live), options);
 }
 
 /**
