@@ -37,8 +37,10 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { groupXeroQueuedMessage, xeroQueuedMessage, xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
 import {
+  DashboardRefundAnswerDialog,
   NothingLeftOwedDialog,
   TryCardAgainDialog,
+  type DashboardRefundPanelChoice,
   type LaterStripeRefundPanelRow,
 } from "@/components/admin/dead-card-refund-row-actions";
 
@@ -74,6 +76,8 @@ export interface DeadCardRefundPanelRow {
   settleKind?: "charge" | "organiser-child" | "legacy-group";
   /** #4492: why "Paid another way" is not offered, or null when it is. */
   paidAnotherWayRefusal: string | null;
+  /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
+  dashboardRefunds?: DashboardRefundPanelChoice[];
 }
 
 function isGroupCardRefund(row: { settleKind?: string }): boolean {
@@ -126,6 +130,85 @@ export const STRIPE_MAY_HAVE_REFUNDED_WARNING =
  * (#3924 round 5, UX F1): if the refresh drops the row the dialog closes and
  * says why, and if what is owed moved the amount resets and says so.
  */
+function CardRefundRowButtons({
+  row,
+  canEdit,
+  onPaidAnotherWay,
+  onTryAgain,
+  onNothingLeft,
+  onRecordRefund,
+}: {
+  row: DeadCardRefundPanelRow;
+  canEdit: boolean | undefined;
+  onPaidAnotherWay: () => void;
+  onTryAgain: () => void;
+  onNothingLeft: () => void;
+  onRecordRefund: () => void;
+}) {
+  const record = (row.dashboardRefunds?.length ?? 0) > 0 ? (
+    <ViewOnlyActionButton
+      canEdit={canEdit}
+      describeReason={false}
+      variant="outline"
+      size="sm"
+      aria-label={`Record which Stripe refund paid the card refund on booking ${row.bookingReference}`}
+      onClick={onRecordRefund}
+    >
+      Record the Stripe refund
+    </ViewOnlyActionButton>
+  ) : null;
+  if (!isGroupCardRefund(row) && row.owedCents === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <ViewOnlyActionButton
+          canEdit={canEdit}
+          describeReason={false}
+          variant="outline"
+          size="sm"
+          aria-label={`Close the card refund for booking ${row.bookingReference} with nothing left owed`}
+          onClick={onNothingLeft}
+        >
+          Nothing left owed
+        </ViewOnlyActionButton>
+        {record}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {row.tryCardAgainRefusal === null ? (
+        <ViewOnlyActionButton
+          canEdit={canEdit}
+          describeReason={false}
+          variant="outline"
+          size="sm"
+          aria-label={`Try the card again for the card refund on booking ${row.bookingReference}`}
+          onClick={onTryAgain}
+        >
+          Try the card again
+        </ViewOnlyActionButton>
+      ) : (
+        <p className="max-w-sm text-xs text-muted-foreground">{row.tryCardAgainRefusal}</p>
+      )}
+      {row.paidAnotherWayRefusal ? (
+        <p className="max-w-sm text-xs text-muted-foreground">{row.paidAnotherWayRefusal}</p>
+      ) : (
+        <ViewOnlyActionButton
+          canEdit={canEdit}
+          describeReason={false}
+          variant="outline"
+          size="sm"
+          aria-label={`Close the card refund for booking ${row.bookingReference} as paid another way`}
+          onClick={onPaidAnotherWay}
+        >
+          Paid another way
+        </ViewOnlyActionButton>
+      )}
+      {record}
+    </div>
+  );
+}
+
 export function DeadCardRefundsPanel({
   rows,
   bankNoteWording,
@@ -168,14 +251,17 @@ export function DeadCardRefundsPanel({
   // #4368: the "Try the card again" and "Nothing left owed" dialogs, each open for one row's id.
   const [tryAgainId, setTryAgainId] = useState<string | null>(null);
   const [nothingLeftId, setNothingLeftId] = useState<string | null>(null);
+  const [dashboardId, setDashboardId] = useState<string | null>(null);
   const tryAgainRow = tryAgainId === null ? null : (rows.find((row) => {
     if (row.operationId !== tryAgainId || row.tryCardAgainRefusal !== null) return false;
     return row.settleKind === "organiser-child" || row.owedCents > 0;
   }) ?? null);
   const nothingLeftRow = nothingLeftId === null ? null : (rows.find((row) => row.operationId === nothingLeftId && row.owedCents === 0) ?? null);
-  if ((tryAgainId !== null && tryAgainRow === null) || (nothingLeftId !== null && nothingLeftRow === null)) {
+  const dashboardRow = dashboardId === null ? null : (rows.find((row) => row.operationId === dashboardId && (row.dashboardRefunds?.length ?? 0) > 0) ?? null);
+  if ((tryAgainId !== null && tryAgainRow === null) || (nothingLeftId !== null && nothingLeftRow === null) || (dashboardId !== null && dashboardRow === null)) {
     setTryAgainId(null);
     setNothingLeftId(null);
+    setDashboardId(null);
     setListNotice("That card refund changed, so its dialog was closed. The list is up to date.");
   }
 
@@ -362,49 +448,14 @@ export function DeadCardRefundsPanel({
                   <div className="text-xs font-medium text-warning-11">{STRIPE_MAY_HAVE_REFUNDED_WARNING}</div>
                 ) : null}
               </div>
-              {!isGroupCardRefund(row) && row.owedCents === 0 ? (
-                <ViewOnlyActionButton
-                  canEdit={canEdit}
-                  describeReason={false}
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Close the card refund for booking ${row.bookingReference} with nothing left owed`}
-                  onClick={() => openOther(setNothingLeftId, row)}
-                >
-                  Nothing left owed
-                </ViewOnlyActionButton>
-              ) : (
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {row.tryCardAgainRefusal === null ? (
-                    <ViewOnlyActionButton
-                      canEdit={canEdit}
-                      describeReason={false}
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Try the card again for the card refund on booking ${row.bookingReference}`}
-                      onClick={() => openOther(setTryAgainId, row)}
-                    >
-                      Try the card again
-                    </ViewOnlyActionButton>
-                  ) : (
-                    <p className="max-w-sm text-xs text-muted-foreground">{row.tryCardAgainRefusal}</p>
-                  )}
-                  {row.paidAnotherWayRefusal ? (
-                    <p className="max-w-sm text-xs text-muted-foreground">{row.paidAnotherWayRefusal}</p>
-                  ) : (
-                    <ViewOnlyActionButton
-                      canEdit={canEdit}
-                      describeReason={false}
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Close the card refund for booking ${row.bookingReference} as paid another way`}
-                      onClick={() => open(row)}
-                    >
-                      Paid another way
-                    </ViewOnlyActionButton>
-                  )}
-                </div>
-              )}
+              <CardRefundRowButtons
+                row={row}
+                canEdit={canEdit}
+                onPaidAnotherWay={() => open(row)}
+                onTryAgain={() => openOther(setTryAgainId, row)}
+                onNothingLeft={() => openOther(setNothingLeftId, row)}
+                onRecordRefund={() => openOther(setDashboardId, row)}
+              />
             </li>
           ))}
         </ul>
@@ -418,6 +469,12 @@ export function DeadCardRefundsPanel({
         <NothingLeftOwedDialog
           row={nothingLeftRow}
           onClose={() => setNothingLeftId(null)}
+          onDone={setListNotice}
+          focusNotice={() => listNoticeRef.current?.focus()}
+        />
+        <DashboardRefundAnswerDialog
+          row={dashboardRow}
+          onClose={() => setDashboardId(null)}
           onDone={setListNotice}
           focusNotice={() => listNoticeRef.current?.focus()}
         />

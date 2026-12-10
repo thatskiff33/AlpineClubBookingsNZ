@@ -104,6 +104,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
+      // #5535: a listed dashboard refund leaves an answer row, RESTRICT onto the payment and charge.
+      await prisma.cardRefundDashboardAnswer.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });

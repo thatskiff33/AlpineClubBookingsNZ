@@ -33,6 +33,9 @@ export const STEP_UP_OPERATIONS = [
   { file: "src/lib/card-refund-dead-row-actions.ts", exportName: "tryDeadCardRefundAgain" },
   { file: "src/lib/card-refund-dead-row-actions.ts", exportName: "closeCardRefundNothingLeftOwed" },
   { file: "src/lib/card-refund-paid-another-way.ts", exportName: "closeCardRefundPaidAnotherWay" },
+  // #5535: which dashboard refund paid a debt changes what that debt still owes.
+  { file: "src/lib/card-refund-dashboard-answer-officer.ts", exportName: "answerDashboardRefund" },
+  { file: "src/lib/card-refund-dashboard-answer-officer.ts", exportName: "undoDashboardRefundAnswer" },
   { file: "src/lib/card-refund-paid-twice.ts", exportName: "resolveCardRefundPaidTwice" },
   { file: "src/lib/manual-refund-task-resolution.ts", exportName: "resolveManualRefundTask" },
   { file: "src/lib/manual-refund-task-reopen.ts", exportName: "reopenManualRefundTask" },
@@ -136,6 +139,7 @@ export const STEP_UP_ROUTES = [
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/paid-another-way/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/paid-twice-resolved/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/nothing-left-owed/route.ts" },
+  { method: "POST", file: "src/app/api/admin/payments/card-refunds/[id]/dashboard-answer/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/reopen/route.ts" },
   { method: "POST", file: "src/app/api/admin/payments/manual-refund-tasks/[id]/reduce-by-lost-dispute/route.ts" },
