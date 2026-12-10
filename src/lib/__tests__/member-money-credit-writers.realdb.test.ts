@@ -131,6 +131,7 @@ async function clean(): Promise<void> {
   await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: [BOOKING_ID, ...m5cBookings] } } });
   await prisma.memberCredit.deleteMany({ where: credits });
   await prisma.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: [MEMBER_ID, WINNER_ID] } } });
+  await prisma.xeroSyncCursor.deleteMany({ where: { resourceType: "CREDIT_NOTE_OUTSIDE_SPEND_MIRROR" } });
   await prisma.payment.updateMany({ where: { bookingId: BOOKING_ID }, data: { xeroInvoiceId: null, creditAppliedCents: 0 } });
   await prisma.payment.deleteMany({ where: { bookingId: { in: m5cBookings } } });
   await prisma.booking.deleteMany({ where: { id: { in: m5cBookings } } });
@@ -625,6 +626,70 @@ async function clean(): Promise<void> {
     const mirrored = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: -300 }, select: { id: true } });
     expect(await creditEvents(mirrored.id)).toHaveLength(1);
     expect(await lotRemaining(MEMBER_ID, lot)).toBe(100);
+  });
+
+  /** Xero's read of note `m5c-note`, `spentCents` of its `totalCents` allocated to an invoice the app has no record of, settled. */
+  function noteEvidence(totalCents: number, spentCents: number) {
+    return {
+      creditNoteId: "m5c-note", status: spentCents >= totalCents ? "PAID" : "AUTHORISED", totalCents, remainingCents: totalCents - spentCents,
+      allocations: spentCents > 0 ? [{ invoiceId: "m5c-outside-invoice", cents: spentCents }] : [], payments: [],
+      updatedAt: new Date("2026-06-30T23:50:00.000Z"),
+    };
+  }
+
+  it("writes a mirrored outside spend down as R22 from the note's lot, undoes it as its exact reversal, and skips an undo no whole batch matches", async () => {
+    await postCharge(20_000);
+    const lot = await postedLot(1_000);
+    await prisma.memberCredit.update({ where: { id: lot }, data: { xeroCreditNoteId: "m5c-note" } });
+    const { mirrorCreditNoteOutsideSpend } = await import("@/lib/xero-credit-note-mirror");
+    const now = new Date("2026-07-01T00:00:00.000Z");
+    expect(await mirrorCreditNoteOutsideSpend(noteEvidence(1_000, 1_000), { now })).toMatchObject({ acted: true, action: "written-down", cents: 1_000 });
+    const writeDown = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: -1_000 }, select: { id: true } });
+    expect((await creditEvents(writeDown.id)).map((event) => event.kind)).toEqual(["ADJUSTMENT"]);
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(0);
+
+    // Xero shows 400 still spent: the 600 restore matches no whole batch, so it commits with no reversal.
+    expect(await mirrorCreditNoteOutsideSpend(noteEvidence(1_000, 400), { now })).toMatchObject({ acted: true, action: "restored", cents: 600 });
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(0);
+    const { listUnjournaledCreditRows } = await import("@/lib/member-money");
+    const partial = (await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).find((finding) => finding.class === "write-down-reversal");
+    expect(partial?.reason).toBe("unposted write-down");
+  });
+
+  it("restores a whole mirrored write-down as the exact reversal of its batch", async () => {
+    await postCharge(20_000);
+    const lot = await postedLot(1_000);
+    await prisma.memberCredit.update({ where: { id: lot }, data: { xeroCreditNoteId: "m5c-note" } });
+    const { mirrorCreditNoteOutsideSpend } = await import("@/lib/xero-credit-note-mirror");
+    const now = new Date("2026-07-01T00:00:00.000Z");
+    await mirrorCreditNoteOutsideSpend(noteEvidence(1_000, 700), { now });
+    expect(await mirrorCreditNoteOutsideSpend(noteEvidence(1_000, 0), { now })).toMatchObject({ acted: true, action: "restored", cents: 700 });
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(1_000);
+    const restore = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: 700, type: "ADMIN_ADJUSTMENT" }, select: { id: true } });
+    const reversals = await prisma.memberMoneyEvent.findMany({ where: { sourceKind: "CREDIT", sourceIdentity: restore.id }, select: { kind: true } });
+    expect(reversals).toEqual([{ kind: "REVERSAL" }]);
+  });
+
+  it("posts the converge's release as a give-back and then its write-down from the note's lot, both from XERO", async () => {
+    await postCharge(20_000);
+    const lot = await postedLot(1_000);
+    await prisma.memberCredit.update({ where: { id: lot }, data: { xeroCreditNoteId: "m5c-note" } });
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 600, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    await prisma.memberCreditNoteAllocation.create({ data: { memberCreditId: lot, xeroCreditNoteId: "m5c-note", appliedToBookingId: BOOKING_ID, amountCents: 600 } });
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(400);
+    const { convergeCreditNoteSpentOutsideApp } = await import("@/lib/xero-applied-credit-spent-outside-app");
+    const result = await convergeCreditNoteSpentOutsideApp({
+      bookingId: BOOKING_ID, creditNoteId: "m5c-note", requestedCents: 600,
+      xeroAllocations: [{ invoiceId: "m5c-outside-invoice", cents: 600 }], xeroPayments: [], noteTotalCents: 1_000, remainingCents: 400,
+    });
+    expect(result).toMatchObject({ converged: true, writtenDownCents: 600 });
+    const release = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: 600 }, select: { id: true } });
+    const writeDown = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: -600, type: "ADMIN_ADJUSTMENT" }, select: { id: true } });
+    const posted = async (id: string) => prisma.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.credit(id) }, select: { kind: true, origin: true } });
+    expect(await posted(release.id)).toEqual({ kind: "CREDIT_APPLICATION", origin: "XERO" });
+    expect(await posted(writeDown.id)).toEqual({ kind: "ADJUSTMENT", origin: "XERO" });
+    // Given back to the lot, then written down from it: what the journal holds is what the member can still spend.
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(400);
   });
 
   /** A member who can be merged away, with a posted opening lot of `cents`. */
