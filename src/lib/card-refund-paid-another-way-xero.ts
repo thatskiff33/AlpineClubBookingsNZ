@@ -303,8 +303,9 @@ type CardNoteCoverOperation = { idempotencyKey: string; amountCents: number; all
 /**
  * The cents a row owes for refunds Stripe failed later: all of a failed-later
  * row, or the slices recording one. #5267: all of a joiner's refund out of the
- * organiser's card that the cron reopened after Stripe failed the refund it had
- * recorded (`organiserChildRefundWasReopened`) - its card note went to the
+ * organiser's card reopened after Stripe failed the refund it had recorded (by
+ * the cron or, ALP-889, the refund-failed webhook;
+ * `organiserChildRefundWasReopened`) - its card note went to the
  * joiner's invoice while the refund counted.
  */
 function failedRefundCentsOf(operation: CardNoteCoverOperation): number {

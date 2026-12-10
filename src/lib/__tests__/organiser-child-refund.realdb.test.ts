@@ -720,6 +720,14 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         expect((await prisma.payment.findUniqueOrThrow({ where: { id: J.payment } })).refundedAmountCents).toBe(3_000);
         stripe.setStatus(refundId, "failed");
         const event = await stripe.retrieveRefund(refundId);
+        // J's is the only refund the cron reads back, so the two sessions the
+        // barrier counts are this failure's webhook and cron, nothing earlier's.
+        expect(
+          await prisma.paymentRefund.findMany({
+            where: { paymentTransactionId: null, status: { notIn: ["failed", "canceled", "succeeded"] }, payment: { booking: { organiserSettled: true } } },
+            select: { stripeRefundId: true },
+          }),
+        ).toEqual([{ stripeRefundId: refundId }]);
 
         // The barrier: a session holds lock(1), and signals once it does, until
         // both writers queue behind it, so they contend rather than run in turn.

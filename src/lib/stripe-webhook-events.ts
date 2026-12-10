@@ -6,8 +6,9 @@
  * module, so the client wizard can import it.
  *
  * `refund.failed` (#4104) tells the app that a card refund Stripe first accepted
- * as pending has failed, so it is owed again; the payments cron's read-back
- * finds one only while it is still recorded pending.
+ * has failed, so it is owed again; the payments cron's read-back finds one only
+ * while it is still recorded pending, so a joiner's refund to the organiser's
+ * card recorded as made is seen by this event alone (ALP-889).
  *
  * The four `charge.dispute.*` events (#4911, `INV-PAY-154`) record a
  * cardholder's dispute, alert Finance, and hold the capture's refunds and
