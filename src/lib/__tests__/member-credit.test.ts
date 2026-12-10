@@ -69,7 +69,7 @@ vi.mock("@/lib/prisma", () => ({
 const mockSyncBookingLedgerCredits = vi.fn().mockResolvedValue(undefined);
 // #4517 (M5c): approval resolves the journal itself; inactive here, so every credit door posts nothing.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/member-money/doors")>()),
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "unit test" }),
 }));
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({

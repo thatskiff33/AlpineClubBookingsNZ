@@ -1234,6 +1234,18 @@ holding one of that member's bookings makes the owner move wait, so its charge
 is in the balances read; a door after it reads the survivor. The transfer posts
 no revenue, so it needs no `lock(1)`, which merge deliberately does not take.
 
+M5c delivered member credit. Merge tries both members' credit-ledger keys,
+sorted, first in each participant attempt and never waits on them: a busy key
+rolls the attempt back to its savepoint, keys and moves together, and merge
+retries within its budget, else refuses (`merge_credit_ledger_busy`). After the
+receivable transfer, `postMemberCreditMergeTransfer` moves what the journal
+holds on each lot whose `MemberCredit` row moved: Dr Credit on the merged-away
+member, Cr Credit on the survivor, the same lot, under
+`memberMoneyEventKeys.mergeCredit`. Its legs name no booking (a departure from
+ALP-594's note): a survivor credit tagged with a restore lot's booking would
+lift the survivor's per-booking credit net above zero, which `INV-MONEY-055`
+refuses. Posted applications stay on the merged-away member.
+
 M4b gives the survivor CHARGE successors, but not inside merge: merge holds no
 Payment row, so it could size a successor from application state that misses
 a collection committing beside it. The survivor's first collection posts them
@@ -1505,7 +1517,7 @@ name theirs, so a booking's credit legs net to what is still applied to it and
 a give-back or restore can never return more. The store refuses a credit leg
 with no booking in an application, a restore or any batch reversing an
 application, and credit put on a lot by any kind but a grant, an application,
-a restore or a reversal (M5c's merge adds `TRANSFER`). A restore is a
+a restore, a reversal or a member merge's `TRANSFER` (M5c). A restore is a
 `CREDIT_RESTORE` on a new lot, linked to each applying row it restores, never a
 give-back row (`INV-MONEY-055`); the link records where the credit came from,
 and the booking cap bounds the amount. Reversing a restore leaves those links,
@@ -1546,7 +1558,39 @@ names the merged-away member, so an application whose charge names another
 debtor or has a successor, and a give-back over another member's posted
 application, are skipped too (`merged member`); a restore asks the store's
 own link rule and skips where it would refuse. Nothing already written is back-posted.
-Officer grants, outside spend, Xero repairs and member merge stay for M5c.
+
+### M5c remaining credit writers
+
+M5c (#4517 PR 3) posts the writers M5b left, through new doors in
+`credit-posting.ts`; each skips, never refuses, so the credit write commits.
+
+- An officer's approved grant (`reviewAdminAdjustmentRequest`) is R11, funded
+  as the request says: goodwill, the member's own money in its receipt account,
+  or a converted Xero overpayment, debited to `CONVERTED_CREDIT_FUNDING_ACCOUNT`
+  (`EXTERNAL_CONTROL`). No design row names that account; it is the M5c lane's
+  choice, re-mappable through the one constant.
+- An approved deduction posts each reserve row from the lots it came from: a
+  noted line's source lot, a converted document's lots, or the other lots in
+  `CREDIT_LOT_USE_ORDER`. R11 says a debit "posts the approved write-down
+  against its documented counterpart" and names no account, so
+  `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT` (`GOODWILL`) is the lane's choice too.
+- A cancelled deduction, an undone outside spend and an own-money withdrawal
+  reverse whole posted batches, sourced to the undoing row
+  (`reverses:<row>`); a deduction restore row so sourced is not an unposted
+  lot. An undo no whole batch matches skips (`unposted write-down`,
+  `partial un-spend`).
+- R22: the converge gives the booking's application back (R10, origin XERO),
+  then writes the note's lot down, only if that give-back posted; the mirror
+  writes down and undoes the same lot. Xero repairs post a negative row as an
+  application and a positive one as a give-back, origin XERO.
+- Member merge: the D4 credit transfer below.
+
+After a merge the survivor's applications from moved, posted lots, on bookings
+whose charge names the survivor, post, and so do their give-backs. Open
+applications from before the merge and their give-backs, bookings whose charge
+names the merged-away member or has a successor, restores of the merged-away
+member's applications, and moved lots the journal never saw stay skipped for
+M9 (`merged member`, `older unposted lot`).
 
 ## 11. Proposed children, in shipping order
 
