@@ -56,6 +56,16 @@ const STUB_TARGETS: Record<string, string> = {
   "display-settings": "display-devices",
 };
 
+/**
+ * Whether `text` gives `address` as a whole URL path: not inside a source path
+ * such as `src/app/(admin)/admin/system/...`, and not as the prefix of a
+ * longer path.
+ */
+function givesAddress(text: string, address: string): boolean {
+  const escaped = address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w/)-])${escaped}(?![\\w-]|/\\w)`).test(text);
+}
+
 const hubLabel = (key: string) => ADMIN_HUBS.find((hub) => hub.key === key)?.label;
 const screenPaths = new Set(
   [...SCREEN_MAP.matchAll(/^Screen: `(\/admin\/[^`]+)`\./gm)].map((match) => match[1]),
@@ -117,7 +127,7 @@ describe("admin areas at their hub addresses (#4813)", () => {
           ? ADMIN_PAGES.find((candidate) => candidate.id === STUB_TARGETS[entry.id])
           : entry;
       const { hubPath } = page ?? entry;
-      return read(link[1]).includes(hubPath) ? [] : [`${area}: ${link[1]} never gives ${hubPath}`];
+      return givesAddress(read(link[1]), hubPath) ? [] : [`${area}: ${link[1]} never gives ${hubPath}`];
     });
     expect(missing).toEqual([]);
   });

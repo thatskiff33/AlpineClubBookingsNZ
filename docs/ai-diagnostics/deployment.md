@@ -2,7 +2,8 @@
 
 How a deployment turns AI Diagnostics on, and what it must provision first. AI
 Diagnostics is an **optional, admin-only, default-off** module (epic
-[#2369](README.md)).
+[#2369](README.md)). Once it is on, find it at **Admin → Help & system → AI
+Diagnostics** (`/admin/system/ai-diagnostics`).
 
 This guide covers what has landed: the module flag, the dedicated Anthropic
 credential, the monthly budget and limits (AID-2, #2371), the dedicated
