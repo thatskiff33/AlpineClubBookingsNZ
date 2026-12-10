@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { memberMoneyEventKeys, MemberMoneyPlanError } from "@/lib/member-money";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import {
@@ -61,6 +62,7 @@ interface CreditRow {
   memberId: string;
   amountCents: number;
   type: string;
+  description: string;
   openingCreditBatchId: string | null;
   openingCreditBatch: { reversedAt: Date | null } | null;
   restoredFromBookingId: string | null;
@@ -165,7 +167,7 @@ const db = {
 
 function credit(row: Partial<CreditRow> & Pick<CreditRow, "id" | "memberId" | "amountCents" | "type">): CreditRow {
   return {
-    openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
+    description: "", openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
     appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, ageUpAdjustment: null, ...row,
   };
 }
@@ -406,6 +408,11 @@ describe("the unjournaled credit census", () => {
       credit({ id: "restore-none", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", restoredFromBookingId: "b-re-empty" }),
       credit({ id: "restore-applied", memberId: "m1", amountCents: -40, type: "BOOKING_APPLIED", appliedToBookingId: "b-re-ok" }),
       credit({ id: "restore-ok", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", restoredFromBookingId: "b-re-ok" }),
+      // #3879: a restore written before the marker existed is still a restore, found through its source booking.
+      credit({ id: "restore-pre-marker", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", sourceBookingId: "b-re-ok",
+        description: `${RESTORED_CREDIT_PREFIX} b-re-ok` }),
+      credit({ id: "restore-pre-marker-none", memberId: "m1", amountCents: 40, type: "CANCELLATION_REFUND", sourceBookingId: "b-re-empty",
+        description: `${RESTORED_CREDIT_PREFIX} b-re-empty` }),
     );
     state.events.push(applicationEvent("gb-row", "b-gb-ok", [openApp("gb-app", "b-gb-ok", 1_000)]));
     state.events.push(applicationEvent("restore-applied", "b-re-ok", []));
@@ -430,6 +437,8 @@ describe("the unjournaled credit census", () => {
       ["gb-ok", "give-back", "unposted grant"],
       ["restore-none", "restore", "unrestorable link"],
       ["restore-ok", "restore", "unposted grant"],
+      ["restore-pre-marker", "restore", "unposted grant"],
+      ["restore-pre-marker-none", "restore", "unrestorable link"],
     ]);
   });
 });

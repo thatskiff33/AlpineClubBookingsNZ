@@ -272,6 +272,29 @@ account:
    left off. Until that capture those names are unverified, and the operator
    copy (`DEPLOYMENT.md`, the Stripe setup wizard) names the resources, not the
    permissions.
+   For the Stripe fee and payout poster's Xero shapes (#4997), in the same
+   demo company: a Spend Money from a bank account with one line carrying an
+   explicit tax amount, a Receive Money, and a bank transfer between two bank
+   accounts, each with a reference; Xero's answer to deleting or voiding that
+   transfer; and, after setting a lock date, Xero's refusal of a Spend Money and
+   of a transfer dated on it. Send one create twice under the same
+   `Idempotency-Key` with a different date, and save that answer
+   (`reusedKeyError`). Resend a request refused for the lock under the same
+   key after clearing the lock, and record whether Xero creates it or replays
+   the refusal. Look each document up with `where=Reference=="…"` and record
+   whether the BankTransfers endpoint honours that filter, whether
+   BankTransactions' filter is case-sensitive and returns every match without
+   a `page` parameter, and whether a deleted or voided Spend Money and a
+   deleted transfer (`includeDeleted=true`) are listed. Record, in the PR, the exact scope Xero granted
+   (`accounting.banktransactions` expected, for transfers too), whether Xero
+   refuses a connect asking for a scope the developer app does not allow,
+   whether the
+   own-money receipt's receive overpayment (#5527) is refused without it,
+   whether a line keeps a tax amount a cent away from Xero's own rounding,
+   whether Xero trims a reference, the reference length limits, and whether
+   the access token's `scope` claim lists the grant (`xero-granted-scopes.ts`
+   reads it). Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
+   `reusedKeyError` are synthetic, and the refusal wording is invented.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.
