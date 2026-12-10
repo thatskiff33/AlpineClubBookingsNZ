@@ -14,7 +14,6 @@
  * (`xero-credit-note-correction.ts`, `bank-refund-void-answer.ts`) or none;
  * new ones use this.
  */
-// eslint-disable-next-line no-control-regex -- the control characters are what is refused
 const UNSAFE = /["\\\u0000-\u001f\u007f]/;
 
 /** Why `value` cannot be matched exactly in a `where` clause, or null when it can. */
