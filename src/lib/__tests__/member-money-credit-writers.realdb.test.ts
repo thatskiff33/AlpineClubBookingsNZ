@@ -125,13 +125,14 @@ async function clean(): Promise<void> {
   // #4234: the age-up grant queues its Xero credit note; a later suite's outbox processor refuses a leaked row.
   const creditIds = (await prisma.memberCredit.findMany({ where: credits, select: { id: true } })).map((row) => row.id);
   await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: creditIds } } });
-  await prisma.adminCreditDeductionCorrectionLine.deleteMany({ where: { correction: { memberId: { in: [MEMBER_ID, WINNER_ID] } } } });
-  await prisma.adminCreditDeductionCorrection.deleteMany({ where: { memberId: { in: [MEMBER_ID, WINNER_ID] } } });
-  await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "AdminCreditDeductionCorrection" } });
+  const corrections = (await prisma.adminCreditDeductionCorrection.findMany({ where: { memberId: { in: [MEMBER_ID, WINNER_ID] } }, select: { id: true } })).map((row) => row.id);
+  await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "AdminCreditDeductionCorrection", localId: { in: corrections } } });
+  await prisma.adminCreditDeductionCorrectionLine.deleteMany({ where: { correctionId: { in: corrections } } });
+  await prisma.adminCreditDeductionCorrection.deleteMany({ where: { id: { in: corrections } } });
   await prisma.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: [BOOKING_ID, ...m5cBookings] } } });
   await prisma.memberCredit.deleteMany({ where: credits });
   await prisma.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: [MEMBER_ID, WINNER_ID] } } });
-  await prisma.xeroSyncCursor.deleteMany({ where: { resourceType: "CREDIT_NOTE_OUTSIDE_SPEND_MIRROR" } });
+  await prisma.xeroSyncCursor.deleteMany({ where: { resourceType: "CREDIT_NOTE_OUTSIDE_SPEND_MIRROR", scope: { contains: "m5c-note" } } });
   await prisma.payment.updateMany({ where: { bookingId: BOOKING_ID }, data: { xeroInvoiceId: null, creditAppliedCents: 0 } });
   await prisma.payment.deleteMany({ where: { bookingId: { in: m5cBookings } } });
   await prisma.booking.deleteMany({ where: { id: { in: m5cBookings } } });
@@ -651,9 +652,10 @@ async function clean(): Promise<void> {
     // Xero shows 400 still spent: the 600 restore matches no whole batch, so it commits with no reversal.
     expect(await mirrorCreditNoteOutsideSpend(noteEvidence(1_000, 400), { now })).toMatchObject({ acted: true, action: "restored", cents: 600 });
     expect(await lotRemaining(MEMBER_ID, lot)).toBe(0);
+    const restore = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: 600, type: "ADMIN_ADJUSTMENT" }, select: { id: true } });
     const { listUnjournaledCreditRows } = await import("@/lib/member-money");
-    const partial = (await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).find((finding) => finding.class === "write-down-reversal");
-    expect(partial?.reason).toBe("unposted write-down");
+    const partial = (await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).find((finding) => finding.creditId === restore.id);
+    expect(partial).toMatchObject({ class: "write-down-reversal", reason: "unposted write-down" });
   });
 
   it("restores a whole mirrored write-down as the exact reversal of its batch", async () => {
