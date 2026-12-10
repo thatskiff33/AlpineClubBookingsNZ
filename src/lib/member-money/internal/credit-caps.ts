@@ -18,7 +18,7 @@ import { MemberMoneyPlanError, type BuiltBatch } from "./plan";
  * - C5 per booking (`INV-MONEY-055`): a booking's credit legs, debits less credits, never below zero, so a
  *   give-back or a restore never returns more credit than was applied to it. Every credit leg of an application,
  *   a restore or a batch reversing an application names its booking, so none escapes that sum.
- * - Only a grant, an application (its give-back), a restore or a reversal puts credit on a lot.
+ * - Only a grant, an application (its give-back), a restore, a reversal or a merge's transfer puts credit on a lot.
  * - A grant or restore credits a new lot: one with no posted line yet, so one row never creates its lot twice.
  * - Any batch with credit legs and applications: each lot's debits equal what its collect legs apply, and each
  *   lot's credits equal what it releases of applications that lot paid (a give-back returns credit only to the
@@ -48,8 +48,11 @@ type CreditFinding = (typeof MEMBER_CREDIT_FINDING)[keyof typeof MEMBER_CREDIT_F
 const CREDIT_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE"];
 /** The kinds whose every MEMBER_CREDIT line names its booking (`INV-MONEY-055`). */
 const BOOKED_CREDIT_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_APPLICATION", "CREDIT_RESTORE"];
-/** The kinds that may put credit on a lot (a CREDIT-side MEMBER_CREDIT line). M5c's credit merge adds TRANSFER. */
-const CREDIT_RAISING_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE", "REVERSAL"];
+/**
+ * The kinds that may put credit on a lot (a CREDIT-side MEMBER_CREDIT line). M5c's credit merge transfer (D4) is a
+ * TRANSFER: it credits the survivor's lot with what it debits from the merged-away member's same lot.
+ */
+const CREDIT_RAISING_KINDS: readonly MemberMoneyEventKind[] = ["CREDIT_GRANT", "CREDIT_APPLICATION", "CREDIT_RESTORE", "REVERSAL", "TRANSFER"];
 
 const signedCredit = (line: { side: MemberMoneySide; amountCents: number }) => (line.side === "CREDIT" ? line.amountCents : -line.amountCents);
 
@@ -85,7 +88,7 @@ export function creditBatchShapeProblems(shape: CreditBatchShape): CreditRulePro
     shapeProblem("every member-credit line of a credit application, a restore or a batch reversing an application names its booking");
   }
   if (shape.raisingCreditLines > 0 && !CREDIT_RAISING_KINDS.includes(shape.kind)) {
-    shapeProblem("only a credit grant, a credit application's give-back, a restore or a reversal puts credit on a lot");
+    shapeProblem("only a credit grant, a credit application's give-back, a restore, a reversal or a member merge's transfer puts credit on a lot");
   }
   if (shape.kind === "CREDIT_RESTORE") {
     if (shape.restoreLinks === 0) {

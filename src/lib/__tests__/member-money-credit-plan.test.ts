@@ -1,5 +1,5 @@
 /**
- * The member-credit posting plans (#4517, Ledger M5a; design R09, R10, R11, R22). Pure: each plan is built into a
+ * The member-credit posting plans (#4517, Ledger M5a and M5c; design R09, R10, R11, R22, D4). Pure: each plan is built into a
  * batch here, so a plan the builder would refuse fails this file, not a door. What the store and PostgreSQL then
  * accept (lot caps, the member key, restore links) is `member-money-credit.realdb.test.ts`.
  */
@@ -7,11 +7,15 @@ import { describe, expect, it } from "vitest";
 import { OWN_MONEY_RECEIPT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
 import { memberMoneyEventKeys, MemberMoneyPlanError, type MemberMoneyPlan } from "@/lib/member-money";
 import {
+  CONVERTED_CREDIT_FUNDING_ACCOUNT,
+  CREDIT_DEDUCTION_COUNTERPART_ACCOUNT,
   CREDIT_RESTORE_LINK_VERSION,
   OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT,
   planCreditApplication,
+  planCreditDeduction,
   planCreditGiveBack,
   planCreditGrant,
+  planCreditMergeTransfer,
   planCreditOutsideSpend,
   planCreditRestore,
   type CreditApproval,
@@ -104,7 +108,7 @@ describe("R09 and R11 grants", () => {
       approval: undefined as never, funding: { kind: "GOODWILL" } }))).toHaveLength(1);
     expect(refusal(() => planCreditGrant({ ...common, rule: "R11", memberCreditId: "c5", cents: 100, approval,
       funding: { kind: "OWN_MONEY", receiptAccount: "PETTY_CASH" as never } }))).toEqual([
-      "an R11 grant is funded by goodwill or by the member's own money, in a known receipt account",
+      "an R11 grant is funded by goodwill, by the member's own money in a known receipt account, or by a converted Xero document",
     ]);
   });
 });
@@ -192,5 +196,36 @@ describe("R22 outside spend and keys", () => {
       .toEqual(["credit:c1", "credit-restore:r1", "merge-credit:m1:m2"]);
     expect(() => memberMoneyEventKeys.credit("a:b")).toThrow();
     expect(() => memberMoneyEventKeys.mergeCredit("m1", "")).toThrow();
+  });
+});
+
+describe("M5c: R11 conversion and deduction, and the merge's credit transfer (#4517)", () => {
+  it("funds a converted Xero document's grant from its one constant, never revenue", () => {
+    expect(legs(planCreditGrant({ ...common, origin: "OFFICER", rule: "R11", memberCreditId: "conv", cents: 700, approval, funding: { kind: "CONVERTED" } })))
+      .toEqual([[CONVERTED_CREDIT_FUNDING_ACCOUNT, "DEBIT", 700, null, null], ["MEMBER_CREDIT", "CREDIT", 700, "conv", null]]);
+  });
+
+  it("writes a deduction down from the caller's slices against its counterpart, unbooked, and needs a person's approval", () => {
+    const plan = planCreditDeduction({ ...common, origin: "OFFICER", memberCreditId: "d1", approval,
+      slices: [{ creditLotId: "lot-b", cents: 200 }, { creditLotId: "lot-a", cents: 50 }] });
+    expect(plan).toMatchObject({ kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.credit("d1"), actorMemberId: "treasurer-1" });
+    expect(legs(plan)).toEqual([
+      ["MEMBER_CREDIT", "DEBIT", 200, "lot-b", null], [CREDIT_DEDUCTION_COUNTERPART_ACCOUNT, "CREDIT", 200, null, null],
+      ["MEMBER_CREDIT", "DEBIT", 50, "lot-a", null], [CREDIT_DEDUCTION_COUNTERPART_ACCOUNT, "CREDIT", 50, null, null],
+    ]);
+    expect(refusal(() => planCreditDeduction({ ...common, origin: "OFFICER", memberCreditId: "d1", approval: { ...approval, requesterId: "" },
+      slices: [{ creditLotId: "lot-a", cents: 1 }] }))).toEqual(["an R11 deduction needs its approval: the request, its requester, its approver and the reason"]);
+  });
+
+  it("moves each lot's remaining from the merged-away member to the survivor on the same lot, with no booking, once per merge", () => {
+    const plan = planCreditMergeTransfer({ fromMemberId: "loser", toMemberId: "winner", actorMemberId: "officer",
+      lots: [{ creditLotId: "lot-a", cents: 300 }, { creditLotId: "lot-b", cents: 0 }] });
+    if (!plan || plan.kind === "ZERO") throw new Error("expected a transfer");
+    expect(plan).toMatchObject({ kind: "TRANSFER", origin: "OFFICER", eventKey: memberMoneyEventKeys.mergeCredit("loser", "winner") });
+    expect(buildMemberMoneyBatch(context, plan).lines.map(({ side, memberId, creditLotId, bookingId, amountCents }) => [side, memberId, creditLotId, bookingId, amountCents]))
+      .toEqual([["DEBIT", "loser", "lot-a", null, 300], ["CREDIT", "winner", "lot-a", null, 300]]);
+    expect(planCreditMergeTransfer({ fromMemberId: "loser", toMemberId: "winner", actorMemberId: "officer", lots: [] })).toBeNull();
+    expect(refusal(() => planCreditMergeTransfer({ fromMemberId: "same", toMemberId: "same", actorMemberId: "officer", lots: [] })))
+      .toEqual(["a credit merge transfer names two different members and the officer who merged them"]);
   });
 });

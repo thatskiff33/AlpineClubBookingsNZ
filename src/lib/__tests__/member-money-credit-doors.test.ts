@@ -1,5 +1,5 @@
 /**
- * The credit doors on a fake store (#4517, M5b). The money-coverage shards do not run the
+ * The credit doors on a fake store (#4517, M5b and M5c). The money-coverage shards do not run the
  * PostgreSQL suites, so these tests are what covers the doors there: a post happens once,
  * a skip leaves the event key unused, and a cap refusal is not caught.
  * What PostgreSQL stores is `member-money-credit-writers.realdb.test.ts`.
@@ -11,10 +11,15 @@ import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-mo
 import {
   listUnjournaledCreditRows,
   postMemberCreditApplication,
+  postMemberCreditDeduction,
   postMemberCreditGiveBack,
   postMemberCreditGrant,
   postMemberCreditGrantReversal,
+  postMemberCreditMergeTransfer,
+  postMemberCreditOutsideSpend,
+  postMemberCreditOutsideSpendUndo,
   postMemberCreditRestore,
+  postMemberCreditWriteDownReversal,
   lockUnjournaledCreditApplicationMembers,
   postUnjournaledBookingCreditApplications,
 } from "@/lib/member-money/internal/credit-posting";
@@ -28,6 +33,8 @@ const state = vi.hoisted(() => ({
   lines: [] as MoneyLine[],
   obligations: new Map<string, { id: string; debtorKind: string; memberId: string | null }>(),
   bookings: new Map<string, { lodgeId: string }>(),
+  sourceLinks: [] as Array<{ sourceKind: string; sourceId: string; sourceVersion: string }>,
+  writeDowns: [] as WriteDownLine[],
 }));
 
 vi.mock("@/lib/member-money/internal/post", async (importOriginal) => ({
@@ -68,7 +75,22 @@ interface CreditRow {
   appliedToBookingId: string | null;
   sourceBookingId: string | null;
   outsideSpendConvergedAt: Date | null;
+  requestedById: string | null;
+  approvedById: string | null;
+  xeroCreditNoteId: string | null;
+  xeroCashCreditId: string | null;
   ageUpAdjustment: { id: string } | null;
+}
+
+/** A posted R22 write-down line, as the undo door reads it. */
+interface WriteDownLine {
+  account: string;
+  side: string;
+  memberId: string;
+  creditLotId: string;
+  amountCents: number;
+  evidence: { rule: string };
+  journal: { id: string; reversedBy: null | { id: string }; event: { kind: string; eventKey: string; recordedAt: Date }; lines: Array<{ id: string }> };
 }
 
 interface Application {
@@ -135,7 +157,9 @@ const db = {
     findFirst: async ({ where }: { where: { obligationKey: { startsWith: string } } }) =>
       [...state.obligations.entries()].find(([key]) => key.startsWith(where.obligationKey.startsWith))?.[1] ?? null,
   },
-  memberMoneySourceLink: { findMany: async () => [] },
+  memberMoneySourceLink: {
+    findMany: async ({ where }: { where: unknown }) => state.sourceLinks.filter((link) => rowMatches(link, where)),
+  },
   booking: {
     findUnique: async ({ where }: { where: { id: string } }) => state.bookings.get(where.id) ?? null,
   },
@@ -150,6 +174,7 @@ const db = {
       }
       return [...groups.values()].map((group) => ({ creditLotId: group.creditLotId, side: group.side, _sum: { amountCents: group.amountCents } }));
     },
+    findMany: async ({ where }: { where: unknown }) => state.writeDowns.filter((line) => rowMatches(line, where)),
   },
   memberMoneyEvent: {
     findMany: async ({ where, select }: { where: { eventKey: { in: string[] } }; select?: Parameters<typeof projectEvent>[1] }) => {
@@ -166,7 +191,8 @@ const db = {
 function credit(row: Partial<CreditRow> & Pick<CreditRow, "id" | "memberId" | "amountCents" | "type">): CreditRow {
   return {
     openingCreditBatchId: null, openingCreditBatch: null, restoredFromBookingId: null, approvalRequestId: null,
-    appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, ageUpAdjustment: null, ...row,
+    appliedToBookingId: null, sourceBookingId: null, outsideSpendConvergedAt: null, requestedById: null, approvedById: null,
+    xeroCreditNoteId: null, xeroCashCreditId: null, ageUpAdjustment: null, ...row,
   };
 }
 
@@ -202,6 +228,8 @@ beforeEach(() => {
   state.lines.length = 0;
   state.obligations.clear();
   state.bookings.clear();
+  state.sourceLinks.length = 0;
+  state.writeDowns.length = 0;
   posted.mockReset();
   reversed.mockReset();
   locked.mockReset();
@@ -392,6 +420,10 @@ describe("the unjournaled credit census", () => {
       credit({ id: "grant-plain", memberId: "m1", amountCents: 100, type: "CANCELLATION_REFUND" }),
       credit({ id: "apply-none", memberId: "m1", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "b-none" }),
       credit({ id: "later", memberId: "m1", amountCents: 100, type: "ADMIN_ADJUSTMENT" }),
+      credit({ id: "deducted", memberId: "m1", amountCents: -100_000, type: "ADMIN_ADJUSTMENT", requestedById: "officer-1", approvedById: "treasurer-1" }),
+      credit({ id: "cancelled", memberId: "m1", amountCents: 70, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1" }),
+      credit({ id: "undone", memberId: "m1", amountCents: 60, type: "ADMIN_ADJUSTMENT", outsideSpendConvergedAt: new Date("2026-07-01T00:00:00.000Z") }),
+      credit({ id: "reversed-by-link", memberId: "m1", amountCents: 30, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1" }),
       credit({ id: "zero-applied", memberId: "m1", amountCents: 0, type: "BOOKING_APPLIED" }),
       credit({ id: "age", memberId: "m1", amountCents: 80, type: "ADMIN_ADJUSTMENT", ageUpAdjustment: { id: "adj" } }),
       credit({ id: "open-pos", memberId: "m1", amountCents: 50, type: "ADMIN_ADJUSTMENT", openingCreditBatchId: "batch-live", openingCreditBatch: { reversedAt: null } }),
@@ -409,6 +441,7 @@ describe("the unjournaled credit census", () => {
     );
     state.events.push(applicationEvent("gb-row", "b-gb-ok", [openApp("gb-app", "b-gb-ok", 1_000)]));
     state.events.push(applicationEvent("restore-applied", "b-re-ok", []));
+    state.sourceLinks.push({ sourceKind: "CREDIT", sourceId: "reversed-by-link", sourceVersion: "reverses:deducted-earlier" });
     state.events.push(
       { eventKey: memberMoneyEventKeys.credit("rev-pos"), kind: "CREDIT_GRANT", origin: "OFFICER", journal: { id: "j-rev", reversedBy: { id: "reversal" }, applications: [], lines: [] } },
       { eventKey: memberMoneyEventKeys.credit("posted-row"), kind: "CREDIT_GRANT", origin: "APP", journal: { id: "j-posted", reversedBy: null, applications: [], lines: [] } },
@@ -421,8 +454,11 @@ describe("the unjournaled credit census", () => {
       ["grant-held", "grant", "unposted grant"],
       ["grant-plain", "grant", "unposted grant"],
       ["apply-none", "application", "no charge obligation"],
-      ["later", "later", "unposted grant"],
-      ["zero-applied", "later", "unposted grant"],
+      ["later", "officer-grant", "unposted grant"],
+      ["deducted", "write-down", "over remaining"],
+      ["cancelled", "write-down-reversal", "unposted write-down"],
+      ["undone", "write-down-reversal", "unposted write-down"],
+      ["zero-applied", "application", "unposted grant"],
       ["age", "age-up", "unposted grant"],
       ["open-pos", "opening", "unposted grant"],
       ["open-neg", "opening", "unposted grant"],
@@ -431,5 +467,116 @@ describe("the unjournaled credit census", () => {
       ["restore-none", "restore", "unrestorable link"],
       ["restore-ok", "restore", "unposted grant"],
     ]);
+  });
+});
+
+describe("M5c credit doors (#4517)", () => {
+  it("posts an officer's grant from goodwill, own money or a converted document, as OFFICER", async () => {
+    await postMemberCreditGrant(db, journal, { rule: "R11", classification: "officer", approval: officer, memberId: "m1", memberCreditId: "g1", cents: 500, reason: "goodwill" });
+    await postMemberCreditGrant(db, journal, { rule: "R11", classification: "own-money", receiptAccount: "STRIPE_BANK", approval: officer, memberId: "m1", memberCreditId: "g2", cents: 500, reason: "own" });
+    await postMemberCreditGrant(db, journal, { rule: "R11", classification: "conversion", approval: officer, memberId: "m1", memberCreditId: "g3", cents: 500, reason: "converted" });
+    const debits = posted.mock.calls.map(([, , plan]) => plan.kind !== "ZERO" && plan.legs.find((leg) => leg.side === "DEBIT")?.account);
+    expect(debits).toEqual(["GOODWILL", "STRIPE_CLEARING", "EXTERNAL_CONTROL"]);
+    expect(posted.mock.calls.map(([, , plan]) => plan.origin)).toEqual(["OFFICER", "OFFICER", "OFFICER"]);
+  });
+
+  it("writes an outside spend down from its lot, and skips when that lot holds less in the journal", async () => {
+    lot("m1", "lot-note", 300);
+    expect(await postMemberCreditOutsideSpend(db, journal, { memberId: "m1", memberCreditId: "w1", creditLotId: "lot-note", cents: 301, reason: "spent" })).toBe("over remaining");
+    expect(posted).not.toHaveBeenCalled();
+    expect(await postMemberCreditOutsideSpend(db, journal, { memberId: "m1", memberCreditId: "w1", creditLotId: "lot-note", cents: 300, reason: "spent" })).toBeNull();
+    expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "ADJUSTMENT", origin: "XERO", eventKey: "credit:w1",
+      legs: [{ account: "MEMBER_CREDIT", side: "DEBIT", creditLotId: "lot-note", amountCents: 300 }, { account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: 300 }] });
+  });
+
+  it("slices a deduction from the lots its row names: a noted lot, a converted document's lots, or the other lots in use order", async () => {
+    lot("m1", "noted", 400);
+    state.credits[state.credits.length - 1]!.xeroCreditNoteId = "note-1";
+    lot("m1", "cash", 300);
+    state.credits[state.credits.length - 1]!.xeroCashCreditId = "cash-1";
+    lot("m1", "plain-a", 100);
+    lot("m1", "plain-b", 500);
+    const input = { memberId: "m1", approval: officer, reason: "deducted" };
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d1", cents: 250, lots: { kind: "noteless" } })).toBeNull();
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d2", cents: 300, lots: { kind: "cash", xeroCashCreditId: "cash-1" } })).toBeNull();
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d3", cents: 400, lots: { kind: "lot", creditLotId: "noted" } })).toBeNull();
+    const slices = posted.mock.calls.map(([, , plan]) => plan.kind !== "ZERO" && plan.legs.filter((leg) => leg.account === "MEMBER_CREDIT").map((leg) => [leg.creditLotId, leg.type === "amount" ? leg.amountCents : 0]));
+    expect(slices).toEqual([[["plain-a", 100], ["plain-b", 150]], [["cash", 300]], [["noted", 400]]]);
+    expect(posted.mock.calls.every(([, , plan]) => plan.kind !== "ZERO" && plan.legs.some((leg) => leg.account === "GOODWILL" && leg.side === "CREDIT"))).toBe(true);
+    posted.mockClear();
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d4", cents: 401, lots: { kind: "lot", creditLotId: "noted" } })).toBe("over remaining");
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it("walks past a restore row the journal carries by its reversal, instead of blocking on it as an unposted lot", async () => {
+    state.credits.push(credit({ id: "restored-row", memberId: "m1", amountCents: 200, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1" }));
+    lot("m1", "newer", 500);
+    expect(await postMemberCreditDeduction(db, journal, { memberId: "m1", memberCreditId: "d1", cents: 100, lots: { kind: "noteless" }, approval: officer, reason: "r" })).toBe("older unposted lot");
+    state.sourceLinks.push({ sourceKind: "CREDIT", sourceId: "restored-row", sourceVersion: "reverses:d0" });
+    expect(await postMemberCreditDeduction(db, journal, { memberId: "m1", memberCreditId: "d1", cents: 100, lots: { kind: "noteless" }, approval: officer, reason: "r" })).toBeNull();
+  });
+
+  it("reverses every named write-down whole, or none when one was never posted", async () => {
+    state.events.push(
+      { eventKey: memberMoneyEventKeys.credit("down-1"), kind: "ADJUSTMENT", origin: "OFFICER", journal: { id: "j-down-1", reversedBy: null, applications: [], lines: [] } },
+      { eventKey: memberMoneyEventKeys.credit("down-2"), kind: "ADJUSTMENT", origin: "OFFICER", journal: { id: "j-down-2", reversedBy: { id: "earlier" }, applications: [], lines: [] } },
+    );
+    const input = { restoreRowId: "restore", reason: "cancelled", origin: "OFFICER" as const };
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDownRowIds: ["down-1", "never"] })).toBe("unposted write-down");
+    expect(reversed).not.toHaveBeenCalled();
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDownRowIds: ["down-1", "down-2"] })).toBeNull();
+    expect(reversed.mock.calls.map(([, , plan]) => [plan.reversesJournalId, plan.source])).toEqual([
+      ["j-down-1", { kind: "CREDIT", id: "restore", version: "reverses:down-1" }],
+    ]);
+  });
+
+  it("undoes an outside spend only from whole R22 batches, newest first, that add up exactly", async () => {
+    const batch = (id: string, cents: number, at: string): WriteDownLine => ({
+      account: "MEMBER_CREDIT", side: "DEBIT", memberId: "m1", creditLotId: "lot-note", amountCents: cents, evidence: { rule: "R22" },
+      journal: { id, reversedBy: null, event: { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.credit(`row-${id}`), recordedAt: new Date(at) }, lines: [{ id: `${id}-line` }] },
+    });
+    state.writeDowns.push(batch("old", 100, "2026-07-01T00:00:00.000Z"), batch("new", 50, "2026-07-02T00:00:00.000Z"));
+    const input = { memberId: "m1", restoreRowId: "restore", creditLotId: "lot-note", reason: "undone" };
+    expect(await postMemberCreditOutsideSpendUndo(db, journal, { ...input, cents: 120 })).toBe("partial un-spend");
+    expect(await postMemberCreditOutsideSpendUndo(db, journal, { ...input, cents: 100 })).toBe("partial un-spend");
+    expect(reversed).not.toHaveBeenCalled();
+    expect(await postMemberCreditOutsideSpendUndo(db, journal, { ...input, cents: 50 })).toBeNull();
+    expect(await postMemberCreditOutsideSpendUndo(db, journal, { ...input, cents: 150 })).toBeNull();
+    expect(reversed.mock.calls.map(([, , plan]) => plan.reversesJournalId)).toEqual(["new", "new", "old"]);
+    expect(reversed.mock.calls[2]![2].source).toEqual({ kind: "CREDIT", id: "restore", version: "reverses:row-old" });
+  });
+
+  it("moves each lot the merged-away member still holds and whose row the survivor now owns, and nothing else", async () => {
+    state.credits.push(
+      credit({ id: "moved", memberId: "winner", amountCents: 900, type: "CANCELLATION_REFUND" }),
+      credit({ id: "spent", memberId: "winner", amountCents: 300, type: "CANCELLATION_REFUND" }),
+      credit({ id: "not-moved", memberId: "someone", amountCents: 300, type: "CANCELLATION_REFUND" }),
+    );
+    state.lines.push(
+      { account: "MEMBER_CREDIT", memberId: "loser", creditLotId: "moved", side: "CREDIT", amountCents: 900 },
+      { account: "MEMBER_CREDIT", memberId: "loser", creditLotId: "moved", side: "DEBIT", amountCents: 250 },
+      { account: "MEMBER_CREDIT", memberId: "loser", creditLotId: "spent", side: "CREDIT", amountCents: 300 },
+      { account: "MEMBER_CREDIT", memberId: "loser", creditLotId: "spent", side: "DEBIT", amountCents: 300 },
+      { account: "MEMBER_CREDIT", memberId: "loser", creditLotId: "not-moved", side: "CREDIT", amountCents: 300 },
+    );
+    await postMemberCreditMergeTransfer(db, journal, { fromMemberId: "loser", toMemberId: "winner", actorMemberId: "officer" });
+    expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "TRANSFER", eventKey: "merge-credit:loser:winner", legs: [
+      { account: "MEMBER_CREDIT", side: "DEBIT", amountCents: 650, creditLotId: "moved", debtor: { memberId: "loser" } },
+      { account: "MEMBER_CREDIT", side: "CREDIT", amountCents: 650, creditLotId: "moved", debtor: { memberId: "winner" } },
+    ] });
+    await expect(postMemberCreditMergeTransfer(db, inactive, { fromMemberId: "loser", toMemberId: "winner", actorMemberId: "officer" })).rejects.toThrow(/inactive/);
+  });
+
+  it("withdraws an own-money lot only while the journal still holds all of it", async () => {
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("own"), kind: "CREDIT_GRANT", origin: "OFFICER",
+      journal: { id: "j-own", reversedBy: null, applications: [], lines: [{ id: "own-credit", account: "MEMBER_CREDIT", side: "CREDIT", bookingId: "", memberId: "m1", amountCents: 500 } as never] } });
+    state.lines.push({ account: "MEMBER_CREDIT", memberId: "m1", creditLotId: "own", side: "CREDIT", amountCents: 500 },
+      { account: "MEMBER_CREDIT", memberId: "m1", creditLotId: "own", side: "DEBIT", amountCents: 1 });
+    const input = { memberCreditId: "own", reason: "withdrawn", withdrawnBy: { memberId: "m1", rowId: "withdrawal" } };
+    expect(await postMemberCreditGrantReversal(db, journal, input)).toBe("over remaining");
+    expect(reversed).not.toHaveBeenCalled();
+    state.lines.pop();
+    expect(await postMemberCreditGrantReversal(db, journal, input)).toBeNull();
+    expect(reversed.mock.calls[0]![2].source).toEqual({ kind: "CREDIT", id: "withdrawal", version: "reverses:own" });
   });
 });

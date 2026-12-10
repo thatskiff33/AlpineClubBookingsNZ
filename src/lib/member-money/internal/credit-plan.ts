@@ -11,10 +11,9 @@ import {
 } from "./plan";
 
 /**
- * THE MEMBER-CREDIT POSTING PLANS (#4517, Ledger M5a; design rows R09, R10, R11, R22). Pure builders: each turns
- * one legacy credit fact into a `MemberMoneyPlan` that `postMemberMoneyEvent` posts. M5b's door
- * (`credit-posting.ts`) is the only production caller of the four app plans; `planCreditOutsideSpend` stays
- * uncalled until M5c. The builders still do not order lots.
+ * THE MEMBER-CREDIT POSTING PLANS (#4517, Ledger M5a; design rows R09, R10, R11, R22, D4). Pure builders: each turns
+ * one legacy credit fact into a `MemberMoneyPlan` that `postMemberMoneyEvent` posts. The credit door
+ * (`credit-posting.ts`, M5b and M5c) is the only production caller of every plan here. The builders do not order lots.
  *
  * Every builder that spends or returns credit takes its lot slices from its caller, `{creditLotId, cents}`, in the
  * caller's order, and never orders lots itself: `CREDIT_LOT_USE_ORDER` (`xero-applied-credit-plan.ts`) stays the
@@ -99,7 +98,33 @@ function approvalProblems(approval: CreditApproval | undefined): string | null {
     ? "an R11 grant needs its approval: the request, its requester, its approver and the reason" : null;
 }
 
-export type CreditGrantFunding = { kind: "GOODWILL" } | { kind: "OWN_MONEY"; receiptAccount: OwnMoneyReceiptAccount };
+/**
+ * R11 debit (#4517, M5c): "posts the approved write-down against its documented counterpart". The design row names no
+ * account, so this is the lane's choice, a stated limit: the deduction reverses the goodwill an R11 grant debits. One
+ * constant, so a different counterpart is a one-line re-map.
+ */
+export const CREDIT_DEDUCTION_COUNTERPART_ACCOUNT = "GOODWILL" as const satisfies MemberMoneyAmountLeg["account"];
+
+/**
+ * R11 for credit converted from a Xero overpayment or prepayment (#5204; #4517, M5c). No design row names the account
+ * that funds it, so this is the lane's choice, a stated limit: the document sits in Xero, outside the journal, the
+ * same control account an R22 outside spend credits. One constant, so a different account is a one-line re-map.
+ */
+export const CONVERTED_CREDIT_FUNDING_ACCOUNT = "EXTERNAL_CONTROL" as const satisfies MemberMoneyAmountLeg["account"];
+
+export type CreditGrantFunding =
+  | { kind: "GOODWILL" }
+  | { kind: "OWN_MONEY"; receiptAccount: OwnMoneyReceiptAccount }
+  | { kind: "CONVERTED" };
+
+function grantFundingAccount(funding: CreditGrantFunding | undefined): MemberMoneyAmountLeg["account"] | undefined {
+  switch (funding?.kind) {
+    case "GOODWILL": return "GOODWILL";
+    case "OWN_MONEY": return OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT[funding.receiptAccount];
+    case "CONVERTED": return CONVERTED_CREDIT_FUNDING_ACCOUNT;
+    default: return undefined;
+  }
+}
 
 export type CreditGrantInput = CreditCommon & {
   /** The new `MemberCredit` row: the lot this grant creates. */
@@ -135,7 +160,8 @@ function sliceProblems(slices: readonly CreditLotSlice[], label: string): string
  * R09 (a cancellation or reduction credited to account) or R11 (an approved manual grant). Either creates one new
  * lot: Cr MEMBER_CREDIT on `memberCreditId`. R09 is Dr the booking's receivable, or Dr the refund debt when the
  * entitlement had already moved there, one version only. R11 is Dr GOODWILL, or for own money Dr the account it
- * arrived in, never revenue or GST: no income at the grant (design R11).
+ * arrived in, or for a converted Xero document Dr `CONVERTED_CREDIT_FUNDING_ACCOUNT`; never revenue or GST: no income at
+ * the grant (design R11).
  */
 export function planCreditGrant(input: CreditGrantInput): MemberMoneyPlan {
   const problems: string[] = [];
@@ -155,9 +181,8 @@ export function planCreditGrant(input: CreditGrantInput): MemberMoneyPlan {
     else if (isCreditSystemApproval(approval) && input.evidence?.classification !== "age-up") {
       problems.push("a system-approved R11 grant is only an age-up");
     }
-    const account = funding?.kind === "GOODWILL" ? "GOODWILL"
-      : funding?.kind === "OWN_MONEY" ? OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT[funding.receiptAccount] : undefined;
-    if (!account) problems.push("an R11 grant is funded by goodwill or by the member's own money, in a known receipt account");
+    const account = grantFundingAccount(funding);
+    if (!account) problems.push("an R11 grant is funded by goodwill, by the member's own money in a known receipt account, or by a converted Xero document");
     refuse(problems);
     debit = { account: account! };
     evidence = { ...evidence, approval: { ...approval! } };
@@ -314,6 +339,15 @@ export function planCreditRestore(input: CreditCommon & {
   };
 }
 
+/** Dr MEMBER_CREDIT per slice, Cr `counterpart`: the write-down legs R22 and an R11 deduction share. Never booked. */
+function writeDownLegs(memberId: string, slices: readonly CreditLotSlice[], counterpart: MemberMoneyAmountLeg["account"], evidence: MemberMoneyEvidence): MemberMoneyAmountLeg[] {
+  const debtor = member(memberId);
+  return slices.flatMap((slice): MemberMoneyAmountLeg[] => [
+    { type: "amount", account: "MEMBER_CREDIT", side: "DEBIT", amountCents: slice.cents, debtor, creditLotId: slice.creditLotId, evidence },
+    { type: "amount", account: counterpart, side: "CREDIT", amountCents: slice.cents, evidence: { ...evidence, creditLotId: slice.creditLotId } },
+  ]);
+}
+
 /**
  * R22: credit the member spent on Xero-only business outside the app, written down from the caller's lot slices:
  * Dr MEMBER_CREDIT, Cr EXTERNAL_CONTROL. An undone spend is the exact reverse of that batch
@@ -326,12 +360,65 @@ export function planCreditOutsideSpend(input: CreditCommon & {
 }): MemberMoneyPlan {
   refuse(sliceProblems(input.slices, "an outside spend"));
   const eventKey = memberMoneyEventKeys.credit(input.memberCreditId);
-  const debtor = member(input.memberId);
-  const evidence = { ...input.evidence, rule: "R22" };
-  const legs = input.slices.flatMap((slice): MemberMoneyAmountLeg[] => [
-    { type: "amount", account: "MEMBER_CREDIT", side: "DEBIT", amountCents: slice.cents, debtor, creditLotId: slice.creditLotId, evidence },
-    { type: "amount", account: "EXTERNAL_CONTROL", side: "CREDIT", amountCents: slice.cents, evidence: { ...evidence, creditLotId: slice.creditLotId } },
-  ]);
   return { kind: "ADJUSTMENT", eventKey, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId ?? null,
-    source: creditSource(input.memberCreditId, eventKey), legs };
+    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, "EXTERNAL_CONTROL", { ...input.evidence, rule: "R22" }) };
+}
+
+/**
+ * R11 debit (#4517, M5c): an officer-approved deduction, written down from the caller's lot slices against its
+ * documented counterpart (`CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`). Like a grant it needs a person's approval. A
+ * cancelled deduction is the exact reverse of this batch, so it can never return more than was taken.
+ */
+export function planCreditDeduction(input: CreditCommon & {
+  /** The negative `ADMIN_ADJUSTMENT` row recording the deduction. */
+  memberCreditId: string;
+  slices: readonly CreditLotSlice[];
+  approval: CreditOfficerApproval;
+}): MemberMoneyPlan {
+  const problems = sliceProblems(input.slices, "a credit deduction");
+  const approvalProblem = approvalProblems(input.approval);
+  if (approvalProblem || isCreditSystemApproval(input.approval)) problems.push("an R11 deduction needs its approval: the request, its requester, its approver and the reason");
+  refuse(problems);
+  const eventKey = memberMoneyEventKeys.credit(input.memberCreditId);
+  const evidence: MemberMoneyEvidence = { ...input.evidence, rule: "R11", deduction: true, approval: { ...input.approval } };
+  return { kind: "ADJUSTMENT", eventKey, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId ?? input.approval.approverId,
+    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, CREDIT_DEDUCTION_COUNTERPART_ACCOUNT, evidence) };
+}
+
+/** One lot a member merge moves: the merged-away member's journal remaining on it, now the survivor's row. */
+export interface CreditMergeLot {
+  creditLotId: string;
+  cents: number;
+}
+
+/**
+ * D4 for credit (#4517, M5c): a member merge moves the merged-away member's `MemberCredit` rows to the survivor, so
+ * the journal moves what each lot still holds the same way. Per lot, Dr MEMBER_CREDIT on the merged-away member and
+ * Cr MEMBER_CREDIT on the survivor, the same `creditLotId`, so the survivor's lot holds exactly what the merged-away
+ * member's held and that lot nets to zero. No leg names a booking: a survivor credit tagged with a booking would
+ * lift the survivor's per-booking credit net above zero, which `INV-MONEY-055` refuses. Null when nothing moves.
+ */
+export function planCreditMergeTransfer(input: {
+  fromMemberId: string;
+  toMemberId: string;
+  actorMemberId: string;
+  lots: readonly CreditMergeLot[];
+}): MemberMoneyPlan | null {
+  if ([input.fromMemberId, input.toMemberId, input.actorMemberId].some(blank) || input.fromMemberId === input.toMemberId) {
+    refuse(["a credit merge transfer names two different members and the officer who merged them"]);
+  }
+  const lots = input.lots.filter((lot) => lot.cents !== 0);
+  if (lots.length === 0) return null;
+  refuse(sliceProblems(lots, "a credit merge transfer"));
+  const evidence: MemberMoneyEvidence = { rule: "D4", credit: true };
+  const legs = lots.flatMap((lot): MemberMoneyAmountLeg[] => [
+    { type: "amount", account: "MEMBER_CREDIT", side: "DEBIT", amountCents: lot.cents, debtor: member(input.fromMemberId), creditLotId: lot.creditLotId, evidence },
+    { type: "amount", account: "MEMBER_CREDIT", side: "CREDIT", amountCents: lot.cents, debtor: member(input.toMemberId), creditLotId: lot.creditLotId, evidence },
+  ]);
+  return {
+    kind: "TRANSFER", eventKey: memberMoneyEventKeys.mergeCredit(input.fromMemberId, input.toMemberId), origin: "OFFICER",
+    source: { kind: "OFFICER_FACT", id: input.fromMemberId, version: `merge-credit:${input.toMemberId}` },
+    reason: "Duplicate member merged: credit lots transferred to the surviving member (D4)",
+    actorMemberId: input.actorMemberId, legs,
+  };
 }
