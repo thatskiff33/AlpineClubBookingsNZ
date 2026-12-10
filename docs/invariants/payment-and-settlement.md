@@ -2098,9 +2098,9 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **Only Stripe evidence raises a child's mirror**: the Xero
     credit-note repair never takes it past the child's recorded refunds.
     Except by `INV-PAY-153`.
-  - **A pending refund that fails** is taken back out by the payments cron
-    and its debt reopened, marked for the recovery audit, due after Stripe's
-    key window.
+  - **A refund that fails later**, reported by webhook or the cron's pending
+    read-back, is taken back out once; its debt reopens, marked, due after
+    Stripe's key window.
   - `pnpm run payments:audit-organiser-child-refunds` lists unbacked mirrors,
     read-only. Home: `organiser-child-refund.ts` and its executor; proven by
     `organiser-child-refund.realdb.test.ts`.

@@ -527,7 +527,9 @@ joiner's booking (`INV-PAY-123`, keyed `organiser_card_appeal_refund_*` by the
 request) use the same operation, so a live group's settlement can now read
 `PARTIALLY_REFUNDED` - still paid (`organiserHasPaidSettlement`), and the
 organiser is not asked to pay again. A
-refund Stripe answered `pending` and later failed moves its operation
+refund Stripe failed after it was recorded - `pending`, read back by the
+payments cron, or at any status, reported by the refund-failed webhook
+(ALP-889) - moves its operation
 `SUCCEEDED -> PENDING` (owed again with a fresh retry budget, first due once
 Stripe's 24-hour idempotency window on its key has passed, since a retry inside
 it is answered with the failed refund; alerting on exhaustion), its refund
