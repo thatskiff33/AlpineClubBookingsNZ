@@ -2898,7 +2898,7 @@ _Legacy: settles tasks raised before #4317._
     `compareRecordedCardRefunds` in `card-refund-tie-order.ts`; their reads ask
     for the same order). Limit: the answer is the same every read, not "the
     one written first", since a cuid is not an insertion order (#4129); exact
-    answers are #4361 stage 3.
+    answers are INV-PAY-176.
   - **"Refunds owed" is Net Collected's own per-payment figure**
     (`refundsOwedOfCashParts`), so the two agree for every payment. Two parts
     have no booking figure to agree with: a hand-back on a payment that shows
@@ -5025,3 +5025,33 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and
   `hand-back-dismiss-reasons.realdb.test.ts`.
+
+## INV-PAY-176
+
+One live answer per Stripe dashboard refund. Never by time and amount.
+
+- One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
+  null), enforced by a partial unique index.
+- Automatic only when exactly one candidate matches and no other unanswered
+  outside-app refund of that amount has it. A candidate is an unmarked slice
+  of the refund's amount on this charge, its debt raised at or before the
+  refund's whole second. Off-charge plans (an organiser's card included) and
+  empty plans are not guessed. Anything else is one open question, never ordered by id,
+  time or amount. A refund older than every open debt is ignored.
+- A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
+  question. The runner also holds on a live answer whose mark is not on the
+  plan it would send.
+- An officer may name the debt or "pays none" on a question. Neither re-queues
+  the row. No answer closes a row: Nothing left owed does (INV-PAY-149). Undo
+  is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
+  question, and restores a re-queued row's hold.
+- A later failure undoes the answer. An open debt keeps its mark for the
+  failed-later re-plan; a closed one is owed on a row of its own, made by
+  that debt whatever the refund's metadata (INV-PAY-142). A canceled
+  refund's mark is cleared, on status alone, unless another row owes it.
+- The automatic writer takes only the Payment row. An officer's answer and
+  undo take `lock(1)`, then the Payment row. No new advisory key. A lost plan
+  claim writes nothing.
+- The re-send hold (INV-PAY-145) clears for an adopted refund.
+- Pinned by `card-refund-dashboard-answer.test.ts` and
+  `card-refund-dashboard-answer.realdb.test.ts`.

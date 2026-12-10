@@ -964,3 +964,44 @@ describe("#4492: Paid another way is withheld when it would pay the member twice
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
+  const choice = { stripeRefundId: "re_dash", amountCents: 15_000, state: "ask" as const };
+  const recordButton = () => screen.getByRole("button", { name: "Record which Stripe refund paid the card refund on booking BK-0001" });
+
+  it("is not offered when the row has nothing to record", () => {
+    render(<DeadCardRefundsPanel rows={[row()]} bankNoteWording={BANK_NOTE_WORDING} />);
+    expect(screen.queryByRole("button", { name: /Record which Stripe refund/ })).not.toBeInTheDocument();
+  });
+
+  it("records that the refund paid this debt, with the figure the row showed", async () => {
+    render(<DeadCardRefundsPanel rows={[row({ dashboardRefunds: [choice] })]} bankNoteWording={BANK_NOTE_WORDING} />);
+    fireEvent.click(recordButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("re_dash ($150.00)")).toBeInTheDocument();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    respond(200, { success: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: "This refund paid this debt" }));
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/api/admin/payments/card-refunds/op-1/dashboard-answer",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", answer: "this-debt", confirmed: true }),
+      }),
+    );
+  });
+
+  it("offers Undo once the refund is recorded, and does not offer it again as a question", () => {
+    render(
+      <DeadCardRefundsPanel
+        rows={[row({ dashboardRefunds: [{ ...choice, state: "answered" }] })]}
+        bankNoteWording={BANK_NOTE_WORDING}
+      />,
+    );
+    fireEvent.click(recordButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
+  });
+});

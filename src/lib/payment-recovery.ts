@@ -1211,14 +1211,16 @@ async function alertPaymentRecoveryFailure(operation: PaymentRecoveryOperation, 
   }, format);
 }
 
+/** Officer email for an exhausted row. A caller inside a transaction sends this after commit. */
+export async function alertExhaustedPaymentRecoveryOperation(operation: PaymentRecoveryOperation, message: string, format: ClubFormat): Promise<void> {
+  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) => logger.error({ err: alertError, operationId: operation.id }, "Failed to send payment recovery failure alert"));
+}
+
 /**
  * THE ONE PLACE A `PaymentRecoveryOperation` BECOMES `FAILED` (#3220,
  * `INV-PAY-056`, `INV-SSOT`).
  *
- * Before this function there were three of them - the worker's own catch, and
- * the stale-`PROCESSING` reaper's two arms - each spelling out its own status
- * write, its own `nextRetryAt` policy and its own idea of whether the row was
- * finished. The pre-decision review on #3220 counted the module's references to
+ * Before this function there were three of them, each with its own status write, retry policy and idea of finished. The pre-decision review on #3220 counted the module's references to
  * `PaymentRecoveryOperationStatus.FAILED` and found six, which is why the issue
  * says six; three of those are `where` filters that READ the status and cannot
  * be a transition (they are named constants now, immediately below). What
@@ -1243,7 +1245,7 @@ async function alertPaymentRecoveryFailure(operation: PaymentRecoveryOperation, 
  */
 type PaymentRecoveryFailureOutcome = "failed" | "retry" | "gone";
 
-async function markPaymentRecoveryOperationFailed({
+export async function markPaymentRecoveryOperationFailed({
   operation,
   message,
   terminal,
@@ -1254,6 +1256,8 @@ async function markPaymentRecoveryOperationFailed({
   format,
   handBackAttempt = false,
   carriedAskChallenge,
+  client,
+  deferAlert = false,
 }: {
   operation: PaymentRecoveryOperation;
   /** Recorded verbatim on `lastError`, and quoted in the exhaustion alert. */
@@ -1300,17 +1304,18 @@ async function markPaymentRecoveryOperationFailed({
    * with `terminal: false`, which it can never make terminal.
    */
   handBackAttempt?: boolean;
-  /**
-   * #4755: the carried ask's 3D Secure sighting to leave on the row (`null` clears it), written in
-   * this same fenced write. Omitted: the columns are left as they are.
-   */
+  /** #4755: the carried ask's 3D Secure sighting (`null` clears it), in this same write. Omitted: left as they are. */
   carriedAskChallenge?: CarriedAskChallengeSighting | null;
+  /** The status write joins this transaction when the caller already holds one. */
+  client?: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">;
+  /** When set, the caller emails with alertExhaustedPaymentRecoveryOperation after its transaction commits. */
+  deferAlert?: boolean;
 }): Promise<PaymentRecoveryFailureOutcome> {
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
   const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt };
   const attemptFence = fromAttempts === undefined ? undefined : { attempts: fromAttempts, processingStartedAt: { not: null } };
-  const marked = await prisma.paymentRecoveryOperation.updateMany({
+  const marked = await (client ?? prisma).paymentRecoveryOperation.updateMany({
     where: {
       id: operation.id,
       status: { in: [...fromStatuses] },
@@ -1339,12 +1344,7 @@ async function markPaymentRecoveryOperationFailed({
     return "retry";
   }
 
-  await alertPaymentRecoveryFailure(operation, message, format).catch((alertError) =>
-    logger.error(
-      { err: alertError, operationId: operation.id },
-      "Failed to send payment recovery failure alert"
-    )
-  );
+  if (!deferAlert) await alertExhaustedPaymentRecoveryOperation(operation, message, format);
 
   // AFTER the status write, and unable to prevent it. See this function's own
   // docblock and `cancelStrandedAdditionalIntentForDeadRecovery`.

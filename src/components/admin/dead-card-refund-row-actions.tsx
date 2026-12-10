@@ -25,7 +25,14 @@ export interface LaterStripeRefundPanelRow {
   madeAt: string;
 }
 
-/** What the two dialogs read off one row of "Card refunds Stripe gave up on". */
+/** A Stripe refund made outside the app, as the Stuck States row offers it (INV-PAY-176). */
+export interface DashboardRefundPanelChoice {
+  stripeRefundId: string;
+  amountCents: number;
+  state: "ask" | "answered" | "pays-none";
+}
+
+/** What the dialogs read off one row of "Card refunds Stripe gave up on". */
 export interface DeadCardRefundActionRow {
   operationId: string;
   bookingReference: string;
@@ -33,6 +40,7 @@ export interface DeadCardRefundActionRow {
   laterStripeRefunds: LaterStripeRefundPanelRow[];
   /** #4851: absent means the charge-backed row. */
   settleKind?: "charge" | "organiser-child" | "legacy-group";
+  dashboardRefunds?: DashboardRefundPanelChoice[];
 }
 
 interface DialogProps {
@@ -227,6 +235,88 @@ export function NothingLeftOwedDialog({ row, onClose, onDone, focusNotice }: Dia
           </Button>
           <Button disabled={action.busy} onClick={() => void submit()}>
             {action.busy ? "Closing..." : "Close with nothing left owed"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Record which Stripe refund paid this debt, or undo that record (INV-PAY-176).
+ * Nothing is sent. "Paid none" does not put the row back in the queue.
+ */
+export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice }: DialogProps) {
+  const format = useClubFormat();
+  const errorId = useId();
+  const action = useConfirmedAction("Could not record the Stripe refund.");
+  const choices = row?.dashboardRefunds ?? [];
+
+  async function submit(choice: DashboardRefundPanelChoice, answer: "this-debt" | "pays-none" | "undo") {
+    if (!row) return;
+    const ok = await action.post(`/api/admin/payments/card-refunds/${row.operationId}/dashboard-answer`, {
+      expectedOwedCents: row.owedCents,
+      stripeRefundId: choice.stripeRefundId,
+      answer,
+    });
+    if (!ok) return;
+    const done = answer === "undo"
+      ? `The Stripe refund link on booking ${row.bookingReference} was undone.`
+      : answer === "pays-none"
+        ? `Stripe refund ${choice.stripeRefundId} is recorded as paying none of these debts.`
+        : `Stripe refund ${choice.stripeRefundId} is recorded as paying the card refund on booking ${row.bookingReference}.`;
+    toast.success(done);
+    onDone(done);
+    onClose();
+  }
+
+  return (
+    <Dialog open={row !== null} onOpenChange={(next) => !action.busy && !next && onClose()}>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!action.done) return;
+          event.preventDefault();
+          focusNotice();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Which Stripe refund paid this debt?</DialogTitle>
+          <DialogDescription>
+            A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
+            Recording it here does not send money. Undo stays available until this card refund is closed.
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="space-y-3">
+          {choices.map((choice) => (
+            <li key={choice.stripeRefundId} className="space-y-2 rounded-md border p-3">
+              <p className="text-sm">
+                {choice.stripeRefundId} ({formatCents(choice.amountCents, format)})
+                {choice.state === "answered" ? " — recorded as paying this debt" : null}
+                {choice.state === "pays-none" ? " — recorded as paying none of these debts" : null}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {choice.state === "ask" ? (
+                  <>
+                    <Button size="sm" disabled={action.busy} onClick={() => void submit(choice, "this-debt")}>
+                      This refund paid this debt
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={action.busy} onClick={() => void submit(choice, "pays-none")}>
+                      This refund paid none of these debts
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="outline" disabled={action.busy} onClick={() => void submit(choice, "undo")}>
+                    Undo
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />
+        <DialogFooter>
+          <Button variant="outline" disabled={action.busy} onClick={onClose}>
+            Cancel
           </Button>
         </DialogFooter>
       </DialogContent>
