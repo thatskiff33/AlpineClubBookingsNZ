@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520 and #3911 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911 and #3879 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -114,6 +114,8 @@ files=(
   src/lib/__tests__/member-money-credit.realdb.test.ts
   # #4517 (M5b): the app's credit writers post through the engine, or leave the row and name why.
   src/lib/__tests__/member-money-credit-writers.realdb.test.ts
+  # #3879: a restore through the cancellation door stays a restore whatever its date, and so does a pre-marker row in the census.
+  src/lib/__tests__/member-money-credit-restore.realdb.test.ts
   # #5069: the Stripe balance evidence sweep stores once under a race; the clearing report reads one snapshot and writes nothing.
   src/lib/__tests__/stripe-balance-evidence-sync.realdb.test.ts
   src/lib/__tests__/stripe-clearing-report.realdb.test.ts

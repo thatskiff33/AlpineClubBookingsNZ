@@ -10,7 +10,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseBookingJournalForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/member-money-fixtures";
 
@@ -93,6 +93,7 @@ async function postCharge(cents: number, bookingId = BOOKING_ID, memberId = MEMB
   });
 }
 
+<<<<<<< HEAD
 async function releaseMemberJournals(): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ journalId: string; eventId: string }[]>`
@@ -122,6 +123,13 @@ async function clean(): Promise<void> {
     { memberId: { in: [MEMBER_ID, WINNER_ID] } }, { memberId: { startsWith: M5C_PREFIX } },
     { sourceBookingId: BOOKING_ID }, { appliedToBookingId: { in: [BOOKING_ID, ...m5cBookings] } },
   ] };
+=======
+async function clean(): Promise<void> {
+  await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
+  await releaseMemberJournalsForTeardown(prisma, [MEMBER_ID, WINNER_ID]);
+  await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
+  const credits: Prisma.MemberCreditWhereInput = { OR: [{ memberId: { in: [MEMBER_ID, WINNER_ID] } }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] };
+>>>>>>> main
   // #4234: the age-up grant queues its Xero credit note; a later suite's outbox processor refuses a leaked row.
   const creditIds = (await prisma.memberCredit.findMany({ where: credits, select: { id: true } })).map((row) => row.id);
   await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: creditIds } } });
