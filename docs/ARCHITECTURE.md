@@ -1142,6 +1142,10 @@ captures without re-entering the normal booking-confirmation path.
 
 ### Admin/member layer
 
+Admin pages live under ten hubs, defined once in the hub registry; [Admin and
+Lodge](#admin-and-lodge) says how to register a page, and how the menu-role and
+role-preview cookies change what an officer sees without granting access.
+
 `/admin/stuck-states` is the consolidated operator queue for cross-domain
 recovery visibility. `src/lib/stuck-state-dashboard.ts` aggregates local
 payment recovery, operational Xero, email deliverability, waitlist,
@@ -3071,6 +3075,29 @@ had its own route-map prefix, name that prefix in the parity census's
 `ORACLE_RETIRED_PREFIXES`. The destination must admit on the retired page's
 area, or a reviewed narrower one; the registry suite fails any code that still
 links the old URL.
+
+Two cookies change what an officer sees in admin, and neither ever grants
+access. Both are inert while `ADMIN_HUBS_LIVE` is off: their routes answer 404
+before authentication.
+
+- **Menu role** (C14 #4811, `src/lib/admin-menu-role.ts`). The
+  `admin-menu-role` cookie holds the one role whose hubs the sidebar lists; no
+  cookie means all the officer's roles. HttpOnly, SameSite=Lax, Path=/admin,
+  Secure in production, no Max-Age, and sign-out leaves it. Only
+  `POST /api/admin/menu-role` sets or clears it, for any admin, and only to a
+  role they hold. `src/app/(admin)/layout.tsx` reads it through
+  `resolveAdminMenu`; a value that is not a held role means all roles. It is a
+  menu preference only: `admin-menu-role-guard-census.test.ts` fails if a
+  permission guard's imports reach the module.
+- **Role preview** (C15 #4812, `src/lib/admin-preview.ts`). The
+  `admin-preview-role` cookie lets a Full Admin view admin as one role, view
+  only, for two hours. HttpOnly, SameSite=Strict, signed for the member who
+  started it, set and cleared by `POST` and `DELETE /api/admin/preview-role`,
+  and cleared at sign-out and sign-in. It is honoured only for a Full Admin on
+  a fresh read of their roles, only narrows them, and every write is refused
+  while it is on. [Role preview](#role-preview-c15-4812) says how the guards
+  apply it, and [`SECURITY.md`](SECURITY.md#admin-role-preview-4812) its cookie
+  and limits.
 
 When you add a `/api/admin/**` route, update **both** hand-written halves: the
 permission-area map in `src/lib/admin-permissions.ts` (`ROUTE_AREA_PREFIXES`,

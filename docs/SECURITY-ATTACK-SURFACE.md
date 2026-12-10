@@ -489,6 +489,26 @@ Admin route subfamilies are:
 - The club's tax category mapping to Xero tax rates:
   `admin/xero/tax-categories` (#5209) — `GET` is `finance:view`; `PUT`/`DELETE`
   are Full Admin only, stricter than the map, the `club-tax` shape
+- What an officer sees in admin, never what they may do (epic #4468). Both
+  answer 404 before authentication while `ADMIN_HUBS_LIVE` is off, and 405 to
+  any other method:
+  - `admin/menu-role` (C14 #4811): `POST` only, any admin. It sets the
+    `admin-menu-role` cookie to a role the caller holds, or clears it; any
+    other role is 400. The cookie picks the sidebar's hubs and nothing else: a
+    forged or stale value only falls back to all the caller's roles, and
+    `admin-menu-role-guard-census.test.ts` fails if a permission guard's
+    imports reach the module that reads it.
+  - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
+    view-only preview as one access role, Full Admin only, each audited before
+    the cookie changes. The `admin-preview-role` cookie is signed for the
+    member who set it; a forged, altered, expired or other member's cookie is
+    ignored, and so is any cookie once its holder is no longer a Full Admin on
+    a fresh read. A preview only narrows: the role's levels are intersected
+    with the holder's. While it is on, `requireAdmin` and the finance API guard
+    refuse every write before the handler, and handlers that decide standing
+    themselves call `refuseWhilePreviewing`; this route is the one exemption,
+    so Exit still works. The cookie and its limits are in
+    [`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
 
 ### Finance Routes
 

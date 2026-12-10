@@ -24,7 +24,8 @@ This map does not redefine booking, payment or membership rules.
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
 section below. Admin screens are grouped by hub, in menu order, and each
 `Screen:` gives the hub address; the old address (`/admin/members`) still
-opens the page.
+opens the page. A hub landing lists the hub's pages the officer can already
+open, each with its queue count; it is Not Found while the hubs switch is off.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,
@@ -185,9 +186,7 @@ Journey: Scan attention cards, follow a queue, or use a quick action to open its
 
 Screen: `/admin/booking-desk`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -277,9 +276,7 @@ Journey: Inspect queued stays and offers, open the booking, and use the availabl
 
 Screen: `/admin/rules`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -365,9 +362,7 @@ Journey: Open the relevant setup card for policies, seasons, age groups, promo c
 
 Screen: `/admin/finance`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count. The Finance link in the top bar opens the separate finance workspace (`/finance`).
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing. The Finance link in the top bar opens the separate finance workspace (`/finance`).
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -457,9 +452,7 @@ Journey: Read the list; finance edit refreshes, or converts one to credit for ap
 
 Screen: `/admin/membership`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -593,9 +586,7 @@ Journey: Create or edit a category and its flat fee, then assign members from th
 
 Screen: `/admin/lodge-ops`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -735,9 +726,7 @@ Journey: Choose a date range, inspect events, and open an event to manage it. A 
 
 Screen: `/admin/website`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -817,9 +806,7 @@ Journey: Inspect the public conditions content, stage an update, and publish it.
 
 Screen: `/admin/messages`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -909,9 +896,7 @@ Journey: Review the officers or addresses receiving each notification.
 
 Screen: `/admin/system`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -1039,9 +1024,7 @@ Journey: Developer-only route-error probe; production returns Not Found. It is n
 
 Screen: `/admin/settings`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 

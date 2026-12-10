@@ -1,0 +1,2 @@
+- **The operator guides and the screen map give each admin page's hub address (#4813).**
+  Each guide now opens with where its page sits in the new admin menu, such as **Admin → Members → Members** (`/admin/membership/members`), and the screen map is grouped by the ten hubs. The sidebar and the old addresses are unchanged until the hubs are switched on (#4815): an old address such as `/admin/members` still opens the page, and so does the new one. Nothing to do after upgrading.
