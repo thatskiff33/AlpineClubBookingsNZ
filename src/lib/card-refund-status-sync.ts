@@ -13,8 +13,10 @@
  *   recorded `pending` is read back from Stripe, so a missed or unsubscribed
  *   event is caught within a run or two.
  *
- * An organiser child's refund (no transaction of its own) is not read here:
- * `reconcilePendingOrganiserChildRefunds` owns it (`INV-PAY-114`).
+ * An organiser child's refund (no transaction of its own) has its own writer,
+ * `recordOrganiserChildRefundStatus` (`INV-PAY-114`): the webhook hands it a
+ * refusal of one it already holds, at any recorded status (ALP-889), and the
+ * cron's `reconcilePendingOrganiserChildRefunds` reads its pending ones back.
  */
 import type Stripe from "stripe";
 
@@ -46,9 +48,23 @@ export async function recordRefusedCardRefund(refund: Stripe.Refund): Promise<Re
   if (!isRefusedRefundStatus(refund.status)) return "not-refused";
   const known = await prisma.paymentRefund.findUnique({
     where: { stripeRefundId: refund.id },
-    select: { paymentId: true, paymentTransactionId: true, stripePaymentIntentId: true },
+    select: {
+      paymentId: true,
+      paymentTransactionId: true,
+      stripePaymentIntentId: true,
+      payment: { select: { booking: { select: { organiserSettled: true } } } },
+    },
   });
-  if (known && !known.paymentTransactionId) return "not-a-card-payment";
+  if (known && !known.paymentTransactionId) {
+    if (!known.payment.booking.organiserSettled) return "not-a-card-payment";
+    // ALP-889: an organiser child's refund out of the combined payment, which
+    // the cron reads back only while pending - one Stripe fails after it was
+    // recorded `succeeded` is seen here alone. Loaded on use: the executor
+    // imports this module's read-back bounds.
+    const { recordOrganiserChildRefundStatus } = await import("@/lib/organiser-child-refund-executor");
+    await recordOrganiserChildRefundStatus(known, refund);
+    return "recorded";
+  }
   const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? known?.stripePaymentIntentId ?? null;
   const target =
     known?.paymentTransactionId
