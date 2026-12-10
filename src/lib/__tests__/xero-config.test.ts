@@ -94,10 +94,14 @@ describe("xero-config (DB-only resolution — #2079)", () => {
         "accounting.contacts",
         "accounting.invoices",
         "accounting.payments",
+        // #4997: Spend Money, Receive Money and bank transfers.
+        "accounting.banktransactions",
         "accounting.settings.read",
         "offline_access",
       ]),
     );
+    // Xero's broad scope is refused for apps made since March 2026.
+    expect(scopes).not.toContain("accounting.transactions");
     expect(scopes).not.toContain("accounting.reports.read");
     expect(scopes).toEqual(
       expect.arrayContaining([...XERO_REQUIRED_REPORT_OAUTH_SCOPES]),

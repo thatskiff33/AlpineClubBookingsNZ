@@ -34,6 +34,8 @@ import { ringKeyedDataExists } from "@/lib/data-encryption-legacy-write-guard";
 import { codeHashKeyId, twoFactorSecretKeyId } from "@/lib/two-factor-key-format";
 import { collapseHutFeeColumns } from "@/lib/public-hut-fee-columns";
 import { getXeroTokenReadability } from "@/lib/xero-token-store";
+import { readXeroScopeGrant } from "@/lib/xero-granted-scopes";
+import { XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES } from "@/lib/xero-config";
 import { getStripeSetupState } from "@/lib/stripe-config";
 import { getConnectedMailFeedbackServices } from "@/lib/email/mail-feedback/credentials";
 import { describeStoredXeroMappings } from "@/lib/setup-readiness-xero-mapping";
@@ -502,6 +504,14 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     }
   }
 
+  // #4997: scopes the app asks for that this connection was never granted.
+  // Fails soft to none, like the readability probe above.
+  let operationalXeroMissingScopes: string[] = [];
+  if (operationalXeroConnection && !operationalXeroNeedsReentry) {
+    const grant = await readXeroScopeGrant(XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES).catch(() => null);
+    operationalXeroMissingScopes = grant?.state === "missing" ? grant.missing : [];
+  }
+
   // DB-only Stripe credential state (#2082): metadata-only set-flags plus GCM
   // readability. A crypto/DB hiccup here must not sink the whole snapshot, so it
   // fails soft to "unknown" (all false) — the Stripe check then reports the keys
@@ -548,6 +558,7 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
         !operationalXeroNeedsReentry,
     ),
     operationalXeroNeedsReentry,
+    operationalXeroMissingScopes,
     operationalXeroTokenExpiresAt:
       operationalXeroConnection?.expiresAt.toISOString() ?? null,
     stripeSecretKeySet,

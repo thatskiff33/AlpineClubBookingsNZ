@@ -90,6 +90,12 @@ export interface SetupDatabaseSnapshot extends XeroMappingSetupSnapshot {
   // Operational Xero step shows the right guidance. Optional/undefined for older
   // callers or when no DB snapshot was taken.
   operationalXeroNeedsReentry?: boolean;
+  /**
+   * #4997: accounting scopes the app asks for that the connected grant lacks
+   * (`readXeroScopeGrant`); empty or undefined when none are missing or the
+   * grant could not be read. Only a reconnect adds them.
+   */
+  operationalXeroMissingScopes?: string[];
   operationalXeroTokenExpiresAt: string | null;
   // DB-only Stripe credentials (#2082): metadata-only set-state of the three
   // encrypted Stripe keys, plus whether any of them fails to decrypt (the auth
@@ -1797,6 +1803,12 @@ function buildOperationalXeroCheck(
         currencyMismatch.clubCurrencyCode,
       )
     : null;
+  // #4997: a connection consented to before a scope joined the request keeps
+  // its old grant; Xero refuses those calls until it is reconnected.
+  const missingScopes = enabled && connected && !needsReentry ? (db?.operationalXeroMissingScopes ?? []) : [];
+  const missingScopesSentence = missingScopes.length
+    ? `Reconnect Xero: this connection was made before the app asked for ${missingScopes.join(", ")}, so Xero refuses what needs ${missingScopes.length === 1 ? "it" : "them"}. Add ${missingScopes.length === 1 ? "it" : "them"} to the Xero app's allowed scopes first, then reconnect from the in-app setup (Admin > Xero > Setup).`
+    : null;
 
   return applyProgress(
     {
@@ -1810,7 +1822,7 @@ function buildOperationalXeroCheck(
           ? "warning"
           : needsReentry
             ? "warning"
-            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null
+            : legacyXeroVars.length > 0 || currencyMismatchSentence !== null || missingScopesSentence !== null
               ? "warning"
               : connected
                 ? "complete"
@@ -1822,6 +1834,9 @@ function buildOperationalXeroCheck(
           ? "Operational Xero credentials are captured in-app; connection state was not checked."
           : needsReentry
             ? "Xero tokens can no longer be read (the auth secret changed) — reconnect Xero from the in-app setup (Admin > Xero > Setup)."
+            : missingScopesSentence
+              ? // First: until it is fixed, Xero refuses some of the app's writes.
+                missingScopesSentence
             : currencyMismatchSentence
               ? // Ahead of the legacy-variable message: that one is tidying
                 // (the variables are ignored, and `legacyDetails` still lists
