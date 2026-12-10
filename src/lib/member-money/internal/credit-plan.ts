@@ -88,7 +88,8 @@ export type CreditApproval = CreditOfficerApproval | CreditSystemApproval;
 export const isCreditSystemApproval = (approval: CreditApproval): approval is CreditSystemApproval =>
   "system" in approval && approval.system === true;
 
-function approvalProblems(approval: CreditApproval | undefined): string | null {
+/** Why an R11 approval is incomplete, or null: the planners refuse on it, and the doors skip on it first (`INV-SSOT`). */
+export function approvalProblems(approval: CreditApproval | undefined): string | null {
   if (!approval) return "an R11 grant needs its approval: the request, its requester, its approver and the reason";
   if (isCreditSystemApproval(approval)) {
     return blank(approval.requestId) || blank(approval.reason)

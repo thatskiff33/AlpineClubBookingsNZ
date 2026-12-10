@@ -239,7 +239,7 @@ describe("cancelling a deduction correction (#5241)", () => {
     // the noted restore reverses its own reserve row.
     expect(mocks.reverse.mock.calls.map(([, , input]) => [input.restoreRowId, input.writeDowns])).toEqual([
       ["restore-200", { memberId: "member", approvalRequestId: "request", exceptRowIds: ["debit"], cents: 200 }],
-      ["restore-300", { rowIds: ["debit"] }],
+      ["restore-300", { memberId: "member", rowIds: ["debit"] }],
     ]);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "member.credit.deduction.xero_correction.cancel", ipAddress: "127.0.0.1" }), mocks.db);
   });

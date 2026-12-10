@@ -990,7 +990,7 @@ export async function reverseOpeningCreditRows(
   for (const credit of input.credits) {
     if (!credit.id) continue;
     await postMemberCreditGrantReversal(tx, input.journal, {
-      memberCreditId: credit.id, reason: input.reason ?? OPENING_CREDIT_REVERSED_DESCRIPTION, actorMemberId: input.approvedById,
+      memberId: credit.memberId, memberCreditId: credit.id, reason: input.reason ?? OPENING_CREDIT_REVERSED_DESCRIPTION, actorMemberId: input.approvedById,
     });
   }
 }
@@ -1175,8 +1175,10 @@ async function postApprovedAdjustment(
   input: { request: AdminAdjustmentRequestRecord; approverId: string; credit: { id: string }; reserved: readonly DeductionReserveRow[] },
 ): Promise<void> {
   const { request } = input;
+  // The officers' description is the approval's reason; the event's own reason is fixed, so a blank one skips, never refuses.
   const approval = { requestId: request.id, requesterId: request.requestedById, approverId: input.approverId, reason: request.description };
-  const common = { memberId: request.memberId, reason: request.description, actorMemberId: input.approverId };
+  const reason = "Officer-approved credit adjustment";
+  const common = { memberId: request.memberId, reason, actorMemberId: input.approverId };
   if (request.amountCents > 0) {
     const grant = { ...common, rule: "R11" as const, memberCreditId: input.credit.id, cents: request.amountCents, approval };
     if (request.xeroCashCreditId) await postMemberCreditGrant(tx, journal, { ...grant, classification: "conversion" });
@@ -1186,7 +1188,7 @@ async function postApprovedAdjustment(
   }
   for (const row of input.reserved) {
     await postMemberCreditDeduction(tx, journal, {
-      memberId: request.memberId, memberCreditId: row.credit.id, cents: -row.credit.amountCents, approval, reason: request.description,
+      memberId: request.memberId, memberCreditId: row.credit.id, cents: -row.credit.amountCents, approval, reason,
       lots: row.sourceMemberCreditId ? { kind: "lot", creditLotId: row.sourceMemberCreditId }
         : row.credit.xeroCashCreditId ? { kind: "cash", xeroCashCreditId: row.credit.xeroCashCreditId } : { kind: "noteless" },
     });

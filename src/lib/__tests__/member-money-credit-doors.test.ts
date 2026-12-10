@@ -354,15 +354,15 @@ describe("credit doors", () => {
   });
 
   it("reverses a posted grant once, and leaves an unposted or already reversed grant alone", async () => {
-    expect(await postMemberCreditGrantReversal(db, inactive, { memberCreditId: "c1", reason: "undo" })).toBeNull();
-    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
+    expect(await postMemberCreditGrantReversal(db, inactive, { memberId: "m1", memberCreditId: "c1", reason: "undo" })).toBeNull();
+    expect(await postMemberCreditGrantReversal(db, journal, { memberId: "m1", memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
     state.events.push({ eventKey: memberMoneyEventKeys.credit("c1"), kind: "CREDIT_GRANT", origin: "APP", journal: null });
-    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
+    expect(await postMemberCreditGrantReversal(db, journal, { memberId: "m1", memberCreditId: "c1", reason: "undo" })).toBe("unposted grant");
     state.events[0] = { ...state.events[0]!, journal: { id: "j-c1", reversedBy: { id: "already" }, applications: [], lines: [] } };
-    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo" })).toBeNull();
+    expect(await postMemberCreditGrantReversal(db, journal, { memberId: "m1", memberCreditId: "c1", reason: "undo" })).toBeNull();
     expect(reversed).not.toHaveBeenCalled();
     state.events[0] = { ...state.events[0]!, origin: "OFFICER", journal: { id: "j-c1", reversedBy: null, applications: [], lines: [] } };
-    expect(await postMemberCreditGrantReversal(db, journal, { memberCreditId: "c1", reason: "undo", origin: "APP" })).toBeNull();
+    expect(await postMemberCreditGrantReversal(db, journal, { memberId: "m1", memberCreditId: "c1", reason: "undo", origin: "APP" })).toBeNull();
     expect(reversed).toHaveBeenCalledWith(db, journal, expect.objectContaining({ reversesJournalId: "j-c1", origin: "APP" }));
   });
 
@@ -524,12 +524,18 @@ describe("M5c credit doors (#4517)", () => {
       { eventKey: memberMoneyEventKeys.credit("down-2"), kind: "ADJUSTMENT", origin: "OFFICER", journal: { id: "j-down-2", reversedBy: { id: "earlier" }, applications: [], lines: [] } },
     );
     const input = { restoreRowId: "restore", reason: "cancelled", origin: "OFFICER" as const };
-    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { rowIds: ["down-1", "never"] } })).toBe("unposted write-down");
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { memberId: "m1", rowIds: ["down-1", "never"] } })).toBe("unposted write-down");
     expect(reversed).not.toHaveBeenCalled();
-    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { rowIds: ["down-1", "down-2"] } })).toBeNull();
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { memberId: "m1", rowIds: ["down-1", "down-2"] } })).toBeNull();
     expect(reversed.mock.calls.map(([, , plan]) => [plan.reversesJournalId, plan.source])).toEqual([
       ["j-down-1", { kind: "CREDIT", id: "restore", version: "reverses:down-1" }],
     ]);
+    // After a merge the deduction's lines name the merged-away member: skipped, never refused for a key nobody holds.
+    reversed.mockClear();
+    state.events[0] = { ...state.events[0]!, journal: { id: "j-down-1", reversedBy: null, applications: [],
+      lines: [{ id: "d1", account: "MEMBER_CREDIT", side: "DEBIT", bookingId: "", memberId: "m-loser" }] } };
+    expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { memberId: "m1", rowIds: ["down-1"] } })).toBe("merged member");
+    expect(reversed).not.toHaveBeenCalled();
   });
 
   it("undoes an outside spend only from whole R22 batches, newest first, that add up exactly", async () => {
@@ -569,12 +575,13 @@ describe("M5c credit doors (#4517)", () => {
     await expect(postMemberCreditMergeTransfer(db, inactive, { fromMemberId: "loser", toMemberId: "winner", actorMemberId: "officer" })).rejects.toThrow(/inactive/);
   });
 
-  it("withdraws an own-money lot only while the journal still holds all of it", async () => {
+  it("withdraws an own-money lot only while the journal still holds all of it, for the member whose key is held", async () => {
     state.events.push({ eventKey: memberMoneyEventKeys.credit("own"), kind: "CREDIT_GRANT", origin: "OFFICER",
       journal: { id: "j-own", reversedBy: null, applications: [], lines: [{ id: "own-credit", account: "MEMBER_CREDIT", side: "CREDIT", bookingId: "", memberId: "m1", amountCents: 500 } as never] } });
     state.lines.push({ account: "MEMBER_CREDIT", memberId: "m1", creditLotId: "own", side: "CREDIT", amountCents: 500 },
       { account: "MEMBER_CREDIT", memberId: "m1", creditLotId: "own", side: "DEBIT", amountCents: 1 });
-    const input = { memberCreditId: "own", reason: "withdrawn", withdrawnBy: { memberId: "m1", rowId: "withdrawal" } };
+    const input = { memberId: "m1", memberCreditId: "own", reason: "withdrawn", withdrawalRowId: "withdrawal" };
+    expect(await postMemberCreditGrantReversal(db, journal, { ...input, memberId: "m-survivor" })).toBe("merged member");
     expect(await postMemberCreditGrantReversal(db, journal, input)).toBe("over remaining");
     expect(reversed).not.toHaveBeenCalled();
     state.lines.pop();

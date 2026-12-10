@@ -8,9 +8,9 @@ import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
-import { restoreLinkProblems } from "./credit-caps";
+import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
 import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
-import { planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
+import { approvalProblems, planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
@@ -48,6 +48,8 @@ export const CREDIT_SKIP_REASONS = [
   // M5c: a reversal whose write-down the journal never took, and an undone outside spend no whole batch matches.
   "unposted write-down",
   "partial un-spend",
+  // M5c: an officer's grant or deduction whose request lacks a reason (a description of spaces) or a person.
+  "incomplete approval",
 ] as const;
 export type CreditSkipReason = (typeof CREDIT_SKIP_REASONS)[number];
 
@@ -181,8 +183,7 @@ export async function lotFacts(db: Db, memberId: string, where: Prisma.MemberCre
   for (const line of lines) {
     if (!line.creditLotId) continue;
     posted.add(line.creditLotId);
-    const signed = line.side === "CREDIT" ? (line._sum.amountCents ?? 0) : -(line._sum.amountCents ?? 0);
-    remaining.set(line.creditLotId, (remaining.get(line.creditLotId) ?? 0) + signed);
+    remaining.set(line.creditLotId, (remaining.get(line.creditLotId) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
   }
   return lots.map((lot) => ({ id: lot.id, posted: posted.has(lot.id) || carried.has(lot.id), remaining: remaining.get(lot.id) ?? 0 }));
 }
@@ -419,6 +420,7 @@ export async function postMemberCreditGrant(
     }));
     return null;
   }
+  if (approvalProblems(input.approval)) return skipped("incomplete approval", input.memberCreditId);
   const funding: CreditGrantFunding = input.classification === "own-money" ? { kind: "OWN_MONEY", receiptAccount: input.receiptAccount }
     : input.classification === "conversion" ? { kind: "CONVERTED" } : { kind: "GOODWILL" };
   await postMemberMoneyEvent(db, posting, planCreditGrant({
@@ -452,14 +454,20 @@ export async function postMemberCreditApplication(
   return null;
 }
 
+/**
+ * `fromLotId` (M5c, the outside-spend converge) releases only applications that lot paid, so the write-down
+ * that follows takes back exactly the credit this give-back returned to it.
+ */
 export async function postMemberCreditGiveBack(
   db: Db,
   context: BookingJournalContext,
-  input: { memberId: string; memberCreditId: string; cents: number; bookingId: string; reason: string; actorMemberId?: string | null } & CreditOrigin,
+  input: { memberId: string; memberCreditId: string; cents: number; bookingId: string; reason: string; actorMemberId?: string | null; fromLotId?: string } & CreditOrigin,
 ): Promise<CreditSkipReason | null> {
   const posting = activePosting(context);
   if (!posting || input.cents <= 0) return null;
-  const drawn = releasesForGiveBack(await openApplications(db, input.memberId, input.bookingId), input.cents, input.memberId);
+  const open = (await openApplications(db, input.memberId, input.bookingId))
+    .filter((application) => input.fromLotId === undefined || application.creditLotId === input.fromLotId);
+  const drawn = releasesForGiveBack(open, input.cents, input.memberId);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditGiveBack({
@@ -489,49 +497,40 @@ export async function postMemberCreditRestore(
 }
 
 /**
- * Reverse one posted grant. A grant the journal never recorded is left unused (`unposted grant`).
- * `withdrawnBy` (M5c, an own-money withdrawal) names the negative row that withdraws the lot: the reversal
- * records that row, and is skipped (`over remaining`) unless the journal still holds the whole lot, so a
- * lot spent in part never refuses the withdrawal. Without it the M5b behaviour stands: a cap refusal is not caught.
+ * Reverse one posted grant: an opening batch's reversal, or (M5c) an own-money withdrawal, whose negative row
+ * `withdrawalRowId` the reversal is then recorded against. A grant the journal never recorded is left unused
+ * (`unposted grant`). M5c: skipped, never refused, unless the journal still holds the whole lot for `memberId`,
+ * the member whose key the caller holds: a merge left it on the merged-away member (`merged member`), or a
+ * journal-only spend shrank it (`over remaining`).
  */
 export async function postMemberCreditGrantReversal(
   db: Db,
   context: BookingJournalContext,
-  input: { memberCreditId: string; reason: string; actorMemberId?: string | null; origin?: MemberMoneyOrigin; withdrawnBy?: { memberId: string; rowId: string } },
+  input: { memberId: string; memberCreditId: string; reason: string; actorMemberId?: string | null; origin?: MemberMoneyOrigin; withdrawalRowId?: string },
 ): Promise<CreditSkipReason | null> {
   const posting = activePosting(context);
   if (!posting) return null;
+  const rowId = input.withdrawalRowId ?? input.memberCreditId;
   const event = await db.memberMoneyEvent.findUnique({
     where: { eventKey: memberMoneyEventKeys.credit(input.memberCreditId) },
     select: { origin: true, journal: { select: { id: true, reversedBy: { select: { id: true } },
       lines: { where: { account: "MEMBER_CREDIT", side: "CREDIT" }, select: { amountCents: true, memberId: true } } } } },
   });
-  if (!event?.journal) return skipped("unposted grant", input.withdrawnBy?.rowId ?? input.memberCreditId);
+  if (!event?.journal) return skipped("unposted grant", rowId);
   if (event.journal.reversedBy) return null;
-  const withdrawn = input.withdrawnBy;
-  if (withdrawn) {
-    const granted = event.journal.lines.reduce((sum, line) => sum + line.amountCents, 0);
-    // A grant credits its one lot for its one member; a merge moved it, or a spend shrank it: skip, never refuse.
-    if (event.journal.lines.some((line) => line.memberId !== withdrawn.memberId)
-      || await lotRemaining(db, withdrawn.memberId, input.memberCreditId) !== granted) {
-      return skipped("over remaining", withdrawn.rowId);
-    }
-  }
+  if (event.journal.lines.some((line) => line.memberId !== input.memberId)) return skipped("merged member", rowId);
+  const granted = event.journal.lines.reduce((sum, line) => sum + line.amountCents, 0);
+  if (await lotRemaining(db, input.memberId, input.memberCreditId) !== granted) return skipped("over remaining", rowId);
   await reverseMemberMoneyJournal(db, posting, {
     reversesJournalId: event.journal.id, origin: input.origin ?? event.origin, reason: input.reason,
     actorMemberId: input.actorMemberId,
-    source: withdrawn ? writeDownReversalSource(withdrawn.rowId, input.memberCreditId) : { kind: "CREDIT", id: input.memberCreditId, version: "reversal" },
+    source: input.withdrawalRowId ? writeDownReversalSource(input.withdrawalRowId, input.memberCreditId) : { kind: "CREDIT", id: input.memberCreditId, version: "reversal" },
   });
   return null;
 }
 
-/** What the journal holds on one lot for one member: credits less debits, whatever the lot row's state. */
-export async function lotRemaining(db: Db, memberId: string, creditLotId: string): Promise<number> {
-  const remaining = await db.memberMoneyLine.groupBy({
-    by: ["side"], where: { account: "MEMBER_CREDIT", memberId, creditLotId }, _sum: { amountCents: true },
-  });
-  return remaining.reduce((sum, row) => sum + (row.side === "CREDIT" ? 1 : -1) * (row._sum.amountCents ?? 0), 0);
-}
+/** What the journal holds on one lot for one member, whatever the lot row's state: the store's own read. */
+export const lotRemaining = (db: Db, memberId: string, creditLotId: string): Promise<number> => postedCreditCents(db, { memberId, creditLotId });
 
 /** Applying rows on these bookings with no `credit:<id>` event, in `CREDIT_LOT_USE_ORDER`. */
 async function unjournaledApplicationRows(db: Db, bookingIds: readonly string[]) {

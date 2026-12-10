@@ -210,6 +210,14 @@ describe("checkMemberCreditBatch: kind rules for every batch that moves credit",
     expect(await problems(transfer, { posted: { "lot-a": 399 } })).toEqual(["C5_credit_lot_cap: lot lot-a of member m1"]);
   });
 
+  it("refuses any TRANSFER that adds credit to a lot instead of moving it between members", async () => {
+    const transfer = planCreditMergeTransfer({ fromMemberId: "m1", toMemberId: "m2", actorMemberId: "officer", lots: [{ creditLotId: "lot-a", cents: 400 }] });
+    if (!transfer || transfer.kind === "ZERO") throw new Error("expected a transfer");
+    const minted: MemberMoneyPlan = { ...transfer, legs: transfer.legs.map((leg) => (leg.side === "DEBIT" && leg.type === "amount"
+      ? { ...leg, account: "EXTERNAL_CONTROL", debtor: undefined, creditLotId: undefined } : leg)) };
+    expect(await problems(minted)).toEqual(["a member merge's credit transfer moves each lot's credit between members and adds none to it"]);
+  });
+
   it("refuses an ADJUSTMENT that tops up an existing lot from goodwill", async () => {
     const plan = goodwill("lot-a");
     if (plan.kind === "ZERO") throw new Error("unexpected");
@@ -245,7 +253,7 @@ describe("checkMemberCreditBatch: kind rules for every batch that moves credit",
 
 describe("creditBatchShapeProblems", () => {
   const shape: CreditBatchShape = { kind: "REVERSAL", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
-    creditBookings: 0, applicationReversals: 0, restoreLinks: 0 };
+    creditBookings: 0, applicationReversals: 0, restoreLinks: 0, unbalancedLots: 0 };
 
   it("lets a REVERSAL put credit back on a lot (an undone outside spend), but not while it reverses an application unbooked", () => {
     expect(creditBatchShapeProblems(shape)).toEqual([]);
@@ -276,7 +284,7 @@ describe("memberCreditFindings", () => {
       }
       if (sql.includes('AS "creditLines"')) {
         return { rows: [{ journalId: "j-adj", kind: "ADJUSTMENT", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
-          creditBookings: 0, applicationReversals: 1, restoreLinks: 0 }] };
+          creditBookings: 0, applicationReversals: 1, restoreLinks: 0, unbalancedLots: 0 }] };
       }
       if (sql.includes('AS "onRestoreBooking"')) {
         return { rows: [

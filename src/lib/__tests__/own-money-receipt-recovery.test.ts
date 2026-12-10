@@ -186,7 +186,7 @@ describe("withdraw this credit", () => {
     });
     // #4517 (M5c): the lot's grant is reversed in the journal, recorded against this withdrawal row.
     expect(mocks.reverseGrant).toHaveBeenCalledWith(expect.anything(), { journal: "context" }, expect.objectContaining({
-      memberCreditId: "lot", origin: "OFFICER", withdrawnBy: { memberId: "member", rowId: written[0]!.id },
+      memberId: "member", memberCreditId: "lot", origin: "OFFICER", withdrawalRowId: written[0]!.id,
     }));
     // The member reads this line on their credit history.
     expect(OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION).toBe("Own-money credit withdrawn: the money did not arrive.");

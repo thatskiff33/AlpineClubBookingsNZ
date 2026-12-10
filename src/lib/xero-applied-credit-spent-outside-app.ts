@@ -283,11 +283,11 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
       },
     });
     await syncBookingLedgerCredits({ bookingId, store: tx });
-    // #4517 (M5c): the release gives the application back (R10), then the lot is written down (R22). The
-    // write-down posts only after a posted release: alone it would burn credit the journal still holds applied.
+    // #4517 (M5c): the release gives back the applications this note's lot paid (R10), then that lot is written
+    // down (R22), only after a posted release: alone it would burn credit the journal still holds applied.
     const released = await postMemberCreditGiveBack(tx, journal, {
       memberId: lockedOwnerId, memberCreditId: release.id, cents: downCents, bookingId, origin: "XERO",
-      reason: creditNoteReleaseDescription(bookingId),
+      reason: creditNoteReleaseDescription(bookingId), fromLotId: lot.id,
     });
     await postMemberCreditOutsideSpend(tx, journal, {
       memberId: lockedOwnerId, memberCreditId: writeDown.id, creditLotId: lot.id, cents: downCents, origin: "XERO",

@@ -100,8 +100,8 @@ export async function recoverOwnMoneyReceipt(input: {
         });
         // Skipped, never refused, unless the journal still holds the whole lot for this member.
         if (journal) await postMemberCreditGrantReversal(tx, journal, {
-          memberCreditId: lot.id, reason: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, actorMemberId: input.adminId, origin: "OFFICER",
-          withdrawnBy: { memberId: owner.memberId, rowId: withdrawal.id },
+          memberId: owner.memberId, memberCreditId: lot.id, reason: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION, actorMemberId: input.adminId,
+          origin: "OFFICER", withdrawalRowId: withdrawal.id,
         });
       }
       await createAuditLog({

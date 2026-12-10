@@ -86,7 +86,7 @@ export async function cancelAdminCreditDeductionCorrection(input: {
     }
     for (const line of correction.lines) {
       const row = await restore(line.amountCents, line.xeroCreditNoteId);
-      await reverse(row.id, { rowIds: [line.memberCreditId] });
+      await reverse(row.id, { memberId: input.memberId, rowIds: [line.memberCreditId] });
     }
     await createAuditLog({
       action: "member.credit.deduction.xero_correction.cancel", category: "payment",

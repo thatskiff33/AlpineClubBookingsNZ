@@ -1,7 +1,8 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { signedCredit } from "./credit-caps";
 import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
-import { planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
+import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
   lotFacts,
@@ -87,6 +88,7 @@ export async function postMemberCreditDeduction(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
+  if (approvalProblems(input.approval)) return skipped("incomplete approval", input.memberCreditId);
   const drawn = slicesFromLots(await lotFacts(db, input.memberId, deductionLotWhere(input.lots)), input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
@@ -101,21 +103,30 @@ export async function postMemberCreditDeduction(
  * except the named ones, which must add up to `cents` (a cancelled deduction's noteless restore covers its
  * noteless and converted-document rows together, and only the journal still links those rows to the request).
  */
-export type CreditWriteDowns =
+export type CreditWriteDowns = { memberId: string } & (
   | { rowIds: readonly string[] }
-  | { memberId: string; approvalRequestId: string; exceptRowIds: readonly string[]; cents: number };
+  | { approvalRequestId: string; exceptRowIds: readonly string[]; cents: number }
+);
 
-/** The write-down rows' posted batches, or null when the journal never took one of them. */
-async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<{ rowId: string; journalId: string; reversed: boolean }[] | null> {
+type WriteDownJournal = { rowId: string; journalId: string; reversed: boolean };
+
+/**
+ * The write-down rows' posted batches, or why they cannot be reversed for `memberId`, the member whose key the
+ * caller holds: one the journal never took (`unposted write-down`), or one a member merge left naming the
+ * merged-away member (`merged member`), whose key nobody holds and whose lot the merge already moved.
+ */
+async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<{ journals: WriteDownJournal[] } | { skip: CreditSkipReason }> {
   if ("rowIds" in writeDowns) {
     const events = await db.memberMoneyEvent.findMany({
       where: { eventKey: { in: writeDowns.rowIds.map((id) => memberMoneyEventKeys.credit(id)) } },
-      select: { eventKey: true, journal: { select: { id: true, reversedBy: { select: { id: true } } } } },
+      select: { eventKey: true, journal: { select: { id: true, reversedBy: { select: { id: true } },
+        lines: { where: { account: "MEMBER_CREDIT" }, select: { memberId: true } } } } },
     });
     const journals = new Map(events.map((event) => [event.eventKey, event.journal]));
     const found = writeDowns.rowIds.map((rowId) => ({ rowId, journal: journals.get(memberMoneyEventKeys.credit(rowId)) }));
-    if (found.some((row) => !row.journal)) return null;
-    return found.map(({ rowId, journal }) => ({ rowId, journalId: journal!.id, reversed: journal!.reversedBy !== null }));
+    if (found.some((row) => !row.journal)) return { skip: "unposted write-down" };
+    if (found.some((row) => row.journal!.lines.some((line) => line.memberId !== writeDowns.memberId))) return { skip: "merged member" };
+    return { journals: found.map(({ rowId, journal }) => ({ rowId, journalId: journal!.id, reversed: journal!.reversedBy !== null })) };
   }
   const lines = await db.memberMoneyLine.findMany({
     where: {
@@ -134,13 +145,13 @@ async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<
     batches.set(line.journal.id, batch);
   }
   const found = [...batches.values()].sort((a, b) => compareOrdinal(a.rowId, b.rowId));
-  return found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents ? found : null;
+  return found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents ? { journals: found } : { skip: "unposted write-down" };
 }
 
 /**
  * A write-down undone (#4517, M5c): the exact whole-batch reversal of each write-down's posted batch,
  * recorded against the row that undoes them (`writeDownReversalSource`). All or none: a write-down the
- * journal never took skips the lot (`unposted write-down`); one already reversed is not reversed again.
+ * journal never took, or one naming a merged-away member, skips the lot; one already reversed is not reversed again.
  * A reversal can never return more than its write-down took.
  */
 export async function postMemberCreditWriteDownReversal(
@@ -150,9 +161,9 @@ export async function postMemberCreditWriteDownReversal(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting) return null;
-  const journals = await writeDownJournals(db, input.writeDowns);
-  if (!journals) return skipped("unposted write-down", input.restoreRowId);
-  for (const journal of journals) {
+  const found = await writeDownJournals(db, input.writeDowns);
+  if ("skip" in found) return skipped(found.skip, input.restoreRowId);
+  for (const journal of found.journals) {
     if (journal.reversed) continue;
     await reverseMemberMoneyJournal(db, posting, {
       reversesJournalId: journal.journalId, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId,
@@ -228,8 +239,7 @@ export async function postMemberCreditMergeTransfer(
   });
   const remaining = new Map<string, number>();
   for (const line of lines) {
-    const signed = (line.side === "CREDIT" ? 1 : -1) * (line._sum.amountCents ?? 0);
-    remaining.set(line.creditLotId!, (remaining.get(line.creditLotId!) ?? 0) + signed);
+    remaining.set(line.creditLotId!, (remaining.get(line.creditLotId!) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
   }
   const held = [...remaining].filter(([, cents]) => cents > 0).map(([creditLotId]) => creditLotId);
   if (held.length === 0) return null;
