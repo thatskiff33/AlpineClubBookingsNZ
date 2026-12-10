@@ -6,8 +6,7 @@ Audience: Operator
 
 A paginated queue of waitlisted bookings — members waiting for a bed on nights
 that were full — where an admin can **force-confirm** an entry, with dialogs
-that handle overbooking and whether to email the member. Find it at **Admin →
-Bookings & Beds → Waitlist** (`/admin/waitlist`).
+that handle overbooking and whether to email the member. Find it at **Admin → Bookings → Waitlist** (`/admin/booking-desk/waitlist`).
 
 The waitlist is gated by the **`waitlist`** module, which also gates the
 force-confirm action. Force-confirm itself sits in the **bookings** permission
@@ -205,7 +204,7 @@ Force-confirming any of these skips the email choice, as described above.
 | --- | --- | --- |
 | Waitlist is missing from the sidebar | The `waitlist` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | **Force Confirm** is disabled | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
-| "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/email-deliverability`) and re-send |
+| "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/system/email-deliverability`) and re-send |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |

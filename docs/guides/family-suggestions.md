@@ -7,8 +7,7 @@ Audience: Operator
 A helper that auto-detects likely family groups among members who are **not yet in
 a family group**, by looking for shared email addresses and shared last names, and
 lets you confirm a suggestion into a real group, skip it for now, or hide it
-permanently. Find it on the **Suggestions** tab of **Admin → Members → Family
-Groups** (`/admin/family-groups?tab=suggestions`). It was its own page,
+permanently. Find it on the **Suggestions** tab of **Admin → Members → Family Groups** (`/admin/membership/family-groups?tab=suggestions`). It was its own page,
 `/admin/family-suggestions`, until the two were merged (#4796); that address
 still opens the tab.
 

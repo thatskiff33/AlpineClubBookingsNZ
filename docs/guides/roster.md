@@ -7,7 +7,7 @@ Audience: Operator
 The daily board that assigns the people in the lodge to its chores for a chosen
 day. It auto-suggests a roster from your [chore templates](chores.md) and who is
 here, lets you tweak it, confirm it, print it, and email each guest their
-chores. Find it at **Admin → Lodge Operations → Chore Roster** (`/admin/roster`).
+chores. Find it at **Admin → Lodge → Chore Roster** (`/admin/lodge-ops/roster`).
 
 "Here" means the lodge day, not the night. Everyone who stays a night is in the
 lodge from midday on the day they arrive until midday on the day they leave, so

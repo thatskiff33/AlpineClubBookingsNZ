@@ -2367,7 +2367,7 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/admin-route-map-drift.test.ts":
       "enumerates pages from the registry, at both paths",
     "src/lib/__tests__/coverage-matrix-areas.test.ts":
-      "takes COVERAGE_MATRIX.md's areas from the registry's old paths",
+      "takes COVERAGE_MATRIX.md's areas from the registry's old paths; #4813: pins each area's hub, screen and guide to its hub path",
     "next.config.ts": "C3: the redirects and beforeFiles rewrites are generated",
     "prisma/seed.ts":
       "C12 part 2 (#4809): the defaulted time-zone note names Club Time Zone's adminHref",

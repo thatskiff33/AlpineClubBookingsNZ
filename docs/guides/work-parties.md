@@ -7,7 +7,7 @@ Audience: Operator
 Working-bee events with an automatic booking discount: you set a date window and a
 discount percentage, and members who tick "I am attending a working bee" when they
 book nights inside that window get the discount applied automatically. Find it at
-**Admin → Lodge Operations → Work Parties** (`/admin/work-parties`).
+**Admin → Lodge → Work Parties** (`/admin/lodge-ops/work-parties`).
 
 Work-party events are a **lodge** permission area: lodge view to read, lodge
 **edit** to create, edit, or delete. The feature is on by default (the

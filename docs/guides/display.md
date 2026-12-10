@@ -15,8 +15,8 @@ allowed to name (the guest-name granularity rules in
 a booking shown as a family, a group or a whole-lodge blockout carries no time,
 because a time next to a withheld name is still a fact about identifiable people
 on a screen anyone can read. This hub is where you pair screens, author what they show, and look
-up the display vocabulary. Find it at **Admin → Lodge Operations → Lobby Display**
-(`/admin/display`).
+up the display vocabulary. Find it at **Admin → Lodge → Lobby Display**
+(`/admin/lodge-ops/display`).
 
 The whole area is gated by the **`lobbyDisplay`** module, which is **off by
 default**. The **Lobby Display** sidebar entry and every page below it appear only
@@ -60,8 +60,8 @@ compose one. The authoring model behind the split is
 ## The quickest path: the guided setup wizard
 
 If you are setting a screen up for the first time — or replacing a TV — use
-**Admin → Lodge Operations → Lobby Display → Guided setup**
-(`/admin/display/setup`) instead of
+**Admin → Lodge → Display Setup**
+(`/admin/lodge-ops/display/setup`) instead of
 working through the cards yourself. It is six steps in the order the job
 actually happens:
 
@@ -309,7 +309,7 @@ change one thing rather than set the whole thing up.
 | Editing a built-in warns me | Built-ins are rewritten from code whenever the seed runs again or **Restore built-in boards** is pressed | Duplicate the built-in to a custom template and edit the copy |
 | A key I want is refused as "reserved for a built-in board" | The seven built-in keys (`everyday-board`, `whole-lodge`, `singles-house`, `room-by-room`, `nights-ahead`, `operations-board`, `welcome-kiosk`) are reserved, because **Restore built-in boards** overwrites whatever is saved under them | Choose a different key — e.g. `foyer-board` |
 | The gallery is empty and my club is an older install | The built-in boards are only created by the database seed, which upgrading does not re-run | Press **Restore built-in boards** on the **Display Templates** page |
-| I am new to this and don't know which card to start with | Nothing is wrong — the cards are a menu, not an order | Use **Guided setup** (`/admin/display/setup`), which walks the whole path in the order it happens |
+| I am new to this and don't know which card to start with | Nothing is wrong — the cards are a menu, not an order | Use **Guided setup** (`/admin/lodge-ops/display/setup`), which walks the whole path in the order it happens |
 | The guided wizard opened on a step I didn't leave it on | The resume position is shared by the whole club, not per admin | Expected. Click any earlier step in the stepper; nothing is lost, because each step re-checks real state |
 | Step 1 offers me no way to turn the module on | Changing modules needs system-settings (support) edit access; the rest of the wizard only needs lodge access | Ask an admin with support edit to turn on **Lobby TV display**, then reopen the wizard |
 | The "Done" step won't tick although the screen is paired | The TV has not fetched its board yet — pairing alone is only the admin half | Leave the TV on the display page and leave the wizard open: it re-reads your screens every few seconds and ticks itself over. Use **Check again** to look now. If it never ticks after a couple of minutes, the screen has no route to the server |

@@ -8,9 +8,9 @@ The library of chore definitions a lodge rosters from: breakfast dishes, firewoo
 bathrooms, and the like, each with how many people it needs, an age rule, when in
 the day it happens, and how often. These templates are what the daily
 [Chore Roster](roster.md) auto-suggests assignments from. Find it at
-`/admin/chores`. It has **no direct sidebar entry** — chores are lodge-scoped
-(ADR-005), so you reach this page from the **lodge configuration hub**'s
-**Chores** card (**Admin → Setup & Configuration → Lodges →** a lodge **→
+**Admin → Lodge → Chores** (`/admin/lodge-ops/chores`). Chores are lodge-scoped
+(ADR-005): the menu opens it on the club's first lodge, and the **lodge
+configuration hub**'s **Chores** card (**Admin → Setup & Configuration → Lodges →** a lodge **→
 Chores**), which opens it already filtered to that lodge.
 
 Chore templates are a **lodge** permission area: lodge view to read, lodge
@@ -28,7 +28,7 @@ module is on.
 
 ### Review the chore library
 
-1. Open the page (from the lodge hub's **Chores** card, or `/admin/chores`).
+1. Open the page (from the lodge hub's **Chores** card, or `/admin/lodge-ops/chores`).
    Chores are grouped by time of day — **Morning**, **Evening**, and **Anytime**
    — with each chore's people count, age rule, frequency, whether it is essential,
    and its active status.
@@ -76,7 +76,7 @@ module is on.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Chores in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Chores**, or go to `/admin/chores` |
+| I can't find Chores in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Chores**, or go to `/admin/lodge-ops/chores` |
 | Everything is read-only ("… can view chore templates but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | The page 404s / Chores card is missing | The `chores` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | "No chore templates configured yet" | This lodge has no chores | Click **Add Chore** to create the first one |

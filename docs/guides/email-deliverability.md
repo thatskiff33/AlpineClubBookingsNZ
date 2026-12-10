@@ -10,8 +10,8 @@ provider retry exhaustion or a fail-closed security retirement, whether
 tokenised emails (sign-in, pay links) needed recovery, and whether admin alerts
 had to escalate. It answers "did the email
 get through?" where [Delivery Rules](notification-rules.md) answer "should it
-have been sent?". Find it at **Admin → Monitoring & Support → Email Deliverability**
-(`/admin/email-deliverability`).
+have been sent?". Find it at **Admin → Help & system → Email Deliverability**
+(`/admin/system/email-deliverability`).
 
 It reads from the same data as [System Health](health.md) (it is the email
 slice of that page) and refreshes on demand. The remediation actions on it —

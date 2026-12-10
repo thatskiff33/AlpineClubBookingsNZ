@@ -7,8 +7,8 @@ Audience: Operator
 A searchable timeline of everything the system records: member, booking,
 finance, payment, Xero, admin, security, and privacy activity, each with the
 actor who did it, the member it affected, the outcome, and (when present) the
-request ID, IP, and retention class. Find it at **Admin → Monitoring & Support → Audit Log**
-(`/admin/audit-log`).
+request ID, IP, and retention class. Find it at **Admin → Help & system → Audit Log**
+(`/admin/system/audit-log`).
 
 For an entry made by a visitor's request, the IP is the address the proxy
 nearest the app saw, the same one the rate limits count, not one the visitor can

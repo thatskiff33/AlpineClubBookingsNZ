@@ -6,20 +6,20 @@ Audience: Operator
 
 The hub for connected external services used by accounting and other
 provider-backed workflows. It holds a card per integration — **Xero Setup**,
-**Stripe Setup**, **Google Sign-in Setup**, **Google Analytics**, **Backup
+**Stripe Setup** (`/admin/settings/stripe/setup`), **Google Sign-in Setup**
+(`/admin/settings/google/setup`), **Google Analytics**, **Backup
 Setup**, **AI help assistant**, **Video Meetings Setup** and **Alpine Central
 Server Setup**. Most cards open that provider's own setup page and carry its
 name from the admin page registry, the name admin search shows; **Google
-Analytics** opens its settings in place, on the hub. Find it at **Admin → Setup &
-Configuration → Integrations** (`/admin/integrations`).
+Analytics** opens its settings in place, on the hub. Find it at **Admin → Club settings → Integrations** (`/admin/settings/integrations`).
 
-> **The hub itself is not feature-gated (#2216).** `/admin/integrations` is
+> **The hub itself is not feature-gated (#2216).** `/admin/settings/integrations` is
 > deliberately *not* listed under any module flag in
 > `src/config/feature-routes.ts`, so the hub renders whenever any integration
 > module is on. Each card is feature- and permission-filtered individually by
 > `AdminHubPage`, and every destination keeps its own gate — so the hub simply
 > shows whichever integrations are enabled for the current admin. In particular
-> the **Xero Setup** card (and the `/admin/xero/*` routes behind it) stays gated
+> the **Xero Setup** card (and the `/admin/finance/xero/*` routes behind it) stays gated
 > by the `xeroIntegration` module: with Xero off the card is absent but the hub —
 > and the other cards / their back-links to it — remain reachable. The
 > demo/staging seed leaves Xero **off** (the `xeroIntegration` module defaults
@@ -41,11 +41,11 @@ Configuration → Integrations** (`/admin/integrations`).
 ### Open Xero setup
 
 1. Enable the **Xero integration** module on [Modules](modules.md) (the Xero
-   Setup card and the `/admin/xero/*` routes stay hidden until it is on; the
+   Setup card and the `/admin/finance/xero/*` routes stay hidden until it is on; the
    Integrations hub itself remains reachable regardless).
 2. Go to **Admin → Setup & Configuration → Integrations**. With Xero enabled the
    hub shows the **Xero Setup** card.
-3. Open **Xero Setup** (`/admin/xero/setup`) to connect Xero and configure the
+3. Open **Xero Setup** (`/admin/finance/xero/setup`) to connect Xero and configure the
    accounting settings finance workflows rely on. The connection, sync,
    reconciliation ledger, and records browser are documented in the
    [Xero Sync](xero.md) guide and [`xero/ARCHITECTURE.md`](../xero/ARCHITECTURE.md).
@@ -468,11 +468,11 @@ between them they decide where a credential is sent.
 
 | Card | What it opens | Requires |
 | --- | --- | --- |
-| Xero Setup | The Xero connection and accounting configuration (`/admin/xero/setup`) | The `xeroIntegration` module; Xero OAuth credentials and tenant tokens configured server-side |
+| Xero Setup | The Xero connection and accounting configuration (`/admin/finance/xero/setup`) | The `xeroIntegration` module; Xero OAuth credentials and tenant tokens configured server-side |
 | Google Analytics | Its settings in place on the hub: GA4 measurement id, consent-banner mode, banner wording, and **Ask visitors to choose again** | The `analytics` module; finance **view** to see the status, finance **edit** to change anything |
-| Alpine Central Server Setup | The ServerNZ connection and shared-data setup (`/admin/alpine-server/setup`), including the **Server software version** check that pauses syncing while the two sides differ | The `alpineCentralServer` module; finance **view** to see the versions, finance **edit** to enable an item or run a sync, **Full Admin** for the server address and API key |
-| Video Meetings Setup | The MiroTalk meeting server, join-link behaviour and host sign-in (`/admin/video-meetings/setup`) | Finance **view** to read where every value comes from, **Full Admin** to change any of it — including the three host sign-in secrets. See [Calendar and meetings](calendar.md) |
-| Backup Setup | The guided backup setup wizard (`/admin/backups/setup`): S3 credentials, destination, nightly schedule, and a verification run | Support view; the S3 credentials and destination writes require Full Admin. See [Database Backups](backups.md) |
+| Alpine Central Server Setup | The ServerNZ connection and shared-data setup (`/admin/settings/alpine-server/setup`), including the **Server software version** check that pauses syncing while the two sides differ | The `alpineCentralServer` module; finance **view** to see the versions, finance **edit** to enable an item or run a sync, **Full Admin** for the server address and API key |
+| Video Meetings Setup | The MiroTalk meeting server, join-link behaviour and host sign-in (`/admin/settings/video-meetings/setup`) | Finance **view** to read where every value comes from, **Full Admin** to change any of it — including the three host sign-in secrets. See [Calendar and meetings](calendar.md) |
+| Backup Setup | The guided backup setup wizard (`/admin/system/backups/setup`): S3 credentials, destination, nightly schedule, and a verification run | Support view; the S3 credentials and destination writes require Full Admin. See [Database Backups](backups.md) |
 
 Integrations is a **support**/**finance** area hub; the Xero credentials
 themselves are configured outside this table (see [`CONFIGURATION.md`](../../CONFIGURATION.md)
@@ -483,7 +483,7 @@ and [`DEPLOYMENT.md`](../../DEPLOYMENT.md)).
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | No **Xero Setup** card on the Integrations hub | The `xeroIntegration` module is off (the hub still renders; only its Xero card is hidden) | Enable it on [Modules](modules.md) |
-| `/admin/integrations` shows a 404 | No integration surfaces are reachable at all, or the admin layout gate blocks you | Confirm you have an integration/finance/support area role; the hub itself is not module-gated (#2216) |
+| `/admin/settings/integrations` shows a 404 | No integration surfaces are reachable at all, or the admin layout gate blocks you | Confirm you have an integration/finance/support area role; the hub itself is not module-gated (#2216) |
 | Xero Setup won't connect | Xero OAuth credentials/tenant tokens aren't configured server-side | Configure them per [`CONFIGURATION.md`](../../CONFIGURATION.md); see [`xero/ARCHITECTURE.md`](../xero/ARCHITECTURE.md) |
 | Analytics stopped working after an upgrade | Expected: `NEXT_PUBLIC_GA_MEASUREMENT_ID` no longer works and its value was not copied over (#2573) | Re-enter the measurement id on the Google Analytics card, then remove the environment variable |
 | No **Google Analytics** card on the hub | The `analytics` module is off | Enable it on [Modules](modules.md) |

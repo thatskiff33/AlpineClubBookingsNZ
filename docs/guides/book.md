@@ -8,8 +8,8 @@ A guided wizard that lets an admin create a booking *for* someone — an existin
 member, or a non-member walk-in/phone guest entered inline — without the member
 having to log in and book themselves. It walks you through choosing the owner,
 picking dates, adding guests, and confirming, and it can email the member (or
-not) at the end. Find it at **Admin → Bookings & Beds → Book on Behalf**
-(`/admin/book`), or via **+ Create Booking** on the [Bookings](bookings.md) list.
+not) at the end. Find it at **Admin → Bookings → Book on Behalf**
+(`/admin/booking-desk/book`), or via **+ Create Booking** on the [Bookings](bookings.md) list.
 
 Admin bookings created here bypass the member-facing minimum-stay rules and can
 exceed live availability up to the lodge's hard capacity (you confirm any

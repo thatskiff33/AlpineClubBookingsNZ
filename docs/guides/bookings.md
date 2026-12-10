@@ -8,8 +8,8 @@ The master list of every booking the club holds — past, present, draft, and
 cancelled — with a filter bar, an availability calendar, and a sortable table.
 This is where an operator looks up a member's stay, checks who is booked on a
 given night, spots bookings that still need review, and opens any booking to
-manage it. Find it at **Admin → Bookings & Beds → Bookings**
-(`/admin/bookings`).
+manage it. Find it at **Admin → Bookings → Bookings**
+(`/admin/booking-desk/bookings`).
 
 Money is shown in the club's currency but stored as integer cents; every date is an NZ
 date-only lodge night (no times), matching the rules in

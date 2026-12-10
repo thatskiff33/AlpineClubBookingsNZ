@@ -6,8 +6,7 @@ Audience: Operator
 
 The editor for the cached Whakapapa (Mt Ruapehu) conditions report that drives
 the public `{{skifield-whakapapa}}` panel — road status, lifts, facilities, food & drink,
-trails, and general conditions. Find it at **Admin → Setup & Configuration → Site
-Appearance & Content → Mountain Conditions** (`/admin/mountain-conditions`). It
+trails, and general conditions. Find it at **Admin → Website → Mountain Conditions** (`/admin/website/mountain-conditions`). It
 has no direct sidebar entry — open it from the **Mountain Conditions** card on
 the Site Appearance & Content hub.
 

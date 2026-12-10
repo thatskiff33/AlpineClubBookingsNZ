@@ -7,8 +7,8 @@ Audience: Operator
 The page for creating and managing discount codes and vouchers — percentage
 off, a fixed amount off, free nights, or a fixed nightly price — with usage
 caps, date windows, member restrictions, and optional Xero accounting codes.
-Find it at **Admin → Rates & Policies → Promo Codes**
-(`/admin/promo-codes`).
+Find it at **Admin → Fees & booking rules → Promo Codes**
+(`/admin/rules/promo-codes`).
 
 Managing promo codes needs **bookings edit** access. The create/edit form can
 also pull your Xero chart of accounts and items; if your role has no finance

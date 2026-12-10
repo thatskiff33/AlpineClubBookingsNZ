@@ -8,7 +8,7 @@ The triage queue for problems members report from the site's floating
 "Report issue" widget. Each report captures the page, the member's description,
 and (with consent) a screenshot and browser info; you review it, resolve or
 reopen it, and delete a retained screenshot once you're done. Find it at
-**Admin → Monitoring & Support → Issue Reports** (`/admin/issue-reports`) — it also surfaces in the
+**Admin → Help & system → Issue Reports** (`/admin/system/issue-reports`) — it also surfaces in the
 sidebar's **Needs Attention** section while reports are open.
 
 Issue reports are handled under the **support** ("Support & System") permission

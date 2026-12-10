@@ -7,8 +7,8 @@ Audience: Operator
 The single on/off panel for every optional part of the platform. A module's
 toggle here is the **only** control for whether that feature is available across
 the whole site — turning it off hides its admin pages, sidebar entries, public
-widgets, and routes. Find it at **Admin → Setup & Configuration → Modules**
-(`/admin/modules`).
+widgets, and routes. Find it at **Admin → Club settings → Modules**
+(`/admin/settings/modules`).
 
 Module activation lives under the **support** ("Support & System") permission
 area: a support-**edit** admin can change toggles; a support-**view** admin sees

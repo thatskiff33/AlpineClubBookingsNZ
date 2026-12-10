@@ -4159,6 +4159,14 @@ describe("screen map contracts (#4469)", () => {
     expect(auditUxFlowMap(files)).toEqual([]);
   });
 
+  it("counts an area covered by its hub address, by whole path segment only", () => {
+    const files = fixture();
+    files.set("docs/UX_FLOW_MAP.md", "# Map\n### Members\n\nScreen: `/admin/membership/members`.");
+    expect(auditUxFlowMap(files)).toEqual([]);
+    files.set("docs/COVERAGE_MATRIX.md", "| `members` | membership |\n| `member` | membership |");
+    expect(auditUxFlowMap(files)).toEqual([expect.stringContaining("/admin/member needs a screen section")]);
+  });
+
   it("detects a new admin area without map coverage", () => {
     const files = fixture();
     files.set("docs/COVERAGE_MATRIX.md", "| `members` | membership |\n| `new-area` | support |");

@@ -196,7 +196,7 @@ detail is in [Refunds & Credits](refund-requests.md#post-or-reverse-opening-cred
 ### 7. Future bookings: import prepaid stays
 
 Future stays members **already paid for** in the old system come across with
-**Admin → Bookings → Import Paid Bookings**. Each imported booking is stored as
+**Admin → Bookings → Import Paid Bookings** (`/admin/booking-desk/booking-import`). Each imported booking is stored as
 **Paid** at the amount the club received, holds its beds, and is placed by the
 normal bed allocation. No Xero invoice, card payment request or email is made,
 because the money is already in the club's accounts. You need both **finance

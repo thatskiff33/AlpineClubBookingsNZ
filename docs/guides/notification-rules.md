@@ -8,8 +8,8 @@ A per-template switch that decides whether each automated admin or system email
 is actually sent when a job or alert fires. Every template has a built-in
 default; you can leave it, quieten it to send only when there is real content,
 or turn it off entirely. Find it at
-**Admin → Setup & Configuration → Notifications & Email → Delivery Rules**
-(`/admin/notification-rules`). It has no direct sidebar entry — open it from the
+**Admin → Messages & email → Delivery Rules**
+(`/admin/messages/notification-rules`). It has no direct sidebar entry — open it from the
 **Delivery Rules** card on the Notifications & Email hub.
 
 Delivery rules are edited under the **support** ("Support & System") permission

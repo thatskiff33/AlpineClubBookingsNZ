@@ -7,21 +7,21 @@ Audience: Operator
 The hub for everything a visitor sees on your public website: your club's
 identity, the site theme and logo, editable page and footer content, notice
 banners, mountain-condition widgets, and the shared image library. Find it at
-**Admin → Setup & Configuration → Site Appearance & Content**
-(`/admin/appearance`). Each card opens a dedicated tool; this page is only the
+**Admin → Website → Site Appearance & Content**
+(`/admin/website/appearance`). Each card opens a dedicated tool; this page is only the
 launcher.
 
 The cards are:
 
 | Card | Opens | What it does |
 | --- | --- | --- |
-| **Club Identity** | `/admin/appearance/identity` | Club name, short name, hut-leader label, your lodge's public details, and where members' data is held (covered below). |
-| **Site Style** | `/admin/site-style` | The public theme, brand colours, fonts, logo, and first-run style completion. See [Site Style](site-style.md). |
-| **Site Content** | `/admin/site-content` | Shared site chrome such as the footer columns. See [Site Content](site-content.md). |
-| **Page Content** | `/admin/page-content` | The database-backed public pages, menus, tokens, and publishing state. See [Page Content](page-content.md). |
-| **Site Banners** | `/admin/site-banners` | Dated notice banners for public visitors and members. See [Site Banners](site-banners.md). |
-| **Mountain Conditions** | `/admin/mountain-conditions` | The cached Whakapapa (Mt Ruapehu) conditions report; shown only when the Whakapapa conditions report module is on. See [Mountain Conditions](mountain-conditions.md). |
-| **Image Manager** | `/admin/image-manager` | Upload and organise images used by the content editors. See [Image Manager](image-manager.md). |
+| **Club Identity** | `/admin/website/appearance/identity` | Club name, short name, hut-leader label, your lodge's public details, and where members' data is held (covered below). |
+| **Site Style** | `/admin/website/site-style` | The public theme, brand colours, fonts, logo, and first-run style completion. See [Site Style](site-style.md). |
+| **Site Content** | `/admin/website/site-content` | Shared site chrome such as the footer columns. See [Site Content](site-content.md). |
+| **Page Content** | `/admin/website/page-content` | The database-backed public pages, menus, tokens, and publishing state. See [Page Content](page-content.md). |
+| **Site Banners** | `/admin/website/site-banners` | Dated notice banners for public visitors and members. See [Site Banners](site-banners.md). |
+| **Mountain Conditions** | `/admin/website/mountain-conditions` | The cached Whakapapa (Mt Ruapehu) conditions report; shown only when the Whakapapa conditions report module is on. See [Mountain Conditions](mountain-conditions.md). |
+| **Image Manager** | `/admin/website/image-manager` | Upload and organise images used by the content editors. See [Image Manager](image-manager.md). |
 
 Everything here is edited under the **content** permission area: you need
 content **edit** access to save, and a view-only content role can read but not
@@ -47,7 +47,7 @@ change these pages.
 
 ### Set the club identity
 
-1. Open the **Club Identity** card (`/admin/appearance/identity`).
+1. Open the **Club Identity** card (`/admin/website/appearance/identity`).
 2. Under **Club names and details**, the fields open read-only. Click **Edit**, then
    change the **Club name**, **Short name**, **Hut-leader label**,
    **Facebook URL**, **Legal name** and **Postal address**. These override the

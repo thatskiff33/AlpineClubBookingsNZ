@@ -8,7 +8,7 @@ The calendar for assigning a member to be the **hut leader** (the on-site lead) 
 the nights that need cover. You paint a date range, pick a member, and confirm;
 the page shows which upcoming nights still need a leader and gives each assigned
 leader a kiosk PIN for the lodge device. Find it at
-**Admin → Lodge Operations → Hut Leaders** (`/admin/hut-leaders`). A daily
+**Admin → Lodge → Hut Leaders** (`/admin/lodge-ops/hut-leaders`). A daily
 `hut-leader-auto-assign` cron also suggests leaders in the background
 (`ARCHITECTURE.md`).
 

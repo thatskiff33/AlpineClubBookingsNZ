@@ -8,8 +8,8 @@ The installation and configuration hub: a **readiness checklist** that grades
 your club's setup (with live provider tests for Stripe, SMTP, Sentry, and Xero)
 plus a grid of **hub cards** that jump into each configuration area — foundations,
 finance, booking rules, integrations, membership, cancellation, and
-notifications. Find it at **Admin → Setup & Configuration → Setup**
-(`/admin/setup`).
+notifications. Find it at **Admin → Club settings → Setup**
+(`/admin/settings/setup`).
 
 The page's own route is the **support** area, but it embeds cross-area cards
 whose backing pages enforce their own permission areas — so which cards you can
@@ -58,8 +58,8 @@ the areas it links to:
 
 | Hub card | Opens | Its permission area |
 | --- | --- | --- |
-| Foundations Setup | Club identity, modules, lodge records, health (`/admin/setup/foundations`); its back link returns here | support |
-| Finance Setup | Finance reporting, Xero setup, sync tools, report mappings — collapsed by default (`/admin/setup/finance`) | finance |
+| Foundations Setup | Club identity, modules, lodge records, health (`/admin/settings/setup/foundations`); its back link returns here | support |
+| Finance Setup | Finance reporting, Xero setup, sync tools, report mappings — collapsed by default (`/admin/settings/setup/finance`) | finance |
 | Bookings Setup | Booking policy, seasons, age groups, promos, inventory, copy ([bookings-setup](bookings-setup.md)) | bookings; each of its cards shows only to an admin who can open it |
 | Integration Readiness | Xero connection, modules, delivery health: a section of System Health ([health](health.md#integration-readiness)) | support; its Xero cards need finance |
 | Membership & Members | Membership types, member fields, subscription lockout ([membership-setup](membership-setup.md)) | membership |
@@ -70,7 +70,7 @@ Provider tests cover Stripe, SMTP (email), Sentry, and Xero. Each check is
 **complete**, **warning**, **blocked**, or **not started**.
 
 One checklist step does not sit behind a hub card, because it is a single
-setting: **Club Time Zone** links straight to [`/admin/club-time`](club-time.md).
+setting: **Club Time Zone** links straight to [`/admin/settings/club-time`](club-time.md).
 On a fresh install it reads **blocked** until a time zone is recorded, so setup
 cannot be finished without one. After an upgrade it usually reads *complete* and
 names the zone — the application records the zone it was already effectively
@@ -100,7 +100,7 @@ old secret and, once a key is set, how to move it; the server steps are in
 | A hub card is missing or greyed | Your role lacks the card's permission area | Ask a full admin, or an admin with that area, to complete it |
 | A check stays "blocked" | A required dependency isn't in place | Open the linked area and resolve the named requirement |
 | **Club Time Zone** stays blocked right after an upgrade | The application has not restarted since the migration, so the zone has not been recorded yet. The zone in use is still the right one | Restart the application, or run `pnpm run config:self-heal`. See the [Club Time Zone guide](club-time.md) |
-| **Club Time Zone** shows a warning about confirming the zone | The server's `TZ` named no actual place, so `Pacific/Auckland` was recorded rather than guessed at from a value that names no location | If the club is in New Zealand, acknowledge the step. If not, set the real zone at [`/admin/club-time`](club-time.md) — this is the case that would otherwise put a non-NZ club's times out by hours |
+| **Club Time Zone** shows a warning about confirming the zone | The server's `TZ` named no actual place, so `Pacific/Auckland` was recorded rather than guessed at from a value that names no location | If the club is in New Zealand, acknowledge the step. If not, set the real zone at [`/admin/settings/club-time`](club-time.md) — this is the case that would otherwise put a non-NZ club's times out by hours |
 | **Database role** warns that the app is connected as a superuser | The connection can rewrite booking-ledger and audit rows, directly, through membership in a superuser role, or through a superuser login narrowed by `SET ROLE` | Ask whoever runs the server to follow [Least-privilege database roles](../../DEPLOYMENT.md#least-privilege-database-roles); new installs use [First Bootstrap](../../DEPLOYMENT.md#first-bootstrap). This warning does not block setup |
 | **Database role** is not checked | The database role could not be read | Check the database connection and retry; this is not confirmation of restricted rights |
 | **Data Encryption Key** is blocked | No data-encryption key is set on the server yet, or one that was set is now missing or invalid (the step says which) | Ask whoever runs the server to set or restore `DATA_ENCRYPTION_KEYS`, per [`DEPLOYMENT.md`](../../DEPLOYMENT.md#adding-a-data-encryption-key-4456) |

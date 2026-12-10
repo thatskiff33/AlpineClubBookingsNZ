@@ -7,7 +7,7 @@ Audience: Operator
 The review queue for members leaving the club: **membership cancellation
 requests** (approve or reject per person, with a member-email choice) and
 **member archive requests** (approve or reject, with a two-admin rule). Find it at
-**Admin → Members → Cancellation Requests** (`/admin/membership-cancellations`).
+**Admin → Members → Cancellation Requests** (`/admin/membership/membership-cancellations`).
 It also appears under **Needs Attention** while requests are pending.
 
 The page has two tabs: **Requests**, the queues, and **Settings**, where the
@@ -170,7 +170,7 @@ when unknown. This date starts the retention period, so check it before saving.
 ### Cancellation copy and Xero settings
 
 The member-facing cancellation wording and Xero handling live on the
-**Settings** tab of this page (`/admin/membership-cancellations?tab=settings`),
+**Settings** tab of this page (`/admin/membership/membership-cancellations?tab=settings`),
 also reached from the **Membership Cancellation** card under **Admin →
 Notifications & Email**, the Setup page's **Cancellation Requests** card,
 and the "Open Membership Cancellation settings" link on a blocked request. Until

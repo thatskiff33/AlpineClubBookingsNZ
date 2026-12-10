@@ -8,8 +8,8 @@ A short settings page that chooses which **optional member profile fields** — 
 **Title** (salutation), **Gender**, **Occupation** and **Dietary/allergy
 information** — the club collects and displays. Turning a field off hides it from the member editor, onboarding and
 profile, and CSV import/export; data already stored is not deleted. Find it at
-**Admin → Setup & Configuration → Membership & Members → Member Fields**
-(`/admin/member-fields`); it has no direct sidebar entry — reach it through the
+**Admin → Members → Member Fields**
+(`/admin/membership/member-fields`); it has no direct sidebar entry — reach it through the
 [Membership & Members setup hub](membership-setup.md).
 
 Member fields are a **membership** permission area: membership view to read,

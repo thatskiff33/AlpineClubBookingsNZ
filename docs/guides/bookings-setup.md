@@ -9,8 +9,7 @@ than the daily booking queues. It links to six places: **Booking Policies**,
 **Seasons**, **Age Groups**, **Promo Codes**, **Rooms & Beds** (the
 bed inventory) and **Booking Messages** (member-facing booking copy), and
 carries one settings card of its own: **Member guests** (the member-guest
-consent policy, #2307). Find it at **Admin → Setup & Configuration → Bookings
-Setup** (`/admin/bookings-setup`), or from the Setup page's **Bookings Setup**
+consent policy, #2307). Find it at **Admin → Fees & booking rules → Bookings Setup** (`/admin/rules/bookings-setup`), or from the Setup page's **Bookings Setup**
 card. The first four cards were the Setup page's separate **Booking Rules**
 page (`/admin/setup/booking-rules`) until #4796 merged the two; that address
 opens this page.
@@ -45,23 +44,23 @@ module.
    local seeded stack.)
 
 2. Choose a card:
-   - **Booking Policies** (`/admin/booking-policies`) — cancellation,
+   - **Booking Policies** (`/admin/rules/booking-policies`) — cancellation,
      minimum-stay, public-request and group-discount rules. See
      [Booking Policies](booking-policies.md).
-   - **Seasons** (`/admin/seasons`) — season windows (name, type, dates
+   - **Seasons** (`/admin/rules/seasons`) — season windows (name, type, dates
      and active state). Nightly rates are set under **Fees**, not here. See
      [Seasons](seasons.md).
-   - **Age Groups** (`/admin/age-tier-settings`) — age-tier boundaries and
+   - **Age Groups** (`/admin/rules/age-tier-settings`) — age-tier boundaries and
      whether each tier needs a subscription to book.
-   - **Promo Codes** (`/admin/promo-codes`) — booking discounts. See
+   - **Promo Codes** (`/admin/rules/promo-codes`) — booking discounts. See
      [Promo Codes](promo-codes.md).
-   - **Rooms & Beds** (`/admin/rooms-beds`) — configure lodge rooms, active
+   - **Rooms & Beds** (`/admin/lodge-ops/rooms-beds`) — configure lodge rooms, active
      beds, the bed-allocation inventory, and that lodge's
      [allocation preferences](rooms-beds.md#set-this-lodges-allocation-preferences)
      — whether placements are proposed automatically, and what the board tries
      to keep together first. (When the `bedAllocation` module is on, a lodge's
      capacity is its active bed count.)
-   - **Booking Messages** (`/admin/booking-messages`) — edit the member-facing
+   - **Booking Messages** (`/admin/messages/booking-messages`) — edit the member-facing
      booking, payment, cancellation, and group-booking copy. See the
      [Booking Messages](booking-messages.md) guide.
 
@@ -214,8 +213,8 @@ screen.
 
 | Card | Goes to | What it configures | Gating |
 | --- | --- | --- | --- |
-| Rooms & Beds | `/admin/rooms-beds` | Lodge rooms, active beds, bed-allocation inventory, and per-lodge allocation preferences | Follows the `bedAllocation` module |
-| Booking Messages | `/admin/booking-messages` | Member-facing booking/payment/cancellation/group copy | Support permission area |
+| Rooms & Beds | `/admin/lodge-ops/rooms-beds` | Lodge rooms, active beds, bed-allocation inventory, and per-lodge allocation preferences | Follows the `bedAllocation` module |
+| Booking Messages | `/admin/messages/booking-messages` | Member-facing booking/payment/cancellation/group copy | Support permission area |
 | Member guests (card on this page) | — | Ask-first vs tell, consent waiting period, name-search privacy toggles | Bookings permission area (view = read-only) |
 
 If no cards are available, the page shows "No setup pages are available for your

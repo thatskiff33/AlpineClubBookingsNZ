@@ -8,7 +8,7 @@ A club-wide events calendar for meetings, working bees, social events, and
 committee video meetings. It shows a Google-style month view and is available in
 two places:
 
-- **Admin → Lodge Operations → Calendar** (`/admin/calendar`) — for admins.
+- **Admin → Lodge → Calendar** (`/admin/lodge-ops/calendar`) — for admins.
 - The member **Events** card on the dashboard → **Events Calendar** (`/calendar`)
   — for every logged-in member except organisation accounts (see below).
 
@@ -18,7 +18,7 @@ change anything.
 The calendar is a module: **Admin → Modules → Events calendar**
 (`eventsCalendar`). It ships **on**, which is exactly how the calendar behaved
 before it had a switch, so nothing changes for a club that wants it. Turning it
-off makes `/calendar`, `/admin/calendar`, and the calendar API return **Not
+off makes `/calendar`, `/admin/lodge-ops/calendar`, and the calendar API return **Not
 Found**, and removes the **Events** card from the member dashboard. Events
 already in the calendar are kept and reappear if you switch it back on.
 
@@ -202,7 +202,8 @@ route that reads the token — the path form ignores it).
 ### Where each setting lives
 
 **Audience: operator.** Since #2940 the settings a club decides live on
-**Admin → Integrations → Video Meetings Setup**, and the settings the machine decides
+**Admin → Club settings → Video Meetings Setup**
+(`/admin/settings/video-meetings/setup`), and the settings the machine decides
 stay in the environment. Nothing was taken away: every environment variable
 below still works, and is what the page falls back to until somebody sets a
 value on it.

@@ -7,8 +7,8 @@ Audience: Operator
 A committee news board: write a notice, target it to the right members, and
 publish it. Targeted members see it on their dashboard "Recent News" card at
 login and on the **Recent News** page (`/notices`), and you can see who has read
-each notice. Find the admin surface at **Admin → Members → Member notices**
-(`/admin/notices`).
+each notice. Find the admin surface at **Admin → Messages & email → Member notices**
+(`/admin/messages/notices`).
 
 The admin page is gated by the **Member notices** module (Admin → Modules),
 which is **on by default** — if the sidebar entry is missing, that module is

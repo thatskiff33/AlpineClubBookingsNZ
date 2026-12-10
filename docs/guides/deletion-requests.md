@@ -10,7 +10,7 @@ anonymises the account, cancels their future bookings, and deactivates their
 login). **Admin-initiated deletion requests** are an admin asking to permanently
 hard-delete a member record that was added in error — these enforce a
 two-admin rule, so a *different* admin must approve or reject. Find it at **Admin
-→ Monitoring & Support → Deletion Requests** (`/admin/deletion-requests`). It
+→ Monitoring & Support → Deletion Requests** (`/admin/membership/deletion-requests`). It
 also appears under **Needs Attention** while requests are pending.
 
 Deletion requests are a **membership** permission area: you need membership view

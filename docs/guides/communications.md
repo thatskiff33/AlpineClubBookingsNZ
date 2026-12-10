@@ -16,8 +16,8 @@ decides which members receive it (#4987):
 - A **club newsletter** is optional club news. It goes only to members who
   turned on **Club newsletters** on their profile.
 
-Find it at **Admin → Members → Communications**
-(`/admin/communications`).
+Find it at **Admin → Messages & email → Communications**
+(`/admin/messages/communications`).
 
 Communications is gated by the **Communications** module (Admin → Modules),
 which is on by default — if the sidebar entry is missing, that module is off.

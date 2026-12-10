@@ -18,8 +18,8 @@ has three parts:
   orders. Committee members and Lodge Operations admins see every order, and a
   hut leader whose access window covers today sees the orders at the lodges they
   lead, with filters and the totals the club forecasts from.
-- **Food Orders** settings (`/admin/food-orders`, **Admin → Lodge Operations →
-  Food Orders**): the email address orders are sent to, and what your club calls
+- **Food Orders** settings (**Admin → Lodge → Food Orders**,
+  `/admin/lodge-ops/food-orders`): the email address orders are sent to, and what your club calls
   the person who buys the food.
 
 Food orders is the `foodOrders` module, **off by default**. Turn it on under

@@ -7,8 +7,8 @@ Audience: Operator
 The single answer to "what time is it at the club?" Every date and time this
 platform shows a member — a booking confirmation, an invoice date, an email
 timestamp, the roster — is written in **club time**, and this page is where the
-club's time zone is recorded. Find it at `/admin/club-time`
-(**Admin → Setup & Configuration → Club Time Zone**).
+club's time zone is recorded. Find it at **Admin → Club settings → Club Time Zone**
+(`/admin/settings/club-time`).
 
 It is stored as a **place**, not as a number of hours: `Pacific/Auckland`, not
 "NZT" and not "+12:00". That matters because a place carries its own
@@ -61,7 +61,7 @@ there is nothing to embed. It gets one when the manifest gains the page.)*
 
 ### 1. See the current club time zone
 
-1. Open **Admin → Setup & Configuration → Club Time Zone** (`/admin/club-time`).
+1. Open **Admin → Club settings → Club Time Zone** (`/admin/settings/club-time`).
 2. The page shows the zone in use and where it came from:
    - **Configured** — recorded in this installation's settings. This is the
      normal, finished state.

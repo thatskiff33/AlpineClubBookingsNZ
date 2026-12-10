@@ -7,8 +7,7 @@ Audience: Operator
 Where you manage the club's **committee master roles** (reusable positions such as
 President, Secretary, or Booking Officer, each with an optional role email alias)
 and the presentation of the **member-linked assignments** that power the public
-committee page and contact-form routing. Find it at **Admin → Setup &
-Configuration → Committee** (`/admin/committee`).
+committee page and contact-form routing. Find it at **Admin → Members → Committee** (`/admin/membership/committee`).
 
 Committee assignment is **public/contact metadata only** — it never grants admin,
 lodge, booking, finance, or subscription privileges. It is a **membership**

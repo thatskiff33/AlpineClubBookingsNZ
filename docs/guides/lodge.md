@@ -9,8 +9,8 @@ guests and hut leaders use to check in and out, see who's staying (including a
 week-at-a-glance of daily guest counts), and view lodge information. This
 page sets the kiosk account's email and password (and, for a
 multi-lodge club, which lodge each kiosk device serves); it is **not** a personal
-admin login. Find it at **Admin → Lodge Operations → Lodge Kiosk**
-(`/admin/lodge`).
+admin login. Find it at **Admin → Lodge → Lodge Kiosk**
+(`/admin/lodge-ops/lodge`).
 
 The kiosk account is a **lodge** permission area: lodge view to read, lodge
 **edit** to change the account or add one. The page appears only when the `kiosk`

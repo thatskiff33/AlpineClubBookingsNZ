@@ -2330,12 +2330,15 @@ export function auditUxFlowMap(files) {
     problems.push(`${mapPath}: ${countWords(source)} words exceeds its ${budgetRow[1]}-word ceiling.`);
   }
   // A route in a list or an unrelated paragraph is not a screen section.
-  const screens = new Set([...visibleText(source).matchAll(
+  // A screen gives its hub address (`/admin/membership/members`) since #4813,
+  // so an area counts as covered when any `/`-segment of a screen path names
+  // it; coverage-matrix-areas.test.ts pins each area's exact hub address.
+  const screenSegments = new Set([...visibleText(source).matchAll(
     /^### [^\n]+\n(?:(?!^###? ).)*?^Screen: `\/admin\/([^`]+)`\./gms,
-  )].map((match) => match[1]));
+  )].flatMap((match) => match[1].split("/")));
   for (const match of visibleText(files.get("docs/COVERAGE_MATRIX.md") ?? "")
     .matchAll(/^\| `([^`]+)` \|/gm)) {
-    if (!screens.has(match[1])) {
+    if (!screenSegments.has(match[1])) {
       problems.push(`${mapPath}: /admin/${match[1]} needs a screen section (COVERAGE_MATRIX.md).`);
     }
   }

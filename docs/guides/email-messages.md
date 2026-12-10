@@ -8,8 +8,8 @@ Two things in one page: the **shared email variables** every automated email
 uses (your club name, sender display name, support and contact addresses, public
 URL), and an editor for the **wording of each audited email template** — its
 subject and body, with token chips, a live preview, and a per-template restore.
-Find it at **Admin → Setup & Configuration → Notifications & Email → Email Messages**
-(`/admin/email-messages`). It has no direct sidebar entry — open it from the
+Find it at **Admin → Messages & email → Email Messages**
+(`/admin/messages/email-messages`). It has no direct sidebar entry — open it from the
 **Email Messages** card on the Notifications & Email hub.
 
 This is the *system* email editor. The member-facing booking, payment, and

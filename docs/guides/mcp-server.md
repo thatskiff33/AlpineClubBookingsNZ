@@ -849,7 +849,7 @@ An officer who holds the **Lodge Operations** admin area can do through an AI
 app what they can do on that area's admin screens: hut leaders, chore
 rosters, chores, work parties, lodges and their settings, the Other lodges
 registry, maintenance reports, the food-order settings (read only), and the
-club calendar, which `/admin/calendar` (a Lodge page) edits. The actions live in
+club calendar, which `/admin/lodge-ops/calendar` (a Lodge page) edits. The actions live in
 [`src/lib/mcp/catalogue/`](../../src/lib/mcp/catalogue/) (`lodge-*.ts`).
 Who is offered them, the officer's approval, and the audit work as for
 Bookings & Beds above.

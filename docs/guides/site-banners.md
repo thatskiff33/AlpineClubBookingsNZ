@@ -6,8 +6,7 @@ Audience: Operator
 
 A publisher for dated notice banners that display above the site header for
 every visitor during a scheduled window — for example an emergency mountain
-closure or a maintenance heads-up. Find it at **Admin → Setup & Configuration →
-Site Appearance & Content → Site Banners** (`/admin/site-banners`). It has no
+closure or a maintenance heads-up. Find it at **Admin → Website → Site Banners** (`/admin/website/site-banners`). It has no
 direct sidebar entry — open it from the **Site Banners** card on the Site
 Appearance & Content hub.
 

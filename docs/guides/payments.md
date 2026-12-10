@@ -7,8 +7,7 @@ Audience: Operator
 A filterable, sortable ledger of every booking payment — Stripe card payments
 and Internet Banking bank transfers — showing the amount, status, Stripe link,
 Xero invoice state, and any cancellation-settlement breakdown, with an inline
-action to generate a missing Xero invoice. Find it at **Admin → Finance →
-Payments** (`/admin/payments`).
+action to generate a missing Xero invoice. Find it at **Admin → Finance → Payments** (`/admin/finance/payments`).
 
 Payments is a **finance** permission area: you need finance view access to open
 it, and finance **edit** access to generate invoices. Amounts are stored as

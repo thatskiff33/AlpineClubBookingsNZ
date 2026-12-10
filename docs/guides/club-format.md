@@ -5,8 +5,8 @@ Audience: Operator
 ## What it is
 
 The currency this club charges in, and the way it writes numbers and dates.
-Find it at `/admin/club-format`
-(**Admin → Setup & Configuration → Club Currency & Locale**).
+Find it at **Admin → Club settings → Club Currency & Locale**
+(`/admin/settings/club-format`).
 
 Two settings sit on one page because they are the same kind of answer:
 

@@ -6,8 +6,7 @@ Audience: Operator
 
 The club-wide controls for how members and admins sign in and how strong their
 passwords must be: a **password policy** card, an **email sign-in link**
-(magic-link) card, and a **Google sign-in** card. Find it at **Admin → Setup &
-Configuration → Login & Security** (`/admin/security`).
+(magic-link) card, and a **Google sign-in** card. Find it at **Admin → Club settings → Login & Security** (`/admin/settings/security`).
 
 The page sits under the **support** ("Support & System") permission area. The
 sign-in method cards are tied to their modules — the magic-link and Google cards

@@ -9,7 +9,7 @@ and the address/door-code/travel-note that feed booking emails and the public
 site. From here you add a lodge, edit its identity, deactivate it, or open its
 **configuration hub** (rooms/beds, lockers, seasons & rates, and chores as cards,
 plus per-lodge display settings as a section when the `lobbyDisplay` module is on).
-Find it at **Admin → Setup & Configuration → Lodges** (`/admin/lodges`).
+Find it at **Admin → Lodge → Lodges** (`/admin/lodge-ops/lodges`).
 
 Lodges are a **lodge** permission area: lodge view to read, lodge **edit** to add,
 edit, or deactivate. Member-facing screens only change once a **second active
@@ -54,7 +54,7 @@ same **lodge edit** permission as the properties above.
 1. Click **Add lodge**, enter a name and a **Capacity** (how many guests the
    lodge can sleep), and save. The capacity is required: a lodge without one
    cannot take a booking. A new lodge lands straight in a guided **setup
-   wizard** (`/admin/lodges/[id]/setup`) with identity pre-filled; every
+   wizard** (`/admin/lodge-ops/lodges/[id]/setup`) with identity pre-filled; every
    remaining step can be skipped and completed later. An admin whose role can
    only view lodges can still step through the wizard with **Skip for now**;
    every field and save is disabled for them.
@@ -76,14 +76,14 @@ same **lodge edit** permission as the properties above.
 
 ### Configure a lodge
 
-1. Click **Configure** to open the lodge's hub (`/admin/lodges/[id]`), which cards
+1. Click **Configure** to open the lodge's hub (`/admin/lodge-ops/lodges/[id]`), which cards
    through to [Rooms & Beds](rooms-beds.md), [Lockers](lockers.md), Seasons &
    Rates (in [Fees](fees.md)), and [Chores](chores.md). The **per-lodge display
    settings** are **not** a hub card — they appear as a separate section on this
    page only when the `lobbyDisplay` module is on (it is **off by default**; enable
    it under **Admin → Setup → Modules**). See [Lobby Display](display.md).
 2. The **Member roster** card on the same hub opens this lodge's roster name
-   setting (`/admin/lodges/[id]/roster`). Unlike the display section it is
+   setting (`/admin/lodge-ops/lodges/[id]/roster`). Unlike the display section it is
    **always** shown, even while the Member lodge roster module is off, because
    you need to be able to choose how much of a name the roster would show
    before you switch it on. See [Modules](modules.md).
@@ -96,7 +96,7 @@ same **lodge edit** permission as the properties above.
    booking at this lodge give its teachers hut-leader assignments and PIN
    emails. See [Hut Leaders](hut-leaders.md#school-groups).
 
-4. The **Central lodge** card opens `/admin/lodges/[id]/central-lodge`, where you
+4. The **Central lodge** card opens `/admin/lodge-ops/lodges/[id]/central-lodge`, where you
    say which lodge in the Alpine Central Server's registry this one is. The
    central server's public lodge search then asks this site how many beds are
    free there (counts only, night by night, never a guest or a booking — see

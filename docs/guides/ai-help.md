@@ -31,7 +31,7 @@ keyed by surface and page — there is no database content and no external call)
 The free-text AI box is the only part that calls a paid model, and it is **off by
 default**.
 
-Find the operator settings at **Admin → AI help assistant** (`/admin/ai-assistant`),
+Find the operator settings at **Admin → Help & system → AI help assistant** (`/admin/system/ai-assistant`),
 reached from the **AI help assistant** card on **Admin → Integrations** or the
 sidebar item under *Monitoring & Support*.
 
@@ -204,7 +204,7 @@ club-currency cost at the rate in force when it was made.
 | Box appears but every answer is the generic "Sorry — I could not answer that just now" notice | The stored key is invalid/rejected, the provider is failing, or metering can't be written | Re-enter a valid Anthropic key (Full Admin); an auth rejection also raises an operator alert. Curated help keeps working meanwhile |
 | Key status shows **Re-enter required** | The key it was encrypted under is gone: the app auth secret (`AUTH_SECRET`/`NEXTAUTH_SECRET`) was rotated, or a data-encryption key was removed or unset ([`DEPLOYMENT.md`](../../DEPLOYMENT.md#adding-a-data-encryption-key-4456)) | Re-enter the Anthropic key (Full Admin); the assistant stays off until you do |
 | "That's the limit for one conversation." | The per-conversation exchange cap was reached | Use **Start new chat** to begin a fresh conversation |
-| `/admin/ai-assistant` returns 404 | The AI help assistant module is off | Enable it on **Admin → Modules** — the whole admin page is hidden while the module is off |
+| `/admin/system/ai-assistant` returns 404 | The AI help assistant module is off | Enable it on **Admin → Modules** — the whole admin page is hidden while the module is off |
 
 ## Related links
 

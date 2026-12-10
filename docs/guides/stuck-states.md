@@ -8,8 +8,8 @@ A single operator queue for records that have got **stuck** — a payment that
 never settled, a booking mid-transition, a Xero sync that didn't complete, an
 email that exhausted its retries, a waitlist or bed-allocation edge case. Each
 signal is grouped by domain, ranked by severity, given an owner, and linked
-straight to the screen where you fix it. Find it at **Admin → Monitoring & Support → Stuck States**
-(`/admin/stuck-states`).
+straight to the screen where you fix it. Find it at **Admin → Help & system → Stuck States**
+(`/admin/system/stuck-states`).
 
 The page is computed on each visit (it shows when it was generated). It is
 read-only apart from the money actions below: settling a card refund Stripe

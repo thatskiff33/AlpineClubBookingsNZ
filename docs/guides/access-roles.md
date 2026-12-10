@@ -7,8 +7,7 @@ Audience: Operator
 Where you define the **custom admin roles** your club can hand out — each role a
 named bundle of permissions across the admin areas. Assigning a role to a member
 (from **Admin → Members**) is what gives them their admin access; this page
-decides what each role can see and do. Find it at **Admin → Setup &
-Configuration → Access Roles** (`/admin/access-roles`).
+decides what each role can see and do. Find it at **Admin → Club settings → Access Roles** (`/admin/settings/access-roles`).
 
 Only **Full Admins** see this sidebar entry and can reach the page. Editing a
 role takes effect for every member holding it on their next request. See

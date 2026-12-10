@@ -7,9 +7,9 @@ Audience: Operator
 The page that edits an existing **season window** — its name, type (Winter or
 Summer), start and end dates, and whether it is active — for each lodge. Seasons
 decide which nightly rates apply on a given night. Find it at
-`/admin/seasons`. It has **no direct sidebar entry** — seasons are lodge-scoped
-(ADR-005), so you reach this page from **Fees → Hut Fees** (or the lodge hub's
-"Seasons & Rates" card), or go straight to `/admin/seasons`. That placement is
+**Admin → Fees & booking rules → Seasons** (`/admin/rules/seasons`). Seasons are
+lodge-scoped (ADR-005): you can also reach this page from **Fees → Hut Fees**
+(or the lodge hub's "Seasons & Rates" card). That placement is
 deliberate — you **add** a season and set its **nightly rates** in **Fees → Hut
 Fees**; this page only adjusts the dates and metadata of a season that already
 exists, and never touches its rates.
@@ -28,7 +28,7 @@ inspect the windows but not change them. Dates are NZ date-only lodge nights.
 
 ### Review the season windows
 
-1. Go to `/admin/seasons` (from **Fees → Hut Fees**). The page lists each
+1. Go to `/admin/rules/seasons` (from **Fees → Hut Fees**). The page lists each
    season as a card with its type badge (WINTER/SUMMER), an Active/Inactive
    badge, and its date range.
 
@@ -132,7 +132,7 @@ Two things worth knowing:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Seasons in the sidebar | It has no direct sidebar entry | Open **Fees → Hut Fees** and use the Seasons & Rates card, or go to `/admin/seasons` |
+| I can't find Seasons in the sidebar | It has no direct sidebar entry | Open **Fees → Hut Fees** and use the Seasons & Rates card, or go to `/admin/rules/seasons` |
 | I can't change the nightly rate here | This page edits windows only, not rates | Change rates in **Fees → Hut Fees** |
 | The Edit form is missing | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
 | "No seasons configured yet" | This lodge has no seasons | Add one in **Fees → Hut Fees** |

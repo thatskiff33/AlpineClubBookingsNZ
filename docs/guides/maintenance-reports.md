@@ -7,8 +7,8 @@ Audience: Operator
 The place where reported faults at the lodge — a leaking shower, a broken heater,
 a missing key — arrive, and where you deal with them. Members report from their
 account; anyone at the lodge can report from a printed **QR sign** on the wall
-without signing in, if you switch that on. Find it at `/admin/maintenance-reports`
-(**Admin → Lodge Operations → Lodge Maintenance**).
+without signing in, if you switch that on. Find it at **Admin → Lodge → Lodge Maintenance**
+(`/admin/lodge-ops/maintenance-reports`).
 
 Lodge Maintenance is a **lodge** permission area: lodge view to read the queue and
 the questions, lodge **edit** to triage a report, delete a photo, edit the

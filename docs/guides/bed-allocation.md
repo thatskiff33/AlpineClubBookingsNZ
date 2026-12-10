@@ -7,8 +7,8 @@ Audience: Operator
 A drag-and-drop board for placing approved bookings' guests onto individual beds
 across a range of nights. You can let the system suggest placements
 automatically, drag guests onto beds yourself, and approve the resulting
-allocation. Find it at **Admin → Bookings & Beds → Bed Allocation**
-(`/admin/bed-allocation`).
+allocation. Find it at **Admin → Bookings → Bed Allocation**
+(`/admin/booking-desk/bed-allocation`).
 
 Each lodge has its own auto-allocation switch and ordered preferences. The
 planner always protects hard safety rules first, then places as many guest
@@ -109,7 +109,7 @@ stay.
 Auto allocation and the order the preferences are compared in are **not** edited
 on this board. They are configuration an operator revisits rarely, so they live
 beside the rooms and beds they order guests into: **Bookings Setup → Rooms &
-Beds** (`/admin/rooms-beds`), at the bottom of the page. The board carries a link
+Beds** (`/admin/lodge-ops/rooms-beds`), at the bottom of the page. The board carries a link
 to it, already pointed at the lodge you are looking at, and the step-by-step is
 in [Rooms & Beds](rooms-beds.md#set-this-lodges-allocation-preferences).
 

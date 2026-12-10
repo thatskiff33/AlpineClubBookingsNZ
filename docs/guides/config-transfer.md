@@ -8,8 +8,8 @@ A full-admin tool that exports your club's **configuration, site content, and
 lodge setup** as a single portable `.zip` bundle, and imports such a bundle into
 another (or the same) instance through a **preview → apply** flow. Ordinary
 categories never delete; the booking-policy sets are the explicit exception and
-are replaced as a complete set. Find it at **Admin → Setup & Configuration → Export & Import**
-(`/admin/config-transfer`).
+are replaced as a complete set. Find it at **Admin → Club settings → Export & Import**
+(`/admin/settings/config-transfer`).
 
 Only **Full Admins** can open this page (others see a "full administrators only"
 notice). It is **not** a database backup: ordinary imports preserve anything

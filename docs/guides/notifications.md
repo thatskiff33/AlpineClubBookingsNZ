@@ -8,7 +8,7 @@ The hub for every automated email the system sends and the wording members and
 admins see. From one page you reach the rules that decide *when* an email goes
 out, *who* on the admin team receives each system alert, and the *wording* of
 both system emails and member-facing booking copy. Find it at
-**Admin → Setup & Configuration → Notifications & Email** (`/admin/notifications`).
+**Admin → Messages & email → Notifications & Email** (`/admin/messages/notifications`).
 
 The hub itself edits nothing — it is a set of cards, each opening the tool that
 owns that job. Most of those tools are edited under the **support**
@@ -52,11 +52,11 @@ The hub has no settings of its own. Each card links to a tool that does:
 
 | Card | Route | What it controls | Guide |
 | --- | --- | --- | --- |
-| Delivery Rules | `/admin/notification-rules` | Per-template send policy (always / only-when-content / off) | [Delivery Rules](notification-rules.md) |
-| Recipients | `/admin/notification-recipients` | Per-admin toggles for each system alert, scoped to the areas their role can edit | [Recipients](notification-recipients.md) |
-| Email Messages | `/admin/email-messages` | Shared email variables + audited template subject/body | [Email Messages](email-messages.md) |
-| Booking Messages | `/admin/booking-messages` | Member-facing booking/payment/cancellation copy | [Booking Messages](booking-messages.md) |
-| Membership Cancellation | `/admin/membership-cancellations?tab=settings` (the Settings tab of Cancellation Requests since #4796) | Cancellation copy + Xero handling | [Cancellation Requests](membership-cancellations.md) |
+| Delivery Rules | `/admin/messages/notification-rules` | Per-template send policy (always / only-when-content / off) | [Delivery Rules](notification-rules.md) |
+| Recipients | `/admin/messages/notification-recipients` | Per-admin toggles for each system alert, scoped to the areas their role can edit | [Recipients](notification-recipients.md) |
+| Email Messages | `/admin/messages/email-messages` | Shared email variables + audited template subject/body | [Email Messages](email-messages.md) |
+| Booking Messages | `/admin/messages/booking-messages` | Member-facing booking/payment/cancellation copy | [Booking Messages](booking-messages.md) |
+| Membership Cancellation | `/admin/membership/membership-cancellations?tab=settings` (the Settings tab of Cancellation Requests since #4796) | Cancellation copy + Xero handling | [Cancellation Requests](membership-cancellations.md) |
 
 ## Troubleshooting
 

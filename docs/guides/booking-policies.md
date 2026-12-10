@@ -18,8 +18,8 @@ Five sub-pages sit under it:
 - **Public Booking Requests** — control indicative pricing and quote timing on
   the public request form.
 
-Find it at **Admin → Rates & Policies → Booking Policies**
-(`/admin/booking-policies`). Every setting here needs **bookings edit** access;
+Find it at **Admin → Fees & booking rules → Booking Policies**
+(`/admin/rules/booking-policies`). Every setting here needs **bookings edit** access;
 a view-only role can read the policies but not change them.
 
 All money is integer cents (entered as a plain number such as `25.00`); all dates are NZ date-only

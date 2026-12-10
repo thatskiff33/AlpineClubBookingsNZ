@@ -7,7 +7,7 @@ Audience: Operator, Adopter
 Every installation of this site is either **the club's live site** or **a copy of
 it** — a staging site, a rehearsal after restoring last night's backup, or a
 developer's laptop. This setting is where that is written down. Find it at
-**Admin → Setup & Configuration → Environment Safety** (`/admin/environment`),
+**Admin → Club settings → Environment Safety** (`/admin/settings/environment`),
 and on the first-install checklist as the **Production Or Non-Production** step.
 
 It matters for one reason. A copy restored from the live database contains the
@@ -66,7 +66,7 @@ able to declare itself the live site.
    "First Bootstrap" lists it). It refuses anything but exactly `production`, so
    a `.env` copied from `.env.example` unchanged stops here, before any container
    starts. It is the same check the production deploy runs at step 3.
-4. Deploy, or restart the app. `/admin/environment` and the setup checklist will
+4. Deploy, or restart the app. `/admin/settings/environment` and the setup checklist will
    then both report **Production**.
 
 ### Declare a copy
@@ -157,7 +157,7 @@ that instruction, and the app logs an error at start-up naming the setting.
 ### Where you will and will not be told about it
 
 There are **three** places, deliberately, and they are the whole list: the
-**start-up log**, the **Production Or Non-Production** step on `/admin/setup`,
+**start-up log**, the **Production Or Non-Production** step on `/admin/settings/setup`,
 and the **Admin → Environment** page itself. There is no banner across the admin
 area, no notice on the dashboard, and no marker on the pages whose behaviour is
 actually affected.
@@ -513,7 +513,7 @@ A copy forced by the **safer override** stays complete without acknowledgement:
 an administrator switched that on, on purpose, inside this application, so it
 cannot have come from a copied template. If the deployment *also* declares
 non-production, the declaration decided the answer and the warning still shows.
-`/admin/environment` says the same thing in more detail.
+`/admin/settings/environment` says the same thing in more detail.
 
 ## Settings reference
 
@@ -530,7 +530,7 @@ non-production, the declaration decided the answer and the warning still shows.
 | The page says **Not configured** | `APP_ENVIRONMENT_ROLE` is not set in this deployment's environment | Add `APP_ENVIRONMENT_ROLE=production` (live site) or `=non-production` (a copy) to the deployment's `.env` and restart |
 | It says a value was **refused**, and quotes it | The setting holds something other than the two accepted words — commonly `prod`, `staging`, or a value copied from `APP_RUNTIME_ROLE` | Correct it to exactly `production` or `non-production` |
 | I set `APP_RUNTIME_ROLE` and nothing changed | Wrong setting — that one names the container slot | Set `APP_ENVIRONMENT_ROLE` instead |
-| Members stopped receiving email after an upgrade | The installation is *not configured*, so delivery is being held back | Declare the role as above; check the **Production Or Non-Production** step on `/admin/setup` |
+| Members stopped receiving email after an upgrade | The installation is *not configured*, so delivery is being held back | Declare the role as above; check the **Production Or Non-Production** step on `/admin/settings/setup` |
 | A copy sends nothing, and the log says `EMAIL_SERVER_HOST` is a public mail host | `USE_LOCAL_CAPTURE=true` was set without moving `EMAIL_SERVER_HOST` off the real relay — commonly after an upgrade on an installation that already had a relay configured | Point `EMAIL_SERVER_HOST` (and its three companions) at the capture mailbox. Use `USE_SMTP_RELAY=true` instead if that host really does deliver, in which case the copy holds every message back. If the host truly is a sink with a public name, set `EMAIL_CAPTURE_ALLOW_PUBLIC_HOST=true` |
 | Our copy emailed real members even though the log said it reached nobody | The defect fixed in this release: capture mode inherited the relay host unchecked | Upgrade. Then check `EMAIL_SERVER_HOST` on every copy — see [`UPGRADING.md`](../UPGRADING.md) |
 | The deploy aborted at step 3 saying the entry must be exactly `production` | Working as designed — the declaration is missing, or it says `non-production` on the live site | Set `APP_ENVIRONMENT_ROLE=production` in `.env` on the server and run the deploy again. Nothing was migrated or switched |

@@ -6,7 +6,7 @@ Audience: Operator
 
 The admin landing page: a set of **attention cards** for work that needs a
 decision, headline **stat cards** for the club's numbers, a **Recent Bookings**
-list, and **Quick Actions** shortcuts. Find it at **Admin → Admin Dashboard**
+list, and **Quick Actions** shortcuts. Find it at **Admin → Home → Admin Dashboard**
 (`/admin/dashboard`).
 
 Everything on the dashboard is a link into the area that owns the detail — the

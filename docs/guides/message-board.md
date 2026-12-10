@@ -6,7 +6,7 @@ Audience: Operator
 
 A message board members write to themselves. Any member can post; you can hide a
 post from members, correct its text, or remove it. Find the admin surface at
-**Admin → Members → Message Board** (`/admin/message-board`), and the member's
+**Admin → Messages & email → Message Board** (`/admin/messages/message-board`), and the member's
 own view at `/message-board`.
 
 The board is gated by the **Message board** module (Admin → Modules), which is

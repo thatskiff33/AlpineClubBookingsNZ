@@ -18,8 +18,8 @@ become (or change) a booking:
 - **Public Requests** — booking enquiries from non-members and school groups,
   which you price, quote, and approve.
 
-Find it at **Admin → Bookings & Beds → Booking Requests**
-(`/admin/booking-requests`). When any of these queues has pending items it also
+Find it at **Admin → Bookings → Booking Requests**
+(`/admin/booking-desk/booking-requests`). When any of these queues has pending items it also
 appears under **Admin → Needs Attention → Booking Requests**, and the badge
 counts waiting policy exceptions alongside the other queues.
 

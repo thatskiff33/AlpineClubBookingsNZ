@@ -5,9 +5,10 @@ Audience: Operator
 ## What it is
 
 The locker inventory for a lodge: create lockers individually or in bulk, and
-optionally allocate each to a member. Find it at `/admin/lockers`. It has **no
-direct sidebar entry** — lockers are lodge-scoped (ADR-005), so you reach this
-page from the **lodge configuration hub**'s **Lockers** card (**Admin → Setup &
+optionally allocate each to a member. Find it at **Admin → Lodge → Lockers**
+(`/admin/lodge-ops/lockers`). Lockers are lodge-scoped (ADR-005): the menu
+opens it on the club's first lodge, and the **lodge configuration hub**'s
+**Lockers** card (**Admin → Setup &
 Configuration → Lodges →** a lodge **→ Lockers**), which opens it already filtered
 to that lodge.
 
@@ -28,7 +29,7 @@ locker belongs to exactly one lodge, fixed when it is created.
 ### Open lockers for a lodge
 
 1. From the lodge configuration hub, open a lodge and click its **Lockers** card
-   (or go to `/admin/lockers`). If the club runs more than one lodge, the lodge
+   (or go to `/admin/lodge-ops/lockers`). If the club runs more than one lodge, the lodge
    selector controls which lodge's lockers you see.
 
    ![Lockers page: the New Locker form, Quick Add Lockers, and the Locker List](../images/admin/admin-lockers.png)
@@ -66,7 +67,7 @@ locker belongs to exactly one lodge, fixed when it is created.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Lockers in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Lockers**, or go to `/admin/lockers` |
+| I can't find Lockers in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Lockers**, or go to `/admin/lodge-ops/lockers` |
 | Everything is read-only ("… can view lockers but cannot change them") | Your admin role has membership view but not edit | Ask a full admin for membership edit access |
 | The Lockers card is missing from the lodge hub | The `lockers` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | "No lockers created yet" | This lodge has no lockers | Add one, or use **Quick Add Lockers** to seed a batch |

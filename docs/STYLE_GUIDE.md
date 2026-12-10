@@ -202,20 +202,26 @@ re-creatable.
 
 The "What it is" section opens with the canonical location line:
 
-> Find it at **Admin → <nav path>** (`/admin/<route>`).
+> Find it at **Admin → <hub> → <page>** (`/admin/<hub>/<route>`).
 
-For a page that has **no direct sidebar entry** but is reached by a real click
-path through a hub, **hub-path-first is canonical**: give the full click path
-including the hub, then say how to open it —
+For example, **Admin → Members → Members** (`/admin/membership/members`). The
+hub and page names are the labels in the
+[admin hub registry](../src/lib/admin-hubs/index.ts), and the address is the
+page's hub address (`hubPath`), which `coverage-matrix-areas.test.ts` checks
+against each guide the [coverage matrix](COVERAGE_MATRIX.md) links. The old
+address, such as `/admin/members`, still opens the page; quote it only where a
+sentence is about the old address.
 
-> Find it at **Admin → <full click path incl. hub>** (`/admin/<route>`). It has
-> no direct sidebar entry — open it from the **<X>** card.
+For a page the hub menu does not offer (a record's detail page, a tab, a
+redirect), give the full click path from the page that does, then say how to
+open it:
 
-Route-first (leading with `/admin/<route>`) is reserved ONLY for pages with no
-click path at all — lodge-scoped pages that require picking a lodge first (e.g.
-lockers, seasons), where there is no clean `Admin → X` path. Even then, say
-explicitly how the page is reached. Do not copy a justified exception as the
-template.
+> Find it on the **Suggestions** tab of **Admin → Members → Family Groups**
+> (`/admin/membership/family-groups?tab=suggestions`).
+
+A lodge-scoped page (lockers, seasons, rooms and beds) keeps the canonical
+line: the menu opens it on the club's first lodge. Say how to reach it for
+another lodge.
 
 ## Routing rows and ids
 
