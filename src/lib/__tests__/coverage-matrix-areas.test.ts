@@ -165,7 +165,8 @@ describe("admin areas at their hub addresses (#4813)", () => {
 });
 
 /*
- * Every "Admin → …" menu path in an operator guide names the hub menu the
+ * Every "Admin → …" menu path in an operator guide, a root guide or a reference
+ * doc listed below names the hub menu the
  * registry builds (#4813), so a guide cannot keep an old sidebar group, or a
  * hub the page is not in, beside its new address. A path is read with its line
  * breaks folded, because a wrapped path is the one a substitution misses.
@@ -177,6 +178,38 @@ const operatorDocs = [
   "docs/UX_FLOW_MAP.md",
   "README.md",
   "CONFIGURATION.md",
+  "DEPLOYMENT.md",
+  "docs/ARCHITECTURE.md",
+  "docs/AUTHORITATIVE_FEES.md",
+  "docs/CONCURRENCY_AND_LOCKING.md",
+  "docs/END_TO_END_TEST_MATRIX.md",
+  "docs/INDUCTION_BASELINE_RUNBOOK.md",
+  "docs/PRIVACY_RETENTION.md",
+  "docs/PUBLIC_PAGE_CONTENT_TOKENS.md",
+  "docs/SECURITY-ATTACK-SURFACE.md",
+  "docs/STAGING_ACCESSIBILITY.md",
+  "docs/STATE_MACHINES.md",
+  "docs/ai-diagnostics/audit-admin-category-review.md",
+  "docs/ai-diagnostics/deployment.md",
+  "docs/ai-diagnostics/threat-model.md",
+  "docs/ai-diagnostics/tool-pack-booking-membership.md",
+  "docs/ai-diagnostics/tool-pack-finance.md",
+  "docs/ai-diagnostics/tool-pack-support.md",
+  "docs/ai-diagnostics/tools.md",
+  "docs/ai-diagnostics/ux.md",
+  "docs/config-transfer/decisions/ADR-003-install-seed-integration.md",
+  "docs/design/booking-import.md",
+  "docs/invariants/adult-member-hosting.md",
+  "docs/invariants/analytics-and-privacy.md",
+  "docs/invariants/booking-modifications.md",
+  "docs/invariants/operations.md",
+  "docs/invariants/subscription-lockout-pricing.md",
+  "docs/lobby-display/README.md",
+  "docs/lobby-display/config-transfer-workflow.md",
+  "docs/lobby-display/design.md",
+  "docs/lobby-display/operating.md",
+  "docs/lobby-display/seeds/README.md",
+  "docs/xero/ARCHITECTURE.md",
   "docs/IMPLEMENTATION_GUIDE.md",
   "docs/PRODUCTION_UPGRADE_RUNBOOK.md",
   "docs/config-transfer/README.md",

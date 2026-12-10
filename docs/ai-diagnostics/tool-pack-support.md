@@ -28,8 +28,9 @@ bank or an email provider.
 
 ## Permissions, and why they are shaped this way
 
-`support:view` is the area that already governs Admin > Support & System — setup,
-modules, health, deliverability, audit, issue reports and operational diagnostics —
+`support:view` is the area that already governs the admin support pages (setup, modules, health, deliverability,
+audit, issue reports and operational diagnostics, now under the Help & system and
+Club settings hubs),
 and `/admin/ai-diagnostics` itself. It is required for **general system evidence
 only**.
 
@@ -91,7 +92,7 @@ denial argument: a row no entry can reach is not a way around a denial.
 One qualification, because the stronger claim would be untrue. `support:view` alone
 does reach **administrator-initiated** events in every domain, because that is what
 the `admin` audit category is — see the mapping table below. That is not an
-escalation: `support` is already the area that governs Admin > Audit Log, where the
+escalation: `support` is already the area that governs Admin > Help & system > Audit Log, where the
 same administrator reads those same rows in full, with the summary, the metadata and
 the IP address this projection withholds. What the domain permission buys is the
 domain's **own** events: the payment, the booking, the member's own account change.
@@ -147,7 +148,7 @@ between categories, out of `admin` and into `lodge`:
 operator could correlate those 22 sites' rows; they now need `lodge:view` as well — as
 does a **Booking Officer holding `support` + `bookings` but not `lodge`**, who is the
 person actually performing these allocations, since the routes are gated `bookings:edit`
-rather than `lodge:edit`. They are all still readable in **Admin → Audit Log** with
+rather than `lodge:edit`. They are all still readable in **Admin → Help & system → Audit Log** with
 Support access, exactly as before — the change is to AI Diagnostics only. Nothing became
 readable to anybody new: neither `admin` nor `lodge` is a category members can see in
 their own activity list, so no row crossed onto a member-facing surface, and no row's
@@ -353,7 +354,7 @@ After all five, an authoritative absence for an event the platform did record.
 What ships instead is the same remedy the mismatch class gets, one step further out: every
 entry's `scope:` line says *"a row recorded with NO category is matched by no correlation
 tool at all, so an empty result does not rule that out either"*, and every description says
-the same and points at **Admin > Audit Log**, which does list those rows (its own category
+the same and points at **Admin > Help & system > Audit Log**, which does list those rows (its own category
 filter matches uncategorised rows against a table of legacy action patterns, and it infers
 a category from the action for display). Contract tests pin the wording in all five scope
 lines and descriptions, pin that the statement really cannot match a null row, and read
@@ -400,7 +401,7 @@ SELECT-only database, and each has a specific reason:
   admin panel's own numbers including the live reservation total the budget gate
   sums. Re-deriving spend in SQL would be a third definition of the money.
 - **Background-job health** uses `buildCronHealthReport`, the authoritative
-  overdue/failed/skipped classification, over the same rows the Admin > Health screen
+  overdue/failed/skipped classification, over the same rows the Admin > Help & system > System Health screen
   reads. The model is never handed raw timestamps and asked to infer whether a
   nightly job is late.
 
@@ -442,7 +443,7 @@ slow read without cancelling it:
   would make the classifier report a healthy job as `missing`, which is a fabricated
   answer rather than an absent one. The operator sees `evidence_unavailable`.
 
-One honest difference is reported rather than hidden: the Admin > Health screen asks
+One honest difference is reported rather than hidden: the Admin > Help & system > System Health screen asks
 the cron-leader container whether scheduling is enabled, over HTTP. A diagnostics
 tool must not make an outbound call, so `cronSchedulingEnabled` reflects **this
 container's** configuration. It is its own field, so it cannot silently change a
@@ -644,7 +645,7 @@ instruction to obey.
 | A correlation tool returns nothing for a request id you can see in the admin audit log | The event is older than the window | Re-ask with a wider window, up to `7d` |
 | `evidence_unavailable` from a system tool | The application's own database or the deployed bundle could not be read | Check application health; this is not the diagnostics credential |
 | `knowledgeBundleState` is not `verified` | The deployed knowledge bundle is missing or failed verification | See [the bundle guide](../diagnostics/KNOWLEDGE_BUNDLE.md); code answers stay unavailable until it verifies |
-| Background-job health disagrees with Admin > Health about whether cron is enabled | This container's configuration differs from the cron leader's | Trust the screen for scheduling; the per-job classification is identical |
+| Background-job health disagrees with Admin > Help & system > System Health about whether cron is enabled | This container's configuration differs from the cron leader's | Trust the screen for scheduling; the per-job classification is identical |
 
 Incident response: the audit trail for tool use is
 `ai_diagnostics.tool_invocation` in `AuditLog`, retention class

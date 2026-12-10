@@ -4749,7 +4749,7 @@ is documented to be).
   alert; the block itself stands.
 
 Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
-any other mail server names, on Admin → System → Email deliverability, the
+any other mail server names, on Admin → Help & system → Email Deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
 job reads it every 30 minutes, and the mailbox adapter
 (`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
@@ -6990,7 +6990,7 @@ the public **Analytics preferences** control, which is offered wherever the runt
 is mounted — including a public page analytics does not run on — because in
 banner-off mode it is the visitor's only way to opt out.
 
-The club chooses one of two modes at Admin → Integrations → Google Analytics.
+The club chooses one of two modes at Admin → Club settings → Integrations → Google Analytics.
 
 Banner ENABLED (the default, and the recommended option):
 

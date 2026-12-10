@@ -71,7 +71,7 @@ them. Two downloads produce the same file, from the same builder
 - **A member** downloads their own copy from **Profile → Download My Data**,
   at most five times a day. Each download is recorded in their activity.
 - **A Full Admin** produces the copy for anyone else from **Admin → Members →
-  a member → Lifecycle & Deletion → Subject access report**. Only Full Admins
+  Members → a member → Lifecycle & Deletion → Subject access report**. Only Full Admins
   see the card, the server checks the role again, and it asks you to confirm
   your sign-in first. Each officer may produce 20 reports a day. Every report is
   recorded in the audit log under `privacy`, naming you and the person.

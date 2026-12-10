@@ -4080,7 +4080,7 @@ rule result.
   expected origin data before mutating local state.
 - Google Analytics is optional and privacy-gated (#2573). Three things gate the
   tag, and the club controls the third: the Analytics module must be on, a valid
-  GA4 measurement id must be saved in the database (Admin → Integrations →
+  GA4 measurement id must be saved in the database (Admin → Club settings → Integrations →
   Google Analytics — the environment variable was removed from runtime, with no
   fallback), and the route must be analytics-eligible. With the consent banner
   enabled — the default and the recommended option — the visitor must also have

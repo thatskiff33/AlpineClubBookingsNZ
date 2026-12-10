@@ -2765,7 +2765,7 @@ unconfirmed until the owner's sandbox capture, `docs/TESTING.md`). The app
 asks for it since #4997. Add it to the Xero developer app's allowed scopes
 before deploying: Xero is expected to refuse a connect that asks for a scope
 the app is not allowed (also unconfirmed).
-A connection made before keeps its old grant, and **Admin > Setup**'s
+A connection made before keeps its old grant, and **Admin > Club settings > Setup**'s
 Operational Xero step says "Reconnect Xero" until it is reconnected.
 
 Before reconnecting, update the Xero developer app allowed scopes to include the
@@ -3026,8 +3026,8 @@ credentials remain build-time settings.
 > **Backups are configured in-app, not by environment (#2095).** The S3 bucket,
 > region, access key/secret, retention window, restore-validation shadow
 > database URL, and the enabled switch all live in the encrypted
-> `IntegrationCredential` store and are managed at **Admin →
-> Help & system → Database Backups**. First-time setup uses the guided
+> `IntegrationCredential` store and are managed at
+> **Admin → Help & system → Database Backups**. First-time setup uses the guided
 > wizard (**Admin → Help & system → Backup Setup**, `/admin/system/backups/setup` — S3 credentials → destination → nightly schedule → a
 > real verification run); the flat page (`/admin/system/backups`) is the post-setup
 > editing surface. The legacy `BACKUP_ENABLED`,

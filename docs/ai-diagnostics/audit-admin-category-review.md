@@ -67,7 +67,7 @@ Two consequences run through everything below.
 
 1. **Moving out of `admin` into any non-member category is a narrowing.** A
    support-only operator loses evidence they can correlate today. They can still
-   read the row in **Admin → Audit Log**, which needs `support` and nothing else,
+   read the row in **Admin → Help & system → Audit Log**, which needs `support` and nothing else,
    so nothing becomes unreadable — but the AI Diagnostics channel closes.
 2. **Moving out of `admin` into a member-visible category is a widening**, and it
    is the direction this pass would not take on its own. Every writer in this
@@ -129,7 +129,7 @@ one gate.
 **Who loses.** A support-only operator, and a Booking Officer holding
 `support` + `bookings` but not `lodge` — worth naming, because the routes that
 *write* these rows are gated on `bookings:edit`, not `lodge:edit`. They keep full
-access through Admin → Audit Log. The comment that caused the split has been
+access through Admin → Help & system → Audit Log. The comment that caused the split has been
 replaced with one that states the affected-domain reason instead.
 
 ### `LODGE_DISPLAY_CONFIG_UPDATED` — 1 site
@@ -164,7 +164,7 @@ guess in only for rows whose `category` is NULL, so a bed-allocation row written
 before that release carried a hard `"admin"`, matched neither
 `{category: "lodge"}` nor the legacy `LODGE_`/`lodge` clause, and was returned
 under the Admin filter alone. Bed-allocation evidence was therefore split by
-**date** rather than by initiator: in Admin → Audit Log, filtering by Lodge got
+**date** rather than by initiator: in Admin → Help & system → Audit Log, filtering by Lodge got
 rows from the release forwards and filtering by Admin got the older ones, with
 neither answering a question that spanned the date; in AI Diagnostics the Lodge
 entry returned the newer half and the System entry the older half.
@@ -199,7 +199,7 @@ Diagnostics, and it is the same narrowing this page's 22 moves applied to the ne
 ones: a Support-only operator, and a Booking Officer holding Support and Bookings
 but not Lodge, lose them from the System entry and do not gain them in the Lodge
 entry. Everyone with Support access still reads every one of those rows in full in
-Admin → Audit Log, which is why this is a projection change rather than a loss of
+Admin → Help & system → Audit Log, which is why this is a projection change rather than a loss of
 evidence. Both correlation entries' `scope` and `description` are inverted to
 match, and the pack test that used to pin the split now pins its absence.
 

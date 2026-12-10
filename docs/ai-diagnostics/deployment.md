@@ -86,7 +86,7 @@ latent misconfiguration that would previously have gone unnoticed.
 
 1. **Provision the SELECT-only database role** (below) and set
    `AI_DIAGNOSTICS_DATABASE_URL`.
-2. **Store the dedicated Anthropic API key** in **Admin → Integrations** (encrypted
+2. **Store the dedicated Anthropic API key** in **Admin → Club settings → Integrations** (encrypted
    `IntegrationCredential`, provider `anthropic-diagnostics`). It is deliberately a
    separate key from the member-facing Page help assistant's, so Diagnostics spend
    can be billed and capped on its own workspace, and a Page help key can never
@@ -561,7 +561,7 @@ deliberately distinct:
 
 | Blocker | Meaning | Operator action |
 | --- | --- | --- |
-| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin > Modules. | Switch the module on. |
+| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin > Club settings > Modules. | Switch the module on. |
 | `module_flags_unreadable` | The module settings could not be **read**, so whether the module is on is unknown (`moduleEnabled: null`). | Do **not** switch anything on — it may already be on. Investigate the settings read: a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet. |
 
 Every state except `verified` blocks readiness, and every diagnostics tool call is
@@ -608,7 +608,7 @@ provisions and drops a cluster role and temporarily revokes
 §2 asks the product to say where Diagnostics sends data at the moment an
 administrator decides to switch it on. It does (#5243):
 
-- **Admin → Modules.** The AI Diagnostics card states that each question sends
+- **Admin → Club settings → Modules.** The AI Diagnostics card states that each question sends
   excerpts to Anthropic, which may process them outside New Zealand, and what
   those excerpts are: the question and the screen it was asked from, including
   its filters and search; earlier questions and answers in the same
@@ -629,7 +629,7 @@ administrator decides to switch it on. It does (#5243):
   statement's version) in the same transaction as the change. The write only
   lands if the Diagnostics flag is still what the route read; otherwise it is
   refused (409) and nothing, audit entries included, is written.
-- **Admin → AI Diagnostics.** The same statement shows, read-only, under "Where
+- **Admin → Help & system → AI Diagnostics.** The same statement shows, read-only, under "Where
   your data goes", for every administrator who can open the page.
 
 The statement lives in `src/lib/ai-diagnostics-disclosure.ts` and takes the
@@ -651,7 +651,7 @@ dedicated Diagnostics key. A club that needs zero retention arranges it there.
 
 | Path | What stops it switching on unacknowledged |
 | --- | --- |
-| Admin → Modules | The tick, and the route check above. |
+| Admin → Club settings → Modules | The tick, and the route check above. |
 | Other admin screens that save the module set (magic-link and Google sign-in cards, public booking requests, lodge display setup) | The same route check: they never change the Diagnostics flag, and a save that would switch it on is refused. The write is conditional on the Diagnostics flag the route read, so a save built from a stale read cannot switch it back on after someone switched it off; it gets a 409 and writes nothing. |
 | Admin configuration import, and the boot auto-import (`CONFIG_BUNDLE_IMPORT_PATH`) | `aiDiagnostics` never travels in a bundle, even one edited by hand ([below](#configuration-is-deployment-local)). |
 | Fresh install, migrations | The column and the application default are off, and no migration turns it on. |

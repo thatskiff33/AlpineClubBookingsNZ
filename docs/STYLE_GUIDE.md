@@ -35,7 +35,7 @@ sentences. An operator should be able to act from the plain text; a developer
 should find the exact contract in the same place without opening the code.
 
 - Good: "Turn on the waitlist so members can queue for full nights (Admin →
-  Setup → Modules, the `waitlist` module). It gates `/admin/waitlist` and the
+  Club settings → Modules, the `waitlist` module). It gates `/admin/waitlist` and the
   force-confirm actions."
 - Avoid: a plain paragraph that never names the toggle, or a wall of
   `snake_case` with no sentence explaining what it does for the club.

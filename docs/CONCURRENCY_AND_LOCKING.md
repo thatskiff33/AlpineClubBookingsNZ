@@ -6962,7 +6962,7 @@ sweeps `PAYMENT_PENDING`, and the member has nothing to retry. That is the one
 outcome in this route that gets an operator door rather than a self-healing path:
 a `critical` / `failure` `AuditLog` row with action
 `waitlist.confirm_offer_release_failed` (filterable by action, category and
-severity in Admin -> Audit log, carrying the lodge, the stay, and both error
+severity in Admin -> Help & system -> Audit Log, carrying the lodge, the stay, and both error
 codes) plus a `logger.error` for Sentry, and member copy that names the state
 instead of inviting a retry. Swallowing it would have been the worse failure:
 silent, unsearchable, and indistinguishable from a booking the member abandoned.
