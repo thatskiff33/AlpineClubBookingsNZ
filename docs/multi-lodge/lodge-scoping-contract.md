@@ -641,8 +641,10 @@ new ADR:
 
 - Membership: `Member`, `MemberAccessRole`, `MembershipType`, family
   groups, applications, subscriptions, lifecycle requests.
-- Payments: `Payment`, `PaymentTransaction`, `PaymentRefund`, Stripe
-  references. Payments attach to bookings; the booking carries the lodge.
+- Payments: `Payment`, `PaymentTransaction`, `PaymentRefund`,
+  `CardRefundDashboardAnswer`, Stripe references. Payments attach to bookings;
+  the booking carries the lodge. A dashboard-refund answer is a row of its
+  payment, so it stays club-wide with that payment.
   `UnrecognisedStripePayment` (#4532) is a payment taken on the club's Stripe
   account outside the app, so it has no booking and therefore no lodge. Since
   #4624 it also records an app booking payment nothing settles; it then names

@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, paymentFindUnique } = vi.hoisted(() => ({ list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), paymentFindUnique: vi.fn() }));
+const { list, record, updateMany, paymentFindUnique, liveAnswered } = vi.hoisted(() => ({ list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn() }));
+vi.mock("@/lib/card-refund-dashboard-answer-store", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/card-refund-dashboard-answer-store")),
+  liveAnsweredRefundIds: liveAnswered,
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } } }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/recorded-card-refund-notes", () => ({ queueRecordedCardRefundNotes: vi.fn().mockResolvedValue({ queueOperationId: null }) }));
@@ -31,6 +35,7 @@ function refund(overrides: Record<string, unknown> = {}): Stripe.Refund {
 }
 beforeEach(() => {
   updateMany.mockReset().mockResolvedValue({ count: 1 });
+  liveAnswered.mockReset().mockResolvedValue([]);
   list.mockReset().mockResolvedValue([]);
   record.mockReset().mockResolvedValue({ readAsRefused: [], appliedCents: 4000, newlyCountedRefundIds: ["re_test"], payment: { id: "payment-test", source: "STRIPE" } });
   vi.mocked(queueRecordedCardRefundNotes).mockReset().mockResolvedValue({ queueOperationId: null });
@@ -57,6 +62,20 @@ describe("card refund preflight", () => {
     list.mockResolvedValue([refund(overrides)]);
     await expect(checkCardRefundResend(args)).resolves.toEqual(args.plan);
     expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds when another writer recorded an answer for this row whose mark is not on the plan it would send (INV-PAY-176)", async () => {
+    list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } })]);
+    liveAnswered.mockResolvedValue(["re_dash"]);
+    await expect(checkCardRefundResend(args)).rejects.toMatchObject({ stripeRefundIds: ["re_dash"] });
+    expect(liveAnswered).toHaveBeenCalledWith(expect.anything(), "operation-test");
+  });
+
+  it("does not hold on an answer whose mark is already on the plan", async () => {
+    const plan = [{ paymentTransactionId: "transaction-test", amountCents: 4000, madeRefundId: "re_dash" }];
+    list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } })]);
+    liveAnswered.mockResolvedValue(["re_dash"]);
+    await expect(checkCardRefundResend({ ...args, plan, transactions: [] })).resolves.toEqual(plan);
   });
 
   it("ignores unrelated Stripe tags as evidence of an app refund", async () => {

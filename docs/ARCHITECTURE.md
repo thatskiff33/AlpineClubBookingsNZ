@@ -1181,6 +1181,7 @@ The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
 (`DeadCardRefundsPanel` -> `POST /api/admin/payments/card-refunds/[id]/paid-another-way`
+and `.../dashboard-answer`, which records which Stripe refund paid the debt)
 -> `closeCardRefundPaidAnotherWay`) is gated `finance:edit` in the panel and the
 route, with the section's own finance banner (`INV-PAY-122`). Under the same
 finance:view gate it lists the closes Stripe paid as well

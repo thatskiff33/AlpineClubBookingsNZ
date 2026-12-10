@@ -145,6 +145,8 @@ function answerRefundsAsStripeWould() {
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "Payment", localId: PAYMENT_ID } });
+      // #5535: a listed dashboard refund leaves an answer row, RESTRICT onto the payment and charge.
+      await prisma.cardRefundDashboardAnswer.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
       await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });
