@@ -158,6 +158,8 @@ async function cleanup() {
   await prisma.promoRedemptionAllocation.deleteMany();
   await prisma.bookingGuestNight.deleteMany();
   await prisma.bookingGuest.deleteMany();
+  // RESTRICT onto its payment and charge (#5535), so it goes before either.
+  await prisma.cardRefundDashboardAnswer.deleteMany();
   await prisma.paymentRefund.deleteMany();
   await prisma.paymentRecoveryOperation.deleteMany();
   await prisma.paymentTransaction.deleteMany();

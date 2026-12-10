@@ -10,9 +10,10 @@ import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
+import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
-import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
@@ -24,7 +25,7 @@ import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 export class UnattributedCardRefundBeforeResendError extends Error {
   constructor(
     readonly stripeRefundIds: string[],
-    message = "A refund made outside the app may already have paid this debt (INV-PAY-145). The app sent nothing and stopped automatic retries. Check the Stripe refunds and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If that refund leaves nothing owed, close it with Nothing left owed in Stuck States.",
+    message = "A refund made outside the app may already have paid this debt (INV-PAY-145). The app sent nothing and stopped automatic retries. Check the Stripe refunds and the booking before paying anything else. If one Stripe refund could have paid more than one debt, record which one paid this debt on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If that refund leaves nothing owed, close it with Nothing left owed in Stuck States.",
   ) {
     super(message);
   }
@@ -92,6 +93,30 @@ export async function preflightCardRefundResend({
       fallbackPaymentIntentId: charge.stripePaymentIntentId,
     });
     if (!recorded.payment) throw new Error("Refund preflight could not reconcile the payment (INV-PAY-145)");
+    // Exact answers (INV-PAY-176) commit before the slice-key mark and the
+    // note, so a dashboard refund that paid this slice is already on the plan.
+    // A failure here leaves the old hold in place and still queues the note:
+    // the ledger write already committed, and skipping the note would drop it
+    // on the webhook retry (nothing new is counted the second time).
+    let settled: Awaited<ReturnType<typeof settleListedDashboardRefunds>> = null;
+    try {
+      settled = await settleListedDashboardRefunds({
+        paymentId: operation.paymentId,
+        paymentTransactionId: charge.id,
+        refunds: onCharge,
+        readAsRefused: recorded.readAsRefused,
+        inFlightOperationId: operation.id,
+      });
+    } catch (error) {
+      logger.error({ err: error, paymentId: operation.paymentId, paymentTransactionId: charge.id }, "Dashboard refund answer could not be recorded; the re-send hold still applies (INV-PAY-176)");
+    }
+    if (settled) {
+      const answeredPlan = settled.plans.get(operation.id);
+      if (answeredPlan) {
+        updatedPlan = answeredPlan;
+        storedPlan = answeredPlan;
+      }
+    }
     const matched = new Set<string>();
     const marked = updatedPlan.map((slice) => {
       if (slice.madeRefundId) return slice;
@@ -150,14 +175,33 @@ export async function preflightCardRefundResend({
       }).catch(() => {});
     });
     const unexpected: string[] = [];
-    for (const refund of onCharge) {
-      if (isRecordedRefundStatus(refund.status ?? "unknown") &&
-        !recorded.readAsRefused.includes(refund.id) &&
-        !matched.has(refund.id) &&
-        cardRefundDoorOf(refund.metadata) === "outside-app" &&
-        refund.created >= Math.floor(operation.createdAt.getTime() / 1000)) {
-        unexpected.push(refund.id);
+    if (settled) {
+      for (const refundId of settled.holdingByOperation.get(operation.id) ?? []) {
+        if (!matched.has(refundId)) unexpected.push(refundId);
       }
+      for (const adopted of settled.adoptedByOperation.get(operation.id) ?? []) {
+        const slice = updatedPlan[adopted.sliceIndex];
+        if ((!slice || slice.madeRefundId !== adopted.refundId) && !matched.has(adopted.refundId) && !unexpected.includes(adopted.refundId)) {
+          unexpected.push(adopted.refundId);
+        }
+      }
+    } else {
+      for (const refund of onCharge) {
+        if (isRecordedRefundStatus(refund.status ?? "unknown") &&
+          !recorded.readAsRefused.includes(refund.id) &&
+          !matched.has(refund.id) &&
+          cardRefundDoorOf(refund.metadata) === "outside-app" &&
+          refund.created >= stripeSecondOf(operation.createdAt)) {
+          unexpected.push(refund.id);
+        }
+      }
+    }
+    // An answer another writer recorded before this claim, whose mark is not on
+    // the plan this runner is about to send, means the refund already paid a
+    // slice this runner would send again (INV-PAY-176). The read is after the
+    // settle, so a failed settle still holds on a stored answer.
+    for (const refundId of await liveAnsweredRefundIds(prisma, operation.id)) {
+      if (!updatedPlan.some((slice) => slice.madeRefundId === refundId) && !unexpected.includes(refundId)) unexpected.push(refundId);
     }
     // Conclusive evidence must hold the row even if another charge's read
     // would fail. No further provider reads are needed to refuse every slice.

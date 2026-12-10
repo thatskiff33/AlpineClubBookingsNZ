@@ -3708,7 +3708,9 @@ raises nothing.
   the plan and wins. That refund
   answers the slice's failures (`cardRefundFailuresAnsweredBy`). No charge,
   amount or time is read: a refund no slice is marked with - one made in the
-  Stripe dashboard, whenever - answers nothing and is noted in full. So a
+  Stripe dashboard, whenever - answers nothing and is noted in full, unless an
+  exact answer (INV-PAY-176) has marked the slice with that refund id, in which
+  case the note share treats it as the answer. So a
   dashboard refund made while the row still waits, and the replay's re-send
   after it, are two refunds with two notes' worth of credit: $80 in Xero for
   $80 refunded (the member was paid twice, #4359).
