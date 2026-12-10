@@ -1,4 +1,4 @@
-import type { Browser, BrowserContext, Page } from "@playwright/test";
+import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./helpers/accessibility";
 import { adminHref, adminUrl, adminUrlPattern } from "./helpers/admin-url";
@@ -8,10 +8,13 @@ import {
   ADMIN_HUBS,
   ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
+  getAdminPage,
   resolveAdminHref,
   retiredAdminPageHref,
+  type AdminPageId,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-refusal";
 import { SEEDED_ROLE_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-hubs";
 
 // The admin hubs, switched on (epic #4468, C17 #4814): the moved and retired
@@ -22,7 +25,8 @@ import { SEEDED_ROLE_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-
 // The hub URLs exist only once `ADMIN_HUBS_LIVE` is true, so this file is
 // skipped until C18 (#4815) flips the switch; that PR is where it first runs.
 // Before the flip the specs that expect admin URLs pass through
-// `adminUrlPattern(adminHref(…))`, which answers the old URLs.
+// `adminUrl(id)`, which answers the old URLs, and `admin-hubs-off-state.spec.ts`
+// proves the redirects as they are served today.
 test.skip(
   !ADMIN_HUBS_LIVE,
   "Admin hubs are off: runs once C18 (#4815) sets ADMIN_HUBS_LIVE",
@@ -53,6 +57,27 @@ function hubsFor(role: string): string[] {
   const labels = SEEDED_ROLE_HUB_LABELS[role];
   if (!labels) throw new Error(`no seeded hub row for ${role}`);
   return [...labels];
+}
+
+/** Opens the command palette with its shortcut, once the page has hydrated. */
+async function openPalette(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Search admin features" });
+  // The shortcut listener attaches on hydration; retry until it answers.
+  await expect(async () => {
+    if (!(await dialog.isVisible())) {
+      await page.keyboard.press("ControlOrMeta+k");
+    }
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+  return dialog;
+}
+
+function paletteSearch(dialog: Locator) {
+  return dialog.getByPlaceholder("Search admin features…");
+}
+
+function paletteOption(dialog: Locator, label: string) {
+  return dialog.getByRole("option", { name: label, exact: true });
 }
 
 async function adminSession(browser: Browser) {
@@ -215,6 +240,14 @@ test.describe("the role menu", () => {
       await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN_CONTENT"));
       await expect(hubLinks(page).filter({ hasText: "Website" })).toHaveCount(1);
       await expect(hubLinks(page).filter({ hasText: "Finance" })).toHaveCount(0);
+      // The menu narrows; what the officer may open does not. The palette
+      // still finds a Treasurer's page outside the Content Manager's hubs.
+      const payments = getAdminPage("payments");
+      const dialog = await openPalette(page);
+      await paletteSearch(dialog).fill(payments.label);
+      await expect(paletteOption(dialog, payments.label)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
 
       await switcher.click();
       await page.getByRole("option", { name: "Treasurer", exact: true }).click();
@@ -231,46 +264,137 @@ test.describe("the role menu", () => {
   });
 });
 
-// Preview as role (C15 #4812) has not been built: there is no preview control,
-// banner or route to drive yet. The spec is written with C15, against the
-// accessible names it renders: start preview as Content Manager, open
-// adminHref("club-identity"), a PUT to /api/admin/club-identity is refused,
-// the Edit button is view-only, and Exit restores it.
-test.fixme("Preview as role is view-only, and Exit restores editing", () => {});
+test("Preview as role is view-only, and Exit restores the full menu", async ({
+  browser,
+}) => {
+  // A preview is a cookie on this context alone, so no other test that signs
+  // in as the Full Admin can see it; the context closes in `finally`.
+  const context = await adminSession(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(adminHref("club-identity"));
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    await expect(edit).toBeEnabled();
+
+    await page.getByRole("combobox", { name: "Preview as role" }).click();
+    await page.getByRole("option", { name: "Content Manager", exact: true }).click();
+    const banner = page.getByRole("status").filter({ hasText: "Previewing as Content Manager" });
+    await expect(banner).toBeVisible();
+    await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN_CONTENT"));
+    await expect(page).toHaveURL(adminUrl("club-identity"));
+
+    // The server refuses the save whatever the screen offers. The body is
+    // one the route would reject (400) after the refusal, so a preview that
+    // failed to refuse still writes nothing another spec reads.
+    const refused = await page.request.put("/api/admin/club-identity", { data: {} });
+    expect(refused.status(), await refused.text()).toBe(403);
+    expect(((await refused.json()) as { error?: string }).error).toBe(
+      PREVIEW_VIEW_ONLY_MESSAGE,
+    );
+    await expect(edit).toBeDisabled();
+
+    await banner.getByRole("button", { name: "Exit", exact: true }).click();
+    await expect(banner).toBeHidden();
+    await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN"));
+    await expect(edit).toBeEnabled();
+  } finally {
+    await context.close();
+  }
+});
+
+/**
+ * What each seeded persona's palette must offer and refuse, written by hand
+ * from the role's areas so it is not the palette's own filter read back. Labels
+ * and addresses still come from the registry. `ADMIN` is the Full Admin.
+ */
+const PALETTE_PERSONAS: Record<
+  "ADMIN" | Exclude<keyof typeof ROLE_PERSONAS, "LODGE">,
+  { readonly offers: readonly AdminPageId[]; readonly refuses: readonly AdminPageId[] }
+> = {
+  ADMIN: { offers: ["page-content", "payments", "family-groups"], refuses: [] },
+  ADMIN_READONLY: { offers: ["payments", "page-content", "family-groups"], refuses: [] },
+  ADMIN_BOOKINGS: { offers: ["bookings", "seasons"], refuses: ["page-content", "payments"] },
+  ADMIN_MEMBERSHIP: { offers: ["members", "family-groups"], refuses: ["page-content", "payments"] },
+  ADMIN_CONTENT: { offers: ["page-content"], refuses: ["payments", "bookings", "family-groups"] },
+  FINANCE_ADMIN: { offers: ["payments"], refuses: ["page-content", "bookings", "family-groups"] },
+  FINANCE_USER: { offers: ["payments"], refuses: ["page-content", "bookings", "family-groups"] },
+};
 
 test.describe("the command palette", () => {
-  async function openPalette(page: Page) {
-    const dialog = page.getByRole("dialog", { name: "Search admin features" });
-    // The shortcut listener attaches on hydration; retry until it answers.
-    await expect(async () => {
-      if (!(await dialog.isVisible())) {
-        await page.keyboard.press("ControlOrMeta+k");
+  for (const [index, [persona, coverage]] of Object.entries(PALETTE_PERSONAS).entries()) {
+    test(`${persona}: every entry opens where it says, and nothing outside the role is offered`, async ({
+      browser,
+      page: personaPage,
+    }) => {
+      test.setTimeout(180_000);
+      // The Full Admin uses its stored session; each officer signs in.
+      const context = persona === "ADMIN" ? await adminSession(browser) : null;
+      try {
+        const page = context ? await context.newPage() : personaPage;
+        if (!context) {
+          // A private login bucket per persona, beside ADMIN_GRANT_IP: the
+          // role menu tests above already sign each of these officers in.
+          await loginPersona(
+            page,
+            ROLE_PERSONAS[persona as keyof typeof ROLE_PERSONAS].email,
+            `10.48.15.${index + 1}`,
+          );
+        }
+        await page.goto(adminHref("dashboard"));
+        const dialog = await openPalette(page);
+
+        // cmdk writes each item's value, here "<href> <label>", to data-value.
+        const items = dialog.locator("[cmdk-item]");
+        await expect(items.first()).toBeVisible();
+        const values = await items.evaluateAll((nodes) =>
+          nodes.map((node) => node.getAttribute("data-value") ?? ""),
+        );
+        const hrefs = [...new Set(values.map((value) => value.split(" ", 1)[0] ?? ""))];
+        expect(hrefs.length).toBeGreaterThan(0);
+
+        // Every entry answers 200 at the address it links: no page the
+        // officer is then turned away from, and no redirect to another page.
+        for (const href of hrefs) {
+          expect(href, "a palette entry is an admin link").toMatch(/^\/admin(?:[/?#]|$)/);
+          const res = await page.request.get(href, { maxRedirects: 0 });
+          expect(res.status(), `${persona}: ${href}`).toBe(200);
+        }
+
+        for (const id of coverage.offers) {
+          await expect(paletteOption(dialog, getAdminPage(id).label)).toHaveCount(1);
+        }
+        for (const id of coverage.refuses) {
+          const label = getAdminPage(id).label;
+          // Searching must not reveal what the unfiltered list leaves out.
+          await paletteSearch(dialog).fill(label);
+          await expect(paletteOption(dialog, label)).toHaveCount(0);
+        }
+
+        // Choosing an entry navigates to it, at its hub address.
+        const destination = coverage.offers[0]!;
+        await paletteSearch(dialog).fill(getAdminPage(destination).label);
+        await paletteOption(dialog, getAdminPage(destination).label).click();
+        await expect(dialog).toBeHidden();
+        await expect(page).toHaveURL(adminUrl(destination));
+      } finally {
+        await context?.close();
       }
-      await expect(dialog).toBeVisible({ timeout: 1_000 });
-    }).toPass();
-    return dialog;
+    });
   }
 
-  test("a Full Admin finds Page Content and lands on it", async ({ browser }) => {
+  test("a retired page's old name opens the tab that now holds it", async ({ browser }) => {
+    const retired = ADMIN_RETIRED_PAGES.find((entry) => entry.tab !== undefined);
+    if (!retired) throw new Error("no retired page with a tab to check");
     const context = await adminSession(browser);
     try {
       const page = await context.newPage();
       await page.goto(adminHref("dashboard"));
       const dialog = await openPalette(page);
-      await dialog.getByPlaceholder("Search admin features…").fill("Page Content");
-      await dialog.getByRole("option", { name: "Page Content", exact: true }).click();
-      await expect(page).toHaveURL(adminUrl("page-content"));
+      await paletteSearch(dialog).fill(retired.label);
+      await paletteOption(dialog, retired.label).click();
+      await expect(page).toHaveURL(adminUrlPattern(retiredAdminPageHref(retired)));
     } finally {
       await context.close();
     }
-  });
-
-  test("a Content Manager is offered no finance page", async ({ page }) => {
-    await loginPersona(page, ROLE_PERSONAS.ADMIN_CONTENT.email);
-    await page.goto(adminHref("dashboard"));
-    const dialog = await openPalette(page);
-    await dialog.getByPlaceholder("Search admin features…").fill("Payments");
-    await expect(dialog.getByText("No matching admin pages.")).toBeVisible();
-    await expect(dialog.getByRole("option")).toHaveCount(0);
   });
 });
