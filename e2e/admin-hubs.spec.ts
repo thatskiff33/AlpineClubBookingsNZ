@@ -1,12 +1,17 @@
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./helpers/accessibility";
-import { adminHref, adminUrl, adminUrlPattern } from "./helpers/admin-url";
+import {
+  MOVED_STATIC_PAGES,
+  adminHref,
+  adminUrl,
+  adminUrlPattern,
+  redirectTarget,
+} from "./helpers/admin-url";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
 import {
   ADMIN_HUBS,
-  ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
   getAdminPage,
   resolveAdminHref,
@@ -14,7 +19,7 @@ import {
   type AdminPageId,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
-import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-refusal";
+import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-message";
 import { SEEDED_ROLE_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-hubs";
 
 // The admin hubs, switched on (epic #4468, C17 #4814): the moved and retired
@@ -39,11 +44,6 @@ test.skip(
 // A private login bucket for E2E_ADMIN, the most shared login in the suite
 // (see submitLoginForm). Outside syntheticClientIp's 10.99.0.0/16.
 const ADMIN_GRANT_IP = "10.48.14.1";
-
-/** A redirect's target, resolved against any origin, for comparison by part. */
-function target(location: string): URL {
-  return new URL(location, "http://hubs.invalid");
-}
 
 /** The hub links the sidebar shows, as the C14 role menu renders them. */
 function hubLinks(page: Page) {
@@ -80,14 +80,32 @@ function paletteOption(dialog: Locator, label: string) {
   return dialog.getByRole("option", { name: label, exact: true });
 }
 
+/**
+ * The one palette entry called `label`. Some labels name two entries once the
+ * hubs are live ("Members" is the hub landing and the page), and a test that
+ * meant one of them must say which, so a second match fails here by name.
+ */
+async function onePaletteOption(dialog: Locator, label: string) {
+  const option = paletteOption(dialog, label);
+  await expect(
+    option,
+    `"${label}" should name exactly one palette entry; choose a label no other entry carries`,
+  ).toHaveCount(1);
+  return option;
+}
+
+/**
+ * Waits for the page a navigation landed on to finish rendering, so the axe
+ * audit at teardown reads it and not a streaming shell (flake invariant 9).
+ */
+async function expectRendered(page: Page) {
+  await expect(page).toHaveTitle(/\S/);
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+}
+
 async function adminSession(browser: Browser) {
   return browser.newContext({ storageState: storageStatePath(E2E_ADMIN.email) });
 }
-
-/** Every static, menu-listed page whose directory has moved under its hub. */
-const MOVED_PAGES = ADMIN_PAGES.filter(
-  (entry) => entry.moved && entry.kind === "page" && !entry.oldPath.includes("["),
-);
 
 test.describe("old addresses redirect once to the hubs", () => {
   test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
@@ -97,14 +115,14 @@ test.describe("old addresses redirect once to the hubs", () => {
   for (const hub of ADMIN_HUBS.filter((entry) => entry.key !== "dashboard")) {
     test(`${hub.label} has a moved page to check`, () => {
       expect(
-        MOVED_PAGES.some((entry) => entry.hub === hub.key),
+        MOVED_STATIC_PAGES.some((entry) => entry.hub === hub.key),
         `${hub.label} has no moved static page: every hub's pages move before the switch`,
       ).toBe(true);
     });
   }
 
   // Every static, menu-listed page whose directory has moved (#4814 section 5).
-  for (const moved of MOVED_PAGES) {
+  for (const moved of MOVED_STATIC_PAGES) {
     test(`${moved.oldPath} answers 307 to its hub path, query kept`, async ({
       page,
     }) => {
@@ -114,14 +132,14 @@ test.describe("old addresses redirect once to the hubs", () => {
 
       const res = await page.request.get(`${oldHref}?hub=1`, { maxRedirects: 0 });
       expect(res.status(), `${oldHref} should redirect`).toBe(307);
-      const location = target(res.headers()["location"] ?? "");
+      const location = redirectTarget(res.headers()["location"] ?? "");
       expect(location.pathname).toBe(hubHref);
       expect(location.searchParams.get("hub")).toBe("1");
 
       const landed = await page.request.get(`${hubHref}?hub=1`, { maxRedirects: 0 });
       const again = landed.headers()["location"];
       expect(
-        again === undefined || !target(again).pathname.startsWith("/admin"),
+        again === undefined || !redirectTarget(again).pathname.startsWith("/admin"),
         `${oldHref} chained to ${again}`,
       ).toBe(true);
     });
@@ -131,13 +149,13 @@ test.describe("old addresses redirect once to the hubs", () => {
     test(`retired ${retired.oldPath} lands on its merged page in one hop`, async ({
       page,
     }) => {
-      const expected = target(retiredAdminPageHref(retired, true));
+      const expected = redirectTarget(retiredAdminPageHref(retired, true));
 
       const res = await page.request.get(`${retired.oldPath}?hub=1`, {
         maxRedirects: 0,
       });
       expect(res.status(), `${retired.oldPath} should redirect`).toBe(307);
-      const location = target(res.headers()["location"] ?? "");
+      const location = redirectTarget(res.headers()["location"] ?? "");
       expect(location.pathname).toBe(expected.pathname);
       for (const [key, value] of expected.searchParams) {
         expect(location.searchParams.get(key), `?${key}`).toBe(value);
@@ -152,7 +170,7 @@ test.describe("old addresses redirect once to the hubs", () => {
       });
       const again = next.headers()["location"];
       expect(
-        again === undefined || !target(again).pathname.startsWith("/admin"),
+        again === undefined || !redirectTarget(again).pathname.startsWith("/admin"),
         `${retired.oldPath} chained to ${again}`,
       ).toBe(true);
     });
@@ -245,7 +263,7 @@ test.describe("the role menu", () => {
       const payments = getAdminPage("payments");
       const dialog = await openPalette(page);
       await paletteSearch(dialog).fill(payments.label);
-      await expect(paletteOption(dialog, payments.label)).toBeVisible();
+      await expect(await onePaletteOption(dialog, payments.label)).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
 
@@ -379,7 +397,7 @@ test.describe("the command palette", () => {
         }
 
         for (const id of coverage.offers) {
-          await expect(paletteOption(dialog, getAdminPage(id).label)).toHaveCount(1);
+          await onePaletteOption(dialog, getAdminPage(id).label);
         }
         for (const id of coverage.refuses) {
           const label = getAdminPage(id).label;
@@ -388,12 +406,18 @@ test.describe("the command palette", () => {
           await expect(paletteOption(dialog, label)).toHaveCount(0);
         }
 
+        // A search that matches nothing says so, rather than an empty list.
+        await paletteSearch(dialog).fill("zqxjvw");
+        await expect(dialog.getByText("No matching admin pages.")).toBeVisible();
+        await expect(dialog.getByRole("option")).toHaveCount(0);
+
         // Choosing an entry navigates to it, at its hub address.
         const destination = coverage.offers[0]!;
         await paletteSearch(dialog).fill(getAdminPage(destination).label);
-        await paletteOption(dialog, getAdminPage(destination).label).click();
+        await (await onePaletteOption(dialog, getAdminPage(destination).label)).click();
         await expect(dialog).toBeHidden();
         await expect(page).toHaveURL(adminUrl(destination));
+        await expectRendered(page);
       } finally {
         await context?.close();
       }
@@ -409,8 +433,9 @@ test.describe("the command palette", () => {
       await page.goto(adminHref("dashboard"));
       const dialog = await openPalette(page);
       await paletteSearch(dialog).fill(retired.label);
-      await paletteOption(dialog, retired.label).click();
+      await (await onePaletteOption(dialog, retired.label)).click();
       await expect(page).toHaveURL(adminUrlPattern(retiredAdminPageHref(retired)));
+      await expectRendered(page);
     } finally {
       await context.close();
     }

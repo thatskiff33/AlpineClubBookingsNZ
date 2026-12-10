@@ -1,11 +1,10 @@
 <!-- #5308: this pull request's notes file, named from its head ref
-     `task/tokoroa-alpine-club-incorporated/alp-759`. `verify` reads it only
+     `sekreton/tokoroa-alpine-club-incorporated/alp-759`. `verify` reads it only
      for a section the description lacks. pr-notes/README.md is the format. -->
 
 ## Plan Deviation
 
-- PR #5095 and later merged work had already built the matcher (`e2e/helpers/admin-url.ts`), the literal-URL census (`admin-url-census.test.ts`), the conversion of every listed admin URL assertion and the four Website files, and the first version of `e2e/admin-hubs.spec.ts`. This PR builds only what was missing: `adminUrl(id)` with one-segment `[param]` matching, the off-state smoke spec, the Preview as role spec (a `test.fixme` until C15 merged), per-persona palette coverage, and the switcher's palette check.
-- The off-state spec picks, per hub, the first moved static page with no module flag and the plain area admission, so it does not depend on a module another spec toggles.
+None
 
 ## Concurrency And Lock Impact
 

@@ -10,7 +10,12 @@
 // `waitForURL`, a `[href…]` selector and a `toHaveAttribute("href", …)`;
 // `adminHrefPattern` is the matcher for the last.
 import { escapeRegExp } from "@/lib/escape-regexp";
-import { getAdminPage, servedAdminPathname, type AdminPageId } from "@/lib/admin-hubs";
+import {
+  ADMIN_PAGES,
+  getAdminPage,
+  servedAdminPathname,
+  type AdminPageId,
+} from "@/lib/admin-hubs";
 
 export { adminHref, adminTabHref } from "@/lib/admin-hubs";
 
@@ -91,4 +96,18 @@ export function adminHrefPattern(
   options: AdminUrlPatternOptions = {},
 ): RegExp {
   return new RegExp(`^${targetSource(href, options)}$`);
+}
+
+/**
+ * Every static, menu-listed page whose directory has moved under its hub: the
+ * pages whose old and hub URLs redirect to each other. Both hub specs draw from
+ * it, the on-state one every page, the off-state one a page per hub.
+ */
+export const MOVED_STATIC_PAGES = ADMIN_PAGES.filter(
+  (entry) => entry.moved && entry.kind === "page" && !entry.oldPath.includes("["),
+);
+
+/** A redirect's `Location`, resolved against any origin, for comparison by part. */
+export function redirectTarget(location: string): URL {
+  return new URL(location, "http://hubs.invalid");
 }

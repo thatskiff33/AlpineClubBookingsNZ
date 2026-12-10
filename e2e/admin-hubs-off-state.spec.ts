@@ -1,7 +1,8 @@
 import { expect, test } from "./helpers/accessibility";
+import { MOVED_STATIC_PAGES, redirectTarget } from "./helpers/admin-url";
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
-import { ADMIN_HUBS, ADMIN_PAGES, resolveAdminHref } from "@/lib/admin-hubs";
+import { ADMIN_HUBS, resolveAdminHref } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 
 // The admin hubs, switched off (epic #4468, C17 #4814): what every officer gets
@@ -17,25 +18,14 @@ test.skip(
 
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
 
-/** A redirect's target, resolved against any origin, for comparison by part. */
-function target(location: string): URL {
-  return new URL(location, "http://hubs.invalid");
-}
-
 /**
  * The first moved, menu-listed static page of `hubKey` that the seeded Full
  * Admin can open with no module switched on and no special admission rule, so
  * the check does not depend on a module another spec toggles.
  */
 function samplePage(hubKey: string) {
-  return ADMIN_PAGES.find(
-    (entry) =>
-      entry.hub === hubKey &&
-      entry.moved &&
-      entry.kind === "page" &&
-      entry.admission === "area" &&
-      entry.flags.length === 0 &&
-      !entry.oldPath.includes("["),
+  return MOVED_STATIC_PAGES.find(
+    (entry) => entry.hub === hubKey && entry.admission === "area" && entry.flags.length === 0,
   );
 }
 
@@ -59,7 +49,7 @@ for (const hub of ADMIN_HUBS.filter((entry) => entry.key !== "dashboard")) {
 
     const res = await page.request.get(`${hubHref}?hub=1`, { maxRedirects: 0 });
     expect(res.status(), `${hubHref} should redirect`).toBe(307);
-    const location = target(res.headers()["location"] ?? "");
+    const location = redirectTarget(res.headers()["location"] ?? "");
     expect(location.pathname).toBe(oldHref);
     expect(location.searchParams.get("hub")).toBe("1");
   });

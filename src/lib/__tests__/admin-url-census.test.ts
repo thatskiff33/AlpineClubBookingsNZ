@@ -203,9 +203,16 @@ function callArgs(code: string, opener: RegExp): string[] {
   return args;
 }
 
-/** The argument text of every `toHaveURL(` / `waitForURL(` call. */
+/**
+ * The argument text of every `toHaveURL(` / `waitForURL(` call, and of the
+ * matcher on every `expect(x.url())`: `expect(page.url()).not.toContain(…)` is
+ * as much a URL expectation as `toHaveURL`.
+ */
 function urlExpectationArgs(code: string): string[] {
-  return callArgs(code, /\b(?:toHaveURL|waitForURL)\s*\(/g);
+  return [
+    ...callArgs(code, /\b(?:toHaveURL|waitForURL)\s*\(/g),
+    ...callArgs(code, /\bexpect\(\s*[\w.]+\.url\(\)\s*\)(?:\s*\.not)?\s*\.\w+\s*\(/g),
+  ];
 }
 
 /**
@@ -312,6 +319,8 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
       'await expect(page).toHaveURL(/\\/admin\\/payments/);',
       'await page.waitForURL((url) => url.pathname.startsWith("/admin"));',
       "await expect(page).toHaveURL(`${base}/admin/members`);",
+      'expect(page.url()).not.toContain("/admin/book");',
+      "expect(page.url()).toMatch(/\\/admin\\/payments/);",
     ];
     for (const code of banned) {
       const [arg] = urlExpectationArgs(code);

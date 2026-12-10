@@ -45,7 +45,7 @@ test("a dual-hat admin books their own stay through the member wizard", async ({
   // bookSelfToReviewStep opens /book and drives dates → self-add → review,
   // which fails immediately if the redirect still fires.
   await bookSelfToReviewStep(page, DUAL_HAT_ADMIN, window);
-  expect(page.url()).not.toContain("/admin/book");
+  await expect(page).not.toHaveURL(adminUrl("book"));
 
   // Creating the booking proves the API accepts a dual-hat self-booking and
   // that it takes the normal member payment path (payment owed immediately),
