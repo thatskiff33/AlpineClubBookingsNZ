@@ -38,7 +38,7 @@ for recipients, link replacement and failure history.
 
 ### Open the bookings list
 
-1. Go to **Admin → Bookings & Beds → Bookings**. The page loads titled **All
+1. Go to **Admin → Bookings → Bookings**. The page loads titled **All
    Bookings** with the filter bar, the availability calendar, and the results
    table below it.
 
@@ -173,7 +173,7 @@ Open the booking, choose **Edit Booking**, and on the Guests card:
 
 1. Tick **Member of Other Lodge**. An **Other Lodge Name** picker appears,
    listing the other lodges recorded on
-   [Setup & Configuration → Lodges](lodges.md#other-lodges), and a column of
+   [Lodge → Lodges](lodges.md#other-lodges), and a column of
    tick boxes appears to the left of the guest names. Both are hidden again the
    moment you untick it.
 2. Choose the lodge. The tick boxes come alive.
@@ -370,8 +370,8 @@ booking keeps the record of what it once owed, but the club never asks for it an
 no screen calls it outstanding.
 
 1. Find the bookings that owe something: the **Bookings With Unpaid Additions**
-   card on the admin dashboard, or the **Unpaid Stay Additions** entry in the
-   sidebar's Needs Attention menu. Both count stays that are still ahead as well
+   card on the admin dashboard, or the **Unpaid Stay Additions** view, which the admin search offers
+   under Bookings. Both count stays that are still ahead as well
    as ones that have finished ("3 upcoming, 1 finished") and open the bookings
    list filtered to **Additional Payment: Still owing**.
 2. Open a booking from that list. The **Additional payment outstanding** panel
@@ -425,7 +425,7 @@ members and non-members alike.
   Use it for a one-off trip requirement, or to record a non-member's needs.
 - **It is cleared after the stay.** By default every guest's value is removed
   30 days after their stay ends, whatever the booking's status. The club sets
-  the period, or switches it off, under **Admin → Privacy retention**. A value
+  the period, or switches it off, under **Admin → Club settings → Privacy & Retention**. A value
   you type on a stay that ended longer ago than that is cleared again the next
   night.
 - **Who sees it.** Booking officers with **bookings view** see the card;
@@ -495,7 +495,7 @@ While the switch is on:
   the same: the guest's old chore link was replaced before the email was
   withheld, so it no longer works, and nothing re-sends the new one. Clear the
   switch, then re-send the roster from the Roster page by hand;
-- the banner also points at **Admin → Email deliverability**. The list covers
+- the banner also points at **Admin → Help & system → Email Deliverability**. The list covers
   messages the system *deliberately* withheld; a message that failed for some
   other reason shows up there instead, so check both before telling a member
   you have the full picture;
@@ -574,14 +574,14 @@ lives in [`STATE_MACHINES.md`](../STATE_MACHINES.md#booking-lifecycle).
 | A row reads **Partly paid** with an amount due | A change raised the price after payment and the extra was never collected | Open the booking and work through the **Additional payment outstanding** panel |
 | **Resend payment request email** says one was already sent | Someone — or the automatic reminder — emailed the member within the last hour | Wait for the hour to pass; the panel shows when the member was last emailed |
 | **Resend payment request email** is refused for a silenced booking | The booking has the **No emails** switch on | Turn the switch off, or contact the member yourself |
-| The Beds filter is missing | The bed-allocation module is off | Enable it under **Admin → Setup → Modules** (`bedAllocation`) — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The Beds filter is missing | The bed-allocation module is off | Enable it under **Admin → Club settings → Modules** (`bedAllocation`) — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | **+ Create Booking** is greyed out | Your admin role can view bookings but not edit them | Ask a full admin to grant bookings edit access |
-| A member says they never got a confirmation, reminder, or cancellation notice | The booking may have the **No emails** switch on — or, if it was booked on their behalf, the officer may have chosen **Create without emailing** | Open the booking; if the withheld-emails banner is there — **red** while emails are off, **amber** otherwise — it lists exactly what was held back and what to do about each one. Relay it, and check **Admin → Email deliverability** too for messages that failed for other reasons |
+| A member says they never got a confirmation, reminder, or cancellation notice | The booking may have the **No emails** switch on — or, if it was booked on their behalf, the officer may have chosen **Create without emailing** | Open the booking; if the withheld-emails banner is there — **red** while emails are off, **amber** otherwise — it lists exactly what was held back and what to do about each one. Relay it, and check **Admin → Help & system → Email Deliverability** too for messages that failed for other reasons |
 | **Turn off all emails** is greyed out | Your admin role can view bookings but not edit them | Ask a full admin to grant bookings edit access |
 | A booking still shows the withheld-emails warning after emails were turned back on | Correct — turning the switch back on never re-sends anything | The banner is the record of what the member was never told; work through it with them |
 | The withheld-emails banner lists a **Xero invoice email** on a booking whose **No emails** switch was never on | The officer who created it chose **Create without emailing**, which also withholds that one invoice email (#2929) | The invoice exists in Xero and is still owed. Nothing here re-sends it and there is nothing to relay — send that one invoice from Xero if the member should have it |
 | The booking warns **No Xero invoice for this booking** | Raising the invoice in Xero failed, and the club has no invoice recorded against this booking, so nothing is asking the member to pay | The booking itself is fine — it has not been cancelled and no money has moved. Use the link on the warning to open this booking's Xero activity and retry the operation there. If the retry keeps failing, read the reason on the warning and fix what it names (most often a missing account or item mapping under **Xero Setup**) |
-| The booking warns **Check Xero: this booking's invoice was left mid-flight** | The operation stopped part-way and never reported what happened — usually a worker that died mid-invoice, or one an officer reset out of a stuck **Running** state. The club cannot tell from here whether Xero holds an invoice for this booking | **Look in Xero first**, for an invoice against this booking. An operation still stuck part-way has to be reset on **Admin → Xero → Operations** before it can be retried or resolved at all. If Xero already has an invoice, do not raise another — resolve the operation instead. Only if Xero has nothing should the invoice be raised again |
+| The booking warns **Check Xero: this booking's invoice was left mid-flight** | The operation stopped part-way and never reported what happened — usually a worker that died mid-invoice, or one an officer reset out of a stuck **Running** state. The club cannot tell from here whether Xero holds an invoice for this booking | **Look in Xero first**, for an invoice against this booking. An operation still stuck part-way has to be reset on **Admin → Finance → Xero Sync → Operations** before it can be retried or resolved at all. If Xero already has an invoice, do not raise another — resolve the operation instead. Only if Xero has nothing should the invoice be raised again |
 | The booking warns **Xero has the invoice, but not the payment** | The invoice was raised, but recording the club's payment against it did not finish, so Xero shows it as awaiting payment for money the club already holds | **Do not raise a second invoice.** Open this booking's Xero activity from the warning and retry — the retry records the missing payment against the invoice that already exists, it does not create another |
 | The booking warns **Xero has the invoice, but the member was not sent it** | The invoice is in Xero and correct; Xero could not email it to the member | **Do not raise a second invoice**, and note that no **Retry** is offered here on purpose — retrying this one would record a payment against an invoice the member has not paid. Send the existing invoice from Xero, or contact the member yourself |
 | The booking warns **Xero has the invoice; whether to email it could not be decided** | The invoice is in Xero, but the booking's **No emails** switch could not be read, so nothing was sent and nobody decided that it should not be | **Check the switch before you send anything.** If **No emails** is on, the club has deliberately silenced this booking and the invoice must not be emailed — relay it by hand only if that is right for the member. If the switch is off, send that one invoice from Xero. Either way, do not raise a second invoice |

@@ -25,7 +25,7 @@ Work-party events are a **lodge** permission area: lodge view to read, lodge
 
 ### Review the working-bee events
 
-1. Go to **Admin → Lodge Operations → Work Parties**. Each event card shows its
+1. Go to **Admin → Lodge → Work Parties**. Each event card shows its
    date window, discount, active state, the number of attending bookings, and the
    total discount given so far.
 
@@ -305,7 +305,7 @@ What happens:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Work Parties is missing from the sidebar / 404s | The `workParties` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| Work Parties is missing from the admin menu / 404s | The `workParties` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | Everything is read-only ("… can view work parties but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | A work party is "not available" in **Add to work party** | One of the reasons listed under "When a booking can't be added" | The dialog names the reason |
 | "This is your own or your family's booking, so another officer must change its work party" | You, or someone in your family group, own the booking or organise the group that pays for it | Ask another Booking Officer or Full Admin to add or remove it |
@@ -314,7 +314,7 @@ What happens:
 | There's no Delete button on an event | It already has attending bookings | Deactivate it instead — delete is blocked to keep the discount history |
 | A work party is not on the Events Calendar | It was made before this feature or while the calendar was off, or the calendar module is off | Turn the **Events calendar** module on, then click **Add to calendar** on its card |
 | A work party is missing from someone's calendar | The account is not a member (a non-member login, a kiosk or an admin-only account), the work party is inactive, or the **Work parties** module is off | Entries are shown to members only; check the account's user type, that the work party is **Active**, and the module |
-| A member can't see the Work Parties card at all | The **Work parties** module is off, the account is not a member (an organisation, a non-member login, or an admin-only account), or no work party is upcoming | Check the module under **Admin → Setup → Modules** and the account's user type |
+| A member can't see the Work Parties card at all | The **Work parties** module is off, the account is not a member (an organisation, a non-member login, or an admin-only account), or no work party is upcoming | Check the module under **Admin → Club settings → Modules** and the account's user type |
 | A member sees no Work Parties card although the module is on | No work party is upcoming: every one is inactive, has finished (its last night has passed), or has had its internal promo code switched off or archived | Check the work party is **Active** with nights still to come |
 | A member says the discount didn't apply | The event is inactive, their nights fall outside the window, or they didn't tick the working-bee option | Check the event is Active, its dates cover their nights, and that they selected it when booking |
 | "Discount must be a whole number between 1 and 100" | A non-integer or out-of-range discount was entered | Enter a whole number from 1 to 100 |

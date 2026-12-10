@@ -30,7 +30,7 @@ by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 
 ### Work the queue
 
-1. Go to **Admin → Stuck States**. The summary tiles show the count of
+1. Go to **Admin → Help & system → Stuck States**. The summary tiles show the count of
    **Critical**, **Warning**, and **Info** records and the total open signals.
 
    ![Stuck States with severity summary tiles, per-domain cards, and the operator queue table linking each signal to its fix screen](../images/admin/admin-stuck-states.png)

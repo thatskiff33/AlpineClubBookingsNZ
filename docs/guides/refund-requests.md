@@ -7,8 +7,9 @@ Audience: Operator
 One review queue for two money-back flows: member **refund appeals** (approve a
 refund to the original card or as account credit, or reject) and admin-raised
 **manual credit approvals** (a second admin approves a credit adjustment). Find it
-at **Admin → Finance → Refunds & Credits** (`/admin/finance/refund-requests`). It also
-appears under **Needs Attention** while requests are pending.
+at **Admin → Finance → Refunds & Credits** (`/admin/finance/refund-requests`).
+While requests are pending, their count shows on the **Finance**
+entry in the admin menu and on this page's link on that hub's landing page.
 
 Refunds & Credits is a **finance** permission area: finance view to read the
 queue, finance **edit** to approve, reject, or process. Amounts are integer cents;

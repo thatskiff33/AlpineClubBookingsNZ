@@ -27,7 +27,7 @@ public site.
 
 ### Edit an instruction document
 
-1. Go to **Admin → Lodge Operations → Lodge Instructions**. Each document —
+1. Go to **Admin → Lodge → Lodge Instructions**. Each document —
    **Opening the Lodge**, **Closing the Lodge**, **Day-to-Day Running** — has its
    own rich-text editor and shows when it was last saved.
 

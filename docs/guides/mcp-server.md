@@ -21,8 +21,7 @@ meets applies unchanged. The rules are `INV-MCP-001` … `INV-MCP-009` in
 [`mcp-connections.md`](../invariants/mcp-connections.md).
 
 Find the club's settings at **Admin → Help & system → AI app connections**
-(`/admin/system/ai-connections`). It has no direct sidebar entry — open it from
-the **Help & system** hub. The page exists only while the module is on.
+(`/admin/system/ai-connections`). The page exists only while the module is on.
 
 Members, and officers within their admin role, can do through an AI app
 everything on the website that is not kept on the website for a stated
@@ -46,7 +45,7 @@ method is either an action below or has a permanent reason in
 
 ### Turn the module on
 
-1. Go to **Admin → Setup & Configuration → Modules** and switch on **AI app
+1. Go to **Admin → Club settings → Modules** and switch on **AI app
    connections (MCP)**. It is **off** by default, because switching it on lets
    members send their club data to an AI provider ([Modules](modules.md)).
 2. Open **Admin → Help & system → AI app connections** and check the four

@@ -20,7 +20,7 @@ panel with two tabs:
 > assistant that answers "why is this booking stuck?" from live evidence, rather
 > than "what does this page do?" from the curated corpus. It has its own model, its
 > own budget, its own per-question consent, and its own settings page at
-> **Admin → AI Diagnostics**. Nothing on this page applies to it: see
+> **Admin → Help & system → AI Diagnostics**. Nothing on this page applies to it: see
 > [`../ai-diagnostics/ux.md`](../ai-diagnostics/ux.md) and its
 > [hub](../ai-diagnostics/README.md). The rest of this guide is about the help
 > assistant only.
@@ -32,8 +32,7 @@ The free-text AI box is the only part that calls a paid model, and it is **off b
 default**.
 
 Find the operator settings at **Admin → Help & system → AI help assistant** (`/admin/system/ai-assistant`),
-reached from the **AI help assistant** card on **Admin → Integrations** or the
-sidebar item under *Monitoring & Support*.
+reached from the **AI help assistant** card on **Admin → Club settings → Integrations**.
 
 > **Text-only guide.** The assistant calls a live paid provider, so the
 > documentation screenshot harness does not exercise the free-text path; it is
@@ -83,8 +82,8 @@ flip the module on.
    Anthropic workspace** for it, with a **console spend limit of about
    US$20–30/month** set on that workspace. That console limit is a hard backstop
    that sits *outside* this app, so even a misconfiguration can't spend past it.
-2. Go to **Admin → AI help assistant** (or the **AI help assistant** card on
-   **Admin → Integrations**).
+2. Go to **Admin → Help & system → AI help assistant** (or the **AI help assistant** card on
+   **Admin → Club settings → Integrations**).
 3. In **Anthropic API key**, paste the key (it starts `sk-ant-…`) and **Save API
    key**. The field is **write-only**: once saved the key is never shown again,
    never returned to the browser, never logged, and never written to the audit
@@ -95,7 +94,7 @@ status but not the key field.
 
 ### 2. Enable the module
 
-1. Go to **Admin → Modules** and turn on **AI help assistant**.
+1. Go to **Admin → Club settings → Modules** and turn on **AI help assistant**.
 2. That's it — with a key already saved, the free-text box now appears on the
    member, admin, and finance help widgets. The public website widget stays
    curated-only regardless.
@@ -108,7 +107,7 @@ alert is raised — see Troubleshooting).
 
 ### 3. Set the monthly spend cap
 
-1. On **Admin → AI help assistant**, the **monthly spend cap** editor takes an
+1. On **Admin → Help & system → AI help assistant**, the **monthly spend cap** editor takes an
    amount in the club's configured currency. The default is **10.00 in the
    club's configured currency per month** (NZ$10 for a New Zealand club).
 2. Adjusting the cap needs **support-edit** access (it doesn't require Full
@@ -123,7 +122,7 @@ converted through **one administrator-set rate** before it counts against the
 cap. The rate is shared with AI Diagnostics — it is one setting, shown on both
 AI settings pages.
 
-1. On **Admin → AI help assistant** (or **Admin → AI Diagnostics**), the
+1. On **Admin → Help & system → AI help assistant** (or **Admin → Help & system → AI Diagnostics**), the
    **Currency for AI spend** card shows the club's currency, the current rate
    and **when it was last set**. Until a rate is set, spend is counted as if one
    New Zealand dollar were one unit of the club's currency, and the card says so.
@@ -189,22 +188,22 @@ club-currency cost at the rate in force when it was made.
 
 | Setting | Where | Who can change it | Notes |
 | --- | --- | --- | --- |
-| AI help assistant module | Admin → Modules | Module editor | Off by default. Turns the free-text box on across authenticated surfaces. |
-| Anthropic API key | Admin → AI help assistant | **Full Admin** | Write-only, encrypted at rest, never shown/logged/audited. No `ANTHROPIC_API_KEY` env var exists — the key is in-app only. |
-| Monthly spend cap | Admin → AI help assistant | Support (edit) | Default **10.00 in the club's configured currency** (NZ$10 for a New Zealand club). Hard cutoff for the NZ calendar month. Not carried in config-transfer bundles. |
-| Currency for AI spend | Admin → AI help assistant, Admin → AI Diagnostics (one shared setting) | Support (edit) | How many units of the club's currency one New Zealand dollar buys, shown with when it was last set. Only for a club whose currency is not NZD; unset means 1:1. Not carried in config-transfer bundles. |
-| Usage panel | Admin → AI help assistant | Support (view) | Month spend vs cap, token totals, request/failed counts, per-surface breakdown, recent failures. No question text. |
+| AI help assistant module | Admin → Club settings → Modules | Module editor | Off by default. Turns the free-text box on across authenticated surfaces. |
+| Anthropic API key | Admin → Help & system → AI help assistant | **Full Admin** | Write-only, encrypted at rest, never shown/logged/audited. No `ANTHROPIC_API_KEY` env var exists — the key is in-app only. |
+| Monthly spend cap | Admin → Help & system → AI help assistant | Support (edit) | Default **10.00 in the club's configured currency** (NZ$10 for a New Zealand club). Hard cutoff for the NZ calendar month. Not carried in config-transfer bundles. |
+| Currency for AI spend | Admin → Help & system → AI help assistant, Admin → Help & system → AI Diagnostics (one shared setting) | Support (edit) | How many units of the club's currency one New Zealand dollar buys, shown with when it was last set. Only for a club whose currency is not NZD; unset means 1:1. Not carried in config-transfer bundles. |
+| Usage panel | Admin → Help & system → AI help assistant | Support (view) | Month spend vs cap, token totals, request/failed counts, per-surface breakdown, recent failures. No question text. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Members don't see the ask box (only chips + Page guide) | The module is off, or no key is stored | Enable the module on **Admin → Modules** and confirm the key shows **Saved** on **Admin → AI help assistant** |
+| Members don't see the ask box (only chips + Page guide) | The module is off, or no key is stored | Enable the module on **Admin → Club settings → Modules** and confirm the key shows **Saved** on **Admin → Help & system → AI help assistant** |
 | Box shows "unavailable for the rest of the month" | The monthly spend cap has been reached | Wait for the next NZ calendar month, or raise the cap (support-edit) |
 | Box appears but every answer is the generic "Sorry — I could not answer that just now" notice | The stored key is invalid/rejected, the provider is failing, or metering can't be written | Re-enter a valid Anthropic key (Full Admin); an auth rejection also raises an operator alert. Curated help keeps working meanwhile |
 | Key status shows **Re-enter required** | The key it was encrypted under is gone: the app auth secret (`AUTH_SECRET`/`NEXTAUTH_SECRET`) was rotated, or a data-encryption key was removed or unset ([`DEPLOYMENT.md`](../../DEPLOYMENT.md#adding-a-data-encryption-key-4456)) | Re-enter the Anthropic key (Full Admin); the assistant stays off until you do |
 | "That's the limit for one conversation." | The per-conversation exchange cap was reached | Use **Start new chat** to begin a fresh conversation |
-| `/admin/system/ai-assistant` returns 404 | The AI help assistant module is off | Enable it on **Admin → Modules** — the whole admin page is hidden while the module is off |
+| `/admin/system/ai-assistant` returns 404 | The AI help assistant module is off | Enable it on **Admin → Club settings → Modules** — the whole admin page is hidden while the module is off |
 
 ## Related links
 

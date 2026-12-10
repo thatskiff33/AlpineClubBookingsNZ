@@ -490,17 +490,20 @@ Admin route subfamilies are:
   `admin/xero/tax-categories` (#5209) — `GET` is `finance:view`; `PUT`/`DELETE`
   are Full Admin only, stricter than the map, the `club-tax` shape
 - What an officer sees in admin, never what they may do (epic #4468). Both
-  answer 404 before authentication while `ADMIN_HUBS_LIVE` is off, and 405 to
-  any other method:
+  answer 404 before authentication while `ADMIN_HUBS_LIVE` is off. Any other
+  method runs the route's own admin check first, so it answers 405 only to an
+  admin who passes it, and the guard's refusal to anyone else:
   - `admin/menu-role` (C14 #4811): `POST` only, any admin. It sets the
     `admin-menu-role` cookie to a role the caller holds, or clears it; any
-    other role is 400. The cookie picks the sidebar's hubs and nothing else: a
-    forged or stale value only falls back to all the caller's roles, and
+    other role is 400. The cookie picks the sidebar's hubs and nothing else,
+    and is ignored for a Full Admin, who always sees every hub: a forged or
+    stale value only falls back to all the caller's roles, and
     `admin-menu-role-guard-census.test.ts` fails if a permission guard's
     imports reach the module that reads it.
   - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
-    view-only preview as one access role, Full Admin only, each audited before
-    the cookie changes. The `admin-preview-role` cookie is signed for the
+    view-only preview as one access role, Full Admin only. `POST` is audited
+    before the cookie changes; `DELETE` writes its audit row first only when
+    a preview is honoured, and otherwise just clears the cookie. The `admin-preview-role` cookie is signed for the
     member who set it; a forged, altered, expired or other member's cookie is
     ignored, and so is any cookie once its holder is no longer a Full Admin on
     a fresh read. A preview only narrows: the role's levels are intersected

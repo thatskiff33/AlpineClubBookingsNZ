@@ -60,7 +60,7 @@ integer cents and shown in the club's currency.
 Some money never reaches the app: a member pays cash at the lodge, or makes a
 bank transfer for a club that does not use Xero invoicing.
 
-1. Open the booking (Admin → Bookings → the booking, or **View** from this
+1. Open the booking (Admin → Bookings → Bookings → the booking, or **View** from this
    page) and find **Cash / off-Xero payment** in the **Admin tools** card.
 2. Click **Record manual payment**. The dialog shows the exact amount owing
    (after any account credit already applied), takes an optional note for the

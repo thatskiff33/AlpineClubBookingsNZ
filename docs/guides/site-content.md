@@ -5,7 +5,7 @@ Audience: Operator
 ## What it is
 
 An editor for the shared site chrome shown on **every** public page — the three
-footer columns. Find it at **Admin → Website → Site Content** (`/admin/website/site-content`). It has no direct sidebar entry — open
+footer columns. Find it at **Admin → Website → Site Content** (`/admin/website/site-content`). You can also open
 it from the **Site Content** card on the Site Appearance & Content hub.
 
 The footer columns render exactly as written (after sanitising); the logo,

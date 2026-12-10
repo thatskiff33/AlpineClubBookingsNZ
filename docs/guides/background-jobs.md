@@ -27,7 +27,7 @@ be **idempotent** — a re-run does not double-charge, double-send, or double-bo
 
 ### Check a job's runs
 
-1. Go to **Admin → Background Jobs**.
+1. Go to **Admin → Help & system → Background Jobs**.
 
    ![Background Jobs listing each cron job with its schedule, expected time, latest run/success/failure, and per-run history](../images/admin/admin-background-jobs.png)
 

@@ -60,7 +60,7 @@ member record (the seasonal membership card) or for many members at once from
 the members list — this page only manages the catalog of categories a club has
 defined.
 
-**Finding who is in a category.** On **Admin → Members**, the **Subscription
+**Finding who is in a category.** On **Admin → Members → Members**, the **Subscription
 Category** filter lists the members in one category this season, or
 **Individual (no category)** for everyone billed without one (including members
 with no membership type this season). Archived categories stay in the filter so

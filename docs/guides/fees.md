@@ -31,7 +31,7 @@ date-only.
 
 ### Set hut nightly fees
 
-1. Go to **Admin → Finance → Fees**. The **Hut fees** section lists each season
+1. Go to **Admin → Fees & booking rules → Fees**. The **Hut fees** section lists each season
    with its per-type, per-age-tier nightly rates.
 
    ![Fees console: Hut fees seasons with per-age-tier rates, plus the Joining fees, Annual membership fees, and Family billing members sections](../images/admin/admin-fees.png)

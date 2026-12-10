@@ -10,7 +10,7 @@ the day it happens, and how often. These templates are what the daily
 [Chore Roster](roster.md) auto-suggests assignments from. Find it at
 **Admin → Lodge → Chores** (`/admin/lodge-ops/chores`). Chores are lodge-scoped
 (ADR-005): the menu opens it on the club's first lodge, and the **lodge
-configuration hub**'s **Chores** card (**Admin → Setup & Configuration → Lodges →** a lodge **→
+configuration hub**'s **Chores** card (**Admin → Lodge → Lodges →** a lodge **→
 Chores**), which opens it already filtered to that lodge.
 
 Chore templates are a **lodge** permission area: lodge view to read, lodge
@@ -76,9 +76,9 @@ module is on.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Chores in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Chores**, or go to `/admin/lodge-ops/chores` |
+| I can't find Chores in the admin menu | It is a page of the **Lodge** hub, listed there only while the `chores` module is on | Open **Admin → Lodge → Chores**, or a lodge's **Chores** card under **Lodges → [a lodge]**, or go to `/admin/lodge-ops/chores` |
 | Everything is read-only ("… can view chore templates but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
-| The page 404s / Chores card is missing | The `chores` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The page 404s / Chores card is missing | The `chores` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | "No chore templates configured yet" | This lodge has no chores | Click **Add Chore** to create the first one |
 | A chore never appears on the roster | It is inactive, or its age/day rules exclude the staying guests | Check **Active**, the age restriction, and the frequency days against who is staying |
 

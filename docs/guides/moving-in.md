@@ -66,8 +66,7 @@ Use **one** of these paths.
 
 **Your club has a spreadsheet or another system.**
 
-1. Export your members to CSV and import it from **Admin → Members → Import
-   CSV** ([Import members from CSV](members.md#import-members-from-csv)).
+1. Export your members to CSV and import it from **Admin → Members → Members → Import CSV** ([Import members from CSV](members.md#import-members-from-csv)).
 2. Add two columns to the file to save the type and family steps:
    - **Membership Type**: the type's name. Each new member gets that type for
      the current season, recorded as an import. An existing assignment is never
@@ -324,8 +323,8 @@ guide.
 
 | Tool | Where | Permission |
 | --- | --- | --- |
-| Import members from CSV, including **Membership Type** and **Family Key** | Admin → Members → Import CSV | Membership edit |
-| Import Members from Xero | Admin → Xero Setup | Membership edit; Xero connected |
+| Import members from CSV, including **Membership Type** and **Family Key** | Admin → Members → Members → Import CSV | Membership edit |
+| Import Members from Xero | Admin → Finance → Xero Setup | Membership edit; Xero connected |
 | Opening credits (import, post, reverse) | Admin → Finance → Refunds & Credits | Finance edit; finance view to see past batches |
 | Import paid bookings (preview, import, reverse a batch) | Admin → Bookings → Import Paid Bookings | Finance edit and bookings edit; finance view and bookings view to see past batches |
 | Record manual payment | The booking's **Admin tools** card | Finance edit |

@@ -34,7 +34,7 @@ module is on.
 
 ### Pick a day
 
-1. Go to **Admin → Lodge Operations → Chore Roster**. Use the **Date** field or the
+1. Go to **Admin → Lodge → Chore Roster**. Use the **Date** field or the
    calendar to choose a day. The calendar colours each day by roster status —
    **Needs roster**, **Suggested (unconfirmed)**, **Confirmed — some guests need
    chores**, and **Confirmed** — and the **Who's at the lodge** panel shows who is
@@ -133,7 +133,7 @@ to guess it.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The page 404s / Roster is missing from the sidebar | The `chores` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The page 404s / Roster is missing from the admin menu | The `chores` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | A day is coloured **Needs roster** but **Who's at the lodge** shows no guest-nights | It is a changeover morning: everyone here leaves before midday, so nobody sleeps there that night | Nothing is wrong. The panel counts guest-nights, the colour counts the lodge day. Open the day and roster the shutdown chores |
 | Everything is read-only ("… can view the chore roster but cannot change it") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | "No one is in the lodge on this date" | No operational booking and eligible guest stay cover that lodge day — remember it covers the night itself AND the morning after | Pick a day with guests, or check the booking status, review state, consent, lodge, and individual stay nights |

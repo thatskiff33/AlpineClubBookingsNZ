@@ -3081,23 +3081,20 @@ access. Both are inert while `ADMIN_HUBS_LIVE` is off: their routes answer 404
 before authentication.
 
 - **Menu role** (C14 #4811, `src/lib/admin-menu-role.ts`). The
-  `admin-menu-role` cookie holds the one role whose hubs the sidebar lists; no
-  cookie means all the officer's roles. HttpOnly, SameSite=Lax, Path=/admin,
-  Secure in production, no Max-Age, and sign-out leaves it. Only
-  `POST /api/admin/menu-role` sets or clears it, for any admin, and only to a
-  role they hold. `src/app/(admin)/layout.tsx` reads it through
-  `resolveAdminMenu`; a value that is not a held role means all roles. It is a
-  menu preference only: `admin-menu-role-guard-census.test.ts` fails if a
-  permission guard's imports reach the module.
+  `admin-menu-role` cookie holds the one role whose hubs the sidebar lists for
+  an officer who is not a Full Admin; no cookie means all the officer's roles,
+  and a Full Admin's cookie is ignored (`resolveAdminMenu` gives them every
+  hub). HttpOnly, SameSite=Lax, Path=/admin, Secure in production, no Max-Age,
+  and sign-out leaves it. Only `POST /api/admin/menu-role` sets or clears it,
+  for any admin, and only to a role they hold. `src/app/(admin)/layout.tsx`
+  reads it through `resolveAdminMenu`; a value that is not a held role means
+  all roles. It is a menu preference only:
+  `admin-menu-role-guard-census.test.ts` fails if a permission guard's imports
+  reach the module.
 - **Role preview** (C15 #4812, `src/lib/admin-preview.ts`). The
   `admin-preview-role` cookie lets a Full Admin view admin as one role, view
-  only, for two hours. HttpOnly, SameSite=Strict, signed for the member who
-  started it, set and cleared by `POST` and `DELETE /api/admin/preview-role`,
-  and cleared at sign-out and sign-in. It is honoured only for a Full Admin on
-  a fresh read of their roles, only narrows them, and every write is refused
-  while it is on. [Role preview](#role-preview-c15-4812) says how the guards
-  apply it, and [`SECURITY.md`](SECURITY.md#admin-role-preview-4812) its cookie
-  and limits.
+  only; see [Role preview](#role-preview-c15-4812) and
+  [`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
 
 When you add a `/api/admin/**` route, update **both** hand-written halves: the
 permission-area map in `src/lib/admin-permissions.ts` (`ROUTE_AREA_PREFIXES`,

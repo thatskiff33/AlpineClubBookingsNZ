@@ -5,8 +5,8 @@ Audience: Operator
 ## What it is
 
 An uploader and organiser for the images stored in `public/images/` that the
-public content editors reference. Find it at **Admin → Website → Image Manager** (`/admin/website/image-manager`). It has no
-direct sidebar entry — open it from the **Image Manager** card on the Site
+public content editors reference. Find it at **Admin → Website → Image Manager** (`/admin/website/image-manager`). You can also
+open it from the **Image Manager** card on the Site
 Appearance & Content hub.
 
 Image Manager is edited under the **content** permission area.

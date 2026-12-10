@@ -9,7 +9,7 @@ is actually sent when a job or alert fires. Every template has a built-in
 default; you can leave it, quieten it to send only when there is real content,
 or turn it off entirely. Find it at
 **Admin → Messages & email → Delivery Rules**
-(`/admin/messages/notification-rules`). It has no direct sidebar entry — open it from the
+(`/admin/messages/notification-rules`). You can also open it from the
 **Delivery Rules** card on the Notifications & Email hub.
 
 Delivery rules are edited under the **support** ("Support & System") permission

@@ -26,7 +26,7 @@ roles themselves and each assignment's presentation.
 
 ### Manage master roles
 
-1. Go to **Admin → Setup & Configuration → Committee**. The **Committee Settings**
+1. Go to **Admin → Members → Committee**. The **Committee Settings**
    table lists each master role with its key, role email, assignment count, and
    status.
 
@@ -57,7 +57,7 @@ roles themselves and each assignment's presentation.
 ### Feature the role on the Contact page
 
 The public **Contact Us** page has a **Club Details** box. Choose which committee
-role appears there under **Admin → Site Appearance & Content → Club Identity →
+role appears there under **Admin → Website → Club Identity →
 Club Contact**: the published, contactable members holding the selected role are
 listed, below the club address. Leaving it on the default keeps the historical
 behaviour of showing the booking officer. The club address itself comes from

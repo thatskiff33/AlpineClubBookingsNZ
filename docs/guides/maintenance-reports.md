@@ -98,7 +98,7 @@ Signs only accept reports while the anonymous-QR switch in **Settings** is on.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The page 404s / the sidebar entry is missing | The `maintenanceReports` module is off | Enable it under **Admin → Setup → Modules** |
+| The page 404s / the menu entry is missing | The `maintenanceReports` module is off | Enable it under **Admin → Club settings → Modules** |
 | Everything is read-only | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | A QR sign shows "This code is not working" | The sign is paused, replaced, or the anonymous switch is off | Check the **Signs** tab and the anonymous switch in **Settings** |
 | I lost the printed sign | The code is only shown once | Click **Replace** to make a new one; the old one stops working |

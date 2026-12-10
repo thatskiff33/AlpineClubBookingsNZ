@@ -38,7 +38,7 @@ the obvious shortcuts are all wrong.
 
 ### Read what this installation is
 
-1. Go to **Admin → Setup & Configuration → Environment Safety**.
+1. Go to **Admin → Club settings → Environment Safety**.
 2. The panel at the top says one of three things:
    - **Production — the club's live site.** Emails go to real members and
      accounting goes to the club's real Xero organisation.
@@ -97,7 +97,7 @@ certain what the deployment's own setting says.
 > `APP_ENVIRONMENT_ROLE=non-production` in the copy's own environment (above) —
 > that lives outside the database and survives every restore.
 
-1. Go to **Admin → Setup & Configuration → Environment Safety**. You must be a
+1. Go to **Admin → Club settings → Environment Safety**. You must be a
    **Full Administrator**; other admins, including one holding every permission
    area at *edit*, see a short "available to full administrators only" panel.
 2. Choose **Switch the override on**.
@@ -119,14 +119,14 @@ its *"treat this as a copy"* switch as well — and because the deployment setti
 can never overrule it in the unsafe direction, the live site would come up
 declaring itself production and behaving as a copy: **member email held back,
 and every Xero contact it touches given a replaced address.** The Admin →
-Environment page would say so, but nothing would stop the restore.
+Club settings → Environment Safety page would say so, but nothing would stop the restore.
 
 This is not a hypothetical direction to restore in. It is what a restore drill,
 a "copy staging back over production to reproduce a bug" and a rollback from a
 rehearsal all do.
 
 **So after restoring any dump that did not come from this same installation,
-open Admin → Environment before letting the site send anything**, and switch the
+open Admin → Club settings → Environment Safety before letting the site send anything**, and switch the
 override off if it is on. Two smaller things travel the same way and are worth
 knowing about rather than being surprised by: the count of held-back email
 includes whatever the source installation held back, and the record of which
@@ -158,7 +158,7 @@ that instruction, and the app logs an error at start-up naming the setting.
 
 There are **three** places, deliberately, and they are the whole list: the
 **start-up log**, the **Production Or Non-Production** step on `/admin/settings/setup`,
-and the **Admin → Environment** page itself. There is no banner across the admin
+and the **Admin → Club settings → Environment Safety** page itself. There is no banner across the admin
 area, no notice on the dashboard, and no marker on the pages whose behaviour is
 actually affected.
 
@@ -187,7 +187,7 @@ somebody about it afterwards.
 
 What is *not* silent is the consequence. Every message the boundary holds back is
 recorded against the installation and counted, so "is anything actually being
-lost?" has an answer on the Admin → Environment page — see the next section — and
+lost?" has an answer on the Admin → Club settings → Environment Safety page — see the next section — and
 each held-back message says why on its own log row.
 
 Held-back email is **not** lost while you sort this out. A message the site
@@ -202,7 +202,7 @@ suddenly post weeks of stale confirmations to real members.
 
 Both **not configured** and **non-production** show how much application email
 this installation has held back, and when the most recent one was — on
-Admin → Environment and on the checklist step.
+Admin → Club settings → Environment Safety and on the checklist step.
 
 **The live site shows it too, in one case.** If a deployment says it is the club's
 live site *and* points its mail at a capture mailbox, those cannot both be true, so
@@ -266,7 +266,7 @@ still correct in the database. So:
 - Point a copy at a **separate Xero organisation** wherever you can — a demo or
   trial organisation. Then containment only ever touches records nobody minds.
 - If a copy has already been connected to the real organisation, Admin →
-  Environment lists **which contacts had a working address replaced** — the
+  Club settings → Environment Safety lists **which contacts had a working address replaced** — the
   member's name, a link straight to that contact in Xero, and when it happened.
   Putting them back is the next section.
 - **Switching the safer override on does not stop this — it starts it.** That
@@ -297,7 +297,7 @@ ordinary contact update only fires when a field changes *locally*.
 
 So, per contact:
 
-1. On the **copy**, open Admin → Environment and read the list of contacts whose
+1. On the **copy**, open Admin → Club settings → Environment Safety and read the list of contacts whose
    address was replaced. Each row links to the contact in Xero and names the
    member it belongs to.
 2. On the club's **live site**, open that member's page and copy their email
@@ -354,7 +354,7 @@ its cache — none of that marks the club's books, and somebody working out why
 their invoicing has stopped needs to be able to look.
 
 Declare the role and Xero writing resumes. Anything that was refused can be
-re-driven from **Admin → Xero**; nothing was half-written, because the refusal
+re-driven from **Admin → Finance → Xero Sync**; nothing was half-written, because the refusal
 happens before the first call.
 
 ## Letting a copy send into a capture mailbox
@@ -492,7 +492,7 @@ or at this page.
 
 ### After the deploy, read the setup step
 
-Open **Admin → Setup** and look at the **Production Or Non-Production** step. On
+Open **Admin → Club settings → Setup** and look at the **Production Or Non-Production** step. On
 the club's live site it must say **production**, with a green tick.
 
 An installation whose deployment declares **non-production** shows an amber
@@ -543,13 +543,13 @@ non-production, the declaration decided the answer and the warning still shows.
 | The deploy says the entry appears **twice** | `APP_ENVIRONMENT_ROLE` is set on two lines of `.env` | Delete all but one. This is refused rather than resolved because Docker Compose would use the last line and the deploy check reads the first, so the two could disagree about the most consequential setting in the file |
 | The deploy says the value **disagrees between this shell and `.env`** | Something exported `APP_ENVIRONMENT_ROLE` into the shell you ran the deploy from — a wrapper script, a systemd unit, a restore rehearsal. Compose would use the shell's value, not the file's | Run `unset APP_ENVIRONMENT_ROLE`, remove it from whatever exported it, then run the deploy again |
 | The deploy says a container reported the wrong **environmentRole** at step 14 | The container received a different value from the one `.env` holds, so the two checks above are worth re-reading | Nothing was switched — the previous release is still serving. Fix the shell or the file and run the deploy again |
-| Who put this site into "copy" mode? | — | **Admin → Audit Log**, action `ENVIRONMENT_SAFETY_OVERRIDE_UPDATED`. The entry names the administrator and the value before and after |
-| A copy stopped raising Xero invoices, saying it cannot tell what installation this is | The role is *not configured*, and Xero writing fails closed until it is | Declare `APP_ENVIRONMENT_ROLE`, then re-drive the refused operations from **Admin → Xero**. Nothing was half-written |
-| The **live site** stopped writing to Xero, and it *does* declare itself production | The role still resolves *not configured*, because the safer override could not be read from the database — deliberate fail-closed behaviour, since an administrator may already have forced this instance safer and there is no way to tell. Declaring the role again fixes nothing | Run `prisma migrate deploy` (or restore database access), then reload **Admin → Environment**. Xero writing resumes on its own |
-| Xero contacts on our REAL organisation now hold `contained-…@xero-sandbox.invalid` | A copy was connected to the live Xero organisation, and containment did what it is for | Read the list on the copy's **Admin → Environment**, then follow "Putting a replaced address back" above — it is a manual per-contact repair in Xero, and the section says why no button can do it |
+| Who put this site into "copy" mode? | — | **Admin → Help & system → Audit Log**, action `ENVIRONMENT_SAFETY_OVERRIDE_UPDATED`. The entry names the administrator and the value before and after |
+| A copy stopped raising Xero invoices, saying it cannot tell what installation this is | The role is *not configured*, and Xero writing fails closed until it is | Declare `APP_ENVIRONMENT_ROLE`, then re-drive the refused operations from **Admin → Finance → Xero Sync**. Nothing was half-written |
+| The **live site** stopped writing to Xero, and it *does* declare itself production | The role still resolves *not configured*, because the safer override could not be read from the database — deliberate fail-closed behaviour, since an administrator may already have forced this instance safer and there is no way to tell. Declaring the role again fixes nothing | Run `prisma migrate deploy` (or restore database access), then reload **Admin → Club settings → Environment Safety**. Xero writing resumes on its own |
+| Xero contacts on our REAL organisation now hold `contained-…@xero-sandbox.invalid` | A copy was connected to the live Xero organisation, and containment did what it is for | Read the list on the copy's **Admin → Club settings → Environment Safety**, then follow "Putting a replaced address back" above — it is a manual per-contact repair in Xero, and the section says why no button can do it |
 | We switched the safer override on to stop a copy touching Xero, and it got worse | That switch is what *starts* containment: it forces the installation to behave as a copy, and only a copy replaces addresses. It stops email to members, not Xero work | Disconnect Xero on that installation, or point it at a separate Xero organisation. Then repair the contacts as above |
 | A copy will not import a Xero contact as a member | That contact's address has been contained, so a member made from it could never receive anything | Do the import on the live site |
-| Admin → Environment says the contained count **could not be counted** | The database migration for this release has not been applied here | Run `prisma migrate deploy` (or `pnpm run db:migrate` in development) and reload |
+| Admin → Club settings → Environment Safety says the contained count **could not be counted** | The database migration for this release has not been applied here | Run `prisma migrate deploy` (or `pnpm run db:migrate` in development) and reload |
 
 ## Related links
 

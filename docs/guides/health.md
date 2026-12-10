@@ -26,7 +26,7 @@ and [Background Jobs](background-jobs.md), which drill into their own detail.
 
 ### Read the status board
 
-1. Go to **Admin → System Health**.
+1. Go to **Admin → Help & system → System Health**.
 
    ![System Health showing the overall status banner, the service-check grid, system info, and the 24-hour webhook summary](../images/admin/admin-health.png)
 

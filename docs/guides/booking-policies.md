@@ -41,7 +41,7 @@ rules — see
 
 ### Open the hub
 
-1. Go to **Admin → Rates & Policies → Booking Policies**. Pick one of the five
+1. Go to **Admin → Fees & booking rules → Booking Policies**. Pick one of the five
    cards.
 
    ![Booking Policies hub: five cards — Default Cancellation Policy, Date-Specific Periods, Group Discount, Minimum Night Stay, Public Booking Requests](../images/admin/admin-booking-policies.png)

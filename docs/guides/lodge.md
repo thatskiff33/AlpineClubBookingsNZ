@@ -27,7 +27,7 @@ module is on.
 
 ### Set the kiosk account
 
-1. Go to **Admin → Lodge Operations → Lodge Kiosk**. The **Lodge Account Settings**
+1. Go to **Admin → Lodge → Lodge Kiosk**. The **Lodge Account Settings**
    card holds the kiosk's first/last name and email.
 
    ![Lodge Kiosk page showing the Lodge Account Settings card with the kiosk first name, last name, and email, plus the Preview kiosk and Edit buttons](../images/admin/admin-lodge.png)
@@ -352,7 +352,7 @@ whom.
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Sign-in says too many attempts from this network | Members on shared wifi have used the network sign-in budget | Wait a few minutes before retrying. For an emailed sign-in link, leave the wait screen open and press **Try again** after waiting, or reopen the email link while it is valid. Signing out still works |
-| Lodge Kiosk is missing from the sidebar / 404s | The `kiosk` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| Lodge Kiosk is missing from the admin menu / 404s | The `kiosk` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | Everything is read-only ("… can view the lodge kiosk accounts but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | "Lodge account not found. Run the database seed to create it." | The kiosk account row is missing | Seed the database, or create the account (multi-lodge) |
 | A kiosk account is flagged **Ambiguous** | It has staff access at more than one lodge | Set **Operates lodge** to a single lodge and save |

@@ -9,7 +9,7 @@ uses (your club name, sender display name, support and contact addresses, public
 URL), and an editor for the **wording of each audited email template** — its
 subject and body, with token chips, a live preview, and a per-template restore.
 Find it at **Admin → Messages & email → Email Messages**
-(`/admin/messages/email-messages`). It has no direct sidebar entry — open it from the
+(`/admin/messages/email-messages`). You can also open it from the
 **Email Messages** card on the Notifications & Email hub.
 
 This is the *system* email editor. The member-facing booking, payment, and
@@ -937,7 +937,7 @@ Two consequences worth knowing before you edit one:
   roster.** `{{checkoutChoreNote}}` on **Pre-arrival Information** produces the
   whole sentence — that guests are on the chore roster on the morning they check
   out, and should talk to the hut leader beforehand if they plan to leave early —
-  when the **Chores** module is switched on under **Admin → Setup → Modules**, and
+  when the **Chores** module is switched on under **Admin → Club settings → Modules**, and
   **nothing at all** when it is off. That is deliberate: the chores module starts
   off, and a club that keeps no roster must not tell its members to go and find a
   hut leader about one. Put it on a line of its own and never type a label in

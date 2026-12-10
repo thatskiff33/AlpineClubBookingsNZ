@@ -29,7 +29,7 @@ tiers but not change them.
 
 ### Review the current tiers
 
-1. Go to **Admin → Rates & Policies → Age Groups**. The **Current Boundaries**
+1. Go to **Admin → Fees & booking rules → Age Groups**. The **Current Boundaries**
    table at the bottom summarises every tier: its age range, whether a booking
    subscription is required, and its family-request-creation rule.
 

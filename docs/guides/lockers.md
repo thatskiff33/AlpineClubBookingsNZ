@@ -8,8 +8,7 @@ The locker inventory for a lodge: create lockers individually or in bulk, and
 optionally allocate each to a member. Find it at **Admin → Lodge → Lockers**
 (`/admin/lodge-ops/lockers`). Lockers are lodge-scoped (ADR-005): the menu
 opens it on the club's first lodge, and the **lodge configuration hub**'s
-**Lockers** card (**Admin → Setup &
-Configuration → Lodges →** a lodge **→ Lockers**), which opens it already filtered
+**Lockers** card (**Admin → Lodge → Lodges →** a lodge **→ Lockers**), which opens it already filtered
 to that lodge.
 
 Lockers are a **membership** permission area (despite being lodge-scoped), so
@@ -67,9 +66,9 @@ locker belongs to exactly one lodge, fixed when it is created.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Lockers in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Lockers**, or go to `/admin/lodge-ops/lockers` |
+| I can't find Lockers in the admin menu | It is a page of the **Lodge** hub, listed there only while the `lockers` module is on | Open **Admin → Lodge → Lockers**, or a lodge's **Lockers** card under **Lodges → [a lodge]**, or go to `/admin/lodge-ops/lockers` |
 | Everything is read-only ("… can view lockers but cannot change them") | Your admin role has membership view but not edit | Ask a full admin for membership edit access |
-| The Lockers card is missing from the lodge hub | The `lockers` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The Lockers card is missing from the lodge hub | The `lockers` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | "No lockers created yet" | This lodge has no lockers | Add one, or use **Quick Add Lockers** to seed a batch |
 
 ## Related links

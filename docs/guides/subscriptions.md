@@ -27,7 +27,7 @@ configurable — see [Subscription lockout](subscription-lockout.md)).
 
 ### Review subscription status
 
-1. Go to **Admin → Members → Subscriptions**. Summary cards show Total, Paid,
+1. Go to **Admin → Finance → Subscriptions**. Summary cards show Total, Paid,
    Unpaid, Overdue, and Not Required; filter by **Season Year**, **Status**, **Age
    Group**, and **Xero Contact Group**. **Reset** restores the list filters, sort,
    and page while keeping the selected **Season Year** as the billing context.

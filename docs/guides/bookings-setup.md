@@ -34,7 +34,7 @@ module.
 
 ### Open the hub and pick a card
 
-1. Go to **Admin → Setup & Configuration → Bookings Setup**.
+1. Go to **Admin → Fees & booking rules → Bookings Setup**.
 
    ![Bookings Setup hub, captured before #4796: the Rooms & Beds and Booking Messages cards, without the four booking-rules cards now above them](../images/admin/admin-bookings-setup.png)
 
@@ -202,7 +202,7 @@ this section as saying the whole application behaves the way the finder does.
 
 The card stays editable while the `memberGuests` module is off — a banner says
 nothing is in use yet, so you can configure the policy first and then turn the
-module on under **Admin → Modules**. With bookings *view* access (not edit) the
+module on under **Admin → Club settings → Modules**. With bookings *view* access (not edit) the
 card renders read-only with a banner saying so; there is never a Save button
 that would be refused.
 
@@ -225,7 +225,7 @@ current permissions."
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | "No setup pages are available for your current permissions" | Your role lacks access to both linked pages | Ask a full admin for the relevant access |
-| The Rooms & Beds card is missing | The `bedAllocation` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The Rooms & Beds card is missing | The `bedAllocation` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 
 ## Related links
 

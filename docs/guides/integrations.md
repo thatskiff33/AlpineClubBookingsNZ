@@ -43,7 +43,7 @@ Analytics** opens its settings in place, on the hub. Find it at **Admin → Club
 1. Enable the **Xero integration** module on [Modules](modules.md) (the Xero
    Setup card and the `/admin/finance/xero/*` routes stay hidden until it is on; the
    Integrations hub itself remains reachable regardless).
-2. Go to **Admin → Setup & Configuration → Integrations**. With Xero enabled the
+2. Go to **Admin → Club settings → Integrations**. With Xero enabled the
    hub shows the **Xero Setup** card.
 3. Open **Xero Setup** (`/admin/finance/xero/setup`) to connect Xero and configure the
    accounting settings finance workflows rely on. The connection, sync,
@@ -61,11 +61,11 @@ admin completes the steps below. No restart or redeploy is needed.
 
 1. Enable the **Google Analytics** module on [Modules](modules.md). With the
    module off there is no card, no configuration API, and no tag on the website.
-2. Go to **Admin → Setup & Configuration → Integrations** and open **Set up
+2. Go to **Admin → Club settings → Integrations** and open **Set up
    Google Analytics** on the Google Analytics card.
 3. Select **Edit**, then paste your **GA4 measurement id**. It looks like
-   `G-ABCDE12345` and is in Google Analytics under **Admin → Data streams → your
-   web stream**. A Google Tag Manager container id (`GTM-…`) or a Universal
+   `G-ABCDE12345` and is in Google Analytics: open its own **Admin** menu, then **Data streams →
+   your web stream**. A Google Tag Manager container id (`GTM-…`) or a Universal
    Analytics property id (`UA-…`) will not work.
 4. Choose the **visitor consent banner** mode:
    - **Show the consent banner (recommended).** Nothing at all is sent to Google
@@ -81,8 +81,8 @@ admin completes the steps below. No restart or redeploy is needed.
    labels are set by the application.
 6. Select **Save**. The status chip on the card then reads **Configured with
    consent banner** or **Configured without consent banner**.
-7. **Required, and do not skip it.** In Google Analytics, open **Admin → Data
-   streams → your web stream → Enhanced measurement** and switch **Page changes
+7. **Required, and do not skip it.** In Google Analytics, open its own **Admin** menu,
+   then **Data streams → your web stream → Enhanced measurement**, and switch **Page changes
    based on browser history events** off. This is not a tidiness step: left on,
    Google reports addresses this application deliberately keeps from it.
 
@@ -221,7 +221,7 @@ it. Until then the search shows "beds
 available unknown". It also answers nothing while **Other
 lodges** sharing is off. The server names the lodge by its **permanent central
 id**, and your site answers for the local lodge linked to it under **Admin →
-Lodges → Configure → Central lodge** (see [Lodges](lodges.md#configure-a-lodge)).
+Lodge → Lodges → Configure → Central lodge** (see [Lodges](lodges.md#configure-a-lodge)).
 **Every club saves that link, even a club with one lodge**: a lodge with no saved
 link answers nothing, so the search shows its free beds as unknown. A club with
 one active lodge that owns one central lodge finds it already chosen when it
@@ -388,9 +388,9 @@ with the two numbers), sharing and withdrawing board posts, the message-board
 pull, push registration, and the central server's own pushes (which are still
 accepted and answered, but not acted on). Nothing is sent or received until the
 versions match. The page carries one message naming both numbers, the Other
-lodges panel on **Lodges** says the list may be out of date, the admin
-sidebar's **Needs Attention** shows **Alpine Server Out of Sync** (with a
-matching card on the [Admin Dashboard](dashboard.md)) linking back to this page,
+lodges panel on **Lodges** says the list may be out of date, the
+[Admin Dashboard](dashboard.md) shows an **Alpine Server Out of Sync** card,
+counted on the **Club settings** entry in the admin menu, linking back to this page,
 and the
 [Daily digest](notification-recipients.md) carries a *Central server version*
 entry every day until the two match — to the digest's own readers and to

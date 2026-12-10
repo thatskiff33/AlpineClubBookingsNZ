@@ -6,12 +6,12 @@ Audience: Operator
 
 The editor for the cached Whakapapa (Mt Ruapehu) conditions report that drives
 the public `{{skifield-whakapapa}}` panel — road status, lifts, facilities, food & drink,
-trails, and general conditions. Find it at **Admin → Website → Mountain Conditions** (`/admin/website/mountain-conditions`). It
-has no direct sidebar entry — open it from the **Mountain Conditions** card on
+trails, and general conditions. Find it at **Admin → Website → Mountain Conditions** (`/admin/website/mountain-conditions`). You
+can also open it from the **Mountain Conditions** card on
 the Site Appearance & Content hub.
 
 This page is **Whakapapa-specific**. It is gated by the **`skifieldWhakapapa`**
-module (Admin → Modules), which is off on a new install; an install upgraded
+module (Admin → Club settings → Modules), which is off on a new install; an install upgraded
 from before #4932 keeps whatever its `skifieldConditions` switch was. Turning
 the module off hides this page, the `{{skifield-whakapapa}}` panel and its
 public feed. A club at any other ski field uses the generic Snow.nz widget
@@ -102,13 +102,13 @@ Under **Advanced: element selectors**:
 | Report URL                                                                                          | The page the scraper fetches                                      | `https://www.whakapapa.com/report` | Must be https on whakapapa.com / snow.nz                     |
 | Element selectors (Advanced)                                                                        | Per-section overrides used to locate content on the source page   | Built-in hash-agnostic defaults    | Blank = use default; test with **Preview** before saving     |
 | Import / Export selectors (Advanced)                                                                | Transfer the URL + full selector set between sites as a JSON file | Defaults seeded into the DB        | Export reads the DB; Import writes to the DB.                |
-| `skifieldWhakapapa` module                                                                          | Whether this page and the Whakapapa panel exist at all            | Off (new install)                  | Toggled at **Admin → Modules**; off hides both               |
+| `skifieldWhakapapa` module                                                                          | Whether this page and the Whakapapa panel exist at all            | Off (new install)                  | Toggled at **Admin → Club settings → Modules**; off hides both               |
 
 ## Troubleshooting
 
 | Symptom                                           | Likely cause                                                 | Fix                                                                                                            |
 | ------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| The page 404s or the card is missing              | The `skifieldWhakapapa` module is off                        | Enable it at **Admin → Modules**                                                                               |
+| The page 404s or the card is missing              | The `skifieldWhakapapa` module is off                        | Enable it at **Admin → Club settings → Modules**                                                                               |
 | My edits were overwritten                         | Auto-refresh replaced them                                   | Save via the Raw JSON editor — that freezes upstream updates for 12 hours                                      |
 | A section still shows publicly after unticking    | Visibility wasn't saved                                      | Click **Save visibility** after changing the checkboxes                                                        |
 | A whole section is empty after an upstream change | The scraper can't locate it                                  | Use **Preview** in **Source & selectors** to test, override the affected selector, then **Save configuration** |
@@ -122,8 +122,7 @@ Under **Advanced: element selectors**:
 The public conditions widget (`SkifieldWhakapapaWidget`) ships with stable
 `wcx-*` class hooks on the panel, its header, the at-a-glance summary row, each
 section and title, the facility/trail cards, and the conditions table. That lets
-you restyle the panel from **Admin → Setup & Configuration → Site Appearance &
-Content → [Site Style](site-style.md) → Raw CSS** with no code change or deploy.
+you restyle the panel from **Admin → Website → [Site Style](site-style.md) → Raw CSS** with no code change or deploy.
 
 Below is the club's house **"Option A — editorial light"** skin: a white card
 lifted off the snow ground, a teal keyline and section underlines, an eyebrow and
@@ -144,8 +143,7 @@ Two things worth knowing before you paste it:
 ```css
 /* ============================================================================
    Whakapapa Conditions panel — Option A "Editorial light" skin
-   Paste into: Admin -> Setup & Configuration -> Site Appearance & Content
-               -> Site Style -> Raw CSS
+   Paste into: Admin -> Website -> Site Style -> Raw CSS
    ----------------------------------------------------------------------------
    Uses EXPLICIT, self-consistent colours instead of the site theme variables,
    so the panel is always dark-text-on-light-surface and readable no matter what

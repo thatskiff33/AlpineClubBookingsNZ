@@ -9,7 +9,7 @@ alerts they personally receive — new bookings, payment failures, refund
 requests, Xero sync errors, the daily digest, and so on. It controls *who on the
 team* is emailed when an alert fires, per admin. Find it at
 **Admin → Messages & email → Recipients**
-(`/admin/messages/notification-recipients`). It has no direct sidebar entry — open it from
+(`/admin/messages/notification-recipients`). You can also open it from
 the **Recipients** card on the Notifications & Email hub.
 
 Every admin user is listed, not just Full Admins: Booking Officers, Membership

@@ -7,7 +7,7 @@ Audience: Operator
 The editor for your database-backed public website pages — About, Join, Rules,
 Contact, Privacy, FAQ, and any custom pages — including their menu order,
 publishing state, rich text, and content tokens. Find it at **Admin → Website → Page Content**
-(`/admin/website/page-content`). It has no direct sidebar entry — open it from the
+(`/admin/website/page-content`). You can also open it from the
 **Page Content** card on the Site Appearance & Content hub.
 
 It also holds two site-wide controls: which **authoritative fee and policy

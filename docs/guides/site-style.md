@@ -6,7 +6,7 @@ Audience: Operator
 
 A wizard that sets the brand colours and fonts used by the public website,
 member area, and admin area, plus the public logo. Find it at **Admin → Website → Site Style**
-(`/admin/website/site-style`). It has no direct sidebar entry — open it from the
+(`/admin/website/site-style`). You can also open it from the
 **Site Style** card on the Site Appearance & Content hub.
 
 Site Style is a first-run gate: **the public site — including the membership

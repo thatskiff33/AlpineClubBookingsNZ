@@ -15,7 +15,7 @@ two places:
 Both surfaces render the same calendar; what differs is whether the viewer can
 change anything.
 
-The calendar is a module: **Admin → Modules → Events calendar**
+The calendar is a module: **Admin → Club settings → Modules → Events calendar**
 (`eventsCalendar`). It ships **on**, which is exactly how the calendar behaved
 before it had a switch, so nothing changes for a club that wants it. Turning it
 off makes `/calendar`, `/admin/lodge-ops/calendar`, and the calendar API return **Not
@@ -58,7 +58,7 @@ whether the module is on or off.
   an event.
 - **Committee members** may add events only. "Committee member"
   means the member holds at least one **active** committee assignment under an
-  active committee role (**Admin → Members → [member] → Committee**, managed on
+  active committee role (**Admin → Members → Members → [member] → Committee**, managed on
   the [Committee](committee.md) page). This is the one place a committee
   assignment grants an app privilege — everywhere else it is public contact
   metadata only.
@@ -86,7 +86,7 @@ a member cannot use are never shown — and even a stale page could not save.
 
 ### View the calendar
 
-1. Open **Admin → Lodge Operations → Calendar**, or the **Events** card on the
+1. Open **Admin → Lodge → Calendar**, or the **Events** card on the
    member dashboard.
 2. Use **‹ ›** to move month to month, **Today** to jump back, and click any
    event chip to see its details. A ↻ icon marks a repeating event; a camera
@@ -128,7 +128,7 @@ event, not a repeating one: no repeat marker and no "Daily" line. See
   **Events** card alike; organisation accounts see no calendar at all.
 - They open **read-only** for everyone, admins included. While the Work parties
   module is on, **Open the work party** takes admins (on the admin calendar) to
-  **Admin → Work Parties** and members to the work party page.
+  **Admin → Lodge → Work Parties** and members to the work party page.
   Change or delete the work party there and its entries follow.
 - The calendar API refuses to edit or delete them (**409**), so they cannot drift
   from the work party.
@@ -210,7 +210,7 @@ value on it.
 
 | Setting | Where it lives | Falls back to |
 | --- | --- | --- |
-| Meeting server address | Admin → Integrations → Video Meetings Setup | `MIROTALK_URL`, then `https://meet.<your app domain>` |
+| Meeting server address | Admin → Club settings → Video Meetings Setup | `MIROTALK_URL`, then `https://meet.<your app domain>` |
 | Whoever opens a link is the host | the same page | `MIRO_MEETING_PRESENTER`, then on |
 | How long a join link lasts | the same page | `MIRO_JWT_EXP`, then `1h` |
 | Signing key | the same page, stored encrypted | `MIRO_JWT_KEY` |
@@ -244,7 +244,7 @@ value comes from.
 ### Installing MiroTalk
 
 MiroTalk is a **separate service** you self-host; it is not bundled with this
-app. Point the app at it on **Admin → Integrations → Video Meetings Setup**, in the
+app. Point the app at it on **Admin → Club settings → Video Meetings Setup**, in the
 **Meeting server address** box — for example `https://meet.example.org`.
 
 - **An address saved on the page has to be a public `https://` one**, with no
@@ -292,7 +292,7 @@ then create a meeting event and click **Open meeting link**.
 2. Reverse-proxy the subdomain through Caddy so it gets a TLS certificate, and
    give that subdomain a `Permissions-Policy` that **allows** `camera` and
    `microphone` (the app's main site deliberately disables them).
-3. Tell the app where it is, on **Admin → Integrations → Video Meetings Setup**. (Or
+3. Tell the app where it is, on **Admin → Club settings → Video Meetings Setup**. (Or
    set `MIROTALK_URL=https://meet.<yourdomain>` in the environment and restart,
    which is what installations that predate that page already do.)
 4. For members joining from home, run a **TURN server** (MiroTalk bundles
@@ -310,7 +310,7 @@ app only links to it, which keeps the licence boundary clean.
 
 If your MiroTalk is host-protected (`HOST_PROTECTED=true`, `HOST_USER_AUTH=true`
 with `HOST_USERS`), members would normally hit a login prompt. Fill in the
-**Host sign-in** section of **Admin → Integrations → Video Meetings Setup** and the app
+**Host sign-in** section of **Admin → Club settings → Video Meetings Setup** and the app
 appends a **short-lived signed `?token=`** to each meeting link, so committee
 members join straight in while unauthorised people (who never get the link, and
 could not forge a token) stay out. The token is minted fresh on each click and
@@ -411,24 +411,24 @@ in the environment, where there is nobody to tell, grep the container logs for
 | Ends                         | When recurrence stops                  | Never           | Never (≈24 months / 366 cap), On date, or After N times |
 | Location                     | Free-text location                     | —               | Optional; up to 200 characters                          |
 | Details                      | Agenda / notes                         | —               | Optional; up to 5000 characters                         |
-| Video meeting (MiroTalk)     | Attaches a meeting link                | off             | Needs a MiroTalk instance, configured on **Admin → Integrations → Video Meetings Setup** (see above) |
+| Video meeting (MiroTalk)     | Attaches a meeting link                | off             | Needs a MiroTalk instance, configured on **Admin → Club settings → Video Meetings Setup** (see above) |
 
 ## Troubleshooting
 
 | Symptom                                               | Likely cause                                                                                    | Fix                                                                                                                               |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| A **Join meeting** link goes to the wrong server, or to `localhost` | Nothing is set on **Admin → Integrations → Video Meetings Setup** or in `MIROTALK_URL`, so the address is derived from your app's domain | Open that page: it names the source of every value in force. Set the meeting server address there |
+| A **Join meeting** link goes to the wrong server, or to `localhost` | Nothing is set on **Admin → Club settings → Video Meetings Setup** or in `MIROTALK_URL`, so the address is derived from your app's domain | Open that page: it names the source of every value in force. Set the meeting server address there |
 | An address saved on that page **is not being used** | It failed the page's own rules after it was stored (it is `http://`, carries a sign-in, or names a private address) | The page says which rule and what is being used instead; re-enter a public `https://` address |
 | A join link lands on MiroTalk's **login** prompt | One of the three host sign-in values is missing, so no token is minted | The page shows which are set and from where. All three are needed — a partial set mints nothing, because MiroTalk would reject it |
 | A join link is **rejected** by MiroTalk after it used to work | The signing key and the meeting server no longer match — usually one side was rotated alone | Set the app's signing key to that instance's `JWT_KEY`; they are a pair. Moving the address clears the stored sign-in for you, so after a move it is the three new values that are needed |
 | A secret shows **needs re-entering** | It is stored but no longer decrypts, because the app's encryption key changed | Type it again on that page. Until you do, links are unsigned rather than broken |
-| **Calendar** and the dashboard **Events** card have vanished for everyone | The **Events calendar** module was switched off | Turn it back on at **Admin → Modules**; your events are still there |
-| One person gets **Not Found** on `/calendar` while everyone else is fine | That account is an **organisation**, which never sees the calendar | Confirm with `pnpm run calendar:diagnose-access their@email` (it prints the module switch and the organisation check ahead of the write gates); working as designed, but if they should be a member, change their user type on **Admin → Members → [member]** |
+| **Calendar** and the dashboard **Events** card have vanished for everyone | The **Events calendar** module was switched off | Turn it back on at **Admin → Club settings → Modules**; your events are still there |
+| One person gets **Not Found** on `/calendar` while everyone else is fine | That account is an **organisation**, which never sees the calendar | Confirm with `pnpm run calendar:diagnose-access their@email` (it prints the module switch and the organisation check ahead of the write gates); working as designed, but if they should be a member, change their user type on **Admin → Members → Members → [member]** |
 | A member sees **Save**/**Delete** on events           | That account is a lodge-edit admin (only admins can edit or delete; committee members see **New event** but not Save/Delete)      | Confirm with `pnpm run calendar:diagnose-access their@email`; if they should not edit, remove their lodge-edit role     |
-| A member should be able to **create** but cannot       | They have no active committee assignment and no lodge-edit role                                 | Add a committee assignment (**Admin → Members → [member] → Committee**) or grant lodge edit                                       |
+| A member should be able to **create** but cannot       | They have no active committee assignment and no lodge-edit role                                 | Add a committee assignment (**Admin → Members → Members → [member] → Committee**) or grant lodge edit                                       |
 | A committee member cannot **edit or delete** an event  | Working as designed — committee members are create-only; only lodge-edit admins may edit/delete | Grant the member the lodge-edit admin role if they need to edit or delete events                                                 |
 | A repeating event shows on only one month             | The recurrence was not saved (older build)                                                      | Open the event, set **Repeat**, and **Save** (this converts it to a series), or delete and recreate; ensure the app is up to date |
-| An event opens read-only even for an admin, saying it is managed from Work Parties | It is a work party's entry | Edit, deactivate or delete the work party on **Admin → Work Parties**; the entries follow |
+| An event opens read-only even for an admin, saying it is managed from Work Parties | It is a work party's entry | Edit, deactivate or delete the work party on **Admin → Lodge → Work Parties**; the entries follow |
 | Saving or deleting says the event was not found        | Someone else deleted that event (or the whole series) while your dialog was open                | Close the dialog and reload the calendar; the event is already gone, so nothing was lost                                          |
 | Camera/mic blocked in the meeting                     | MiroTalk is served over plain HTTP (not localhost) or without a camera/mic `Permissions-Policy` | Serve MiroTalk over HTTPS on its own subdomain with camera/mic allowed                                                            |
 

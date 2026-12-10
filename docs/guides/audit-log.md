@@ -48,7 +48,7 @@ explains the rule and has a read-only query to count them.
 
 ### Find the events you need
 
-1. Go to **Admin → Audit Log**. The most recent events load first, 25 per page.
+1. Go to **Admin → Help & system → Audit Log**. The most recent events load first, 25 per page.
 
    ![Audit Log with the filter bar (event type, category, member, date range, outcome, severity, entity, search) above the paged event table](../images/admin/admin-audit-log.png)
 
@@ -252,11 +252,11 @@ can see what.**
   not Lodge**. The bed-allocation screens are gated on Bookings, not Lodge, so a
   Booking Officer can still make every allocation and can still read the full
   record here on this screen, but will no longer see their own allocations
-  through AI Diagnostics. Everyone in both groups keeps Admin → Audit Log. This
+  through AI Diagnostics. Everyone in both groups keeps Admin → Help & system → Audit Log. This
   applies to the older allocations too, because the same release moves the
   entries already recorded — see below.
 
-**None of the three changes affects what this screen shows you. Admin → Audit Log
+**None of the three changes affects what this screen shows you. Admin → Help & system → Audit Log
 shows every entry to anyone with Support access**, exactly as before — the
 categories above only govern the AI Diagnostics tools, which are deliberately
 narrower.
@@ -458,7 +458,7 @@ because the entry's own category is `admin`, which on this screen is Support onl
 a Booking Officer who cannot find the entry in the Audit Log can still read its
 words on the booking.
 
-A **view-only** booking admin sees the queue on **Admin → Bookings** — which
+A **view-only** booking admin sees the queue on **Admin → Bookings → Bookings** — which
 booking, whose, which nights, how many uncovered guest-nights and the cause label
 — and, on the booking itself, no reason. That is the same line drawn twice:
 noticing that a booking needs attention and reading an officer's private note

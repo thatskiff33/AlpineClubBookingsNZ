@@ -25,7 +25,7 @@ Which cards you see depends on the active modules; membership configuration is a
 
 ### Open the hub and pick a card
 
-1. Go to **Admin → Setup & Configuration → Membership & Members**.
+1. Go to **Admin → Members → Membership & Members**.
 
    ![Membership & Members setup hub: cards for Membership Types, Member Fields, and Subscription Lockout](../images/admin/admin-membership-setup.png)
 
@@ -60,7 +60,7 @@ for your current permissions."
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| "No setup pages are available for your current permissions" | A module hides all four destinations | Enable the relevant modules under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| "No setup pages are available for your current permissions" | A module hides all four destinations | Enable the relevant modules under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | A card opens read-only | Your admin role has membership view but not edit | Ask a full admin for membership edit access |
 | The Subscription Lockout card bounces you back | Opening that page needs **support**-area view access (the card shows regardless) | Ask for support view access — see [Subscription lockout](subscription-lockout.md) |
 

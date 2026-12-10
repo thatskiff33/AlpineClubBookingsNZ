@@ -10,8 +10,8 @@ login and on the **Recent News** page (`/notices`), and you can see who has read
 each notice. Find the admin surface at **Admin → Messages & email → Member notices**
 (`/admin/messages/notices`).
 
-The admin page is gated by the **Member notices** module (Admin → Modules),
-which is **on by default** — if the sidebar entry is missing, that module is
+The admin page is gated by the **Member notices** module (Admin → Club settings → Modules),
+which is **on by default** — if the menu entry is missing, that module is
 off. Creating, publishing, editing, and deleting notices are **membership**-area
 edit actions: a view-only membership admin sees the pages and the read reports
 but cannot change anything.

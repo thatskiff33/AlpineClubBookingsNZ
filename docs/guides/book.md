@@ -36,7 +36,7 @@ which stores each at the amount paid and sends nothing.
 
 ### Choose who the booking is for
 
-1. Go to **Admin → Bookings & Beds → Book on Behalf**. If your admin role is
+1. Go to **Admin → Bookings → Book on Behalf**. If your admin role is
    view-only for bookings you will see a notice that you cannot create
    bookings; the action buttons are disabled.
 2. Choose the owner type with the two buttons: **Existing member** or

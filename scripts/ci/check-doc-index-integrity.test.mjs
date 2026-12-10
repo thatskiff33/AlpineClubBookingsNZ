@@ -4159,12 +4159,25 @@ describe("screen map contracts (#4469)", () => {
     expect(auditUxFlowMap(files)).toEqual([]);
   });
 
-  it("counts an area covered by its hub address, by whole path segment only", () => {
+  it("counts an area covered at its hub address, under its hub's landing (#4813)", () => {
     const files = fixture();
-    files.set("docs/UX_FLOW_MAP.md", "# Map\n### Members\n\nScreen: `/admin/membership/members`.");
-    expect(auditUxFlowMap(files)).toEqual([]);
-    files.set("docs/COVERAGE_MATRIX.md", "| `members` | membership |\n| `member` | membership |");
+    files.set("docs/UX_FLOW_MAP.md", "# Map\n## Admin: Members\n### Members\n\nScreen: `/admin/membership`.\n### Members\n\nScreen: `/admin/membership/members`.");
+    files.set("docs/COVERAGE_MATRIX.md", "| `members` | membership | Members |\n| `member` | membership | Members |");
     expect(auditUxFlowMap(files)).toEqual([expect.stringContaining("/admin/member needs a screen section")]);
+  });
+
+  it("does not count a hub landing covered by a page beneath it", () => {
+    const files = fixture();
+    files.set("docs/UX_FLOW_MAP.md", "# Map\n## Admin: Club settings\n### Modules\n\nScreen: `/admin/settings/modules`.");
+    files.set("docs/COVERAGE_MATRIX.md", "| `settings` | overview | Club settings |");
+    expect(auditUxFlowMap(files)).toEqual([expect.stringContaining("/admin/settings needs a screen section")]);
+  });
+
+  it("does not count an area covered under another hub's landing", () => {
+    const files = fixture();
+    files.set("docs/UX_FLOW_MAP.md", "# Map\n## Admin: Website\n### Website\n\nScreen: `/admin/website`.\n### Members\n\nScreen: `/admin/website/members`.");
+    files.set("docs/COVERAGE_MATRIX.md", "| `members` | membership | Members |");
+    expect(auditUxFlowMap(files)).toEqual([expect.stringContaining("/admin/members needs a screen section")]);
   });
 
   it("detects a new admin area without map coverage", () => {

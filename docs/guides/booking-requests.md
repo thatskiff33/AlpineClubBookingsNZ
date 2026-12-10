@@ -20,7 +20,7 @@ become (or change) a booking:
 
 Find it at **Admin → Bookings → Booking Requests**
 (`/admin/booking-desk/booking-requests`). When any of these queues has pending items it also
-appears under **Admin → Needs Attention → Booking Requests**, and the badge
+appears under **Admin → Bookings → Booking Requests**, and the badge
 counts waiting policy exceptions alongside the other queues.
 
 Each tab shows how many items are waiting on it, across every page of that
@@ -60,7 +60,7 @@ booking ahead of the decided ones. Changing the filter or tab, or pressing
 **Reset**, returns to page 1; the filter and page stay in the address, so a
 reload or a shared link opens the same view; and if deciding the last request on a page
 empties it, the list steps back a page. A link that opens one booking or
-request — from an email, **Needs Attention** or the Bookings Review chip —
+request — from an email, a dashboard attention card or the Bookings Review chip —
 shows that record pinned above the list, with a note, when it is not on the
 page you are looking at.
 

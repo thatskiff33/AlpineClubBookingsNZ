@@ -43,7 +43,7 @@ same **lodge edit** permission as the properties above.
 
 ### Review the lodge properties
 
-1. Go to **Admin → Setup & Configuration → Lodges**. Each lodge shows its name, an
+1. Go to **Admin → Lodge → Lodges**. Each lodge shows its name, an
    **Active/Inactive** badge, and its travel note, with **Configure**, **Edit**,
    and **Deactivate/Activate** actions.
 
@@ -81,7 +81,7 @@ same **lodge edit** permission as the properties above.
    Rates (in [Fees](fees.md)), and [Chores](chores.md). The **per-lodge display
    settings** are **not** a hub card — they appear as a separate section on this
    page only when the `lobbyDisplay` module is on (it is **off by default**; enable
-   it under **Admin → Setup → Modules**). See [Lobby Display](display.md).
+   it under **Admin → Club settings → Modules**). See [Lobby Display](display.md).
 2. The **Member roster** card on the same hub opens this lodge's roster name
    setting (`/admin/lodge-ops/lodges/[id]/roster`). Unlike the display section it is
    **always** shown, even while the Member lodge roster module is off, because
@@ -156,7 +156,7 @@ same **lodge edit** permission as the properties above.
 
 **Rates and season dates from the Fees page.** The switch with this name in
 the popup is on by default. While it is on, your lodge's non-member rates and
-season dates are filled from **Admin → Fees** and shown read-only here:
+season dates are filled from **Admin → Fees & booking rules → Fees** and shown read-only here:
 
 - The rates are the **Non-Member** membership type's nightly rates. Each age
   group takes the rate of your built-in age tier of that name (Infant, Child,
@@ -193,7 +193,7 @@ labelled NZD, until you replace them.
 **When upgrading:** the switch starts on for your lodge. For a club in NZD, the rates and dates
 you typed are replaced from the Fees page at the next upload after the
 upgrade (the audit log keeps the values replaced). Check the Non-Member rates
-on **Admin → Fees** first, or turn the switch off if you want to keep typing
+on **Admin → Fees & booking rules → Fees** first, or turn the switch off if you want to keep typing
 them.
 
 Other clubs' lodges have no buttons: each club keeps its own entry up to date
@@ -263,7 +263,7 @@ answer; the panel is read-only again until the next download.
 | Cancellation period | Free text, e.g. "14 days" | — | Optional; up to 200 characters |
 | Winter season start date / end date, Summer season start date / end date | The first and last day of each season | — | Optional; a real date, stored and shared as a date with no time, so it is never shifted by time zone. Seasons repeat every year (only the day and month count) and may cross New Year, e.g. summer 1 December to 31 March. A season with no end date runs until the other season starts. The two seasons may not share a day, and a season's start and end must be different days: **Save** says what to change. The Alpine Central Server prices each night of a stay at its season's rates, and shows no price for nights outside both seasons |
 | Non-member rates | What a non-member pays per person per night, in the Alpine Central Server's New Zealand dollars (NZD) incl. GST, whatever your club's own currency: a **Winter** and a **Summer** rate for each age group (Infant, Child, Youth, Adult: each club fills a group from its own nearest age tier). Shown on the central server's public lodge search; nothing is charged from them here | blank | Optional; enter a plain number from 0 to 99,999.99, at most two decimal places (blank means not set, which is different from NZD 0.00). Stored as whole cents and sent to the central server as NZ dollars. Added with server API 2.2 |
-| Rates and season dates from the Fees page | Your own lodge only, and only for a club whose currency is NZD. When on, the non-member rates and season dates come from **Admin → Fees** (see below) and cannot be typed here | on | A switch in the edit popup; it stays on this site and is not shared |
+| Rates and season dates from the Fees page | Your own lodge only, and only for a club whose currency is NZD. When on, the non-member rates and season dates come from **Admin → Fees & booking rules → Fees** (see below) and cannot be typed here | on | A switch in the edit popup; it stays on this site and is not shared |
 | Facilities | Requires a lodge custodian, free wifi, quiet room, drying room, shared kitchen, wheelchair accessible, breakfast / lunch / dinner included, ski workshop area, games room | all off | Yes/no each; *off* means **no**, and existing lodges start with every box off |
 | Amenities | Anything else the lodge offers | none | Up to 50 per lodge; each has a name (up to 120 characters, unique within the lodge ignoring case) and an optional description (up to 1000 characters). Saving replaces the whole list |
 

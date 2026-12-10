@@ -296,9 +296,9 @@ the census output above.
 
 Then start the new release and look at two screens with your own eyes:
 
-- **Admin → Bookings.** A school's booking names the school. There is no
+- **Admin → Bookings → Bookings.** A school's booking names the school. There is no
   surnameless person in the list any more.
-- **Admin → Members.** The old school rows are still there as historical
+- **Admin → Members → Members.** The old school rows are still there as historical
   non-member contacts — they are what the club's audit history refers to — but
   none of them owns a booking and none of them holds a Xero customer.
 

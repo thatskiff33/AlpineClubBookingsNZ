@@ -40,7 +40,7 @@ change these pages.
 
 ### Find the right tool
 
-1. Open **Admin → Site Appearance & Content**. Pick the card for what you want
+1. Open **Admin → Website → Site Appearance & Content**. Pick the card for what you want
    to change.
 
    ![The Site Appearance & Content hub showing the seven cards: Club Identity, Site Style, Site Content, Page Content, Site Banners, Mountain Conditions, and Image Manager](../images/admin/admin-appearance.png)
@@ -111,7 +111,7 @@ change these pages.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| A card is missing from the hub | The feature is gated off (e.g. Mountain Conditions needs the `skifieldWhakapapa` module) | Enable the module at **Admin → Modules** |
+| A card is missing from the hub | The feature is gated off (e.g. Mountain Conditions needs the `skifieldWhakapapa` module) | Enable the module at **Admin → Club settings → Modules** |
 | Everything is read-only | Your admin role can view but not edit under the content area | Ask a full admin for content edit access |
 | A changed name still shows the old value | The DB-first identity cache updates within a few seconds; a stale tab may hold the old value | Reload the page |
 | A field went back to the old default | You cleared it — blank falls back to the file configuration | Re-enter the value and save |

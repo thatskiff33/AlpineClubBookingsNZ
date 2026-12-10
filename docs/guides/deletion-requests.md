@@ -10,8 +10,9 @@ anonymises the account, cancels their future bookings, and deactivates their
 login). **Admin-initiated deletion requests** are an admin asking to permanently
 hard-delete a member record that was added in error — these enforce a
 two-admin rule, so a *different* admin must approve or reject. Find it at **Admin
-→ Monitoring & Support → Deletion Requests** (`/admin/membership/deletion-requests`). It
-also appears under **Needs Attention** while requests are pending.
+→ Members → Deletion Requests** (`/admin/membership/deletion-requests`).
+While requests are pending, their count shows on the **Members**
+entry in the admin menu and on this page's link on that hub's landing page.
 
 Deletion requests are a **membership** permission area: you need membership view
 to read the queues and membership **edit** to approve or reject.
@@ -30,7 +31,7 @@ to read the queues and membership **edit** to approve or reject.
 
 ### Review the two queues
 
-1. Go to **Admin → Monitoring & Support → Deletion Requests**. The page shows
+1. Go to **Admin → Members → Deletion Requests**. The page shows
    **Member self-service requests** and **Admin-initiated deletion requests**,
    sharing one status selector (**Pending**, **Approved**, **Rejected**, **All**).
    **Reset** restores Pending and page 1 in both queues together. Each queue

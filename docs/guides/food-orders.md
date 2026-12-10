@@ -23,7 +23,7 @@ has three parts:
   the person who buys the food.
 
 Food orders is the `foodOrders` module, **off by default**. Turn it on under
-**Admin → Setup → Modules**, then set the address orders go to. While it is off,
+**Admin → Club settings → Modules**, then set the address orders go to. While it is off,
 the order and history pages, their APIs and the settings page return Not Found,
 and the dashboard card and sidebar entry are hidden. Orders already placed are
 kept.
@@ -44,9 +44,9 @@ groups) cannot order: their catering is arranged through the booking officer.
 
 ### Set up food ordering
 
-1. Turn on **Food orders** under **Admin → Setup → Modules**. The settings page
+1. Turn on **Food orders** under **Admin → Club settings → Modules**. The settings page
    only exists while the module is on.
-2. Open **Admin → Lodge Operations → Food Orders** and click **Edit**.
+2. Open **Admin → Lodge → Food Orders** and click **Edit**.
 3. Enter the **Email address for orders**, usually the food officer's committee
    address. The app checks only that it is a valid email address. It does not
    check it against your members or committee roles, so keeping it current when
@@ -147,7 +147,7 @@ listed, and when there are no earlier years there is nothing to open.
 | --- | --- | --- | --- |
 | Email address for orders | Where every new order is emailed | empty | Checked only as a valid email address. Empty means ordering is not set up and orders are refused |
 | What your club calls them | The officer label on the order page, history and email | Food officer | 1 to 60 characters |
-| Food orders module | Whether the feature exists at all | **off** | Admin → Setup → Modules |
+| Food orders module | Whether the feature exists at all | **off** | Admin → Club settings → Modules |
 
 | Rule | Value |
 | --- | --- |
@@ -171,7 +171,7 @@ emails; orders are still saved and shown in the history.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The pages 404 and the dashboard card is missing | The `foodOrders` module is off | Turn it on under **Admin → Setup → Modules** |
+| The pages 404 and the dashboard card is missing | The `foodOrders` module is off | Turn it on under **Admin → Club settings → Modules** |
 | Members see "Food ordering is not set up yet" | No email address is saved | Enter one on the Food Orders settings page |
 | The food officer is not getting orders | The address is wrong or out of date, or the email is muted under Delivery Rules | Check the address on the settings page and the `food-order-placed` rule. Every order is still in the history |
 | A hut leader cannot tick items received | Their access window does not cover today, or the order is for a different lodge | A Lodge Operations edit admin can tick them |

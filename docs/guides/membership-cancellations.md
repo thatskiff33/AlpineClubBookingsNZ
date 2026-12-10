@@ -8,7 +8,8 @@ The review queue for members leaving the club: **membership cancellation
 requests** (approve or reject per person, with a member-email choice) and
 **member archive requests** (approve or reject, with a two-admin rule). Find it at
 **Admin → Members → Cancellation Requests** (`/admin/membership/membership-cancellations`).
-It also appears under **Needs Attention** while requests are pending.
+While requests are pending, their count shows on the **Members**
+entry in the admin menu and on this page's link on that hub's landing page.
 
 The page has two tabs: **Requests**, the queues, and **Settings**, where the
 member-facing wording and the Xero contact-group handling behind these requests
@@ -131,7 +132,7 @@ address.
 A Full Admin can undo an archive, for example one made by mistake. There is no
 second-admin review.
 
-1. Open **Admin → Members → the member → Lifecycle & Deletion**.
+1. Open **Admin → Members → Members → the member → Lifecycle & Deletion**.
 2. In the **Archive** box, click **Unarchive Member**, give a reason, and
    confirm.
 
@@ -162,7 +163,7 @@ reactivating an ordinary inactive member clears it for their next departure.
 Older inactive records keep an unknown date; the system never guesses one from
 when the record was last edited. Automatic retention skips these records.
 
-To supply a known historical date, open **Admin → Members → the member →
+To supply a known historical date, open **Admin → Members → Members → the member →
 Contact → Edit**, set **Leaving Date**, and save that group. You need membership
 edit permission. Use the actual departure day, today or earlier; leave it blank
 when unknown. This date starts the retention period, so check it before saving.
@@ -172,7 +173,7 @@ when unknown. This date starts the retention period, so check it before saving.
 The member-facing cancellation wording and Xero handling live on the
 **Settings** tab of this page (`/admin/membership/membership-cancellations?tab=settings`),
 also reached from the **Membership Cancellation** card under **Admin →
-Notifications & Email**, the Setup page's **Cancellation Requests** card,
+Messages & email → Notifications & Email**, the Setup page's **Cancellation Requests** card,
 and the "Open Membership Cancellation settings" link on a blocked request. Until
 #4796 it was a separate page, `/admin/membership-cancellation`, and the
 **Cancellation** page in Setup linked to it; both old addresses open the tab.
@@ -225,7 +226,7 @@ approval (checkbox).
 | A request says "The money-owing check was not run for … below" | Your admin role has membership view but not edit. Asking Xero what a contact owes costs one of the club's metered API calls, so the queue only spends one for an admin who could act on the answer — the same reason the Approve and Reject buttons are disabled for you | Nothing is wrong with the request. Read the note literally: it does **not** say the member owes nothing, it says nobody asked. Outstanding bookings are still checked and listed for you; only the Xero and shared-family-invoice answers are missing. Ask an admin with membership edit access — they see those on this same page. Approval itself always runs the check live, so nothing can slip through unchecked |
 | **Approve** is greyed out on a *Ready for review* row, and the member is badged **Inactive** | The membership was deactivated or cancelled separately after the request was raised. The server refuses an approval in that state, so the button is disabled to match — and for the same reason its Xero and booking checks were not run | The line under the buttons says so. Either **Reject** the request, or reactivate the membership from the member's page first and then approve |
 | **Approve** says Xero still shows money owing, and names the invoices | Approving archives the member's Xero contact, and an archived contact cannot be invoiced, credited or paid — so the club would be archiving an account it still needs. Most often an organisation or school account, which is usually the billing contact for its booking invoices. Drafts, voided and paid invoices are ignored; a part-allocated credit note leaves the remainder, which still counts | The amber notice beside the participant lists them, each one a link into Xero — including bills and any invoice Xero never numbered, which are linked to the contact instead. Open each and do one of: take the payment, raise a credit note and **allocate** it against the invoice, or **void** the invoice if nobody intends to collect it. Then approve again. The member's own *current*-season subscription invoice is normally not the cause — the cancellation credits that one itself — with two exceptions that are: a *next*-season invoice at a club that bills early, and a shared family invoice that other, staying members are also covered by, because that one is no longer credited automatically either (cancel the rest of the family first, or settle it in Xero). If the club does not want Xero contacts archived at all, use the **Open Membership Cancellation settings** link in that same notice and switch **Archive Xero contacts after cancellation approval** off; that lifts the check entirely, because the contact is then left alone |
-| **Approve** says Xero is not connected, so its unpaid invoices could not be checked | Approving would archive the member's Xero contact, and the club's Xero authorisation is missing or no longer valid, so the check could not run. An unknown answer is treated as "there may be money owing", never as "nothing owing" | Reconnect Xero from **Admin → Xero**, then approve again. If the club is not using Xero archiving, switch **Archive Xero contacts after cancellation approval** off instead — with it off no contact is archived, so the check is not needed. This one will not clear by itself |
+| **Approve** says Xero is not connected, so its unpaid invoices could not be checked | Approving would archive the member's Xero contact, and the club's Xero authorisation is missing or no longer valid, so the check could not run. An unknown answer is treated as "there may be money owing", never as "nothing owing" | Reconnect Xero from **Admin → Finance → Xero Sync**, then approve again. If the club is not using Xero archiving, switch **Archive Xero contacts after cancellation approval** off instead — with it off no contact is archived, so the check is not needed. This one will not clear by itself |
 | **Approve** says Xero could not be reached, or that its API limit has been reached | Same check, but a temporary failure rather than a broken connection | Wait a few minutes and approve again. Nothing is lost — the request stays in the queue, and during a Xero outage the contact archive would have failed anyway. The API limit is the slower one: Xero's daily limit resets at midnight UTC, about midday here, so if the cancellation cannot wait that long, switch **Archive Xero contacts after cancellation approval** off instead |
 | **Approve** says Xero refused the request for this member's contact | The Xero contact stored against the member no longer exists there — usually merged into another contact, or deleted. Waiting will not fix it, because the request itself is the problem | Open the member's page and re-link them to the right Xero contact, then approve again. Or switch **Archive Xero contacts after cancellation approval** off, since with it off there is no contact to archive and no check to run |
 | **Approve** says the contact has more open invoices than the check can list | Genuinely unusual — a contact carrying hundreds of open invoices. The check reads a bounded number of them, so rather than report a partial answer as "nothing owing", it says it could not tell | Open the contact in Xero and settle or void what is outstanding, then approve again. Or switch **Archive Xero contacts after cancellation approval** off |

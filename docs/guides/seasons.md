@@ -132,7 +132,7 @@ Two things worth knowing:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Seasons in the sidebar | It has no direct sidebar entry | Open **Fees → Hut Fees** and use the Seasons & Rates card, or go to `/admin/rules/seasons` |
+| I can't find Seasons in the admin menu | It is a page of the **Fees & booking rules** hub, which the menu lists only to an admin with bookings access | Open **Admin → Fees & booking rules → Seasons**, or **Fees → Hut Fees** and its Seasons & Rates card; or go to `/admin/rules/seasons` |
 | I can't change the nightly rate here | This page edits windows only, not rates | Change rates in **Fees → Hut Fees** |
 | The Edit form is missing | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
 | "No seasons configured yet" | This lodge has no seasons | Add one in **Fees → Hut Fees** |

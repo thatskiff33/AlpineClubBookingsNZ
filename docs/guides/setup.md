@@ -33,7 +33,7 @@ Each hub card opens an aggregator surface that regroups settings owned and
 documented in their own areas' guides, so this hub's single screenshot is
 enough — every sub-page is captured and detailed where it lives.
 
-1. Go to **Admin → Setup & Configuration → Setup**. The readiness summary shows
+1. Go to **Admin → Club settings → Setup**. The readiness summary shows
    how many checks are complete, warning, or blocked.
 
    ![Setup hub showing the readiness checklist summary, provider test actions, and the grid of configuration hub cards](../images/admin/admin-setup.png)
