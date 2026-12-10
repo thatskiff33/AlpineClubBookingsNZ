@@ -1,7 +1,7 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 
 import { expect, test } from "./helpers/accessibility";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
+import { adminHref, adminUrl, adminUrlPattern } from "./helpers/admin-url";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
 import {
@@ -259,7 +259,7 @@ test.describe("the command palette", () => {
       const dialog = await openPalette(page);
       await dialog.getByPlaceholder("Search admin features…").fill("Page Content");
       await dialog.getByRole("option", { name: "Page Content", exact: true }).click();
-      await expect(page).toHaveURL(adminUrlPattern(adminHref("page-content")));
+      await expect(page).toHaveURL(adminUrl("page-content"));
     } finally {
       await context.close();
     }

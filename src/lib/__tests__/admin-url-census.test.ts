@@ -13,7 +13,8 @@ import { stripComments } from "./support/strip-comments";
  * A moved admin page answers at its old path while `ADMIN_HUBS_LIVE` is off and
  * at its hub path once it is on. A spec that writes `/\/admin\/payments/` by
  * hand passes in one state and fails in the other, so every admin URL a spec
- * expects comes from the registry through `adminUrlPattern(adminHref(…))`.
+ * expects comes from the registry through `adminUrl(id)` (or
+ * `adminUrlPattern(adminHref(…))` when it carries a query).
  *
  * Two halves: the matchers are exact in both switch states, and nothing under
  * `e2e/` that expects an admin address carries a literal admin path: no
@@ -35,6 +36,28 @@ describe("adminUrlPattern", () => {
     expect(`${ORIGIN}${href}/extra`).not.toMatch(pattern);
     expect(`${ORIGIN}${href.replace("invoice/", "")}`).not.toMatch(pattern);
     expect(`${ORIGIN}${href}`).not.toMatch(adminUrl("xero-record", {}, !live));
+  });
+
+  it.each([false, true])(
+    "matches a static page at its own state's address only, query and fragment allowed (live=%s)",
+    (live) => {
+      const payments = getAdminPage("payments");
+      const href = resolveAdminHref(payments, live);
+      const other = resolveAdminHref(payments, !live);
+      const pattern = adminUrl("payments", {}, live);
+      expect(`${ORIGIN}${href}`).toMatch(pattern);
+      expect(`${ORIGIN}${href}?status=failed#list`).toMatch(pattern);
+      expect(`${ORIGIN}${other}?status=failed`).not.toMatch(pattern);
+      expect(`${ORIGIN}${href}-report`).not.toMatch(pattern);
+      expect(`${ORIGIN}${href}/abc`).not.toMatch(pattern);
+    },
+  );
+
+  it("defaults to the state the switch is in, as adminHref does", () => {
+    const pattern = adminUrl("member-detail");
+    expect(`${ORIGIN}${adminHref("member-detail", { id: "cm1" })}?returnTo=x`).toMatch(pattern);
+    expect(`${ORIGIN}${adminHref("members")}`).not.toMatch(pattern);
+    expect(`${ORIGIN}${adminHref("payments")}?status=failed`).toMatch(adminUrl("payments"));
   });
 
   const payments = getAdminPage("payments");
@@ -224,7 +247,7 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
     expect(files.length).toBeGreaterThan(30);
     expect(files).toContain("e2e/admin-roles.spec.ts");
     const roles = urlExpectationArgs(codeOf("e2e/admin-roles.spec.ts"));
-    expect(roles.some((arg) => arg.includes("adminUrlPattern("))).toBe(true);
+    expect(roles.some((arg) => arg.includes("adminUrl("))).toBe(true);
     // The two href shapes are reached too: a selector and an attribute check.
     expect(
       hrefExpectations(codeOf("e2e/admin-roles.spec.ts")).some((text) =>
@@ -244,7 +267,7 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
         expect(
           arg,
           `${file} expects a literal admin URL. Use ` +
-            `adminUrlPattern(adminHref(…)) from e2e/helpers/admin-url.ts so ` +
+            `adminUrl(id) from e2e/helpers/admin-url.ts so ` +
             `the expectation holds before and after the hubs switch (#4814).`,
         ).not.toMatch(literal);
       }
@@ -297,9 +320,7 @@ describe("no literal admin path in an e2e URL expectation (C17 #4814)", () => {
     expect(urlExpectationArgs("await page.waitForURL((url) => f(url));")).toEqual([
       "(url) => f(url)",
     ]);
-    const [asked] = urlExpectationArgs(
-      'await expect(page).toHaveURL(adminUrlPattern(adminHref("payments")));',
-    );
+    const [asked] = urlExpectationArgs('await expect(page).toHaveURL(adminUrl("payments"));');
     expect(asked).not.toMatch(literal);
   });
 
