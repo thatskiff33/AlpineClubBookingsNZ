@@ -40,6 +40,15 @@ export const XERO_REQUIRED_REPORT_OAUTH_SCOPES = Object.values(
   XERO_REPORT_OAUTH_SCOPES,
 );
 
+/**
+ * Spend Money, Receive Money and bank transfers (#4997): expected to be the
+ * scope for Xero's BankTransactions and BankTransfers endpoints; unconfirmed
+ * until the owner's sandbox capture (docs/TESTING.md). The member's-own-money
+ * receipt (#5527) creates a receive-overpayment bank transaction, expected
+ * under it too.
+ */
+export const XERO_BANK_TRANSACTIONS_OAUTH_SCOPE = "accounting.banktransactions";
+
 const OPERATIONAL_XERO_OAUTH_SCOPES = [
   "openid",
   "profile",
@@ -47,6 +56,7 @@ const OPERATIONAL_XERO_OAUTH_SCOPES = [
   "accounting.contacts",
   "accounting.invoices",
   "accounting.payments",
+  XERO_BANK_TRANSACTIONS_OAUTH_SCOPE,
   "accounting.settings.read",
   // Required by the finance dashboard sync. Existing tokens keep their old
   // scopes until Xero is reconnected from the admin panel, so a one-time
@@ -54,6 +64,15 @@ const OPERATIONAL_XERO_OAUTH_SCOPES = [
   ...XERO_REQUIRED_REPORT_OAUTH_SCOPES,
   "offline_access",
 ] as const;
+
+/**
+ * The accounting scopes a connection must have been granted for everything
+ * the app sends and reads to work. A connection made before a scope joined
+ * the list keeps its old grant until Xero is reconnected
+ * (`xero-granted-scopes.ts` reads the grant).
+ */
+export const XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES: readonly string[] =
+  OPERATIONAL_XERO_OAUTH_SCOPES.filter((scope) => scope.startsWith("accounting."));
 
 const XERO_CALLBACK_PATH = "/api/admin/xero/callback";
 

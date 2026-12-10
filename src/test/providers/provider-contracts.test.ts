@@ -4,7 +4,9 @@ import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import synthetic from "./fixtures/provider-contracts.json";
 import { StripeFake } from "./stripe-fake";
+import { BankTransaction, LineAmountTypes, ObjectSerializer } from "xero-node";
 import { XeroFake } from "./xero-fake";
+import { xeroTransport } from "./xero-transport";
 import { invoiceWire, invoiceWireDueCents } from "./round-trip-harness";
 import { scanForSecrets } from "@/lib/diagnostics/knowledge/secret-scan";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
@@ -93,6 +95,10 @@ const BALANCE_TRANSACTION_TYPES = ["charge", "refund", "payout", "payout_failure
 const PAYOUT_STATUSES = ["paid", "failed", "pending"] as const satisfies readonly Stripe.Payout["status"][];
 const PAYOUT_RECONCILIATION = ["completed", "not_applicable"] as const satisfies readonly Stripe.Payout.ReconciliationStatus[];
 
+/** The HTTP reply a xero-node rejection carries: it rejects with that reply as JSON text. */
+const rejection = (promise: Promise<unknown>) =>
+  promise.then(() => { throw new Error("expected Xero to refuse"); }, (error: string) => (JSON.parse(error) as { response: unknown }).response);
+
 /** Fixed expectations are authored separately in JSON; never regenerate from the fake. */
 describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.capturedOn ? `, captured ${provenance.capturedOn}` : "; sandbox conformance unverified"})`, () => {
   it("pins Xero partial payment, allocation refusal, allocation removal, void and payment deletion", () => {
@@ -113,6 +119,34 @@ describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.captu
     xero.deletePayment(payment.paymentID);
     expect(xero.snapshot().payments[0]).toEqual(fixtures.xero.deletedPayment);
     expect(invoiceWireDueCents(xero)).toEqual([8000]);
+  });
+
+  it("pins Xero Spend Money, a bank transfer, the locked-period refusal and the re-used-key answer (#4997)", async () => {
+    const xero = new XeroFake();
+    const session = xeroTransport(xero);
+    const api = session.xero.accountingApi;
+    const contactID = xero.createContact("contact", "Stripe").contactID;
+    const spend = (date: string): BankTransaction => ({
+      type: BankTransaction.TypeEnum.SPEND, contact: { contactID }, bankAccount: { code: "606" }, date, reference: "txn-alias-1 2026-11-03",
+      lineAmountTypes: LineAmountTypes.Inclusive, status: BankTransaction.StatusEnum.AUTHORISED,
+      lineItems: [{ description: "Stripe fee", quantity: 1, unitAmount: 3.2, accountCode: "404", taxType: "INPUT2", taxAmount: 0.42 }],
+    });
+    const created = (await api.createBankTransactions(session.tenantId, { bankTransactions: [spend("2026-11-03")] }, undefined, undefined, "fee-key")).body.bankTransactions![0]!;
+    const wire = ObjectSerializer.serialize(created, "BankTransaction") as Record<string, unknown> & { LineItems: unknown[] };
+    expect(wire).toMatchObject(fixtures.xero.spendMoney);
+    expect(wire.LineItems[0]).toMatchObject(fixtures.xero.spendMoneyLine);
+    // The same key with another date is Xero's mismatch, never a second or re-dated document.
+    expect(await rejection(api.createBankTransactions(session.tenantId, { bankTransactions: [spend("2026-11-04")] }, undefined, undefined, "fee-key")))
+      .toMatchObject(fixtures.xero.reusedKeyError);
+    const transfer = (await api.createBankTransfer(session.tenantId, { bankTransfers: [{
+      fromBankAccount: { code: "606" }, toBankAccount: { code: "090" }, amount: 1180, date: "2026-11-05", reference: "payout-alias-1 2026-11-05",
+    }] }, "payout-key")).body.bankTransfers![0]!;
+    expect(ObjectSerializer.serialize(transfer, "BankTransfer")).toMatchObject(fixtures.xero.bankTransfer);
+    xero.setLockDate("2026-10-31");
+    expect(await rejection(api.createBankTransfer(session.tenantId, { bankTransfers: [{
+      fromBankAccount: { code: "606" }, toBankAccount: { code: "090" }, amount: 640, date: "2026-10-30", reference: "payout-alias-2 2026-10-30",
+    }] }, "held-key"))).toMatchObject(fixtures.xero.lockedPeriodError);
+    expect(xero.snapshot().bankTransfers).toHaveLength(1);
   });
 
   it("pins Stripe partial capture, pending/success/failed-later refund and dashboard refund", () => {

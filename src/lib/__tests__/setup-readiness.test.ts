@@ -2134,6 +2134,50 @@ describe("setup-readiness club timezone (CT-1, #2989)", () => {
   });
 });
 
+// #4997: a connection consented to before a scope joined the app's request
+// keeps its old grant, so Xero refuses what needs the new one until the club
+// reconnects. The step warns, naming the scope; it blocks nothing.
+describe("setup-readiness Xero scopes the connection lacks (#4997)", () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const readinessWith = (database: Partial<SetupDatabaseSnapshot>, xeroBaseCurrency?: string) =>
+    buildSetupReadiness({
+      env: baseEnv,
+      configDir: makeConfigDir(),
+      database: { ...completeDatabase, ...database },
+      now: new Date("2026-05-18T00:00:00.000Z"),
+      ...(xeroBaseCurrency === undefined ? {} : { xeroBaseCurrency }),
+    });
+
+  it("asks for a reconnect, naming the missing scope, and blocks nothing", () => {
+    const readiness = readinessWith({ operationalXeroMissingScopes: ["accounting.banktransactions"] });
+    const step = findStep(readiness, "xero-operational");
+    expect(step?.status).toBe("warning");
+    expect(step?.message).toMatch(/^Reconnect Xero: this connection was made before the app asked for accounting\.banktransactions,/);
+    expect(readiness.summary.blocked).toBe(0);
+  });
+
+  it("keeps a base-currency warning in the details when the reconnect takes the message", () => {
+    const step = findStep(readinessWith({
+      operationalXeroMissingScopes: ["accounting.banktransactions"], clubFormatCurrencyCode: "AUD", clubChargeCurrencyCode: "AUD",
+    }, "NZD"), "xero-operational");
+    expect(step?.message).toMatch(/^Reconnect Xero:/);
+    expect(step?.details.join(" ")).toMatch(/base currency is NZD/);
+  });
+
+  it.each<[string, Partial<SetupDatabaseSnapshot>]>([
+    ["nothing is missing", { operationalXeroMissingScopes: [] }],
+    ["the grant was not read", {}],
+    ["Xero is not connected", { operationalXeroMissingScopes: ["accounting.banktransactions"], operationalXeroConnected: false }],
+  ])("says nothing when %s", (_label, database) => {
+    expect(findStep(readinessWith(database), "xero-operational")?.message).not.toMatch(/Reconnect Xero:/);
+  });
+});
+
 // #3633: the Operational Xero step warns when the connected organisation's base
 // currency differs from the club's, because Xero books every invoice in its
 // base currency while card payments are charged in the club's. A warning only:
