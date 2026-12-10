@@ -279,14 +279,19 @@ account:
    transfer; and, after setting a lock date, Xero's refusal of a Spend Money and
    of a transfer dated on it. Send one create twice under the same
    `Idempotency-Key` with a different date, and save that answer
-   (`reusedKeyError`). Look each document up with `where=Reference=="…"` and
-   record whether the BankTransfers endpoint honours that filter. Record, in
-   the PR, the exact scope Xero granted (`accounting.banktransactions`
-   expected), whether a line keeps a tax amount a cent away from Xero's own
-   rounding, the reference length limits, and whether the access token's
-   `scope` claim lists the grant (`xero-granted-scopes.ts` reads it). Until
-   then `spendMoney`, `bankTransfer`, `lockedPeriodError` and `reusedKeyError`
-   are synthetic, and the refusal wording is invented.
+   (`reusedKeyError`). Resend a request refused for the lock under the same
+   key after clearing the lock, and record whether Xero creates it or replays
+   the refusal. Look each document up with `where=Reference=="…"` and record
+   whether the BankTransfers endpoint honours that filter, and whether a
+   deleted Spend Money and a deleted transfer (`includeDeleted=true`) are
+   listed. Record, in the PR, the exact scope Xero granted
+   (`accounting.banktransactions` expected, for transfers too), whether the
+   own-money receipt's receive overpayment (#5527) is refused without it,
+   whether a line keeps a tax amount a cent away from Xero's own rounding,
+   whether Xero trims a reference, the reference length limits, and whether
+   the access token's `scope` claim lists the grant (`xero-granted-scopes.ts`
+   reads it). Until then `spendMoney`, `bankTransfer`, `lockedPeriodError` and
+   `reusedKeyError` are synthetic, and the refusal wording is invented.
 3. Sanitise: keep only the fields the synthetic file pins, replace every
    provider id with the alias the fake mints (`invoice-1`, `intent-1`, and so
    on), and remove every name, email, tenant id, account id and token.

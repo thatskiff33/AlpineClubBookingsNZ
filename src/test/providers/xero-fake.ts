@@ -41,7 +41,7 @@ type SpendReceiveTransaction = {
 /** #4997: money moved between two of the organisation's bank accounts. */
 type BankTransfer = {
   bankTransferID: string; fromBankAccountCode: string; toBankAccountCode: string; amountCents: number; date: string;
-  reference: string; fromBankTransactionID: string; toBankTransactionID: string;
+  reference: string; fromBankTransactionID: string; toBankTransactionID: string; status: "AUTHORISED" | "DELETED";
 };
 /** #5204: part of an overpayment or prepayment applied to one invoice. */
 type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
@@ -89,6 +89,8 @@ export class XeroFake {
    * #4997: the organisation's effective lock date (YYYY-MM-DD), or null. A
    * Spend Money, Receive Money or bank transfer dated on or before it is
    * refused and nothing is written. A test moves it with `setLockDate`.
+   * It is separate from `periodLocked`, which models only the allocation
+   * refusals #5204 needs, with no date.
    */
   private lockDate: string | null = null;
   private write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
@@ -353,12 +355,15 @@ export class XeroFake {
   /**
    * #4997: a Spend Money (SPEND) or Receive Money (RECEIVE) bank transaction
    * of `totalCents`, the lines' tax-inclusive sum. The date is part of the
-   * replay identity, so a key reused with another date is Xero's mismatch.
+   * replay identity, so a key reused with another date, or other lines, is
+   * Xero's mismatch.
    */
   createSpendReceiveTransaction(key: string, input: {
     type: SpendReceiveTransaction["type"]; contactID: string; bankAccountCode: string; totalCents: number; date: string; reference: string;
+    /** The lines as sent (accounts, tax): part of the replay identity only, as Xero compares the whole body. */
+    lines?: unknown;
   }) {
-    return this.write(key, ["spend-receive", input.type, input.contactID, input.bankAccountCode, input.totalCents, input.date, input.reference], () => {
+    return this.write(key, ["spend-receive", input.type, input.contactID, input.bankAccountCode, input.totalCents, input.date, input.reference, input.lines ?? null], () => {
       this.get(this.contacts, input.contactID);
       this.cents(input.totalCents);
       if (!input.bankAccountCode.trim()) throw new XeroValidationError("A bank account must be specified");
@@ -385,12 +390,17 @@ export class XeroFake {
       this.assertOpen(input.date);
       const n = this.bankTransfers.size + 1;
       const transfer: BankTransfer = {
-        bankTransferID: `${this.idPrefix}bank-transfer-${n}`, ...input,
+        bankTransferID: `${this.idPrefix}bank-transfer-${n}`, ...input, status: "AUTHORISED",
         fromBankTransactionID: `${this.idPrefix}bank-transfer-${n}-from`, toBankTransactionID: `${this.idPrefix}bank-transfer-${n}-to`,
       };
       this.bankTransfers.set(transfer.bankTransferID, transfer);
       return transfer;
     });
+  }
+
+  /** #4997: the treasurer deletes a transfer in Xero; it stays listed as DELETED. */
+  deleteBankTransfer(bankTransferID: string) {
+    this.get(this.bankTransfers, bankTransferID).status = "DELETED";
   }
 
   /** #5476: the club makes a contact group in Xero by hand; the app never creates one. */

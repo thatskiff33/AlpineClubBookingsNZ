@@ -1699,26 +1699,32 @@ is the booking's, matched or refunded by a person. `INV-INT-033`.
 
 ### Spend Money, Receive Money and bank transfers (#4997)
 
-Money that moves without an invoice goes through one wrapper,
+Spend Money, Receive Money and bank transfers go through one wrapper,
 `xero-bank-transactions.ts` (`INV-SSOT-001`): `createXeroSpendReceive` (a
 SPEND or RECEIVE bank transaction, tax-inclusive lines each carrying the tax
 the caller passes as Xero's explicit `TaxAmount`), `createXeroBankTransfer`,
-and `findXeroSpendReceiveByReference` / `findXeroBankTransfersByReference`,
-which match an exact reference and nothing else, never an amount or a date.
-Every create is sent through `callXeroApi` under the caller's idempotency key;
-the wrapper picks no date, key, account or tax code. A create Xero refused for
-a locked period becomes `XeroPeriodLockedRefusal` only when the refusal is
-certain: a 4xx validation refusal in Xero's lock wording, with no earlier try
-in the same call unanswered (`isDefiniteXeroPeriodLockRefusal`). Anything less
-certain is rethrown as Xero gave it, so the caller retries under the same key
-and date. It needs the `accounting.banktransactions` scope, which the app
-requests since #4997; a connection made before needs a reconnect.
+and `findXeroSpendReceiveByReference` / `findXeroBankTransfersByReference`
+(deleted transfers included), which match an exact reference and nothing
+else, never an amount or a date. A reference must pass `xero-where.ts`, the
+one rule for a value searched for exactly. Every create is sent through
+`callXeroApi` under the caller's idempotency key; the wrapper picks no date,
+key, account or tax code. A create Xero refused for a locked period becomes
+`XeroPeriodLockedRefusal` only when the refusal of that request is certain: a
+400 validation refusal in Xero's lock wording, with no earlier try in the same
+call unanswered (`isDefiniteXeroPeriodLockRefusal`). Anything less certain is
+rethrown as Xero gave it, so the caller retries under the same key and date.
+The refusal says nothing about an earlier call under the same key: past
+Xero's key window a resent key is a new request, so a caller re-dating after
+an earlier unanswered attempt looks the document up by reference first. It
+needs the `accounting.banktransactions` scope, which the app requests since
+#4997; a connection made before needs a reconnect.
 
 Nothing calls the wrapper yet. Its first callers are the Stripe fee and payout
 poster (#4997's second pull request: each fee as Spend Money from
 `stripeBankAccount`, each payout as a transfer to the payout bank account) and
 the Receive Money for mapped Stripe payments the app did not create (#4621).
-Neither writes a second wrapper.
+Neither writes a second wrapper. The member's-own-money receipt (#5527, a
+receive-overpayment bank transaction) predates it and keeps its own reader.
 
 ## Flow 2 — Inbound reconciliation (webhooks + incremental cursors)
 

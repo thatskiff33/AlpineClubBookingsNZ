@@ -41,9 +41,11 @@ export const XERO_REQUIRED_REPORT_OAUTH_SCOPES = Object.values(
 );
 
 /**
- * Spend Money, Receive Money and bank transfers: Xero's BankTransactions and
- * BankTransfers endpoints (#4997). The member's-own-money receipt (#5527)
- * creates a receive-overpayment bank transaction under it too.
+ * Spend Money, Receive Money and bank transfers: Xero documents this scope
+ * for its BankTransactions and BankTransfers endpoints (#4997; the sandbox
+ * capture in docs/TESTING.md confirms it). The member's-own-money receipt
+ * (#5527) creates a receive-overpayment bank transaction, expected under it
+ * too.
  */
 export const XERO_BANK_TRANSACTIONS_OAUTH_SCOPE = "accounting.banktransactions";
 

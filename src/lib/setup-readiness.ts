@@ -1843,6 +1843,7 @@ function buildOperationalXeroCheck(
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
         "Credentials are stored in-app (encrypted); no XERO_* env vars are used.",
         ...legacyDetails,
+        ...(missingScopesSentence && currencyMismatchSentence ? [currencyMismatchSentence] : []), // #4997: not lost behind the reconnect
         !db
           ? "Database connection state not checked."
           : needsReentry

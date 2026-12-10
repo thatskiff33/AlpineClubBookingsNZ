@@ -2144,12 +2144,13 @@ describe("setup-readiness Xero scopes the connection lacks (#4997)", () => {
     }
   });
 
-  const readinessWith = (database: Partial<SetupDatabaseSnapshot>) =>
+  const readinessWith = (database: Partial<SetupDatabaseSnapshot>, xeroBaseCurrency?: string) =>
     buildSetupReadiness({
       env: baseEnv,
       configDir: makeConfigDir(),
       database: { ...completeDatabase, ...database },
       now: new Date("2026-05-18T00:00:00.000Z"),
+      ...(xeroBaseCurrency === undefined ? {} : { xeroBaseCurrency }),
     });
 
   it("asks for a reconnect, naming the missing scope, and blocks nothing", () => {
@@ -2158,6 +2159,14 @@ describe("setup-readiness Xero scopes the connection lacks (#4997)", () => {
     expect(step?.status).toBe("warning");
     expect(step?.message).toMatch(/^Reconnect Xero: this connection was made before the app asked for accounting\.banktransactions,/);
     expect(readiness.summary.blocked).toBe(0);
+  });
+
+  it("keeps a base-currency warning in the details when the reconnect takes the message", () => {
+    const step = findStep(readinessWith({
+      operationalXeroMissingScopes: ["accounting.banktransactions"], clubFormatCurrencyCode: "AUD", clubChargeCurrencyCode: "AUD",
+    }, "NZD"), "xero-operational");
+    expect(step?.message).toMatch(/^Reconnect Xero:/);
+    expect(step?.details.join(" ")).toMatch(/base currency is NZD/);
   });
 
   it.each([

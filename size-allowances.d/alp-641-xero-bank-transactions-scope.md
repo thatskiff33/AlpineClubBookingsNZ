@@ -7,7 +7,7 @@ is the one snapshot field, its use in the step's status and message, and one
 import.
 
 file: src/lib/setup-readiness.ts
-lines: 2084
+lines: 2085
 reason: the Operational Xero step's status and message are one ternary chain
   in this file, and the new warning has to sit in that order (ahead of the
   currency warning). Lifting the step out of the file is a refactor of every

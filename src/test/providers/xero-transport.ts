@@ -134,7 +134,7 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
   // #4997: bank transfers as Xero lists them.
   const bankTransferWire = (t: Snapshot["bankTransfers"][number]) => ({
     BankTransferID: t.bankTransferID, FromBankAccount: { Code: t.fromBankAccountCode }, ToBankAccount: { Code: t.toBankAccountCode },
-    Amount: t.amountCents / 100, Date: t.date, Reference: t.reference,
+    Amount: t.amountCents / 100, Date: t.date, Reference: t.reference, Status: t.status,
     FromBankTransactionID: t.fromBankTransactionID, ToBankTransactionID: t.toBankTransactionID,
     FromIsReconciled: false, ToIsReconciled: false, CurrencyRate: 1,
   });
@@ -151,14 +151,16 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
       const input = one(body.bankTransactions);
       const type = String(input.type);
       if (type === "SPEND" || type === "RECEIVE") {
-        // #4997: Spend Money and Receive Money.
+        // #4997: Spend Money and Receive Money. The lines are read (and an
+        // unknown tax type refused) before anything is written, as Xero does.
+        const stored = withLineTax(ObjectSerializer.serialize(input, "BankTransaction"), takeRecalculate());
         const transaction = fake.createSpendReceiveTransaction(key(idempotencyKey), {
           type, contactID: input.contact?.contactID ?? "", bankAccountCode: input.bankAccount?.code ?? "",
           totalCents: linesTotalCents(input), date: String(input.date ?? ""), reference: input.reference ?? "",
+          lines: ObjectSerializer.serialize(input.lineItems, "Array<LineItem>"),
         });
-        const recalculate = takeRecalculate();
         // A replay returns the original document, so only the first request's lines are kept.
-        if (!spendReceiveInputs.has(transaction.bankTransactionID)) spendReceiveInputs.set(transaction.bankTransactionID, withLineTax(ObjectSerializer.serialize(input, "BankTransaction"), recalculate));
+        if (!spendReceiveInputs.has(transaction.bankTransactionID)) spendReceiveInputs.set(transaction.bankTransactionID, stored);
         return { BankTransactions: [spendReceiveWire(transaction)] };
       }
       if (type !== "RECEIVE-OVERPAYMENT") throw new Error("Only receive-overpayment, spend and receive bank transactions are modelled");
@@ -179,8 +181,9 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
       });
       return { BankTransfers: [bankTransferWire(transfer)] };
     }, "createBankTransfer"),
-    getBankTransfers: (...[, , where]: Args<"getBankTransfers">) =>
-      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(referenceWhere(where)) })),
+    // Xero leaves a deleted transfer out unless `includeDeleted` asks for it.
+    getBankTransfers: (...[, , where, , includeDeleted]: Args<"getBankTransfers">) =>
+      call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(referenceWhere(where)).filter(t => includeDeleted || t.Status !== "DELETED") })),
     getBankTransfer: (...[, id]: Args<"getBankTransfer">) =>
       call("BankTransfers", () => ({ BankTransfers: bankTransfers().filter(t => t.BankTransferID === id) })),
   } satisfies Partial<Record<keyof Api, unknown>>;

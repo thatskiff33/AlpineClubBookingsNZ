@@ -90,6 +90,15 @@ describe("Spend Money and Receive Money", () => {
     expect(fake.snapshot().spendReceiveTransactions).toHaveLength(1);
   });
 
+  it("is refused when the same key comes back with other lines, and an unknown tax type writes nothing", async () => {
+    await createXeroSpendReceive(fee(), write("key-1"));
+    const line = fee().lines[0];
+    await expect(createXeroSpendReceive(fee({ lines: [{ ...line, taxType: "NONE", taxAmountCents: 0 }] }), write("key-1"))).rejects.toThrow(/different parameters/);
+    await expect(createXeroSpendReceive(fee({ reference: "txn_fee_9 2026-11-03", lines: [{ ...line, taxType: "BOGUS" }] }), write("key-2"))).rejects.toThrow();
+    expect(fake.snapshot().spendReceiveTransactions).toHaveLength(1);
+    expect(await findXeroSpendReceiveByReference("txn_fee_9 2026-11-03", read)).toEqual([]);
+  });
+
   it("is refused, not re-dated, when the same key comes back with another date", async () => {
     await createXeroSpendReceive(fee(), write("key-1"));
     const error = await caught(createXeroSpendReceive(fee({ date: "2026-11-04" }), write("key-1")));
@@ -116,6 +125,8 @@ describe("Spend Money and Receive Money", () => {
       fee({ lines: [{ ...line, amountCents: 3.5 }] }),
       fee({ lines: [{ ...line, taxType: " " }] }),
       fee({ reference: 'txn "quoted"' }),
+      fee({ reference: "txn_fee_1 2026-11-03 " }),
+      fee({ reference: "txn_fee_1\n2026-11-03" }),
       fee({ reference: "x".repeat(256) }),
       fee({ date: "2026-11-31" }),
     ]) {
@@ -188,5 +199,11 @@ describe("lookups by exact reference", () => {
     expect((await findXeroSpendReceiveByReference("txn_fee_1 2026-11-03", read)).map((r) => r.bankTransactionId)).toEqual([spent.bankTransactionId]);
     expect((await findXeroBankTransfersByReference("po_1 2026-11-05", read)).map((r) => r.bankTransferId)).toEqual([moved.bankTransferId]);
     expect(await findXeroBankTransfersByReference("po_1 2026-11-06", read)).toEqual([]);
+  });
+
+  it("still finds a transfer the treasurer deleted in Xero, marked deleted, so it is never taken for one not made", async () => {
+    const moved = await createXeroBankTransfer(payout(), write("payout"));
+    fake.deleteBankTransfer(moved.bankTransferId);
+    expect(await findXeroBankTransfersByReference("po_1 2026-11-05", read)).toEqual([expect.objectContaining({ bankTransferId: moved.bankTransferId, status: "DELETED" })]);
   });
 });

@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None. This is PR 1 of the two #4997's build plan names ("the Xero bank-transaction wrapper, fakes and scope. Nothing sends."), built to that plan; PR 2, the poster, follows as its own pull request. Recorded for review, not an owner decision: the lock-refusal recogniser reuses `isLockedPeriodRefusal` and `isXeroValidationRefusal` from `xero-cash-credit-refusal.ts` and `responseProvesXeroRefusedCreate` from `xero-json.ts` rather than adding a fourth lock-wording regex. The granted-scope check reads the access token's `scope` claim, which the owner's sandbox capture is asked to confirm (`docs/TESTING.md`).
+None. This is PR 1 of the two #4997's build plan names ("the Xero bank-transaction wrapper, fakes and scope. Nothing sends."), built to that plan; PR 2, the poster, follows as its own pull request. Recorded for review, not an owner decision: the lock-refusal recogniser reuses `isLockedPeriodRefusal` and `isXeroValidationRefusal` from `xero-cash-credit-refusal.ts` and `responseProvesXeroRefusedCreate` from `xero-json.ts` rather than adding a fourth lock-wording regex. A reference searched for exactly goes through the new `xero-where.ts`; the two older lookups with their own copy of that rule (`xero-credit-note-correction.ts`, `bank-refund-void-answer.ts`) and the three with none are left as they are, and the own-money receipt (#5527) keeps its own bank-transaction reader: moving them is outside this issue. The granted-scope check reads the access token's `scope` claim, which the owner's sandbox capture is asked to confirm (`docs/TESTING.md`).
 
 ## Concurrency And Lock Impact
 

@@ -2,31 +2,40 @@
  * THE ONE XERO WRAPPER FOR SPEND MONEY, RECEIVE MONEY AND BANK TRANSFERS
  * (#4997, PR 1 of 2; `INV-SSOT-001`).
  *
- * Money that moves without an invoice: a Spend Money or Receive Money bank
- * transaction coded to an account, and a transfer between two of the
- * organisation's bank accounts. The Stripe fee and payout poster (#4997 PR 2)
- * and the Receive Money for Stripe payments the app did not create (#4621)
- * both send through here; neither writes a second wrapper.
+ * A Spend Money or Receive Money bank transaction coded to an account, and a
+ * transfer between two of the organisation's bank accounts. The Stripe fee
+ * and payout poster (#4997 PR 2) and the Receive Money for Stripe payments the
+ * app did not create (#4621) both send through here; neither writes a second
+ * wrapper. The member's-own-money receipt (#5527), a receive-overpayment bank
+ * transaction, predates this and keeps its own reader in
+ * `xero-own-money-overpayment.ts`.
  *
  * Every call goes through `callXeroApi`, so the environment write gate, the
  * metered usage row and `withXeroRetry` apply. Nothing here runs inside a
  * database transaction, and nothing here decides a date, a key or an amount:
- * the caller passes them, already worked out from its evidence.
+ * the caller passes them, already worked out from its evidence. A create is
+ * not checked against Xero first: a caller that may already have sent one
+ * looks it up by reference itself.
  *
  * A create is sent under the caller's idempotency key. Xero replays the first
  * answer to a repeated key for its window (`INV-INT-014`), so a lost reply is
  * retried under the same key and the same body. A caller that must change the
  * body (a fee re-dated after a lock refusal) changes the key with it.
  *
- * `XeroPeriodLockedRefusal` is thrown only when Xero DEFINITELY refused the
- * create for a locked period and created nothing: a 4xx validation refusal,
- * in Xero's lock wording, with no earlier try in the same call unanswered
+ * `XeroPeriodLockedRefusal` is thrown only when Xero DEFINITELY refused THIS
+ * request for a locked period: a 400 validation refusal, in Xero's lock
+ * wording, with no earlier try in the same call unanswered
  * (`responseProvesXeroRefusedCreate`). Anything less certain is rethrown as
- * Xero gave it, so the caller retries with the same key and date.
+ * Xero gave it, so the caller retries with the same key and date. It proves
+ * nothing about an EARLIER call under the same key: once Xero's key window
+ * has passed, a resent key is a new request, and a document an unanswered
+ * earlier call created can stand while this one is refused. So a caller that
+ * re-dates after this refusal first looks the document up by its reference
+ * whenever an earlier attempt went unanswered.
  *
  * A lookup matches a document by its exact reference only, never by amount
- * or date (design section 7: "Missing external identity is a conflict to
- * resolve, not amount-based adoption").
+ * or date (`docs/design/member-money-ledger.md` section 7: "Missing external
+ * identity is a conflict to resolve, not amount-based adoption").
  */
 import { BankTransaction, BankTransfer, LineAmountTypes } from "xero-node";
 import { isCalendarDate } from "@/lib/club-time";
@@ -35,11 +44,12 @@ import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { isLockedPeriodRefusal, isXeroValidationRefusal, xeroRefusalReason } from "@/lib/xero-cash-credit-refusal";
 import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
+import { xeroWhereEquals, xeroWhereValueProblem } from "@/lib/xero-where";
 
 const BANK_TRANSACTION = "BANK_TRANSACTION";
 const BANK_TRANSFER = "BANK_TRANSFER";
 
-/** Xero's reference field limit; the sandbox capture confirms it for transfers (docs/TESTING.md). */
+/** Xero's documented reference limit for a bank transaction; unverified for a transfer until the sandbox capture (docs/TESTING.md). */
 export const XERO_BANK_REFERENCE_MAX_LENGTH = 255;
 
 /** Spend Money takes money out of the bank account; Receive Money puts it in. */
@@ -100,6 +110,8 @@ export interface XeroSpendReceiveRecord {
 /** A bank transfer as Xero holds it. */
 export interface XeroBankTransferRecord {
   bankTransferId: string;
+  /** AUTHORISED, or DELETED once removed in Xero; "" when Xero sent none. */
+  status: string;
   fromBankAccountCode: string | null;
   toBankAccountCode: string | null;
   amountCents: number | null;
@@ -110,8 +122,11 @@ export interface XeroBankTransferRecord {
 }
 
 /**
- * Xero definitely refused a create because its date is in a locked period,
- * and created nothing. `cause` is Xero's own error.
+ * Xero definitely refused this request because its date is in a locked
+ * period, and this request created nothing. `cause` is Xero's own error; it
+ * is not enumerable, so a caller that stores the failure records this
+ * refusal's own fields rather than relying on a generic classifier to find
+ * Xero's status inside it.
  */
 export class XeroPeriodLockedRefusal extends Error {
   override readonly name = "XeroPeriodLockedRefusal";
@@ -126,7 +141,7 @@ export class XeroPeriodLockedRefusal extends Error {
 
 /**
  * Whether a thrown Xero error proves a lock-date refusal that created
- * nothing. Shape first (a 4xx validation refusal with no unanswered earlier
+ * nothing. Shape first (a 400 validation refusal with no unanswered earlier
  * try), then Xero's lock wording; the wording alone never counts.
  */
 export function isDefiniteXeroPeriodLockRefusal(error: unknown): boolean {
@@ -141,11 +156,11 @@ function assertText(value: string, what: string): void {
   if (!value.trim()) throw new Error(`${what} is required.`);
 }
 
-/** A reference is matched exactly in a `where` clause, so it may not hold a quote or a backslash. */
+/** A reference is later searched for exactly, so it must be one `xeroWhereEquals` accepts. */
 function assertReference(reference: string): void {
-  assertText(reference, "A Xero reference");
+  const problem = xeroWhereValueProblem(reference);
+  if (problem) throw new Error(`A Xero reference cannot be used: ${problem}.`);
   if (reference.length > XERO_BANK_REFERENCE_MAX_LENGTH) throw new Error(`A Xero reference is at most ${XERO_BANK_REFERENCE_MAX_LENGTH} characters.`);
-  if (/["\\]/.test(reference)) throw new Error("A Xero reference may not hold a quote or a backslash.");
 }
 
 function assertDate(date: string): void {
@@ -233,6 +248,7 @@ function readTransfer(raw: BankTransfer | undefined): XeroBankTransferRecord | n
   if (!raw?.bankTransferID) return null;
   return {
     bankTransferId: raw.bankTransferID,
+    status: String(raw.status ?? ""),
     fromBankAccountCode: raw.fromBankAccount?.code ?? null,
     toBankAccountCode: raw.toBankAccount?.code ?? null,
     amountCents: providerAmountToCents(raw.amount),
@@ -306,7 +322,7 @@ export async function findXeroSpendReceiveByReference(
   assertReference(reference);
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
-    () => xero.accountingApi.getBankTransactions(tenantId, undefined, `Reference=="${reference}"`),
+    () => xero.accountingApi.getBankTransactions(tenantId, undefined, xeroWhereEquals("Reference", reference)),
     { operation: "getBankTransactions", resourceType: BANK_TRANSACTION, workflow: read.workflow, context: `find bank transaction (${reference})` },
   );
   const listed = response.body.bankTransactions;
@@ -319,7 +335,11 @@ export async function findXeroSpendReceiveByReference(
   });
 }
 
-/** Every bank transfer Xero holds with exactly this reference. */
+/**
+ * Every bank transfer Xero holds with exactly this reference, deleted ones
+ * included (`includeDeleted`), so a transfer removed in Xero is seen, not
+ * taken for one never made.
+ */
 export async function findXeroBankTransfersByReference(
   reference: string,
   read: { workflow: string },
@@ -327,7 +347,7 @@ export async function findXeroBankTransfersByReference(
   assertReference(reference);
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
-    () => xero.accountingApi.getBankTransfers(tenantId, undefined, `Reference=="${reference}"`),
+    () => xero.accountingApi.getBankTransfers(tenantId, undefined, xeroWhereEquals("Reference", reference), undefined, true),
     { operation: "getBankTransfers", resourceType: BANK_TRANSFER, workflow: read.workflow, context: `find bank transfer (${reference})` },
   );
   const listed = response.body.bankTransfers;
