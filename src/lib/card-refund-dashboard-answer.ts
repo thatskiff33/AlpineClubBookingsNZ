@@ -28,7 +28,7 @@ export type DashboardRefundView = {
 export type DashboardDebtSlice = {
   index: number;
   amountCents: number;
-  /** The charge's transaction id, or a group child key on an organiser plan. */
+  /** The charge's transaction id. */
   paymentTransactionId: string;
   markedRefundId?: string;
 };

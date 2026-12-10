@@ -543,7 +543,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "answerDashboardRefund#1",
     tier: "GLOBAL",
     reason:
-      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1); without it an answer and a per-joiner Paid another way close could both count one refund. First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. No money, no Xero row and no provider call. No new advisory key.",
+      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. No money, no Xero row and no provider call. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
