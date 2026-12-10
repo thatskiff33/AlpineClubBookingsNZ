@@ -171,12 +171,21 @@ describe("admin areas at their hub addresses (#4813)", () => {
  * breaks folded, because a wrapped path is the one a substitution misses.
  */
 const GUIDES = path.join(DOCS, "guides");
-const guides = fs
-  .readdirSync(GUIDES)
-  .filter((name) => name.endsWith(".md"))
-  .map((name) => ({ name, text: read(`guides/${name}`).replace(/\s+/g, " ") }));
+const operatorDocs = [
+  ...fs.readdirSync(GUIDES).filter((name) => name.endsWith(".md")).map((name) => `docs/guides/${name}`),
+  "docs/COVERAGE_MATRIX.md",
+  "docs/UX_FLOW_MAP.md",
+  "README.md",
+  "CONFIGURATION.md",
+  "docs/IMPLEMENTATION_GUIDE.md",
+  "docs/PRODUCTION_UPGRADE_RUNBOOK.md",
+  "docs/config-transfer/README.md",
+  "docs/MAINTENANCE.md",
+  "docs/adopters/configure-or-fork.md",
+  "docs/SECURITY.md",
+].map((name) => ({ name, text: fs.readFileSync(name, "utf8").replace(/\s+/g, " ") }));
 
-const ARROW = String.raw`\s*(?:→|->)\s*`;
+const ARROW = String.raw`\s*(?:→|->| > )\s*`;
 const byLength = (labels: readonly string[]) => [...labels].sort((a, b) => b.length - a.length);
 const startsWithLabel = (text: string, labels: readonly string[]) =>
   byLength(labels).find((label) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text));
@@ -196,7 +205,7 @@ function menuPathFault(after: string): string | undefined {
 
 describe("operator guides' admin menu paths (#4813)", () => {
   it("start every Admin → path with a hub and one of that hub's pages", () => {
-    const faults = guides.flatMap(({ name, text }) =>
+    const faults = operatorDocs.flatMap(({ name, text }) =>
       [...text.matchAll(new RegExp(`Admin${ARROW}`, "g"))].flatMap((match) => {
         const fault = menuPathFault(text.slice((match.index ?? 0) + match[0].length));
         return fault ? [`${name}: ${fault}`] : [];
@@ -207,7 +216,7 @@ describe("operator guides' admin menu paths (#4813)", () => {
 
   it("give each address the hub and page labels the registry gives it", () => {
     const pageAt = new Map(ADMIN_PAGES.map((page) => [page.hubPath, page]));
-    const lines = guides.flatMap(({ name, text }) =>
+    const lines = operatorDocs.flatMap(({ name, text }) =>
       [...text.matchAll(/\*\*Admin\s*(?:→|->)\s*([^*]+?)\*\*[\s,(]*`(\/admin\/[^`?#\s]*)/g)].map(
         (match) => ({ name, labels: match[1].split(/\s*(?:→|->)\s*/), address: match[2] }),
       ),

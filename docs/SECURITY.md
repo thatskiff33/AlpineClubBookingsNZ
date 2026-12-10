@@ -24,7 +24,7 @@ solve it by filtering CSS selectors, and do not move the secret to `data-*`,
 ### Context
 
 `buildClubThemeCss()` is the only build that appends the club's `rawCss` from
-Admin > Site Appearance, and its output reaches a page document in **three**
+Admin → Website → Site Appearance & Content, and its output reaches a page document in **three**
 places, enumerated in
 [`SECURITY-ATTACK-SURFACE.md`](SECURITY-ATTACK-SURFACE.md) → "Admin Raw CSS on
 the public site": the website chrome (the `(website)` and `(website-dynamic)`
@@ -120,8 +120,7 @@ Audience: Operator, Developer, Adopter.
 The [personal-data retention schedule](PRIVACY_RETENTION.md) covers every
 Prisma model that holds personal data, including indirect member links and
 settings' officer attribution. The three new cleanup jobs ship OFF; review the
-candidates and configured periods before enabling them in Admin → Privacy
-retention (`/admin/privacy-retention`).
+candidates and configured periods before enabling them in Admin → Club settings → Privacy & Retention (`/admin/settings/privacy-retention`).
 
 Sentry Replay is an explicit club opt-in and defaults OFF. Before enabling it,
 the club's privacy notice must **name Sentry Replay** and explain the recording
@@ -398,7 +397,7 @@ allow HTTPS to `api.pwnedpasswords.com`
 ([`CONFIGURATION.md`](../CONFIGURATION.md#outbound-network-access)).
 
 **Club setting.** On by default. A Support & System editor can switch it off
-under **Admin → Login & Security → Password policy** ("Refuse passwords found
+under **Admin → Club settings → Login & Security → Password policy** ("Refuse passwords found
 in public data breaches"); it is saved and audited with the rest of the card
 and travels in a configuration export. Switched off, no request is made.
 
@@ -546,7 +545,7 @@ a fixed time **after sign-in**, however active it is. The rules are
 this section holds the behaviour and the limits.
 
 **The limit.** A club setting, **7 days** by default, any whole number of hours
-from 8 to 720 (30 days). A Support & System editor sets it under **Admin →
+from 8 to 720 (30 days). A Support & System editor sets it under **Admin → Club settings →
 Login & Security → Password policy** ("Sign members out after (hours)"); it is
 saved and audited with the rest of the card, travels in a configuration export,
 and a value outside the range is refused on save. The lodge kiosk account (the
@@ -1072,7 +1071,7 @@ of 1 Nov 2026 on #4456): it lets the auth secret leave the data path entirely.
 A member still holding such codes is told on the sign-in challenge and on their
 profile to generate a new set. Under the ring they are only refused, so an
 instance started without it would accept them;
-`pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup> --retire-legacy-recovery-codes` rewrites each one
+`pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Club settings → Setup> --retire-legacy-recovery-codes` rewrites each one
 so that no release accepts it, and keeps it unused so the notice still shows
 ([`TOKEN_HASHING.md`](TOKEN_HASHING.md#keyed-code-hashes-and-the-data-encryption-key-ring-4456)).
 
@@ -1089,8 +1088,8 @@ a refresh that has spent its token at Xero always saves the new one
 It prints counts and key ids only: an unexpected error is reported by its class
 and code, because a database error's message can echo the row it failed on.
 Because its ring comes from its own environment (and `.env` fills anything not
-exported), a run that writes needs `--expect-fingerprint`, copied from Admin →
-Setup's fingerprint of the app's current key in the browser, and refuses unless
+exported), a run that writes needs `--expect-fingerprint`, copied from the Data Encryption Key card in Admin →
+Club settings → Setup, and refuses unless
 its own target key has it; this also stops a stale ring whose first key is an
 older one from moving rows back. Only the running app's page shows that
 fingerprint: `setup:check` reads the same shell environment as the command, so

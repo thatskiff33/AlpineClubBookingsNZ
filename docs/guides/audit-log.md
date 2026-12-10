@@ -1016,7 +1016,7 @@ that went, and **neither records anything about what the picture showed**.
 | `issue_report.screenshot_withheld` | Each time an officer OPENS a report and is refused an admin-taken screenshot. Resolving or reopening a report is not a view and is not recorded as one, exactly as before this change | Who was refused, which report, and a fixed reason. Severity **important**, so a run of them is easy to spot |
 
 Both are `privacy`, matching every other issue-report event. **Be clear about
-what that does and does not do.** Anyone who can open Admin > Audit Log reads
+what that does and does not do.** Anyone who can open Admin → Help & system → Audit Log reads
 these rows in full — that screen is a support-area surface with no
 per-category filter, so `privacy` withholds nothing from a support-only
 officer there. What the category decides is which AI Diagnostics correlation

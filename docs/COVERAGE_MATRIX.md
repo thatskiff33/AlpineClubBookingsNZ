@@ -92,7 +92,7 @@ For what an officer sees and does on each screen, use the
 | `committee` | membership | Members | `ARCHITECTURE.md` (committee roles/assignments) | [guide](guides/committee.md) | 2 |
 | `communications` | membership | Messages & email | `src/lib/email-message-registry.ts` | [guide](guides/communications.md) | 4 |
 | `config-transfer` | support | Club settings | `config-transfer/README.md` (planned feature) | [guide](guides/config-transfer.md) | 4 |
-| `dashboard` | overview | Home | `ARCHITECTURE.md` (Needs Attention / badges) | [guide](guides/dashboard.md) | 4 |
+| `dashboard` | overview | Home | `ARCHITECTURE.md` (hub queue counts) | [guide](guides/dashboard.md) | 4 |
 | `message-board` | membership | Messages & email | `multi-lodge/lodge-scoping-contract.md` (club-wide scoping, D-C1) | [guide](guides/message-board.md) | — (commsPortal module, off by default) |
 | `messages` | overview | Messages & email | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
 | `notices` | membership | Messages & email | `src/lib/notices.ts` (audience resolution + visibility predicate) | [guide](guides/member-notices.md) | 5 |
@@ -207,11 +207,8 @@ the [Booking Requests](guides/booking-requests.md) guide rather than given their
 own page: `booking-approvals` redirects to Booking Requests' approvals tab
 (`/admin/booking-requests?tab=approvals` while the hub switch is off)
 and `booking-change-requests` to `?tab=changes`. Their matrix rows link to that
-guide with the redirect noted. `seasons` has **no direct sidebar entry** (ADR-005)
-— it is reached from **Fees → Hut Fees** or the lodge hub, and the
-[Seasons](guides/seasons.md) guide documents that navigation. `booking-messages`
-is edited under the **support** permission area (via Notifications & Email /
-Bookings Setup), not bookings, even though it belongs to the bookings cluster.
+guide with the redirect noted. Find [Seasons](guides/seasons.md) at **Admin → Fees & booking rules → Seasons**.
+**Admin → Messages & email → Booking Messages** requires support edit, not bookings edit.
 
 ### Batch 2 route realities (#2050)
 
@@ -238,45 +235,15 @@ page, matching the batch-1 pattern:
   section of `health`. The first two were areas of their own and have no row
   now; the Family Suggestions guide stays, linked from the `family-groups` row.
 
-Several batch-2 areas have **no direct sidebar entry**: `membership-types`,
-`member-fields`, and `subscription-lockout` are reached from the **Membership &
-Members** hub (`/admin/membership-setup`) and their guides open with the hub nav
-path; `lockers` is lodge-scoped (ADR-005), reached from the lodge configuration
-hub's **Lockers** card, and its guide correctly opens route-first (the
-`seasons.md` precedent — there is no clean `Admin → X` path without first
-picking a lodge; the lodge hub hides that card from an admin without membership
-access, since `/admin/lockers` is a membership page, #4581). Note also that
-`subscription-lockout`'s page admission is the **membership** area, matching its
-API, even though its settings span membership/finance/bookings (#4581) — the
-guide documents this. `fees` sits under both **bookings** and **finance**: its admission is OR
-(bookings *or* finance view), and it self-gates editing per section (hut fees need
-bookings edit; joining/annual/family fees need finance edit). The `subscription-lockout`
-page's own route is **membership**, but it embeds membership, finance, and (read-only)
-bookings settings — the Batch column tracks the finance grouping used for #2050
-delivery.
+**Admin → Lodge → Lockers** is lodge-scoped and requires membership access.
+**Admin → Members → Subscription Lockout** also requires membership access,
+even though the page includes finance and read-only bookings settings.
 
 ### Batch 3 route realities (#2050)
 
-Batch 3 (lodge operations) mixes direct sidebar pages, lodge-scoped hub-card
-pages, and a feature-gated display cluster; the guides document the reality:
-
-- **The Lodge Operations sidebar section owns six pages** with direct sidebar
-  entries, so their guides open with the canonical line: `hut-leaders`, `roster`,
-  `lodge` (**Lodge Kiosk**), `work-parties`, `lodge-instructions`, and
-  `maintenance-reports` (**Lodge Maintenance**) (**Admin → Lodge Operations →
-  …**). The Lobby Display hub also lives in this section but opens its own cluster.
-- **`chores` has no sidebar entry, and opens route-first** (the
-  `lockers`/`seasons`/`rooms-beds` lodge-scoped precedent). It is lodge-scoped
-  (ADR-005) with no clean `Admin → X` click path — there is no direct sidebar
-  entry — so its guide leads with `/admin/chores` and then gives the lodge
-  configuration hub's **Chores** card as the way in (`Admin → Setup &
-  Configuration → Lodges → a lodge → Chores`).
-- **`rooms-beds` opens route-first** (the `lockers`/`seasons` lodge-scoped
-  precedent): it is reached from the lodge hub's **Rooms & Beds** card and from
-  **Bookings Setup**. Note the permission split — the page sits in the **Lodge**
-  nav area, but its data flows through the bed-allocation APIs, which enforce the
-  **bookings** area, so editing rooms/beds needs **bookings edit** (a `#1548`
-  precedent the guide calls out), not lodge edit.
+- Open **Admin → Lodge → Chores** or **Admin → Lodge → Rooms & Beds** for the
+  selected lodge. Editing rooms and beds requires bookings edit, not lodge edit:
+  the bed-allocation APIs enforce the bookings permission.
 - **`lodges` gets its own operator guide *and* keeps the multi-lodge feature
   hub.** The guide covers the properties list, identity fields, deactivation
   pre-flight, and the per-lodge configuration hub; it extends, not duplicates, the
@@ -315,20 +282,9 @@ pages, and a feature-gated display cluster; the guides document the reality:
 Batch 4 (comms, content & support platform) has several hub-and-spoke and
 feature-gated surfaces; the guides document the reality:
 
-- **Two content/comms hubs own most of the spoke pages.** The
-  [Site Appearance & Content](guides/appearance.md) hub (`/admin/appearance`) and
-  the [Notifications & Email](guides/notifications.md) hub (`/admin/notifications`)
-  are the only two with a direct sidebar entry. Their spoke pages have **no
-  sidebar entry** and are reached from a hub card, so those guides open
-  **hub-path-first** — the canonical convention: the full click path through the
-  hub (`Admin → Setup & Configuration → Site Appearance & Content → …` /
-  `Admin → Setup & Configuration → Notifications & Email → …`): `site-style`,
-  `site-content`, `page-content`,
-  `site-banners`, `mountain-conditions`, `image-manager` (content hub) and
-  `notification-rules`, `notification-recipients`, `email-messages`
-  (notifications hub). The notifications hub also cards to `booking-messages`
-  (batch 1) and to the cancellation settings, the Settings tab of
-  `membership-cancellations` (batch 2), which keep their own guides.
+- The **Website** hub contains the site appearance and content pages. The
+  **Messages & email** hub contains the notification rules, recipients and email
+  messages. The Hub column lists each page under its menu label.
 - **`appearance/identity` is folded** into the [appearance](guides/appearance.md)
   guide (the Club Identity sub-page) rather than given its own row — the matrix
   row notes it.
@@ -342,8 +298,7 @@ feature-gated surfaces; the guides document the reality:
   `communications` defaults **on** in the seed; `mountain-conditions` is gated
   by `skifieldWhakapapa`, which a fresh install leaves off and the E2E prepare
   step (`e2e/setup/enable-e2e-modules.ts`) turns on (#4932), so both render and
-  are captured. `communications` lives in the **Members**
-  sidebar section (permission area `membership`), not support.
+  are captured. **Admin → Messages & email → Communications** requires membership access, not support.
 - **`display` stays a feature hub.** The lobby TV display module (`lobbyDisplay`)
   is **off** by default, so `/admin/display` 404s in the seed; rather than a new
   guide it keeps its existing [feature hub](lobby-display/README.md) and
@@ -351,7 +306,7 @@ feature-gated surfaces; the guides document the reality:
 - **`dashboard` and `setup` reuse existing screenshots.** Their captures
   (`admin-dashboard.png`, `admin-setup.png`) were added by the #2049 harness
   foundation, so batch 4 references them without re-capturing.
-- **`access-roles` and `config-transfer` are Full-Admin-only** sidebar entries;
+- **`access-roles` and `config-transfer` are Full-Admin-only** Club settings pages;
   their guides say so.
 
 ### Batch 5 route realities (#2050)
