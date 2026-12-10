@@ -3,7 +3,7 @@ import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
-import { isCancellationCreditRestoreRow } from "../../member-credit-booking-rows";
+import { isCancellationCreditRestoreRow, restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -554,6 +554,8 @@ function classOf(row: CensusRow): CreditRowClass {
  * reason the door would skip it today. A row the door would now post was written without one
  * and is not adopted here: its reason is `unposted grant`. A negative opening row whose grant
  * journal is already reversed is omitted; that movement is the reversal, not a missing credit event.
+ * For M9: before #1636 a booking could carry two restore rows. Restore links are cached per member
+ * and booking, so both read `unposted grant` here, yet the door would refuse the second.
  */
 export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCreditFinding[]> {
   const rows = await db.memberCredit.findMany({
@@ -607,7 +609,7 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   // A pre-marker restore names its booking only as its source, as its writer always has.
-  const restoredFrom = row.restoredFromBookingId ?? row.sourceBookingId;
+  const restoredFrom = restoredBookingIdOf(row);
   if (creditClass === "restore" && restoredFrom) {
     const key = `${row.memberId}\0${restoredFrom}`;
     const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, restoredFrom));

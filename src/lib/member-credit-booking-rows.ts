@@ -125,9 +125,13 @@ export type CreditRestoreEvidence = {
  * member-money census of unrecorded credit rows (`classOf` in
  * `member-money/internal/credit-posting.ts`, #3879).
  *
- * One reader still asks the marker alone, deliberately:
- * `ACCOUNT_CREDIT_DISPOSITION_WHERE` (`stripe-cash-refund-evidence.ts`) - see
- * the stated limit there for why moving it would move money.
+ * Readers that still ask the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
+ * (`stripe-cash-refund-evidence.ts`), deliberately - see the stated limit there
+ * for why moving it would move money; the booking-ledger back-post
+ * (`booking-ledger-back-post.ts`); the organiser child-refund audit
+ * (`organiser-child-refund-audit.ts`); and the booking-ledger projection
+ * census classes (`booking-ledger-projection-census-classes.ts`). Each is its
+ * own change, not made here (#3879).
  */
 export function isCancellationCreditRestoreRow(row: CreditRestoreEvidence): boolean {
   // Present-or-absent, not `!== null`: a row read without the column selected
@@ -137,6 +141,21 @@ export function isCancellationCreditRestoreRow(row: CreditRestoreEvidence): bool
     row.type === CANCELLATION_REFUND_CREDIT_TYPE &&
     (row.description ?? "").startsWith(RESTORED_CREDIT_PREFIX)
   );
+}
+
+/**
+ * WHICH BOOKING DOES THIS RESTORE ROW RESTORE FROM? - for a row
+ * `isCancellationCreditRestoreRow` accepts: the marker, or, for a restore
+ * written before the marker existed, its source booking, as its writer has
+ * always set it. The same rule `cancellationCreditRestoreWhere` below asks as
+ * a query. Reader: the unjournaled-credit census's `skipReasonForRow`
+ * (`member-money/internal/credit-posting.ts`, #3879).
+ */
+export function restoredBookingIdOf(row: {
+  restoredFromBookingId: string | null;
+  sourceBookingId: string | null;
+}): string | null {
+  return row.restoredFromBookingId ?? row.sourceBookingId;
 }
 
 /**

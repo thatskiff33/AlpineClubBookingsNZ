@@ -5,12 +5,15 @@
  * restore dated by the frozen clock, before the 8 Jul 2026 `restoredFromBookingId` marker date, as a
  * `CREDIT_RESTORE` of the restored cents only, linked to the application it gives back. A cash
  * cancellation credit the same day is a grant. A restore row written before the marker existed is
- * classed as a restore by the unjournaled-credit census the later back-post reads (M9), never as a grant.
+ * classed as a restore by the unjournaled-credit census the later back-post reads (M9), never as a grant,
+ * while a pre-marker cash credit on the same booking stays a grant, and a pre-marker restore whose
+ * booking had nothing applied is found through its source booking and reported unrestorable.
  * Ordinary Vitest runs skip the file. It uses the guarded race database.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { storedShortBookingId } from "@/lib/booking-reference";
+import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { CREDIT_RESTORE_LINK_VERSION } from "@/lib/member-money/internal/credit-plan";
 import { releaseBookingJournalForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
@@ -23,6 +26,8 @@ const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const MEMBER_ID = "race-3879-member";
 const LODGE_ID = "race-3879-lodge";
 const BOOKING_ID = "race-3879-booking";
+/** A second booking with no credit applied, so a restore naming it has nothing to link. */
+const BARE_BOOKING_ID = "race-3879-bare-booking";
 const PAYMENT_ID = "race-3879-payment";
 /** Dated by the frozen clock, 1 Jul 2026. */
 const journal = memberMoneyTestContext();
@@ -90,10 +95,12 @@ async function creditEvent(eventKey: string) {
 }
 
 async function clean(): Promise<void> {
-  await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
+  await releaseBookingJournalForTeardown(prisma, [BOOKING_ID, BARE_BOOKING_ID]);
   await releaseMemberJournalsForTeardown(prisma, [MEMBER_ID]);
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
-  await prisma.memberCredit.deleteMany({ where: { OR: [{ memberId: MEMBER_ID }, { sourceBookingId: BOOKING_ID }, { appliedToBookingId: BOOKING_ID }] } });
+  await prisma.memberCredit.deleteMany({
+    where: { OR: [{ memberId: MEMBER_ID }, { sourceBookingId: { in: [BOOKING_ID, BARE_BOOKING_ID] } }, { appliedToBookingId: BOOKING_ID }] },
+  });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
 }
 
@@ -110,12 +117,14 @@ async function clean(): Promise<void> {
       data: { id: MEMBER_ID, email: `${MEMBER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Credit", lastName: "Restore", ageTier: "ADULT" },
     });
     await prisma.lodge.create({ data: { id: LODGE_ID, name: "#3879 Lodge", slug: LODGE_ID } }).catch(() => undefined);
-    await prisma.booking.create({
-      data: {
-        id: BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-08-01T00:00:00.000Z"),
-        checkOut: new Date("2026-08-02T00:00:00.000Z"), status: "CONFIRMED", totalPriceCents: 20_000, finalPriceCents: 20_000,
-      },
-    }).catch(() => undefined);
+    for (const id of [BOOKING_ID, BARE_BOOKING_ID]) {
+      await prisma.booking.create({
+        data: {
+          id, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-08-01T00:00:00.000Z"),
+          checkOut: new Date("2026-08-02T00:00:00.000Z"), status: "CONFIRMED", totalPriceCents: 20_000, finalPriceCents: 20_000,
+        },
+      }).catch(() => undefined);
+    }
     // An application locks the booking's one payment row.
     await prisma.payment.create({ data: { id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: 20_000, status: "PENDING" } }).catch(() => undefined);
   });
@@ -126,7 +135,7 @@ async function clean(): Promise<void> {
     if (!prisma) return;
     await clean();
     await prisma.payment.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await prisma.booking.deleteMany({ where: { id: { in: [BOOKING_ID, BARE_BOOKING_ID] } } });
     await prisma.lodge.deleteMany({ where: { id: LODGE_ID } });
     await prisma.member.deleteMany({ where: { id: MEMBER_ID } });
   });
@@ -140,6 +149,8 @@ async function clean(): Promise<void> {
     const row = await prisma.memberCredit.findUniqueOrThrow({ where: { restoredFromBookingId: BOOKING_ID }, select: { id: true } });
 
     const restore = await creditEvent(memberMoney.memberMoneyEventKeys.creditRestore(row.id));
+    // Posted as a restore only: no grant event for the same row.
+    expect(await creditEvent(memberMoney.memberMoneyEventKeys.credit(row.id))).toBeNull();
     expect(restore?.kind).toBe("CREDIT_RESTORE");
     expect(restore!.effectiveDate.toISOString().slice(0, 10) < MARKER_DAY).toBe(true);
     // Member credit for the restored cents only, on the restore's own new lot.
@@ -155,19 +166,27 @@ async function clean(): Promise<void> {
     expect(await creditEvent(memberMoney.memberMoneyEventKeys.creditRestore(grantId))).toBeNull();
   });
 
-  it("the census classes a restore row written before the marker as a restore the door can post, not a grant", async () => {
+  it("the census classes a restore row written before the marker as a restore, apart from a cash credit the same day", async () => {
     await grantAndApply();
-    // As `restoreCreditFromBooking` wrote it before 8 Jul 2026: no `restoredFromBookingId`.
-    const preMarker = await prisma.memberCredit.create({
+    const preMarkerRow = (bookingId: string, description: string) => prisma.memberCredit.create({
       data: {
-        memberId: MEMBER_ID, amountCents: 600, type: "CANCELLATION_REFUND", sourceBookingId: BOOKING_ID,
-        description: `${RESTORED_CREDIT_PREFIX} ${storedShortBookingId(BOOKING_ID)}`, createdAt: new Date("2026-06-20T00:00:00.000Z"),
+        memberId: MEMBER_ID, amountCents: 600, type: "CANCELLATION_REFUND", sourceBookingId: bookingId,
+        description, createdAt: new Date("2026-06-20T00:00:00.000Z"),
       },
       select: { id: true },
     });
+    // As `restoreCreditFromBooking` wrote it before 8 Jul 2026: no `restoredFromBookingId`.
+    const restore = await preMarkerRow(BOOKING_ID, `${RESTORED_CREDIT_PREFIX} ${storedShortBookingId(BOOKING_ID)}`);
+    // As `createCancellationCredit` wrote a cash cancellation credit for the same booking that day.
+    const cash = await preMarkerRow(BOOKING_ID, cancellationCreditDescription(BOOKING_ID));
+    // A pre-marker restore on a booking with nothing applied: found through its source booking, it has no link.
+    const bare = await preMarkerRow(BARE_BOOKING_ID, `${RESTORED_CREDIT_PREFIX} ${storedShortBookingId(BARE_BOOKING_ID)}`);
 
     const findings = await prisma.$transaction((tx) => memberMoney.listUnjournaledCreditRows(tx));
-    expect(findings.filter((finding) => finding.memberId === MEMBER_ID))
-      .toEqual([{ creditId: preMarker.id, memberId: MEMBER_ID, class: "restore", reason: "unposted grant" }]);
+    const byId = (id: string) => findings.find((finding) => finding.creditId === id);
+    expect(findings.filter((finding) => finding.memberId === MEMBER_ID)).toHaveLength(3);
+    expect(byId(restore.id)).toEqual({ creditId: restore.id, memberId: MEMBER_ID, class: "restore", reason: "unposted grant" });
+    expect(byId(cash.id)).toEqual({ creditId: cash.id, memberId: MEMBER_ID, class: "grant", reason: "unposted grant" });
+    expect(byId(bare.id)).toEqual({ creditId: bare.id, memberId: MEMBER_ID, class: "restore", reason: "unrestorable link" });
   });
 });
