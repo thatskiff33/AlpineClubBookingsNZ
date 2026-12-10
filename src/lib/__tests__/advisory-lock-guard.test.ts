@@ -2847,7 +2847,7 @@ describe("M5c credit writers keep the member credit key before rows, payments an
       "await lockMemberCreditLedger(input.memberId, tx);", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
     const credit = source("src/lib/member-credit.ts");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
-    inOrder(review, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
+    inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
       "await postApprovedAdjustment(tx, journal,"], "adjustment review");
   });
 });

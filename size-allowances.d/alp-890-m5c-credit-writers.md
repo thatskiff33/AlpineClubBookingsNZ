@@ -5,11 +5,11 @@ records, as M5b did. The new doors themselves went to their own module
 (`credit-write-downs.ts`) so `credit-posting.ts` stays within its budget.
 
 file: src/lib/member-credit.ts
-lines: 1403
+lines: 1410
 reason: the approval's journal post (`postApprovedAdjustment`) needs the
   request record and the reserve rows the approval writes in this file, inside
   its transaction. Moving it out would pass the approval's private record type
-  across modules to save 37 lines.
+  across modules to save 44 lines.
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
 lines: 1077

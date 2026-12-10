@@ -1156,6 +1156,14 @@ export async function createAdminAdjustmentRequest(
 }
 
 /**
+ * #4517 (M5c): the review's journal context, resolved before its transaction opens (`INV-LOCK-004`): the one
+ * place this module resolves anything. A rejection posts nothing, so it resolves nothing.
+ */
+async function resolveAdjustmentReviewJournal(decision: "APPROVE" | "REJECT"): Promise<BookingJournalContext | null> {
+  return decision === "APPROVE" ? resolveBookingMoneyPostingContext() : null;
+}
+
+/**
  * #4517 (M5c): post an approved adjustment to the journal. A grant is R11, funded by what the request names:
  * a converted Xero document, the member's own money in its receipt account, or the goodwill account it was
  * granted from. A deduction posts each reserve row from the lots that row came from. A door that cannot take
@@ -1202,8 +1210,7 @@ export async function reviewAdminAdjustmentRequest(
   const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
   // #5527: the receipt account's Xero code, read before the transaction like every settings read.
   const receipt = decision === "APPROVE" ? await readReceiptBeforeApproval(requestId) : null;
-  // #4517 (M5c): the journal's posting context, before the transaction (`INV-LOCK-004`).
-  const journal = decision === "APPROVE" ? await resolveBookingMoneyPostingContext() : null;
+  const journal = await resolveAdjustmentReviewJournal(decision);
 
   const result = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);
