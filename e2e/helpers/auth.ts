@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import * as OTPAuth from "otpauth";
-import { adminHref, adminUrlPattern } from "./admin-url";
+import { adminUrl } from "./admin-url";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./fixtures";
 import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { DEMO_PASSWORD, type Persona } from "./personas";
@@ -345,7 +345,7 @@ export async function signIn(page: Page, persona: Persona): Promise<void> {
   // two-factor-login.spec.ts.) This helper's only caller (auth.setup.ts) just
   // needs a completed sign-in, so asserting her deterministic landing keeps it
   // a real gate.
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+  await expect(page).toHaveURL(adminUrl("dashboard"));
 }
 
 // --- "Confirm it's you" (#4619, #4620) -------------------------------------

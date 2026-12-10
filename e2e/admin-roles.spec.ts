@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "./helpers/accessibility";
 import { getAdminPage } from "@/lib/admin-hubs";
-import { adminHref, adminUrlPattern } from "./helpers/admin-url";
+import { adminHref, adminUrl } from "./helpers/admin-url";
 import { loginPersona } from "./helpers/auth";
 import { relDateOnly, ROLE_PERSONAS } from "./helpers/fixtures";
 
@@ -45,10 +45,10 @@ test("read-only admin views every area but cannot write", async ({
 
   // In-area: every admin area is view-level, so admin pages render.
   await page.goto(adminHref("members"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("members")));
+  await expect(page).toHaveURL(adminUrl("members"));
   await expectSettled(page, membersTable(page));
   await page.goto(adminHref("bookings"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("bookings")));
+  await expect(page).toHaveURL(adminUrl("bookings"));
   await expectSettled(page, heading(page, getAdminPage("bookings").label));
 
   // Since the editable access-roles change (#1184), ADMIN_READONLY carries
@@ -82,12 +82,12 @@ test("booking officer manages bookings but is blocked from content", async ({
 
   // In-area: bookings = edit.
   await page.goto(adminHref("bookings"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("bookings")));
+  await expect(page).toHaveURL(adminUrl("bookings"));
   await expectSettled(page, heading(page, getAdminPage("bookings").label));
 
   // Out-of-area: content = none → redirected to the overview dashboard.
   await page.goto(adminHref("page-content"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+  await expect(page).toHaveURL(adminUrl("dashboard"));
   await expectSettled(page, heading(page, "Admin Dashboard"));
 });
 
@@ -98,12 +98,12 @@ test("membership officer manages members but is blocked from content", async ({
 
   // In-area: membership = edit.
   await page.goto(adminHref("members"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("members")));
+  await expect(page).toHaveURL(adminUrl("members"));
   await expectSettled(page, membersTable(page));
 
   // Out-of-area: content = none → redirected to the overview dashboard.
   await page.goto(adminHref("page-content"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+  await expect(page).toHaveURL(adminUrl("dashboard"));
   await expectSettled(page, heading(page, "Admin Dashboard"));
 });
 
@@ -114,12 +114,12 @@ test("content manager edits content but is blocked from membership", async ({
 
   // In-area: content = edit.
   await page.goto(adminHref("page-content"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("page-content")));
+  await expect(page).toHaveURL(adminUrl("page-content"));
   await expectSettled(page, heading(page, "Page Content"));
 
   // Out-of-area: membership = none, overview = view → redirected to dashboard.
   await page.goto(adminHref("members"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+  await expect(page).toHaveURL(adminUrl("dashboard"));
   await expectSettled(page, heading(page, "Admin Dashboard"));
 });
 
@@ -128,7 +128,7 @@ test("treasurer edits finance but is blocked from content", async ({ page }) => 
 
   // In-area: finance = edit (admin finance pages).
   await page.goto(adminHref("payments"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("payments")));
+  await expect(page).toHaveURL(adminUrl("payments"));
   await expectSettled(page, heading(page, "Payments"));
   // FINANCE_ADMIN is a finance manager, so the /finance workspace is reachable.
   await page.goto("/finance");
@@ -137,7 +137,7 @@ test("treasurer edits finance but is blocked from content", async ({ page }) => 
 
   // Out-of-area: content = none → redirected to the overview dashboard.
   await page.goto(adminHref("page-content"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("dashboard")));
+  await expect(page).toHaveURL(adminUrl("dashboard"));
   await expectSettled(page, heading(page, "Admin Dashboard"));
 });
 
@@ -156,7 +156,7 @@ test("finance-only viewer reaches Subscriptions without member links", async ({
   // FINANCE_USER is the bundled finance-only boundary: it can read this table
   // while each member stays plain text with no local member route.
   await page.goto(adminHref("subscriptions"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("subscriptions")));
+  await expect(page).toHaveURL(adminUrl("subscriptions"));
   await expectSettled(page, page.getByRole("table", { name: "Subscriptions" }));
   await expect(page.locator(`a[href^="${adminHref("members")}/"]`)).toHaveCount(0);
   const incrementalSync = page.getByRole("button", { name: "Incremental Sync" });
@@ -179,7 +179,7 @@ test("finance-only viewer reaches Subscriptions without member links", async ({
   // finance-area /admin/payments), not the member dashboard. The boundary
   // proven: it cannot reach the members area itself.
   await page.goto(adminHref("members"));
-  await expect(page).toHaveURL(adminUrlPattern(adminHref("payments")));
+  await expect(page).toHaveURL(adminUrl("payments"));
   await expectSettled(page, heading(page, "Payments"));
 });
 

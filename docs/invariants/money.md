@@ -1341,7 +1341,8 @@ rows are never restored again. The verifier reports
 `restore_without_application` for an unlinked restore, a link without its
 application, or a booking whose credit returned exceeds what was applied.
 Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,
-`member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`.
+`member-money-credit-restore.realdb.test.ts`, `member-money-credit-plan.test.ts`,
+`member-money-credit-caps.test.ts`.
 
 ## INV-MONEY-056
 
