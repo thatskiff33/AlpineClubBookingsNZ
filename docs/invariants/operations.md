@@ -614,7 +614,7 @@ rules first written here. #2765 extended it with the measured-audience half.
   member self-timeline; `AUDIT_CATEGORY_CORRELATION_DOMAIN` with
   `AUDIT_CORRELATION_DOMAIN_AREAS` for which AI Diagnostics
   correlation entries can return the row and which admin areas that needs;
-  `AUDIT_TIMELINE_CATEGORY_OPTIONS` for which tab of that page surfaces
+  `AUDIT_TIMELINE_CATEGORY_OPTIONS` for which tab of Audit Log surfaces
   it; `FINANCE_AUDIT_CATEGORIES` in
   `src/lib/diagnostics/tools/packs/finance-records.ts` for any move into `payment`
   or `xero` on a `Payment`, `Booking`, `ManualRefundTask` or `MemberSubscription`

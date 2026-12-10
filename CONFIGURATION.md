@@ -2546,7 +2546,7 @@ answers can be wrong and that the question is sent to Anthropic (US). The
 Each conversation is capped to a few exchanges, then offers "Start new chat".
 The admin surface lives at **Admin → Help & system → AI help assistant** (`/admin/system/ai-assistant`),
 reached from the **"AI help assistant"** card on **Admin → Club settings → Integrations** or the
-sidebar item under *Monitoring & Support*. That page carries the write-only key
+**Help & system** menu entry. That page carries the write-only key
 field, the monthly spend-cap editor, and a usage panel (month spend vs cap, token
 totals, request/failed counts, per-surface breakdown, and recent failures — no
 question text is ever stored). The whole page 404s while the module is off.

@@ -24,7 +24,7 @@ solve it by filtering CSS selectors, and do not move the secret to `data-*`,
 ### Context
 
 `buildClubThemeCss()` is the only build that appends the club's `rawCss` from
-Admin → Website → Site Appearance & Content, and its output reaches a page document in **three**
+Admin → Website → Site Style, and its output reaches a page document in **three**
 places, enumerated in
 [`SECURITY-ATTACK-SURFACE.md`](SECURITY-ATTACK-SURFACE.md) → "Admin Raw CSS on
 the public site": the website chrome (the `(website)` and `(website-dynamic)`
