@@ -5,8 +5,10 @@ import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
+  deductionLotWhere,
   lotFacts,
   lotRemaining,
+  rowsJournaledByReversal,
   skipped,
   slicesFromLots,
   writeDownReversalSource,
@@ -71,12 +73,6 @@ export type CreditDeductionLots =
   | { kind: "cash"; xeroCashCreditId: string }
   | { kind: "noteless" };
 
-function deductionLotWhere(lots: CreditDeductionLots): Prisma.MemberCreditWhereInput {
-  if (lots.kind === "lot") return { id: lots.creditLotId };
-  if (lots.kind === "cash") return { xeroCashCreditId: lots.xeroCashCreditId };
-  return { xeroCreditNoteId: null, xeroCashCreditId: null };
-}
-
 /**
  * R11 debit (#4517, M5c): one row of an officer's approved deduction, written down from the lots that row
  * names (`CreditDeductionLots`) against its documented counterpart. Skipped when the journal cannot fund it.
@@ -89,7 +85,9 @@ export async function postMemberCreditDeduction(
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
   if (approvalProblems(input.approval)) return skipped("incomplete approval", input.memberCreditId);
-  const drawn = slicesFromLots(await lotFacts(db, input.memberId, deductionLotWhere(input.lots)), input.cents);
+  const { lots } = input;
+  const where = deductionLotWhere(lots.kind === "lot" ? lots.creditLotId : null, lots.kind === "cash" ? lots.xeroCashCreditId : null);
+  const drawn = slicesFromLots(await lotFacts(db, input.memberId, where), input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: "OFFICER", reason: input.reason,
@@ -185,6 +183,7 @@ export async function postMemberCreditOutsideSpendUndo(
 ): Promise<CreditSkipReason | null> {
   const posting = active(context);
   if (!posting || input.cents <= 0) return null;
+  if ((await rowsJournaledByReversal(db, [input.restoreRowId])).has(input.restoreRowId)) return null;
   const lines = await db.memberMoneyLine.findMany({
     where: {
       account: "MEMBER_CREDIT", side: "DEBIT", memberId: input.memberId, creditLotId: input.creditLotId,

@@ -1165,9 +1165,7 @@ async function resolveAdjustmentReviewJournal(decision: "APPROVE" | "REJECT"): P
 
 /**
  * #4517 (M5c): post an approved adjustment to the journal. A grant is R11, funded by what the request names:
- * a converted Xero document, the member's own money in its receipt account, or the goodwill account it was
- * granted from. A deduction posts each reserve row from the lots that row came from. A door that cannot take
- * a row skips it and the approval still commits.
+ * a converted Xero document, the member's receipt account, or goodwill. Deductions draw from the reserved lots.
  */
 async function postApprovedAdjustment(
   tx: Prisma.TransactionClient,

@@ -34,6 +34,7 @@ import type { XeroClient } from "xero-node";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 
@@ -78,6 +79,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   let sequence = 0;
 
   async function clean() {
+    await releaseMemberJournalsForTeardown(db, PEOPLE);
     const lots = (await db.memberCredit.findMany({ where: { memberId: { in: PEOPLE } }, select: { id: true } })).map((row) => row.id);
     await db.xeroObjectLink.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
     await db.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
@@ -316,6 +318,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const finished = await receiptOperation();
     if (action === "withdraw") {
       expect(finished).toMatchObject({ status: "CANCELLED", replayable: false });
+      const entries = await db.memberMoneyLine.findMany({ where: { account: "MEMBER_CREDIT", memberId: MEMBER, creditLotId: lot!.id },
+        select: { side: true, amountCents: true, journal: { select: { reversesJournalId: true, id: true } } } });
+      const grant = entries.find(entry => entry.side === "CREDIT");
+      expect(grant?.amountCents).toBe(CENTS);
+      expect(entries).toHaveLength(2);
+      expect(entries.find(entry => entry.side === "DEBIT")).toMatchObject({ amountCents: CENTS, journal: { reversesJournalId: grant!.journal.id } });
       expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(0);
       expect(fake.snapshot().bankTransactions).toHaveLength(1);
     } else {

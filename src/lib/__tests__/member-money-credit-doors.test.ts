@@ -169,14 +169,14 @@ const db = {
   },
   memberMoneyLine: {
     groupBy: async ({ where }: { where: unknown }) => {
-      const groups = new Map<string, { creditLotId: string | null; side: string; amountCents: number }>();
+      const groups = new Map<string, { memberId: string; creditLotId: string | null; side: string; amountCents: number }>();
       for (const line of state.lines.filter((row) => rowMatches(row, where))) {
-        const key = `${line.creditLotId}|${line.side}`;
-        const group = groups.get(key) ?? { creditLotId: line.creditLotId, side: line.side, amountCents: 0 };
+        const key = `${line.memberId}|${line.creditLotId}|${line.side}`;
+        const group = groups.get(key) ?? { memberId: line.memberId, creditLotId: line.creditLotId, side: line.side, amountCents: 0 };
         group.amountCents += line.amountCents;
         groups.set(key, group);
       }
-      return [...groups.values()].map((group) => ({ creditLotId: group.creditLotId, side: group.side, _sum: { amountCents: group.amountCents } }));
+      return [...groups.values()].map((group) => ({ memberId: group.memberId, creditLotId: group.creditLotId, side: group.side, _sum: { amountCents: group.amountCents } }));
     },
     findMany: async ({ where }: { where: unknown }) => state.writeDowns.filter((line) => rowMatches(line, where)),
   },
@@ -424,7 +424,7 @@ describe("the unjournaled credit census", () => {
       credit({ id: "grant-plain", memberId: "m1", amountCents: 100, type: "CANCELLATION_REFUND" }),
       credit({ id: "apply-none", memberId: "m1", amountCents: -100, type: "BOOKING_APPLIED", appliedToBookingId: "b-none" }),
       credit({ id: "later", memberId: "m1", amountCents: 100, type: "ADMIN_ADJUSTMENT" }),
-      credit({ id: "deducted", memberId: "m1", amountCents: -100_000, type: "ADMIN_ADJUSTMENT", requestedById: "officer-1", approvedById: "treasurer-1" }),
+      credit({ id: "deducted", memberId: "m1", amountCents: -100_000, type: "ADMIN_ADJUSTMENT", requestedById: "officer-1", approvedById: "treasurer-1", description: "Approved deduction" }),
       credit({ id: "cancelled", memberId: "m1", amountCents: 70, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1" }),
       credit({ id: "undone", memberId: "m1", amountCents: 60, type: "ADMIN_ADJUSTMENT", outsideSpendConvergedAt: new Date("2026-07-01T00:00:00.000Z") }),
       credit({ id: "reversed-by-link", memberId: "m1", amountCents: 30, type: "ADMIN_ADJUSTMENT", approvedById: "treasurer-1" }),
@@ -464,7 +464,7 @@ describe("the unjournaled credit census", () => {
       ["grant-plain", "grant", "unposted grant"],
       ["apply-none", "application", "no charge obligation"],
       ["later", "officer-grant", "unposted grant"],
-      ["deducted", "write-down", "over remaining"],
+      ["deducted", "write-down", "older unposted lot"],
       ["cancelled", "write-down-reversal", "unposted write-down"],
       ["undone", "write-down-reversal", "unposted write-down"],
       ["zero-applied", "application", "unposted grant"],
@@ -561,6 +561,15 @@ describe("M5c credit doors (#4517)", () => {
     expect(await postMemberCreditOutsideSpendUndo(db, journal, { ...input, cents: 150 })).toBeNull();
     expect(reversed.mock.calls.map(([, , plan]) => plan.reversesJournalId)).toEqual(["new", "new", "old"]);
     expect(reversed.mock.calls[2]![2].source).toEqual({ kind: "CREDIT", id: "restore", version: "reverses:row-old" });
+  });
+
+  it("does not undo another spend of the same amount on replay of a journaled restore row", async () => {
+    state.sourceLinks.push({ sourceKind: "CREDIT", sourceId: "restore", sourceVersion: "reverses:latest" });
+    state.writeDowns.push({ account: "MEMBER_CREDIT", side: "DEBIT", memberId: "m1", creditLotId: "lot", amountCents: 50,
+      evidence: { rule: "R22" }, journal: { id: "older", reversedBy: null, lines: [{ id: "leg" }],
+        event: { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.credit("older"), recordedAt: new Date("2026-07-01") } } });
+    expect(await postMemberCreditOutsideSpendUndo(db, journal, { memberId: "m1", restoreRowId: "restore", creditLotId: "lot", cents: 50, reason: "undone" })).toBeNull();
+    expect(reversed).not.toHaveBeenCalled();
   });
 
   it("moves each lot the merged-away member still holds and whose row the survivor now owns, and nothing else", async () => {

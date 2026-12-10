@@ -1,20 +1,22 @@
-import type { CreditType, MemberMoneyDebtorKind, MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
+import type { MemberMoneyDebtorKind, MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION } from "../../xero-credit-note-write-down";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
-import { isCancellationCreditRestoreRow, restoredBookingIdOf } from "../../member-credit-booking-rows";
+import { restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
+import { creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
 import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
 import { approvalProblems, planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
-import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
+import { blank, MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
 import { collectExceedsLiveCharge } from "./store";
 
@@ -55,16 +57,6 @@ export const CREDIT_SKIP_REASONS = [
 export type CreditSkipReason = (typeof CREDIT_SKIP_REASONS)[number];
 
 /**
- * What kind of credit row a missing event belongs to. `officer-grant` is an approved positive adjustment
- * (goodwill, own money or a converted Xero document), `write-down` any negative row that is not an
- * application (a deduction, an outside spend, an own-money withdrawal), and `write-down-reversal` a positive
- * adjustment no officer approved (a cancelled deduction, an undone outside spend).
- */
-export type CreditRowClass =
-  | "opening" | "age-up" | "grant" | "application" | "give-back" | "restore"
-  | "officer-grant" | "write-down" | "write-down-reversal";
-
-/**
  * A reversal a credit row records (#4517, M5c): its source is that row, versioned by the row whose batch it
  * reverses, so a row is journaled by a reversal and never by its own `credit:<id>` event. A cancelled
  * deduction's restore row and an own-money withdrawal row are such rows. The census and the lot walk find them
@@ -75,7 +67,7 @@ export const writeDownReversalSource = (rowId: string, reversedRowId: string) =>
   ({ kind: "CREDIT" as const, id: rowId, version: `${WRITE_DOWN_REVERSAL_VERSION_PREFIX}${reversedRowId}` });
 
 /** The credit rows, of these, that a posted reversal names as its source. */
-async function rowsJournaledByReversal(db: Db, rowIds: readonly string[]): Promise<Set<string>> {
+export async function rowsJournaledByReversal(db: Db, rowIds: readonly string[]): Promise<Set<string>> {
   if (rowIds.length === 0) return new Set();
   const links = await db.memberMoneySourceLink.findMany({
     where: { sourceKind: "CREDIT", sourceId: { in: [...rowIds] }, sourceVersion: exactPrefix(WRITE_DOWN_REVERSAL_VERSION_PREFIX) },
@@ -175,18 +167,20 @@ export async function lotFacts(db: Db, memberId: string, where: Prisma.MemberCre
   if (lots.length === 0) return [];
   const carried = await rowsJournaledByReversal(db, lots.map((lot) => lot.id));
   const lines = await db.memberMoneyLine.groupBy({
-    by: ["creditLotId", "side"],
-    where: { account: "MEMBER_CREDIT", memberId, creditLotId: { in: lots.map((lot) => lot.id) } },
+    by: ["creditLotId", "memberId", "side"],
+    where: { account: "MEMBER_CREDIT", creditLotId: { in: lots.map((lot) => lot.id) } },
     _sum: { amountCents: true },
   });
   const posted = new Set<string>();
   const remaining = new Map<string, number>();
+  const elsewhere = new Map<string, number>();
   for (const line of lines) {
     if (!line.creditLotId) continue;
     posted.add(line.creditLotId);
-    remaining.set(line.creditLotId, (remaining.get(line.creditLotId) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
+    const balances = line.memberId === memberId ? remaining : elsewhere;
+    balances.set(line.creditLotId, (balances.get(line.creditLotId) ?? 0) + signedCredit({ side: line.side, amountCents: line._sum.amountCents ?? 0 }));
   }
-  return lots.map((lot) => ({ id: lot.id, posted: posted.has(lot.id) || carried.has(lot.id), remaining: remaining.get(lot.id) ?? 0 }));
+  return lots.map((lot) => ({ id: lot.id, posted: (posted.has(lot.id) && !elsewhere.get(lot.id)) || carried.has(lot.id), remaining: remaining.get(lot.id) ?? 0 }));
 }
 
 /**
@@ -206,6 +200,12 @@ export function slicesFromLots(lots: readonly LotFact[], cents: number): { slice
   }
   if (need > 0 || slices.length === 0) return { skip: "over remaining" };
   return { slices };
+}
+
+export function deductionLotWhere(sourceLotId: string | null, cashCreditId: string | null): Prisma.MemberCreditWhereInput {
+  if (sourceLotId) return { id: sourceLotId };
+  if (cashCreditId) return { xeroCashCreditId: cashCreditId };
+  return { xeroCreditNoteId: null, xeroCashCreditId: null };
 }
 
 /**
@@ -591,42 +591,6 @@ export async function postUnjournaledBookingCreditApplications(
   }
 }
 
-interface CensusRow {
-  id: string;
-  memberId: string;
-  amountCents: number;
-  type: CreditType;
-  description: string;
-  openingCreditBatchId: string | null;
-  restoredFromBookingId: string | null;
-  approvalRequestId: string | null;
-  appliedToBookingId: string | null;
-  sourceBookingId: string | null;
-  outsideSpendConvergedAt: Date | null;
-  requestedById: string | null;
-  approvedById: string | null;
-  ageUpAdjustment: { id: string } | null;
-}
-
-/**
- * A positive adjustment no officer requested: an undone outside spend or a noted deduction's restore (marked,
- * `outsideSpendConvergedAt`), or a noteless deduction's restore (the cancelling officer alone, no request).
- */
-function isWriteDownReversalRow(row: CensusRow): boolean {
-  if (row.requestedById !== null || row.approvalRequestId !== null) return false;
-  return row.outsideSpendConvergedAt !== null || row.approvedById !== null;
-}
-
-function classOf(row: CensusRow): CreditRowClass {
-  if (row.ageUpAdjustment) return "age-up";
-  if (row.openingCreditBatchId) return "opening";
-  if (isCancellationCreditRestoreRow(row)) return "restore";
-  if (row.type === "BOOKING_APPLIED") return row.amountCents > 0 ? "give-back" : "application";
-  if (row.type === "ADMIN_ADJUSTMENT" && row.amountCents > 0) return isWriteDownReversalRow(row) ? "write-down-reversal" : "officer-grant";
-  if (row.amountCents < 0) return "write-down";
-  return "grant";
-}
-
 /**
  * Every credit row with no `credit:<id>` or `credit-restore:<id>` event, and no reversal recorded
  * against it (`writeDownReversalSource`), classed and given the reason the door would skip it today. A row the door would now post was written without one
@@ -641,6 +605,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       id: true, memberId: true, amountCents: true, type: true, description: true, openingCreditBatchId: true,
       restoredFromBookingId: true, approvalRequestId: true, appliedToBookingId: true, sourceBookingId: true,
       outsideSpendConvergedAt: true, requestedById: true, approvedById: true, ageUpAdjustment: { select: { id: true } },
+      xeroCashCreditId: true, deductionCorrectionLine: { select: { sourceMemberCreditId: true } },
     },
   });
   const keys = rows.flatMap((row) => [memberMoneyEventKeys.credit(row.id), memberMoneyEventKeys.creditRestore(row.id)]);
@@ -660,7 +625,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
   const findings: UnjournaledCreditFinding[] = [];
   for (const row of rows) {
     if (posted.has(memberMoneyEventKeys.credit(row.id)) || posted.has(memberMoneyEventKeys.creditRestore(row.id)) || reversing.has(row.id)) continue;
-    const creditClass = classOf(row);
+    const creditClass = creditRowClass(row);
     if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
       && openingGrantReversed.get(`${row.memberId}\0${row.openingCreditBatchId}`) === true) continue;
     const reason = await skipReasonForRow(db, row, creditClass, cache);
@@ -670,6 +635,8 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
 }
 
 async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache): Promise<CreditSkipReason> {
+  if ((creditClass === "officer-grant" || creditClass === "write-down") && (row.approvalRequestId || row.requestedById)
+    && [row.description, row.requestedById, row.approvedById].some(blank)) return "incomplete approval";
   if (creditClass === "grant" && row.sourceBookingId) {
     return (await cachedCreditRead(cache.charge, row.sourceBookingId, () => chargeObligationFact(db, row.sourceBookingId!)))
       ? "unposted grant" : "no charge obligation";
@@ -695,7 +662,12 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     return "skip" in linked ? linked.skip : "unposted grant";
   }
   // M5c: a reversal is posted only against a write-down the journal took, so one left out never had it.
-  if (creditClass === "write-down-reversal") return "unposted write-down";
+  if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "unposted write-down";
+  if (creditClass === "write-down" && row.requestedById && row.approvedById) {
+    const where = deductionLotWhere(row.deductionCorrectionLine?.sourceMemberCreditId ?? null, row.xeroCashCreditId);
+    const drawn = slicesFromLots(await lotFacts(db, row.memberId, where), -row.amountCents);
+    return "skip" in drawn ? drawn.skip : "unposted grant";
+  }
   if (creditClass === "write-down") {
     const lots = await cachedCreditRead(cache.lots, row.memberId, () => lotFacts(db, row.memberId));
     return lots.reduce((sum, lot) => sum + Math.max(lot.remaining, 0), 0) < -row.amountCents ? "over remaining" : "unposted grant";
