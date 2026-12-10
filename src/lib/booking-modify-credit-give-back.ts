@@ -12,7 +12,7 @@ import {
 } from "@/lib/cancellation";
 import type { ClubFormat } from "@/lib/club-format";
 import type { CalendarDate } from "@/lib/club-time";
-import { deriveBookingAppliedCreditCents, giveBackAppliedCredit } from "@/lib/member-credit";
+import { deriveBookingAppliedCreditCents, giveBackAppliedCredit, type BookingJournalContext } from "@/lib/member-credit";
 import type { PaidReductionCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
 
 /** A paid booking - by its status. A CONFIRMED or PAYMENT_PENDING one is still owing, and a reduction lowers what it owes. */
@@ -89,6 +89,7 @@ export async function giveBackPaidReductionCredit(
     todayAtClub,
     format,
     untiered = false,
+    journal,
   }: ReductionInput & {
     booking: LoadedBookingForModify;
     /** Club format resolved before the caller's transaction or ledger lock. */
@@ -98,6 +99,8 @@ export async function giveBackPaidReductionCredit(
      * comes back (a finished-stay correction's removal fee).
      */
     untiered?: boolean;
+    /** Resolved before the caller's transaction. Absent, or an inactive journal, posts no give-back. */
+    journal?: BookingJournalContext;
   },
 ): Promise<PaidReductionCreditGiveBack | null> {
   const memberId = bookingOwner(booking).memberId;
@@ -113,6 +116,7 @@ export async function giveBackPaidReductionCredit(
       memberId,
       bookingId: booking.id,
       format,
+      journal,
       description: `Applied credit returned after booking ${storedShortBookingId(booking.id)} price reduction`,
       giveBackCentsOf: (applied) => {
         given = untiered

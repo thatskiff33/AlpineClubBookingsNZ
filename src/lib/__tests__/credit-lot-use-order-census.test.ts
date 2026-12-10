@@ -69,6 +69,9 @@ const LOT_USE_READERS: Record<string, string> = {
     "the one lot loader: the allocation engine plans from it (`gatherAppliedCreditLots`), and the " +
     "early warning (#4220) replays the engine's fill from it, so this order decides which note is " +
     "allocated, what is minted, and which spent note a booking's credit lands on.",
+  "src/lib/member-money/internal/credit-posting.ts > creditRowsInUseOrder":
+    "#4517 (M5b): the credit doors read lots and applied rows in this order, then take each lot's " +
+    "journal remaining. The same order the allocation engine uses, so the journal spends the lot it would.",
 };
 
 /**

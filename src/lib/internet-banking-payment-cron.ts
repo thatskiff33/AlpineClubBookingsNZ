@@ -216,7 +216,7 @@ function releaseOneHold(
       const raisesClearingNote = Boolean(fresh.xeroInvoiceId) && !freshPaymentCaptured;
       const restoreMemberId = bookingOwner(fresh.booking).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, fresh.bookingId, tx, undefined, { callerClearsInvoice: raisesClearingNote })
+        ? await restoreCreditFromBooking(restoreMemberId, fresh.bookingId, tx, undefined, { callerClearsInvoice: raisesClearingNote }, journal)
         : 0;
       // #3611: a hold that expired unpaid keeps nothing, so the stay's lines are
       // reversed and no fee posts — if the booking was ever confirmed on the

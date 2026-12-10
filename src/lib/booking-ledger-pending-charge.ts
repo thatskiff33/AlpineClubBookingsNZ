@@ -28,7 +28,7 @@ import type { ReversibleChargeLine } from "@/lib/booking-ledger-charge-line";
 import { planConfirmationPostings, readConfirmationBooking } from "@/lib/booking-ledger-confirmation-sync";
 import { ledgerLineAmountCents, type BookingLedgerPosting } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { postPendingBookingJournal, type BookingJournalContext, type StandingChargeLine } from "@/lib/member-money/doors";
+import { postPendingBookingJournal, postUnjournaledBookingCreditApplications, type BookingJournalContext, type StandingChargeLine } from "@/lib/member-money/doors";
 
 type Tx = Prisma.TransactionClient;
 
@@ -82,6 +82,8 @@ export async function postBindingCharge(tx: Tx, journal: BookingJournalContext, 
     event: { kind: "binding" },
     standing: async () => (await standingConfirmation(tx, bookingId)).map(standing),
   });
+  // The switch applies credit before this charge exists. The same row posts now, once.
+  await postUnjournaledBookingCreditApplications(tx, journal, bookingId);
 }
 
 /** R02 before settlement: an edit's modification, after the edit's own writes. */

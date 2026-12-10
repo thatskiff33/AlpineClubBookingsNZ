@@ -555,6 +555,7 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
       txRef.current,
       undefined,
       { callerClearsInvoice: true },
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     // The CANCELLED narrative, audit metadata, and email all carry the amount.
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(

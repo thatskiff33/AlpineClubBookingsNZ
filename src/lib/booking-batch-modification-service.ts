@@ -78,7 +78,7 @@ import type { HostingCoverageLinkedMoveInput } from "@/lib/adult-member-hosting-
 import logger from "@/lib/logger";
 import {
   createBookingModificationCredit,
-  requireMemberCreditRecipient,
+  lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import {
   CreditElectionNotAllowedError,
@@ -998,6 +998,7 @@ export async function modifyBookingBatch({
       ],
       existingAssignmentDates.map((assignment) => assignment.date),
     );
+    await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
 
     // #2363: this is the live member/admin edit surface, so the minimum-stay
     // policy is enforced on the SAVE and not only advised on the preview. It
@@ -1494,7 +1495,7 @@ export async function modifyBookingBatch({
       // #3954 x #3750: recorded once, below, by `recordFinishedStayFeeOwed`.
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
-      ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
+      ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}), journal: preparation.journal,
     }));
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
@@ -1514,7 +1515,7 @@ export async function modifyBookingBatch({
       newFinalPriceCents,
       // Include this edit's recorded fee: the payment snapshot predates settlement.
       feeRecordedByThisEditCents: feeAddedToAmountOwed ? changeFeeCents : payments.feeRecordedHereCents,
-      format,
+      format, journal: preparation.journal,
       guestsForPricing: guestPlan.guestsForPricing,
       skipBookingLifecycleRules: dates.skipBookingLifecycleRules,
       reviewUpdate: guestPlan.reviewUpdate,
@@ -1854,8 +1855,7 @@ export async function modifyBookingBatch({
         payments.accountCreditAmountCents,
         bookingId,
         bookingModification.id,
-        undefined,
-        tx,
+        undefined, tx, // re-enters the owner key taken above
         booking.payment?.id, preparation.journal, // #5290: the journal an intentless card row's receipt posts to
       );
     }

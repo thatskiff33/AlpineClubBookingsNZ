@@ -370,7 +370,7 @@ export async function POST(request: NextRequest) {
     // a refused switch must leave the election intact.
     const creditElection = await consumeStoredCreditElection(tx, {
       format,
-      bookingId: locked.id,
+      bookingId: locked.id, journal,
     });
 
     // Recompute the payment mirror under the full lock set so a pre-lock

@@ -15,6 +15,9 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   // #4628: the binding R01 too, and the context its approval reads before the transaction.
   postPendingBookingJournal: vi.fn(async () => null),
   resolveBookingMoneyPostingContext: vi.fn(async () => ({ journal: "context" })),
+  // The credit journal posts on PostgreSQL; this fake store only observes the member-credit write.
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditApplication: vi.fn(async () => null),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -3612,6 +3615,7 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
         "booking-wl",
         prisma,
         expect.anything(),
+        { journal: { journal: "context" } },
       );
       // INV-LOCK-002: the member ledger key is the last tier, taken after the
       // lodge capacity key.
@@ -3640,6 +3644,7 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
         "booking-wl",
         prisma,
         expect.anything(),
+        { journal: { journal: "context" } },
       );
       // The ordinary create path's fully-credit-covered shape: a SUCCEEDED $0
       // Payment row and PAID, which is capacity-holding, so the hold stands.

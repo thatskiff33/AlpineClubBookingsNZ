@@ -96,6 +96,8 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   resolveBookingMoneyPostingContext: vi.fn(async () => ({ journal: "context" })),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditApplication: vi.fn(async () => null),
 }));
 
 vi.mock("@/lib/prisma", () => ({

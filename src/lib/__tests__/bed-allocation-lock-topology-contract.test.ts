@@ -311,7 +311,7 @@ describe("bed allocation lock topology", () => {
       "if (!capacity.available && !lockedHasOverride)",
       "findUnconvergedAppliedCreditDeallocation(fresh.id, tx)",
       "clearStaleCreditElection(tx, locked.booking)",
-      "restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx)",
+      "restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal ?? undefined)",
     ]);
   });
 
@@ -332,7 +332,7 @@ describe("bed allocation lock topology", () => {
       "const settleCreditLedgerMemberId = bookingOwner(booking).memberId",
       "lockMemberCreditLedger(settleCreditLedgerMemberId, tx)",
       "tx.payment.upsert(",
-      "restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx)",
+      "restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal)",
     ]);
     const restores = settle.split("restoreCreditFromBooking(").length - 1;
     expect(restores, "the settle has exactly one restore, keyed on the locked id").toBe(1);
@@ -379,6 +379,29 @@ describe("bed allocation lock topology", () => {
       memberLock,
       paymentRow,
     ]);
+  });
+
+  // #4517 M5b review M1: an edit door's credit writers (the reduction mint, the paid-reduction give-back, the
+  // clamp) re-enter the owner's credit key taken before any Payment write, as credit-note repairs order them.
+  it.each([
+    ["the date change", "src/lib/booking-date-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates(", "assertNoBookingMemberNightConflicts("]],
+    ["the guest removal", "src/lib/booking-guest-removal-service.ts", ["acquireLodgeCapacityLock(", "removeGuestChoreAssignments(tx"]],
+    ["the batch edit", "src/lib/booking-batch-modification-service.ts", ["acquireLodgeCapacityLock(", "lockRosterDateRangesAndDates("]],
+    ["the edit review completion", "src/lib/manual-refund-task-resolution.ts", ["lockBookingRowForOwnerRead("]],
+  ] as const)("%s: member key before payment.", (_label, file, between) => {
+    const text = stripComments(source(file));
+    const memberLock = file.endsWith("manual-refund-task-resolution.ts")
+      ? "lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx)"
+      : "lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx)";
+    const memberAt = text.indexOf(memberLock);
+    expect(memberAt, `${memberLock} is not in ${file}`).toBeGreaterThanOrEqual(0);
+    const txAt = text.lastIndexOf("pg_advisory_xact_lock(1)", memberAt);
+    expect(txAt, file).toBeGreaterThanOrEqual(0);
+    const beforeKey = text.slice(txAt, memberAt);
+    for (const paymentTouch of ["applyPaymentAdjustments(", "payment.upsert(", "payment.update(", "lockPaymentForRefundedTotal(", "lockMemberMoneyPayment("]) {
+      expect(beforeKey, `${file}: ${paymentTouch} before ${memberLock}`).not.toContain(paymentTouch);
+    }
+    expectInOrder(text.slice(txAt), ["pg_advisory_xact_lock(1)", ...between, memberLock]);
   });
 
   it("calls restoreCreditFromBooking only after the global (or member) key, and takes no wider key after it", () => {

@@ -126,6 +126,8 @@ vi.mock("@/lib/refundable-card-intent", () => ({
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
+  postMemberCreditGrant: vi.fn(async () => null),
   postRefundObligation: vi.fn(async () => null),
   withdrawRefundObligation: vi.fn(async () => false),
   closeKeptCaptureReturn: vi.fn(async () => false),
@@ -304,6 +306,8 @@ vi.mock("@/lib/member-credit", () => {
     }
   }
   return {
+    // #4517 M5b review M1: the edit review's owner key before its claim and any Payment row.
+    lockBookingOwnerCreditLedger: async () => undefined,
     createBookingModificationCredit: (...a: unknown[]) =>
       mocks.createBookingModificationCredit(...a),
     giveBackAppliedCredit: (...a: unknown[]) => mocks.giveBackAppliedCredit(...a),
@@ -1485,7 +1489,8 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       tx,
       // The booking has no captured payment in this fixture, so there is nothing
       // to write a refund allocation against.
-      undefined
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
 
     // CREDITED, not REFUNDED. `booking-narrative.ts` turns the first
@@ -1731,6 +1736,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
 
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 2000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
       expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
         expect.objectContaining({ type: BookingEventType.CREDITED, amountCents: 5000 }),
@@ -1754,6 +1760,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       });
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 2000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -1767,6 +1774,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 5000, "booking-1", "mod-1", undefined, tx, undefined,
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -1832,6 +1840,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       expect(mocks.giveBackAppliedCredit).not.toHaveBeenCalled();
       expect(mocks.createBookingModificationCredit).toHaveBeenCalledWith(
         "member-1", 5000, "booking-1", "mod-1", undefined, tx, "payment-9",
+        expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
       );
     });
 
@@ -2682,7 +2691,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       "mod-1",
       undefined,
       tx,
-      "payment-9"
+      "payment-9",
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
   });
 
@@ -4995,7 +5005,8 @@ describe("#3194 - a review raised before the member paid still refunds to their 
       "mod-1",
       undefined,
       tx,
-      undefined
+      undefined,
+      expect.objectContaining({ policyVersion: "booking-ledger-bridge-1" }),
     );
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();

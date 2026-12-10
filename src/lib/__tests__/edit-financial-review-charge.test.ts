@@ -273,6 +273,8 @@ vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/lib/member-credit", () => ({
+  // #4517 M5b review M1: the edit doors' owner key before any Payment write.
+  lockBookingOwnerCreditLedger: async () => undefined,
   createBookingModificationCredit: (...a: unknown[]) =>
     mocks.createBookingModificationCredit(...a),
   // #5171 review: the card arm's member key before the Payment row.

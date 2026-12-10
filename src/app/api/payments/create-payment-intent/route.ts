@@ -383,7 +383,7 @@ export async function POST(request: NextRequest) {
             // ordering means the property does not depend on that.
             const creditElection = await consumeStoredCreditElection(tx, {
               format,
-              bookingId,
+              bookingId, journal: journal ?? undefined,
             });
 
             // Nothing left to pay? Settle here, in the same transaction that

@@ -1137,7 +1137,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       });
 
       if (creditAppliedCents > 0) {
-        await applyCreditToBooking(effectiveMemberId, creditAppliedCents, newBooking.id, tx, input.format);
+        await applyCreditToBooking(effectiveMemberId, creditAppliedCents, newBooking.id, tx, input.format, { journal: input.journal });
       }
 
       // Zero-dollar (or fully credit-covered) PAYMENT_PENDING booking:

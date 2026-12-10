@@ -32,6 +32,8 @@ export {
   type BookingJournalCharges,
 } from "./internal/booking-journal-read";
 export { bookingJournalInactiveReason } from "./internal/journal-activity";
+// #4517 (M5b): the census lists credit rows the app doors left unjournaled. It posts nothing.
+export { listUnjournaledCreditRows, type UnjournaledCreditFinding } from "./internal/credit-posting";
 
 // M4a primitives: production doors reach them only through M4c's `./doors` entry.
 export { memberMoneyApplicationKeys, memberMoneyChainKey } from "./internal/keys";

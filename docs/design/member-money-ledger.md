@@ -1517,11 +1517,36 @@ What backs a lot stays outside the journal, where #5527 put it:
 `MemberCredit.xeroCreditNoteId` (a credit note),
 `XeroCashCredit.appReceiptMemberCreditId` (the overpayment the app creates for
 an own-money grant) and `MemberCredit.xeroCashCreditId` (a converted Xero
-overpayment or prepayment). An own-money grant debits `BANK` or
-`STRIPE_CLEARING` by the receipt account the officer chose. `BANK` maps to
+overpayment or prepayment). An own-money grant debits `BANK` (received in the bank) or
+`STRIPE_CLEARING` (received by card) from one map keyed by the receipt account the officer chose. `BANK` maps to
 `memberReceiptsBankAccount` while #5527's receipt uses
 `memberOwnMoneyReceiptAccount`; the export milestones settle which the leg
 reads, and adopt the app's overpayment rather than render a second document.
+
+M5b posts the app's credit writers through those plans. A cancellation or a
+price cut held as credit (R09) debits the booking's receivable, and only once
+that booking's charge is in the journal. A later call that finds the same
+reduction credit does not post it again. Credit applied to a booking (R10)
+spends grant lots in `CREDIT_LOT_USE_ORDER`, each for what the journal still
+holds; an older grant lot the journal has never seen blocks the row rather
+than being skipped. A give-back row is not a lot: the journal credits the lot
+the application spent. A give-back releases the posted applications oldest
+first. A cancellation's restore links each applying row and no give-back.
+The late internet-banking capacity cancel passes its journal into that
+restore, and a refund task's credit hand-back passes its journal into the
+give-back. Opening credit and an age-up are both R11 goodwill, told
+apart by `classification` (`opening` or `age-up`); an age-up has no person's
+approval, and a system approval is refused for any other grant. A row the door
+cannot take whole is left unjournaled, its `credit:<id>` or
+`credit-restore:<id>` key unused, and the booking-ledger census names why.
+An application also stays unjournaled when a give-back on that booking was
+never journaled, or when posting it would collect more than the live charge,
+so the confirmation is not refused. After a member merge the journal still
+names the merged-away member, so an application whose charge names another
+debtor or has a successor, and a give-back over another member's posted
+application, are skipped too (`merged member`); a restore asks the store's
+own link rule and skips where it would refuse. Nothing already written is back-posted.
+Officer grants, outside spend, Xero repairs and member merge stay for M5c.
 
 ## 11. Proposed children, in shipping order
 
@@ -1539,7 +1564,7 @@ than opening a competing implementation lane.
 | M3 — Post payable booking charges and edits once | R01–R04/R21 with existing line/source bridge, draft/quote boundary, bank-transfer-before-settle charges, fees and promotion evidence; organisation debtors for organisation-owned bookings; D4's member-merge transfer for the balances it posts; comparison report, no reader change. | M1, D4 (decided) | High: prices/lifecycle |
 | M4 — Post captures, refund obligations and exact cash answers | R05–R08/R12–R14/R24, provider-status reversals, durable attempts and application caps; preserve #4361 holds/answers/keys and markers; D4's member-merge transfer for the refunds owed (M4) it posts. Keep old decision projections. | M1, M3; reconcile current #4361 children; D4 (decided) | Critical: payout/double-pay |
 | M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
-| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; credit census and catch-up; #4362 through `settleFullyCreditCoveredBooking`. | M5a; #3879/#4347 | High: credit/money |
+| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post. | M5a; #3879/#4347 | High: credit/money |
 | M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
