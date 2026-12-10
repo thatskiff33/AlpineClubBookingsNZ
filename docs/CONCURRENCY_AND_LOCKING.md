@@ -1010,20 +1010,34 @@ Three writers share the `BounceMailboxSettings` singleton (`INV-INT-048`),
 none under an advisory key (`INV-LOCK-001`; no key or order, `INV-LOCK-002`;
 no new row-lock statement, `INV-LOCK-003`):
 
-- **The admin save** (`saveBounceMailboxSettings`) reads the row, then writes
-  it with one `updateMany` claimed on the host and user name it read, in the
-  same transaction as the password (`withCredentialTransaction`). A save that
-  read the old server and lost to one that moved it matches nothing and
-  throws `BounceMailboxChangedError` (409), so the old server never returns
-  beside the new password. A racing first save fails on the primary key the
-  same way. Proven in one order against real PostgreSQL, behind a held row
-  lock, by `bounce-mailbox.realdb.test.ts`.
-- **Turning reading off** deletes the row and then the password in one
-  transaction, the order a save writes them in, so the two cannot deadlock;
-  a save racing it matches no row and is refused.
-- **The job** writes its outcome with one `updateMany` guarded on the host,
-  user name and folder it read, so a run that read a mailbox an admin has
-  since replaced records nothing. The read position and the count of mail
+- **One order for every admin writer (#5518 review).** A save, a turn-off
+  and a sign-in's finish each take the settings row first, before any
+  credential row, with `lockBounceMailboxSettingsRow`: one Prisma upsert,
+  which PostgreSQL runs as `INSERT ... ON CONFLICT DO UPDATE`, so it locks the
+  row whether or not it existed. On a first-ever setup it creates the row; a
+  writer racing that creation waits for it to commit or roll back, then
+  locks the row it finds. The order "settings row, then credentials" so holds
+  on a first setup too, and no two of the three can deadlock. A row the lock
+  creates names no mailbox: a save or finish commits it only with a mailbox
+  written, and a turn-off deletes it in the same transaction.
+- **The admin save** (`saveBounceMailboxSettings`) reads the row, locks it,
+  then writes it with one `updateMany` claimed on the host, user name and
+  sign-in method it read (all empty when it read no row), in the same
+  transaction as the password (`withCredentialTransaction`). A save that read
+  the old server and lost to one that moved it, or a first save that lost to
+  another first save, matches nothing and throws `BounceMailboxChangedError`
+  (409), so the old server never returns beside the new password. Proven in
+  one order against real PostgreSQL, behind a held row lock, by
+  `bounce-mailbox.realdb.test.ts`.
+- **Turning reading off** locks the row, deletes it and then every
+  credential in one transaction, so a save or finish racing it either lands
+  before it (and is removed) or queues behind it and is refused.
+- **The job** writes its outcome with one `updateMany` guarded on the mailbox
+  it read as the readers name it: the sign-in method, account and folder,
+  and the host only for a password mailbox (a Google or Microsoft mailbox is
+  read on the provider's server whatever the row says). A run that read a
+  mailbox an admin has since replaced, or switched to another sign-in
+  method, records nothing. The read position and the count of mail
   that was not a bounce report move in that same statement, claimed also on
   the position the run started from: of two overlapping runs that read the
   same messages, the second's claim matches nothing, so it records only that
@@ -1031,22 +1045,29 @@ no new row-lock statement, `INV-LOCK-003`):
   password in one `RepeatableRead` snapshot.
 - **A Google or Microsoft sign-in** (#5518, `INV-INT-052`) has two writers.
   The start overwrites one pending-sign-in credential (`any`: a newer start
-  replaces an unfinished one) and touches no settings row. The finish makes
-  its provider call first, outside any transaction, then in one transaction
-  locks the settings row first (the order a save and a turn-off take, so the
-  three cannot deadlock) and claims the pending sign-in by deleting it on the
-  version it read: a second
-  finish, a newer start, a password save or a turn-off removed or replaced
-  it, so the loser matches nothing and changes nothing. Only then does it
+  replaces an unfinished one) and touches no settings row. The finish, once
+  the `state` and administrator match, first rewrites the pending sign-in as
+  exchanging, a compare-and-set on the version it read in its own short
+  transaction: a second callback for the same code (a reload) loses there
+  and makes no provider call. It then makes its provider call, outside any
+  transaction, and in one transaction locks the settings row first (above)
+  and claims the marked pending sign-in by deleting it on the marked
+  version: a newer start, a password save or a turn-off during the exchange
+  removed or replaced it, so the loser changes nothing. Only then does it
   write the settings row, the client secret and refresh token, and remove the
-  password. A password save removes every OAuth secret in its own
-  transaction, and its settings claim now includes the sign-in method it
-  read.
+  password. A finish that ends unconnected (expired, cancelled, refused,
+  unreachable) deletes the pending sign-in on the version it holds, in its
+  own transaction, losing quietly to a newer write. Each of these single
+  credential writes takes one row lock, so none can deadlock with the
+  ordered writers. A password save removes every OAuth secret in its own
+  transaction, and its settings claim includes the sign-in method it read.
+  The races of a first-ever finish with a save and with a turn-off are
+  proven against real PostgreSQL by `bounce-mailbox.realdb.test.ts`.
 - **A replaced refresh token** (Microsoft gives a new one on every refresh)
   is stored by the job with a compare-and-set on the version of the token it
   spent, outside any other transaction and after the provider call; if a
   sign-in or turn-off moved the token first, the job's write loses and
-  changes nothing.
+  changes nothing, and that run reads nothing with the old grant.
 - **A mailbox bounce** is one short transaction in `applyDeliveryFeedback`
   (`INV-INT-044`): the status-guarded update of the one `EmailLog` row to
   `BOUNCED` is the claim, and the address's `EmailSuppression` row is written

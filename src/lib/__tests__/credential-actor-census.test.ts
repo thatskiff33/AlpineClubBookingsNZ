@@ -232,6 +232,12 @@ const CREDENTIAL_WRITE_SITES: Record<string, string> = {
     "setIntegrationCredentialInTransaction (forwarded) actor / any",
   "src/lib/email/bounce-mailbox-sign-in.ts::completeBounceMailboxSignIn#1":
     "deleteIntegrationCredentialInTransaction (forwarded) actor / any",
+  // #5518 review: the callback marks the pending sign-in as exchanging before
+  // the code goes to the provider, and removes one that ended unconnected.
+  "src/lib/email/bounce-mailbox-sign-in.ts::markExchanging.written#0":
+    "setIntegrationCredentialInTransaction (forwarded) actor / version",
+  "src/lib/email/bounce-mailbox-sign-in.ts::removeEndedSignIn#0":
+    "deleteIntegrationCredentialInTransaction (forwarded) actor / version",
 };
 
 /**
@@ -269,6 +275,10 @@ const ACTOR_FORWARDED_SITES: Record<string, string> = {
     "same admin actor; the client secret and refresh token are written outright once the pending sign-in is claimed in the same transaction (#5518)",
   "src/lib/email/bounce-mailbox-sign-in.ts::completeBounceMailboxSignIn#1":
     "same admin actor; a sign-in removes any password whatever it was, one method at a time (#5518)",
+  "src/lib/email/bounce-mailbox-sign-in.ts::markExchanging.written#0":
+    "the actor is the callback's own admin, the Full Admin whose sign-in this is; the mark is claimed on the version of the pending sign-in it read, so a second callback for the same code loses and asks the provider nothing (#5518 review)",
+  "src/lib/email/bounce-mailbox-sign-in.ts::removeEndedSignIn#0":
+    "the actor is the callback's own admin, once the state and administrator checks have passed; the removal is claimed on the version read, so a newer start or another callback's mark stands (#5518 review)",
   "src/lib/google-config.ts::clearGoogleVerified#0":
     "the actor is this helper's own required parameter: a verify-reset belongs to the administrator whose credential write caused it, not to a background job",
   "src/lib/mirotalk-config-write.ts::clearMirotalkSecret#0":

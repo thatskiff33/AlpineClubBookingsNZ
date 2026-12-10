@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 
-import { getAppBaseUrl } from "@/lib/app-url";
+import { configuredAppOrigin } from "@/config/app-origin";
 import {
   BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT,
   BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
@@ -30,12 +30,18 @@ import {
 const PROVIDER_FETCH_TIMEOUT_MS = 15_000;
 
 /**
- * The redirect URI: the callback under this site's public address. The club
- * registers it in its app, the sign-in sends it, and the code exchange must
- * send the very same one.
+ * The redirect URI: the callback under this site's configured public address
+ * (`NEXTAUTH_URL`, read through `configuredAppOrigin` as every provider
+ * callback is, #5499). The club registers it in its app, the sign-in sends
+ * it, and the code exchange must send the very same one. Null while no public
+ * address is configured: a sign-in then cannot start, rather than registering
+ * a fallback address the provider could never reach. Not required to be
+ * HTTPS here: the providers enforce that themselves, and local development
+ * uses http://localhost.
  */
-export function bounceMailboxRedirectUri(): string {
-  return new URL(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH, getAppBaseUrl()).toString();
+export function bounceMailboxRedirectUri(): string | null {
+  const origin = configuredAppOrigin();
+  return origin ? `${origin}${BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH}` : null;
 }
 
 function microsoftBase(tenant: string | null): string {

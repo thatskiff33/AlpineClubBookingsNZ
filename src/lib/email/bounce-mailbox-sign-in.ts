@@ -13,8 +13,9 @@ import {
   withCredentialTransaction,
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
+import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { createOAuthState, getOAuthStateCookieOptions, isSameOAuthState } from "@/lib/xero-oauth-state";
-import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import { BounceMailboxChangedError, lockBounceMailboxSettingsRow } from "./bounce-mailbox-config";
 import {
   bounceMailboxAuthorizationUrl,
   BounceMailboxSignInFailure,
@@ -26,8 +27,8 @@ import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_PATH,
-  BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES,
   isBounceMailboxOAuthProvider,
+  isSameBounceMailboxApp,
   type BounceMailboxOAuthDraft,
   type BounceMailboxOAuthProvider,
 } from "./bounce-mailbox-oauth-shared";
@@ -44,20 +45,30 @@ import {
  * #5518: CONNECTING A GOOGLE OR MICROSOFT BOUNCE MAILBOX (`INV-INT-052`), in
  * two halves around the provider's sign-in page.
  *
- * START (a Full Admin, recently signed in): the club's app and its client
- * secret, a fresh `state` and PKCE verifier, who started it and until when
- * are stored as ONE encrypted credential, the pending sign-in. Nothing the
- * job reads changes: a mailbox already connected keeps working until the
- * sign-in finishes. The `state` also goes to the browser in a cookie.
+ * START (a Full Admin, recently signed in, with at least
+ * `BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS` of that proof left): the club's app
+ * and its client secret, a fresh `state` and PKCE verifier, who started it
+ * and until when are stored as ONE encrypted credential, the pending sign-in.
+ * It lasts until the proof runs out, never longer than the recent-auth
+ * window, because the callback must pass the same recent-auth check. Nothing
+ * the job reads changes: a mailbox already connected keeps working until the
+ * sign-in finishes. The `state` also goes to the browser in a cookie that
+ * lasts as long.
  *
  * FINISH (the provider sends the browser back): the `state` in the address
  * must match the cookie and the pending sign-in, which must be this
- * administrator's and under 10 minutes old. The code is exchanged outside any
- * transaction, then ONE transaction claims the pending sign-in on the version
- * it read, writes the settings row (the provider's server, the account that
- * signed in, the app), the client secret and the refresh token, removes any
- * password, and records the audit row. A finish that lost to another (a
- * second tab, a save, a turn-off) changes nothing.
+ * administrator's. From then on every way the sign-in ends removes the pending
+ * sign-in, claimed on the version read (it has expired, the person cancelled,
+ * the provider refused or could not be asked); a mismatch removes nothing, so
+ * nobody can cancel another administrator's sign-in. Before the code is
+ * exchanged the pending sign-in is marked as exchanging, claimed on the
+ * version read, so a second callback for the same code (a reload) loses there
+ * and asks the provider nothing. The code is exchanged outside any
+ * transaction, then ONE transaction locks the settings row, claims the marked
+ * pending sign-in on its version, writes the settings row (the provider's
+ * server, the account that signed in, the app), the client secret and the
+ * refresh token, removes any password, and records the audit row. A finish
+ * that lost to another (a second tab, a save, a turn-off) changes nothing.
  *
  * The client secret is never sent back to the screen. A sign-in again with
  * the same app may leave it out: the stored one is used.
@@ -66,14 +77,20 @@ import {
 /** The cookie that carries a sign-in's `state` from its start to its callback, and nowhere else. */
 export const BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE = "bounce_mailbox_oauth_state";
 
-const SIGN_IN_TTL_MS = BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES * 60 * 1000;
+/**
+ * How much of the administrator's recent-auth proof must be left to start a
+ * sign-in: time to get through the provider's sign-in page. With less, the
+ * start answers the typed recent-auth refusal and the screen asks them to
+ * confirm it's them first.
+ */
+export const BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS = 4 * 60 * 1000;
 
 /**
  * The state cookie's options: sent only to the sign-in's routes, and lasting
- * exactly as long as the pending sign-in it must match. `expired` clears it.
+ * `maxAgeSeconds`, as long as the pending sign-in it must match. 0 clears it.
  */
-export function bounceMailboxSignInCookieOptions(expired = false) {
-  return getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_PATH, undefined, expired ? 0 : SIGN_IN_TTL_MS / 1000);
+export function bounceMailboxSignInCookieOptions(maxAgeSeconds: number) {
+  return getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_PATH, undefined, maxAgeSeconds);
 }
 
 type AdminActor = Extract<CredentialActor, { kind: "admin" }>;
@@ -85,6 +102,8 @@ type PendingSignIn = BounceMailboxOAuthDraft & {
   codeVerifier: string;
   memberId: string;
   expiresAt: string;
+  /** Set by the callback just before it exchanges the code: a second callback for it then stops. */
+  exchanging?: true;
 };
 
 function parsePending(value: string): PendingSignIn | null {
@@ -100,7 +119,8 @@ function parsePending(value: string): PendingSignIn | null {
       typeof parsed.state !== "string" ||
       typeof parsed.codeVerifier !== "string" ||
       typeof parsed.memberId !== "string" ||
-      typeof parsed.expiresAt !== "string"
+      typeof parsed.expiresAt !== "string" ||
+      (parsed.exchanging !== undefined && parsed.exchanging !== true)
     ) {
       return null;
     }
@@ -119,8 +139,8 @@ export class BounceMailboxClientSecretRequiredError extends Error {
 }
 
 /**
- * Start a sign-in: store it as pending and return where to send the browser
- * and the `state` its cookie must carry back.
+ * Start a sign-in: store it as pending and return where to send the browser,
+ * the `state` its cookie must carry back, and how long both last.
  */
 export async function startBounceMailboxSignIn(params: {
   draft: BounceMailboxOAuthDraft;
@@ -130,17 +150,27 @@ export async function startBounceMailboxSignIn(params: {
   actor: AdminActor;
   request?: CredentialRequestContext;
   now: Date;
-}): Promise<{ state: string; authorizationUrl: string }> {
+  /**
+   * When the administrator's recent-auth proof runs out (`requireRecentAuth`),
+   * or null while officer sign-in is rolled back and there is none. The
+   * sign-in ends then, or at the end of one window from now if sooner.
+   */
+  proofEndsAtMs: number | null;
+}): Promise<{ state: string; authorizationUrl: string; maxAgeSeconds: number }> {
   const { draft, actor } = params;
   const state = createOAuthState();
   const pkce = createPkcePair();
+  const nowMs = params.now.getTime();
+  const expiresAtMs = Math.min(nowMs + RECENT_AUTH_WINDOW_MS, params.proofEndsAtMs ?? Number.POSITIVE_INFINITY);
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     let clientSecret = params.clientSecret;
     if (clientSecret === null) {
       const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
       const stored = await readIntegrationCredentialRow(tx, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_CLIENT_SECRET_KEY);
-      const sameApp =
-        row?.signIn === draft.provider && row.oauthClientId === draft.clientId && (row.oauthTenant ?? null) === draft.tenant;
+      const sameApp = isSameBounceMailboxApp(
+        { signIn: row?.signIn, clientId: row?.oauthClientId, tenant: row?.oauthTenant },
+        draft,
+      );
       if (!sameApp || stored.status !== "configured") throw new BounceMailboxClientSecretRequiredError();
       clientSecret = stored.value;
     }
@@ -150,7 +180,7 @@ export async function startBounceMailboxSignIn(params: {
       state,
       codeVerifier: pkce.verifier,
       memberId: actor.memberId,
-      expiresAt: new Date(params.now.getTime() + SIGN_IN_TTL_MS).toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
     };
     // A newer start replaces an unfinished one: only the latest can finish.
     await setIntegrationCredentialInTransaction({
@@ -180,11 +210,72 @@ export async function startBounceMailboxSignIn(params: {
   });
   return {
     state,
+    maxAgeSeconds: Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000)),
     authorizationUrl: bounceMailboxAuthorizationUrl(
       { provider: draft.provider, clientId: draft.clientId, tenant: draft.tenant },
       { redirectUri: params.redirectUri, state, codeChallenge: pkce.challenge },
     ),
   };
+}
+
+/** The pending sign-in, as `completeBounceMailboxSignIn` read it. */
+type ReadPending = { pending: PendingSignIn; version: string };
+
+/**
+ * Remove a pending sign-in that ended without connecting (#5518 review): it
+ * holds the club's client secret, and the screen has no other way to remove
+ * it. Claimed on the version read: a newer start, or another callback's mark,
+ * stands, and then this removes nothing.
+ */
+async function removeEndedSignIn(
+  version: string,
+  actor: AdminActor,
+  request: CredentialRequestContext | undefined,
+): Promise<void> {
+  await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], (tx) =>
+    deleteIntegrationCredentialInTransaction({
+      tx,
+      provider: BOUNCE_MAILBOX_PROVIDER,
+      key: BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
+      actor,
+      expect: { expect: "version", version },
+      request,
+    }),
+  ).catch((error: unknown) => {
+    if (error instanceof StaleCredentialWriteError) return;
+    throw error;
+  });
+}
+
+/**
+ * Mark the pending sign-in as exchanging its code, claimed on the version
+ * read, and answer the marked version, or null when another callback (or a
+ * newer start, a save or a turn-off) changed it first. The winner alone asks
+ * the provider: a code is good for one exchange, and a provider may revoke
+ * what it issued from a code used twice.
+ */
+async function markExchanging(
+  read: ReadPending,
+  actor: AdminActor,
+  request: CredentialRequestContext | undefined,
+): Promise<string | null> {
+  try {
+    const written = await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], (tx) =>
+      setIntegrationCredentialInTransaction({
+        tx,
+        provider: BOUNCE_MAILBOX_PROVIDER,
+        key: BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
+        value: JSON.stringify({ ...read.pending, exchanging: true } satisfies PendingSignIn),
+        actor,
+        expect: { expect: "version", version: read.version },
+        request,
+      }),
+    );
+    return written.version;
+  } catch (error) {
+    if (error instanceof StaleCredentialWriteError) return null;
+    throw error;
+  }
 }
 
 /**
@@ -213,33 +304,56 @@ export async function completeBounceMailboxSignIn(params: {
     stored.status !== "configured" ||
     !pending ||
     !isSameOAuthState(pending.state, state) ||
-    pending.memberId !== actor.memberId ||
-    !(Date.parse(pending.expiresAt) > params.now.getTime())
+    pending.memberId !== actor.memberId
   ) {
+    // Not this administrator's sign-in from this browser: it is left alone.
     throw new BounceMailboxSignInFailure("not-started");
   }
-  if (params.providerError || !params.code) throw new BounceMailboxSignInFailure("cancelled");
+  // From here the sign-in is theirs, and every way it ends without
+  // connecting removes it.
+  const read: ReadPending = { pending, version: stored.version };
+  const end = async (reason: BounceMailboxSignInFailure["reason"], version: string): Promise<never> => {
+    await removeEndedSignIn(version, actor, params.request);
+    throw new BounceMailboxSignInFailure(reason);
+  };
+  if (!(Date.parse(pending.expiresAt) > params.now.getTime())) return end("not-started", read.version);
+  // Another callback for this sign-in is exchanging its code: it finishes it.
+  if (pending.exchanging) throw new BounceMailboxSignInFailure("changed");
+  if (params.providerError || !params.code) return end("cancelled", read.version);
+
+  const markedVersion = await markExchanging(read, actor, params.request);
+  if (markedVersion === null) throw new BounceMailboxSignInFailure("changed");
 
   // The provider call, outside any transaction.
-  const granted = await exchangeBounceMailboxCode(
-    { provider: pending.provider, clientId: pending.clientId, tenant: pending.tenant, clientSecret: pending.clientSecret },
-    { code: params.code, codeVerifier: pending.codeVerifier, redirectUri: params.redirectUri },
-    params.fetchImpl,
-  );
+  let granted: Awaited<ReturnType<typeof exchangeBounceMailboxCode>>;
+  try {
+    granted = await exchangeBounceMailboxCode(
+      { provider: pending.provider, clientId: pending.clientId, tenant: pending.tenant, clientSecret: pending.clientSecret },
+      { code: params.code, codeVerifier: pending.codeVerifier, redirectUri: params.redirectUri },
+      params.fetchImpl,
+    );
+  } catch (error) {
+    if (error instanceof BounceMailboxSignInFailure) return end(error.reason, markedVersion);
+    throw error;
+  }
 
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
-    // The settings row first, the order a save and a turn-off take their rows
-    // in, so a finish racing either queues behind it rather than deadlocking.
-    await tx.bounceMailboxSettings.updateMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID }, data: { updatedByMemberId: actor.memberId } });
-    // The claim: this pending sign-in, unchanged since it was read. A second
-    // finish, a newer start, a password save or a turn-off removed or
-    // replaced it, and then this one changes nothing.
+    // The settings row first, created if there is none, the order a save and
+    // a turn-off take their rows in, so a finish racing either queues behind
+    // it rather than deadlocking, even on a first-ever setup.
+    await lockBounceMailboxSettingsRow(tx, actor.memberId).catch((error: unknown) => {
+      if (error instanceof BounceMailboxChangedError) throw new BounceMailboxSignInFailure("changed");
+      throw error;
+    });
+    // The claim: this pending sign-in as this callback marked it. A newer
+    // start, a password save or a turn-off removed or replaced it during the
+    // exchange, and then this one changes nothing.
     const claimed = await deleteIntegrationCredentialInTransaction({
       tx,
       provider: BOUNCE_MAILBOX_PROVIDER,
       key: BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
       actor,
-      expect: { expect: "version", version: stored.version },
+      expect: { expect: "version", version: markedVersion },
       request: params.request,
       cause: { kind: "oauth-connect" },
     }).catch((error: unknown) => {
@@ -267,14 +381,8 @@ export async function completeBounceMailboxSignIn(params: {
       lastBouncesApplied: null,
       ...(sameMailbox ? {} : { uidValidity: null, lastSeenUid: null, nonBounceMessagesSeen: 0 }),
     };
-    if (row) {
-      await tx.bounceMailboxSettings.update({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID }, data });
-    } else {
-      await tx.bounceMailboxSettings.create({ data: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data } }).catch((error: unknown) => {
-        if (isPrismaUniqueConstraintError(error)) throw new BounceMailboxSignInFailure("changed");
-        throw error;
-      });
-    }
+    // The row exists: the lock above made it if there was none.
+    await tx.bounceMailboxSettings.update({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID }, data });
     for (const [key, value] of [
       [BOUNCE_MAILBOX_CLIENT_SECRET_KEY, pending.clientSecret],
       [BOUNCE_MAILBOX_REFRESH_TOKEN_KEY, granted.refreshToken],

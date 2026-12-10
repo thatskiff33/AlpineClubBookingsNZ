@@ -22,8 +22,9 @@ import { requireAdmin } from "@/lib/session-guards";
  * `INV-INT-052`): where Google or Microsoft sends the browser back after a
  * bounce mailbox sign-in. Finishes it (`completeBounceMailboxSignIn` checks
  * the `state` against the cookie and the pending sign-in, which must be this
- * administrator's and under 10 minutes old) and returns to the deliverability
- * page with a fixed result code, never the provider's words.
+ * administrator's and unexpired: it lasts only as long as the recent-auth
+ * proof the start was made with) and returns to the deliverability page with
+ * a fixed result code, never the provider's words.
  *
  * The same gate as starting it: a Full Admin with `support: edit`, recently
  * signed in, since this is where the mailbox's access is stored. A browser
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     const response = NextResponse.redirect(url);
     // One use: the cookie goes whatever happened.
-    response.cookies.set(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE, "", bounceMailboxSignInCookieOptions(true));
+    response.cookies.set(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE, "", bounceMailboxSignInCookieOptions(0));
     return response;
   };
   const failed = (reason: BounceMailboxSignInError) => back({ [BOUNCE_MAILBOX_SIGN_IN_QUERY.error]: reason });
@@ -53,6 +54,10 @@ export async function GET(request: NextRequest) {
   const recent = await requireRecentAuth();
   if (!recent.ok) return failed("confirm-again");
 
+  // No public address: no sign-in could have started with one to come back to.
+  const redirectUri = bounceMailboxRedirectUri();
+  if (redirectUri === null) return failed("not-started");
+
   const params = request.nextUrl.searchParams;
   try {
     const connected = await completeBounceMailboxSignIn({
@@ -60,7 +65,7 @@ export async function GET(request: NextRequest) {
       cookieState: request.cookies.get(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE)?.value ?? null,
       code: params.get("code"),
       providerError: params.get("error"),
-      redirectUri: bounceMailboxRedirectUri(),
+      redirectUri,
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
       now: new Date(),

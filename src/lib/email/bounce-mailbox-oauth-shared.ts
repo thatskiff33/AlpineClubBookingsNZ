@@ -1,5 +1,6 @@
 import type { BounceMailboxSignIn } from "@prisma/client";
 
+import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMode } from "./bounce-mailbox-settings-shared";
 
 /**
@@ -32,13 +33,6 @@ import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMo
 export type BounceMailboxSignInMethod = BounceMailboxSignIn;
 export type BounceMailboxOAuthProvider = Exclude<BounceMailboxSignIn, "PASSWORD">;
 
-/** Every OAuth provider, for the route's validation and the checks below. */
-export const BOUNCE_MAILBOX_OAUTH_PROVIDERS = ["GOOGLE", "MICROSOFT"] as const satisfies readonly BounceMailboxOAuthProvider[];
-
-export function isBounceMailboxOAuthProvider(value: unknown): value is BounceMailboxOAuthProvider {
-  return BOUNCE_MAILBOX_OAUTH_PROVIDERS.some((provider) => provider === value);
-}
-
 /** How the screen names each provider, in the issue's words. */
 export const BOUNCE_MAILBOX_PROVIDER_LABEL: Readonly<Record<BounceMailboxOAuthProvider, string>> = {
   GOOGLE: "Google Workspace or Gmail",
@@ -52,6 +46,20 @@ export const BOUNCE_MAILBOX_OAUTH_IMAP: Readonly<
   GOOGLE: { host: "imap.gmail.com", port: 993, tls: "IMPLICIT" },
   MICROSOFT: { host: "outlook.office365.com", port: 993, tls: "IMPLICIT" },
 };
+
+/**
+ * Every OAuth provider, for the route's validation and the checks below:
+ * the keys of the server map, which the type makes name every provider the
+ * schema's enum has, so a new one cannot be left out of this list.
+ */
+export const BOUNCE_MAILBOX_OAUTH_PROVIDERS = Object.keys(BOUNCE_MAILBOX_OAUTH_IMAP) as [
+  BounceMailboxOAuthProvider,
+  ...BounceMailboxOAuthProvider[],
+];
+
+export function isBounceMailboxOAuthProvider(value: unknown): value is BounceMailboxOAuthProvider {
+  return BOUNCE_MAILBOX_OAUTH_PROVIDERS.some((provider) => provider === value);
+}
 
 /** The scopes each sign-in asks for: reading the mailbox over IMAP, staying signed in, and the account's address. */
 export const BOUNCE_MAILBOX_OAUTH_SCOPES: Readonly<Record<BounceMailboxOAuthProvider, readonly string[]>> = {
@@ -72,8 +80,13 @@ export const BOUNCE_MAILBOX_SIGN_IN_PATH = "/api/admin/email-bounce-mailbox/sign
 /** Where the provider sends the browser back to, under the app's public address. */
 export const BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH = `${BOUNCE_MAILBOX_SIGN_IN_PATH}/callback`;
 
-/** How long a started sign-in may take to come back: the pending sign-in and its cookie both last this long. */
-export const BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES = 10;
+/**
+ * Why a sign-in cannot start while no public address is configured: there is
+ * no redirect address to register or send. The start route answers it and
+ * the card shows it in place of the address.
+ */
+export const BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR =
+  "This site's public address (NEXTAUTH_URL) is not set, so a sign-in cannot start. Ask whoever runs the site to set it.";
 
 export const BOUNCE_MAILBOX_OAUTH_LIMITS = {
   clientIdMaxLength: 255,
@@ -133,6 +146,29 @@ export function validateBounceMailboxOAuthDraft(draft: {
   return { ok: true, value: { provider: draft.provider, clientId, tenant, folder } };
 }
 
+/**
+ * Whether `draft` names the app already connected (#5518): the same provider,
+ * client id and Microsoft directory once each is read as a sign-in would use
+ * it. Decides both whether the server may reuse the stored client secret and
+ * whether the screen offers to keep it, so the two cannot disagree.
+ */
+export function isSameBounceMailboxApp(
+  connected: {
+    signIn: BounceMailboxSignInMethod | null | undefined;
+    clientId: string | null | undefined;
+    tenant: string | null | undefined;
+  },
+  draft: { provider: BounceMailboxOAuthProvider; clientId: string; tenant?: string | null },
+): boolean {
+  const entered = validateBounceMailboxOAuthDraft({ provider: draft.provider, clientId: draft.clientId, tenant: draft.tenant });
+  return (
+    entered.ok &&
+    connected.signIn === entered.value.provider &&
+    connected.clientId === entered.value.clientId &&
+    (connected.tenant ?? null) === entered.value.tenant
+  );
+}
+
 /** The reason a client secret cannot be stored, or null. Never trimmed. */
 export function bounceMailboxClientSecretProblem(secret: string): string | null {
   if (!secret) return "Enter the client secret of your app registration.";
@@ -148,7 +184,8 @@ export function bounceMailboxClientSecretProblem(secret: string): string | null 
  * address bar, which anyone can write.
  */
 export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
-  "not-started": `That sign-in was not started from this page, or it took longer than ${BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES} minutes. Start it again.`,
+  // A sign-in lasts only as long as the confirmation that started it (#5518).
+  "not-started": `That sign-in was not started from this page, or it was not finished within ${RECENT_AUTH_WINDOW_MS / 60_000} minutes of confirming it's you. Start it again.`,
   "cancelled": "The sign-in was cancelled or refused at the provider. Nothing was changed.",
   "confirm-again": "Your own sign-in to this site needs confirming again. Start the connection again.",
   "token-refused":

@@ -561,13 +561,19 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   a server it was not entered for. For a Google or Microsoft mailbox (#5518,
   `INV-INT-052`) it holds instead the club's OAuth client secret, the refresh
   token, and while a sign-in is under way a pending sign-in (the app, its
-  secret, the `state` and PKCE verifier, the admin and a 10-minute expiry).
-  Stranding them stops bounce reading until a Full Admin signs in again. The
-  sign-in's two routes, `POST /api/admin/email-bounce-mailbox/sign-in` and the
-  provider's return to `GET .../sign-in/callback`, both need a recently
-  signed-in Full Admin; the callback also needs the `state` cookie its start
-  set, scoped to that path, and the pending sign-in of the same admin. The
-  token is only ever sent to the provider's fixed IMAP server.
+  secret, the `state` and PKCE verifier, the admin and an expiry at the end
+  of the admin's recent-auth proof). Stranding them stops bounce reading
+  until a Full Admin signs in again. The sign-in's two routes,
+  `POST /api/admin/email-bounce-mailbox/sign-in` and the provider's return to
+  `GET .../sign-in/callback`, both need a recently signed-in Full Admin; the
+  start needs four minutes of that proof left, and a site with no configured
+  public address (`NEXTAUTH_URL`) refuses it. The callback also needs the
+  `state` cookie its start set, scoped to that path and lasting as long as
+  the pending sign-in, and the pending sign-in of the same admin; once those
+  match, a sign-in that ends unconnected is removed, so no client secret is
+  left behind, and a mismatch removes nothing. The code is exchanged once: a
+  second callback for it loses a version claim first. The token is only ever
+  sent to the provider's fixed IMAP server.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).

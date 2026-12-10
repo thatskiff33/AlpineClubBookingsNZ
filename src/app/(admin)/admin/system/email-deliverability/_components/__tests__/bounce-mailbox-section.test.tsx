@@ -21,6 +21,7 @@ vi.mock("next-auth/react", () => ({
 }));
 
 import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
+import { BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
@@ -225,7 +226,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
     fireEvent.click(screen.getByLabelText("Microsoft 365 or Outlook"));
     expect(screen.getByText(REDIRECT_URI)).toBeInTheDocument();
-    const signIn = screen.getByRole("button", { name: "Sign in with Microsoft" });
+    const signIn = screen.getByRole("button", { name: "Sign in with Microsoft 365 or Outlook" });
     expect(signIn).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "0000-app" } });
     fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "app secret" } });
@@ -247,7 +248,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
     fireEvent.click(screen.getByLabelText("Google Workspace or Gmail"));
     fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Workspace or Gmail" }));
     expect(await screen.findByText("Enter the client id of your app registration, without spaces.")).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
   });
@@ -283,6 +284,45 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     expect(await screen.findByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
     expect(screen.queryByText(/Signed in with/)).not.toBeInTheDocument();
     expect(window.location.search).toBe("");
+  });
+
+  it("forgets a sign-in this tab never came back from, so a crafted link opened later is not taken for its result", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    // The tab went to the provider once, and the person came back some other way.
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", "/admin/email-deliverability");
+    stubApi(NOT_CONFIGURED);
+    const first = renderSection();
+    await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
+    expect(window.sessionStorage.getItem("bounce-mailbox-sign-in-started")).toBeNull();
+    first.unmount();
+
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    stubApi(NOT_CONFIGURED);
+    renderSection();
+    await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
+    expect(screen.queryByText(/Signed in with/)).not.toBeInTheDocument();
+  });
+
+  it("says why a sign-in cannot start, and offers none, while the site has no public address", async () => {
+    stubApi({ ...NOT_CONFIGURED, oauthRedirectUri: null });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(screen.getByLabelText("Google Workspace or Gmail"));
+    expect(screen.getByText(BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR)).toBeInTheDocument();
+    expect(screen.queryByText(/localhost/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "123.apps.googleusercontent.com" } });
+    expect(screen.getByRole("button", { name: "Sign in with Google Workspace or Gmail" })).toBeDisabled();
+  });
+
+  it("offers to keep the saved secret for the app already connected, reading its client id as the server does", async () => {
+    stubApi(SIGNED_IN);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "  123.apps.googleusercontent.com " } });
+    expect(screen.getByText("A client secret is saved. Leave this empty to keep it.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "another-app" } });
+    expect(screen.getByText("Needed to sign in. It is saved and never shown again.")).toBeInTheDocument();
   });
 
   it("confirms a sign-in this tab started", async () => {

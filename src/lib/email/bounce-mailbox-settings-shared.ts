@@ -71,8 +71,12 @@ export type BounceMailboxStatus = {
   password: BounceMailboxSecretState;
   /** #5518: the club's OAuth app and whether its access is stored, or null for a password mailbox. */
   oauth: { clientId: string | null; tenant: string | null; access: BounceMailboxSecretState } | null;
-  /** #5518: the address to register in a Google or Microsoft app as its redirect URI, under this site's public address. */
-  oauthRedirectUri: string;
+  /**
+   * #5518: the address to register in a Google or Microsoft app as its
+   * redirect URI, under this site's public address; null while no public
+   * address is configured, when a sign-in cannot start.
+   */
+  oauthRedirectUri: string | null;
   lastCheckedAt: string | null;
   lastCheckOutcome: BounceMailboxCheckOutcome | null;
   lastBouncesApplied: number | null;

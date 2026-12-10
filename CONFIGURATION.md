@@ -2956,7 +2956,9 @@ on the same card; no environment variable covers it either. The app's client
 secret and the refresh token are kept in the credential store under the same
 provider `bounce-mailbox`. The redirect URI the club registers is
 `<NEXTAUTH_URL>/api/admin/email-bounce-mailbox/sign-in/callback`, so
-`NEXTAUTH_URL` must be the site's public HTTPS address. The cron container also
+`NEXTAUTH_URL` must be the site's public HTTPS address; while it is unset the
+card shows no redirect URI and a sign-in cannot start. A sign-in must finish
+within the five-minute recent-auth window it was started in. The cron container also
 needs outbound HTTPS to the provider's token endpoint
 (`oauth2.googleapis.com` or `login.microsoftonline.com`) and IMAP to
 `imap.gmail.com` or `outlook.office365.com` on port 993

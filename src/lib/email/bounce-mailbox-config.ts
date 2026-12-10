@@ -15,7 +15,11 @@ import {
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { bounceMailboxRedirectUri } from "./bounce-mailbox-oauth";
-import { BOUNCE_MAILBOX_OAUTH_IMAP, type BounceMailboxOAuthProvider } from "./bounce-mailbox-oauth-shared";
+import {
+  BOUNCE_MAILBOX_OAUTH_IMAP,
+  type BounceMailboxOAuthProvider,
+  type BounceMailboxSignInMethod,
+} from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_CLIENT_SECRET_KEY,
   BOUNCE_MAILBOX_CREDENTIAL_KEYS,
@@ -54,21 +58,81 @@ import {
 type AdminActor = Extract<CredentialActor, { kind: "admin" }>;
 
 /**
- * The stored draft, or null while no mailbox is named. A Google or Microsoft
- * mailbox reads the provider's own server, whatever the row says, so a
- * server written by anything else is never where its token is sent.
+ * Which mailbox a run read, as its write is guarded on: how it signed in,
+ * the account, the folder, and the server (which counts only for a password
+ * mailbox, `rowHostIsRead`).
  */
+export type BounceMailboxIdentity = Pick<BounceMailboxDraft, "host" | "username" | "folder"> & {
+  signIn: BounceMailboxSignInMethod;
+};
+
+/**
+ * Whether a row's own `host` is where its mailbox is read: only for a
+ * password mailbox. A Google or Microsoft mailbox is read on the provider's
+ * own server whatever the row says, so a server written by anything else (an
+ * older release saving a password over it) is never where its token is sent.
+ * The one rule behind what the readers read (`storedDraft`) and what the
+ * job's write is guarded on (`mailboxWhere`), so the two name one mailbox.
+ */
+function rowHostIsRead(signIn: BounceMailboxSignInMethod): signIn is "PASSWORD" {
+  return signIn === "PASSWORD";
+}
+
+/** The stored draft, or null while no mailbox is named. */
 function storedDraft(row: BounceMailboxSettings | null): BounceMailboxDraft | null {
   if (!row?.username) return null;
   const folder = row.folder ?? BOUNCE_MAILBOX_DEFAULTS.folder;
-  if (row.signIn !== "PASSWORD") return { ...BOUNCE_MAILBOX_OAUTH_IMAP[row.signIn], username: row.username, folder };
+  if (!rowHostIsRead(row.signIn)) return { ...BOUNCE_MAILBOX_OAUTH_IMAP[row.signIn], username: row.username, folder };
   if (!row.host || !row.port || !row.tls) return null;
   return { host: row.host, port: row.port, tls: row.tls, username: row.username, folder };
 }
 
+/** The settings row that still names the mailbox a run read. */
+function mailboxWhere(identity: BounceMailboxIdentity) {
+  return {
+    id: BOUNCE_MAILBOX_SETTINGS_ID,
+    signIn: identity.signIn,
+    username: identity.username,
+    folder: identity.folder,
+    ...(rowHostIsRead(identity.signIn) ? { host: identity.host } : {}),
+  };
+}
+
+/**
+ * The state of a sign-in's stored secrets, as the card shows it and the job
+ * acts on it: any secret missing is "not set" (nothing to read with, so the
+ * job skips), otherwise any unreadable one is "needs re-entry" (the job
+ * records a failed sign-in), otherwise "set". One rule for both, so the card
+ * never asks for a new sign-in while the job quietly skips.
+ */
 function secretState(...resolutions: CredentialResolution[]): BounceMailboxSecretState {
-  if (resolutions.some((resolution) => resolution.status === "needs_reentry")) return "needs-reentry";
-  return resolutions.every((resolution) => resolution.status === "configured") ? "set" : "not-set";
+  if (resolutions.some((resolution) => resolution.status === "not_configured")) return "not-set";
+  return resolutions.some((resolution) => resolution.status === "needs_reentry") ? "needs-reentry" : "set";
+}
+
+/**
+ * Lock the settings row before anything else a writer touches, creating it
+ * when there is none (#5518 review). Every writer of the mailbox (a save, a
+ * turn-off, a sign-in's finish) calls this first in its transaction, so the
+ * order "the settings row, then the credential rows" holds on a first-ever
+ * setup too, when there was no row to lock. One upsert, which PostgreSQL runs
+ * as `INSERT ... ON CONFLICT DO UPDATE`: a writer racing another's first
+ * creation waits for it to commit, then locks the row it made. A row created
+ * here names no mailbox; each caller commits it only with a mailbox written,
+ * or deletes it. A creation it loses some other way is the stale-write
+ * refusal, `BounceMailboxChangedError`.
+ */
+export async function lockBounceMailboxSettingsRow(tx: Prisma.TransactionClient, memberId: string): Promise<void> {
+  await tx.bounceMailboxSettings
+    .upsert({
+      where: { id: BOUNCE_MAILBOX_SETTINGS_ID },
+      create: { id: BOUNCE_MAILBOX_SETTINGS_ID, updatedByMemberId: memberId },
+      update: { updatedByMemberId: memberId },
+    })
+    .catch((error: unknown) => {
+      if (isPrismaUniqueConstraintError(error)) throw new BounceMailboxChangedError();
+      throw error;
+    });
 }
 
 /** Every stored secret of the bounce mailbox, read through the database on one client. */
@@ -134,10 +198,13 @@ export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplace
  * messages that were not bounce reports are cleared, and the job reads that
  * mailbox from its start.
  *
- * The write is claimed on the server and user name it read: a save racing
- * another that moved the server would otherwise put this save's old server
- * back beside the other save's new password. The loser changes nothing and
- * throws `BounceMailboxChangedError`.
+ * The write is claimed on the server, user name and sign-in method it read:
+ * a save racing another that moved the server would otherwise put this
+ * save's old server back beside the other save's new password. The loser
+ * changes nothing and throws `BounceMailboxChangedError`. The row is locked
+ * (`lockBounceMailboxSettingsRow`) before the claim and before any
+ * credential, created if there was none, so a first save is claimed on "no
+ * mailbox" in the same way.
  */
 export async function saveBounceMailboxSettings(params: {
   draft: BounceMailboxDraft;
@@ -172,19 +239,20 @@ export async function saveBounceMailboxSettings(params: {
       ...(readPositionReset ? { uidValidity: null, lastSeenUid: null, nonBounceMessagesSeen: 0 } : {}),
       ...(lastCheckCleared ? { lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null } : {}),
     };
-    if (row) {
-      const { count } = await tx.bounceMailboxSettings.updateMany({
-        where: { id: BOUNCE_MAILBOX_SETTINGS_ID, host: row.host, username: row.username, signIn: row.signIn },
-        data,
-      });
-      if (count !== 1) throw new BounceMailboxChangedError();
-    } else {
-      // A racing first save makes this create fail on the primary key.
-      await tx.bounceMailboxSettings.create({ data: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data } }).catch((error: unknown) => {
-        if (isPrismaUniqueConstraintError(error)) throw new BounceMailboxChangedError();
-        throw error;
-      });
-    }
+    await lockBounceMailboxSettingsRow(tx, actor.memberId);
+    // Claimed on what was read before the lock: with no row then, on the
+    // empty row the lock made, which a racing first save that committed
+    // first no longer leaves.
+    const { count } = await tx.bounceMailboxSettings.updateMany({
+      where: {
+        id: BOUNCE_MAILBOX_SETTINGS_ID,
+        host: row?.host ?? null,
+        username: row?.username ?? null,
+        signIn: row?.signIn ?? "PASSWORD",
+      },
+      data,
+    });
+    if (count !== 1) throw new BounceMailboxChangedError();
     if (password !== null) {
       // The form posts the password it wants stored outright; the server and
       // user name it was entered for are written in this same transaction.
@@ -233,8 +301,11 @@ export async function saveBounceMailboxSettings(params: {
  */
 export async function turnOffBounceMailbox(params: { actor: AdminActor; request?: CredentialRequestContext }): Promise<void> {
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
-    // The settings row first, then the password, the order a save takes them
-    // in, so a save and a turn-off cannot deadlock.
+    // The settings row first, then the credentials, the order a save and a
+    // sign-in's finish take them in, so none of the three can deadlock. Locked
+    // even when there is no row (the lock makes one, deleted at once), so a
+    // turn-off racing a first-ever setup queues behind it, or it behind this.
+    await lockBounceMailboxSettingsRow(tx, params.actor.memberId);
     await tx.bounceMailboxSettings.deleteMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     for (const key of BOUNCE_MAILBOX_CREDENTIAL_KEYS) {
       await deleteIntegrationCredentialInTransaction({
@@ -279,6 +350,8 @@ export type BounceMailboxAuth =
 
 /** Everything the job needs to read the mailbox once. */
 export type BounceMailboxConnection = BounceMailboxDraft & {
+  /** How the row says the job signs in: part of the mailbox its write is guarded on. */
+  signIn: BounceMailboxSignInMethod;
   auth: BounceMailboxAuth;
   /** Where the last run got to in this mailbox, or nulls when it has not read it yet. */
   uidValidity: bigint | null;
@@ -291,7 +364,7 @@ export type BounceMailboxResolution =
    * Settings are stored but a secret cannot be decrypted (its key changed): an
    * admin must enter the password, or sign in, again.
    */
-  | { state: "secret-unreadable"; mailbox: BounceMailboxDraft }
+  | { state: "secret-unreadable"; mailbox: BounceMailboxDraft & { signIn: BounceMailboxSignInMethod } }
   | { state: "ready"; connection: BounceMailboxConnection };
 
 /**
@@ -307,22 +380,24 @@ export async function resolveBounceMailboxConnection(): Promise<BounceMailboxRes
     ] as const,
     { isolationLevel: "RepeatableRead" },
   );
-  const mailbox = storedDraft(row);
-  if (!row || !mailbox) return { state: "not-configured" };
+  const draft = storedDraft(row);
+  if (!row || !draft) return { state: "not-configured" };
+  const mailbox = { ...draft, signIn: row.signIn };
   const position = { uidValidity: row.uidValidity, lastSeenUid: row.lastSeenUid };
 
   if (row.signIn === "PASSWORD") {
     const { password } = secrets;
-    if (password.status === "not_configured") return { state: "not-configured" };
-    if (password.status === "needs_reentry") return { state: "secret-unreadable", mailbox };
+    if (secretState(password) === "not-set") return { state: "not-configured" };
+    // Needs re-entry: its key changed, and only a password entered again helps.
+    if (password.status !== "configured") return { state: "secret-unreadable", mailbox };
     return { state: "ready", connection: { ...mailbox, ...position, auth: { kind: "password", password: password.value } } };
   }
 
   const { clientSecret, refreshToken } = secrets;
-  if (!row.oauthClientId || clientSecret.status === "not_configured" || refreshToken.status === "not_configured") {
-    return { state: "not-configured" };
-  }
-  if (clientSecret.status === "needs_reentry" || refreshToken.status === "needs_reentry") {
+  const access = secretState(clientSecret, refreshToken);
+  if (!row.oauthClientId || access === "not-set") return { state: "not-configured" };
+  // Needs re-entry (`access` is neither "not-set" nor "set" here): only a new sign-in helps.
+  if (clientSecret.status !== "configured" || refreshToken.status !== "configured") {
     return { state: "secret-unreadable", mailbox };
   }
   return {
@@ -410,8 +485,10 @@ export type BounceMailboxReadProgress = {
 
 /**
  * Record what a run found, and how far it read. Guarded on the mailbox the run
- * read: if an admin named another mailbox meanwhile, that save's fresh start
- * wins and this run's record is dropped.
+ * read, as the readers name it (`mailboxWhere`: the sign-in method, account
+ * and folder, and the server only for a password mailbox): if an admin named
+ * another mailbox meanwhile, or switched how it signs in, that change's fresh
+ * start wins and this run's record is dropped.
  *
  * The position and the count of messages that were not bounce reports move
  * together, in one write claimed on the position the run started from. A
@@ -421,18 +498,13 @@ export type BounceMailboxReadProgress = {
  * from its start, so its count starts again with it.
  */
 export async function recordBounceMailboxCheck(params: {
-  mailbox: Pick<BounceMailboxDraft, "host" | "username" | "folder">;
+  mailbox: BounceMailboxIdentity;
   checkedAt: Date;
   outcome: BounceMailboxCheckOutcome;
   bouncesApplied: number | null;
   progress?: BounceMailboxReadProgress;
 }): Promise<boolean> {
-  const mailbox = {
-    id: BOUNCE_MAILBOX_SETTINGS_ID,
-    host: params.mailbox.host,
-    username: params.mailbox.username,
-    folder: params.mailbox.folder,
-  };
+  const mailbox = mailboxWhere(params.mailbox);
   const check = {
     lastCheckedAt: params.checkedAt,
     lastCheckOutcome: params.outcome,

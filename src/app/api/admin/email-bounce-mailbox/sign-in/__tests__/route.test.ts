@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+const site = vi.hoisted(() => ({ origin: "https://bookings.example.org" as string | null }));
+
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireRecentAuth: vi.fn(),
@@ -20,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/require-recent-auth", () => ({ requireRecentAuth: mocks.requireRecentAuth }));
 vi.mock("@/lib/app-url", () => ({ getAppBaseUrl: () => "https://bookings.example.org" }));
+vi.mock("@/config/app-origin", () => ({ configuredAppOrigin: () => site.origin }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/audit", () => ({
   createAuditLog: mocks.createAuditLog,
@@ -36,6 +39,10 @@ vi.mock("@/lib/email/bounce-mailbox-sign-in", async (importOriginal) => ({
 const { POST } = await import("../route");
 const { GET } = await import("../callback/route");
 const { BounceMailboxSignInFailure } = await import("@/lib/email/bounce-mailbox-oauth");
+const { BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS } = await import("@/lib/email/bounce-mailbox-sign-in");
+const { BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR } = await import("@/lib/email/bounce-mailbox-oauth-shared");
+
+const PROOF_ENDS_AT_MS = Date.parse("2026-07-01T00:04:30.000Z");
 
 const START = { provider: "MICROSOFT", clientId: "0000-app", tenant: "Club.onmicrosoft.com", clientSecret: "secret" };
 
@@ -63,8 +70,9 @@ function asAdmin(fullAdmin: boolean) {
 beforeEach(() => {
   vi.clearAllMocks();
   asAdmin(true);
-  mocks.requireRecentAuth.mockResolvedValue({ ok: true });
-  mocks.start.mockResolvedValue({ state: "state-1", authorizationUrl: "https://login.microsoftonline.com/x" });
+  site.origin = "https://bookings.example.org";
+  mocks.requireRecentAuth.mockResolvedValue({ ok: true, proofEndsAtMs: PROOF_ENDS_AT_MS });
+  mocks.start.mockResolvedValue({ state: "state-1", authorizationUrl: "https://login.microsoftonline.com/x", maxAgeSeconds: 270 });
   mocks.complete.mockResolvedValue({ provider: "MICROSOFT", address: "bounces@club.example.org" });
 });
 
@@ -79,12 +87,17 @@ describe("POST /api/admin/email-bounce-mailbox/sign-in", () => {
         clientSecret: "secret",
         redirectUri: "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback",
         actor: { kind: "admin", memberId: "admin-1" },
+        // The sign-in ends when the proof it was started with does.
+        proofEndsAtMs: PROOF_ENDS_AT_MS,
       }),
     );
+    // Starting needs enough of the proof left to finish at the provider.
+    expect(mocks.requireRecentAuth).toHaveBeenCalledWith({ minRemainingMs: BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS });
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toContain("bounce_mailbox_oauth_state=state-1");
     expect(cookie).toContain("Path=/api/admin/email-bounce-mailbox/sign-in");
-    expect(cookie).toContain("Max-Age=600");
+    // The cookie lasts exactly as long as the pending sign-in it must match.
+    expect(cookie).toContain("Max-Age=270");
     expect(cookie.toLowerCase()).toContain("httponly");
     // The callback the provider returns to is beneath the cookie's path, so the browser sends it there.
     expect("/api/admin/email-bounce-mailbox/sign-in/callback".startsWith(/Path=([^;]+)/.exec(cookie)![1]!)).toBe(true);
@@ -110,6 +123,14 @@ describe("POST /api/admin/email-bounce-mailbox/sign-in", () => {
     ["another provider", { ...START, provider: "YAHOO" }],
   ])("refuses %s and stores nothing", async (_label, body) => {
     expect((await POST(startRequest(body))).status).toBe(400);
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it("refuses to start, saying why, while the site has no public address", async () => {
+    site.origin = null;
+    const res = await POST(startRequest(START));
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR });
     expect(mocks.start).not.toHaveBeenCalled();
   });
 
@@ -146,6 +167,13 @@ describe("GET /api/admin/email-bounce-mailbox/sign-in/callback", () => {
     arrange();
     const res = await GET(callback("code=c1&state=state-1"));
     expect(new URL(res.headers.get("location")!).searchParams.get("bounceMailboxError")).toBe(reason);
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
+  it("finishes nothing while the site has no public address", async () => {
+    site.origin = null;
+    const res = await GET(callback("code=c1&state=state-1"));
+    expect(new URL(res.headers.get("location")!).searchParams.get("bounceMailboxError")).toBe("not-started");
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 

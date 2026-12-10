@@ -8,6 +8,7 @@ import { getAuditRequestContext } from "@/lib/audit";
 import { refuseBounceMailboxUnlessFullAdmin } from "@/lib/email/bounce-mailbox-admin-gate";
 import { bounceMailboxRedirectUri } from "@/lib/email/bounce-mailbox-oauth";
 import {
+  BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
   BOUNCE_MAILBOX_OAUTH_LIMITS,
   BOUNCE_MAILBOX_OAUTH_PROVIDERS,
   bounceMailboxClientSecretProblem,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/email/bounce-mailbox-oauth-shared";
 import { BOUNCE_MAILBOX_LIMITS } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
+  BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS,
   BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
   bounceMailboxSignInCookieOptions,
   BounceMailboxClientSecretRequiredError,
@@ -32,7 +34,10 @@ import { requireAdmin } from "@/lib/session-guards";
  *
  * The same gate as saving a password mailbox, and for the same reason: FULL
  * ADMIN, recently signed in. Whoever connects the mailbox chooses which
- * account's mail the site reads.
+ * account's mail the site reads. The callback must pass the same recent-auth
+ * check, so a start needs at least `BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS` of
+ * the proof left (with less, the typed refusal asks for a fresh one), and the
+ * sign-in ends when the proof does.
  */
 
 const bodySchema = z
@@ -51,7 +56,7 @@ export async function POST(request: Request) {
   if (!guard.ok) return guard.response;
   const refused = await refuseBounceMailboxUnlessFullAdmin(guard.session.user, "connect");
   if (refused) return refused;
-  const recent = await requireRecentAuth();
+  const recent = await requireRecentAuth({ minRemainingMs: BOUNCE_MAILBOX_SIGN_IN_MIN_PROOF_MS });
   if (!recent.ok) return recent.response;
 
   const json = await parseJsonRequestBody(request);
@@ -69,20 +74,24 @@ export async function POST(request: Request) {
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
   }
 
+  const redirectUri = bounceMailboxRedirectUri();
+  if (redirectUri === null) return NextResponse.json({ error: BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR }, { status: 409 });
+
   try {
     const started = await startBounceMailboxSignIn({
       draft: draft.value,
       clientSecret,
-      redirectUri: bounceMailboxRedirectUri(),
+      redirectUri,
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
       now: new Date(),
+      proofEndsAtMs: recent.proofEndsAtMs,
     });
     const response = NextResponse.json({ authorizationUrl: started.authorizationUrl });
     response.cookies.set(
       BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
       started.state,
-      bounceMailboxSignInCookieOptions(),
+      bounceMailboxSignInCookieOptions(started.maxAgeSeconds),
     );
     return response;
   } catch (error) {

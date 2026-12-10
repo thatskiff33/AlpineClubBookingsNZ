@@ -33,12 +33,18 @@ import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-f
  * - A server that will not set the read flag (the mailbox user may not) does
  *   not fail the run: the bounce still counted, and the run says how many
  *   reports it could not mark.
- * - No mailbox named, or no password: SKIPPED, with no connection made.
+ * - No mailbox named, or nothing to sign in with (no password, or for a
+ *   Google or Microsoft mailbox no finished sign-in): SKIPPED, with no
+ *   connection made. A stored secret that can no longer be read records
+ *   SIGN_IN_FAILED instead, so the screen asks for it again.
  * - A Google or Microsoft mailbox (#5518) first turns its refresh token into
  *   a short-lived access token at the provider. Access that was revoked or
  *   expired records SIGN_IN_FAILED, so the screen asks an administrator to
  *   sign in again; a provider that could not be asked records UNREACHABLE.
- *   A refresh token Microsoft replaced is stored before the mailbox is read.
+ *   A refresh token Microsoft replaced is stored before the mailbox is read;
+ *   if it cannot be, because an administrator signed in again or turned
+ *   reading off meanwhile, the run stops there (SKIPPED, nothing recorded)
+ *   and reads nothing with the old grant.
  * - Bounded per run: `BOUNCE_MAILBOX_RUN_LIMITS` messages, bytes of each and
  *   minutes, and only mail from the matching window; the rest wait, still
  *   unread by the job, for the next run.
@@ -84,6 +90,8 @@ export type BounceMailboxRunSummary = {
 
 export type BounceMailboxJobResult =
   | { status: "SKIPPED"; reason: "no-mailbox" }
+  /** #5518: an administrator changed the sign-in while this run refreshed it; theirs stands. */
+  | { status: "SKIPPED"; reason: "mailbox-changed" }
   | ({ status: "SUCCESS" } & BounceMailboxRunSummary);
 
 /** A failed run; its message, recorded on the cron run, names the outcome. */
@@ -156,8 +164,10 @@ async function readNewMessages(
  * What the reader signs in with: the stored password, or for a Google or
  * Microsoft mailbox a fresh access token. Throws `BounceMailboxOpenError`
  * with the outcome to record when the provider refuses or cannot be asked.
+ * Null when the token Microsoft replaced could not be stored because an
+ * administrator changed the sign-in meanwhile: the run then reads nothing.
  */
-async function signInSecret(connection: BounceMailboxConnection, deps: JobDeps): Promise<BounceMailboxLogin> {
+async function signInSecret(connection: BounceMailboxConnection, deps: JobDeps): Promise<BounceMailboxLogin | null> {
   const { auth, host, port, tls, username, folder } = connection;
   const mailbox = { host, port, tls, username, folder };
   if (auth.kind === "password") return { ...mailbox, secret: { kind: "password", password: auth.password } };
@@ -172,8 +182,13 @@ async function signInSecret(connection: BounceMailboxConnection, deps: JobDeps):
   }
   if (token.rotatedRefreshToken) {
     // Microsoft replaced it: keep the new one, or the access lapses when the
-    // spent one's lifetime ends. Lost to a new sign-in, which then stands.
-    await saveRotatedBounceMailboxRefreshToken({ refreshToken: token.rotatedRefreshToken, expectVersion: auth.refreshTokenVersion });
+    // spent one's lifetime ends. Lost to a new sign-in or a turn-off, which
+    // then stands, and this run's token is from the grant it replaced.
+    const saved = await saveRotatedBounceMailboxRefreshToken({
+      refreshToken: token.rotatedRefreshToken,
+      expectVersion: auth.refreshTokenVersion,
+    });
+    if (!saved) return null;
   }
   return { ...mailbox, secret: { kind: "access-token", accessToken: token.accessToken } };
 }
@@ -187,6 +202,7 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
   let session: BounceMailboxSession;
   try {
     const login = await signInSecret(connection, deps);
+    if (login === null) return { status: "SKIPPED", reason: "mailbox-changed" };
     session = await deps.open(login, { sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs });
   } catch (error) {
     const outcome = error instanceof BounceMailboxOpenError ? error.outcome : "FAILED";

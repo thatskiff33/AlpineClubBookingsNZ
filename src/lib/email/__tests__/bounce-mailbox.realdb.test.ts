@@ -25,6 +25,14 @@
  *    changing only the port, both having read the old server: the move,
  *    queued first, lands and the port-only save is refused, so the old server
  *    never comes back beside the new password.
+ * 8. (#5518) A Google sign-in finishes once through the real credential
+ *    store, a second finish of it asks the provider nothing, and a password
+ *    save removes it.
+ * 9. (#5518 review) On a first-ever setup, with no settings row to lock, a
+ *    sign-in's finish racing a password save, and racing a turn-off: every
+ *    writer locks the row first (making it), so none deadlocks, exactly one
+ *    of a finish and a save lands with the other refused in words, and a
+ *    turn-off that reports success leaves nothing connected.
  *
  * Ordinary Vitest runs skip the file; Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL. It cleans its own
@@ -106,6 +114,7 @@ let config: typeof import("../bounce-mailbox-config");
 let runBounceMailboxJob: (typeof import("../bounce-mailbox-job"))["runBounceMailboxJob"];
 let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrationCredentialCacheForTests"];
 let signIn: typeof import("../bounce-mailbox-sign-in");
+let oauth: typeof import("../bounce-mailbox-oauth");
 
 (RUN ? describe : describe.skip)("bounces read from the club's mailbox - real PostgreSQL (#5517)", { timeout: 120_000 }, () => {
   let adminId: string;
@@ -133,6 +142,7 @@ let signIn: typeof import("../bounce-mailbox-sign-in");
     ({ runBounceMailboxJob } = await import("../bounce-mailbox-job"));
     ({ resetIntegrationCredentialCacheForTests: resetCache } = await import("@/lib/integration-credentials"));
     signIn = await import("../bounce-mailbox-sign-in");
+    oauth = await import("../bounce-mailbox-oauth");
     const admin = await prisma.member.create({
       data: { email: `${P}-admin@example.com`, firstName: "Race", lastName: "Admin", passwordHash: "not-a-real-hash" },
     });
@@ -404,6 +414,7 @@ let signIn: typeof import("../bounce-mailbox-sign-in");
       redirectUri: "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback",
       actor,
       now: NOW,
+      proofEndsAtMs: null,
     });
     // Starting changes nothing the job reads: the password mailbox is still the one read.
     expect(await config.resolveBounceMailboxConnection()).toMatchObject({ connection: { auth: { kind: "password" } } });
@@ -419,9 +430,11 @@ let signIn: typeof import("../bounce-mailbox-sign-in");
         now: NOW,
         fetchImpl: provider,
       });
-    // Two finishes of one sign-in at once (a double-clicked return): one connects, the other changes nothing.
+    // Two finishes of one sign-in at once (a double-clicked return): one connects, the other changes nothing
+    // and asks the provider nothing, so the code is exchanged once.
     const results = await Promise.allSettled([finish(), finish()]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(provider).toHaveBeenCalledTimes(1);
     resetCache();
 
     const read = await config.resolveBounceMailboxConnection();
@@ -454,5 +467,118 @@ let signIn: typeof import("../bounce-mailbox-sign-in");
       signIn: "PASSWORD",
       oauthClientId: null,
     });
+  });
+
+  /**
+   * Hold an uncommitted first settings row until released, then roll it back.
+   * A writer that would create or lock the row queues on it; once it goes,
+   * the setup is still a first-ever one, raced by the writers that queued.
+   */
+  async function holdUncommittedFirstRow() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let inserted!: () => void;
+    const insertedRow = new Promise<void>((resolve) => (inserted = resolve));
+    const rollBack = new Error("roll back the held first row");
+    const holder = prisma
+      .$transaction(
+        async (tx) => {
+          await tx.bounceMailboxSettings.create({ data: { id: "default" } });
+          inserted();
+          await held;
+          throw rollBack;
+        },
+        { maxWait: 30_000, timeout: 60_000 },
+      )
+      .catch((error: unknown) => {
+        if (error !== rollBack) throw error;
+      });
+    await insertedRow;
+    return async () => {
+      release();
+      await holder;
+    };
+  }
+
+  /** A started Google sign-in and a finish of it, its provider answering at once. */
+  async function startedSignIn(actor: { kind: "admin"; memberId: string }) {
+    const idToken = `e30.${Buffer.from(JSON.stringify({ email: `${P}-bounces@club.example.org`, email_verified: true })).toString("base64url")}.sig`;
+    const provider = vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1", id_token: idToken })));
+    const redirectUri = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
+    const started = await signIn.startBounceMailboxSignIn({
+      draft: { provider: "GOOGLE", clientId: "123.apps.googleusercontent.com", tenant: null, folder: "INBOX" },
+      clientSecret: "client secret",
+      redirectUri,
+      actor,
+      now: NOW,
+      proofEndsAtMs: null,
+    });
+    return () =>
+      signIn.completeBounceMailboxSignIn({
+        state: started.state,
+        cookieState: started.state,
+        code: "code-1",
+        providerError: null,
+        redirectUri,
+        actor,
+        now: NOW,
+        fetchImpl: provider,
+      });
+  }
+
+  const storedKeys = async () =>
+    (await prisma.integrationCredential.findMany({ where: { provider: "bounce-mailbox" }, select: { key: true } }))
+      .map(({ key }) => key)
+      .sort();
+
+  it("lands exactly one of a first-ever sign-in's finish and a password save racing it (#5518 review)", async () => {
+    const actor = { kind: "admin", memberId: adminId } as const;
+    const finishSignIn = await startedSignIn(actor);
+    const release = await holdUncommittedFirstRow();
+    const finish = finishSignIn();
+    await waitForLockWaiters(1);
+    const save = config.saveBounceMailboxSettings({
+      draft: { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: `${P}-bounces@club.example.org`, folder: "INBOX" },
+      password: "correct horse",
+      actor,
+    });
+    await waitForLockWaiters(2);
+    await release();
+    const [finished, saved] = await Promise.allSettled([finish, save]);
+    resetCache();
+
+    // Neither deadlocks or fails unworded: one lands, the other is the stale-write refusal.
+    expect([finished.status, saved.status].sort()).toEqual(["fulfilled", "rejected"]);
+    const row = await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } });
+    if (finished.status === "fulfilled") {
+      expect(saved).toMatchObject({ status: "rejected", reason: expect.any(config.BounceMailboxChangedError) });
+      expect(row).toMatchObject({ signIn: "GOOGLE", host: "imap.gmail.com" });
+      expect(await storedKeys()).toEqual(["oauth-client-secret", "oauth-refresh-token"]);
+    } else {
+      expect(finished).toMatchObject({ status: "rejected", reason: expect.any(oauth.BounceMailboxSignInFailure) });
+      expect(finished.reason).toMatchObject({ reason: "changed" });
+      expect(row).toMatchObject({ signIn: "PASSWORD", host: "mail.club.example.org" });
+      expect(await storedKeys()).toEqual(["password"]);
+    }
+  });
+
+  it("leaves nothing connected when a turn-off races a first-ever sign-in's finish (#5518 review)", async () => {
+    const actor = { kind: "admin", memberId: adminId } as const;
+    const finishSignIn = await startedSignIn(actor);
+    const release = await holdUncommittedFirstRow();
+    const finish = finishSignIn();
+    await waitForLockWaiters(1);
+    const turnOff = config.turnOffBounceMailbox({ actor });
+    await waitForLockWaiters(2);
+    await release();
+    const [finished, turnedOff] = await Promise.allSettled([finish, turnOff]);
+    resetCache();
+
+    // The turn-off said it worked, so whichever order they ran in, nothing is left to read.
+    expect(turnedOff.status).toBe("fulfilled");
+    if (finished.status === "rejected") expect(finished.reason).toMatchObject({ reason: "changed" });
+    expect(await prisma.bounceMailboxSettings.findUnique({ where: { id: "default" } })).toBeNull();
+    expect(await storedKeys()).toEqual([]);
+    await expect(config.resolveBounceMailboxConnection()).resolves.toEqual({ state: "not-configured" });
   });
 });

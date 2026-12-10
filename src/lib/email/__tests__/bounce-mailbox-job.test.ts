@@ -81,6 +81,7 @@ const MESSAGES: Message[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.record.mockResolvedValue(true);
+  mocks.saveRotated.mockResolvedValue(true);
   mocks.apply.mockImplementation(async (raw: Buffer) => {
     if (raw.toString() === "bounce-applied") return { outcome: "applied", emailLogsMarked: 1 };
     if (raw.toString() === "delay-warning") return { outcome: "not-a-bounce", emailLogsMarked: 0 };
@@ -288,6 +289,20 @@ describe("runBounceMailboxJob", () => {
       await runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW });
       expect(mocks.saveRotated).toHaveBeenCalledWith({ refreshToken: "refresh-2", expectVersion: "v1" });
       expect(mocks.saveRotated.mock.invocationCallOrder[0]).toBeLessThan(mailbox.open.mock.invocationCallOrder[0]!);
+    });
+
+    it("reads nothing, and records nothing, when an administrator replaced the sign-in while it refreshed", async () => {
+      oauthConfigured("MICROSOFT");
+      // A new sign-in or a turn-off moved the refresh token first, so the replacement was dropped.
+      mocks.saveRotated.mockResolvedValue(false);
+      const mailbox = fakeMailbox(MESSAGES);
+      const refresh = vi.fn(async () => ({ accessToken: "access-from-the-old-grant", rotatedRefreshToken: "refresh-2" }));
+      await expect(runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW })).resolves.toEqual({
+        status: "SKIPPED",
+        reason: "mailbox-changed",
+      });
+      expect(mailbox.open).not.toHaveBeenCalled();
+      expect(mocks.record).not.toHaveBeenCalled();
     });
 
     it.each([

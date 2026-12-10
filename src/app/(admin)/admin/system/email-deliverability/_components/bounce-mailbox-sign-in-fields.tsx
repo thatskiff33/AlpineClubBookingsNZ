@@ -13,6 +13,7 @@ import {
   type BounceMailboxStatus,
 } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
+  BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR,
   BOUNCE_MAILBOX_OAUTH_LIMITS,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
@@ -82,7 +83,9 @@ export function markSignInStarted(): void {
  * then taken out of it, so a reload does not show it again. It is shown only
  * when this tab started a sign-in, and only for the fixed codes, each in this
  * page's own words: anyone can write a link, and a crafted one must not say a
- * mailbox was connected.
+ * mailbox was connected. A load with no result in the address forgets a
+ * sign-in this tab started and never came back from, so a crafted link opened
+ * later in the tab is not taken for its result.
  */
 export function useSignInResult(): { success: string; error: string; clear: () => void } {
   const [result, setResult] = useState({ success: "", error: "" });
@@ -90,7 +93,10 @@ export function useSignInResult(): { success: string; error: string; clear: () =
     const url = new URL(window.location.href);
     const connected = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
     const error = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
-    if (connected === null && error === null) return;
+    if (connected === null && error === null) {
+      window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
+      return;
+    }
     url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
     url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
     window.history.replaceState(window.history.state, "", url.toString());
@@ -225,13 +231,21 @@ export function BounceMailboxOAuthFields({
 }: DraftFieldsProps & { provider: BounceMailboxOAuthProvider; sameAppConnected: boolean }) {
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        Register an app with {BOUNCE_MAILBOX_PROVIDER_LABEL[provider]} for your club, as the email
-        deliverability guide describes, and enter its details here. Its redirect URI must be exactly:
-      </p>
-      <p className="break-all rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs">
-        {status?.oauthRedirectUri}
-      </p>
+      {status?.oauthRedirectUri ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Register an app with {BOUNCE_MAILBOX_PROVIDER_LABEL[provider]} for your club, as the email
+            deliverability guide describes, and enter its details here. Its redirect URI must be exactly:
+          </p>
+          <p className="break-all rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs">
+            {status.oauthRedirectUri}
+          </p>
+        </>
+      ) : (
+        <p className="rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11">
+          {BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR}
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="bounce-mailbox-client-id">Client id</Label>

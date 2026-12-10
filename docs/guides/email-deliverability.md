@@ -210,7 +210,9 @@ neither provider reports them to the sender.
 
 **Before you start: register your club's app.** The **Bounce mailbox** card
 shows a redirect URI when you pick Google or Microsoft. Register it exactly as
-shown.
+shown. If the card says instead that the site's public address is not set,
+whoever runs the site needs to set `NEXTAUTH_URL` first: no sign-in can start
+without it.
 
 - **Google Workspace or Gmail.** In the Google Cloud console, create a
   project and set up its OAuth consent screen. Choose **Internal** if the
@@ -238,9 +240,13 @@ shown.
    **Microsoft 365 or Outlook**.
 2. Enter the client id and secret (and for Microsoft, the directory if your
    app needs one), and the folder bounces arrive in (usually `INBOX`).
-3. Choose **Sign in with Google** or **Sign in with Microsoft** and sign in
-   as the mailbox bounces come back to, usually the address the site sends
-   from. You come back to this page, which says whether it worked.
+3. Choose **Sign in with Google Workspace or Gmail** or **Sign in with
+   Microsoft 365 or Outlook**. If your own sign-in to this site was confirmed
+   more than a minute ago, the site asks you to confirm it's you first, so you
+   have at least four minutes at the provider. Sign in there as the mailbox
+   bounces come back to, usually the address the site sends from, within five
+   minutes of confirming. You come back to this page, which says whether it
+   worked.
 4. The card then shows the provider, the mailbox, the app and whether its
    access is saved. The mailbox shown is the address the provider gave for the
    account, and the one the site signs in as; if it is not the mailbox's own
@@ -249,6 +255,9 @@ shown.
 
 The client secret and the access the provider grants are kept encrypted and
 never shown again. To sign in again with the same app, leave the secret empty.
+A sign-in that does not finish (you cancel at the provider, it refuses, or
+five minutes pass) keeps nothing: the site removes the client secret it was
+holding for it, and you start again.
 **Turn off bounce reading** removes them from the site. The provider still
 lists the app as having access until you remove it in the account's security
 settings.

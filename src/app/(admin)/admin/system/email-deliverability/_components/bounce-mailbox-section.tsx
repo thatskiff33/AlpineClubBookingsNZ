@@ -29,7 +29,12 @@ import {
   type BounceMailboxStatus,
   type BounceMailboxTlsMode,
 } from "@/lib/email/bounce-mailbox-settings-shared";
-import { isBounceMailboxOAuthProvider } from "@/lib/email/bounce-mailbox-oauth-shared";
+import {
+  BOUNCE_MAILBOX_PROVIDER_LABEL,
+  BOUNCE_MAILBOX_SIGN_IN_PATH,
+  isBounceMailboxOAuthProvider,
+  isSameBounceMailboxApp,
+} from "@/lib/email/bounce-mailbox-oauth-shared";
 
 import {
   BounceMailboxLastCheck,
@@ -46,7 +51,7 @@ const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
-const SIGN_IN_ENDPOINT = "/api/admin/email-bounce-mailbox/sign-in";
+const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
 // A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
 export const BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON =
@@ -310,9 +315,11 @@ export function BounceMailboxSection() {
   /** The app being signed in with is the one already connected, so its saved secret can be kept. */
   const sameAppConnected =
     oauthProvider !== null &&
-    status?.signIn === oauthProvider &&
-    status.oauth?.clientId === draft?.clientId.trim() &&
-    (oauthProvider !== "MICROSOFT" || (status.oauth?.tenant ?? "") === (draft?.tenant.trim().toLowerCase() ?? ""));
+    draft !== null &&
+    isSameBounceMailboxApp(
+      { signIn: status?.signIn, clientId: status?.oauth?.clientId, tenant: status?.oauth?.tenant },
+      { provider: oauthProvider, clientId: draft.clientId, tenant: draft.tenant },
+    );
 
   const frame = (
     <>
@@ -414,11 +421,9 @@ export function BounceMailboxSection() {
                   canEdit={canEdit}
                   describeReason={false}
                   onClick={() => void startSignIn(draft)}
-                  disabled={!draft.clientId.trim() || startingSignIn}
+                  disabled={!draft.clientId.trim() || startingSignIn || !status?.oauthRedirectUri}
                 >
-                  {startingSignIn
-                    ? "Opening the sign-in..."
-                    : `Sign in with ${oauthProvider === "GOOGLE" ? "Google" : "Microsoft"}`}
+                  {startingSignIn ? "Opening the sign-in..." : `Sign in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[oauthProvider]}`}
                 </ViewOnlyActionButton>
               ) : (
                 <ViewOnlyActionButton
