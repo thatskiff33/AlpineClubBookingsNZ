@@ -18,6 +18,7 @@ import { ADMIN_HUBS, ADMIN_PAGES, getAdminPage, type AdminPageId } from "@/lib/a
 import { isAdminMenuDestination, isHubRootLanding } from "@/lib/admin-hubs/define";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { requireCalendarDate } from "@/lib/club-time";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
 import { PRIVACY_RECIPIENTS } from "@/lib/privacy-recipient-classification";
 import { stripComments } from "./support/strip-comments";
@@ -118,7 +119,7 @@ describe("no rendered instruction names a legacy sidebar group", () => {
       ),
     );
     expect(offenders).toEqual([]);
-  });
+  }, CENSUS_TIMEOUT_MS);
 
   it("catches one, in any spelling, and leaves an area's name and a comment alone", () => {
     expect(legacyDirectionsIn(`const a = "Set it at Admin → Setup & Configuration → Club";`)).toHaveLength(1);

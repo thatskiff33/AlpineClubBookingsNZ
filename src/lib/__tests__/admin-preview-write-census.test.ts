@@ -7,6 +7,11 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+// The "while hubs are off" cases pin the rollback state (C18 #4815 switched
+// the hubs on): with ADMIN_HUBS_LIVE set back to false, nothing reads or writes
+// the preview.
+vi.mock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: false }));
+
 vi.mock("next/headers", () => ({
   cookies: () => {
     throw new Error("cookies read while hubs are off");
