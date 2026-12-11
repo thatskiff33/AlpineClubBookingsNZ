@@ -1252,16 +1252,19 @@ describe("adminHref", () => {
     expect(ADMIN_HUBS_LIVE).toBe(true);
   });
 
-  it("links every page at its hub path today, and at its old path were the switch off", () => {
-    expect(adminHref("payments")).toBe(getAdminPage("payments").hubPath);
+  it("links every page at its hub path while live, and at its old path were the switch off", () => {
+    // The served path follows the switch; "is on since C18" pins which state ships.
+    const served = (id: "payments" | "member-merge") =>
+      ADMIN_HUBS_LIVE ? getAdminPage(id).hubPath : getAdminPage(id).oldPath;
+    expect(adminHref("payments")).toBe(served("payments"));
     expect(adminHref("dashboard")).toBe("/admin/dashboard");
     expect(adminHref("member-merge", { id: "m 1/2" })).toBe(
-      getAdminPage("member-merge").hubPath.replace("[id]", "m%201%2F2"),
+      served("member-merge").replace("[id]", "m%201%2F2"),
     );
-    expect(adminHref("payments")).not.toBe(getAdminPage("payments").oldPath);
+    expect(getAdminPage("payments").hubPath).not.toBe(getAdminPage("payments").oldPath);
     const params = { id: "x", date: "x", localModel: "x", localId: "x" };
     for (const page of ADMIN_PAGES) {
-      expect(resolveAdminHref(page, ADMIN_HUBS_LIVE, params)).toBe(concrete(page.hubPath).replaceAll("x123", "x"));
+      expect(resolveAdminHref(page, true, params)).toBe(concrete(page.hubPath).replaceAll("x123", "x"));
       expect(resolveAdminHref(page, false, params)).toBe(concrete(page.oldPath).replaceAll("x123", "x"));
     }
   });
@@ -2523,6 +2526,8 @@ describe("who may import the registry", () => {
       "C18 (#4815) review: pins relocation, as parsed once, to the algorithm it replaced",
     "src/lib/__tests__/email-render-hub-links.test.ts":
       "C18 (#4815) review: maps each moved page's hub path back to its old path in the rendered emails",
+    "src/app/(admin)/admin/lodge-ops/display/templates/templates-empty-state.test.tsx":
+      "C18 (#4815) review: the Modules direction an officer sees, with or without the hub step, by the switch",
     "src/lib/__tests__/admin-hub-route-parity.test.ts":
       "C2's census: each page's old and hub path answer as main's hand-written map did",
     "src/lib/__tests__/admin-hub-menu-palette.test.ts":

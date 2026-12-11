@@ -473,7 +473,9 @@ describe("adminPageLabel — one relabel for the sidebar and the palette", () =>
     const source = fs.readFileSync(path.join(process.cwd(), "src/lib/admin-menu-path.ts"), "utf8");
     expect(source.match(/pluralHutLeaderLabel\(/g)).toHaveLength(1);
     expect(source).toMatch(/export function adminPageLabel\([\s\S]*?pluralHutLeaderLabel\(/);
-    expect(adminMenuPath("hut-leaders", { hutLeaderLabel: "Warden" })).toBe("Admin → Lodge → Wardens");
+    expect(adminMenuPath("hut-leaders", { hutLeaderLabel: "Warden", live: true })).toBe(
+      "Admin → Lodge → Wardens",
+    );
   });
 });
 

@@ -26,11 +26,11 @@ import { stripComments } from "./support/strip-comments";
 
 const ROOT = process.cwd();
 
-/** `Admin → <hub> → <page>`, from the registry alone. */
-function expectedPath(id: AdminPageId): string {
+/** `Admin → <hub> → <page>` while live (`Admin → <page>` were the switch off), from the registry alone. */
+function expectedPath(id: AdminPageId, live: boolean = ADMIN_HUBS_LIVE): string {
   const page = getAdminPage(id);
   const hub = ADMIN_HUBS.find((candidate) => candidate.key === page.hub)!;
-  return ["Admin", hub.label, page.label].join(" → ");
+  return ["Admin", ...(live ? [hub.label] : []), page.label].join(" → ");
 }
 
 describe("adminMenuPath — a menu path from the hub registry", () => {
@@ -39,19 +39,24 @@ describe("adminMenuPath — a menu path from the hub registry", () => {
     expect(offered.length).toBeGreaterThan(50);
     for (const page of offered) {
       if (page.id === "hut-leaders") continue;
-      expect(adminMenuPath(page.id as AdminPageId), page.id).toBe(expectedPath(page.id as AdminPageId));
+      expect(adminMenuPath(page.id as AdminPageId, { live: true }), page.id).toBe(
+        expectedPath(page.id as AdminPageId, true),
+      );
     }
   });
 
   it("names a hub landing by its hub alone, then the steps within", () => {
     const landing = ADMIN_PAGES.find(isHubRootLanding)!;
     const hub = ADMIN_HUBS.find((candidate) => candidate.key === landing.hub)!;
-    expect(adminMenuPath(landing.id as AdminPageId)).toBe(`Admin → ${hub.label}`);
-    expect(adminMenuPath("club-identity", { within: ["A card"] })).toBe(`${expectedPath("club-identity")} → A card`);
+    expect(adminMenuPath(landing.id as AdminPageId, { live: true })).toBe(`Admin → ${hub.label}`);
+    expect(adminMenuPath("club-identity", { live: true, within: ["A card"] })).toBe(
+      `${expectedPath("club-identity", true)} → A card`,
+    );
   });
 
   it("uses the club's plural hut-leader term", () => {
     expect(adminMenuPath("hut-leaders", { hutLeaderLabel: "Custodian" })).toMatch(/ → Custodians$/);
+    expect(adminMenuPath("hut-leaders", { live: true })).toMatch(/ → Lodge → Hut Leaders$/);
     expect(adminMenuPath("hut-leaders")).toMatch(/ → Hut Leaders$/);
   });
 
