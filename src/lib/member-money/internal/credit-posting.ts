@@ -6,12 +6,12 @@ import { CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION } from "../../xero-credit-note-w
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
-import { creditLotWhere } from "../../xero-applied-credit-slice-lookup";
+import { creditLotWhere, findFundingLotsForNote } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
-import { creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
+import { convergencePairKey, creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
 import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
 import { approvalProblems, planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
@@ -531,7 +531,11 @@ export async function postMemberCreditGrantReversal(
 }
 
 /** What the journal holds on one lot for one member, whatever the lot row's state: the store's own read. */
-export const lotRemaining = (db: Db, memberId: string, creditLotId: string): Promise<number> => postedCreditCents(db, { memberId, creditLotId });
+const lotRemaining = (db: Db, memberId: string, creditLotId: string): Promise<number> => postedCreditCents(db, { memberId, creditLotId });
+
+export async function sliceOfLot(db: Db, memberId: string, creditLotId: string, cents: number): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
+  return (await lotRemaining(db, memberId, creditLotId)) >= cents ? { slices: [{ creditLotId, cents }] } : { skip: "over remaining" };
+}
 
 /** Applying rows on these bookings with no `credit:<id>` event, in `CREDIT_LOT_USE_ORDER`. */
 async function unjournaledApplicationRows(db: Db, bookingIds: readonly string[]) {
@@ -605,7 +609,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       id: true, memberId: true, amountCents: true, type: true, description: true, openingCreditBatchId: true,
       restoredFromBookingId: true, approvalRequestId: true, appliedToBookingId: true, sourceBookingId: true,
       outsideSpendConvergedAt: true, requestedById: true, approvedById: true, ageUpAdjustment: { select: { id: true } },
-      xeroCashCreditId: true, deductionCorrectionLine: { select: { sourceMemberCreditId: true } },
+      xeroCreditNoteId: true, xeroCashCreditId: true, deductionCorrectionLine: { select: { sourceMemberCreditId: true } },
     },
   });
   const keys = rows.flatMap((row) => [memberMoneyEventKeys.credit(row.id), memberMoneyEventKeys.creditRestore(row.id)]);
@@ -616,7 +620,12 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
   const posted = new Map(events.map((event) => [event.eventKey, event.journal?.reversedBy != null]));
   const reversing = await rowsJournaledByReversal(db, rows.map((row) => row.id));
   const openingGrantReversed = new Map<string, boolean>();
+  const releasePosted = new Map<string, boolean>();
   for (const row of rows) {
+    if (row.type === "BOOKING_APPLIED" && row.amountCents > 0) {
+      const pair = convergencePairKey(row);
+      if (pair) releasePosted.set(pair, releasePosted.get(pair) === true || posted.has(memberMoneyEventKeys.credit(row.id)));
+    }
     if (!row.openingCreditBatchId || row.amountCents <= 0) continue;
     const key = `${row.memberId}\0${row.openingCreditBatchId}`;
     if (!openingGrantReversed.has(key)) openingGrantReversed.set(key, posted.get(memberMoneyEventKeys.credit(row.id)) === true);
@@ -628,7 +637,8 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
     const creditClass = creditRowClass(row);
     if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
       && openingGrantReversed.get(`${row.memberId}\0${row.openingCreditBatchId}`) === true) continue;
-    const reason = await skipReasonForRow(db, row, creditClass, cache);
+    const pair = creditClass === "write-down" ? convergencePairKey(row) : null;
+    const reason = pair && releasePosted.get(pair) === false ? "unjournaled give-back" : await skipReasonForRow(db, row, creditClass, cache);
     findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason });
   }
   return findings;
@@ -669,6 +679,13 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "write-down") {
+    if (row.xeroCreditNoteId && row.outsideSpendConvergedAt) {
+      const funding = await findFundingLotsForNote(db, row.memberId, row.xeroCreditNoteId);
+      if (funding.length === 1) {
+        const drawn = await sliceOfLot(db, row.memberId, funding[0]!.id, -row.amountCents);
+        return "skip" in drawn ? drawn.skip : "unposted grant";
+      }
+    }
     const lots = await cachedCreditRead(cache.lots, row.memberId, () => lotFacts(db, row.memberId));
     return lots.reduce((sum, lot) => sum + Math.max(lot.remaining, 0), 0) < -row.amountCents ? "over remaining" : "unposted grant";
   }

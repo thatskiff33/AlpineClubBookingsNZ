@@ -1,13 +1,13 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { signedCredit } from "./credit-caps";
-import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
+import type { CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
   deductionLotWhere,
   lotFacts,
-  lotRemaining,
+  sliceOfLot,
   rowsJournaledByReversal,
   skipped,
   slicesFromLots,
@@ -30,11 +30,6 @@ import type { MemberMoneyPosting } from "./store";
 
 type Db = Prisma.TransactionClient;
 const active = activePosting;
-
-/** The lot's own journal remaining for this member, as a one-slice spend, or why it cannot take `cents`. */
-async function sliceOfLot(db: Db, memberId: string, creditLotId: string, cents: number): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
-  return (await lotRemaining(db, memberId, creditLotId)) >= cents ? { slices: [{ creditLotId, cents }] } : { skip: "over remaining" };
-}
 
 /**
  * R22 (#4517, M5c): credit spent in Xero outside the app, written down from the one lot the note funded.

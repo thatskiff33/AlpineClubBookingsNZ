@@ -1581,8 +1581,10 @@ M5c (#4517 PR 3) posts the writers M5b left through `credit-posting.ts` and
   `partial un-spend`).
 - R22: the converge gives the booking's application back (R10, origin XERO),
   then writes the note's lot down, only if that give-back posted; the mirror
-  writes down and undoes the same lot. Xero repairs post a negative row as an
-  application and a positive one as a give-back, origin XERO.
+  writes down and undoes the same lot. The census checks that lot, not the
+  member's total balance, and identifies a skipped paired give-back. Xero
+  repairs post a negative row as an application and a positive one as a
+  give-back, origin XERO.
 - Member merge: the D4 credit transfer below.
 
 After a merge the survivor's applications from moved, posted lots, on bookings

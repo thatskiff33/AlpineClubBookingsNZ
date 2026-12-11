@@ -1,5 +1,6 @@
 import type { CreditType } from "@prisma/client";
 import { isCancellationCreditRestoreRow } from "../../member-credit-booking-rows";
+import { creditNoteWriteDownDescription } from "../../xero-credit-note-write-down";
 
 /**
  * What kind of credit row a missing event belongs to. `officer-grant` is an approved positive adjustment
@@ -25,9 +26,18 @@ export interface CensusRow {
   outsideSpendConvergedAt: Date | null;
   requestedById: string | null;
   approvedById: string | null;
+  xeroCreditNoteId: string | null;
   xeroCashCreditId: string | null;
   deductionCorrectionLine: { sourceMemberCreditId: string } | null;
   ageUpAdjustment: { id: string } | null;
+}
+
+export function convergencePairKey(row: CensusRow): string | null {
+  if (!row.outsideSpendConvergedAt) return null;
+  const release = row.type === "BOOKING_APPLIED" && row.amountCents > 0 && row.appliedToBookingId;
+  if (!release && !(row.type === "ADMIN_ADJUSTMENT" && row.amountCents < 0)) return null;
+  return JSON.stringify([row.memberId, row.outsideSpendConvergedAt, Math.abs(row.amountCents),
+    release ? creditNoteWriteDownDescription(release) : row.description]);
 }
 
 /**

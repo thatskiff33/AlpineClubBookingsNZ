@@ -658,6 +658,21 @@ async function clean(): Promise<void> {
     expect(partial).toMatchObject({ class: "write-down-reversal", reason: "partial un-spend" });
   });
 
+  it("does not count another lot toward a skipped mirrored write-down in the census", async () => {
+    await postCharge(20_000);
+    const unrelated = await postedLot(1_000);
+    await prisma.$transaction((tx) => credit.createCancellationCredit(tx, MEMBER_ID, 500, BOOKING_ID, "m5c-note"));
+    const { mirrorCreditNoteOutsideSpend } = await import("@/lib/xero-credit-note-mirror");
+    expect(await mirrorCreditNoteOutsideSpend(noteEvidence(500, 300), { now: new Date("2026-07-01T00:00:00Z") }))
+      .toMatchObject({ acted: true, action: "written-down", cents: 300 });
+    const row = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: -300, xeroCreditNoteId: "m5c-note" } });
+    expect(await creditEvents(row.id)).toHaveLength(0);
+    const { listUnjournaledCreditRows } = await import("@/lib/member-money");
+    const census = await prisma.$transaction((tx) => listUnjournaledCreditRows(tx));
+    expect(census.find((finding) => finding.creditId === row.id)?.reason).toBe("over remaining");
+    expect(await lotRemaining(MEMBER_ID, unrelated)).toBe(1_000);
+  });
+
   it("restores a whole mirrored write-down as the exact reversal of its batch", async () => {
     await postCharge(20_000);
     const lot = await postedLot(1_000);
@@ -672,13 +687,13 @@ async function clean(): Promise<void> {
     expect(reversals).toEqual([{ kind: "REVERSAL" }]);
   });
 
-  it("posts the converge's release as a give-back and then its write-down from the note's lot, both from XERO", async () => {
+  it.each([true, false])("posts the converge's write-down only after its release (application journaled: %s)", async (journaled) => {
     await postCharge(20_000);
     const lot = await postedLot(1_000);
     await prisma.memberCredit.update({ where: { id: lot }, data: { xeroCreditNoteId: "m5c-note" } });
-    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 600, BOOKING_ID, tx, CLUB_FORMAT_TEST, { journal }));
+    await prisma.$transaction((tx) => credit.applyCreditToBooking(MEMBER_ID, 600, BOOKING_ID, tx, CLUB_FORMAT_TEST, journaled ? { journal } : undefined));
     await prisma.memberCreditNoteAllocation.create({ data: { memberCreditId: lot, xeroCreditNoteId: "m5c-note", appliedToBookingId: BOOKING_ID, amountCents: 600 } });
-    expect(await lotRemaining(MEMBER_ID, lot)).toBe(400);
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(journaled ? 400 : 1_000);
     const { convergeCreditNoteSpentOutsideApp } = await import("@/lib/xero-applied-credit-spent-outside-app");
     const result = await convergeCreditNoteSpentOutsideApp({
       bookingId: BOOKING_ID, creditNoteId: "m5c-note", requestedCents: 600,
@@ -688,6 +703,15 @@ async function clean(): Promise<void> {
     const release = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: 600 }, select: { id: true } });
     const writeDown = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: -600, type: "ADMIN_ADJUSTMENT" }, select: { id: true } });
     const posted = async (id: string) => prisma.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.credit(id) }, select: { kind: true, origin: true } });
+    if (!journaled) {
+      expect(await posted(release.id)).toBeNull();
+      expect(await posted(writeDown.id)).toBeNull();
+      const { listUnjournaledCreditRows } = await import("@/lib/member-money");
+      const census = await prisma.$transaction((tx) => listUnjournaledCreditRows(tx));
+      expect(census.find((finding) => finding.creditId === writeDown.id)?.reason).toBe("unjournaled give-back");
+      expect(await lotRemaining(MEMBER_ID, lot)).toBe(1_000);
+      return;
+    }
     expect(await posted(release.id)).toEqual({ kind: "CREDIT_APPLICATION", origin: "XERO" });
     expect(await posted(writeDown.id)).toEqual({ kind: "ADJUSTMENT", origin: "XERO" });
     // Given back to the lot, then written down from it: what the journal holds is what the member can still spend.
