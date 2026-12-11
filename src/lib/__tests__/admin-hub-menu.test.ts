@@ -106,7 +106,7 @@ describe("the hub menu", () => {
     // The rollback: `hub-landing.tsx` answers Not Found, so no landing is offered.
     hubs.live = false;
     expect(visibleLandings(allOn, officer, true)).toEqual([]);
-    expect(visibleLandings(allOn, matrix({ finance: "edit", bookings: "edit", website: "edit" }), true)).toEqual([]);
+    expect(visibleLandings(allOn, matrix({ finance: "edit", bookings: "edit", content: "edit" }), true)).toEqual([]);
   });
 
   it("does not link a hub whose root this officer cannot open", () => {

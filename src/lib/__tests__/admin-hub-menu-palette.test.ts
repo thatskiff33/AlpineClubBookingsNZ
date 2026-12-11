@@ -47,7 +47,7 @@ describe("palette landings while the hubs switch is off (the rollback)", () => {
     const index = getAdminFeatureSearchIndex(
       day,
       allOn,
-      matrix({ finance: "edit", bookings: "edit", website: "edit", overview: "edit" }),
+      matrix({ finance: "edit", bookings: "edit", content: "edit", overview: "edit" }),
       true,
     );
     expect(index.length).toBeGreaterThan(10);
