@@ -142,16 +142,35 @@ export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
   return page.kind === "landing";
 }
 
+/**
+ * Each registry path's static head, worked out once. Only registry paths are
+ * passed in, so it holds one entry per page path. With the hubs live, every
+ * admission check on a hub path asks it for every page (C18 #4815 review).
+ */
+const STATIC_HEADS = new Map<string, string>();
+
 /** A path up to its first dynamic segment, so `[id]` covers a real value. */
 export function staticHead(path: string): string {
-  const segments = path.split("/");
-  const dynamic = segments.findIndex((segment) => segment.startsWith("["));
-  return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+  let head = STATIC_HEADS.get(path);
+  if (head === undefined) {
+    const segments = path.split("/");
+    const dynamic = segments.findIndex((segment) => segment.startsWith("["));
+    head = dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+    STATIC_HEADS.set(path, head);
+  }
+  return head;
 }
 
 /** `pathname` equals `head`, or sits beneath it. The slash keeps a lookalike prefix out. */
 export function pathCovers(head: string, pathname: string): boolean {
-  return pathname === head || pathname.startsWith(`${head}/`);
+  return pathname === head || isStrictlyBeneath(pathname, head);
+}
+
+/** `pathname` sits beneath `head`: `head` then a slash, without building the prefix. */
+function isStrictlyBeneath(pathname: string, head: string): boolean {
+  return (
+    pathname.length > head.length && pathname[head.length] === "/" && pathname.startsWith(head)
+  );
 }
 
 /**
@@ -163,10 +182,15 @@ export function pageOwnsPath(
   page: Pick<AdminHubPage, "oldPath" | "hubPath">,
   pathname: string,
 ): boolean {
-  return [page.oldPath, page.hubPath].some((path) => {
-    if (pathCovers(staticHead(path), pathname)) return true;
-    return path === pathname || path.startsWith(`${pathname}/`);
-  });
+  return ownsVia(page.oldPath, pathname) || ownsVia(page.hubPath, pathname);
+}
+
+function ownsVia(path: string, pathname: string): boolean {
+  return (
+    pathCovers(staticHead(path), pathname) ||
+    path === pathname ||
+    isStrictlyBeneath(path, pathname)
+  );
 }
 
 /**

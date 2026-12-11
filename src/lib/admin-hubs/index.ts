@@ -247,6 +247,67 @@ const DYNAMIC_PATH_SEGMENT = /^\[([^\]/]+)\]$/;
 
 type RelocatedPath = "oldPath" | "hubPath";
 
+/** A path segment parsed once: a literal, or the name of a `[name]` parameter. */
+type PathSegment = { readonly literal: string } | { readonly param: string };
+
+interface RelocationEntry {
+  readonly oldPath: readonly PathSegment[];
+  readonly hubPath: readonly PathSegment[];
+}
+
+function parsePath(path: string): readonly PathSegment[] {
+  return path.split("/").map((segment) => {
+    const dynamic = DYNAMIC_PATH_SEGMENT.exec(segment);
+    return dynamic ? { param: dynamic[1]! } : { literal: segment };
+  });
+}
+
+/**
+ * Each MOVED page's two paths, parsed once per `pages` array and kept per
+ * direction, longest `from` path first and in registry order within a length.
+ * The first entry that matches is therefore the one the rule names: the
+ * longest moved page at or above the path, the earlier page on a tie.
+ */
+const RELOCATION_ENTRIES = new WeakMap<
+  readonly AdminHubPage[],
+  Readonly<Record<RelocatedPath, readonly RelocationEntry[]>>
+>();
+
+function relocationEntries(
+  pages: readonly AdminHubPage[],
+  from: RelocatedPath,
+): readonly RelocationEntry[] {
+  let entries = RELOCATION_ENTRIES.get(pages);
+  if (!entries) {
+    const parsed = pages
+      .filter((page) => page.moved && page.hubPath !== page.oldPath)
+      .map((page) => ({ oldPath: parsePath(page.oldPath), hubPath: parsePath(page.hubPath) }));
+    // Array.prototype.sort is stable, so registry order survives within a length.
+    const longestFirst = (key: RelocatedPath) =>
+      [...parsed].sort((a, b) => b[key].length - a[key].length);
+    entries = { oldPath: longestFirst("oldPath"), hubPath: longestFirst("hubPath") };
+    RELOCATION_ENTRIES.set(pages, entries);
+  }
+  return entries[from];
+}
+
+/** The parameters `pattern` binds at the head of `segments`, or null when it does not match. */
+function matchHead(
+  pattern: readonly PathSegment[],
+  segments: readonly string[],
+): Map<string, string> | null {
+  for (let index = 0; index < pattern.length; index += 1) {
+    const segment = pattern[index]!;
+    const value = segments[index]!;
+    if ("literal" in segment ? segment.literal !== value : value === "") return null;
+  }
+  const params = new Map<string, string>();
+  pattern.forEach((segment, index) => {
+    if ("param" in segment) params.set(segment.param, segments[index]!);
+  });
+  return params;
+}
+
 /**
  * `pathname` relocated from one of a MOVED page's two paths to the other: the
  * longest moved page whose `from` path is at or above it decides, its dynamic
@@ -261,30 +322,17 @@ function relocateAdminPathname(
   to: RelocatedPath,
 ): string {
   const segments = pathname.split("/");
-  let best: { page: AdminHubPage; params: Map<string, string>; length: number } | null =
-    null;
-  for (const page of pages) {
-    if (!page.moved || page.hubPath === page.oldPath) continue;
-    const pattern = page[from].split("/");
+  for (const entry of relocationEntries(pages, from)) {
+    const pattern = entry[from];
     if (pattern.length > segments.length) continue;
-    if (best && pattern.length <= best.length) continue;
-    const params = new Map<string, string>();
-    const matches = pattern.every((segment, index) => {
-      const value = segments[index]!;
-      const dynamic = DYNAMIC_PATH_SEGMENT.exec(segment);
-      if (!dynamic) return segment === value;
-      params.set(dynamic[1]!, value);
-      return value !== "";
-    });
-    if (matches) best = { page, params, length: pattern.length };
+    const params = matchHead(pattern, segments);
+    if (!params) continue;
+    const head = entry[to].map((segment) =>
+      "literal" in segment ? segment.literal : params.get(segment.param)!,
+    );
+    return [...head, ...segments.slice(pattern.length)].join("/");
   }
-  if (!best) return pathname;
-  const { page, params, length } = best;
-  const head = page[to].split("/").map((segment) => {
-    const dynamic = DYNAMIC_PATH_SEGMENT.exec(segment);
-    return dynamic ? params.get(dynamic[1]!)! : segment;
-  });
-  return [...head, ...segments.slice(length)].join("/");
+  return pathname;
 }
 
 /**

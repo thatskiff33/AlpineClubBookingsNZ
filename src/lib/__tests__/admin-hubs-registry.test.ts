@@ -2491,7 +2491,7 @@ describe("buildAdminUrlRules", () => {
 // active link and revalidateAdminPage, each unchanged until a page moves.
 // ---------------------------------------------------------------------------
 
-describe("the registry is inert", () => {
+describe("who may import the registry", () => {
   const ROOT = process.cwd();
   const REGISTRY_DIR = "src/lib/admin-hubs/";
   /** Every file outside the registry that may import it, and why. */
@@ -2500,12 +2500,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/membership/members/_hooks/use-members-query-state.test.tsx": "#5155: registry Members path defines the canonical URL for no-op replacement tests",
     "src/hooks/use-admin-list-url-sync.ts": "#5295: compares the address shown in served form (servedAdminPathname) before an admin list's router.replace",
     "src/hooks/__tests__/use-admin-list-url-sync.test.tsx": "#5295: registry Payments paths, old and hub, are the addresses the no-op replace tests open at",
-    "src/app/(admin)/admin/finance/__tests__/list-address-sync.test.tsx": "#5295: registry Payments and Subscriptions paths are the addresses the no-op replace tests open at",
-    "src/app/(admin)/admin/membership/membership-cancellations/__tests__/queue-pagination.test.tsx": "#5295: the registry Requests tab path is the address the no-op replace test opens at",
     "src/app/(admin)/admin/system/audit-log/__tests__/page-member-filter-url.test.tsx": "#5295: the registry Audit Log path is the address the no-op replace test opens at",
-    "src/components/admin/booking-requests/__tests__/queue-pagination.test.tsx": "#5295: the registry Booking Requests path is the address each panel writes",
-    "src/lib/__tests__/admin-member-applications-page.test.tsx": "#5295: the registry Member Applications path is the address the no-op replace test opens at",
-    "src/lib/__tests__/admin-waitlist-refund-pages.test.tsx": "#5295: the registry Refund Requests path is the address the no-op replace test opens at",
     "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx":
       "#4972: the empty-lodge alert links to Lodges; C11 (#4808): and the Hut Leaders link is adminHref",
     "src/app/(admin)/admin/finance/xero/setup/xero-setup-wizard.tsx": "#4972: shares the step parameter and the webhooks and mapping step ids with the shortcuts",
@@ -2516,6 +2511,8 @@ describe("the registry is inert", () => {
     "src/config/feature-routes.ts":
       "C2: the admin page module gates are generated; C11 part 1 (#4808): the Display Setup exemption is its registry old path",
     "src/lib/__tests__/admin-hubs-registry.test.ts": "this suite",
+    "src/lib/__tests__/admin-hubs-relocation-equivalence.test.ts":
+      "C18 (#4815) review: pins relocation, as parsed once, to the algorithm it replaced",
     "src/lib/__tests__/admin-hub-route-parity.test.ts":
       "C2's census: each page's old and hub path answer as main's hand-written map did",
     "src/lib/__tests__/admin-hub-menu-palette.test.ts":
@@ -2569,131 +2566,9 @@ describe("the registry is inert", () => {
       "C18 (#4815): a written menu path (Admin → hub → page) is built from ADMIN_HUBS and getAdminPage",
     "src/lib/__tests__/admin-menu-path.test.ts":
       "C18 (#4815): composes the expected menu paths and the hub labels from the registry",
-    "src/lib/__tests__/google-oauth-auth.test.ts":
-      "C18 (#4815): the verify return path is Google Sign-in Setup's adminHref",
-    "src/app/(admin)/admin/finance/xero/_components/__tests__/contact-sync-panel-hosting-retry.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/finance/xero/_components/__tests__/erased-member-contacts-panel.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/finance/xero/_components/__tests__/health-diagnostics-partial-unlink.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/finance/xero/_components/__tests__/webhook-amber-badge.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/lodge-ops/display/setup/__tests__/display-wizard-steps.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
     "src/app/(admin)/admin/lodge-ops/display/templates/restore-built-ins.tsx":
       "C18 (#4815): names the Lobby Display address as adminHref",
-    "src/app/(admin)/admin/lodge-ops/lodges/_components/other-lodges-panel.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/membership/deletion-requests/__tests__/deletion-requests-client.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/membership/members/[id]/_components/__tests__/member-credit-card-grant-account.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/membership/members/[id]/_components/__tests__/member-family-tree-card.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/membership/members/_components/__tests__/access-role-ui.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/membership/membership-types/__tests__/membership-types-page.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/settings/alpine-server/setup/server-connect-step.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(admin)/admin/settings/privacy-retention/__tests__/privacy-retention-client.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(public)/login/__tests__/login-page-session-redirect.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/(public)/login/__tests__/two-factor-detour-landing.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/app/api/admin/integrations/analytics/__tests__/route.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/__tests__/admin-command-palette.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/__tests__/admin-sidebar-club-time.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/__tests__/edit-booking-panel-finished-stay-promo.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/__tests__/member-guest-settings-card.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/__tests__/admin-booking-tools-card.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/__tests__/booking-withheld-emails-banner.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/__tests__/dead-card-refunds-panel.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/__tests__/environment-xero-containment.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/booking-requests/__tests__/booking-approvals-error-attention.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/components/admin/booking-requests/__tests__/booking-change-requests-panel-finished-stay.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-api.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-booking-calendar.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-bookings-page.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-dashboard-deeplinks.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-dashboard-officer-cards.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-drilldown-back-links-client.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
     "src/lib/__tests__/admin-hub-menu.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-members-xero-recovery.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-merged-page-tabs.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/admin-sidebar.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/audit-query.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/audit-timeline.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/bed-allocation-board-lodge-scope.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/booking-bed-allocation-panel.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/booking-calendar-lodge-not-set-up.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/booking-filters.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/booking-provider-mismatches.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/booking-requests-status-key-links.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/club-identity-e3-ui.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/config-self-heal.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/cron-credit-reconciliation.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/issue-reports-api.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/member-merge-page-attention.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/membership-cancellation-blocker-notice.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/post-login-landing.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/public-booking-requests-panel-data-attention.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/setup-page-permission-cards.test.tsx":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/setup-readiness.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/unpaid-finished-stays.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/xero-hardening.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/xero-oauth-routes.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/xero-operation-routes.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/__tests__/xero-record-activity.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/email/__tests__/admin-alerts-membership.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
-    "src/lib/email/__tests__/admin-booking-request-quote-accepted-alert.test.ts":
       "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
     "src/lib/__tests__/feature-navigation.test.ts":
       "C4: a nav href's page file is the hub path once the Website pages have moved",
@@ -2791,8 +2666,6 @@ describe("the registry is inert", () => {
       "C5: the member-grouping link is adminHref",
     "src/app/(admin)/admin/finance/xero/_components/contact-group-mismatch-panel.tsx":
       "#5234: the member-grouping and member links are adminHref",
-    "src/app/(admin)/admin/finance/xero/_components/__tests__/health-diagnostics-review-by-hand.test.tsx":
-      "#5234: it asserts the member links are adminHref",
     "src/app/(admin)/admin/finance/xero/_components/webhook-amber-badge.tsx":
       "C5: the webhook setup link is adminHref; #4972: it is built by the shared Xero Setup step helper",
     "src/app/(admin)/admin/finance/xero/_components/xero-setup-page-client.tsx":
@@ -2946,8 +2819,6 @@ describe("the registry is inert", () => {
     "src/lib/route-error-probe.ts": "C7: the probe's path is adminHref",
     "src/components/admin/bank-refund-voids-to-answer-panel.tsx":
       "C7: its card's id is the Stuck States page's registry anchor; C10: the booking record links",
-    "src/lib/__tests__/stuck-state-dashboard.test.ts":
-      "C7: the voided bank refund notes row links the registry anchor",
     "src/lib/setup-readiness-data-keys.ts": "C7: the data-key check links System Health with adminHref",
     "src/lib/setup-readiness-email.ts": "C7: the Email Delivery check links System Health with adminHref",
     "src/lib/setup-readiness-database-role.ts":
@@ -3019,8 +2890,6 @@ describe("the registry is inert", () => {
     "src/components/admin/induction-register-table.tsx": "C9: the print link is adminHref",
     "src/components/audit-timeline.tsx": "C9: the member link is adminHref",
     "src/components/calendar/event-details-view.tsx": "C9: the work-party admin link is adminHref",
-    "src/components/calendar/__tests__/event-dialog-work-party-link.test.tsx":
-      "C9: pins the work-party admin link to adminHref",
     "src/lib/email-templates/admin-membership.ts": "C9: the family-groups button is adminHref",
     "src/lib/email/admin-alerts-membership.ts": "C9: the review URLs are adminHref",
     "src/lib/xero-admin-health.ts": "C9: the unlinked-members link is adminHref",
@@ -3219,6 +3088,45 @@ describe("the registry is inert", () => {
     });
   }
 
+  /**
+   * A unit test that only builds the links the code builds needs no review: a
+   * `*.test.ts(x)` file whose every registry import is a named import of these
+   * link helpers from `@/lib/admin-hubs` (C18 #4815 review). Anything else it
+   * imports, every production file and every browser spec stays on the list.
+   */
+  const LINK_HELPERS = new Set(["adminHref", "adminTabHref", "adminAnchorHref", "servedAdminPathname"]);
+  const LINK_HELPER_IMPORT = /^\s*import\s*\{([^}]*)\}\s*from\s*["']@\/lib\/admin-hubs["'];?/gm;
+
+  function importsOnlyLinkHelpers(file: string, source: string): boolean {
+    if (!/\.test\.tsx?$/.test(file)) return false;
+    const rest = source.replace(LINK_HELPER_IMPORT, (statement, names: string) =>
+      names
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+        .every((name) => LINK_HELPERS.has(name))
+        ? ""
+        : statement,
+    );
+    return !IMPORT.test(rest);
+  }
+
+  it("exempts a test that imports only the link helpers, and nothing more", () => {
+    const helper = 'import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";\n';
+    expect(importsOnlyLinkHelpers("src/x.test.ts", helper)).toBe(true);
+    expect(importsOnlyLinkHelpers("src/x.ts", helper)).toBe(false);
+    expect(importsOnlyLinkHelpers("e2e/x.spec.ts", helper)).toBe(false);
+    expect(
+      importsOnlyLinkHelpers("src/x.test.ts", 'import { adminHref, ADMIN_PAGES } from "@/lib/admin-hubs";\n'),
+    ).toBe(false);
+    expect(
+      importsOnlyLinkHelpers(
+        "src/x.test.tsx",
+        `${helper}import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";\n`,
+      ),
+    ).toBe(false);
+  });
+
   it("is imported by no file outside src/lib/admin-hubs/ but the reviewed importers", () => {
     const rootConfigs = fs
       .readdirSync(ROOT)
@@ -3229,11 +3137,11 @@ describe("the registry is inert", () => {
     ];
     expect(files.length).toBeGreaterThan(1000);
 
-    const importers = files.filter(
-      (file) =>
-        !file.startsWith(REGISTRY_DIR) &&
-        IMPORT.test(fs.readFileSync(path.join(ROOT, file), "utf8")),
-    );
+    const importers = files.filter((file) => {
+      if (file.startsWith(REGISTRY_DIR)) return false;
+      const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+      return IMPORT.test(source) && !importsOnlyLinkHelpers(file, source);
+    });
     // Both directions: an unreviewed importer fails, and so does a stale entry.
     expect(importers.sort()).toEqual(Object.keys(IMPORTERS).sort());
   }, CENSUS_TIMEOUT_MS);
