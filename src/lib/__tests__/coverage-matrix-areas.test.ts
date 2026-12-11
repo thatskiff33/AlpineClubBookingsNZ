@@ -132,6 +132,7 @@ const operatorDocs = [
   "docs/CONCURRENCY_AND_LOCKING.md",
   "docs/END_TO_END_TEST_MATRIX.md",
   "docs/INDUCTION_BASELINE_RUNBOOK.md",
+  "docs/PRIVACY_RECIPIENTS.md",
   "docs/PRIVACY_RETENTION.md",
   "docs/PUBLIC_PAGE_CONTENT_TOKENS.md",
   "docs/SECURITY-ATTACK-SURFACE.md",

@@ -2,6 +2,7 @@
  * The curated question chips for the finance workspace.
  */
 import type { HelpQuestion } from "./types";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 export const FINANCE_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
   "/finance": [
@@ -19,7 +20,7 @@ export const FINANCE_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
     },
     {
       q: "The finance data looks stale — what do I do?",
-      a: "If you are a finance manager, run a manual sync. The dashboard depends on the latest successful finance sync and the Admin > Setup finance mappings.",
+      a: `If you are a finance manager, run a manual sync. The dashboard depends on the latest successful finance sync and the report mappings on ${adminMenuPath("setup-finance")}.`,
     },
     {
       q: "Does this page move money?",

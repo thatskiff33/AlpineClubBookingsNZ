@@ -16,6 +16,7 @@
  * demo seed and the entry points share without pulling the SDK in.
  */
 import type { ClubFormat } from "@/lib/club-format";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   canonicalCurrencyCode,
   currencyHasTwoDecimalPlaces,
@@ -148,7 +149,7 @@ export function chargeCurrencyRefusal(format: ClubFormat): UnsupportedChargeCurr
 
 /** What an administrator is told when a card charge is refused for the currency. */
 export const UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE =
-  "No card was charged: the club's currency does not have two decimal places, and this site can only charge cards in a currency that does. Set a two-decimal currency at Admin → Setup & Configuration → Club Currency & Locale.";
+  `No card was charged: the club's currency does not have two decimal places, and this site can only charge cards in a currency that does. Set a two-decimal currency at ${adminMenuPath("club-format")}.`;
 
 /** What a member is told when the club's currency cannot be charged by card. */
 export const UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE =

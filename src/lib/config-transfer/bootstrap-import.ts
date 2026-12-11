@@ -16,6 +16,7 @@ import {
 import type { ImportMode, ReadDb } from "./import-types";
 import { formatConfigImportTotals } from "./preview";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /**
  * C9 — Config bundle auto-import on boot (ADR-003, disaster-recovery / clone).
@@ -114,8 +115,8 @@ import { clubFormatValues } from "@/lib/club-format-server";
  * chore templates), so a bundle from a source club that RENAMED those defaults
  * produces candidates against a faithfully-seeded target and the whole import
  * refuses (nothing written). That fail-closed outcome is deliberate; the
- * documented fallback is the interactive import (Admin → Setup & Configuration
- * → Export & Import), where a human resolves the renames. The abort log
+ * documented fallback is the interactive import (Admin → Club settings →
+ * Export & Import), where a human resolves the renames. The abort log
  * enumerates the affected entities so the operator knows what to resolve.
  *
  * ## Provenance guard — deliberately NOT applied
@@ -580,8 +581,8 @@ export async function runConfigBootstrapImport(
           `interactive rename decision, which cannot be made non-interactively: ` +
           `${shown}${suffix}. This can happen when the source club renamed ` +
           `seed-created defaults (e.g. the induction template or example chore ` +
-          `templates). Import the bundle through Admin → Setup & Configuration → ` +
-          `Export & Import instead, and resolve the renames there. ` +
+          `templates). Import the bundle through ${adminMenuPath("config-transfer")} ` +
+          `instead, and resolve the renames there. ` +
           `Nothing was written.`,
       );
       return {

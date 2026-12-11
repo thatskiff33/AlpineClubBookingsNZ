@@ -1,8 +1,8 @@
 /**
  * AI Diagnostics — the full page (AID-7, #2378).
  *
- * IT LIVES INSIDE THE ADMIN PANEL, under Monitoring & Support, and inherits the
- * ordinary admin layout, sidebar and chrome. An earlier revision gave it a separate
+ * IT LIVES INSIDE THE ADMIN PANEL, under the Help & system hub, and inherits the
+ * ordinary admin layout, menu and chrome. An earlier revision gave it a separate
  * `(diagnostics)` route group with its own workspace layout; the owner corrected that
  * on 12 Aug 2026 (superseding decision Q4 on #2378): Diagnostics belongs in the Help
  * chat bubble for an admin with the right permission, and a full page — where one is

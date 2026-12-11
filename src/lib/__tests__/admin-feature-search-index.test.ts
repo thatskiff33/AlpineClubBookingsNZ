@@ -14,7 +14,6 @@ import {
 } from "@/lib/admin-permissions";
 import {
   ADMIN_FEATURE_SEARCH_GROUP_ORDER,
-  adminPageLabel,
   getAdminFeatureSearchIndex,
   getVisibleAdminNavSections,
   type AdminFeatureSearchEntry,
@@ -32,6 +31,7 @@ import {
   retiredAdminPageHref,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+import { adminMenuPath, adminPageLabel } from "@/lib/admin-menu-path";
 import type { AdminHubPage } from "@/lib/admin-hubs/define";
 import { requireCalendarDate } from "@/lib/club-time";
 import {
@@ -458,10 +458,16 @@ describe("adminPageLabel — one relabel for the sidebar and the palette", () =>
     ).toBe("Wardens");
   });
 
-  it("is the only place the sidebar module pluralises the term", () => {
-    const source = fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8");
+  it("is the only place the sidebar, the palette and a written menu path pluralise the term", () => {
+    // C18 (#4815) moved it out of the sidebar so a written menu path names Hut
+    // Leaders as the sidebar does, without importing a client component.
+    const sidebar = fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8");
+    expect(sidebar).not.toMatch(/pluralHutLeaderLabel\(/);
+    expect(sidebar).toMatch(/import \{ adminPageLabel \} from "@\/lib\/admin-menu-path"/);
+    const source = fs.readFileSync(path.join(process.cwd(), "src/lib/admin-menu-path.ts"), "utf8");
     expect(source.match(/pluralHutLeaderLabel\(/g)).toHaveLength(1);
     expect(source).toMatch(/export function adminPageLabel\([\s\S]*?pluralHutLeaderLabel\(/);
+    expect(adminMenuPath("hut-leaders", { hutLeaderLabel: "Warden" })).toBe("Admin → Lodge → Wardens");
   });
 });
 

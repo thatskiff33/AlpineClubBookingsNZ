@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
-import { pluralHutLeaderLabel } from "@/config/hut-leader-label";
+import { adminPageLabel } from "@/lib/admin-menu-path";
 import {
   LayoutDashboard,
   Users,
@@ -407,18 +407,6 @@ export function getVisibleAdminNavSections(
         }),
     }))
     .filter((section) => section.items.length > 0);
-}
-
-/**
- * The label an admin page is shown under, for the sidebar and the palette
- * alike, keyed by its registry id: the club's plural hut-leader term on Hut
- * Leaders (#3976), the given label everywhere else.
- */
-export function adminPageLabel(
-  page: { readonly id: string; readonly label: string },
-  { hutLeaderLabel }: { readonly hutLeaderLabel: string },
-): string {
-  return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
 /**

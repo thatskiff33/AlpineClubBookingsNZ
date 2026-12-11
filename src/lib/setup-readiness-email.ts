@@ -5,6 +5,7 @@
  * the caller applies the operator's progress.
  */
 import { adminHref } from "@/lib/admin-hubs";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { resolveEmailDeliveryConfigFromEnv } from "@/lib/email-delivery";
 import { MAIL_SERVICE_LABEL, type RelayMailService } from "@/lib/email/provider-message-id";
 import { readEnv, type EnvMap } from "@/lib/email-transport-timeouts";
@@ -32,14 +33,14 @@ function relayFeedbackDetail(
 ): string | null {
   if (!relayService) {
     return mode === "smtp-relay"
-      ? "Bounce and complaint reports: not read. If the relay is SMTP2GO, Mailgun, Postmark, SendGrid or Resend, set EMAIL_RELAY_SERVICE and connect it under Admin > Monitoring & Support > Email Deliverability."
+      ? `Bounce and complaint reports: not read. If the relay is SMTP2GO, Mailgun, Postmark, SendGrid or Resend, set EMAIL_RELAY_SERVICE and connect it under ${adminMenuPath("email-deliverability")}.`
       : null;
   }
   const label = MAIL_SERVICE_LABEL[relayService];
   if (connected === null) return `Bounce and complaint reports from ${label}: unknown (could not be read).`;
   return connected
     ? `Bounce and complaint reports from ${label}: connected.`
-    : `Bounce and complaint reports from ${label}: not connected. Connect them under Admin > Monitoring & Support > Email Deliverability, or bounced addresses keep being emailed.`;
+    : `Bounce and complaint reports from ${label}: not connected. Connect them under ${adminMenuPath("email-deliverability")}, or bounced addresses keep being emailed.`;
 }
 
 export function buildEmailDeliveryCheck(

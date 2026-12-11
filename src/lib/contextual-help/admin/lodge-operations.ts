@@ -1,11 +1,15 @@
 /**
- * Help for the "Lodge Operations" admin section: hut leaders, rosters, chores,
- * work parties, the calendar, the kiosk and the lobby display.
+ * Help for the pages of the legacy sidebar's "Lodge Operations" section: hut
+ * leaders, rosters, chores, work parties, the calendar, the kiosk and the lobby
+ * display.
  *
- * Section per the sidebar's `buildAdminNavSections`. Lockers and chores sit here too:
+ * The corpus is split by the legacy sidebar's sections (`buildAdminNavSections`),
+ * kept for rollback; officers reach these pages from the hub menu (C18 #4815),
+ * and a page's help is found by its path, not by its section. Lockers and chores sit here too:
  * both are lodge assets managed on the ground rather than menu entries.
  */
 import { entry, help, type HelpEntry } from "../types";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { getAdminPage } from "@/lib/admin-hubs";
 
 export const adminLodgeOperationsHelpEntries: HelpEntry[] = [
@@ -215,7 +219,7 @@ export const adminLodgeOperationsHelpEntries: HelpEntry[] = [
         {
           name: "Video meeting (MiroTalk)",
           description:
-            "Attaches a self-hosted MiroTalk room to the event; set the meeting server address on Admin -> Integrations -> Video Meetings Setup (or leave MIROTALK_URL doing it).",
+            `Attaches a self-hosted MiroTalk room to the event; set the meeting server address on ${adminMenuPath("video-meetings-setup")} (or leave MIROTALK_URL doing it).`,
         },
       ],
     ),
