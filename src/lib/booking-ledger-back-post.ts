@@ -117,7 +117,7 @@ import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "@/lib/member-credit";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
-import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
+import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
 type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
 
@@ -255,7 +255,7 @@ async function cancellationKept(
   const kept = cancelledSnapshotKept(booking.events[0]?.snapshot);
   if (kept === null || !("retainedAmountCents" in kept)) return kept;
   const restored = await tx.memberCredit.aggregate({
-    where: { restoredFromBookingId: booking.id },
+    where: cancellationCreditRestoreWhere(booking.id),
     _sum: { amountCents: true },
   });
   return {

@@ -6,6 +6,7 @@
 import { BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
 
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { CARD_REFUND_PAID_ANOTHER_WAY_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -70,7 +71,12 @@ export async function findUnbackedOrganiserChildRefundMirrors(
         _sum: { amountCents: true },
       }),
       db.memberCredit.aggregate({
-        where: { sourceBookingId: payment.booking.id, amountCents: { gt: 0 }, restoredFromBookingId: null },
+        where: {
+          sourceBookingId: payment.booking.id,
+          amountCents: { gt: 0 },
+          restoredFromBookingId: null,
+          NOT: cancellationCreditRestoreWhere(payment.booking.id),
+        },
         _sum: { amountCents: true },
       }),
       db.manualRefundTask.aggregate({

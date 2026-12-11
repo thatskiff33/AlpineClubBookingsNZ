@@ -9,6 +9,7 @@
  * integrity, paging, acknowledgements and the verdict.
  */
 import { describe, expect, it, vi } from "vitest";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 import { deletedBookingModificationRefundReason } from "@/lib/late-capture-reason-sentences";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { approvedAppealRefundedCents } from "@/lib/refund-request-card-refund-copy";
@@ -1412,6 +1413,27 @@ function defect3792(): BookingLedgerCensusRow {
 
 
 // ---------------------------------------------------------------------------
+describe("historical cancellation restores", () => {
+  it.each([null, B])("a restore (%s marker) rules out #3792, unlike cash minted for the same booking", (marker) => {
+    const subject = defect3792();
+    const details = (credits: BookingLedgerCensusRow["credits"]) => identity({ ...subject, credits }, "PRICE").explainedBy.map((item) => item.detail);
+    expect(details(subject.credits)).toContain("#3792");
+    const restore = credit("restore", "CANCELLATION_REFUND", 8_000, { description: `${RESTORED_CREDIT_PREFIX} ${B}`, restoredFromBookingId: marker });
+    expect(details([...subject.credits, restore])).not.toContain("#3792");
+  });
+
+  it("a cancellation line needs a restore, not just ordinary credit from the same booking", () => {
+    const subject = defect3791();
+    const line = subject.lines.find((candidate) => candidate.kind === "CREDIT_ISSUED" && candidate.anchorKind === "CANCELLATION")!;
+    const drift = (description: string, marker: string | null) => evaluateBookingLedgerIdentities({
+      ...subject, credits: subject.credits.map((item) => item.id === "c3" ? { ...item, description, restoredFromBookingId: marker } : item),
+    }).integrity.some((finding) => finding.kind === "SOURCE_DRIFT" && finding.lineId === line.id);
+    expect(drift("credit", B)).toBe(false);
+    expect(drift(`${RESTORED_CREDIT_PREFIX} ${B}`, null)).toBe(false);
+    expect(drift("ordinary refund", null)).toBe(true);
+  });
+});
+
 // Every named class: its fixture lands in it; a cent either way, or its
 // evidence taken away, and it does not
 // ---------------------------------------------------------------------------

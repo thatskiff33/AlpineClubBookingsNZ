@@ -38,6 +38,8 @@
  * fixtures.
  */
 import type Stripe from "stripe";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
+import { refundMoneySnapshot } from "./support/refund-money-snapshot";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
@@ -527,6 +529,27 @@ let xeroEdit: typeof import("@/lib/xero-booking-edit-settlement");
       expect(findings).toEqual([
         expect.objectContaining({ bookingId: CHILDREN[2], classification: "unbacked", unexplainedCents: 1_000 }),
       ]);
+    });
+
+    it("an unmarked restore is not joiner credit backing a child refund", async () => {
+      const { child, payment } = B;
+      const data = { memberId: MEMBER_ID, sourceBookingId: child, type: "CANCELLATION_REFUND" as const, amountCents: 1_000, createdAt: new Date() };
+      await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 1_000 } });
+      try {
+        for (const [description, classification, accountCreditCents] of [
+          [`${RESTORED_CREDIT_PREFIX} ${child}`, "unbacked", 0],
+          ["Cancellation refund to account", "joiner-account-credit", 1_000],
+        ] as const) {
+          await prisma.memberCredit.create({ data: { ...data, description } });
+          const before = await refundMoneySnapshot(prisma, MEMBER_ID, child);
+          const findings = await audit.findUnbackedOrganiserChildRefundMirrors(prisma);
+          expect(findings.find((row) => row.bookingId === child)).toMatchObject({ classification, accountCreditCents, unexplainedCents: 1_000 - accountCreditCents });
+          expect(await refundMoneySnapshot(prisma, MEMBER_ID, child)).toEqual(before);
+        }
+      } finally {
+        await prisma.memberCredit.deleteMany({ where: { sourceBookingId: child } });
+        await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 0 } });
+      }
     });
 
     it("never re-promises refunded money once a reconcile or a stale Xero repair zeroes the mirror (10000 / 4000 / -> 0)", async () => {
