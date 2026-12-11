@@ -264,6 +264,11 @@ describe("AdminCommandPalette", () => {
     fireEvent.change(input, { target: { value: "zzzzqqqq" } });
     await waitFor(() => expect(screen.getByText("No matching admin pages.")).not.toBeNull());
     expect(screen.queryAllByRole("option")).toEqual([]);
+    // Beside the listbox, not in it: a listbox may own only options and
+    // groups, and text inside one fails axe's aria-required-children (C18).
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.textContent).toBe("");
+    expect(listbox.contains(screen.getByText("No matching admin pages."))).toBe(false);
   });
 
   it("still finds pages by their old sidebar section name", async () => {

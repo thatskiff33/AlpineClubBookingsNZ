@@ -291,6 +291,7 @@ export function FamilySuggestionsPanel() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <Input
+                    aria-label="Name for this family group"
                     value={editNames[suggestion.signature] ?? suggestion.suggestedName}
                     onChange={(e) =>
                       setEditNames((prev) => ({

@@ -6,7 +6,6 @@ import { CornerDownLeft } from "lucide-react";
 import { defaultFilter } from "cmdk";
 import {
   CommandDialog,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -236,8 +235,7 @@ export function AdminCommandPalette({
         value={query}
         onValueChange={setQuery}
       />
-      <CommandList>
-        <CommandEmpty>No matching admin pages.</CommandEmpty>
+      <CommandList empty="No matching admin pages.">
         {groups.map(({ section, entries }) => (
           <CommandGroup key={section} heading={section}>
             {entries.map((entry) => (

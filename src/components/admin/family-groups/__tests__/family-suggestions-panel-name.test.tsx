@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+
+// Each suggestion's editable group name is a text field with no visible label
+// beside it. It carries an accessible name, so a screen reader says what it is
+// and the browser suite's axe audit (rule `label`) passes on the Suggestions
+// tab, where the retired Family Suggestions page now lands (C18 #4815).
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
+  useAdminAreaEditAccess: () => true,
+}));
+
+import { FamilySuggestionsPanel } from "@/components/admin/family-groups/family-suggestions-panel";
+
+const SUGGESTIONS = {
+  suggestions: [
+    {
+      signature: "sig-1",
+      suggestedName: "Example Family",
+      reason: "Shared surname",
+      score: 12,
+      members: [
+        {
+          id: "m1",
+          firstName: "Alex",
+          lastName: "Example",
+          email: "alex@example.test",
+          ageTier: "ADULT",
+          canLogin: true,
+          xeroContactId: null,
+        },
+        {
+          id: "m2",
+          firstName: "Sam",
+          lastName: "Example",
+          email: "sam@example.test",
+          ageTier: "ADULT",
+          canLogin: true,
+          xeroContactId: null,
+        },
+      ],
+    },
+  ],
+  ungroupedCount: 2,
+  totalMembers: 2,
+  hiddenCount: 0,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("a family group suggestion's name field", () => {
+  it("is named for assistive technology", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(SUGGESTIONS), { status: 200 })),
+    );
+    render(<FamilySuggestionsPanel />);
+    const field = await screen.findByRole("textbox", {
+      name: "Name for this family group",
+    });
+    expect(field).toHaveValue("Example Family");
+  });
+});
