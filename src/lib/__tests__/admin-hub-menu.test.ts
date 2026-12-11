@@ -3,7 +3,7 @@
  * would on its own area, a hub whose root would not open is left out of the
  * menu, and badges sum the queues.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { requireCalendarDate } from "@/lib/club-time";
@@ -23,7 +23,20 @@ import {
   type AdminPendingCounts,
 } from "@/lib/admin-work-queues";
 import { adminHref } from "@/lib/admin-hubs";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+
+// The switch is on since C18 (#4815); setting it off is the rollback, and the
+// menu must then offer no hub landing. Read per call, so each test picks its state.
+const hubs = vi.hoisted(() => ({ live: true }));
+
+vi.mock("@/lib/admin-hubs/release", () => ({
+  get ADMIN_HUBS_LIVE() {
+    return hubs.live;
+  },
+}));
+
+afterEach(() => {
+  hubs.live = true;
+});
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -88,11 +101,12 @@ describe("which pages the hub lists", () => {
 
 describe("the hub menu", () => {
   it("offers the landing of each hub whose root opens, and none while the hubs switch is off", () => {
-    // The switch is on since C18 (#4815); `admin-hub-menu-palette.test.ts`
-    // reads both states through a mocked switch.
-    expect(
-      visibleLandings(allOn, matrix({ finance: "edit", overview: "edit" }), true).map((page) => page.id),
-    ).toEqual(ADMIN_HUBS_LIVE ? ["finance-landing"] : []);
+    const officer = matrix({ finance: "edit", overview: "edit" });
+    expect(visibleLandings(allOn, officer, true).map((page) => page.id)).toEqual(["finance-landing"]);
+    // The rollback: `hub-landing.tsx` answers Not Found, so no landing is offered.
+    hubs.live = false;
+    expect(visibleLandings(allOn, officer, true)).toEqual([]);
+    expect(visibleLandings(allOn, matrix({ finance: "edit", bookings: "edit", website: "edit" }), true)).toEqual([]);
   });
 
   it("does not link a hub whose root this officer cannot open", () => {

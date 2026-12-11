@@ -17,6 +17,7 @@ import { getVisibleAdminNavSections } from "@/components/admin-sidebar";
 import { ADMIN_HUBS, ADMIN_PAGES, getAdminPage, type AdminPageId } from "@/lib/admin-hubs";
 import { isAdminMenuDestination, isHubRootLanding } from "@/lib/admin-hubs/define";
 import { adminMenuPath } from "@/lib/admin-menu-path";
+import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { requireCalendarDate } from "@/lib/club-time";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
@@ -59,6 +60,31 @@ describe("adminMenuPath — a menu path from the hub registry", () => {
     expect(() => adminMenuPath(hidden.id as AdminPageId)).toThrow(/is not in the menu/);
   });
 
+  it("leaves the hub out while the hubs are off, as the legacy sidebar shows none", () => {
+    const page = getAdminPage("club-format");
+    expect(adminMenuPath("club-format", { live: false })).toBe(`Admin → ${page.label}`);
+    expect(adminMenuPath("club-identity", { live: false, within: ["A card"] })).toBe(
+      `Admin → ${getAdminPage("club-identity").label} → A card`,
+    );
+    expect(adminMenuPath("hut-leaders", { live: false, hutLeaderLabel: "Custodian" })).toBe(
+      "Admin → Custodians",
+    );
+    // A hub landing is Not Found while off: its path is the portal, and it never throws.
+    const landing = ADMIN_PAGES.find(isHubRootLanding)!;
+    expect(adminMenuPath(landing.id as AdminPageId, { live: false })).toBe("Admin");
+    expect(adminMenuPath(landing.id as AdminPageId, { live: false, within: ["A card"] })).toBe(
+      "Admin → A card",
+    );
+    // Every page the menu offers is `Admin → <page>` then, so a rollback build loads.
+    for (const offered of ADMIN_PAGES.filter(isAdminMenuDestination)) {
+      expect(adminMenuPath(offered.id as AdminPageId, { live: false }).split(" → ")).toHaveLength(2);
+    }
+  });
+
+  it("follows the switch by default", () => {
+    expect(adminMenuPath("club-format")).toBe(adminMenuPath("club-format", { live: ADMIN_HUBS_LIVE }));
+  });
+
   it("is what the rendered instructions say", () => {
     expect(UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE).toContain(`${expectedPath("club-format")}.`);
     expect(PRIVACY_RECIPIENTS.hosting.processing).toContain(
@@ -80,10 +106,21 @@ const LEGACY_GROUPS = (() => {
     .filter((label): label is string => Boolean(label) && !hubLabels.has(label!));
 })();
 
-const STEP = String.raw`\s*(?:→|-?>|&rarr;|-?&gt;)\s*`;
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/&/g, "(?:&|&amp;)");
+const STEP = String.raw`\s*(?:→|›|-?>|&rarr;|&rsaquo;|-?&gt;)\s*`;
+/** A group name as written: `&` or `&amp;`, and any run of whitespace, a line break too, between words. */
+const escape = (text: string) =>
+  text
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/&/g, "(?:&|&amp;)")
+    .replace(/\s+/g, String.raw`\s+`);
 
-/** "Admin → <group>" or "<group> → …": a direction, not an area's name. */
+/**
+ * "Admin → <group>" or "<group> → …": a direction, not an area's name.
+ *
+ * What it still cannot see: a direction assembled by concatenation or from
+ * variables (`"Admin → " + group`), a group name shortened or reworded
+ * ("Setup", "Monitoring"), and a step marker it does not list.
+ */
 function legacyDirection(group: string): RegExp {
   return new RegExp(String.raw`Admin${STEP}${escape(group)}\b|${escape(group)}${STEP}\S`);
 }
@@ -125,6 +162,9 @@ describe("no rendered instruction names a legacy sidebar group", () => {
     expect(legacyDirectionsIn(`const a = "Set it at Admin → Setup & Configuration → Club";`)).toHaveLength(1);
     expect(legacyDirectionsIn(`const a = "under Admin > Monitoring & Support > Email";`)).toHaveLength(1);
     expect(legacyDirectionsIn(`<p>Admin -&gt; Setup &amp; Configuration</p>`)).toHaveLength(1);
+    expect(legacyDirectionsIn(`const a = "Admin › Setup & Configuration › Club";`)).toHaveLength(1);
+    expect(legacyDirectionsIn(`<p>Admin &rsaquo; Monitoring &amp; Support</p>`)).toHaveLength(1);
+    expect(legacyDirectionsIn(`<p>Admin &rarr; Setup &amp;\n            Configuration</p>`)).toHaveLength(1);
     expect(legacyDirectionsIn(`const a = "Lodge Operations edit admins";`)).toEqual([]);
     expect(legacyDirectionsIn(`// Admin → Setup & Configuration → Club`)).toEqual([]);
   });

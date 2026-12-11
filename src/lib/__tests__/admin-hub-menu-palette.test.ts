@@ -2,7 +2,7 @@
  * While the hubs switch is on, the command palette also offers each landing
  * whose root would open (C13 #4810). Page entries stay.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
@@ -34,6 +34,26 @@ const day = requireCalendarDate("2026-07-01");
 function matrix(partial: Partial<AdminPermissionMatrix>): AdminPermissionMatrix {
   return { ...emptyAdminPermissionMatrix(), ...partial };
 }
+
+afterEach(() => {
+  hubs.live = true;
+});
+
+describe("palette landings while the hubs switch is off (the rollback)", () => {
+  it("offers no hub landing, which `hub-landing.tsx` would answer Not Found, and keeps the pages", () => {
+    hubs.live = false;
+    const landings = new Set(ADMIN_PAGES.filter(isHubRootLanding).map((page) => page.hubPath));
+    expect(landings.size).toBeGreaterThan(3);
+    const index = getAdminFeatureSearchIndex(
+      day,
+      allOn,
+      matrix({ finance: "edit", bookings: "edit", website: "edit", overview: "edit" }),
+      true,
+    );
+    expect(index.length).toBeGreaterThan(10);
+    expect(index.filter((entry) => landings.has(entry.href)).map((entry) => entry.href)).toEqual([]);
+  });
+});
 
 describe("palette landings while the hubs switch is on", () => {
   it("offers the Finance landing to a finance viewer, and keeps the Payments page", () => {

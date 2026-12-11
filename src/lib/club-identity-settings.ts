@@ -25,6 +25,7 @@ import "server-only";
 
 import { clubConfig } from "@/config/club";
 import { clubIdentity as configClubIdentity } from "@/config/club-identity";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import type { ClubIdentity } from "@/config/club-identity-types";
 import { lodgeOrderBy } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
@@ -39,8 +40,6 @@ export interface PersistedClubIdentity {
   hutLeaderLabel: string | null;
   facebookUrl: string | null;
 }
-
-const HARD_DEFAULT_HUT_LEADER_LABEL = "Hut Leader";
 
 function trimOptional(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -63,7 +62,7 @@ export function resolveClubIdentity(
   const hutLeaderLabel =
     trimOptional(persisted?.hutLeaderLabel) ??
     clubConfig.hutLeaderLabel ??
-    HARD_DEFAULT_HUT_LEADER_LABEL;
+    DEFAULT_HUT_LEADER_LABEL;
   // Lodge display name = the default lodge's name; only if no Lodge row resolves
   // do we fall back to the derived "<name> Lodge" shape (matches the email path).
   const lodgeName = trimOptional(defaultLodgeName) ?? `${name} Lodge`;
