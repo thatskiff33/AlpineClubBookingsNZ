@@ -49,6 +49,7 @@ import {
   isInexactAdminPagePath,
   parseAdminPageTab,
   resolveAdminHref,
+  retiredAdminPageSources,
   type AdminUrlRules,
 } from "@/lib/admin-hubs";
 import {
@@ -65,6 +66,7 @@ import {
 } from "@/lib/admin-hubs/security-map";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { BANK_REFUND_VOIDS_ANCHOR } from "@/components/admin/bank-refund-voids-to-answer-panel";
+import { BOOKING_REQUESTS_TABS } from "@/lib/admin-booking-requests-path";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // ---------------------------------------------------------------------------
@@ -599,7 +601,6 @@ describe("the hub prefix census", () => {
     expect(ownedPagePaths("rules")).toEqual([
       "/admin/rules",
       "/admin/rules/fees",
-      "/admin/rules/fee-configuration",
       "/admin/rules/seasons",
       "/admin/rules/age-tier-settings",
       "/admin/rules/promo-codes",
@@ -722,8 +723,6 @@ describe("the hub prefix census", () => {
       "/admin/booking-desk",
       "/admin/booking-desk/bookings",
       "/admin/booking-desk/booking-requests",
-      "/admin/booking-desk/booking-approvals",
-      "/admin/booking-desk/booking-change-requests",
       "/admin/booking-desk/book",
       "/admin/booking-desk/booking-import",
       "/admin/booking-desk/booking-import/[id]",
@@ -771,7 +770,6 @@ describe("the hub prefix census", () => {
       "/admin/lodge-ops/display/layouts",
       "/admin/lodge-ops/display/preview",
       "/admin/lodge-ops/display/reference",
-      "/admin/lodge-ops/display/settings",
       "/admin/lodge-ops/display/setup",
       "/admin/lodge-ops/display/templates",
       "/admin/lodge-ops/lockers",
@@ -941,8 +939,6 @@ describe("the entries' shape", () => {
       "backups-setup",
       "bed-allocation",
       "book",
-      "booking-approvals",
-      "booking-change-requests",
       "booking-import",
       "booking-import-batch",
       "booking-messages",
@@ -971,14 +967,12 @@ describe("the entries' shape", () => {
       "display-layouts",
       "display-preview",
       "display-reference",
-      "display-settings",
       "display-setup",
       "display-templates",
       "email-deliverability",
       "email-messages",
       "environment",
       "family-groups",
-      "fee-configuration",
       "fees",
       "food-orders",
       "google-setup",
@@ -1146,17 +1140,18 @@ describe("the entries' shape", () => {
   });
 });
 
+/**
+ * A redirect-only page: a `page.tsx` that calls `redirect()` and never returns
+ * anything to render, read from the file itself so the census cannot drift.
+ * An ordinary page that redirects only on some condition (no session, the
+ * layout guard's answer) returns its content, so it is not one.
+ */
+function isRedirectOnlySource(source: string): boolean {
+  const code = stripComments(source);
+  return /\b(?:permanentRedirect|redirect)\(/.test(code) && !/\breturn\b/.test(code);
+}
+
 describe("which pages are menu and palette destinations", () => {
-  /**
-   * A stub is a `page.tsx` that calls `redirect()` and never returns anything
-   * to render, read from the file itself so the classification cannot drift.
-   */
-  function isRedirectStub(page: AdminHubPage): boolean {
-    const file = PAGE_FILE_BY_PATH.get(diskPath(page));
-    if (!file) throw new Error(`${page.id}: no page.tsx at ${diskPath(page)}`);
-    const source = stripComments(fs.readFileSync(path.join(process.cwd(), file), "utf8"));
-    return /\b(?:permanentRedirect|redirect)\(/.test(source) && !/\breturn\b/.test(source);
-  }
 
   /**
    * Static pages that name their record in the QUERY and cannot open without
@@ -1187,13 +1182,11 @@ describe("which pages are menu and palette destinations", () => {
         ? "landing"
         : page.oldPath.startsWith("/admin/testing/")
           ? "test"
-          : isRedirectStub(page)
-            ? "stub"
-            : page.oldPath.endsWith("/print")
-              ? "print"
-              : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
-                ? "detail"
-                : "page";
+          : page.oldPath.endsWith("/print")
+            ? "print"
+            : /\[[^\]/]+\]/.test(page.oldPath) || page.id in QUERY_DETAIL_PAGES
+              ? "detail"
+              : "page";
       return expected === page.kind ? [] : [`${page.id}: registry ${page.kind}, expected ${expected}`];
     });
     expect(drift).toEqual([]);
@@ -1207,14 +1200,39 @@ describe("which pages are menu and palette destinations", () => {
     ).toEqual([]);
   });
 
-  it("finds the four redirect stubs and the test probe", () => {
-    expect(
-      ADMIN_PAGES.filter((page) => page.kind === "stub").map((page) => page.id).sort(),
-    ).toEqual(["booking-approvals", "booking-change-requests", "display-settings", "fee-configuration"]);
+  it("finds the test probe, and counts the pages that are not destinations", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.kind === "test").map((page) => page.id),
     ).toEqual(["testing-route-error"]);
-    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(27);
+    // 27 until C18 (#4815) retired the four redirect-only pages.
+    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(23);
+  });
+
+  /**
+   * No admin page on disk only redirects (C18 #4815): an old URL that only
+   * forwards is a retired page, redirected once by `next.config.ts` ahead of
+   * the proxy, never a page that answers with a second hop. Every `page.tsx`
+   * under `src/app/(admin)` is read, registered or not.
+   */
+  it("has no redirect-only page on disk", () => {
+    expect(adminPageFiles.length).toBeGreaterThan(100);
+    const redirectOnly = adminPageFiles
+      .filter((file) => isRedirectOnlySource(fs.readFileSync(file, "utf8")))
+      .map(toRepoRelative);
+    expect(redirectOnly).toEqual([]);
+  });
+
+  it("tells a redirect-only page from one that redirects only on a condition", () => {
+    // The shapes the four retired pages had, and the ordinary pages beside them.
+    expect(isRedirectOnlySource(`export default function P() {\n  redirect(adminHref("fees"));\n}`)).toBe(true);
+    expect(
+      isRedirectOnlySource(`export default async function P({ searchParams }) {\n  const params = await searchParams;\n  permanentRedirect(build(params));\n}`),
+    ).toBe(true);
+    expect(
+      isRedirectOnlySource(`export default async function P() {\n  if (!session) redirect("/login");\n  return <Client />;\n}`),
+    ).toBe(false);
+    // A `return` in a comment is not a render.
+    expect(isRedirectOnlySource(`// return to the fee console\nexport default function P() { redirect("/x"); }`)).toBe(true);
   });
 });
 
@@ -1406,6 +1424,7 @@ describe("tabs and anchors", () => {
       ADMIN_PAGES.filter((page) => page.tabs.length > 0 || page.anchors.length > 0)
         .map((page) => [page.id, [...page.tabs], [...page.anchors]]),
     ).toEqual([
+      ["booking-requests", ["approvals", "changes", "exceptions", "public"], []],
       ["membership-cancellations", ["requests", "settings"], []],
       ["family-groups", ["groups", "suggestions"], []],
       ["health", [], ["integration-readiness"]],
@@ -1488,11 +1507,28 @@ describe("tabs and anchors", () => {
     }
   });
 
+  /**
+   * Tabbed pages that render their own tab triggers, reviewed, each from a
+   * list it reads from the registry rather than writes out: Booking Requests
+   * (C18 #4815) badges every tab with its own queue count and opens a bare
+   * link on the first tab with work (#4969), which the shared shell does not.
+   */
+  const OWN_TAB_SHELLS: Readonly<Record<string, { readonly renders: string; readonly list: readonly string[] }>> = {
+    "booking-requests": { renders: "BOOKING_REQUESTS_TABS.map(", list: BOOKING_REQUESTS_TABS },
+  };
+
   it("has each tabbed page render the shared tab shell for itself, with every tab", () => {
     // `AdminPageTabs` reads `?tab=` through `parseAdminPageTab`; the tabs a page
     // hands it are typed against the registry, but only this sees a tab left out.
     const drift = ADMIN_PAGES.filter((page) => page.tabs.length > 0).flatMap((page) => {
       const source = pageSources(page).replace(/\s+/g, " ");
+      const own = OWN_TAB_SHELLS[page.id];
+      if (own) {
+        return [
+          ...(source.includes(own.renders) ? [] : [`${page.id}: no ${own.renders}`]),
+          ...(own.list === page.tabs ? [] : [`${page.id}: its tab list is not the registry's`]),
+        ];
+      }
       return [
         ...(source.includes(`<AdminPageTabs page="${page.id}"`) ? [] : [`${page.id}: no AdminPageTabs`]),
         ...page.tabs
@@ -1570,29 +1606,46 @@ describe("tabs and anchors", () => {
   });
 });
 
+/** Every retired source URL, each with the retired page it belongs to. */
+const RETIRED_SOURCES = ADMIN_RETIRED_PAGES.flatMap((retired) =>
+  retiredAdminPageSources(retired).map((source) => ({ source, retired })),
+);
+
 describe("retired pages", () => {
-  it("are the five merges the owner approved on #4468", () => {
+  it("are the five merges the owner approved on #4468, then the four redirect-only pages (C18 #4815)", () => {
     expect(
-      ADMIN_RETIRED_PAGES.map(({ oldPath, mergedInto, tab, anchor }) => ({
+      ADMIN_RETIRED_PAGES.map(({ oldPath, alsoFrom, mergedInto, tab, anchor }) => ({
         oldPath,
+        alsoFrom,
         mergedInto,
         tab,
         anchor,
       })),
     ).toEqual([
-      { oldPath: "/admin/family-suggestions", mergedInto: "family-groups", tab: "suggestions", anchor: undefined },
-      { oldPath: "/admin/membership-cancellation", mergedInto: "membership-cancellations", tab: "settings", anchor: undefined },
-      { oldPath: "/admin/setup/cancellation", mergedInto: "membership-cancellations", tab: "settings", anchor: undefined },
-      { oldPath: "/admin/setup/booking-rules", mergedInto: "bookings-setup", tab: undefined, anchor: undefined },
-      { oldPath: "/admin/setup/integrations", mergedInto: "health", tab: undefined, anchor: "integration-readiness" },
+      { oldPath: "/admin/family-suggestions", alsoFrom: undefined, mergedInto: "family-groups", tab: "suggestions", anchor: undefined },
+      { oldPath: "/admin/membership-cancellation", alsoFrom: undefined, mergedInto: "membership-cancellations", tab: "settings", anchor: undefined },
+      { oldPath: "/admin/setup/cancellation", alsoFrom: undefined, mergedInto: "membership-cancellations", tab: "settings", anchor: undefined },
+      { oldPath: "/admin/setup/booking-rules", alsoFrom: undefined, mergedInto: "bookings-setup", tab: undefined, anchor: undefined },
+      { oldPath: "/admin/setup/integrations", alsoFrom: undefined, mergedInto: "health", tab: undefined, anchor: "integration-readiness" },
+      // Each redirect-only page's hub URL, which it had while it was a page.
+      { oldPath: "/admin/fee-configuration", alsoFrom: ["/admin/rules/fee-configuration"], mergedInto: "fees", tab: undefined, anchor: undefined },
+      { oldPath: "/admin/booking-approvals", alsoFrom: ["/admin/booking-desk/booking-approvals"], mergedInto: "booking-requests", tab: "approvals", anchor: undefined },
+      { oldPath: "/admin/booking-change-requests", alsoFrom: ["/admin/booking-desk/booking-change-requests"], mergedInto: "booking-requests", tab: "changes", anchor: undefined },
+      { oldPath: "/admin/display/settings", alsoFrom: ["/admin/lodge-ops/display/settings"], mergedInto: "display-devices", tab: undefined, anchor: undefined },
     ]);
+    // Each alias is its page's hub path as it stood: the old path, kept under its hub's prefix.
+    for (const retired of ADMIN_RETIRED_PAGES) {
+      const hub = ADMIN_HUBS.find((candidate) => candidate.key === getAdminPage(retired.mergedInto).hub)!;
+      for (const alias of retired.alsoFrom ?? []) {
+        expect(alias, retired.oldPath).toBe(`${hubRoot(hub.prefix)}${retired.oldPath.slice("/admin".length)}`);
+      }
+    }
   });
 
-  it("have no page left on disk, at or beneath their old path", () => {
-    const left = ADMIN_RETIRED_PAGES.flatMap((retired) =>
-      ON_DISK_PAGE_PATHS.filter((page) => pathCovers(retired.oldPath, page)).map(
-        (page) => `${retired.oldPath}: ${page}`,
-      ),
+  it("have no page left on disk, at or beneath any of their source URLs", () => {
+    expect(RETIRED_SOURCES).toHaveLength(13);
+    const left = RETIRED_SOURCES.flatMap(({ source }) =>
+      ON_DISK_PAGE_PATHS.filter((page) => pathCovers(source, page)).map((page) => `${source}: ${page}`),
     );
     expect(left).toEqual([]);
   });
@@ -1608,12 +1661,70 @@ describe("retired pages", () => {
         ...(retired.anchor === undefined || target.anchors.includes(retired.anchor)
           ? []
           : [`${retired.oldPath}: ${target.id} has no anchor ${retired.anchor}`]),
-        ...ADMIN_PAGES.filter((page) =>
-          [page.oldPath, page.hubPath].some((p) => pathCovers(retired.oldPath, p)),
-        ).map((page) => `${retired.oldPath}: still ${page.id}'s path`),
+        ...retiredAdminPageSources(retired).flatMap((source) =>
+          ADMIN_PAGES.filter((page) =>
+            [page.oldPath, page.hubPath].some((p) => pathCovers(source, p)),
+          ).map((page) => `${source}: still ${page.id}'s path`),
+        ),
       ];
     });
     expect(drift).toEqual([]);
+  });
+
+  it("refuse an alias a page still uses, a source listed twice, and a destination that would chain", () => {
+    const base: AdminRetiredPage = {
+      oldPath: "/admin/zz-retired",
+      alsoFrom: ["/admin/finance/zz-retired"],
+      label: "Retired",
+      mergedInto: "payments",
+    };
+    expect(() => buildAdminUrlRules(false, ADMIN_PAGES, [base])).not.toThrow();
+    expect(() => buildAdminUrlRules(true, ADMIN_PAGES, [base])).not.toThrow();
+    // An alias is checked exactly as the old path is.
+    expect(() =>
+      buildAdminUrlRules(true, ADMIN_PAGES, [{ ...base, alsoFrom: ["/admin/finance/payments"] }]),
+    ).toThrow(/retired \/admin\/finance\/payments is still payments's path/);
+    expect(() =>
+      buildAdminUrlRules(true, ADMIN_PAGES, [{ ...base, alsoFrom: ["/admin/finance/zz/[id]"] }]),
+    ).toThrow(/is dynamic/);
+    // The same URL twice, within one retired page or across two.
+    expect(() =>
+      buildAdminUrlRules(false, ADMIN_PAGES, [{ ...base, alsoFrom: ["/admin/zz-retired"] }]),
+    ).toThrow(/retired \/admin\/zz-retired is listed twice/);
+    expect(() =>
+      buildAdminUrlRules(false, ADMIN_PAGES, [
+        base,
+        { oldPath: "/admin/zz-other", alsoFrom: ["/admin/finance/zz-retired"], label: "Other", mergedInto: "payments" },
+      ]),
+    ).toThrow(/retired \/admin\/finance\/zz-retired is listed twice/);
+    // A destination another rule redirects again. Off, a moved dynamic page's
+    // hub pattern `/admin/hh/zz/:id` would claim the unmoved target's old URL.
+    const page = (id: string, oldPath: string, hubPath: string, moved: boolean): AdminHubPage => ({
+      id,
+      label: id,
+      hub: "finance",
+      oldPath,
+      hubPath,
+      area: "finance",
+      admission: "area",
+      flags: [],
+      kind: id === "zz-detail" ? "detail" : "page",
+      fullAdminOnly: false,
+      keywords: [],
+      tabs: [],
+      anchors: [],
+      moved,
+    });
+    const chained = [
+      page("zz-detail", "/admin/zz/[id]", "/admin/hh/zz/[id]", true),
+      page("zz-target", "/admin/hh/zz/target", "/admin/finance/hh/zz/target", false),
+    ];
+    const retired: AdminRetiredPage = { oldPath: "/admin/zz-old", label: "Old", mergedInto: "zz-target" };
+    expect(() => buildAdminUrlRules(false, chained, [retired])).toThrow(
+      /retired \/admin\/zz-old would chain: \/admin\/hh\/zz\/target is redirected again by \/admin\/hh\/zz\/:id/,
+    );
+    // Live, the hub pattern is no longer a source, so the same registry is one hop.
+    expect(() => buildAdminUrlRules(true, chained, [retired])).not.toThrow();
   });
 
   it("refuse a dynamic path, a path a page still uses, and an unknown destination", () => {
@@ -1756,16 +1867,23 @@ describe("retired pages", () => {
       "src/lib/__tests__/next-config-admin-hub-urls.test.ts": "the redirects through the real config",
       "src/lib/__tests__/admin-route-area-matrix.test.ts": "the retired pages' former areas",
       "src/lib/__tests__/admin-hub-route-parity.test.ts": "main's oracle, verbatim",
+      "src/lib/__tests__/fee-configuration-redirect.test.ts": "C18: both Fee Configuration addresses, one hop through the real config",
+      "src/lib/__tests__/booking-requests-stub-redirect.test.ts": "C18: both addresses of each Bookings tab, one hop through the real config",
+      "src/lib/__tests__/admin-display-settings-redirect.test.ts": "C18: both Display Settings addresses, one hop through the real config",
+      "src/lib/__tests__/admin-sidebar.test.tsx": "a legacy input: the old sidebar never links Fee Configuration",
+      "src/lib/__tests__/fees-consolidated-access.test.ts": "a legacy input: Fee Configuration is not the fee console's path",
     };
     const retiredPattern = new RegExp(
-      `(?<![\\w/-])(?:${ADMIN_RETIRED_PAGES.map((retired) =>
-        retired.oldPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      `(?<![\\w/-])(?:${RETIRED_SOURCES.map(({ source }) =>
+        source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
       ).join("|")})(?![\\w-])`,
     );
     // Non-vacuous: the pattern sees a retired URL, and not the API that shares a name.
     expect(retiredPattern.test(`href: "/admin/family-suggestions"`)).toBe(true);
     expect(retiredPattern.test(`fetch("/admin/setup/booking-rules?x=1")`)).toBe(true);
+    expect(retiredPattern.test(`goto("/admin/booking-desk/booking-approvals")`)).toBe(true);
     expect(retiredPattern.test(`fetch("/api/admin/family-suggestions")`)).toBe(false);
+    expect(retiredPattern.test(`fetch("/api/admin/fee-configuration")`)).toBe(false);
     expect(retiredPattern.test(`"/admin/membership-cancellations"`)).toBe(false);
 
     const SOURCE_FILE = /\.(?:ts|tsx|mts|js|mjs)$/;
@@ -1902,7 +2020,8 @@ async function walkPage(rules: AdminUrlRules, page: AdminHubPage, live: boolean)
 }
 
 /**
- * Walks one retired page's URL through the rules: one redirect (a 307 until
+ * Walks each of a retired page's URLs (its old path and every `alsoFrom`,
+ * C18 #4815) through the rules: one redirect (a 307 until
  * the release after S1, see `AdminUrlRedirect`),
  * straight to where its destination is SERVED in this state (the old path,
  * rewritten to the moved file, while off; the hub path once on), at its tab
@@ -1919,6 +2038,21 @@ async function walkRetired(
   retired: AdminRetiredPage,
   pages: readonly AdminHubPage[],
   live: boolean,
+): Promise<string[]> {
+  const problems: string[] = [];
+  for (const source of retiredAdminPageSources(retired)) {
+    problems.push(...(await walkRetiredSource(rules, retired, source, pages, live)));
+  }
+  return problems;
+}
+
+/** `walkRetired` for one of a retired page's source URLs. */
+async function walkRetiredSource(
+  rules: AdminUrlRules,
+  retired: AdminRetiredPage,
+  source: string,
+  pages: readonly AdminHubPage[],
+  live: boolean,
 ) {
   const target = pages.find((page) => page.id === retired.mergedInto)!;
   const served = concrete(live && target.moved ? target.hubPath : target.oldPath);
@@ -1931,7 +2065,7 @@ async function walkRetired(
   };
 
   const response = await unstable_getResponseFromNextConfig({
-    url: `https://example.org${retired.oldPath}${QUERY}`,
+    url: `https://example.org${source}${QUERY}`,
     nextConfig: {
       redirects: async () => rules.redirects,
       rewrites: async () => ({ beforeFiles: rules.rewrites.beforeFiles, afterFiles: [], fallback: [] }),
@@ -1939,7 +2073,7 @@ async function walkRetired(
   });
   const location = getRedirectUrl(response);
   const problems: string[] = [];
-  if (!location) return [`${retired.oldPath}: not redirected`];
+  if (!location) return [`${source}: not redirected`];
   const parsed = new URL(location, "https://example.org");
   const [hash, misplaced = ""] = parsed.hash.split("?");
   const search = [parsed.search.slice(1), misplaced].filter(Boolean).join("&");
@@ -1949,10 +2083,10 @@ async function walkRetired(
     hash: hash ?? "",
   };
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    problems.push(`${retired.oldPath}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
+    problems.push(`${source}: got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
   }
   const next = await resolveThrough(rules, actual.url);
-  if (next.kind === "redirect") problems.push(`${retired.oldPath}: a chain, on to ${next.url}`);
+  if (next.kind === "redirect") problems.push(`${source}: a chain, on to ${next.url}`);
   return problems;
 }
 
@@ -2022,6 +2156,32 @@ describe("buildAdminUrlRules", () => {
           : "/admin/health#integration-readiness",
         permanent: false,
       },
+      // C18 (#4815): each redirect-only page's old URL and its former hub URL,
+      // both to where its destination is served. A tab is named even when it
+      // is the page's first, so it overrides the one an old link carried.
+      ...[
+        ["/admin/fee-configuration", "/admin/rules/fee-configuration", "/admin/rules/fees", "/admin/fees"],
+        [
+          "/admin/booking-approvals",
+          "/admin/booking-desk/booking-approvals",
+          "/admin/booking-desk/booking-requests?tab=approvals",
+          "/admin/booking-requests?tab=approvals",
+        ],
+        [
+          "/admin/booking-change-requests",
+          "/admin/booking-desk/booking-change-requests",
+          "/admin/booking-desk/booking-requests?tab=changes",
+          "/admin/booking-requests?tab=changes",
+        ],
+        [
+          "/admin/display/settings",
+          "/admin/lodge-ops/display/settings",
+          "/admin/lodge-ops/display/devices",
+          "/admin/display/devices",
+        ],
+      ].flatMap(([oldPath, alias, on, off]) =>
+        [oldPath!, alias!].map((source) => ({ source, destination: live ? on! : off!, permanent: false })),
+      ),
     ];
     // Static paths in old-path order, then the dynamic pages, fewest
     // dynamic segments first, their `[name]` segments as Next's `:name`.
@@ -2040,8 +2200,6 @@ describe("buildAdminUrlRules", () => {
       ["/admin/backups/setup", "/admin/system/backups/setup"],
       ["/admin/bed-allocation", "/admin/booking-desk/bed-allocation"],
       ["/admin/book", "/admin/booking-desk/book"],
-      ["/admin/booking-approvals", "/admin/booking-desk/booking-approvals"],
-      ["/admin/booking-change-requests", "/admin/booking-desk/booking-change-requests"],
       ["/admin/booking-import", "/admin/booking-desk/booking-import"],
       ["/admin/booking-messages", "/admin/messages/booking-messages"],
       ["/admin/booking-policies", "/admin/rules/booking-policies"],
@@ -2068,14 +2226,12 @@ describe("buildAdminUrlRules", () => {
       ["/admin/display/layouts", "/admin/lodge-ops/display/layouts"],
       ["/admin/display/preview", "/admin/lodge-ops/display/preview"],
       ["/admin/display/reference", "/admin/lodge-ops/display/reference"],
-      ["/admin/display/settings", "/admin/lodge-ops/display/settings"],
       ["/admin/display/setup", "/admin/lodge-ops/display/setup"],
       ["/admin/display/templates", "/admin/lodge-ops/display/templates"],
       ["/admin/email-deliverability", "/admin/system/email-deliverability"],
       ["/admin/email-messages", "/admin/messages/email-messages"],
       ["/admin/environment", "/admin/settings/environment"],
       ["/admin/family-groups", "/admin/membership/family-groups"],
-      ["/admin/fee-configuration", "/admin/rules/fee-configuration"],
       ["/admin/fees", "/admin/rules/fees"],
       ["/admin/food-orders", "/admin/lodge-ops/food-orders"],
       ["/admin/google/setup", "/admin/settings/google/setup"],
@@ -2604,9 +2760,8 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/rules/booking-policies/periods/page.tsx": "C6: its back link is adminLink",
     "src/app/(admin)/admin/rules/booking-policies/public-requests/page.tsx":
       "C6: its back link is adminLink",
-    "src/app/(admin)/admin/rules/fee-configuration/page.tsx": "C6: it redirects to the fee console's adminHref",
     "src/lib/__tests__/fee-configuration-redirect.test.ts":
-      "C6: pins the Fee Configuration stub's redirect to the fee console's adminHref",
+      "C18 (#4815): both retired Fee Configuration addresses, one hop through the real config",
     "src/app/(admin)/admin/rules/fees/_components/finance-fees-sections.tsx":
       "#4496: the Subscription Categories links are adminHref",
     "src/app/(admin)/admin/rules/fees/_components/hut-fees-section.tsx": "C6: the Seasons link is adminHref",
@@ -2756,7 +2911,7 @@ describe("the registry is inert", () => {
     "src/components/admin/card-refunds-paid-twice-list.tsx": "C10: the booking record links are adminHref",
     "src/components/admin/dead-card-refunds-panel.tsx": "C10: the booking record links are adminHref",
     "src/lib/admin-booking-requests-path.ts":
-      "C10: Booking Requests links, including the two stubs, start from adminHref",
+      "C10: Booking Requests links start from adminHref; C18 (#4815): its tabs are the registry's",
     "src/lib/contextual-help/admin/bookings-and-beds.ts":
       "C10: the Bookings pages' help is keyed by each page's registry old path",
     "src/lib/email-templates/admin-booking.ts": "C10: booking alert buttons use adminHref",
@@ -2767,7 +2922,7 @@ describe("the registry is inert", () => {
     "src/lib/email-message-complaint-alert.ts":
       "#5469: the complaint alert's preview sample of that link is adminHref",
     "src/lib/__tests__/booking-requests-stub-redirect.test.ts":
-      "C10: pins each stub's target and buildBookingRequestsHref in both switch states",
+      "C18 (#4815): both retired addresses of each Bookings tab, one hop through the real config; buildBookingRequestsHref in both switch states",
     "src/lib/__tests__/admin-page-headings.test.ts":
       "#4968: every page heading is its registry label",
     "src/lib/__tests__/admin-leaf-back-links.test.tsx": "#4968: the induction back link reads the registry label",
@@ -2850,7 +3005,6 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/lodge-ops/display/preview/page.tsx": "C11 part 1 (#4808): its back link is adminLink",
     "src/app/(admin)/admin/lodge-ops/display/reference/page.tsx":
       "#4968: its heading is the registry label; C11 part 1 (#4808): its back link is adminLink",
-    "src/app/(admin)/admin/lodge-ops/display/settings/page.tsx": "C11 part 1 (#4808): it redirects to Display Devices' adminHref",
     "src/app/(admin)/admin/lodge-ops/display/setup/display-wizard-state.ts":
       "C11 part 1 (#4808): DISPLAY_WIZARD_HREF is Display Setup's adminHref",
     "src/app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx":
@@ -2872,7 +3026,7 @@ describe("the registry is inert", () => {
     "src/lib/contextual-help/admin/lodge-operations.ts":
       "C11 (#4808): the Lodge pages' help is keyed by each page's registry old path",
     "src/lib/__tests__/admin-display-settings-redirect.test.ts":
-      "C11 part 1 (#4808): pins the Display Settings stub's redirect to Display Devices' adminHref",
+      "C18 (#4815): both retired Display Settings addresses, one hop through the real config",
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
     "src/lib/auth.ts":

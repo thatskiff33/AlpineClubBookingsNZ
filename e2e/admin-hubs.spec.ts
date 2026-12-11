@@ -16,6 +16,7 @@ import {
   getAdminPage,
   resolveAdminHref,
   retiredAdminPageHref,
+  retiredAdminPageSources,
   type AdminPageId,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
@@ -145,16 +146,20 @@ test.describe("old addresses redirect once to the hubs", () => {
     });
   }
 
-  for (const retired of ADMIN_RETIRED_PAGES) {
-    test(`retired ${retired.oldPath} lands on its merged page in one hop`, async ({
+  // Each retired page's old URL and, for a retired redirect-only page, the hub
+  // URL it had (C18 #4815).
+  for (const [retired, source] of ADMIN_RETIRED_PAGES.flatMap((entry) =>
+    retiredAdminPageSources(entry).map((url) => [entry, url] as const),
+  )) {
+    test(`retired ${source} lands on its merged page in one hop`, async ({
       page,
     }) => {
       const expected = redirectTarget(retiredAdminPageHref(retired, true));
 
-      const res = await page.request.get(`${retired.oldPath}?hub=1`, {
+      const res = await page.request.get(`${source}?hub=1`, {
         maxRedirects: 0,
       });
-      expect(res.status(), `${retired.oldPath} should redirect`).toBe(307);
+      expect(res.status(), `${source} should redirect`).toBe(307);
       const location = redirectTarget(res.headers()["location"] ?? "");
       expect(location.pathname).toBe(expected.pathname);
       for (const [key, value] of expected.searchParams) {
@@ -171,7 +176,7 @@ test.describe("old addresses redirect once to the hubs", () => {
       const again = next.headers()["location"];
       expect(
         again === undefined || !redirectTarget(again).pathname.startsWith("/admin"),
-        `${retired.oldPath} chained to ${again}`,
+        `${source} chained to ${again}`,
       ).toBe(true);
     });
   }

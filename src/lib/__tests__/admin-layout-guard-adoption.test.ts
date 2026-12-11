@@ -26,6 +26,7 @@
  * failure this file exists to prevent, and the same failure #2786's own census hit
  * when a hand-maintained list silently omitted a module.
  */
+import ts from "typescript";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
@@ -178,13 +179,49 @@ const ADMISSION_HELPER_MUST_PERFORM = [
   "canAccessConsolidatedFeesPage",
   "getAdminRouteRequirement",
   "LEVEL_RANK",
-  // C13 #4810. The hub root and a path under it that no page owns are
-  // admission steps of `canOpenAdminPathWithMatrix`. The route map's own
-  // rule stays in `canOpenAdminPathByItsOwnRule`, which that function calls,
-  // and which the census's slice of it still contains.
-  "canOpenAdminPathByItsOwnRule",
-  "isUnderLandingWithoutPage",
 ] as const;
+
+/**
+ * C13 (#4810) split admission in two. `canOpenAdminPathWithMatrix` answers a
+ * hub root itself and refuses a path under one that no page owns, then hands
+ * every other path to `canOpenAdminPathByItsOwnRule`, which performs the steps
+ * above. Each function is read on its OWN body, parsed, never as a text slice
+ * that runs on to the next export: a slice that took in the helpers declared
+ * between them found `canOpenAdminPathByItsOwnRule(` in that helper's own
+ * declaration, so a `canOpenAdminPathWithMatrix` gutted to `return true`
+ * passed (C18 #4815 composition review).
+ */
+const ADMISSION_STEPS_BY_FUNCTION: Readonly<Record<string, readonly string[]>> = {
+  canOpenAdminPathWithMatrix: ["canOpenAdminPathByItsOwnRule", "isUnderLandingWithoutPage"],
+  canOpenAdminPathByItsOwnRule: ADMISSION_HELPER_MUST_PERFORM,
+};
+
+/**
+ * The steps of `steps` that the top-level function `name` in `source` does not
+ * perform in its own body: a call by name, or for `LEVEL_RANK` an index into
+ * it. A declaration, or a step performed only in another function, is not one.
+ */
+function missingAdmissionSteps(source: string, name: string, steps: readonly string[]): string[] {
+  const file = ts.createSourceFile("admin-permissions.ts", source, ts.ScriptTarget.Latest, true);
+  const fn = file.statements.find(
+    (statement): statement is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === name,
+  );
+  if (!fn?.body) return [`${name} is gone from admin-permissions.ts`];
+  const performed = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      performed.add(node.expression.text);
+    }
+    if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression)) {
+      performed.add(node.expression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(fn.body, visit);
+  return steps.filter((step) => !performed.has(step)).map((step) => `${name} no longer performs "${step}"`);
+}
 
 /**
  * The strictly ADMIN-ADMISSION symbols, forbidden in EVERY group layout including
@@ -320,16 +357,29 @@ describe("the admin security preamble has exactly one implementation (#2378)", (
       wrapper,
       "canOpenAdminPath must only delegate to canOpenAdminPathWithMatrix",
     ).toBe("return canOpenAdminPathWithMatrix(getAdminPermissionMatrix(input), pathname);");
-    const body = bodyOf("canOpenAdminPathWithMatrix");
-    for (const symbol of ADMISSION_HELPER_MUST_PERFORM) {
-      // `LEVEL_RANK` is a lookup table, not a call, so it is matched as an
-      // index rather than with a trailing paren. Everything else is invoked.
-      const performed = symbol === "LEVEL_RANK" ? `${symbol}[` : `${symbol}(`;
-      expect(
-        body,
-        `canOpenAdminPathWithMatrix no longer performs "${symbol}" — an import alone is not performing it`,
-      ).toContain(performed);
-    }
+    // An import alone, or a declaration, is not performing a step.
+    const missing = Object.entries(ADMISSION_STEPS_BY_FUNCTION).flatMap(([name, steps]) =>
+      missingAdmissionSteps(permissions, name, steps),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("catches an admission function gutted to return true, its helpers still declared (mutation probe)", () => {
+    const permissions = executableCode(
+      readFileSync(join(import.meta.dirname, "..", "admin-permissions.ts"), "utf8"),
+    );
+    const delegation = "return canOpenAdminPathByItsOwnRule(matrix, pathname);";
+    expect(permissions).toContain(delegation);
+    expect(
+      missingAdmissionSteps(permissions.replace(delegation, "return true;"), "canOpenAdminPathWithMatrix", [
+        "canOpenAdminPathByItsOwnRule",
+      ]),
+    ).toEqual(['canOpenAdminPathWithMatrix no longer performs "canOpenAdminPathByItsOwnRule"']);
+    // A step performed only in a nested closure is not the function's own.
+    const nested = `function f() { const g = () => getAdminRouteRequirement("/x"); return LEVEL_RANK[0]; }`;
+    expect(missingAdmissionSteps(nested, "f", ["getAdminRouteRequirement", "LEVEL_RANK"])).toEqual([
+      'f no longer performs "getAdminRouteRequirement"',
+    ]);
   });
 
   it.each(ALL_LAYOUTS)(

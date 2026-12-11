@@ -45,43 +45,6 @@ function areaEntry(area: string) {
   return entry;
 }
 
-const SRC = path.join(process.cwd(), "src");
-
-/** The function body of `name` in `source`: from its declaration to the next top-level `}`. */
-function functionBody(source: string, name: string): string | undefined {
-  const start = source.search(new RegExp(`function ${name}\\b`));
-  if (start === -1) return undefined;
-  const end = source.indexOf("\n}", start);
-  return source.slice(start, end === -1 ? undefined : end);
-}
-
-/**
- * Where a redirect stub sends an officer, read from its own `page.tsx` rather
- * than a hand-held copy (INV-SSOT): the registry id its `redirect(...)` names,
- * either as `adminHref("<id>")` or inside the helper it calls, followed one
- * import deep. Undefined when the stub names no registered page that way.
- */
-function stubTarget(stubHubPath: string): string | undefined {
-  const file = path.join(SRC, "app/(admin)", stubHubPath, "page.tsx");
-  const source = fs.readFileSync(file, "utf8");
-  const call = /redirect\(\s*(\w+)\(\s*(?:"([\w-]+)")?/.exec(source);
-  if (!call) return undefined;
-  const [, helper, literal] = call;
-  if (helper === "adminHref") return literal;
-  const from = new RegExp(`import \\{[^}]*\\b${helper}\\b[^}]*\\} from "@/([^"]+)"`).exec(source);
-  if (!from) return undefined;
-  const helperSource = fs.readFileSync(path.join(SRC, `${from[1]}.ts`), "utf8");
-  const ids = [...(functionBody(helperSource, helper) ?? "").matchAll(/adminHref\("([\w-]+)"\)/g)];
-  return ids.length === 1 ? ids[0][1] : undefined;
-}
-
-const STUB_TARGETS: ReadonlyMap<string, string | undefined> = new Map(
-  ADMIN_PAGES.filter((page) => page.kind === "stub").map((page) => [
-    page.id,
-    stubTarget(page.hubPath),
-  ]),
-);
-
 /**
  * Whether `text` gives `address` as a whole URL path: not inside a source path
  * such as `src/app/(admin)/admin/system/...`, and not as the prefix of a
@@ -138,26 +101,11 @@ describe("admin areas at their hub addresses (#4813)", () => {
     expect(missing).toEqual([]);
   });
 
-  it("reads where every redirect stub lands from its page.tsx", () => {
-    const unresolved = [...STUB_TARGETS].flatMap(([id, target]) =>
-      target && ADMIN_PAGES.some((page) => page.id === target && page.kind !== "stub")
-        ? []
-        : [`${id}: its page.tsx names no registered page (${target ?? "none"})`],
-    );
-    expect(STUB_TARGETS.size).toBeGreaterThan(0);
-    expect(unresolved).toEqual([]);
-  });
-
   it("gives each linked operator guide the hub path of the page it documents", () => {
     const missing = rows.flatMap(({ area, guide }) => {
       const link = /\]\(([^)#]+\.md)(?:#[^)]*)?\)/.exec(guide);
       if (guide.startsWith("—") || !link) return [];
-      const entry = areaEntry(area);
-      const page =
-        entry.kind === "stub"
-          ? ADMIN_PAGES.find((candidate) => candidate.id === STUB_TARGETS.get(entry.id))
-          : entry;
-      const { hubPath } = page ?? entry;
+      const { hubPath } = areaEntry(area);
       return givesAddress(read(link[1]), hubPath) ? [] : [`${area}: ${link[1]} never gives ${hubPath}`];
     });
     expect(missing).toEqual([]);

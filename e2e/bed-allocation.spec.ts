@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, test } from "./helpers/accessibility";
 import { adminUrl } from "./helpers/admin-url";
+import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
 import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
 import {
   overrideSingleLodgeAutoAllocation,
@@ -78,9 +79,9 @@ test("an admin approves a review-flagged booking then allocates a bed to its gue
   await answerConfirmItsYou(page, E2E_ADMIN.email);
 
   // ── Approve Ken King's review-flagged booking ──
-  // /admin/booking-approvals redirects to /admin/booking-requests?tab=approvals;
-  // the approvals panel defaults to the PENDING filter, where Ken's card sits.
-  await page.goto("/admin/booking-approvals");
+  // Booking Requests' approvals tab, at the address the app links it; the
+  // approvals panel defaults to the PENDING filter, where Ken's card sits.
+  await page.goto(buildBookingRequestsHref("approvals"));
   await expect(page).toHaveURL(adminUrl("booking-requests"));
   const pendingKen = page.getByText("Ken King", { exact: true }).first();
   const needsBookingApproval = await pendingKen

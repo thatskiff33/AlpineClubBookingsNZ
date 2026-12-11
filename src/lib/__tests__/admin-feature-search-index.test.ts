@@ -221,7 +221,7 @@ describe("getAdminFeatureSearchIndex — every admin page, from disk", () => {
     expect([...indexed].sort()).toEqual([...new Set(DISK_DESTINATIONS)].sort());
   });
 
-  it("never offers a detail, print, stub or test page, even to a Full Admin", () => {
+  it("never offers a detail, print or test page, even to a Full Admin", () => {
     const indexed = indexedPagePaths(fullAdminIndex());
     const offered = DISK_NON_DESTINATIONS.filter(({ path: pagePath }) =>
       indexed.has(canonicalAdminPathname(pagePath)),
@@ -389,7 +389,8 @@ describe("getAdminFeatureSearchIndex — a retired page under its old name", () 
     const redirects = new Map(
       buildAdminUrlRules(ADMIN_HUBS_LIVE).redirects.map((rule) => [rule.source, rule.destination]),
     );
-    expect(ADMIN_RETIRED_PAGES.length).toBe(5);
+    // Five merges (S1 #4796), then four redirect-only pages (C18 #4815).
+    expect(ADMIN_RETIRED_PAGES.length).toBe(9);
     for (const retired of ADMIN_RETIRED_PAGES) {
       const entry = retiredEntry(index, retired.label);
       expect(entry, retired.label).toBeDefined();
@@ -405,6 +406,11 @@ describe("getAdminFeatureSearchIndex — a retired page under its old name", () 
     expect(retiredEntry(index, "Cancellation Setup")?.href).toBe("/admin/membership-cancellations?tab=settings");
     expect(retiredEntry(index, "Booking Rules")?.href).toBe("/admin/bookings-setup");
     expect(retiredEntry(index, "Integrations Readiness")?.href).toBe("/admin/health#integration-readiness");
+    expect(retiredEntry(index, "Fee Configuration")?.href).toBe("/admin/fees");
+    // The first tab is named: a bare Booking Requests link opens where the work is.
+    expect(retiredEntry(index, "Booking Approvals")?.href).toBe("/admin/booking-requests?tab=approvals");
+    expect(retiredEntry(index, "Booking Change Requests")?.href).toBe("/admin/booking-requests?tab=changes");
+    expect(retiredEntry(index, "Display Settings")?.href).toBe("/admin/display/devices");
   });
 
   it("is offered exactly when the page that holds it is", () => {

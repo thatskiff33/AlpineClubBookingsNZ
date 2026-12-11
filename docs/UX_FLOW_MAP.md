@@ -208,25 +208,7 @@ Shows: Four request queue tabs, each with its pending count across every page, a
 
 Journey: Open on the first tab with pending work (Approvals when none), open a request, inspect the proposed stay, and use its available actions.
 
-[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Booking Requests — booking-approvals
-
-Screen: `/admin/booking-desk/booking-approvals`.
-
-Shows: A redirect into the shared request queue’s Approvals tab.
-
-Journey: Follow the redirect into the Approvals tab of Booking Requests.
-
-[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Booking Requests — booking-change-requests
-
-Screen: `/admin/booking-desk/booking-change-requests`.
-
-Shows: A redirect into the shared request queue’s Changes tab.
-
-Journey: Follow the redirect into the Changes tab of Booking Requests.
+Old Booking Approvals and Booking Change Requests links redirect straight to the Approvals and Changes tabs (C18 #4815).
 
 [Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -287,16 +269,6 @@ Screen: `/admin/rules/fees`.
 Shows: Consolidated fee sections with their own permission requirements.
 
 Journey: Review the relevant fee section; stage changes using its permission controls.
-
-[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Fees — fee-configuration
-
-Screen: `/admin/rules/fee-configuration`.
-
-Shows: A redirect to the shared fee editor.
-
-Journey: Follow the redirect to the consolidated Fees screen.
 
 [Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

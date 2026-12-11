@@ -101,7 +101,6 @@ For what an officer sees and does on each screen, use the
 | `email-deliverability` | support | Help & system | `ARCHITECTURE.md` (email), email registry | [guide](guides/email-deliverability.md) | 4 |
 | `email-messages` | support | Messages & email | `src/lib/email-message-registry.ts` | [guide](guides/email-messages.md) | 4 |
 | `family-groups` | membership | Members | `ARCHITECTURE.md` (family groups / billing, hidden family suggestions) | [guide](guides/family-groups.md); Suggestions tab: [guide](guides/family-suggestions.md) | 2 |
-| `fee-configuration` | finance | Fees & booking rules | `AUTHORITATIVE_FEES.md` | [guide](guides/fees.md) (redirect → Fees) | 2 |
 | `fees` | bookings (route map); page opens on **bookings or finance** (`canAccessConsolidatedFeesPage`) | Fees & booking rules | `AUTHORITATIVE_FEES.md` | [guide](guides/fees.md) | 2 |
 | `finance` | overview | Finance | — (hub landing, C13 #4810; 404 while the hubs switch is off). The top-bar Finance link opens `/finance`. | — (not an operator surface) | — |
 | `food-orders` | lodge | Lodge | `multi-lodge/lodge-scoping-contract.md` (FoodOrder scoping), `SECURITY-ATTACK-SURFACE.md` (member routes `/food-order`, `/food-orders` and their API) | [guide](guides/food-orders.md) | — (foodOrders module, off by default; outside #2050) |
@@ -163,7 +162,7 @@ For what an officer sees and does on each screen, use the
 
 ## Summary
 
-- **97** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__` and `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private). Each hub root (`booking-desk`, `rules`, `finance`, `membership`, `lodge-ops`, `website`, `messages`, `system`, `settings`) is a landing, an overview area of its own (C13 #4810); the directory still holds the areas that moved into it. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
+- **94** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__` and `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private). Each hub root (`booking-desk`, `rules`, `finance`, `membership`, `lodge-ops`, `website`, `messages`, `system`, `settings`) is a landing, an overview area of its own (C13 #4810); the directory still holds the areas that moved into it. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
 - **2** areas are already served by a **feature hub** (`display` → lobby-display,
   `lodges` → multi-lodge). #2050 should extend, not duplicate, those hubs.
 - **13** areas have **no reference coverage** beyond their operator guide
@@ -202,21 +201,22 @@ flagging for #2050 scoping:
 
 ### Batch 1 route realities (#2050)
 
-Two batch-1 route dirs are pure `redirect()` pages, so they are **folded** into
-the [Booking Requests](guides/booking-requests.md) guide rather than given their
-own page: `booking-approvals` redirects to Booking Requests' approvals tab
-(`/admin/booking-requests?tab=approvals` while the hub switch is off)
-and `booking-change-requests` to `?tab=changes`. Their matrix rows link to that
-guide with the redirect noted. Find [Seasons](guides/seasons.md) at **Admin → Fees & booking rules → Seasons**.
+Two batch-1 route dirs were pure `redirect()` pages, **folded** into the
+[Booking Requests](guides/booking-requests.md) guide rather than given their own
+page. C18 (#4815) retired both pages and their rows: `/admin/booking-approvals`
+and `/admin/booking-change-requests` are now retired addresses in the hub
+registry, redirected in one hop to Booking Requests' approvals and changes tabs.
+Find [Seasons](guides/seasons.md) at **Admin → Fees & booking rules → Seasons**.
 **Admin → Messages & email → Booking Messages** requires support edit, not bookings edit.
 
 ### Batch 2 route realities (#2050)
 
-Two batch-2 areas are **folded** into a sibling guide rather than given their own
+Two batch-2 areas were **folded** into a sibling guide rather than given their own
 page, matching the batch-1 pattern:
 
-- `fee-configuration` is a pure `redirect()` to `/admin/fees`, so its row links to
-  the [Fees](guides/fees.md) guide (redirect noted).
+- `fee-configuration` was a pure `redirect()` to Fees, folded into the
+  [Fees](guides/fees.md) guide; C18 (#4815) retired the page and its row, and
+  its addresses redirect to Fees in one hop.
 - **`fees` is the one row whose Permission area is not a single area.** The
   consolidated fee console (#1933) puts Hut Fees (historically bookings) and
   Joining/Annual Fees (historically finance) on one screen, so it admits on view

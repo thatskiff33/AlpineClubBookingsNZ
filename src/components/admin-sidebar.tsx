@@ -488,7 +488,7 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
  * The admin feature palette's index (#2092), built from the hub registry (S2
  * #4797), in four parts, each grouped under a hub:
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
- *   print, stub, test, landing or retired page), linked at its `adminHref`,
+ *   print, test, landing or retired page), linked at its `adminHref`,
  *   matched on its registry keywords and its old sidebar section name;
  * - while the hubs switch is on, each landing whose root would open,
  *   at the hub root (`visibleLandings`);
