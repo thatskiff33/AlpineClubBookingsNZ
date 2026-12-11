@@ -116,7 +116,7 @@ export function ConnectionStatusPanel({
         </CardTitle>
         <CardDescription>
           {status?.connected
-            ? "Xero is connected for operational syncs. Finance report scope readiness is verified by finance sync diagnostics; reconnect Xero if report syncs fail with missing-scope guidance."
+            ? "Xero is connected for operational syncs. Finance report scope readiness is verified by finance sync diagnostics, and the Operational Xero step on Admin > Setup names any scope this connection was not granted; reconnect Xero if either asks you to."
             : "Connect your Xero organisation to enable accounting integration."}
         </CardDescription>
       </CardHeader>

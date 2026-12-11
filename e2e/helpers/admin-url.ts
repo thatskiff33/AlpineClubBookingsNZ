@@ -3,12 +3,19 @@
 // A page has two addresses while the hubs move: its old path and its hub path,
 // and `ADMIN_HUBS_LIVE` decides which one the app links and serves. A spec that
 // writes `/\/admin\/payments/` by hand is right in only one state. Specs ask
-// `adminHref` (the URL the app links, `INV-SSOT-002`) and turn it into an exact
-// URL expectation with `adminUrlPattern`, so one assertion holds before and
-// after the flip. `admin-url-census.test.ts` refuses a literal admin path in a
-// `toHaveURL`, a `waitForURL`, a `[href…]` selector and a
-// `toHaveAttribute("href", …)`; `adminHrefPattern` is the matcher for the last.
+// `adminUrl(id)` for the page's exact URL, or `adminHref` (the URL the app
+// links, `INV-SSOT-002`) through `adminUrlPattern` when the expectation carries
+// a query, so one assertion holds before and after the flip.
+// `admin-url-census.test.ts` refuses a literal admin path in a `toHaveURL`, a
+// `waitForURL`, a `[href…]` selector and a `toHaveAttribute("href", …)`;
+// `adminHrefPattern` is the matcher for the last.
 import { escapeRegExp } from "@/lib/escape-regexp";
+import {
+  ADMIN_PAGES,
+  getAdminPage,
+  servedAdminPathname,
+  type AdminPageId,
+} from "@/lib/admin-hubs";
 
 export { adminHref, adminTabHref } from "@/lib/admin-hubs";
 
@@ -44,7 +51,27 @@ function targetSource(
   } else {
     rest = "(?:[?#].*)?";
   }
-  return `${escapeRegExp(path)}${segment}${rest}`;
+  // A registered `[param]` segment stands for any one segment.
+  const pathPattern = path
+    .split("/")
+    .map((part) => (/^\[[^\]]+\]$/.test(part) ? "[^/?#]+" : escapeRegExp(part)))
+    .join("/");
+  return `${pathPattern}${segment}${rest}`;
+}
+
+/**
+ * The exact URL expectation for page `id` at the address the switch serves it
+ * from (`live` defaults to `ADMIN_HUBS_LIVE`; the unit tests pass both). Each
+ * `[param]` segment matches exactly one path segment, so a detail page needs no
+ * `child` option: `adminUrl("member-detail")` matches `/admin/members/cm1` but
+ * not `/admin/members` or `/admin/members/cm1/merge`.
+ */
+export function adminUrl(
+  id: AdminPageId,
+  options: AdminUrlPatternOptions = {},
+  live?: boolean,
+): RegExp {
+  return adminUrlPattern(servedAdminPathname(getAdminPage(id).oldPath, live), options);
 }
 
 /**
@@ -69,4 +96,18 @@ export function adminHrefPattern(
   options: AdminUrlPatternOptions = {},
 ): RegExp {
   return new RegExp(`^${targetSource(href, options)}$`);
+}
+
+/**
+ * Every static, menu-listed page whose directory has moved under its hub: the
+ * pages whose old and hub URLs redirect to each other. Both hub specs draw from
+ * it, the on-state one every page, the off-state one a page per hub.
+ */
+export const MOVED_STATIC_PAGES = ADMIN_PAGES.filter(
+  (entry) => entry.moved && entry.kind === "page" && !entry.oldPath.includes("["),
+);
+
+/** A redirect's `Location`, resolved against any origin, for comparison by part. */
+export function redirectTarget(location: string): URL {
+  return new URL(location, "http://hubs.invalid");
 }
