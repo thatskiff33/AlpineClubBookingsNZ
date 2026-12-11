@@ -582,8 +582,7 @@ export async function runConfigBootstrapImport(
           `${shown}${suffix}. This can happen when the source club renamed ` +
           `seed-created defaults (e.g. the induction template or example chore ` +
           `templates). Import the bundle through ${adminMenuPath("config-transfer")} ` +
-          `instead, and resolve the renames there. ` +
-          `Nothing was written.`,
+          `instead, and resolve the renames there. Nothing was written.`,
       );
       return {
         outcome: "refused-invalid",
