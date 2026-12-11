@@ -66,19 +66,20 @@ them, so you don't have to remember where a feature lives.
   another lodge on the page.
 - The two attention shortcuts — **Unpaid Finished Stays** and **Unpaid Stay
   Additions** — stay searchable as pre-filtered views even when nothing is
-  currently owing, whereas the sidebar only surfaces them while their queue has
-  something in it.
+  currently owing, whereas the admin menu only counts them in its badges while
+  their queue has something in it.
 
 ## Settings reference
 
 The dashboard has no settings — it is read-only. The attention cards, in the
-order both the dashboard and the sidebar show them. Each appears only while its
-number is above zero and only to an admin who can open the page it links to:
+order the dashboard shows them; the admin menu adds each to its hub's count
+badge. Each appears only while its number is above zero and only to an admin
+who can open the page it links to:
 
 | Card | Appears when | Opens |
 | --- | --- | --- |
 | Silent Xero Webhook | Xero has not delivered a webhook event for longer than expected | [Xero](xero.md) |
-| Alpine Central Server Version Mismatch (sidebar: Alpine Server Out of Sync) | This site is linked to the Alpine Central Server and the server reports a different software version, so syncing with it is paused. It reads the last version answer this site recorded (no new call to the server), and clears once a check finds the two versions match — the nightly sync, the setup page and other server syncs all check. Shown only when the Alpine Central Server module is on | [Integrations → Alpine Central Server Setup](integrations.md#connect-to-the-alpine-central-server) |
+| Alpine Central Server Version Mismatch (counted in the admin menu's badge on Home and on Club settings) | This site is linked to the Alpine Central Server and the server reports a different software version, so syncing with it is paused. It reads the last version answer this site recorded (no new call to the server), and clears once a check finds the two versions match — the nightly sync, the setup page and other server syncs all check. Shown only when the Alpine Central Server module is on | [Integrations → Alpine Central Server Setup](integrations.md#connect-to-the-alpine-central-server) |
 | Booking Requests | Any Booking Requests queue has work waiting: new booking reviews, change requests, policy exceptions or public requests. The card names each queue that has some, and the number is all four together | [Booking Requests](booking-requests.md), on the first tab with work |
 | Unpaid Finished Stays | A stay ended but is still payment-pending | [Bookings](bookings.md) (pre-filtered) |
 | Bookings With Unpaid Additions | A settled booking, finished or upcoming, has an upward change still uncollected | [Bookings](bookings.md) (pre-filtered) |
@@ -127,7 +128,7 @@ Stat cards (each links to its detail area):
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | An attention card vanished | Its queue is now empty | Nothing to do — the card only shows while work is pending |
-| A queue shows in the sidebar but not on the dashboard, or the reverse | They read the same counts, so one of them is out of date | Reload the dashboard; the sidebar refreshes when you change page or return to the tab |
+| A hub's badge counts work the dashboard does not show, or the reverse | They read the same counts, so one of them is out of date | Reload the dashboard; the admin menu refreshes when you change page or return to the tab |
 | "Couldn't load counts" | A count could not be read from the database | Click **Retry** in the sidebar, or reload the dashboard. If it persists, tell whoever runs the club's site |
 | A card another admin sees is missing for you | Cards follow the same permission and module rules as the pages they open | Ask a full admin to check your access role and [Modules](modules.md) |
 | Net Collected looks wrong for the month | It is **net of refunds and credits**, and it groups payments by the month their record was **created**, not the month the money arrived. A bank transfer paid this month on a booking made last month counts in last month; a refund made this month on last month's payment reduces last month, not this one. A cancelled booking counts only what the club kept of what was paid, account credit included; one never paid counts nothing | Use [Reports](reports.md) for a chosen date range, or [Payments](payments.md) for a filtered list |

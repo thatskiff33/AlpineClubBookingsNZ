@@ -2720,11 +2720,13 @@ row (ADR-002); additional lodges get their own keyed by lodge id.
 Officer work queues (#4962) are one registry, `ADMIN_WORK_QUEUES` in the
 client-safe `src/lib/admin-work-queues.ts`: each queue's key, label, href,
 icon, tone, the pending counts its number sums and its dashboard card wording.
-The admin dashboard's attention cards (`AdminWorkQueueCards`) and the sidebar's
-Needs Attention section both render that list, and both decide visibility the
+The admin dashboard's attention cards (`AdminWorkQueueCards`) and the admin
+menu's count badges (`hubMenuModel`: Home counts every queue, each other hub
+the queues whose page it holds) both read that list, as does the legacy
+sidebar's Needs Attention section after a rollback. All decide visibility the
 same way, from the queue's href: `isFeatureHrefVisible` for its module and
-`canViewAdminHrefWithMatrix` for the viewer, so for one admin they show the same
-queues with the same numbers. Adding a queue is one registry entry plus its
+`canViewAdminHrefWithMatrix` for the viewer, so for one admin they count the
+same queues with the same numbers. Adding a queue is one registry entry plus its
 counter. The Booking Requests number sums internal booking reviews, requested
 change requests, new-booking policy exception requests and queued public
 booking requests; the deletion queue sums self-service account deletions and
