@@ -24,7 +24,12 @@ vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: mocks.requireActiveSessionUser,
 }));
-vi.mock("@/lib/access-roles", () => ({ hasAdminAccess: mocks.hasAdminAccess }));
+// Partial: with the hubs live (C18 #4815) the route's preview refusal loads
+// admin-preview, which reads the real role labels and permissions at import.
+vi.mock("@/lib/access-roles", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/access-roles")),
+  hasAdminAccess: mocks.hasAdminAccess,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: { booking: { findUnique: mocks.bookingFindUnique } },
 }));

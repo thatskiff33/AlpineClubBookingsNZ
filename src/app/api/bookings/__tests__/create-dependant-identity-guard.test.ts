@@ -76,11 +76,15 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/access-roles", () => ({
+// Partial: with the hubs live (C18 #4815) the route's preview refusal loads
+// admin-preview, which reads the real role labels and permissions at import.
+vi.mock("@/lib/access-roles", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/access-roles")),
   hasAdminAccess: h.hasAdminAccess,
   hasAccessRole: h.hasAccessRole,
 }));
-vi.mock("@/lib/admin-permissions", () => ({
+vi.mock("@/lib/admin-permissions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/admin-permissions")),
   bookingManagementAuthorizationRole: h.managementRole,
 }));
 vi.mock("@/lib/module-settings", () => ({

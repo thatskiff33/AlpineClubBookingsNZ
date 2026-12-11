@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * #5518 (INV-INT-052): the bounce mailbox sign-in routes. Who may start and
@@ -147,7 +148,8 @@ describe("GET /api/admin/email-bounce-mailbox/sign-in/callback", () => {
       expect.objectContaining({ state: "state-1", cookieState: "state-1", code: "c1", providerError: null }),
     );
     const location = new URL(res.headers.get("location")!);
-    expect(location.pathname).toBe("/admin/email-deliverability");
+    // The served address: the hub one while the hubs are live (C18 #4815).
+    expect(location.pathname).toBe(adminHref("email-deliverability"));
     expect(location.searchParams.get("bounceMailboxConnected")).toBe("MICROSOFT");
     expect(res.headers.get("set-cookie")).toMatch(/bounce_mailbox_oauth_state=;.*Max-Age=0/i);
   });

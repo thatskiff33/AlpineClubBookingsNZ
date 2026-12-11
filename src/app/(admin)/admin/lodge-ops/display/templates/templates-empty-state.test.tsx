@@ -26,6 +26,7 @@ vi.mock("next-auth/react", () => ({
 }));
 
 import AdminDisplayTemplatesPage from "./page";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 // #2247. Two complaints, one screen:
 //
@@ -111,7 +112,9 @@ describe("Display templates — empty state names the cause (#2247)", () => {
     render(<AdminDisplayTemplatesPage />);
 
     await screen.findByText(/sign-in may have expired/i);
-    expect(screen.getByText(/Admin → Setup → Modules/)).toBeDefined();
+    // What an officer sees with the hubs live (C18 #4815), and the registry agrees.
+    expect(screen.getByText(/Admin → Club settings → Modules/)).toBeDefined();
+    expect(adminMenuPath("modules")).toBe("Admin → Club settings → Modules");
     expect(screen.getByText(/Sign in again/)).toBeDefined();
     expect(screen.queryByText(/not even the built-in boards/i)).toBeNull();
   });
