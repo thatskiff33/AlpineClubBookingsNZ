@@ -490,7 +490,8 @@ Admin route subfamilies are:
   `admin/xero/tax-categories` (#5209) — `GET` is `finance:view`; `PUT`/`DELETE`
   are Full Admin only, stricter than the map, the `club-tax` shape
 - What an officer sees in admin, never what they may do (epic #4468). Both
-  answer 404 before authentication while `ADMIN_HUBS_LIVE` is off. Any other
+  would answer 404 before authentication were `ADMIN_HUBS_LIVE` set back to
+  `false` (it is on since C18 #4815). Any other
   method runs the route's own admin check first, so it answers 405 only to an
   admin who passes it, and the guard's refusal to anyone else:
   - `admin/menu-role` (C14 #4811): `POST` only, any admin. It sets the

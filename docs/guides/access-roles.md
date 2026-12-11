@@ -40,8 +40,7 @@ underlying model.
 
 ### Preview admin as a role
 
-Once admin hubs are switched on, a Full Admin can check what a role sees
-without changing anyone's roles.
+A Full Admin can check what a role sees without changing anyone's roles.
 
 1. In any admin page, choose a role under **Preview as role**.
 2. Admin now shows only that role's menu and pages. A bar says which role you

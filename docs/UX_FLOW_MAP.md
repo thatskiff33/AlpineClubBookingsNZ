@@ -23,9 +23,9 @@ This map does not redefine booking, payment or membership rules.
 
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
 section below. Admin screens are grouped by hub, in menu order, and each
-`Screen:` gives the hub address; the old address (`/admin/members`) still
-opens the page. A hub landing lists the hub's pages the officer can already
-open, each with its queue count; it is Not Found while the hubs switch is off.
+`Screen:` gives the hub address; the old address (`/admin/members`) answers a
+temporary redirect to it. A hub landing lists the hub's pages the officer can
+already open, each with its queue count.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,

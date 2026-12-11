@@ -75,9 +75,7 @@ For what an officer sees and does on each screen, use the
 | `backups` | support | Help & system | `CONFIGURATION.md`, `DEPLOYMENT.md`, `MAINTENANCE.md`, `SECURITY-ATTACK-SURFACE.md` | [guide](guides/backups.md) | 4 |
 | `bed-allocation` | bookings | Bookings | `ARCHITECTURE.md` (bed allocation), `CAPACITY_MODEL.md` | [guide](guides/bed-allocation.md) | 1 |
 | `book` | bookings | Bookings | — (admin book-on-behalf) | [guide](guides/book.md) | 1 |
-| `booking-approvals` | bookings | Bookings | `STATE_MACHINES.md` | [guide](guides/booking-requests.md) (redirect → Approvals tab) | 1 |
-| `booking-change-requests` | bookings | Bookings | `STATE_MACHINES.md` | [guide](guides/booking-requests.md) (redirect → Changes tab) | 1 |
-| `booking-desk` | overview | Bookings | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `booking-desk` | overview | Bookings | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `booking-import` | bookings (page); finance and bookings (API, edit on both to import or reverse) | Bookings | [`design/booking-import.md`](design/booking-import.md), [`STATE_MACHINES.md`](STATE_MACHINES.md#paid-booking-import-batch-lifecycle-5005-child-a), `INV-PAY-161`, `INV-PAY-164`, `INV-CAP-040`; batch page `booking-import/[id]` | [guide](guides/moving-in.md#7-future-bookings-import-prepaid-stays) | — (#5005, postdates #2050) |
 | `booking-messages` | support | Messages & email | — | [guide](guides/booking-messages.md) | 1 |
 | `booking-policies` | bookings | Fees & booking rules | `ARCHITECTURE.md` (booking policies), `CANCELLATIONS.md` | [guide](guides/booking-policies.md) | 1 |
@@ -94,7 +92,7 @@ For what an officer sees and does on each screen, use the
 | `config-transfer` | support | Club settings | `config-transfer/README.md` (planned feature) | [guide](guides/config-transfer.md) | 4 |
 | `dashboard` | overview | Home | `ARCHITECTURE.md` (hub queue counts) | [guide](guides/dashboard.md) | 4 |
 | `message-board` | membership | Messages & email | `multi-lodge/lodge-scoping-contract.md` (club-wide scoping, D-C1) | [guide](guides/message-board.md) | — (commsPortal module, off by default) |
-| `messages` | overview | Messages & email | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `messages` | overview | Messages & email | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `notices` | membership | Messages & email | `src/lib/notices.ts` (audience resolution + visibility predicate) | [guide](guides/member-notices.md) | 5 |
 | `deletion-requests` | membership | Members | `ARCHITECTURE.md` (member lifecycle delete) | [guide](guides/deletion-requests.md) | 2 |
 | `display` | lodge | Lodge | `lobby-display/README.md`, `lobby-display/operating.md` | [guide](guides/display.md) (+ [feature hub](lobby-display/README.md), [operating](lobby-display/operating.md)) | 4 |
@@ -102,7 +100,7 @@ For what an officer sees and does on each screen, use the
 | `email-messages` | support | Messages & email | `src/lib/email-message-registry.ts` | [guide](guides/email-messages.md) | 4 |
 | `family-groups` | membership | Members | `ARCHITECTURE.md` (family groups / billing, hidden family suggestions) | [guide](guides/family-groups.md); Suggestions tab: [guide](guides/family-suggestions.md) | 2 |
 | `fees` | bookings (route map); page opens on **bookings or finance** (`canAccessConsolidatedFeesPage`) | Fees & booking rules | `AUTHORITATIVE_FEES.md` | [guide](guides/fees.md) | 2 |
-| `finance` | overview | Finance | — (hub landing, C13 #4810; 404 while the hubs switch is off). The top-bar Finance link opens `/finance`. | — (not an operator surface) | — |
+| `finance` | overview | Finance | — (hub landing, C13 #4810). The top-bar Finance link opens `/finance`. | — (not an operator surface) | — |
 | `food-orders` | lodge | Lodge | `multi-lodge/lodge-scoping-contract.md` (FoodOrder scoping), `SECURITY-ATTACK-SURFACE.md` (member routes `/food-order`, `/food-orders` and their API) | [guide](guides/food-orders.md) | — (foodOrders module, off by default; outside #2050) |
 | `google` | finance | Club settings | [`guides/security.md`](guides/security.md) (Google sign-in credentials, verified in-app before the module can be enabled), [`guides/integrations.md`](guides/integrations.md) | [guide](guides/integrations.md) (`google/setup` wizard) | — (epic #2030; postdates #2050) |
 | `gst` | finance | Finance | `xero/ARCHITECTURE.md` ([tax treatment](xero/ARCHITECTURE.md#tax-treatment): the dated GST schedule and its one writer, ALP-757; finance view to read, Full Admin to change through `api/admin/club-tax` and `api/admin/stripe-fee-tax`), [`invariants/product-configuration.md`](invariants/product-configuration.md) (`INV-CONFIG-007`) | [guide](guides/gst.md) | — (ALP-757; postdates #2050) |
@@ -116,13 +114,13 @@ For what an officer sees and does on each screen, use the
 | `lockers` | membership | Lodge | — | [guide](guides/lockers.md) | 2 |
 | `lodge` | lodge | Lodge | `ARCHITECTURE.md` (lodge kiosk / operations) | [guide](guides/lodge.md) | 3 |
 | `lodge-instructions` | lodge | Lodge | `src/lib/token-catalogue.ts`, `PUBLIC_PAGE_CONTENT_TOKENS.md` | [guide](guides/lodge-instructions.md) | 3 |
-| `lodge-ops` | overview | Lodge | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `lodge-ops` | overview | Lodge | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `lodges` | lodge | Lodge | `multi-lodge/README.md`, `multi-lodge/feature-overview.md`, `multi-lodge/lodge-scoping-contract.md` (per-lodge settings, incl. who can be hut leader for school bookings, #3819) | [guide](guides/lodges.md) (+ [feature hub](multi-lodge/README.md)) | 3 |
 | `maintenance-reports` | lodge | Lodge | `multi-lodge/lodge-scoping-contract.md` (scoping), `SECURITY.md` (QR bearer token) | [guide](guides/maintenance-reports.md) | — (maintenanceReports module, on by default; outside #2050) |
 | `member-applications` | membership | Members | `ARCHITECTURE.md` (membership application / nominations) | [guide](guides/member-applications.md) | 2 |
 | `member-fields` | membership | Members | — | [guide](guides/member-fields.md) | 2 |
 | `members` | membership (subject access report: Full Admin only) | Members | `ARCHITECTURE.md` (members, CSV import, roles); [access requests](PRIVACY_RETENTION.md#answering-an-access-request) | [guide](guides/members.md) | 2 |
-| `membership` | overview | Members | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `membership` | overview | Members | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `membership-cancellations` | membership | Members | `CANCELLATIONS.md`, `ARCHITECTURE.md` (cancellation review queue) | [guide](guides/membership-cancellations.md) (Settings tab included) | 2 |
 | `membership-setup` | membership | Members | `ARCHITECTURE.md` (membership types) | [guide](guides/membership-setup.md) | 2 |
 | `membership-types` | membership | Members | `ARCHITECTURE.md` (seasonal membership types) | [guide](guides/membership-types.md) | 2 |
@@ -139,10 +137,10 @@ For what an officer sees and does on each screen, use the
 | `reports` | finance | Finance | `finance-dashboard/README.md` | [guide](guides/reports.md) | 1 |
 | `rooms-beds` | lodge | Lodge | `CAPACITY_MODEL.md`, `ARCHITECTURE.md` (bed inventory) | [guide](guides/rooms-beds.md) | 3 |
 | `roster` | lodge | Lodge | `ARCHITECTURE.md` (roster/chores) | [guide](guides/roster.md) | 3 |
-| `rules` | overview | Fees & booking rules | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `rules` | overview | Fees & booking rules | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `seasons` | bookings | Fees & booking rules | `ARCHITECTURE.md` (seasons / season rates) | [guide](guides/seasons.md) | 1 |
 | `security` | support | Club settings | `SECURITY.md`, `docs/SECURITY.md` | [guide](guides/security.md) | 4 |
-| `settings` | overview | Club settings | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `settings` | overview | Club settings | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `setup` | support | Club settings | `CONFIGURATION.md`, `IMPLEMENTATION_GUIDE.md` | [guide](guides/setup.md) | 4 |
 | `site-banners` | content | Website | `ARCHITECTURE.md` (SiteBanner) | [guide](guides/site-banners.md) | 4 |
 | `site-content` | content | Website | `PUBLIC_PAGE_CONTENT_TOKENS.md` | [guide](guides/site-content.md) | 4 |
@@ -152,11 +150,11 @@ For what an officer sees and does on each screen, use the
 | `subscription-categories` | membership | Members | `AUTHORITATIVE_FEES.md` (subscription category billing axis) | [guide](guides/subscription-categories.md) | — (subscription-category-decoupling; postdates #2050) |
 | `subscription-lockout` | membership | Members | `ARCHITECTURE.md` (subscription lockout), [`invariants/product-configuration.md`](invariants/product-configuration.md) (`INV-CONFIG-009`: the liability rule, its section and its `liability-impact` preview, #5190) | [guide](guides/subscription-lockout.md) | 2 |
 | `subscriptions` | finance | Finance | `ARCHITECTURE.md` (membership subscription billing) | [guide](guides/subscriptions.md) | 2 |
-| `system` | overview | Help & system | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `system` | overview | Help & system | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `testing` | overview (allowlisted) | Help & system | TEST-ONLY: `testing/route-error` is the route-error probe for the #4467 boundary E2E. In a real production runtime it calls `notFound()` before any await and has no loading boundary above it, so the answer is a real 404 status; elsewhere it runs the admin guard itself before reading its cookie (`src/lib/route-error-probe.ts`) | — (not an operator surface) | — |
 | `video-meetings` | finance | Club settings | [`guides/calendar.md`](guides/calendar.md) ("Video meetings (MiroTalk)"), `SECURITY-ATTACK-SURFACE.md` (MiroTalk meeting tokens) | [guide](guides/calendar.md) | — (MAD #2940, epic #2725; postdates #2050) |
 | `waitlist` | bookings | Bookings | `ARCHITECTURE.md` (waitlist), `E2E_PLAYWRIGHT.md` | [guide](guides/waitlist.md) | 1 |
-| `website` | overview | Website | — (hub landing, C13 #4810; 404 while the hubs switch is off) | — (not an operator surface) | — |
+| `website` | overview | Website | — (hub landing, C13 #4810) | — (not an operator surface) | — |
 | `work-parties` | lodge | Lodge | `SECURITY-ATTACK-SURFACE.md` (member route `/dashboard/work-parties/[id]` and `/api/work-parties`, #5148), [`guides/calendar.md`](guides/calendar.md) (linked calendar entries) | [guide](guides/work-parties.md) | 3 |
 | `xero` | finance | Finance | `xero/ARCHITECTURE.md` (including the unallocated payments queue, `xero/unallocated-payments`, #5204: finance view to read, finance edit to refresh and to convert a document into credit through `api/admin/members/[id]/credits`, approved by a different finance editor; the GST overrides card and `api/admin/xero/tax-override-pause`, #5208; retiring a refund note Xero cannot find from the booking's Sync from Xero now, `api/admin/xero/refund-notes/retire-not-found`, finance edit, #5233), `XERO_MEMBER_GROUPING_RUNBOOK.md` | [guide](guides/xero.md) | 2 |
 
