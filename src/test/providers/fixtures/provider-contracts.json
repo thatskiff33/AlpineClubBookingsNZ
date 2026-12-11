@@ -8,6 +8,8 @@
     "references": [
       "https://developer.xero.com/documentation/api/accounting/creditnotes",
       "https://developer.xero.com/documentation/api/accounting/payments",
+      "https://developer.xero.com/documentation/api/accounting/banktransactions",
+      "https://developer.xero.com/documentation/api/accounting/banktransfers",
       "https://docs.stripe.com/api/payment_intents/capture",
       "https://docs.stripe.com/api/refunds/object",
       "https://docs.stripe.com/refunds",
@@ -18,7 +20,8 @@
       "https://docs.stripe.com/reports/reporting-categories",
       "https://docs.stripe.com/error-codes"
     ],
-    "allocationErrorSource": "src/lib/__tests__/xero-failure-explanation.test.ts (paid-invoice validation example)"
+    "allocationErrorSource": "src/lib/__tests__/xero-failure-explanation.test.ts (paid-invoice validation example)",
+    "lockedPeriodErrorSource": "Wording invented for #4997; the owner's sandbox capture replaces it with Xero's own (docs/TESTING.md)"
   },
   "xero": {
     "partPaid": { "InvoiceID": "invoice-1", "InvoiceNumber": "invoice-1", "Type": "ACCREC", "CurrencyCode": "NZD", "Status": "AUTHORISED", "Total": 80, "AmountDue": 30 },
@@ -28,7 +31,12 @@
       "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "The invoice you are trying to allocate to has already been paid off" }] }] }
     },
     "voidedCredit": { "creditNoteID": "credit-1", "contactID": "contact-1", "totalCents": 3000, "status": "VOIDED", "remainingCreditCents": 0 },
-    "deletedPayment": { "paymentID": "payment-1", "invoiceID": "invoice-1", "amountCents": 5000, "status": "DELETED" }
+    "deletedPayment": { "paymentID": "payment-1", "invoiceID": "invoice-1", "amountCents": 5000, "status": "DELETED" },
+    "spendMoney": { "BankTransactionID": "spend-1", "Type": "SPEND", "Contact": { "ContactID": "contact-1" }, "BankAccount": { "Code": "606" }, "Date": "2026-11-03", "Reference": "txn-alias-1 2026-11-03", "Status": "AUTHORISED", "LineAmountTypes": "Inclusive", "Total": 3.2, "TotalTax": 0.42, "SubTotal": 2.78, "IsReconciled": false, "CurrencyCode": "NZD" },
+    "spendMoneyLine": { "Description": "Stripe fee", "Quantity": 1, "UnitAmount": 3.2, "AccountCode": "404", "TaxType": "INPUT2", "TaxAmount": 0.42 },
+    "bankTransfer": { "BankTransferID": "bank-transfer-1", "FromBankAccount": { "Code": "606" }, "ToBankAccount": { "Code": "090" }, "Amount": 1180, "Date": "2026-11-05", "Reference": "payout-alias-1 2026-11-05", "FromBankTransactionID": "bank-transfer-1-from", "ToBankTransactionID": "bank-transfer-1-to" },
+    "lockedPeriodError": { "statusCode": 400, "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "The document date cannot be on or before the lock date (2026-10-31)" }] }] } },
+    "reusedKeyError": { "statusCode": 400, "body": { "ErrorNumber": 10, "Type": "ValidationException", "Message": "A validation exception occurred", "Elements": [{ "ValidationErrors": [{ "Message": "Idempotency key reused with different parameters" }] }] } }
   },
   "stripe": {
     "authorised": { "id": "intent-1", "amount": 8000, "amount_received": 0, "status": "requires_capture" },

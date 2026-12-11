@@ -91,6 +91,41 @@ describe("Xero state and rejection atomicity", () => {
   });
 });
 
+describe("Xero Spend Money, Receive Money and bank transfers (#4997)", () => {
+  const spend = (date: string) => ({ type: "SPEND" as const, contactID: "", bankAccountCode: "606", totalCents: 320, date, reference: `txn ${date}` });
+  const transfer = (date: string) => ({ fromBankAccountCode: "606", toBankAccountCode: "090", amountCents: 118_000, date, reference: `po ${date}` });
+
+  it("refuses an impossible calendar day as a lock date or document date", () => {
+    const xero = new XeroFake();
+    const impossibleDate = "2026-02-30";
+    expect(() => xero.setLockDate(impossibleDate)).toThrow("A lock date is YYYY-MM-DD");
+    expect(() => xero.createBankTransfer("invalid-date", transfer(impossibleDate))).toThrow("A valid date must be specified");
+    expect(xero.snapshot().bankTransfers).toEqual([]);
+  });
+
+  it("refuses a document dated on or before the lock date, writes nothing, and takes it once the lock moves back", () => {
+    const xero = new XeroFake();
+    const contactID = xero.createContact("contact", "Stripe").contactID;
+    xero.setLockDate("2026-10-31");
+    const before = xero.snapshot();
+    expect(() => xero.createSpendReceiveTransaction("on-lock", { ...spend("2026-10-31"), contactID })).toThrow("lock date");
+    expect(() => xero.createBankTransfer("before-lock", transfer("2026-10-30"))).toThrow("lock date");
+    expect(xero.snapshot()).toEqual(before);
+    expect(xero.createSpendReceiveTransaction("open", { ...spend("2026-11-01"), contactID }).date).toBe("2026-11-01");
+    xero.setLockDate(null);
+    // A refusal leaves its key free: the held transfer is sent on its own date once unlocked.
+    expect(xero.createBankTransfer("before-lock", transfer("2026-10-30")).date).toBe("2026-10-30");
+  });
+
+  it("refuses a transfer within one account and a Spend Money for an unknown contact", () => {
+    const xero = new XeroFake();
+    expect(() => xero.createBankTransfer("same", { ...transfer("2026-11-05"), toBankAccountCode: "606" })).toThrow("different");
+    expect(() => xero.createSpendReceiveTransaction("nobody", { ...spend("2026-11-03"), contactID: "missing" })).toThrow("not found");
+    expect(xero.snapshot().bankTransfers).toEqual([]);
+    expect(xero.snapshot().spendReceiveTransactions).toEqual([]);
+  });
+});
+
 describe("Xero contact groups (#5476)", () => {
   const groupOf = (xero: XeroFake, id: string) => xero.snapshot().contactGroups.find(g => g.contactGroupID === id)!;
 
