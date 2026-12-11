@@ -4,8 +4,8 @@ operator
 
 ## What to do
 
-After the deploy, for a club that names a bounce mailbox under Admin → System →
-Email deliverability, check that the mailbox's user may mark messages in the
+After the deploy, for a club that names a bounce mailbox under Admin → Help & system →
+Email Deliverability, check that the mailbox's user may mark messages in the
 bounce folder as read. The site sets the read flag (`\Seen`, the IMAP `STORE`
 command) on each bounce report it has handled, and changes nothing else in the
 mailbox.
