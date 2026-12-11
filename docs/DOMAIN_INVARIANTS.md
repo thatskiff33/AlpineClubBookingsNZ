@@ -1014,6 +1014,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-049` | Stripe balance evidence is read first, stored once, matched by id |
 | `INV-INT-050` | Opt-in category grouping touches only mapped groups, never auto-resyncs |
 | `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
+| `INV-INT-052` | A Google or Microsoft bounce mailbox signs in through the club's app |
 
 ## Operations
 

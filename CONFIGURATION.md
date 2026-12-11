@@ -2943,6 +2943,21 @@ The server must resolve to a public address, and the job's outbound IMAP
 connection (usually port 993) must be allowed from the cron container. With no
 mailbox named the job records SKIPPED and connects to nothing.
 
+A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518) signs
+in with OAuth through the club's own app registration instead of a password,
+on the same card; no environment variable covers it either. The app's client
+secret and the refresh token are kept in the credential store under the same
+provider `bounce-mailbox`. The redirect URI the club registers is
+`<NEXTAUTH_URL>/api/admin/email-bounce-mailbox/sign-in/callback`, so
+`NEXTAUTH_URL` must be the site's public HTTPS address; while it is unset the
+card shows no redirect URI and a sign-in cannot start. A sign-in must finish
+within the five-minute recent-auth window it was started in. The cron container also
+needs outbound HTTPS to the provider's token endpoint
+(`oauth2.googleapis.com` or `login.microsoftonline.com`) and IMAP to
+`imap.gmail.com` or `outlook.office365.com` on port 993
+([the guide](docs/guides/email-deliverability.md#read-bounces-from-a-google-or-microsoft-mailbox),
+`INV-INT-052`).
+
 ## Address Autocomplete
 
 | Variable          | Description                                     |
