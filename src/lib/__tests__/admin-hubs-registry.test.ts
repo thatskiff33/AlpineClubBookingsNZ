@@ -2583,6 +2583,8 @@ describe("the registry is inert", () => {
       "C5: the OAuth connect step returns to Xero Setup at its adminHref",
     "src/app/api/admin/xero/callback/route.ts":
       "C5: the OAuth callback's default landing is Xero Sync at its adminHref",
+    "src/app/api/admin/email-bounce-mailbox/sign-in/callback/route.ts":
+      "#5518: the bounce mailbox sign-in's callback returns to Email Deliverability at its adminHref",
     "src/lib/cron-credit-reconciliation.ts": "C5: the refund credit-note alert links Xero Sync at its adminHref",
     "src/lib/__tests__/admin-member-detail-helpers.test.ts":
       "C5: the member back-link labels are the registry's",

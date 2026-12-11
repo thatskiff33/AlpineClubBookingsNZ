@@ -4,12 +4,15 @@ import logger from "@/lib/logger";
 import {
   recordBounceMailboxCheck,
   resolveBounceMailboxConnection,
+  saveRotatedBounceMailboxRefreshToken,
   type BounceMailboxConnection,
   type BounceMailboxReadProgress,
 } from "./bounce-mailbox-config";
+import { BounceMailboxRefreshFailure, refreshBounceMailboxAccessToken } from "./bounce-mailbox-oauth";
 import {
   BounceMailboxOpenError,
   openBounceMailbox,
+  type BounceMailboxLogin,
   type BounceMailboxSession,
   type OpenBounceMailbox,
 } from "./bounce-mailbox-reader";
@@ -30,7 +33,18 @@ import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-f
  * - A server that will not set the read flag (the mailbox user may not) does
  *   not fail the run: the bounce still counted, and the run says how many
  *   reports it could not mark.
- * - No mailbox named, or no password: SKIPPED, with no connection made.
+ * - No mailbox named, or nothing to sign in with (no password, or for a
+ *   Google or Microsoft mailbox no finished sign-in): SKIPPED, with no
+ *   connection made. A stored secret that can no longer be read records
+ *   SIGN_IN_FAILED instead, so the screen asks for it again.
+ * - A Google or Microsoft mailbox (#5518) first turns its refresh token into
+ *   a short-lived access token at the provider. Access that was revoked or
+ *   expired records SIGN_IN_FAILED, so the screen asks an administrator to
+ *   sign in again; a provider that could not be asked records UNREACHABLE.
+ *   A refresh token Microsoft replaced is stored before the mailbox is read;
+ *   if it cannot be, because an administrator signed in again or turned
+ *   reading off meanwhile, the run stops there (SKIPPED, nothing recorded)
+ *   and reads nothing with the old grant.
  * - Bounded per run: `BOUNCE_MAILBOX_RUN_LIMITS` messages, bytes of each and
  *   minutes, and only mail from the matching window; the rest wait, still
  *   unread by the job, for the next run.
@@ -76,6 +90,8 @@ export type BounceMailboxRunSummary = {
 
 export type BounceMailboxJobResult =
   | { status: "SKIPPED"; reason: "no-mailbox" }
+  /** #5518: an administrator changed the sign-in while this run refreshed it; theirs stands. */
+  | { status: "SKIPPED"; reason: "mailbox-changed" }
   | ({ status: "SUCCESS" } & BounceMailboxRunSummary);
 
 /** A failed run; its message, recorded on the cron run, names the outcome. */
@@ -88,6 +104,8 @@ export class BounceMailboxRunError extends Error {
 
 type JobDeps = {
   open: OpenBounceMailbox;
+  /** Turns a Google or Microsoft mailbox's refresh token into an access token. */
+  refresh: typeof refreshBounceMailboxAccessToken;
   now: () => Date;
   /** Time since the run began; `performance.now()` based unless a test supplies one. */
   elapsedMs?: () => number;
@@ -142,6 +160,39 @@ async function readNewMessages(
   }
 }
 
+/**
+ * What the reader signs in with: the stored password, or for a Google or
+ * Microsoft mailbox a fresh access token. Throws `BounceMailboxOpenError`
+ * with the outcome to record when the provider refuses or cannot be asked.
+ * Null when the token Microsoft replaced could not be stored because an
+ * administrator changed the sign-in meanwhile: the run then reads nothing.
+ */
+async function signInSecret(connection: BounceMailboxConnection, deps: JobDeps): Promise<BounceMailboxLogin | null> {
+  const { auth, host, port, tls, username, folder } = connection;
+  const mailbox = { host, port, tls, username, folder };
+  if (auth.kind === "password") return { ...mailbox, secret: { kind: "password", password: auth.password } };
+  let token: Awaited<ReturnType<JobDeps["refresh"]>>;
+  try {
+    token = await deps.refresh(auth);
+  } catch (error) {
+    if (error instanceof BounceMailboxRefreshFailure) {
+      throw new BounceMailboxOpenError(error.kind === "revoked" ? "SIGN_IN_FAILED" : "UNREACHABLE");
+    }
+    throw error;
+  }
+  if (token.rotatedRefreshToken) {
+    // Microsoft replaced it: keep the new one, or the access lapses when the
+    // spent one's lifetime ends. Lost to a new sign-in or a turn-off, which
+    // then stands, and this run's token is from the grant it replaced.
+    const saved = await saveRotatedBounceMailboxRefreshToken({
+      refreshToken: token.rotatedRefreshToken,
+      expectVersion: auth.refreshTokenVersion,
+    });
+    if (!saved) return null;
+  }
+  return { ...mailbox, secret: { kind: "access-token", accessToken: token.accessToken } };
+}
+
 async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps): Promise<BounceMailboxJobResult> {
   const now = deps.now();
   const elapsedMs = deps.elapsedMs ?? elapsedSince();
@@ -150,7 +201,9 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
 
   let session: BounceMailboxSession;
   try {
-    session = await deps.open(connection, { sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs });
+    const login = await signInSecret(connection, deps);
+    if (login === null) return { status: "SKIPPED", reason: "mailbox-changed" };
+    session = await deps.open(login, { sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs });
   } catch (error) {
     const outcome = error instanceof BounceMailboxOpenError ? error.outcome : "FAILED";
     await record(outcome, null);
@@ -206,13 +259,15 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
 export async function runBounceMailboxJob(deps?: Partial<JobDeps>): Promise<BounceMailboxJobResult> {
   const resolved: JobDeps = {
     open: deps?.open ?? openBounceMailbox,
+    refresh: deps?.refresh ?? refreshBounceMailboxAccessToken,
     now: deps?.now ?? (() => new Date()),
     elapsedMs: deps?.elapsedMs,
   };
   const resolution = await resolveBounceMailboxConnection();
   if (resolution.state === "not-configured") return { status: "SKIPPED", reason: "no-mailbox" };
-  if (resolution.state === "password-unreadable") {
-    // The key it was stored under changed: only an admin re-entering it helps.
+  if (resolution.state === "secret-unreadable") {
+    // The key it was stored under changed: only an admin entering the
+    // password, or signing in, again helps.
     await recordBounceMailboxCheck({ mailbox: resolution.mailbox, checkedAt: resolved.now(), outcome: "SIGN_IN_FAILED", bouncesApplied: null });
     throw new BounceMailboxRunError("SIGN_IN_FAILED");
   }

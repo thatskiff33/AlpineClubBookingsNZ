@@ -4769,6 +4769,38 @@ transaction, the suppression only when its own mark moved the row: a run that
 dies part-way leaves neither and the next read does both, and of two runs
 reading one report at once only the one whose mark landed counts it.
 
+A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518,
+`INV-INT-052`) is read the same way, by the same job, after one extra step: a
+sign-in through the club's own app. How the mailbox signs in (the settings
+row's `signIn`, or no row):
+
+```text
+no mailbox -> (password save) PASSWORD
+no mailbox, PASSWORD, GOOGLE or MICROSOFT -> (finished sign-in) GOOGLE or MICROSOFT, either provider
+GOOGLE or MICROSOFT -> (password save, password required) PASSWORD
+PASSWORD -> (password save) PASSWORD
+any -> (turn-off) no mailbox
+```
+
+Starting a sign-in changes none of these: it stores a pending sign-in beside
+whatever is read now, which keeps working until the finish. The pending
+sign-in has its own short life:
+
+```text
+(start) pending -> (callback: state and admin match, unexpired) exchanging -> (claimed) finished sign-in
+pending or exchanging -> (expired, cancelled, provider refused or unreachable, at its callback) removed
+pending or exchanging -> (newer start) replaced; (password save, turn-off, or the card's cancel with no mailbox, a turn-off) removed
+pending -> (callback whose state or admin does not match) unchanged
+exchanging -> (a second callback for it) unchanged; that callback asks the provider nothing
+```
+
+It expires when the recent-auth proof it was started with does, at most five
+minutes after the start. A callback that finds it gone or replaced changes
+nothing. Each run first turns the refresh token into an access token; revoked
+or expired access records `SIGN_IN_FAILED`, and the card asks for a new
+sign-in. A refresh token Microsoft replaced that cannot be stored, because an
+admin's sign-in or turn-off moved it, stops the run with nothing read.
+
 In the mailbox itself the job changes one thing (owner decisions, 29 Nov
 2026): each bounce report it has handled, whether or not it named an email the
 app sent, is marked as read (`\Seen`), after its database work and before the
