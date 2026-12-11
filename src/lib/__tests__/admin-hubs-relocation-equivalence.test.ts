@@ -9,6 +9,9 @@ import type { AdminHubPage } from "@/lib/admin-hubs/define";
  * algorithm it replaced, kept here verbatim as the oracle: the longest moved
  * page at or above the path wins, the earlier page on a tie, dynamic segments
  * carried across by name, the rest kept, anything uncovered unchanged.
+ *
+ * The oracle is frozen. A deliberate change to how paths relocate deletes this
+ * test and pins the new rule directly; it never edits the copy to match.
  */
 const DYNAMIC_PATH_SEGMENT = /^\[([^\]/]+)\]$/;
 type RelocatedPath = "oldPath" | "hubPath";

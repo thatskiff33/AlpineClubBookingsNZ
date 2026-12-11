@@ -874,7 +874,7 @@ no longer finish sign-in with the emailed code.
 ## Admin role preview (#4812)
 
 A Full Admin can preview admin as one access role. The preview is view only
-and is off until admin hubs ship (`ADMIN_PREVIEW_LIVE`).
+and follows `ADMIN_PREVIEW_LIVE`, on since admin hubs went live (C18, #4815).
 
 ### The cookie
 

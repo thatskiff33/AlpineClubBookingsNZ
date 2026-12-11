@@ -558,7 +558,8 @@ the code.
   `cookies` export too. The cost: a production read of `cookies()` outside a
   request now passes in unit tests. `family-invite-return-address-cookie.ts`
   deliberately has no try/catch so such a call "is a bug worth seeing", and a
-  unit test can no longer see it; only a real request (E2E) can;
+  unit test can no longer see it; only running the out-of-request caller (a
+  cron job or script) can;
 - supply fake email-delivery environment values, because
   `src/lib/email-delivery.ts` refuses to build a transport without them
   (nodemailer is mocked, so nothing is ever sent);

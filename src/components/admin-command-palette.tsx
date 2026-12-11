@@ -19,6 +19,7 @@ import {
   type AdminFeatureSearchEntry,
 } from "@/components/admin-sidebar";
 import { useClubTime } from "@/components/club-time-provider";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import { ADMIN_COMMAND_PALETTE_OPEN_EVENT } from "@/lib/admin-command-palette-events";
@@ -120,7 +121,7 @@ export function AdminCommandPalette({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 }: {
   features: FeatureFlags;
   permissionMatrix?: AdminPermissionMatrix;

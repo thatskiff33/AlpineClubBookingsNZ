@@ -147,7 +147,7 @@ dashboard's Lodge Kiosk card.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| No Access Roles entry in the sidebar | You are not a Full Admin | Only Full Admins can manage roles; ask one |
+| No Access Roles page on the Club settings hub | You are not a Full Admin | Only Full Admins can manage roles; ask one |
 | A page is missing from the admin menu | It belongs to a menu your roles don't give you | Search with Ctrl K, or pick another menu at the top of the sidebar if you have one |
 | A role won't delete | Members still hold it | Reassign those members first, then delete |
 | A member still can't reach an area | Their role's level for it is None/View, or the change hasn't taken effect | Adjust the role; changes apply on the member's next request |

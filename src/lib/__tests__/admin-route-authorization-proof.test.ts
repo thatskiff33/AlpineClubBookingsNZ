@@ -1322,8 +1322,8 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
 
   it("reaches the consolidated fee console, which admits on bookings OR finance (#1933)", async () => {
     // The console's file is under the Rules hub (C6 #4803). Its old and hub
-    // URLs are both proved, in either switch state: the guard sees whichever
-    // the browser asked for before the redirect.
+    // URLs are both proved: the guard sees the served URL, which is the hub
+    // URL while the hubs are live and the old URL after a rollback.
     const { oldPath, hubPath } = getAdminPage("fees");
     expect(oldPath).not.toBe(hubPath);
     expect(anchorRouteExists(oldPath)).toBe(true);

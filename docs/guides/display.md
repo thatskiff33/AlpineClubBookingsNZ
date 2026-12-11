@@ -141,7 +141,7 @@ change one thing rather than set the whole thing up.
 ### 1. Turn on the module and open the hub
 
 1. Enable **Lobby TV display** under **Admin → Club settings → Modules** (it is off by
-   default). The **Lobby Display** entry then appears in the sidebar.
+   default). The **Lobby Display** page then appears on the Lodge hub.
 2. Open **Admin → Lodge → Lobby Display**. The hub cards through to
    **Display Devices**, **Display Builder**, **Display Layouts**, **Display
    Templates**, and **Display Reference**.

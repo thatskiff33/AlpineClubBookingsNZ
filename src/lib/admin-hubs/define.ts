@@ -143,11 +143,14 @@ export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
 }
 
 /**
- * Each registry path's static head, worked out once. Only registry paths are
- * passed in, so it holds one entry per page path. With the hubs live, every
+ * Each registry path's static head, worked out once. With the hubs live, every
  * admission check on a hub path asks it for every page (C18 #4815 review).
+ * Only registry paths are passed in today, a few hundred at most. The cap
+ * keeps that true by construction: were a caller ever to pass request
+ * pathnames, the memo stops growing and the answer is simply recomputed.
  */
 const STATIC_HEADS = new Map<string, string>();
+const STATIC_HEADS_LIMIT = 2048;
 
 /** A path up to its first dynamic segment, so `[id]` covers a real value. */
 export function staticHead(path: string): string {
@@ -156,7 +159,7 @@ export function staticHead(path: string): string {
     const segments = path.split("/");
     const dynamic = segments.findIndex((segment) => segment.startsWith("["));
     head = dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
-    STATIC_HEADS.set(path, head);
+    if (STATIC_HEADS.size < STATIC_HEADS_LIMIT) STATIC_HEADS.set(path, head);
   }
   return head;
 }

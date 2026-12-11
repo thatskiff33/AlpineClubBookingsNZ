@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import { adminPageLabel } from "@/lib/admin-menu-path";
 import {
   LayoutDashboard,
@@ -380,7 +381,7 @@ export function getVisibleAdminNavSections(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   return buildAdminNavSections(clubToday)
     .map((section) => ({
@@ -502,7 +503,7 @@ export function getAdminFeatureSearchIndex(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): AdminFeatureSearchEntry[] {
   if (!permissionMatrix) {
     return [];
@@ -590,7 +591,7 @@ export function getPanelAdminNavSections(
   panelKey: AdminNavPanelKey,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   const showFinanceWorkspace =
     ADMIN_NAV_PANELS[panelKey].financeWorkspace === true &&
@@ -623,7 +624,7 @@ export function getRenderedAdminNavSections(
   badges: AdminNavBadgeMap,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey: AdminNavPanelKey = "admin",
   /**
    * Keep the Needs Attention section even with no badge in it, so it can say
@@ -659,7 +660,7 @@ function SidebarLinks({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey,
   onNavigate,
 }: {
@@ -921,7 +922,7 @@ export function AdminSidebar({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panels = ["admin"],
   menuHubKeys,
   menuRoles,
