@@ -350,17 +350,130 @@ export async function finishRecordedOrganiserChildRefund(input: {
 }
 
 /**
+ * #3653: a new status Stripe reported for one organiser child's refund out of
+ * the combined payment (no transaction row of its own), recorded. Reached from
+ * the payments cron's read-back of a refund still recorded `pending`
+ * (`reconcilePendingOrganiserChildRefunds`) and, since ALP-889, from the
+ * refund-failed webhook for one recorded at any status
+ * (`recordRefusedCardRefund`), so a refund Stripe failed after it was recorded
+ * `succeeded` is seen too. The caller has already read Stripe: this opens no
+ * provider call.
+ *
+ * One that has failed or been cancelled is taken back out - the refund row,
+ * the child's mirror and ledger line, the settlement's status - and, when it
+ * carries its debt's key, the debt is reopened, so the money stays owed (and
+ * spoken for against the combined capture) and the recovery runner asks again,
+ * alerting on exhaustion. One that moved to a counted status just has its row
+ * brought up to date. `lock(1)`, then the child's `Payment` row, then a re-read
+ * under them; the refund row's status-guarded refresh is the claim, so of two
+ * callers recording one failure (the webhook and the cron) exactly one takes
+ * it back out and the other writes nothing. Returns the cents taken back out;
+ * throws when the write fails.
+ */
+export async function recordOrganiserChildRefundStatus(
+  row: { paymentId: string; stripePaymentIntentId: string | null },
+  refund: Stripe.Refund,
+): Promise<number> {
+  const key = refund.metadata?.organiserChildRefundKey ?? null;
+  const reversedCents = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await lockPaymentForRefundedTotal(tx, row.paymentId);
+    // Re-read under the locks: still this child's refund out of the combined
+    // payment. A row gone or moved is never written afresh from Stripe's copy.
+    const known = await tx.paymentRefund.findUnique({
+      where: { stripeRefundId: refund.id },
+      select: { paymentId: true, paymentTransactionId: true },
+    });
+    if (!known || known.paymentId !== row.paymentId || known.paymentTransactionId) return 0;
+    const current = await tx.payment.findUniqueOrThrow({
+      where: { id: row.paymentId },
+      select: { id: true, status: true, amountCents: true, refundedAmountCents: true, booking: { select: { organiserSettled: true, parentBookingId: true } } },
+    });
+    if (!current.booking.organiserSettled) return 0;
+    const entry = await recordStripeRefundLedgerEntry({
+      paymentId: row.paymentId,
+      paymentTransactionId: null,
+      refund,
+      fallbackPaymentIntentId: row.stripePaymentIntentId,
+      store: tx,
+    });
+    if (entry.reversedCents <= 0) return 0;
+    const next = Math.max(0, current.refundedAmountCents - entry.reversedCents);
+    await tx.payment.update({
+      where: { id: current.id },
+      data: {
+        refundedAmountCents: next,
+        status: getNextRefundedPaymentStatus(current.status, current.amountCents, next) ?? current.status,
+      },
+    });
+    // #3854: the refund's ledger line is reversed with its row.
+    await syncBookingLedgerSettlements({ paymentId: current.id, store: tx });
+    const settlement = await findCombinedCardSettlementForChild(tx, current.booking);
+    if (settlement) {
+      const combined = await tx.paymentRefund.aggregate({
+        where: { stripePaymentIntentId: settlement.stripePaymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
+        _sum: { amountCents: true },
+      });
+      await tx.groupBookingSettlement.updateMany({
+        where: { id: settlement.id, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES, PaymentStatus.REFUNDED] } },
+        data: { status: settlementStatusForRefunds(combined._sum.amountCents ?? 0, settlement.amountCents) },
+      });
+    }
+    if (key && isOrganiserChildRefundKey(key)) {
+      // Reopened as a fresh retry: owed again, and counted against the
+      // combined capture again (`committedCents`), until it is made.
+      //
+      // Not before Stripe has forgotten the key (fix round 2, F2). The retry
+      // sends the SAME key, and inside its lifetime Stripe answers with the
+      // original, now-failed refund: every attempt in that window would
+      // fail and spend the retry budget, so the debt would exhaust and alert
+      // before a refund could ever be made. So the retry waits out the
+      // window, counted from the refund's creation (the key's first use) plus
+      // a margin, and starts with its whole budget: attempts 0, as a debt
+      // that has never been tried.
+      //
+      // The restart is why the allocation carries the reopen's marker: the
+      // recovery's audit must still say an earlier refund failed.
+      const debt = await tx.paymentRecoveryOperation.findUnique({
+        where: { idempotencyKey: key },
+        select: { amountCents: true },
+      });
+      await tx.paymentRecoveryOperation.updateMany({
+        where: { idempotencyKey: key, status: PaymentRecoveryOperationStatus.SUCCEEDED },
+        data: {
+          ...(debt
+            ? { allocationPlan: organiserChildRefundAllocationPlan(key, debt.amountCents, refund.id) }
+            : {}),
+          // PENDING, not FAILED: owed and claimable again, not a terminal
+          // failure (`INV-PAY-056` keeps that one route).
+          status: PaymentRecoveryOperationStatus.PENDING,
+          attempts: 0,
+          nextRetryAt: reopenedRetryAt(refund, new Date()),
+          succeededAt: null,
+          lastError: `Stripe reported refund ${refund.id} as ${refund.status} after it was recorded`,
+        },
+      });
+    }
+    return entry.reversedCents;
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (reversedCents > 0) {
+    logger.error(
+      { stripeRefundId: refund.id, paymentId: row.paymentId, reversedCents, organiserChildRefundKey: key },
+      "An organiser child refund Stripe had accepted then failed; the refund is owed again (#3653)",
+    );
+  }
+  return reversedCents;
+}
+
+/**
  * #3653: a child refund Stripe answered `pending` was recorded as made (a
  * pending refund is counted money back, `isRecordedRefundStatus`), and Stripe
  * can still fail it. The combined intent has no `Payment` of its own, so the
  * `charge.refunded` webhook resolves nothing for it. The payments cron reads
- * each such refund back from Stripe by its id; one that has failed or been
- * cancelled is taken back out - the refund row, the child's mirror, the
- * settlement's status - and its debt is reopened, so the money stays owed (and
- * spoken for against the combined capture) and the recovery runner asks again,
- * alerting on exhaustion. One that succeeded just has its row brought up to
- * date. Least recently read first, each read stamped, and bounded (#4130).
- * Never inside a transaction with the provider call.
+ * each such refund back from Stripe by its id and records one whose status
+ * moved (`recordOrganiserChildRefundStatus`). Least recently read first, each
+ * read stamped, and bounded (#4130). Never inside a transaction with the
+ * provider call.
  */
 export async function reconcilePendingOrganiserChildRefunds(
   stripe: { retrieveRefund: typeof retrieveRefund } = { retrieveRefund },
@@ -404,93 +517,14 @@ export async function reconcilePendingOrganiserChildRefunds(
       await stamp(row);
       continue;
     }
-    const key = refund.metadata?.organiserChildRefundKey ?? null;
     // #4130: one row whose record step keeps failing is logged and stamped, so
     // it neither ends the sweep nor comes first again on every run.
-    const reversedCents = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      await lockPaymentForRefundedTotal(tx, row.paymentId);
-      const entry = await recordStripeRefundLedgerEntry({
-        paymentId: row.paymentId,
-        paymentTransactionId: null,
-        refund,
-        fallbackPaymentIntentId: row.stripePaymentIntentId,
-        store: tx,
-      });
-      if (entry.reversedCents <= 0) return 0;
-      const current = await tx.payment.findUniqueOrThrow({
-        where: { id: row.paymentId },
-        select: { id: true, status: true, amountCents: true, refundedAmountCents: true, booking: { select: { organiserSettled: true, parentBookingId: true } } },
-      });
-      const next = Math.max(0, current.refundedAmountCents - entry.reversedCents);
-      await tx.payment.update({
-        where: { id: current.id },
-        data: {
-          refundedAmountCents: next,
-          status: getNextRefundedPaymentStatus(current.status, current.amountCents, next) ?? current.status,
-        },
-      });
-      // #3854: the refund's ledger line is reversed with its row.
-      await syncBookingLedgerSettlements({ paymentId: current.id, store: tx });
-      const settlement = await findCombinedCardSettlementForChild(tx, current.booking);
-      if (settlement) {
-        const combined = await tx.paymentRefund.aggregate({
-          where: { stripePaymentIntentId: settlement.stripePaymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
-          _sum: { amountCents: true },
-        });
-        await tx.groupBookingSettlement.updateMany({
-          where: { id: settlement.id, status: { in: [...ORGANISER_PAID_SETTLEMENT_STATUSES, PaymentStatus.REFUNDED] } },
-          data: { status: settlementStatusForRefunds(combined._sum.amountCents ?? 0, settlement.amountCents) },
-        });
-      }
-      if (key && isOrganiserChildRefundKey(key)) {
-        // Reopened as a fresh retry: owed again, and counted against the
-        // combined capture again (`committedCents`), until it is made.
-        //
-        // Not before Stripe has forgotten the key (fix round 2, F2). The retry
-        // sends the SAME key, and inside its lifetime Stripe answers with the
-        // original, now-failed refund: every attempt in that window would
-        // fail and spend the retry budget, so the debt would exhaust and alert
-        // before a refund could ever be made. So the retry waits out the
-        // window, counted from the refund's creation (the key's first use) plus
-        // a margin, and starts with its whole budget: attempts 0, as a debt
-        // that has never been tried.
-        //
-        // The restart is why the allocation carries the reopen's marker: the
-        // recovery's audit must still say an earlier refund failed.
-        const debt = await tx.paymentRecoveryOperation.findUnique({
-          where: { idempotencyKey: key },
-          select: { amountCents: true },
-        });
-        await tx.paymentRecoveryOperation.updateMany({
-          where: { idempotencyKey: key, status: PaymentRecoveryOperationStatus.SUCCEEDED },
-          data: {
-            ...(debt
-              ? { allocationPlan: organiserChildRefundAllocationPlan(key, debt.amountCents, refund.id) }
-              : {}),
-            // PENDING, not FAILED: owed and claimable again, not a terminal
-            // failure (`INV-PAY-056` keeps that one route).
-            status: PaymentRecoveryOperationStatus.PENDING,
-            attempts: 0,
-            nextRetryAt: reopenedRetryAt(refund, new Date()),
-            succeededAt: null,
-            lastError: `Stripe reported refund ${refund.id} as ${refund.status} after it was recorded`,
-          },
-        });
-      }
-      return entry.reversedCents;
-    }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch(async (err: unknown) => {
+    const reversedCents = await recordOrganiserChildRefundStatus(row, refund).catch(async (err: unknown) => {
       logger.error({ err, stripeRefundId: row.stripeRefundId }, "Could not record an organiser child refund's new status; the next run reads it again");
       await stamp(row);
       return 0;
     });
-    if (reversedCents > 0) {
-      reversed += 1;
-      logger.error(
-        { stripeRefundId: refund.id, paymentId: row.paymentId, reversedCents, organiserChildRefundKey: key },
-        "An organiser child refund Stripe had accepted then failed; the refund is owed again (#3653)",
-      );
-    }
+    if (reversedCents > 0) reversed += 1;
   }
   return { checked, reversed };
 }

@@ -1,0 +1,2 @@
+- **A joiner's booking no longer shows a refund as paid when Stripe later reports that it failed (ALP-889).**
+  For refunds to the organiser's card, the failure notice corrects the booking, group payment and ledger without waiting for the payments check. If the refund identifies the debt it paid, the app retries after Stripe's 24-hour key window and alerts finance if retries run out. Without that link, the failure is logged and the refund reversed, but the app does not guess which debt to retry. Nothing to do after upgrading.

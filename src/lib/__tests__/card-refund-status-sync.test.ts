@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   refundUpdateMany: vi.fn(async () => ({ count: 1 })),
   findTransaction: vi.fn(),
   record: vi.fn(async () => ({})),
+  recordOrganiserChild: vi.fn(async () => 0),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -22,6 +23,7 @@ vi.mock("@/lib/payment-transactions", () => ({
   recordStripeRefundsAgainstTransaction: mocks.record,
 }));
 vi.mock("@/lib/stripe", () => ({ retrieveRefund: vi.fn() }));
+vi.mock("@/lib/organiser-child-refund-executor", () => ({ recordOrganiserChildRefundStatus: mocks.recordOrganiserChild }));
 
 import type Stripe from "stripe";
 
@@ -68,10 +70,40 @@ describe("the refund-failed webhook's recorder", () => {
     expect(mocks.record).not.toHaveBeenCalled();
   });
 
-  it("leaves an organiser child's refund (no charge of its own) to its own read-back (INV-PAY-114)", async () => {
-    mocks.refundFindUnique.mockResolvedValue({ paymentId: "pay-child", paymentTransactionId: null, stripePaymentIntentId: "pi_combined" });
-    expect(await recordRefusedCardRefund(refund("failed"))).toBe("not-a-card-payment");
+  // ALP-889: the cron reads an organiser child's refund back only while it is
+  // pending, so a failure of one recorded `succeeded` reaches the ledger here alone.
+  const organiserChildRow = (organiserSettled: boolean) => ({
+    paymentId: "pay-child",
+    paymentTransactionId: null,
+    stripePaymentIntentId: "pi_combined",
+    payment: { booking: { organiserSettled } },
+  });
+
+  it.each(["failed", "canceled"])("hands a %s organiser child's refund (no charge of its own) to its own writer (INV-PAY-114)", async (status) => {
+    mocks.refundFindUnique.mockResolvedValue(organiserChildRow(true));
+    expect(await recordRefusedCardRefund(refund(status))).toBe("recorded");
+    expect(mocks.recordOrganiserChild).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "pay-child", stripePaymentIntentId: "pi_combined" }), refund(status));
     expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.findTransaction).not.toHaveBeenCalled();
+  });
+
+  it("leaves a refund with no charge of its own on a booking the organiser did not pay for alone", async () => {
+    mocks.refundFindUnique.mockResolvedValue(organiserChildRow(false));
+    expect(await recordRefusedCardRefund(refund("failed"))).toBe("not-a-card-payment");
+    expect(mocks.recordOrganiserChild).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("lets an organiser child writer's failure through, so Stripe sends the event again", async () => {
+    mocks.refundFindUnique.mockResolvedValue(organiserChildRow(true));
+    mocks.recordOrganiserChild.mockRejectedValueOnce(new Error("lock timeout"));
+    await expect(recordRefusedCardRefund(refund("failed"))).rejects.toThrow("lock timeout");
+  });
+
+  it("hands nothing that is not a refusal to the organiser child writer", async () => {
+    mocks.refundFindUnique.mockResolvedValue(organiserChildRow(true));
+    expect(await recordRefusedCardRefund(refund("succeeded"))).toBe("not-refused");
+    expect(mocks.recordOrganiserChild).not.toHaveBeenCalled();
   });
 
   it("lets a write failure through, so the webhook answers 500 and Stripe sends it again", async () => {
