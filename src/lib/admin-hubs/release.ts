@@ -17,8 +17,8 @@
  * `UPDATE_EMAIL_RENDER_PINS=1` once the diff is checked. Written directions
  * (`adminMenuPath`) then name the page without its hub, as the legacy sidebar
  * has none: they name the page, not where that sidebar lists it, and a few
- * pages (Finance Setup, Video Meetings Setup) are reached there from inside
- * another page. The search palette finds every page in both states.
+ * pages (Finance Setup, Video Meetings Setup, Club Identity) are reached there
+ * from inside another page. The search palette finds every page in both states.
  *
  * Relative imports only, in this file and in everything under
  * `src/lib/admin-hubs/`: `next.config.ts` will import it, and the config loader

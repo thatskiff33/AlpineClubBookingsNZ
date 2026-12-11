@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef } from "react";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,10 +62,10 @@ const fields: Array<
   [
     "hutLeaderLabel",
     "Hut-leader label",
-    'Optional — defaults to "Hut Leader"',
+    `Optional — defaults to "${DEFAULT_HUT_LEADER_LABEL}"`,
     // #3976: screens build the plural themselves ("Hut Leaders" in the admin
     // sidebar), so the label must be the singular.
-    'Enter the singular, for example "Hut Leader" — the plural is added where needed.',
+    `Enter the singular, for example "${DEFAULT_HUT_LEADER_LABEL}" — the plural is added where needed.`,
   ],
   [
     "facebookUrl",
