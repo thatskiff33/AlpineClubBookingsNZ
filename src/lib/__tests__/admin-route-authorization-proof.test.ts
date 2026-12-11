@@ -165,7 +165,7 @@ import {
   adminPagePaths,
   allAdminPaths,
 } from "@/lib/__tests__/helpers/admin-route-enumeration";
-import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath, adminHref } from "@/lib/admin-hubs";
+import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath, getAdminPage } from "@/lib/admin-hubs";
 import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import {
   adminApiRouteGates,
@@ -860,8 +860,10 @@ describe("a page path spelled another way is refused by the layout guard", () =>
       if ((await pageAdmits(FULL_ADMIN, url)).ok) admitted.push(url);
     }
     expect(admitted).toEqual([]);
-    // The same Full Admin is admitted at the exact spelling.
-    expect((await pageAdmits(FULL_ADMIN, adminHref("site-style"))).ok).toBe(true);
+    // The same Full Admin is admitted at the exact spelling, old and hub.
+    for (const pathname of [getAdminPage("site-style").oldPath, getAdminPage("site-style").hubPath]) {
+      expect((await pageAdmits(FULL_ADMIN, pathname)).ok, pathname).toBe(true);
+    }
   }, 120_000);
 });
 
@@ -1076,31 +1078,35 @@ describe("the real guardAdminLayout enforces the real route map on every admin p
 
 describe("#3596 admission: the Currency & locale page admits any admitted admin", () => {
   it("opens the page for every single-area grid, and for nobody else", async () => {
-    for (const area of AREAS) {
-      const grid = viewGridFor(area);
-      expect(
-        (await pageAdmits(grid, adminHref("club-format"))).ok,
-        `${area}:view only must be able to open the Currency & locale page`,
-      ).toBe(true);
+    const { oldPath, hubPath } = getAdminPage("club-format");
+    expect(oldPath).not.toBe(hubPath);
+    for (const pathname of [oldPath, hubPath]) {
+      for (const area of AREAS) {
+        const grid = viewGridFor(area);
+        expect(
+          (await pageAdmits(grid, pathname)).ok,
+          `${area}:view only must be able to open the Currency & locale page at ${pathname}`,
+        ).toBe(true);
+      }
+      expect((await pageAdmits(PLAIN_MEMBER, pathname)).ok, pathname).toBe(false);
     }
-    expect((await pageAdmits(PLAIN_MEMBER, adminHref("club-format"))).ok).toBe(
-      false,
-    );
   });
 });
 
 describe("ADR-002 §1 admission: the Diagnostics surfaces admit any admitted admin", () => {
   it("opens the workspace shell for every single-area grid, and for nobody else", async () => {
-    for (const area of AREAS) {
-      const grid = viewGridFor(area);
-      expect(
-        (await pageAdmits(grid, adminHref("ai-diagnostics"))).ok,
-        `${area}:view only must be able to open the Diagnostics shell`,
-      ).toBe(true);
+    const { oldPath, hubPath } = getAdminPage("ai-diagnostics");
+    expect(oldPath).not.toBe(hubPath);
+    for (const pathname of [oldPath, hubPath]) {
+      for (const area of AREAS) {
+        const grid = viewGridFor(area);
+        expect(
+          (await pageAdmits(grid, pathname)).ok,
+          `${area}:view only must be able to open the Diagnostics shell at ${pathname}`,
+        ).toBe(true);
+      }
+      expect((await pageAdmits(PLAIN_MEMBER, pathname)).ok, pathname).toBe(false);
     }
-    expect((await pageAdmits(PLAIN_MEMBER, adminHref("ai-diagnostics"))).ok).toBe(
-      false,
-    );
   });
 
   it("admits every single-area grid to the ask route through the real guard", async () => {
@@ -1315,17 +1321,17 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
   }, 120_000);
 
   it("reaches the consolidated fee console, which admits on bookings OR finance (#1933)", async () => {
-    // The console's file is under the Rules hub (C6 #4803); its old URL is still
-    // the route the layout guard sees, and the hub URL answers the same.
-    expect(anchorRouteExists(adminHref("fees"))).toBe(true);
-    expect((await pageAdmits(FINANCE_ONLY, adminHref("fees"))).ok).toBe(true);
-    expect((await pageAdmits(FINANCE_ONLY, "/admin/rules/fees")).ok).toBe(true);
-    expect((await pageAdmits(viewGridFor("bookings"), adminHref("fees"))).ok).toBe(
-      true,
-    );
-    expect(
-      (await pageAdmits(viewGridFor("membership"), adminHref("fees"))).ok,
-    ).toBe(false);
+    // The console's file is under the Rules hub (C6 #4803). Its old and hub
+    // URLs are both proved, in either switch state: the guard sees whichever
+    // the browser asked for before the redirect.
+    const { oldPath, hubPath } = getAdminPage("fees");
+    expect(oldPath).not.toBe(hubPath);
+    expect(anchorRouteExists(oldPath)).toBe(true);
+    for (const pathname of [oldPath, hubPath]) {
+      expect((await pageAdmits(FINANCE_ONLY, pathname)).ok, pathname).toBe(true);
+      expect((await pageAdmits(viewGridFor("bookings"), pathname)).ok, pathname).toBe(true);
+      expect((await pageAdmits(viewGridFor("membership"), pathname)).ok, pathname).toBe(false);
+    }
   });
 
   it("reaches Rooms & Beds, which admits on lodge OR bookings (#2937)", async () => {
@@ -1335,8 +1341,10 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
     // exactly the officer who was standing on that board.
     // C11 (#4808): the file is at its hub path; the old URL is still served,
     // and both answer alike.
-    expect(anchorRouteExists(adminHref("rooms-beds"))).toBe(true);
-    for (const pathname of [adminHref("rooms-beds"), "/admin/lodge-ops/rooms-beds"]) {
+    const { oldPath, hubPath } = getAdminPage("rooms-beds");
+    expect(oldPath).not.toBe(hubPath);
+    expect(anchorRouteExists(oldPath)).toBe(true);
+    for (const pathname of [oldPath, hubPath]) {
       expect((await pageAdmits(viewGridFor("bookings"), pathname)).ok, pathname).toBe(true);
       expect((await pageAdmits(viewGridFor("lodge"), pathname)).ok, pathname).toBe(true);
       // It is an OR, not an opening: neither area means no page.

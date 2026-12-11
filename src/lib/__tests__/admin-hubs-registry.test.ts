@@ -1149,7 +1149,9 @@ describe("the entries' shape", () => {
  */
 function isRedirectOnlySource(source: string): boolean {
   const code = stripComments(source);
-  return /\b(?:permanentRedirect|redirect)\(/.test(code) && !/\breturn\b/.test(code);
+  // `return redirect(...)` renders nothing either: `redirect` never returns.
+  const rendered = code.replace(/\breturn\s+(?:await\s+)?(?:permanentRedirect|redirect)\s*\(/g, "redirect(");
+  return /\b(?:permanentRedirect|redirect)\(/.test(code) && !/\breturn\b/.test(rendered);
 }
 
 describe("which pages are menu and palette destinations", () => {
@@ -1231,6 +1233,12 @@ describe("which pages are menu and palette destinations", () => {
     ).toBe(true);
     expect(
       isRedirectOnlySource(`export default async function P() {\n  if (!session) redirect("/login");\n  return <Client />;\n}`),
+    ).toBe(false);
+    // A `return` of the redirect itself is no render either (C18 #4815 review).
+    expect(isRedirectOnlySource(`export default function P() {\n  return redirect(adminHref("fees"));\n}`)).toBe(true);
+    expect(isRedirectOnlySource(`export default function P() {\n  return permanentRedirect("/x");\n}`)).toBe(true);
+    expect(
+      isRedirectOnlySource(`export default function P() {\n  if (!session) return redirect("/login");\n  return <Client />;\n}`),
     ).toBe(false);
     // A `return` in a comment is not a render.
     expect(isRedirectOnlySource(`// return to the fee console\nexport default function P() { redirect("/x"); }`)).toBe(true);
@@ -2568,8 +2576,6 @@ describe("who may import the registry", () => {
       "C18 (#4815): composes the expected menu paths and the hub labels from the registry",
     "src/app/(admin)/admin/lodge-ops/display/templates/restore-built-ins.tsx":
       "C18 (#4815): names the Lobby Display address as adminHref",
-    "src/lib/__tests__/admin-hub-menu.test.ts":
-      "C18 (#4815): pins the address the code links at to adminHref, now the hub URL",
     "src/lib/__tests__/feature-navigation.test.ts":
       "C4: a nav href's page file is the hub path once the Website pages have moved",
     "src/components/__tests__/admin-sidebar-active-link.test.tsx":

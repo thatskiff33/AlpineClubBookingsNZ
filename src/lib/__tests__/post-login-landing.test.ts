@@ -311,8 +311,10 @@ describe("resolvePostLoginLandingPath — private family-invite return address (
     // The narrower half, and why a planted cookie is not a "land anywhere" lever:
     // an attacker who can write this cookie cannot steer a member's post-login
     // landing to an admin page, a payment page or anywhere else.
+    // Attacker-written values stay literal: the old address and the hub one.
     for (const attempt of [
-      adminHref("members"),
+      "/admin/members",
+      "/admin/membership/members",
       "/dashboard",
       `/pay/${TOKEN}`,
       "/family-invite",

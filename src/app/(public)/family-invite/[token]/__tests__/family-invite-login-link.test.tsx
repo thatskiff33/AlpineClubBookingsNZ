@@ -63,7 +63,9 @@ const { mockAuth, mockInviteView, mockMemberFindUnique, mockRequestHeaders } =
 
 // #2974: the page reads the tab-binding nonce out of the request header the proxy
 // set on this very response. Mocked at `next/headers` because `headers()` throws
-// outside a request scope.
+// outside a request scope; the shared setup's empty-jar default covers only
+// `cookies()` (C18 #4815), and this mock replaces it, so a `cookies()` read here
+// would fail loudly.
 vi.mock("next/headers", () => ({
   headers: async () => mockRequestHeaders(),
 }));

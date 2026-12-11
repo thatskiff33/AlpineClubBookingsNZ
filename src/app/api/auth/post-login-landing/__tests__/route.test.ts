@@ -23,8 +23,9 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 // #2827: the route reads the family-invite return address from an HttpOnly
-// cookie. Mocked at the reader rather than at `next/headers`, because `cookies()`
-// throws outside a request scope and the reader is the seam the route depends on.
+// cookie. Mocked at the reader, the seam the route depends on, rather than at
+// `next/headers`: the shared test setup answers `cookies()` outside a request
+// with an empty jar (C18 #4815), so the real reader would only ever see none.
 // #2974: the reader hands back the RAW `<nonce>.<path>` value, and the route pairs
 // it with the `?inviteReturn=` nonce the caller presented.
 const mockReadReturnCookie = vi.fn<() => Promise<string | null>>();

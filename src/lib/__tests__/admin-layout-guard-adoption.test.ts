@@ -190,6 +190,11 @@ const ADMISSION_HELPER_MUST_PERFORM = [
  * between them found `canOpenAdminPathByItsOwnRule(` in that helper's own
  * declaration, so a `canOpenAdminPathWithMatrix` gutted to `return true`
  * passed (C18 #4815 composition review).
+ *
+ * Its limit: it proves each step is NAMED in the body, not that it is
+ * reachable. An early `return true` with the delegation left below it still
+ * passes here; `admin-route-authorization-proof.test.ts` and
+ * `admin-permissions.test.ts` drive the real function and fail on it.
  */
 const ADMISSION_STEPS_BY_FUNCTION: Readonly<Record<string, readonly string[]>> = {
   canOpenAdminPathWithMatrix: ["canOpenAdminPathByItsOwnRule", "isUnderLandingWithoutPage"],
