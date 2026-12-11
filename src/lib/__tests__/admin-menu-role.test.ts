@@ -8,11 +8,15 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { MODULE_KEYS } from "@/config/modules";
+import type { FeatureFlags } from "@/config/schema";
 import { DEFAULT_ACCESS_ROLE_DEFINITIONS } from "@/lib/access-role-definitions";
 import type { PrivilegeCheckInput } from "@/lib/access-roles";
 import { ADMIN_HUBS } from "@/lib/admin-hubs";
+import { hubMenuModel } from "@/lib/admin-hub-menu";
 import {
   emptyAdminPermissionMatrix,
+  getAdminPermissionMatrix,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import {
@@ -20,7 +24,12 @@ import {
   parseMenuRoleCookie,
   resolveAdminMenu,
 } from "@/lib/admin-menu-role";
-import { SEEDED_ROLE_HUB_LABELS } from "./support/admin-menu-role-hubs";
+import { requireCalendarDate } from "@/lib/club-time";
+import { ZERO_ADMIN_PENDING_COUNTS } from "@/lib/admin-work-queues";
+import {
+  SEEDED_ROLE_DRAWN_HUB_LABELS,
+  SEEDED_ROLE_HUB_LABELS,
+} from "./support/admin-menu-role-hubs";
 
 function labels(keys: readonly string[]): string[] {
   const byKey = new Map<string, string>(
@@ -58,6 +67,32 @@ describe("hubs for each seeded admin role", () => {
     (systemRole) => {
       const menu = resolveAdminMenu(definedRole(systemRole), null);
       expect(labels(menu.hubKeys)).toEqual(SEEDED_ROLE_HUB_LABELS[systemRole]);
+    },
+  );
+
+  // What the sidebar draws: the role's hubs less those whose root it cannot
+  // open. `e2e/admin-hubs.spec.ts` checks the signed-in sidebar against the
+  // same table, so the browser and this rule cannot drift apart unseen.
+  it.each(["ADMIN", ...DEFAULT_ACCESS_ROLE_DEFINITIONS.map((row) => row.systemRole)])(
+    "draws the %s menu as the seeded drawn table",
+    (systemRole) => {
+      const member =
+        systemRole === "ADMIN" ? memberWith([{ role: "ADMIN" }]) : definedRole(systemRole);
+      const allModulesOn = Object.fromEntries(
+        MODULE_KEYS.map((key) => [key, true]),
+      ) as FeatureFlags;
+      const model = hubMenuModel(
+        resolveAdminMenu(member, null).hubKeys,
+        allModulesOn,
+        getAdminPermissionMatrix(member),
+        systemRole === "ADMIN",
+        requireCalendarDate("2026-07-01"),
+        ZERO_ADMIN_PENDING_COUNTS,
+        "ok",
+      );
+      expect(model.rows.map((row) => row.label)).toEqual(
+        SEEDED_ROLE_DRAWN_HUB_LABELS[systemRole],
+      );
     },
   );
 

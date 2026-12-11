@@ -115,27 +115,32 @@ administrator would do next. A role change takes effect on the very next lookup,
 removing an area mid-conversation stops the evidence immediately. Full detail in
 [`docs/ai-diagnostics/tool-pack-support.md`](../ai-diagnostics/tool-pack-support.md).
 
-**Areas also decide which admin menu someone sees.** The admin sidebar shows
-a menu for the work each role does, worked out from that role's areas, never
-from its name (so custom roles follow the same rule):
+**Areas also decide which admin menu someone sees.** The admin sidebar lists
+hubs, worked out from each role's areas, never from its name (so custom roles
+follow the same rule). A role that edits something gets the hubs holding the
+pages it can edit, plus Home if it can view Admin Overview; a role that edits
+nothing gets the hubs holding the pages it can view. A hub is then listed only
+if its own page would open for you. The seeded roles get:
 
-| Menu | Which roles get it | What it shows |
-| --- | --- | --- |
-| Admin | A role with Edit on every area (Full Admin); a view-only role that spans several menus (Read-only Admin); a role that edits Support & System, or only views Admin Overview or Support & System | The full admin menu |
-| Bookings | A role that edits Bookings & Beds or Lodge Operations, or views only those (Booking Officer) | Bookings & Beds, Bookings Setup, Rates & Policies, Finance, Lodge Operations, and the booking-request, unpaid-stay and hut-leader alerts |
-| Membership | A role that edits Membership, or views only that (Membership Officer) | The Members section, Membership & Members setup, and the application, family, cancellation and deletion alerts |
-| Content | A role that edits Content, or views only that (Content Manager) | The Site Appearance & Content pages |
-| Finance | A role that views Finance and nothing else, without editing it (Finance Viewer) | Finance Dashboard and the Finance section |
-| Treasurer | A role that edits Finance (Treasurer) | The Finance menu, plus Subscriptions, Integrations, and the refund and unpaid-stay alerts |
+| Role | Hubs in its menu |
+| --- | --- |
+| Full Admin, Read-only Admin | Every hub |
+| Booking Officer | Home, Bookings, Fees & booking rules, Lodge |
+| Membership Officer | Home, Members, Lodge, Messages & email |
+| Content Manager | Home, Website |
+| Treasurer | Home, Fees & booking rules, Finance, Club settings |
+| Finance Viewer | Finance |
 
-Someone with more than one menu sees a selector at the top of the sidebar, one
-button per menu, and opens on the first. Each role a person holds counts on its
-own, so a Full Admin sees only Admin unless they also hold another role. The
-sidebar remembers the last choice in that browser. The Admin Dashboard and the
-Member Dashboard are not in the sidebar: use **Admin** and **Dashboard** in the
-top bar. The menus are display only: a page left out of a menu can still be
-opened from the search (Ctrl K) or a direct link if the role allows it, and a
-page the role cannot open appears in neither. On staff pages (`/admin` and the
+The Finance Viewer can open the fee console and the payment setup pages, but
+not the Fees & booking rules or Club settings hub pages, so those two hubs are
+left out of its menu; the search finds those pages.
+
+Someone with more than one role (other than a Full Admin) sees **Show menu
+for** at the top of the sidebar. It starts on **All my roles**, every hub any
+of their roles gives; choosing one role shows only that role's hubs until they
+choose again. The menus are display only: a page left out of a menu can still
+be opened from the search (Ctrl K) or a direct link if the role allows it, and
+a page the role cannot open appears in neither. On staff pages (`/admin` and the
 `/finance` workspace) the top bar also leaves out Book and My Bookings. An
 account whose User Type is **Admin** and that is not also a club member never
 sees My Bookings in the top bar: its holder books from their own member login.

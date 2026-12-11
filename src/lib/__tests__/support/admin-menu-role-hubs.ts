@@ -3,10 +3,9 @@
  * #4811), before a club edits any definition. Full Admin (`ADMIN`) is the
  * hardcoded bundle, not a definition.
  *
- * One table for the two places that pin it: `admin-menu-role.test.ts` proves
- * `resolveAdminMenu` gives each role this list, and `e2e/admin-hubs.spec.ts`
- * proves the sidebar a signed-in officer sees links exactly these hubs. Neither
- * recomputes it.
+ * `admin-menu-role.test.ts` proves `resolveAdminMenu` gives each role this
+ * list. It is the role's choice of hubs, not what the sidebar draws: the hub
+ * menu (C13 #4810) then leaves out a hub whose root the officer cannot open.
  */
 export const SEEDED_ROLE_HUB_LABELS: Readonly<Record<string, readonly string[]>> = {
   ADMIN: [
@@ -38,4 +37,20 @@ export const SEEDED_ROLE_HUB_LABELS: Readonly<Record<string, readonly string[]>>
   ADMIN_CONTENT: ["Home", "Website"],
   FINANCE_ADMIN: ["Home", "Fees & booking rules", "Finance", "Club settings"],
   FINANCE_USER: ["Fees & booking rules", "Finance", "Club settings"],
+};
+
+/**
+ * The hubs the sidebar draws for each seeded role: the table above, less each
+ * hub whose root the role cannot open (`hubMenuModel`, C13 #4810). Only the
+ * Finance Viewer differs: finance view opens the fee console and the setup
+ * pages filed under Fees & booking rules and Club settings, but not those
+ * hubs' roots, so its menu is Finance alone and the palette finds the rest.
+ *
+ * Written by hand, not computed with the menu's own filter.
+ * `admin-menu-role.test.ts` proves `hubMenuModel` draws exactly this for each
+ * seeded role, and `e2e/admin-hubs.spec.ts` proves the signed-in sidebar does.
+ */
+export const SEEDED_ROLE_DRAWN_HUB_LABELS: Readonly<Record<string, readonly string[]>> = {
+  ...SEEDED_ROLE_HUB_LABELS,
+  FINANCE_USER: ["Finance"],
 };
