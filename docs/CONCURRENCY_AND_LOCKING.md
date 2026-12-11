@@ -1006,9 +1006,13 @@ lock in each order, the refresh's save wins and no refresh token is lost.
 
 ### The bounce mailbox settings and read position: compare-and-sets, no advisory key (#5517)
 
-Three writers share the `BounceMailboxSettings` singleton (`INV-INT-048`),
-none under an advisory key (`INV-LOCK-001`; no key or order, `INV-LOCK-002`;
-no new row-lock statement, `INV-LOCK-003`):
+Four writers share the `BounceMailboxSettings` singleton (`INV-INT-048`,
+`INV-INT-052`): the admin save, the turn-off, a Google or Microsoft sign-in's
+finish, and the bounce job. None takes an advisory key (`INV-LOCK-001`; no
+key or order, `INV-LOCK-002`; no Tier-2 site, `INV-LOCK-003`). The three
+admin writers are ordered by the row lock `lockBounceMailboxSettingsRow`
+takes on the settings row before any credential; the job and the other
+single-row writes below are compare-and-sets:
 
 - **One order for every admin writer (#5518 review).** A save, a turn-off
   and a sign-in's finish each take the settings row first, before any

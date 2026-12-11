@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * refusal shown in the card's words, and the Full Admin gate.
  */
 
-const access = vi.hoisted(() => ({ canEdit: true as boolean | undefined, roles: ["ADMIN"] }));
+const access = vi.hoisted(() => ({ canEdit: true as boolean | undefined, roles: ["ADMIN"], preview: null as unknown }));
 
 vi.mock("@/hooks/use-admin-area-edit-access", () => ({
   ADMIN_VIEW_ONLY_ACTION_REASON: "Your admin role can view this area but cannot make changes.",
@@ -18,6 +18,11 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
 }));
 vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { id: "admin-1", accessRoles: access.roles } } }),
+}));
+// A role preview: a preview is never of Full Admin, whoever is signed in.
+vi.mock("@/components/admin/admin-preview-provider", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/components/admin/admin-preview-provider")),
+  useAdminPreviewMatrix: () => access.preview,
 }));
 
 import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
@@ -34,6 +39,7 @@ const CONFIGURED = {
   password: "set",
   oauth: null,
   oauthRedirectUri: REDIRECT_URI,
+  pendingSignIn: false,
   lastCheckedAt: "2026-06-30T23:40:00.000Z",
   lastCheckOutcome: "OK",
   lastBouncesApplied: 2,
@@ -45,6 +51,7 @@ const NOT_CONFIGURED = {
   password: "not-set",
   oauth: null,
   oauthRedirectUri: REDIRECT_URI,
+  pendingSignIn: false,
   lastCheckedAt: null,
   lastCheckOutcome: null,
   lastBouncesApplied: null,
@@ -77,6 +84,7 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   access.canEdit = true;
   access.roles = ["ADMIN"];
+  access.preview = null;
 });
 
 describe("BounceMailboxSection", () => {
@@ -182,6 +190,45 @@ describe("BounceMailboxSection", () => {
   });
 });
 
+/** #5518 review: a sign-in started and never finished, with no mailbox named, still holds a client secret. */
+describe("BounceMailboxSection with an unfinished sign-in and no mailbox", () => {
+  const UNFINISHED = { ...NOT_CONFIGURED, pendingSignIn: true };
+
+  it("says so, and cancels it after a confirmation, through the turn-off request", async () => {
+    const calls = stubApi(UNFINISHED, [{ status: 200, body: NOT_CONFIGURED }]);
+    renderSection();
+    expect(await screen.findByText(/A Google or Microsoft sign-in was started and not finished\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn off bounce reading" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the unfinished sign-in" }));
+    expect(screen.getByText("Cancel the unfinished sign-in and remove the client secret saved for it?")).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
+    await screen.findByText("The unfinished sign-in was cancelled and the client secret saved for it removed.");
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([{ url: "/api/admin/email-bounce-mailbox", method: "DELETE", body: null }]);
+    expect(screen.queryByText(/was started and not finished/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel the unfinished sign-in" })).not.toBeInTheDocument();
+  });
+
+  it("offers nothing to cancel when no sign-in is left unfinished", async () => {
+    stubApi(NOT_CONFIGURED);
+    renderSection();
+    await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
+    expect(screen.queryByRole("button", { name: "Cancel the unfinished sign-in" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["an admin who is not a Full Admin", () => (access.roles = ["ADMIN_BOOKINGS"])],
+    ["a view-only admin", () => (access.canEdit = false)],
+    ["a Full Admin previewing another role", () => (access.preview = { support: "edit" })],
+  ])("offers no cancel to %s", async (_label, arrange) => {
+    arrange();
+    stubApi(UNFINISHED);
+    renderSection();
+    await screen.findByText(/was started and not finished/);
+    expect(screen.queryByRole("button", { name: "Cancel the unfinished sign-in" })).not.toBeInTheDocument();
+  });
+});
+
 /** #5518: a Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox. */
 describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
   const originalLocation = window.location;
@@ -273,6 +320,16 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     renderSection();
     await screen.findAllByText("Google Workspace or Gmail");
     expect(screen.queryByText(/anything/)).not.toBeInTheDocument();
+  });
+
+  it("says a reloaded sign-in is still finishing, not that someone else changed the mailbox (#5518 review)", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=in-progress");
+    stubApi(SIGNED_IN);
+    renderSection();
+    expect(await screen.findByText("This sign-in is already finishing. Reload the page to see the result.")).toBeInTheDocument();
+    expect(screen.queryByText(/Someone else changed/)).not.toBeInTheDocument();
   });
 
   it("says nothing was connected for a crafted link this tab did not start", async () => {

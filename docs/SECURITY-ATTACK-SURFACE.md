@@ -570,9 +570,14 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   public address (`NEXTAUTH_URL`) refuses it. The callback also needs the
   `state` cookie its start set, scoped to that path and lasting as long as
   the pending sign-in, and the pending sign-in of the same admin; once those
-  match, a sign-in that ends unconnected is removed, so no client secret is
-  left behind, and a mismatch removes nothing. The code is exchanged once: a
-  second callback for it loses a version claim first. The token is only ever
+  match, a sign-in that ends unconnected is removed with its client secret,
+  and a mismatch removes nothing. One never returned to (or returned to after
+  the proof ended, which only asks for a fresh confirmation) stays until a
+  newer start, a save or a turn-off; the status route says only that one is
+  stored, and with no mailbox named the card offers the turn-off, under the
+  same Full Admin and recent-auth gate, as a cancel. The code is exchanged
+  once: a second callback for it loses a version claim first and is told the
+  sign-in is already finishing. The token is only ever
   sent to the provider's fixed IMAP server.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`

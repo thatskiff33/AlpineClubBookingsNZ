@@ -326,7 +326,8 @@ describe("completeBounceMailboxSignIn", () => {
     const first = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
       // A reload lands while the first callback is at the provider.
       secondFinish = finish({ state: signInState, fetchImpl: second });
-      await expect(secondFinish).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+      // It says the sign-in is finishing, not that someone else changed the mailbox.
+      await expect(secondFinish).rejects.toEqual(new BounceMailboxSignInFailure("in-progress"));
       return grants()("", {});
     });
     await expect(finish({ state: signInState, fetchImpl: first })).resolves.toMatchObject({ provider: "GOOGLE" });
@@ -349,7 +350,7 @@ describe("completeBounceMailboxSignIn", () => {
         observedVersion: "moved-by-the-other-callback",
       });
     });
-    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("in-progress"));
     expect(fetchImpl).not.toHaveBeenCalled();
     // The winner's sign-in is not removed by the loser.
     expect(state.credentials[PENDING]).toBeDefined();

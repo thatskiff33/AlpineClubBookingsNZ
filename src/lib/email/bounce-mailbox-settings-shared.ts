@@ -77,6 +77,12 @@ export type BounceMailboxStatus = {
    * address is configured, when a sign-in cannot start.
    */
   oauthRedirectUri: string | null;
+  /**
+   * #5518 review: a sign-in was started and not finished, by anyone, so its
+   * client secret is still stored. Only this flag: nothing about the sign-in
+   * itself. The card offers to remove it even with no mailbox named.
+   */
+  pendingSignIn: boolean;
   lastCheckedAt: string | null;
   lastCheckOutcome: BounceMailboxCheckOutcome | null;
   lastBouncesApplied: number | null;

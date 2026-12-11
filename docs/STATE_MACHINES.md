@@ -4789,7 +4789,7 @@ sign-in has its own short life:
 ```text
 (start) pending -> (callback: state and admin match, unexpired) exchanging -> (claimed) finished sign-in
 pending or exchanging -> (expired, cancelled, provider refused or unreachable, at its callback) removed
-pending or exchanging -> (newer start) replaced; (password save or turn-off) removed
+pending or exchanging -> (newer start) replaced; (password save, turn-off, or the card's cancel with no mailbox, a turn-off) removed
 pending -> (callback whose state or admin does not match) unchanged
 exchanging -> (a second callback for it) unchanged; that callback asks the provider nothing
 ```

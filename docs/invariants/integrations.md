@@ -1373,7 +1373,9 @@ club's own app registration, never a shared one (`INV-CONFIG-001`).
   of that proof left and stores one encrypted pending sign-in expiring with
   it. The callback needs the `state` in its cookie and the pending sign-in,
   from the same admin; after that every unconnected end removes it, by
-  version. It marks it exchanging, by version, before the one code exchange,
+  version. One never returned to stays until a newer start, a save or a
+  turn-off; the status says only that one is stored, and with no mailbox
+  the card's cancel is the turn-off. It marks it exchanging, by version, before the one code exchange,
   then claims it and writes the mailbox, secret and refresh token in one
   transaction, removing any password.
 - **Server.** The provider's fixed IMAP host, whatever the row says; a run's

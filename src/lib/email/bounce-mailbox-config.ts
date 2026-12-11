@@ -26,6 +26,7 @@ import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_OAUTH_CREDENTIAL_KEYS,
   BOUNCE_MAILBOX_PASSWORD_KEY,
+  BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
   BOUNCE_MAILBOX_PROVIDER,
   BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
   BOUNCE_MAILBOX_SETTINGS_ID,
@@ -146,9 +147,10 @@ async function readBounceMailboxSecrets(db: Pick<Prisma.TransactionClient, "inte
 }
 
 export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
-  const [row, secrets] = await Promise.all([
+  const [row, secrets, pending] = await Promise.all([
     prisma.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }),
     readBounceMailboxSecrets(prisma),
+    readIntegrationCredentialRow(prisma, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY),
   ]);
   const signIn = row?.signIn ?? "PASSWORD";
   return {
@@ -164,6 +166,8 @@ export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
             access: secretState(secrets.clientSecret, secrets.refreshToken),
           },
     oauthRedirectUri: bounceMailboxRedirectUri(),
+    // Stored at all, readable or not: a turn-off removes either.
+    pendingSignIn: pending.status !== "not_configured",
     lastCheckedAt: row?.lastCheckedAt?.toISOString() ?? null,
     lastCheckOutcome: row?.lastCheckOutcome ?? null,
     lastBouncesApplied: row?.lastBouncesApplied ?? null,

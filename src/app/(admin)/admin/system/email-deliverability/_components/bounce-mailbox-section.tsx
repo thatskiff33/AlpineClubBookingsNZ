@@ -261,7 +261,12 @@ export function BounceMailboxSection() {
       draft.folder !== saved.folder,
   });
 
-  async function turnOff() {
+  /**
+   * Turn reading off, or with no mailbox named, cancel a sign-in that was
+   * started and never finished (#5518 review): the same request removes every
+   * stored secret, including the client secret that sign-in holds.
+   */
+  async function turnOff(cancelSignInOnly: boolean) {
     turnOffFailure.clear();
     setTurningOff(true);
     try {
@@ -269,7 +274,11 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
-      section.setSuccess("Bounce reading turned off and the saved password or sign-in removed.");
+      section.setSuccess(
+        cancelSignInOnly
+          ? "The unfinished sign-in was cancelled and the client secret saved for it removed."
+          : "Bounce reading turned off and the saved password or sign-in removed.",
+      );
     } catch (err) {
       turnOffFailure.fail(saveErrorMessage(err, TURN_OFF_FALLBACK));
     } finally {
@@ -311,6 +320,8 @@ export function BounceMailboxSection() {
   }
 
   const { draft, editing, saving, dirty, error, success } = section;
+  /** No mailbox is named, but a sign-in left unfinished still holds a client secret. */
+  const unfinishedSignInOnly = draft !== null && !draft.configured && status?.pendingSignIn === true;
   const oauthProvider = isBounceMailboxOAuthProvider(draft?.method) ? draft.method : null;
   /** The app being signed in with is the one already connected, so its saved secret can be kept. */
   const sameAppConnected =
@@ -393,7 +404,15 @@ export function BounceMailboxSection() {
         </CardHeader>
         <CardContent className="space-y-4">
           {!draft.configured && !editing ? (
-            <p className="text-sm text-muted-foreground">No bounce mailbox is set up, so bounces are not read.</p>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>No bounce mailbox is set up, so bounces are not read.</p>
+              {unfinishedSignInOnly ? (
+                <p>
+                  A Google or Microsoft sign-in was started and not finished. The client secret entered for it stays
+                  saved until a sign-in finishes or it is cancelled.
+                </p>
+              ) : null}
+            </div>
           ) : !editing && oauthProvider ? (
             <BounceMailboxSignedIn provider={oauthProvider} draft={draft} status={status} />
           ) : (
@@ -441,16 +460,29 @@ export function BounceMailboxSection() {
             </div>
           )}
 
-          {!editing && draft.configured && canEdit ? (
+          {!editing && (draft.configured || unfinishedSignInOnly) && canEdit ? (
             confirmingTurnOff ? (
               <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted px-3 py-2 text-sm">
                 <span>
-                  {oauthProvider
-                    ? "Stop reading bounces and remove the saved sign-in?"
-                    : "Stop reading bounces and remove the saved password?"}
+                  {unfinishedSignInOnly
+                    ? "Cancel the unfinished sign-in and remove the client secret saved for it?"
+                    : oauthProvider
+                      ? "Stop reading bounces and remove the saved sign-in?"
+                      : "Stop reading bounces and remove the saved password?"}
                 </span>
-                <Button variant="destructive" size="sm" onClick={() => void turnOff()} disabled={turningOff}>
-                  {turningOff ? "Turning off..." : "Turn off"}
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void turnOff(unfinishedSignInOnly)}
+                  disabled={turningOff}
+                >
+                  {unfinishedSignInOnly
+                    ? turningOff
+                      ? "Cancelling..."
+                      : "Cancel sign-in"
+                    : turningOff
+                      ? "Turning off..."
+                      : "Turn off"}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => setConfirmingTurnOff(false)} disabled={turningOff}>
                   Keep it
@@ -458,7 +490,7 @@ export function BounceMailboxSection() {
               </div>
             ) : (
               <Button variant="outline" size="sm" onClick={() => setConfirmingTurnOff(true)}>
-                Turn off bounce reading
+                {unfinishedSignInOnly ? "Cancel the unfinished sign-in" : "Turn off bounce reading"}
               </Button>
             )
           ) : null}

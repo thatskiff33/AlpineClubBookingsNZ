@@ -31,7 +31,8 @@ import { requireAdmin } from "@/lib/session-guards";
  * PUT    — name the mailbox, with its password when it is new or the server
  *          or user name changed. FULL ADMIN, recently signed in.
  * DELETE — stop reading bounces and remove the password, or a Google or
- *          Microsoft sign-in (#5518). The same gate.
+ *          Microsoft sign-in, finished or not (#5518). The same gate. With
+ *          no mailbox named it cancels an unfinished sign-in.
  *
  * WHY FULL ADMIN, as for the video-meeting server: the server named here is
  * where the stored password is sent, so whoever can name it could collect the
@@ -109,9 +110,17 @@ export async function DELETE(request: Request) {
   if (refused) return refused;
   const recent = await requireRecentAuth();
   if (!recent.ok) return recent.response;
-  await turnOffBounceMailbox({
-    actor: { kind: "admin", memberId: guard.session.user.id },
-    request: getAuditRequestContext(request),
-  });
+  try {
+    await turnOffBounceMailbox({
+      actor: { kind: "admin", memberId: guard.session.user.id },
+      request: getAuditRequestContext(request),
+    });
+  } catch (error) {
+    // A first-ever setup racing this turn-off made the settings row first.
+    if (error instanceof BounceMailboxChangedError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    throw error;
+  }
   return NextResponse.json(await getBounceMailboxStatus());
 }

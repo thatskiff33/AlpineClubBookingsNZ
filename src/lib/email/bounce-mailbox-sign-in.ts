@@ -318,11 +318,11 @@ export async function completeBounceMailboxSignIn(params: {
   };
   if (!(Date.parse(pending.expiresAt) > params.now.getTime())) return end("not-started", read.version);
   // Another callback for this sign-in is exchanging its code: it finishes it.
-  if (pending.exchanging) throw new BounceMailboxSignInFailure("changed");
+  if (pending.exchanging) throw new BounceMailboxSignInFailure("in-progress");
   if (params.providerError || !params.code) return end("cancelled", read.version);
 
   const markedVersion = await markExchanging(read, actor, params.request);
-  if (markedVersion === null) throw new BounceMailboxSignInFailure("changed");
+  if (markedVersion === null) throw new BounceMailboxSignInFailure("in-progress");
 
   // The provider call, outside any transaction.
   let granted: Awaited<ReturnType<typeof exchangeBounceMailboxCode>>;

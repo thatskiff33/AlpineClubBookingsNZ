@@ -255,9 +255,13 @@ without it.
 
 The client secret and the access the provider grants are kept encrypted and
 never shown again. To sign in again with the same app, leave the secret empty.
-A sign-in that does not finish (you cancel at the provider, it refuses, or
-five minutes pass) keeps nothing: the site removes the client secret it was
-holding for it, and you start again.
+A sign-in that comes back without finishing (you cancel at the provider, or
+it refuses) keeps nothing: the site removes the client secret it was holding
+for it, and you start again. One you never come back from, or come back to
+too late, keeps that secret saved until the next sign-in replaces it, a
+password is saved, or bounce reading is turned off. With no mailbox set up
+the card says a sign-in was left unfinished and offers **Cancel the
+unfinished sign-in**, which removes it.
 **Turn off bounce reading** removes them from the site. The provider still
 lists the app as having access until you remove it in the account's security
 settings.

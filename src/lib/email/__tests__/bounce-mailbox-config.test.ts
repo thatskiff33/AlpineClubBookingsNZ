@@ -109,6 +109,7 @@ describe("getBounceMailboxStatus", () => {
       lastBouncesApplied: 2,
       nonBounceMessagesSeen: 12,
       oauthRedirectUri: REDIRECT_URI,
+      pendingSignIn: false,
     });
     expect(JSON.stringify(status)).not.toContain("old password");
   });
@@ -124,7 +125,24 @@ describe("getBounceMailboxStatus", () => {
       lastBouncesApplied: null,
       nonBounceMessagesSeen: 0,
       oauthRedirectUri: REDIRECT_URI,
+      pendingSignIn: false,
     });
+  });
+});
+
+describe("getBounceMailboxStatus with an unfinished sign-in (#5518 review)", () => {
+  it.each([
+    ["readable", { status: "configured", value: '{"state":"s"}' }],
+    ["unreadable", { status: "needs_reentry" }],
+  ])("says a %s pending sign-in is stored, and nothing else about it", async (_label, pending) => {
+    state.credentials["oauth-pending-sign-in"] = pending;
+    const status = await getBounceMailboxStatus();
+    expect(status).toMatchObject({ settings: null, pendingSignIn: true });
+    expect(JSON.stringify(status)).not.toContain('"state":"s"');
+  });
+
+  it("says none is stored when there is none", async () => {
+    await expect(getBounceMailboxStatus()).resolves.toMatchObject({ pendingSignIn: false });
   });
 });
 

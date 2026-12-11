@@ -195,6 +195,8 @@ export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
   "no-refresh-token":
     "The provider did not grant lasting access. Remove this app's access from the account, then sign in again.",
   "changed": "Someone else changed the bounce mailbox at the same time. Reload the page and try again.",
+  // The same sign-in returned twice (a reload while the first was connecting): the first one carries on.
+  "in-progress": "This sign-in is already finishing. Reload the page to see the result.",
   "not-allowed": "Only a Full Admin can connect the bounce mailbox.",
 } as const;
 
