@@ -18,8 +18,8 @@ Five sub-pages sit under it:
 - **Public Booking Requests** — control indicative pricing and quote timing on
   the public request form.
 
-Find it at **Admin → Rates & Policies → Booking Policies**
-(`/admin/booking-policies`). Every setting here needs **bookings edit** access;
+Find it at **Admin → Fees & booking rules → Booking Policies**
+(`/admin/rules/booking-policies`). Every setting here needs **bookings edit** access;
 a view-only role can read the policies but not change them.
 
 All money is integer cents (entered as a plain number such as `25.00`); all dates are NZ date-only
@@ -41,7 +41,7 @@ rules — see
 
 ### Open the hub
 
-1. Go to **Admin → Rates & Policies → Booking Policies**. Pick one of the five
+1. Go to **Admin → Fees & booking rules → Booking Policies**. Pick one of the five
    cards.
 
    ![Booking Policies hub: five cards — Default Cancellation Policy, Date-Specific Periods, Group Discount, Minimum Night Stay, Public Booking Requests](../images/admin/admin-booking-policies.png)

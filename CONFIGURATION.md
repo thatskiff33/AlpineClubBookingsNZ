@@ -20,7 +20,7 @@ cp config/club.example.json config/club.json
 Copying the example is optional. Under the DB-first model the club's live
 configuration lives in the **database**, and `config/club.json` is only an
 optional seed/fallback (see "DB-first identity" below). The primary way to
-configure a club is the admin UI at `/admin/setup` and its linked editors
+configure a club is the admin UI at `/admin/settings/setup` and its linked editors
 (identity, lodges/capacity, seasons/rates, email, Stripe, Xero).
 
 You can also run the setup wizard once the database is migrated and seeded:
@@ -38,12 +38,12 @@ file — it upserts the same settings rows the admin editors write:
 - total bunk/bed capacity → `LodgeSettings.capacity`
 - age-tier labels, ages, and subscription rules → `AgeTierSetting` (the four
   fixed slots INFANT/CHILD/YOUTH/ADULT; per-tier nightly **rates** are set at
-  `/admin/seasons`, not by the wizard)
+  `/admin/rules/seasons`, not by the wizard)
 
 It writes no `config/club.json`, no `.env` file, and stores no API keys, OAuth
 secrets, SMTP secrets, or bearer tokens. If the database is not yet reachable
 (pre-migration), the wizard writes nothing and instead points you at
-`/admin/setup` to complete configuration after the deploy. Re-running the wizard
+`/admin/settings/setup` to complete configuration after the deploy. Re-running the wizard
 against an already-configured database prompts for confirmation before it
 overwrites existing values (it is an interactive operator tool).
 
@@ -112,8 +112,7 @@ seed / boot self-heal (see below), after which the DB is authoritative.
 ### DB-first identity (admin-editable)
 
 The club **name**, **short name**, **hut-leader label**, and **Facebook URL** are
-DB-first: an admin edits them under **Admin > Site Appearance & Content > Club
-Identity** (no redeploy). Each field resolves through a per-field fallback chain —
+DB-first: an admin edits them under **Admin > Website > Club Identity** (no redeploy). Each field resolves through a per-field fallback chain —
 **database (`ClubIdentitySettings`) → `config/club.json` → hard default** — so an
 empty/absent row keeps working from the file config, and clearing a field in the
 admin UI restores the configured default. The Facebook URL resolves
@@ -162,16 +161,15 @@ success.
 
 The **lodge display name** is not stored in club identity: it always resolves
 from the **default lodge**'s `Lodge.name` (edit it under Club Identity > Lodge
-details, or Admin > Setup > Lodges for multi-lodge clubs). The lodge also carries
+details, or Admin > Lodge > Lodges for multi-lodge clubs). The lodge also carries
 an admin-editable **address** (shown on the public contact page and via the
 `{{lodge-name}}` / `{{lodge-address}}` content tokens).
 
-Email club-name precedence is `EmailMessageSetting.clubName` (Admin > Email
-Messages) → `ClubIdentitySettings.name` → `config/club.json`. Email template
+Email club-name precedence is `EmailMessageSetting.clubName` (Admin > Messages & email > Email Messages) → `ClubIdentitySettings.name` → `config/club.json`. Email template
 default subjects keep the config-derived lodge name as their stable search key;
 the live lodge name is substituted at send time.
 
-**Email identity is admin-managed, DB-first (Admin > Email Messages).** The
+**Email identity is admin-managed, DB-first (Admin > Messages & email > Email Messages).** The
 sender **display name** (`emailFromName`), the **support address**
 (`supportEmail`, used for body/footer support links), and the **contact-form
 recipient** (`contactEmail`, which falls back to `supportEmail`) all resolve from
@@ -183,8 +181,7 @@ envelope / Return-Path sender **address** and must be a provider-verified (SES)
 address in production; the DB `supportEmail` is never used as the sender address.
 The now-dead `NEXT_PUBLIC_CONTACT_EMAIL` build arg was deleted at the same time.
 **Upgrade note:** a deployment that previously routed the contact form via the
-`CONTACT_EMAIL` env var must set the DB `contactEmail` under Admin > Email
-Messages; if left unset it falls back to `club.json`'s `contactEmail`, then to
+`CONTACT_EMAIL` env var must set the DB `contactEmail` under Admin > Messages & email > Email Messages; if left unset it falls back to `club.json`'s `contactEmail`, then to
 the support address, per the precedence above (via the boot self-heal chain),
 so removing the env var causes no hard break. As a safety net, if any of the
 removed vars (`EMAIL_FROM_NAME`, `SUPPORT_EMAIL`, `CONTACT_EMAIL`,
@@ -193,7 +190,7 @@ warning naming it (scope `ignored-email-env`) so an operator knows the value is
 ignored and identity is admin-managed.
 
 Split-booking confirmations depend on the `{{provisionalGuestsNote}}` token in
-the **booking-confirmed** body (Admin > Email Messages): it renders the
+the **booking-confirmed** body (Admin > Messages & email > Email Messages): it renders the
 provisional non-member portion story on a split parent and nothing otherwise
 (the `{{paymentNote}}` precedent). An operator who overrides the
 booking-confirmed body must keep this token, or split-parent confirmations
@@ -427,7 +424,7 @@ there is no refund to state, so the token is not supplied and not allowed, and a
 override that reaches for it is refused when it is saved rather than rendering
 "A refund of  will be processed". An installation that had customised the old
 combined template keeps that row in the database, where it is reported in Admin →
-Email Messages as a stale override needing cleanup; both new templates start from
+Messages & email → Email Messages as a stale override needing cleanup; both new templates start from
 their built-in wording, so no declined member can inherit approval copy.
 
 `[only when …]`-style guidance must **never** appear in a default body or in an
@@ -443,7 +440,7 @@ empty. The same square-bracket detector runs at save time
 (`validateEmailTemplateContent`), so an override carrying such a note is
 refused with a plain-English explanation rather than stored; and because a row
 saved **before** that check existed keeps sending its notes until re-authored,
-the Admin → Email Messages page lists every stored override that still matches
+the Admin → Messages & email → Email Messages page lists every stored override that still matches
 the pattern so an operator can clean each one up by name.
 
 | Field                                              | Required | Description                                                                                                      |
@@ -455,7 +452,7 @@ the pattern so an operator can clean each one up by name.
 | `publicUrl`                                        | yes      | Canonical public origin with no trailing slash.                                                                  |
 | `emailFromName`                                    | yes      | Display name for outbound email sender headers.                                                                  |
 | `lodgeTravelNote`                                  | no       | Email reminder travel/location note.                                                                             |
-| `hutLeaderLabel`                                   | no       | User-facing label for the hut-leader **role** (e.g. `Lodge Leader`, `Warden`, `Duty Manager`), rendered wherever `{{hut-leader}}` appears — it is the role name, never a specific person. Defaults to `Hut Leader`. Who currently holds the role is assigned separately under Admin > Hut Leaders. |
+| `hutLeaderLabel`                                   | no       | User-facing label for the hut-leader **role** (e.g. `Lodge Leader`, `Warden`, `Duty Manager`), rendered wherever `{{hut-leader}}` appears — it is the role name, never a specific person. Defaults to `Hut Leader`. Who currently holds the role is assigned separately under Admin > Lodge > Hut Leaders. |
 | `socialLinks.facebook`                             | no       | Facebook URL used by public pages/footer. Must be an http(s) URL, like `publicUrl`. DB-first: admin-editable as **Facebook URL** under Club Identity (`ClubIdentitySettings.facebookUrl`); this file value is the seed/fallback. |
 | `beds[].id`                                        | yes      | Stable bed or lodge identifier.                                                                                  |
 | `beds[].name`                                      | yes      | User-facing bed/lodge name.                                                                                      |
@@ -489,7 +486,7 @@ the pattern so an operator can clean each one up by name.
 > "Config self-heal on boot" in `docs/DEPLOYMENT.md`.
 
 > **Admins may run a contiguous SUBSET of the four slots (#2009).** On
-> `/admin/age-tier-settings` an admin can save any contiguous subset of the four
+> `/admin/rules/age-tier-settings` an admin can save any contiguous subset of the four
 > built-in age slots, not just all four. The saved rows must still tile `[0, ∞)`
 > with no gaps or overlaps: the youngest tier starts at age 0, and `ADULT` is
 > always present as the unbounded terminal (top) tier. So `CHILD 0-17 + ADULT
@@ -518,7 +515,7 @@ the pattern so an operator can clean each one up by name.
 > `{{hut-fees}}` embed had been re-sourced onto `MembershipTypeSeasonRate`.
 
 When the bed allocation module is effectively enabled and at least one active
-bed exists in Admin -> Configuration -> Rooms & Beds, booking capacity is the
+bed exists in Admin -> Lodge -> Rooms & Beds, booking capacity is the
 active bed count from that configurator — unless a per-lodge capacity is set
 below that count, which caps it (the lower of the two applies, so a lodge may
 have more beds than it is allowed to sleep). If the module is disabled, or the
@@ -540,7 +537,7 @@ Keep all money values in integer cents.
 ## Branding Assets
 
 Shared public-website, member-area, and admin-area brand colours and fonts are
-managed by administrators at `/admin/site-style`. The existing primary accent
+managed by administrators at `/admin/website/site-style`. The existing primary accent
 and neutral-ramp fields theme all three surfaces; the app does not maintain a
 second accent setting. The occupancy meter follows the primary accent. Semantic
 success, warning, information, danger/error, and waitlist colours stay curated,
@@ -569,7 +566,7 @@ rings; their text-bearing cards and Held badges use the gated card/secondary
 pairs.
 App keyboard focus uses deep on light surfaces and snow in dark mode, with a
 two-pixel offset outline that remains visible on opacity-reduced controls. The wizard
-disables its Save/Finish buttons and the `/admin/site-style` API rejects the
+disables its Save/Finish buttons and the `/admin/website/site-style` API rejects the
 request (`400`) while any pair falls short, so an admin cannot ship an unreadable
 theme. Both accepted colour formats are measured — hex directly, and `oklch()`
 values via an oklch→linear-sRGB conversion — so pasting a low-contrast oklch
@@ -581,7 +578,7 @@ generated, validated brand/font variables, so raw CSS cannot override their
 curated semantic status tokens.
 
 Transactional and admin **emails** derive their brand palette from the same club
-theme, so a colour change in `/admin/site-style` also restyles the emails
+theme, so a colour change in `/admin/website/site-style` also restyles the emails
 (header bar, accents, buttons, tables). Emails read the palette through a
 process-level cache that refreshes at most every five minutes, so a theme change
 propagates to newly sent emails within that window; a freshly started process (or
@@ -616,7 +613,7 @@ fork's brand colours (or a fork-specific seed path) live in this public reposito
 ## Website Page Content
 
 Public website pages are database-backed (`PageContent`) and edited in
-Admin > Page Content. The website header menu is generated from each page's
+Admin > Website > Page Content. The website header menu is generated from each page's
 menu title and menu order; pages with an empty menu title stay out of the
 menu.
 
@@ -629,7 +626,7 @@ menu.
   booking terms, and FAQ carry no club-specific lodge name or geography and
   instead resolve the installing club's own identity through the text tokens
   below (`{{club-name}}`, `{{lodge-name}}`, `{{lodge-capacity}}`). Each club
-  edits the wording in Admin > Page Content.
+  edits the wording in Admin > Website > Page Content.
 - The home route (`/`) renders the `home` page record. `/contact`, `/join`,
   and `/join/apply` are code-backed routes that render their matching record;
   `/booking-requests` and `/school-bookings` are also code-backed routes (in the
@@ -638,7 +635,7 @@ menu.
   including `/privacy`, `/terms`, and `/faq`, are served by the dynamic catch-all
   route.
 - Admin-created pages can be hidden from the public site with the
-  **Hide**/**Publish** toggle in Admin > Page Content (no permanent delete):
+  **Hide**/**Publish** toggle in Admin > Website > Page Content (no permanent delete):
   hidden pages drop out of the menu and return a 404 on the catch-all route.
   System pages (`home`, `404`) and the built-in starter pages above cannot be
   hidden. For most of them that is because code routes, the footer, and the
@@ -654,7 +651,7 @@ menu.
   admin-authored pages served by the catch-all are built once and then handed to
   every visitor from a cache, instead of being rebuilt from scratch on every
   visit. What this means in practice:
-  - **An edit appears immediately.** Saving in Admin > Page Content clears the
+  - **An edit appears immediately.** Saving in Admin > Website > Page Content clears the
     cached copy, exactly as before. So do the Hide/Publish toggle, a theme or
     logo change, a site banner change, a module switch, a lodge capacity or
     bed-allocation change, and an Image Manager upload, delete or folder change.
@@ -690,7 +687,7 @@ menu.
     loses its address.** A page in that position is no longer advertised anywhere
     — the site menu drops it, and a Book Now button pointing at it reverts to the
     normal booking flow — so nothing links to a dead address, but nothing tells
-    you it is there either. Admin > Page Content still lists it with its address,
+    you it is there either. Admin > Website > Page Content still lists it with its address,
     and this query names them outright:
 
     ```sql
@@ -708,7 +705,7 @@ menu.
     The list is `NON_WEBSITE_ROOT_SEGMENTS` in
     `src/lib/public-website-paths.ts`; read it there if you are on a later
     release, because it grows whenever the application claims a new top-level
-    address. Renaming the page in Admin > Page Content is the whole fix — the
+    address. Renaming the page in Admin > Website > Page Content is the whole fix — the
     content, header and menu title come with it.
 
     **`booking-requests` and `school-bookings` are a different, tighter rule
@@ -774,7 +771,7 @@ menu.
   shows the joining fee plus the first year's subscription as one total per
   publicly listed membership type and age tier; it appears only while both the
   **Joining fees** and **Annual membership fees** toggles are on. Each defaults
-  hidden until its family is enabled in Admin > Page Content — hut fees use the
+  hidden until its family is enabled in Admin > Website > Page Content — hut fees use the
   **Hut fees** toggle, joining fees the **Joining fees** toggle, and annual fees
   their own dedicated **Annual membership fees** double-opt-in (which also
   governs the `{{membership-types}}` alias); annual fees additionally require
@@ -802,8 +799,7 @@ menu.
   are resolved server-side
   from the current club/runtime settings (`{{hut-leader}}` renders the
   configured hut-leader **role label**, default `Hut Leader` — the role name,
-  never a specific person; who holds the role is managed under Admin > Hut
-  Leaders. `{{hut-leader-lower}}` renders its lower-cased form for mid-sentence
+  never a specific person; who holds the role is managed under Admin > Lodge > Hut Leaders. `{{hut-leader-lower}}` renders its lower-cased form for mid-sentence
   prose). The `dataHash`
   parameter is the Snow.nz widget hash. Photo token `path` parameters are
   normalised relative to
@@ -828,14 +824,14 @@ menu.
   image library. Those images are served publicly from `/api/images/[id]`; the
   picker can delete those database records, while branding files are managed by
   deployment/repository asset updates and filesystem images are managed through
-  Admin > Image Manager.
+  Admin > Website > Image Manager.
 - Database-backed image-library uploads accept PNG, JPEG, GIF, WebP, AVIF, and
   SVG files up to 2MB. The server validates the stored content type from the
   file bytes rather than trusting the browser-declared type or filename. SVG is
   allowed only through the `/api/images/[id]` serving route, which adds
   `Content-Security-Policy` and `X-Content-Type-Options: nosniff` response
   headers.
-- Admin > Image Manager uploads filesystem images into the shared
+- Admin > Website > Image Manager uploads filesystem images into the shared
   `public/images` tree/volume and serves them from `/api/images/uploaded/...`.
   Those uploads accept PNG, JPEG, GIF, WebP, and AVIF files up to 10MB per file.
   A single upload batch is capped at 25 files and an 80MB total request body; a
@@ -863,7 +859,7 @@ menu.
 ### Configurable "Book Now" button
 
 The public website header's **Book Now** button is configured on the same
-Admin > Page Content panel (`PublicContentSettings`):
+Admin > Website > Page Content panel (`PublicContentSettings`):
 
 - **Show the button** — off hides it entirely (desktop and mobile). **Off
   everywhere since #2430.** A fresh install ships with it off (the column
@@ -871,8 +867,7 @@ Admin > Page Content panel (`PublicContentSettings`):
   off for **every existing club**, whether or not the club had chosen to show
   it — the owner's decision (1 Aug 2026), which deliberately overrode saved
   choices rather than only changing what new installs get. A club that wants
-  the button turns it back on in one click: **Admin → Setup & Configuration →
-  Site Appearance & Content → Page Content** → tick **Show the Book Now
+  the button turns it back on in one click: **Admin → Website → Site Appearance & Content → Page Content** → tick **Show the Book Now
   button** → **Save visibility**. From that save on, the stored value is what
   governs and nothing in the product moves it again. (A database error while
   reading the row still falls back to showing the button — see the fail-open
@@ -904,7 +899,7 @@ Admin > Page Content panel (`PublicContentSettings`):
 ## Website Site Content
 
 Shared public website chrome is database-backed (`SiteContent`) and edited in
-Admin > Site Content. This is separate from `PageContent`: page records still
+Admin > Website > Site Content. This is separate from `PageContent`: page records still
 own per-page header/body content and menu entries, while site content owns
 reusable layout fragments that are not routable pages.
 
@@ -938,7 +933,7 @@ reusable layout fragments that are not routable pages.
 
 ## Website Site Banners
 
-Admin > Site Banners manages site-wide notification banners stored as
+Admin > Website > Site Banners manages site-wide notification banners stored as
 `SiteBanner` records. Banners are plain text only and render above the public
 website, public-auth, and signed-in member headers while active and while the
 current New Zealand date-only value falls inside the inclusive display window.
@@ -958,7 +953,7 @@ current New Zealand date-only value falls inside the inclusive display window.
 
 Lodge opening, closing, and day-to-day instructions for hut leaders are
 database-backed (`LodgeInstruction`, one row per document) and edited in
-Admin > Lodge Instructions. They are protected content, deliberately separate
+Admin > Lodge > Lodge Instructions. They are protected content, deliberately separate
 from `PageContent`: they never appear in the public menu or the dynamic
 public page route.
 
@@ -976,7 +971,7 @@ public page route.
 
 ## Lodge Settings
 
-Admin > Setup includes lodge-wide settings stored in the singleton
+Admin > Club settings > Setup includes lodge-wide settings stored in the singleton
 `LodgeSettings` row:
 
 - Capacity: optional per-lodge maximum sleeping capacity. Leave blank to use the
@@ -1003,8 +998,8 @@ how-to.
 
 ### 1. Open the Lodges page
 
-Multi-lodge is **core** — there is no module to enable (ADR-005). Admin >
-**Lodges** is always available; every club starts with one seeded lodge and
+Multi-lodge is **core** — there is no module to enable (ADR-005). **Admin > Lodge > Lodges**
+is always available; every club starts with one seeded lodge and
 adds more with **Add lodge** as needed. Adding a lodge does **not** by itself
 change anything members see — member-facing screens only gain a lodge dimension
 once a *second active lodge actually exists*.
@@ -1017,17 +1012,17 @@ code, and travel note (the door code and travel note are used in that lodge's
 confirmation and pre-arrival emails; the name and address are also public — the
 contact page and the `{{lodge-name}}` / `{{lodge-address}}` content tokens read
 them). The club's original lodge already exists as the seeded default lodge. For
-a single-lodge club, the same fields are editable under **Admin > Club Identity >
+a single-lodge club, the same fields are editable under **Admin > Website > Club Identity >
 Lodge details** without opening the multi-lodge management UI.
 
 ### 3. Run the setup wizard
 
-Creating a lodge lands in a guided setup wizard (`/admin/lodges/[id]/setup`):
+Creating a lodge lands in a guided setup wizard (`/admin/lodge-ops/lodges/[id]/setup`):
 identity → capacity (Bed Allocation off) or rooms/beds (on) → lockers →
 seasons/rates → chores. Every step is skippable, but the finish step calls the
 lodge ready only when it can take a booking, and rooms/beds/lockers support bulk seeding ("8 rooms of 4 beds",
 "N lockers" with a name prefix) plus copy-from-another-lodge for seasons/rates
-and chores. The lodge configuration hub (`/admin/lodges/[id]`) is the
+and chores. The lodge configuration hub (`/admin/lodge-ops/lodges/[id]`) is the
 "what does this lodge still need?" view and links into each editor pre-filtered
 to that lodge. Wizard and hub cards for module-gated areas (bed allocation,
 lockers, chores) appear only when that module is enabled.
@@ -1047,7 +1042,7 @@ table in [`docs/CAPACITY_MODEL.md`](docs/CAPACITY_MODEL.md)):
 1. With the Bed Allocation module on and at least one active bed: the active
    bed count, capped by the lodge's capacity when that is lower.
 2. Otherwise, the lodge's own **capacity** on its `LodgeSettings` (set it on
-   Add lodge, in the setup wizard, on the lodge hub, or under Admin > Setup).
+   Add lodge, in the setup wizard, on the lodge hub, or under Admin > Club settings > Setup).
 3. Otherwise **0**, for every lodge including the default. `club.json` is not
    read at runtime (#1982): the default lodge's capacity is copied into the
    database from the config bed total once, by the boot-time self-heal.
@@ -1058,7 +1053,7 @@ hub, or give it active beds with the Bed Allocation module on.
 ### 5. Bind the kiosk account to the lodge
 
 Each lodge's shared kiosk device signs in with a lodge-operational (kiosk)
-account bound to that lodge. On the **Lodge Kiosk** admin page (`/admin/lodge`)
+account bound to that lodge. On the **Lodge Kiosk** admin page (`/admin/lodge-ops/lodge`)
 you can see every kiosk account with its bound lodge, create an additional
 kiosk account bound to the new lodge in one step, and rebind or unbind existing
 accounts (an unbound account falls back to the default lodge). The kiosk shows
@@ -1071,7 +1066,7 @@ you can also manage a member's STAFF grants from their member page.
 A hut-leader assignment belongs to one lodge. A hut leader's PIN works only at
 that lodge's kiosk and surfaces only that lodge's roster, chore sign-off, and
 guest lists — it does nothing at another lodge's kiosk. Assign hut leaders per
-lodge in Admin > Hut leaders; each assignment carries its lodge, and PIN
+lodge in Admin > Lodge > Hut Leaders; each assignment carries its lodge, and PIN
 matching is scoped to the kiosk's bound lodge.
 
 ### 7. Per-lodge policy overrides ("replace, not merge")
@@ -1159,7 +1154,7 @@ club behaves exactly as it does today.
 
 ## Book on Behalf
 
-Book on Behalf (`/admin/book`) lets a Booking Officer (anyone with the
+Book on Behalf (`/admin/booking-desk/book`) lets a Booking Officer (anyone with the
 **bookings:edit** permission — no membership permission required) create a
 booking for someone other than themselves. The owner can be either an existing
 member (search the MemberPicker) or a **non-member**.
@@ -1196,7 +1191,7 @@ emailing. A no-email (walk-in) owner is never emailed regardless of the choice.
 An Internet Banking (Xero) invoice email, when applicable, is still sent.
 ## Hut Leaders
 
-A hut-leader assignment (`/admin/hut-leaders`) is a date-ranged roster record
+A hut-leader assignment (`/admin/lodge-ops/hut-leaders`) is a date-ranged roster record
 that issues a dedicated lodge kiosk PIN for the assigned member (the plaintext
 PIN is shown only once, when it is issued or reset) — it is not a role or
 access-role capability. Assignment is admin-controlled; completing a Hut Leader
@@ -1329,7 +1324,7 @@ satisfied by the persisted identity (`ClubIdentitySettings` /
 `EmailMessageSetting`), not by a file. A **malformed** primary `config/club.json`
 still surfaces loudly as **blocked**. When the database is not reachable
 (pre-migration), the DB-backed steps are reported as "not checked" and the
-club-config step is a warning that points at `/admin/setup` rather than a hard
+club-config step is a warning that points at `/admin/settings/setup` rather than a hard
 block.
 
 The club-config step also warns when any **active lodge** resolves as not set up
@@ -1346,22 +1341,22 @@ or recovery code names a ring key; the report is then blocked and `setup:check`
 exits 1 until a key is set or restored. The app itself runs unchanged and no
 deploy gates on it. See [Data-encryption keys](#data-encryption-keys-4456).
 
-After signing in as an administrator, open `/admin/setup` to review:
+After signing in as an administrator, open `/admin/settings/setup` to review:
 
 - readiness KPIs, blockers, setup hub cards, club config, and module controls
 - first admin and seeded database settings
 - booking policies, membership cancellation settings, age tiers, seasons, and rates
 - Stripe, SES/email, Sentry, operational Xero, and finance-dashboard readiness
-- Xero account and item-code mappings from the `/admin/setup/finance` drill-down
+- Xero account and item-code mappings from the `/admin/settings/setup/finance` drill-down
 
-Provider tests on `/admin/setup` run only when an admin clicks the relevant test
+Provider tests on `/admin/settings/setup` run only when an admin clicks the relevant test
 button. They should use test/demo provider credentials until the environment is
 ready for production.
 
 ## Membership Cancellation Settings
 
 Membership cancellation setup is stored in database settings, not environment
-variables. `/admin/setup` exposes:
+variables. `/admin/settings/setup` exposes:
 
 - cancellation warning text shown by future member-facing request flows
 - rejoin-process text for cancelled members
@@ -1383,7 +1378,7 @@ archives and defers if the answer has changed. See
 
 ## Member Deletion Requests Page
 
-`/admin/deletion-requests` surfaces two distinct member-deletion flows in one
+`/admin/membership/deletion-requests` surfaces two distinct member-deletion flows in one
 place:
 
 - **Member self-service requests** — a member asks for their own account to be
@@ -1413,14 +1408,14 @@ no longer also silences delete-request review alerts.
 ## Membership Type Settings
 
 Seasonal membership type settings are database-backed and managed from
-`/admin/membership-types`. Access roles, seasonal membership type, age tier,
+`/admin/membership/membership-types`. Access roles, seasonal membership type, age tier,
 Xero contact-group rules, and committee assignment are separate axes:
 
 - `MemberAccessRole` is the normalized access source for login permissions.
   Rows carry the legacy enum value (`USER`, `ADMIN`, `ADMIN_READONLY`,
   `ADMIN_BOOKINGS`, `ADMIN_MEMBERSHIP`, `ADMIN_CONTENT`, `LODGE`,
   `FINANCE_USER`, `FINANCE_ADMIN`, `ORG`) and/or a link to a club-editable
-  `AccessRoleDefinition` (managed at `/admin/access-roles`, Full Admin only).
+  `AccessRoleDefinition` (managed at `/admin/settings/access-roles`, Full Admin only).
   Runtime authorization must read these rows (with the definition joined)
   only. `ADMIN` is the protected full-admin bundle and is never editable;
   the six seeded defaults — read-only admin, booking officer, membership
@@ -1459,7 +1454,7 @@ Xero contact-group rules, and committee assignment are separate axes:
   renders and stay available to viewers.
 - `MembershipType` stores admin-configurable seasonal categories and policy:
   Full, Associate (renameable, including Reserve naming), Life, School,
-  Non-Member, Family, or club-created types. The `/admin/membership-types`
+  Non-Member, Family, or club-created types. The `/admin/membership/membership-types`
   page shows these as a compact ordered list; creating or editing a type opens
   a dedicated editor for identity fields, booking behavior (`MEMBER_RATE`,
   `NON_MEMBER_RATE`, `BLOCK_BOOKING`), subscription behavior (`REQUIRED`,
@@ -1486,14 +1481,14 @@ Xero contact-group rules, and committee assignment are separate axes:
   date-only `applyFrom` changeover for mid-season moves between membership
   types.
 - Admin member detail pages show access roles separately from seasonal
-  membership type. The Admin > Members list also shows the current seasonal
+  membership type. The Admin > Members > Members list also shows the current seasonal
   Membership Type beside Access. Changing the seasonal type requires a preview
   and admin reason; the preview counts future confirmed bookings, drafts,
   waitlist records, and subscription history before the save is audited.
   Existing future bookings are not automatically repriced by changing the type
   or `applyFrom` date. Production preview tokens require `AUTH_SECRET` or
   `NEXTAUTH_SECRET`; setup readiness blocks when neither secret is configured.
-- `/admin/membership-types` includes a separate idempotent roll-forward section
+- `/admin/membership/membership-types` includes a separate idempotent roll-forward section
   that previews and then copies missing assignments from one season to another
   while leaving existing target assignments unchanged and flagging missing or
   inactive-type exceptions.
@@ -1570,7 +1565,7 @@ group fields and the membership-type Xero rules.
 
 ## Committee Settings
 
-Committee settings are database-backed and managed from `/admin/committee`.
+Committee settings are database-backed and managed from `/admin/membership/committee`.
 `CommitteeRole` stores reusable master roles such as President, Secretary, or
 Booking Officer, including the role email alias used for committee contact
 delivery. `CommitteeAssignment` links a member to one of those roles and stores
@@ -1688,7 +1683,7 @@ subscription/Xero/payment history, or call external providers.
 
 ### Membership subscription billing
 
-Finance editors operate Annual Membership Fee billing from `/admin/subscriptions`.
+Finance editors operate Annual Membership Fee billing from `/admin/finance/subscriptions`.
 The preview resolves the selected membership year's effective annual fee,
 explicit family recipient, billing basis, and proration rule without writing or
 calling Xero. The preview also requires an explicitly configured
@@ -1703,7 +1698,7 @@ An operator must explicitly confirm the unchanged preview token before durable
 charge snapshots and Xero outbox rows are created. Invoice due days are persisted
 in `MembershipSubscriptionBillingSettings` and default to 30. The same settings
 row holds `familyBillingMode`, the club billing model, also editable from
-`/admin/subscriptions`:
+`/admin/finance/subscriptions`:
 
 - `BILL_FAMILY_VIA_BILLING_MEMBER` (the default, preserving pre-#159 behaviour):
   each family is invoiced once via its nominated billing member, `PER_FAMILY`
@@ -1718,14 +1713,14 @@ row holds `familyBillingMode`, the club billing model, also editable from
   per-member or no-invoice basis before it can be invoiced.
 
 Operator rollout: a club that invoices each member directly should switch
-`familyBillingMode` to `BILL_MEMBERS_INDIVIDUALLY` from `/admin/subscriptions`
+`familyBillingMode` to `BILL_MEMBERS_INDIVIDUALLY` from `/admin/finance/subscriptions`
 after this feature deploys. Before flipping the mode, re-base any existing
 `PER_FAMILY` fee schedules to per-member or no-invoice; a `PER_FAMILY` schedule
 left in place becomes an uninvoiceable `PER_FAMILY_FEE_IN_INDIVIDUAL_MODE`
 exception under individual billing.
 
 Each annual fee is itemised into one or more **components** (E6, #1932), edited
-under its fee row in the Annual Membership Fees section of `/admin/fees`. Every invoiceable fee has at
+under its fee row in the Annual Membership Fees section of `/admin/rules/fees`. Every invoiceable fee has at
 least one component and the components' integer-cent amounts must sum exactly to
 the fee total (an amount edit is rejected unless its components are reconciled in
 the same request); each component becomes its own GST-inclusive Xero invoice
@@ -1755,7 +1750,7 @@ approval.
 ### Manual mark-paid (clubs that do not use Xero, or cash payments)
 
 Finance editors can mark a member's current-season subscription paid without the
-Xero pipeline, from the row actions on `/admin/subscriptions` (finance-view users
+Xero pipeline, from the row actions on `/admin/finance/subscriptions` (finance-view users
 see no action). "Mark as paid (manual)" sets the subscription to `PAID`, records
 `manuallyMarkedPaidAt`, the acting admin, and an optional free-text note (up to
 500 characters, entered in the confirmation dialog and kept for club records
@@ -1893,7 +1888,7 @@ fields are copied into postal fields before the member or application is saved.
 
 When the same person ends up with two member records (for example one from an old
 import and one from a new application, or a duplicated Book-on-Behalf contact), a
-**Full Admin** can merge them from **Admin > Members > (open the record you want
+**Full Admin** can merge them from **Admin > Members > Members > (open the record you want
 to keep) > "Merge a duplicate into this member"**. Only Full Admins see the
 action; scoped admins cannot merge.
 
@@ -1934,12 +1929,12 @@ action; scoped admins cannot merge.
 
 | Variable                           | Description                                                                                          |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `CURRENCY`                         | **A first-start seed only.** The club's currency is recorded in the database and edited in-app at **Admin → Setup & Configuration → Club Currency & Locale** (`/admin/club-format`); see [`docs/guides/club-format.md`](docs/guides/club-format.md). This variable is read for exactly one purpose: on the first start after upgrading (or of a new install), an installation that has no recorded currency copies it, so nothing about its behaviour changes. **After that nothing reads it** — not an amount on screen or in an email (since #3565 and #3566), not the currency AI spend is counted in, and **since #3567 not the currency card payments are charged in either**: cards are charged in the recorded currency, so what a member is shown and what their card is charged cannot differ. An operator who edits or unsets `CURRENCY` later changes nothing. `NZD` is the generic New Zealand default and applies only where neither a recorded currency nor this variable says anything. Store a three-letter ISO 4217 code with two decimal places (`NZD`, `CHF`); a symbol, a name, or a currency without two decimal places (`JPY`, `KWD`) cannot be chosen in the app. **Upgrading to #3567:** before it, cards were charged in `CURRENCY`, or in `NZD` when `CURRENCY` was unset or empty (the Docker Compose default); after it, cards are charged in the recorded currency. Where the two differ, card charges change currency on deploy — compare the currency of recent payments in the Stripe Dashboard with the Club Currency & Locale page first. An operator who relied on `CURRENCY` to steer card charges must set the currency in the app instead, and make sure the Stripe account and the Xero base currency match it. `NEXT_PUBLIC_CURRENCY` is **no longer read at all** (#3567): an install that set only it is seeded with `NZD`, and the first start logs a warning naming the ignored variable. Changing the setting re-denominates nothing: every stored amount stays the integer cents it was. |
-| `TZ`, `NEXT_PUBLIC_TZ`             | **A seed only, since CT-1 (#2989).** The club's time zone is now recorded in the database and edited in-app at **Admin → Setup & Configuration → Club Time Zone** (`/admin/club-time`); see [`docs/guides/club-time.md`](docs/guides/club-time.md). These variables are read for exactly one purpose: on the first start after upgrading, an installation that has no recorded zone copies the value it is *already effectively using* from here, so nothing about its behaviour changes. After that the recorded setting is the authority and editing these variables does not change the club's civil time. They are **not** the server's own clock policy either — that is the container's business and is deliberately irrelevant to what members see. `Pacific/Auckland` is the generic New Zealand default and applies only where neither a recorded zone nor these variables say anything. Store an IANA identifier naming a place (`Pacific/Auckland`); an abbreviation (`NZT`) or a fixed offset (`+12:00`, `Etc/GMT-12`) is refused. Since #3567 nothing else reads them: the old `APP_TIME_ZONE` constant is gone, and the AI spend budgets count their months in the recorded zone too. Booking dates remain New Zealand date-only lodge nights unless a feature says otherwise. |
+| `CURRENCY`                         | **A first-start seed only.** The club's currency is recorded in the database and edited in-app at **Admin → Club settings → Club Currency & Locale** (`/admin/settings/club-format`); see [`docs/guides/club-format.md`](docs/guides/club-format.md). This variable is read for exactly one purpose: on the first start after upgrading (or of a new install), an installation that has no recorded currency copies it, so nothing about its behaviour changes. **After that nothing reads it** — not an amount on screen or in an email (since #3565 and #3566), not the currency AI spend is counted in, and **since #3567 not the currency card payments are charged in either**: cards are charged in the recorded currency, so what a member is shown and what their card is charged cannot differ. An operator who edits or unsets `CURRENCY` later changes nothing. `NZD` is the generic New Zealand default and applies only where neither a recorded currency nor this variable says anything. Store a three-letter ISO 4217 code with two decimal places (`NZD`, `CHF`); a symbol, a name, or a currency without two decimal places (`JPY`, `KWD`) cannot be chosen in the app. **Upgrading to #3567:** before it, cards were charged in `CURRENCY`, or in `NZD` when `CURRENCY` was unset or empty (the Docker Compose default); after it, cards are charged in the recorded currency. Where the two differ, card charges change currency on deploy — compare the currency of recent payments in the Stripe Dashboard with the Club Currency & Locale page first. An operator who relied on `CURRENCY` to steer card charges must set the currency in the app instead, and make sure the Stripe account and the Xero base currency match it. `NEXT_PUBLIC_CURRENCY` is **no longer read at all** (#3567): an install that set only it is seeded with `NZD`, and the first start logs a warning naming the ignored variable. Changing the setting re-denominates nothing: every stored amount stays the integer cents it was. |
+| `TZ`, `NEXT_PUBLIC_TZ`             | **A seed only, since CT-1 (#2989).** The club's time zone is now recorded in the database and edited in-app at **Admin → Club settings → Club Time Zone** (`/admin/settings/club-time`); see [`docs/guides/club-time.md`](docs/guides/club-time.md). These variables are read for exactly one purpose: on the first start after upgrading, an installation that has no recorded zone copies the value it is *already effectively using* from here, so nothing about its behaviour changes. After that the recorded setting is the authority and editing these variables does not change the club's civil time. They are **not** the server's own clock policy either — that is the container's business and is deliberately irrelevant to what members see. `Pacific/Auckland` is the generic New Zealand default and applies only where neither a recorded zone nor these variables say anything. Store an IANA identifier naming a place (`Pacific/Auckland`); an abbreviation (`NZT`) or a fixed offset (`+12:00`, `Etc/GMT-12`) is refused. Since #3567 nothing else reads them: the old `APP_TIME_ZONE` constant is gone, and the AI spend budgets count their months in the recorded zone too. Booking dates remain New Zealand date-only lodge nights unless a feature says otherwise. |
 | `LOCALE`                           | **A first-start seed only, since #3563**, on exactly the same terms as `CURRENCY` above and edited on the same screen. `NEXT_PUBLIC_LOCALE` is no longer read at all (#3567); the first start warns if only it is set. It decides how numbers and dates are WRITTEN — whether a date reads 14/03/2026 or 3/14/2026 — and is not the language the site is in. Store a BCP 47 language tag (`en-NZ`, `de-CH`): a language subtag of two or three letters, then the country. `en-NZ` is the generic default. Not the same thing as `LANG` / `LC_ALL` below, which are the container's own POSIX locale. |
 | `LANG`, `LC_ALL`                   | **Pinned in the image to `en_US.UTF-8`, beside `TZ` (#3252).** These are the container's own POSIX locale, which Node's bundled ICU reads to choose the default collation and number/date formats for `localeCompare`, `toLocaleString` and friends when a call names no locale. Before #3252 nothing pinned them, so the resolved locale was whatever the base image happened to provide; `en_US` matches what the unpinned image resolved, so pinning it changes no displayed order or format. Every stored identity (proposal fingerprints, confirm tokens, lock-key order) is locale-proof regardless, through `compareOrdinal` (`INV-EXCEPT-036`), so this pin is defence in depth for display only. Override in `docker-compose.yml`'s `environment:` if a club wants a different display collation; set both, because `LC_ALL` wins over `LANG`. Not the club's time zone (`TZ` above) and not the in-app `LOCALE` formatting setting. |
-| ~~`NEXT_PUBLIC_GA_MEASUREMENT_ID`~~ | **Removed as configuration (#2573).** The GA4 measurement id, the consent-banner mode and the banner wording now live **only** in the database, entered in-app at Admin → Integrations → Google Analytics. Nothing in the app reads the environment variable, there is no fallback to it, and its value is **not** imported automatically — so after deploying this release Google Analytics stays inactive until an authorised admin saves a valid measurement id in-app. Remove the variable from your environment. See the Google Analytics section below. |
-| ~~`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`~~ | **Removed as configuration (#2087).** Google OAuth credentials now live **only** in the encrypted `IntegrationCredential` store, entered and verified in-app (Admin → Integrations → Google Sign-in Setup). Any legacy `GOOGLE_CLIENT_*` env vars are **detected, warned about, and ignored** — re-enter the credentials in the wizard, then remove the env vars. This reverses the earlier #2035 "bootstrap-class secret, never in the DB" posture by owner decision (epic #2078). See the Google sign-in section below. |
+| ~~`NEXT_PUBLIC_GA_MEASUREMENT_ID`~~ | **Removed as configuration (#2573).** The GA4 measurement id, the consent-banner mode and the banner wording now live **only** in the database, entered in-app at Admin → Club settings → Integrations → Google Analytics. Nothing in the app reads the environment variable, there is no fallback to it, and its value is **not** imported automatically — so after deploying this release Google Analytics stays inactive until an authorised admin saves a valid measurement id in-app. Remove the variable from your environment. See the Google Analytics section below. |
+| ~~`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`~~ | **Removed as configuration (#2087).** Google OAuth credentials now live **only** in the encrypted `IntegrationCredential` store, entered and verified in-app (Admin → Club settings → Google Sign-in Setup). Any legacy `GOOGLE_CLIENT_*` env vars are **detected, warned about, and ignored** — re-enter the credentials in the wizard, then remove the env vars. This reverses the earlier #2035 "bootstrap-class secret, never in the DB" posture by owner decision (epic #2078). See the Google sign-in section below. |
 | `LOG_LEVEL`                        | Pino log level such as `debug`, `info`, `warn`, `error`, or `fatal`.                                 |
 | `APP_ENVIRONMENT_ROLE`             | **Required, and the only authority for whether this installation is the club's live site.** Exactly `production` or `non-production`. See "Environment Role" below — and note it is **not** `APP_RUNTIME_ROLE` on the next line. |
 | `APP_RUNTIME_ROLE`                 | Runtime label used by health/status reporting, usually set by Compose (`web-blue`, `web-green`, `cron-leader`, `staging`). Names which container **slot** this is. **Never read to decide whether this installation is production** — that is `APP_ENVIRONMENT_ROLE` above (`INV-CONFIG-003`). |
@@ -1982,13 +1977,13 @@ convention, and that is precisely the day it matters.
 A near miss — `prod`, `staging`, `true`, `non_production` — is **refused**, not
 guessed at, because guessing is how a typo silently becomes "production". The
 refused value is shown back to you on the setup checklist and at
-**Admin → Setup & Configuration → Environment Safety** (`/admin/environment`) so
+**Admin → Club settings → Environment Safety** (`/admin/settings/environment`) so
 you can see the typo.
 
 ### The safer override
 
 A Full Administrator can force an installation to be treated as a copy at
-`/admin/environment`, whatever the deployment says. It is stored in the database
+`/admin/settings/environment`, whatever the deployment says. It is stored in the database
 (`EnvironmentSafetySettings`), and it can only ever move the answer **towards**
 non-production — the table has no column in which "this is production" could be
 expressed, so a restored production dump cannot carry a production claim into a
@@ -2034,7 +2029,7 @@ resolve `UNKNOWN`. Four things stop that becoming a silent outage:
    checklist's **Production Or Non-Production** step reports `blocked` with the
    repair. A boot that resolves non-production says that too, at info level, and
    names which source decided it.
-4. **Confirm the answer after the deploy.** On `/admin/setup` the **Production
+4. **Confirm the answer after the deploy.** On `/admin/settings/setup` the **Production
    Or Non-Production** step must read *production*, with a green tick. A
    deployment that declares non-production shows an amber warning there instead
    (#4980) — "If this is the club's live site, members are getting no email and
@@ -2057,7 +2052,7 @@ Full operator walkthrough: [`docs/guides/environment-role.md`](docs/guides/envir
 
 ## Module Controls And Admin Modules
 
-Optional modules are activated from Admin > Modules and stored in the
+Optional modules are activated from Admin > Club settings > Modules and stored in the
 `ClubModuleSettings` database table. There are no module `FEATURE_*`
 environment variables. Admin Modules do not store secrets, tokens, tenant ids,
 bank account details, or provider credentials; Stripe, Xero, email, cron, and
@@ -2080,8 +2075,7 @@ had already drifted (#2996).
 
 The "Add another member as a guest" module stores its policy in the
 `MemberGuestSettings` singleton (`id = "default"`), created lazily on first
-write. Admins edit it on the **Member guests** card under **Admin → Bookings
-setup** (`/admin/bookings-setup`); the card stays editable while the module is
+write. Admins edit it on the **Member guests** card under **Admin → Fees & booking rules → Bookings Setup** (`/admin/rules/bookings-setup`); the card stays editable while the module is
 off, with a banner saying nothing is in use yet, so the policy can be configured
 before the module is switched on. The card reads and writes through `GET`/`PUT
 /api/admin/member-guest-settings`, gated on the **bookings** permission area:
@@ -2100,7 +2094,7 @@ running on the defaults below and nothing has been written.
 **Who the settings do and do not bind.** The two search settings are about what
 MEMBERS can see. An admin's own member picker on a booking is not bound by
 either: an admin holding membership view access can already browse the whole roll
-from Admin → Members, so gating their booking-side picker on a member-facing
+from Admin → Members → Members, so gating their booking-side picker on a member-facing
 privacy switch would protect nothing and only slow an officer down. The rider is
 that the admin name search is gated on the **membership** permission area rather
 than on bookings — a Booking Officer whose role has membership access removed
@@ -2145,13 +2139,13 @@ clean skipped result rather than running the module task.
 
 ## Admin Module Activation
 
-The Admin dashboard includes `/admin/modules` for club-level activation of the
+The Admin dashboard includes `/admin/settings/modules` for club-level activation of the
 optional modules above. These settings are stored in the `ClubModuleSettings`
 database table as booleans only.
 
 ## Login And Security (Password Policy)
 
-Admin > Login & Security (`/admin/security`) sets the club-wide password
+Admin > Club settings > Login & Security (`/admin/settings/security`) sets the club-wide password
 complexity policy, stored in the `LoginSecuritySetting` singleton (one row,
 `id = "default"`). The page is gated by the `support` admin permission area
 (view to read, edit to change), and every save is written to the audit log under
@@ -2291,7 +2285,7 @@ then re-links.
 
 **Per-club Google Cloud console setup (guided, in-app — #2087).**
 
-Do it all from **Admin → Integrations → Google sign-in setup**, which walks a
+Do it all from **Admin → Club settings → Integrations → Google sign-in setup**, which walks a
 Full Admin through the wizard with exact copy-paste values. No env vars, no
 restart, no command line.
 
@@ -2314,7 +2308,7 @@ restart, no command line.
    consent screen once as yourself. This is a real OAuth round-trip through the
    production callback — it links nothing and mints no session; it only proves
    Google accepts the client and redirects back.
-7. Once verified, turn on **Google sign-in** in Admin → Login & Security (the
+7. Once verified, turn on **Google sign-in** in Admin → Club settings → Login & Security (the
    toggle stays locked until verification passes). Members can then link their
    Google accounts from their profiles.
 
@@ -2378,7 +2372,7 @@ exposes both and rotating it destroys the stored data.
   "Data Encryption Key" goes red naming why (never the value).
 - **Until it is set, the setup step is red** wherever a provider credential or
   an authenticator-app secret is stored (recovery codes alone do not count:
-  they are retired at cut-over, not moved): Admin → Setup shows the report
+  they are retired at cut-over, not moved): Admin → Club settings → Setup shows the report
   blocked and `pnpm run setup:check` exits 1. The app runs unchanged and no
   deploy gates on it; it is a prompt to set a key, not a failure. It is red
   too, naming the missing ring, while any credential, authenticator secret or
@@ -2399,7 +2393,7 @@ exposes both and rotating it destroys the stored data.
   before a ring was set stop working the moment it is set, because a hash cannot
   be re-keyed. A member holding them is told, on the sign-in challenge and on
   their profile, to generate a new set. On an instance without the ring they
-  work again until `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup> --retire-legacy-recovery-codes`
+  work again until `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Club settings → Setup> --retire-legacy-recovery-codes`
   retires them in the database; after that no instance accepts them, and the
   member is still told to generate a new set. Email codes last ten minutes and
   simply expire.
@@ -2438,7 +2432,7 @@ invalid app, email, or recovery-code attempts lock the two-factor challenge for
 **Stripe credentials are DB-only (#2082).** The Stripe secret key, publishable
 key, and webhook signing secret live **only** in the encrypted
 `IntegrationCredential` store and are captured in-app through the **guided setup
-wizard at Admin > Integrations > Stripe** (Full Admin only) — it links you to the
+wizard at Admin > Club settings > Integrations > Stripe** (Full Admin only) — it links you to the
 Stripe API-keys page (use test mode while you set up), captures the keys
 write-only, verifies the connection by reading your Stripe account and showing
 its display name (the right-account confirmation), and walks you through the
@@ -2468,8 +2462,7 @@ secret it rejects every event.
 
 **The Google Analytics configuration is DB-only (#2573).** The GA4 measurement id,
 the consent-banner mode and the banner wording live **only** in the
-`AnalyticsSettings` singleton, entered in-app at **Admin → Setup & Configuration →
-Integrations → Google Analytics** (finance **view** to see the status, finance
+`AnalyticsSettings` singleton, entered in-app at **Admin → Club settings → Integrations → Google Analytics** (finance **view** to see the status, finance
 **edit** to change it). Saving takes effect promptly — the public configuration
 cache is invalidated on write — and needs no restart or redeploy.
 
@@ -2480,7 +2473,7 @@ valid measurement id in-app. That hard cutover is deliberate, so no club's websi
 starts tracking under a configuration nobody has reviewed. Remove the variable from
 your environment.
 
-Admin → **Modules** remains the master switch: with the `analytics` module off there
+**Admin → Club settings → Modules** remains the master switch: with the `analytics` module off there
 is no Integrations card, the configuration API answers 404, and no tag loads.
 
 Two consent modes, chosen by the club:
@@ -2531,7 +2524,7 @@ while one is published the consent banner and the preferences panel link it.
 
 **The Anthropic API key is DB-only (#2211).** The key lives **only** in the
 encrypted `IntegrationCredential` store (provider `anthropic`, key `api_key`),
-captured write-only on **Admin → Integrations** (Full Admin only). There is **no**
+captured write-only on **Admin → Club settings → Integrations** (Full Admin only). There is **no**
 `ANTHROPIC_API_KEY` environment variable — the key is never read from the
 environment for operation, and it is never returned to a browser, logged, or put
 in an audit row. It is encrypted at rest with AES-256-GCM under
@@ -2551,26 +2544,26 @@ free-text ask box under the curated chips, with a persistent disclaimer that AI
 answers can be wrong and that the question is sent to Anthropic (US). The
 **public website** widget stays curated-only — it never gets the free-text path.
 Each conversation is capped to a few exchanges, then offers "Start new chat".
-The admin surface lives at **Admin → AI help assistant** (`/admin/ai-assistant`),
-reached from the **"AI help assistant"** card on **Admin → Integrations** or the
-sidebar item under *Monitoring & Support*. That page carries the write-only key
+The admin surface lives at **Admin → Help & system → AI help assistant** (`/admin/system/ai-assistant`),
+reached from the **"AI help assistant"** card on **Admin → Club settings → Integrations** or the
+**Help & system** menu entry. That page carries the write-only key
 field, the monthly spend-cap editor, and a usage panel (month spend vs cap, token
 totals, request/failed counts, per-surface breakdown, and recent failures — no
 question text is ever stored). The whole page 404s while the module is off.
 
 **Recommended setup sequence:**
 
-1. **Enter the key** on Admin → Integrations → **AI help assistant** (or Admin →
-   AI help assistant). We strongly recommend creating a **dedicated Anthropic
+1. **Enter the key** on Admin → Club settings → Integrations → **AI help assistant** (or Admin →
+   Help & system → AI help assistant). We strongly recommend creating a **dedicated Anthropic
    workspace** for this key and setting a **console spend limit of about
    US$20–30/month** on it as a hard backstop that sits *outside* the app — so
    even a misconfiguration or an app bug cannot spend beyond it.
-2. **Enable the module** on Admin → Modules ("AI help assistant"). Unlike Google
+2. **Enable the module** on Admin → Club settings → Modules ("AI help assistant"). Unlike Google
    sign-in there is **no verify-gate**: enabling with no key stored is harmless —
    the ask box degrades to a structured fallback and curated page help still
    works. This asymmetry is deliberate (an unconfigured assistant is invisible,
    not broken).
-3. **Adjust the budget** if needed on **Admin → AI help assistant** (the
+3. **Adjust the budget** if needed on **Admin → Help & system → AI help assistant** (the
    monthly spend-cap editor takes an amount in the club's configured currency;
    support-edit access). The in-app **monthly spend cap** (default **10.00 in
    the club's configured currency** — NZ$10 for a New Zealand club —
@@ -2583,7 +2576,7 @@ question text is ever stored). The whole page 404s while the module is off.
    spending if it can no longer record usage ("can't-meter ⇒ don't-spend"). The
    cap is a deployment-specific control and does **not** travel in a
    config-transfer bundle — a fresh import gets the default.
-4. **If the club's currency (Admin → Club Currency & Locale) is not `NZD`, set the conversion rate** (#3354; the club's recorded currency since #3566, not `CURRENCY`). AI usage is
+4. **If the club's currency (Admin → Club settings → Club Currency & Locale) is not `NZD`, set the conversion rate** (#3354; the club's recorded currency since #3566, not `CURRENCY`). AI usage is
    priced in New Zealand dollars; the **Currency for AI spend** card on both AI
    settings pages takes **how many units of the club's currency one New Zealand
    dollar buys** (for example `0.92`), stores it as an integer in parts per
@@ -2635,7 +2628,7 @@ It reads three existing variables:
 **Xero credentials are DB-only (#2079).** The Xero OAuth client id/secret, the
 webhook signing key, and the connection's tokens live **only** in the encrypted
 `IntegrationCredential` store and are captured in-app through the **guided setup
-wizard at Admin > Xero > Setup** (#2080; Full Admin only) — it walks you through
+wizard at Admin > Finance > Xero Setup** (#2080; Full Admin only) — it walks you through
 creating the Xero app with copy-paste-exact values, entering the credentials, and
 the OAuth connect, then confirms the connected organisation name. The redirect
 URI is **derived from `NEXTAUTH_URL`** (`{origin}/api/admin/xero/callback`) and
@@ -2720,9 +2713,9 @@ from. There is no environment variable.
 
 Annual membership and joining fee amounts are database configuration, not
 environment variables or provider metadata. Membership editors own public
-descriptions/listing under `/admin/membership-types`; Finance editors own
+descriptions/listing under `/admin/membership/membership-types`; Finance editors own
 effective-dated amounts and family billing members in the Joining Fees and
-Annual Membership Fees sections of `/admin/fees`. Joining fees (`JoiningFee`, #1931) key on membership
+Annual Membership Fees sections of `/admin/rules/fees`. Joining fees (`JoiningFee`, #1931) key on membership
 type × optional age tier, resolved with no legacy mapping fallback; the Family
 fee is strictly type-driven (only members assigned the Family type get it — the
 composition heuristic is removed). Hut fees remain lodge season/rate
@@ -2741,12 +2734,12 @@ CSVs and the item-code fan-out is skipped (an import that deselects
 `membership-fees` keeps the item-code-amount path, so its joining fees are not
 silently dropped). See [`docs/config-transfer/README.md`](docs/config-transfer/README.md).
 
-The consolidated `/admin/fees` page (#1933, E7) shows Hut Fees (per lodge →
+The consolidated `/admin/rules/fees` page (#1933, E7) shows Hut Fees (per lodge →
 season → membership-type × age-tier nightly rates; edits need `bookings:edit`),
 Joining Fees, Annual Membership Fees, and (only when `familyBillingMode` is
 `BILL_FAMILY_VIA_BILLING_MEMBER`) family billing members; Joining/Annual/family
 edits need `finance:edit`, and the page admits any viewer with finance **or**
-bookings access. `/admin/fee-configuration` redirects here and `/admin/seasons`
+bookings access. `/admin/rules/fee-configuration` redirects here and `/admin/rules/seasons`
 now holds only season windows. Each section loads read-only. Use the section's Edit button to
 expose its form and per-row controls; changes are staged locally and only
 written when you commit that section (Add/Update fee, or Save billing members).
@@ -2772,7 +2765,7 @@ unconfirmed until the owner's sandbox capture, `docs/TESTING.md`). The app
 asks for it since #4997. Add it to the Xero developer app's allowed scopes
 before deploying: Xero is expected to refuse a connect that asks for a scope
 the app is not allowed (also unconfirmed).
-A connection made before keeps its old grant, and **Admin > Setup**'s
+A connection made before keeps its old grant, and **Admin > Club settings > Setup**'s
 Operational Xero step says "Reconnect Xero" until it is reconnected.
 
 Before reconnecting, update the Xero developer app allowed scopes to include the
@@ -2780,7 +2773,7 @@ exact app request. The redirect URI is **derived from `NEXTAUTH_URL`**
 (`{origin}/api/admin/xero/callback`) — there is no `XERO_REDIRECT_URI` env var
 any more (#2079) — so confirm `NEXTAUTH_URL` is the deployed origin and that the
 derived callback URL (shown in the in-app Xero setup) is listed in the Xero
-developer app's redirect URIs. Then reconnect Xero from `/admin/xero` so fresh
+developer app's redirect URIs. Then reconnect Xero from `/admin/finance/xero` so fresh
 tokens carry the current scope set. Access is controlled per member by
 `MemberAccessRole` rows. `FINANCE_USER` can read the finance dashboard and
 finance viewer APIs; `FINANCE_ADMIN` is the Treasurer bundle and can also run
@@ -2811,7 +2804,7 @@ read `MemberAccessRole` rows.
 | `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`       | The whole budget for setting up a mail connection, in milliseconds (#5407): the DNS lookup, the TCP connect, the server's greeting and the STARTTLS upgrade together. Default `30000` (the mail library's own is two minutes); accepted `1000` to `600000`. Applies to every provider (AWS SES is reached through its SMTP endpoint). A value outside the range, or not a whole number, is ignored with a warning in the setup readiness checks and the default is used, so a mistyped timeout never stops the club's mail. |
 | `EMAIL_SMTP_GREETING_TIMEOUT_MS`         | A cap on waiting for the server's greeting (and for the STARTTLS upgrade) inside the setup budget above, in milliseconds. Default `30000`, equal to the setup budget and to the mail library's own, so it changes nothing unless set lower; accepted `1000` to `600000`; same fallback. Each of those waits gets the smaller of this cap and what is left of the setup budget, so the cap only matters when it is lower than `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`. A value you set above it has no effect, and the setup readiness checks warn about it; lowering only the connection timeout needs no greeting change. |
 | `EMAIL_SMTP_SOCKET_TIMEOUT_MS`           | How long an open mail connection may sit idle waiting for the server, in milliseconds. Default `120000` (the library's own is ten minutes); accepted `1000` to `600000`; same fallback. Together these keep a stuck send well inside the hour the recovery of a lost booking-bumped notice assumes. A socket timeout after the message body has been sent but before the server's final reply marks the send failed, and the email retry sends it again (for a message whose body is kept for retry), as with any transport error after sending, so the recipient can get it twice. |
-| `EMAIL_FROM`                             | Envelope / Return-Path sender address (bootstrap; must be a provider-verified SES address in production). The ONLY email-identity env var besides transport secrets — from display name, support address, and contact-form recipient are admin-managed DB-first (Admin > Email Messages). |
+| `EMAIL_FROM`                             | Envelope / Return-Path sender address (bootstrap; must be a provider-verified SES address in production). The ONLY email-identity env var besides transport secrets — from display name, support address, and contact-form recipient are admin-managed DB-first (Admin > Messages & email > Email Messages). |
 | `SES_SNS_TOPIC_ARN`                      | SNS topic ARN for SES bounce/complaint webhooks (required for full SES feedback handling when `USE_AWS_SES=true`).                                           |
 | `SES_SNS_ALLOW_UNSAFE_MISSING_TOPIC_ARN` | Local/dev escape hatch only; never enable for deployed SES feedback ingestion.                                                                               |
 | `SES_SNS_ALLOW_SIGNATURE_V1`             | Temporarily permit legacy SNS SignatureVersion 1 (SHA1). Default rejects v1; enable SignatureVersion 2 on the SNS topic and leave this unset in production.   |
@@ -2864,7 +2857,7 @@ is an adapter for its reports and an entry for its reply format
 A club sending through SMTP2GO, Mailgun, Postmark, SendGrid or Resend gets the
 same bounce and complaint handling as SES (#5520): set
 `EMAIL_RELAY_SERVICE` beside the `EMAIL_SERVER_*` settings, then connect the
-service's webhook on **Admin → Monitoring & Support → Email Deliverability**,
+service's webhook on **Admin → Help & system → Email Deliverability**,
 which shows the address to give the service and takes its secret. The secret
 is held in the encrypted credential store (namespace `mail-feedback`), entered
 by a Full Admin; it is never an environment variable. The step-by-step guide is
@@ -2933,7 +2926,7 @@ still blocked.
 A mail server other than SES reports a bounce by emailing a "delivery failed"
 message back to a mailbox. No environment variable covers this: a Full Admin
 names that mailbox (IMAP server, port, TLS or STARTTLS, user name, password,
-folder) under **Admin → System → Email deliverability → Bounce mailbox**, and
+folder) under **Admin → Help & system → Email Deliverability → Bounce mailbox**, and
 the `bounce-mailbox` job reads it every 30 minutes. The password is kept in the
 encrypted credential store (provider `bounce-mailbox`), so rotating the data
 encryption key or the auth secret it was stored under strands it, as it does
@@ -2972,7 +2965,7 @@ needs outbound HTTPS to the provider's token endpoint
 | `ADDY_API_KEY`    | Addy API key for server-side address search.    |
 | `ADDY_API_SECRET` | Addy API secret for server-side address search. |
 
-Address autocomplete is also controlled by Admin > Modules and defaults off.
+Address autocomplete is also controlled by Admin > Club settings > Modules and defaults off.
 The server-side `/api/address-autocomplete/**` proxy is unavailable while the
 module is disabled, before any Addy call can run. If the module is enabled but
 either Addy credential is missing, Admin Setup reports the module as blocked.
@@ -3028,7 +3021,7 @@ credentials remain build-time settings.
 | Variable                              | Description                                                                 |
 | ------------------------------------- | --------------------------------------------------------------------------- |
 | `CRON_ENABLED`                        | Enables scheduled jobs in a runtime. Blue/green web slots set this `false`. |
-| `CRON_LEADER_RUNTIME_STATUS_URL`      | Optional internal URL Admin > System Health uses to query the cron leader's runtime status (Compose defaults to the `app` service). |
+| `CRON_LEADER_RUNTIME_STATUS_URL`      | Optional internal URL Admin > Help & system > System Health uses to query the cron leader's runtime status (Compose defaults to the `app` service). |
 | `WAITLIST_OFFER_HOURS`                | Waitlist offer expiry window; defaults to 48 hours.                         |
 | `GROUP_SETTLEMENT_REAP_HOURS`         | Stale organiser-pays group settlement window; defaults to 48 hours (clamped to the group's check-in, 2-hour floor). |
 | `GROUP_CANCEL_RESUME_GRACE_MINUTES`   | Grace before the group-settlement-reaper resumes a crash-interrupted organiser-cancel cleanup (#1236); defaults to 15 minutes. |
@@ -3037,7 +3030,7 @@ credentials remain build-time settings.
 | `NODE_BUILD_OPTIONS`                  | Optional Node flags for `docker compose build` only, applied to `next build` as `NODE_OPTIONS` inside the builder stage, for both the `app` and the `migrate` image builds (#3824). Empty by default, which leaves Node's default heap ceiling (about a quarter of the machine's memory, up to about 4 GB). The build's type check needs about 4.6 GB (#5164), so unset or `--max-old-space-size=4096` can fail with "JavaScript heap out of memory" or "Failed to type check". Use `--max-old-space-size=8192`, the value CI builds with, on a machine with at least 8 GB free for the build; with less, deploy a published image instead (`APP_IMAGE`). Does NOT affect the running container. |
 | `BACKUP_CRON_SCHEDULE`                | Cron expression for the nightly backup schedule (cron-leader timing).       |
 | `BACKUP_LOCAL_HOST_DIR`               | Host directory bind-mounted into the app container for local database backups. Used only by `docker-compose.yml`; empty uses the `backup_data` named volume instead. Must be owned by uid 1001. |
-| `BACKUP_LOCAL_DIR`                    | Path **inside the container** that mount lands on (default `/backups`). What the app writes to, and the value `/admin/backups` pre-fills. A path saved on that page overrides it. |
+| `BACKUP_LOCAL_DIR`                    | Path **inside the container** that mount lands on (default `/backups`). What the app writes to, and the value `/admin/system/backups` pre-fills. A path saved on that page overrides it. |
 | `ADMIN_ALERT_SPOOL_DIR`               | Where an owed admin alert is kept while the database refuses it, until the payments cron moves it in (#5297). Compose sets `/admin-alert-spool`, the `admin_alert_spool` volume every app container shares. Unset: `.admin-alert-spool` under the working directory. A bare install sets a durable directory the app user owns, the same for every process. |
 | `AUDIT_ARCHIVE_DATABASE_URL`          | Preferred optional archive database for audit retention.                    |
 | `AUDIT_LOG_ARCHIVE_DATABASE_URL`      | Backward-compatible archive database alias.                                 |
@@ -3048,10 +3041,10 @@ credentials remain build-time settings.
 > **Backups are configured in-app, not by environment (#2095).** The S3 bucket,
 > region, access key/secret, retention window, restore-validation shadow
 > database URL, and the enabled switch all live in the encrypted
-> `IntegrationCredential` store and are managed at **Admin →
-> Monitoring & Support → Database Backups**. First-time setup uses the guided
-> wizard (**Admin → Integrations → Backup Setup**, `/admin/backups/setup` — S3 credentials → destination → nightly schedule → a
-> real verification run); the flat page (`/admin/backups`) is the post-setup
+> `IntegrationCredential` store and are managed at
+> **Admin → Help & system → Database Backups**. First-time setup uses the guided
+> wizard (**Admin → Help & system → Backup Setup**, `/admin/system/backups/setup` — S3 credentials → destination → nightly schedule → a
+> real verification run); the flat page (`/admin/system/backups`) is the post-setup
 > editing surface. The legacy `BACKUP_ENABLED`,
 > `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`,
 > `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_RETENTION_DAYS`, and

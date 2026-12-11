@@ -91,7 +91,7 @@ so it is idempotent and a concurrent admin resolve simply wins.
 Member merge, account deletion and the member detail display all read one predicate
 for this — `findMemberContactChangeMergeBlocker` — so a refused member can never
 render as clean. The refusals name the blocking operation id and point at
-Admin → Xero → Operations; the member detail Xero panel discloses the same
+Admin → Finance → Xero Sync → Operations; the member detail Xero panel discloses the same
 operation even when the member IS linked, which is precisely the case that used to
 read clean while both lifecycle operations refused them.
 
@@ -5484,8 +5484,8 @@ once, by card, and Xero is told about the payment without a second invoice.
   colour: it would not know these requests.
 - **Bank transfer.** The request email can offer a bank transfer beside the card
   (`credit-release-bank-transfer.ts`). The app holds no account details: the club writes
-  them in the `paymentRequest.bankTransfer.instructions` booking message (Admin > Booking
-  messages) and the email quotes the booking's Xero invoice number as the reference. It is
+  them in the `paymentRequest.bankTransfer.instructions` booking message (Admin > Messages & email > Booking
+  Messages) and the email quotes the booking's Xero invoice number as the reference. It is
   offered only when the request is all released credit and equals what Xero shows the
   invoice still owing as the email is built, so a transfer of it clears the invoice; with no
   details written, on a request an edit was merged into, or for any other amount, the email

@@ -180,7 +180,7 @@ flowchart TD
   changes all record there. The system entry therefore does report, behind
   `support:view` alone, **that** such an action occurred: an action code, a severity,
   an entity *type* and an instant, and nothing else. That is not an escalation.
-  `support` is already the area that governs Admin > Audit Log and
+  `support` is already the area that governs Admin > Help & system > Audit Log and
   `/api/admin/audit-log`, where the same administrator reads those same rows in full,
   with the summary, the details, the metadata and the IP address this projection
   withholds — so the correlation channel is at every point at least as strict as the

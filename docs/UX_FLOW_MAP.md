@@ -9,19 +9,23 @@ This map does not redefine booking, payment or membership rules.
 ## Find an area
 
 - [Public and member screens](#public-and-member-screens)
-- [Admin overview](#admin-overview)
-- [Bookings](#admin-bookings)
-- [Membership](#admin-membership)
-- [Lodge operations](#admin-lodge)
-- [Finance and integrations](#admin-finance)
-- [Content and appearance](#admin-content)
-- [Support and setup](#admin-support)
+- [Admin: Home](#admin-home)
+- [Admin: Bookings](#admin-bookings)
+- [Admin: Fees & booking rules](#admin-fees--booking-rules)
+- [Admin: Finance](#admin-finance)
+- [Admin: Members](#admin-members)
+- [Admin: Lodge](#admin-lodge)
+- [Admin: Website](#admin-website)
+- [Admin: Messages & email](#admin-messages--email)
+- [Admin: Help & system](#admin-help--system)
+- [Admin: Club settings](#admin-club-settings)
 - [Shared screen patterns](#shared-screen-patterns)
 
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
-section below.
-The sidebar can group these screens differently; the route and linked guide
-identify the destination.
+section below. Admin screens are grouped by hub, in menu order, and each
+`Screen:` gives the hub address; the old address (`/admin/members`) still
+opens the page. A hub landing lists the hub's pages the officer can already
+open, each with its queue count; it is Not Found while the hubs switch is off.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,
@@ -164,17 +168,7 @@ Journey: When enabled, open Order food from the dashboard, choose the lodge (onl
 
 [Guide](guides/food-orders.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-## Admin overview
-
-### AI Diagnostics deployment and operator guide — ai-diagnostics
-
-Screen: `/admin/ai-diagnostics`.
-
-Shows: Access, provisioning, deployment and "Where your data goes".
-
-Journey: Inspect diagnostic access and follow the deployment guide to provision it.
-
-[Guide](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+## Admin: Home
 
 ### Admin Dashboard — dashboard
 
@@ -186,141 +180,39 @@ Journey: Scan attention cards, follow a queue, or use a quick action to open its
 
 [Guide](guides/dashboard.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Testing — testing
-
-Screen: `/admin/testing`.
-
-Shows: A development-only error-boundary probe.
-
-Journey: Developer-only route-error probe; production returns Not Found. It is not an officer journey.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
+## Admin: Bookings
 
 ### Bookings — booking-desk
 
 Screen: `/admin/booking-desk`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Shows: The hub landing.
 
 [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Fees & booking rules — rules
+### Bookings — bookings
 
-Screen: `/admin/rules`.
+Screen: `/admin/booking-desk/bookings`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count.
+Shows: A filterable booking list and calendar with status pills; booking detail holds the stay, party, status and next actions.
 
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Journey: Filter the list, open a booking, and inspect its dates, guests and status before acting.
 
-[History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/bookings.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Finance — finance
+### Booking Requests — booking-requests
 
-Screen: `/admin/finance`.
+Screen: `/admin/booking-desk/booking-requests`.
 
-Shows: Pages in this hub the officer can already open, each with its queue count. The Finance link in the top bar opens the separate finance workspace (`/finance`).
+Shows: Four request queue tabs, each with its pending count across every page, and request details with their current status and actions. Each queue pages 25 rows with a "Showing 1–25 of 40" total line; pending filters list the oldest first (INV-OPS-020). A deep link to one booking or request pins it above the page when it is elsewhere.
 
-Journey: Open a listed page. Not Found while the hubs switch is off.
+Journey: Open on the first tab with pending work (Approvals when none), open a request, inspect the proposed stay, and use its available actions.
 
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Members — membership
-
-Screen: `/admin/membership`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Lodge — lodge-ops
-
-Screen: `/admin/lodge-ops`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Website — website
-
-Screen: `/admin/website`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Messages & email — messages
-
-Screen: `/admin/messages`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Help & system — system
-
-Screen: `/admin/system`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Club settings — settings
-
-Screen: `/admin/settings`.
-
-Shows: Pages in this hub the officer can already open, each with its queue count.
-
-Journey: Open a listed page. Not Found while the hubs switch is off.
-
-[History](UX_FLOW_HISTORY.md#journey-inventory)
-
-## Admin bookings
-
-### Age Groups — age-tier-settings
-
-Screen: `/admin/age-tier-settings`.
-
-Shows: Age-tier labels, boundaries and guest eligibility settings.
-
-Journey: Review age boundaries and labels before changing how guests are classified.
-
-[Guide](guides/age-tier-settings.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Bed Allocation — bed-allocation
-
-Screen: `/admin/bed-allocation`.
-
-Shows: A lodge-and-night board of guests, rooms, beds and allocation state.
-
-Journey: Choose lodge and nights, inspect guests and beds, preview moves or removals, then apply.
-
-[Guide](guides/bed-allocation.md) · [History](UX_FLOW_HISTORY.md#reviewed-bed-allocation-moves-2595)
-
-### Book on Behalf — book
-
-Screen: `/admin/book`.
-
-Shows: The booking wizard with an officer-selected booking owner.
-
-Journey: Choose a member, lodge, dates and guests; review the booking before submitting.
-
-[Guide](guides/book.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Booking Requests — booking-approvals
 
-Screen: `/admin/booking-approvals`.
+Screen: `/admin/booking-desk/booking-approvals`.
 
 Shows: A redirect into the shared request queue’s Approvals tab.
 
@@ -330,7 +222,7 @@ Journey: Follow the redirect into the Approvals tab of Booking Requests.
 
 ### Booking Requests — booking-change-requests
 
-Screen: `/admin/booking-change-requests`.
+Screen: `/admin/booking-desk/booking-change-requests`.
 
 Shows: A redirect into the shared request queue’s Changes tab.
 
@@ -338,9 +230,109 @@ Journey: Follow the redirect into the Changes tab of Booking Requests.
 
 [Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Book on Behalf — book
+
+Screen: `/admin/booking-desk/book`.
+
+Shows: The booking wizard with an officer-selected booking owner.
+
+Journey: Choose a member, lodge, dates and guests; review the booking before submitting.
+
+[Guide](guides/book.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Import Paid Bookings — booking-import
+
+Screen: `/admin/booking-desk/booking-import`.
+
+Shows: Import batches and their totals; each batch's page has Reverse batch.
+
+Journey: Upload, map columns, check the preview's totals, then Import.
+
+[Guide](guides/moving-in.md#7-future-bookings-import-prepaid-stays)
+
+### Bed Allocation — bed-allocation
+
+Screen: `/admin/booking-desk/bed-allocation`.
+
+Shows: A lodge-and-night board of guests, rooms, beds and allocation state.
+
+Journey: Choose lodge and nights, inspect guests and beds, preview moves or removals, then apply.
+
+[Guide](guides/bed-allocation.md) · [History](UX_FLOW_HISTORY.md#reviewed-bed-allocation-moves-2595)
+
+### Waitlist — waitlist
+
+Screen: `/admin/booking-desk/waitlist`.
+
+Shows: Queued bookings, offers and their status.
+
+Journey: Inspect queued stays and offers, open the booking, and use the available queue actions.
+
+[Guide](guides/waitlist.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+## Admin: Fees & booking rules
+
+### Fees & booking rules — rules
+
+Screen: `/admin/rules`.
+
+Shows: The hub landing.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Fees — fees
+
+Screen: `/admin/rules/fees`.
+
+Shows: Consolidated fee sections with their own permission requirements.
+
+Journey: Review the relevant fee section; stage changes using its permission controls.
+
+[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Fees — fee-configuration
+
+Screen: `/admin/rules/fee-configuration`.
+
+Shows: A redirect to the shared fee editor.
+
+Journey: Follow the redirect to the consolidated Fees screen.
+
+[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Seasons — seasons
+
+Screen: `/admin/rules/seasons`.
+
+Shows: Season date ranges and lodge rates.
+
+Journey: Choose a lodge and season, inspect dates and rates, and stage changes.
+
+[Guide](guides/seasons.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Age Groups — age-tier-settings
+
+Screen: `/admin/rules/age-tier-settings`.
+
+Shows: Age-tier labels, boundaries and guest eligibility settings.
+
+Journey: Review age boundaries and labels before changing how guests are classified.
+
+[Guide](guides/age-tier-settings.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Promo Codes — promo-codes
+
+Screen: `/admin/rules/promo-codes`.
+
+Shows: Promotion codes, validity windows and redemption limits.
+
+Journey: Inspect a promotion’s dates and limits before creating or editing a code.
+
+[Guide](guides/promo-codes.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ### Booking Policies — booking-policies
 
-Screen: `/admin/booking-policies`.
+Screen: `/admin/rules/booking-policies`.
 
 The Cancellation section includes club-wide reminder and policy-exception hold
 timings. Choose Edit, adjust days, then Save or Cancel; existing requests keep
@@ -352,29 +344,9 @@ Journey: Review booking rules and cancellation policies before staging a change.
 
 [Guide](guides/booking-policies.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Booking Requests — booking-requests
-
-Screen: `/admin/booking-requests`.
-
-Shows: Four request queue tabs, each with its pending count across every page, and request details with their current status and actions. Each queue pages 25 rows with a "Showing 1–25 of 40" total line; pending filters list the oldest first (INV-OPS-020). A deep link to one booking or request pins it above the page when it is elsewhere.
-
-Journey: Open on the first tab with pending work (Approvals when none), open a request, inspect the proposed stay, and use its available actions.
-
-[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Bookings — bookings
-
-Screen: `/admin/bookings`.
-
-Shows: A filterable booking list and calendar with status pills; booking detail holds the stay, party, status and next actions.
-
-Journey: Filter the list, open a booking, and inspect its dates, guests and status before acting.
-
-[Guide](guides/bookings.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
 ### Bookings Setup — bookings-setup
 
-Screen: `/admin/bookings-setup`.
+Screen: `/admin/rules/bookings-setup`.
 
 Merged in (#4796): `/admin/setup/booking-rules` redirects here.
 
@@ -384,111 +356,141 @@ Journey: Open the relevant setup card for policies, seasons, age groups, promo c
 
 [Guide](guides/bookings-setup.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Fees — fees
+## Admin: Finance
 
-Screen: `/admin/fees`.
+### Finance — finance
 
-Shows: Consolidated fee sections with their own permission requirements.
+Screen: `/admin/finance`.
 
-Journey: Review the relevant fee section; stage changes using its permission controls.
+Shows: The hub landing. The Finance link in the top bar opens the separate finance workspace (`/finance`).
 
-[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Import Paid Bookings — booking-import
+### Payments — payments
 
-Screen: `/admin/booking-import`.
+Screen: `/admin/finance/payments`.
 
-Shows: Import batches and their totals; each batch's page has Reverse batch.
+Shows: Payment records, statuses and links to related bookings.
 
-Journey: Upload, map columns, check the preview's totals, then Import.
+Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`). A cancelled imported booking's refund also offers **Give as account credit** (#5005, `INV-PAY-165`).
 
-[Guide](guides/moving-in.md#7-future-bookings-import-prepaid-stays)
+[Guide](guides/payments.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Promo Codes — promo-codes
+### Internet Banking — internet-banking
 
-Screen: `/admin/promo-codes`.
+Screen: `/admin/finance/internet-banking`.
 
-Shows: Promotion codes, validity windows and redemption limits.
+Shows: Bank-payment instructions and configuration.
 
-Journey: Inspect a promotion’s dates and limits before creating or editing a code.
+Journey: Review bank-payment configuration and the instructions members will see.
 
-[Guide](guides/promo-codes.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/internet-banking.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Seasons — seasons
+### Refunds & Credits — refund-requests
 
-Screen: `/admin/seasons`.
+Screen: `/admin/finance/refund-requests`.
 
-Shows: Season date ranges and lodge rates.
+Shows: Refund requests with booking context and decision controls, paged 25 rows with a total line (INV-OPS-020). A credit approval shows the account the requester chose.
 
-Journey: Choose a lodge and season, inspect dates and rates, and stage changes.
+Journey: Open a request, inspect the booking and amounts, then use the permitted decision action.
 
-[Guide](guides/seasons.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/refund-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Waitlist — waitlist
+### Subscriptions — subscriptions
 
-Screen: `/admin/waitlist`.
+Screen: `/admin/finance/subscriptions`.
 
-Shows: Queued bookings, offers and their status.
+Shows: Subscription billing records and statuses.
 
-Journey: Inspect queued stays and offers, open the booking, and use the available queue actions.
+Journey: Filter subscription records and open the member or billing record for details.
 
-[Guide](guides/waitlist.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/subscriptions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-## Admin membership
+### Reports — reports
 
-### Committee — committee
+Screen: `/admin/finance/reports`.
 
-Screen: `/admin/committee`.
+Shows: Financial summaries, period filters and exports.
 
-Shows: Committee roles and assignments, with role and assignment editors.
+Journey: Choose a report, set the period and filters, then inspect or export the result.
 
-Journey: Inspect assignments; open Add or Edit Role and save the validated form.
+[Guide](guides/reports.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/committee.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+### GST — gst
 
-### Communications — communications
+Screen: `/admin/finance/gst`.
 
-Screen: `/admin/communications`.
+Shows: GST periods, return records, and Stripe fee GST.
 
-Shows: Member communication composition and audience selection.
+Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
 
-Journey: Choose recipients, choose the kind of message (club notice or club newsletter; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject; confirm to send. Send history pages 25 sends, newest first (INV-OPS-020).
+[Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/communications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+### Xero Sync — xero
 
-### Message Board — message-board
+Screen: `/admin/finance/xero`.
 
-Screen: `/admin/message-board`.
+Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), tax category mapping, accounting operations and failure details.
 
-Shows: Club messages, moderation controls and sharing problems.
+Journey: Inspect connection and operations status; open a failed item to follow its documented recovery.
 
-Journey: Read club posts and use the moderation actions their role allows.
+[Guide](guides/xero.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/message-board.md) · [History](UX_FLOW_HISTORY.md#club-message-board-2994-epic-2992)
+### Xero Unallocated Payments — xero
 
-### Member notices — notices
+Screen: `/admin/finance/xero/unallocated-payments`.
 
-Screen: `/admin/notices`.
+Shows: overpayments and prepayments with balance, member and contact link; failures; mismatches (#5204).
 
-Shows: Member notices, audiences and visibility controls.
+Journey: Read the list; finance edit refreshes, or converts one to credit for approval.
 
-Journey: Choose an audience, compose a notice, and review its visibility before publishing.
+[Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/member-notices.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+## Admin: Members
 
-### Deletion Requests — deletion-requests
+### Members — membership
 
-Screen: `/admin/deletion-requests`.
+Screen: `/admin/membership`.
 
-Shows: Pending account-deletion requests and their review details.
+Shows: The hub landing.
 
-Journey: Inspect a request and its member record before resolving it.
+[History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/deletion-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+### Members — members
+
+Screen: `/admin/membership/members`.
+
+Shows: A searchable member list and individual membership records.
+
+Journey: Search, filter or bulk-select members, open a profile, and use its permitted actions. From a profile's Lifecycle & Deletion section, a Full Admin downloads subject access reports (that member, anyone by email, a non-member guest by name) and unarchives an archived member (#5540). Merge preview and execution failures take focus and scroll into view.
+
+[Guide](guides/members.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Applications — member-applications
+
+Screen: `/admin/membership/member-applications`.
+
+Shows: Applications, nomination progress and officer decisions. The list pages 25 rows with a "Showing 1–25 of 40" total line; Pending admin lists the oldest first (INV-OPS-020).
+
+Journey: Review an application and its nominations, then approve or reject. Action failures take focus and scroll into view; successes are announced and brought into view.
+
+[Guide](guides/member-applications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Cancellation Requests — membership-cancellations
+
+Screen: `/admin/membership/membership-cancellations`.
+
+Merged in (#4796): a Requests tab and a Settings tab (`?tab=settings`); `/admin/membership-cancellation` and `/admin/setup/cancellation` redirect to the Settings tab.
+
+Shows: The membership cancellation and archive review queues, each paged 25 rows with its own total line (INV-OPS-020); on the Settings tab, the cancellation copy and Xero handling.
+
+Journey: Open a cancellation request and review its consequences before deciding it; or open Settings, from here or from Notifications & Email, to change the cancellation wording.
+
+[Guide](guides/membership-cancellations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Family Groups — family-groups
 
-Screen: `/admin/family-groups`.
+Screen: `/admin/membership/family-groups`.
 
 Merged in (#4796): a Groups tab and a Suggestions tab (`?tab=suggestions`); `/admin/family-suggestions` redirects to the Suggestions tab.
 
@@ -500,7 +502,7 @@ Journey: Find a family, open its members, and review billing and relationship ch
 
 ### Induction — induction
 
-Screen: `/admin/induction`.
+Screen: `/admin/membership/induction`.
 
 Shows: Member induction records and checklist progress.
 
@@ -508,61 +510,29 @@ Journey: Inspect member induction progress and open the relevant checklist.
 
 [Guide](guides/induction.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Lockers — lockers
+### Deletion Requests — deletion-requests
 
-Screen: `/admin/lockers`.
+Screen: `/admin/membership/deletion-requests`.
 
-Shows: Lodge-scoped lockers, assignments and availability.
+Shows: Pending account-deletion requests and their review details.
 
-Journey: Choose a lodge, inspect lockers and assignments, and manage the selected locker.
+Journey: Inspect a request and its member record before resolving it.
 
-[Guide](guides/lockers.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/deletion-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Applications — member-applications
+### Committee — committee
 
-Screen: `/admin/member-applications`.
+Screen: `/admin/membership/committee`.
 
-Shows: Applications, nomination progress and officer decisions. The list pages 25 rows with a "Showing 1–25 of 40" total line; Pending admin lists the oldest first (INV-OPS-020).
+Shows: Committee roles and assignments, with role and assignment editors.
 
-Journey: Review an application and its nominations, then approve or reject. Action failures take focus and scroll into view; successes are announced and brought into view.
+Journey: Inspect assignments; open Add or Edit Role and save the validated form.
 
-[Guide](guides/member-applications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Member Fields — member-fields
-
-Screen: `/admin/member-fields`.
-
-Shows: The club’s configurable member-field definitions.
-
-Journey: Review the member fields collected by the club before changing their configuration.
-
-[Guide](guides/member-fields.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Members — members
-
-Screen: `/admin/members`.
-
-Shows: A searchable member list and individual membership records.
-
-Journey: Search, filter or bulk-select members, open a profile, and use its permitted actions. From a profile's Lifecycle & Deletion section, a Full Admin downloads subject access reports (that member, anyone by email, a non-member guest by name) and unarchives an archived member (#5540). Merge preview and execution failures take focus and scroll into view.
-
-[Guide](guides/members.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Cancellation Requests — membership-cancellations
-
-Screen: `/admin/membership-cancellations`.
-
-Merged in (#4796): a Requests tab and a Settings tab (`?tab=settings`); `/admin/membership-cancellation` and `/admin/setup/cancellation` redirect to the Settings tab.
-
-Shows: The membership cancellation and archive review queues, each paged 25 rows with its own total line (INV-OPS-020); on the Settings tab, the cancellation copy and Xero handling.
-
-Journey: Open a cancellation request and review its consequences before deciding it; or open Settings, from here or from Notifications & Email, to change the cancellation wording.
-
-[Guide](guides/membership-cancellations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/committee.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Membership & Members setup — membership-setup
 
-Screen: `/admin/membership-setup`.
+Screen: `/admin/membership/membership-setup`.
 
 Shows: Cards linking to membership configuration.
 
@@ -572,7 +542,7 @@ Journey: Open the appropriate membership configuration card.
 
 ### Membership Types — membership-types
 
-Screen: `/admin/membership-types`.
+Screen: `/admin/membership/membership-types`.
 
 Shows: Membership types and their eligibility and billing configuration.
 
@@ -580,19 +550,19 @@ Journey: Inspect a type, its eligibility and subscription settings before saving
 
 [Guide](guides/membership-types.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Subscription Categories — subscription-categories
+### Member Fields — member-fields
 
-Screen: `/admin/subscription-categories`.
+Screen: `/admin/membership/member-fields`.
 
-Shows: Subscription categories and their fee, the second billing axis alongside membership type.
+Shows: The club’s configurable member-field definitions.
 
-Journey: Create or edit a category and its flat fee, then assign members from their profile.
+Journey: Review the member fields collected by the club before changing their configuration.
 
-[Guide](guides/subscription-categories.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/member-fields.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Subscription Lockout — subscription-lockout
 
-Screen: `/admin/subscription-lockout`.
+Screen: `/admin/membership/subscription-lockout`.
 
 Shows: Lapsed-subscription rules, notifications, liability rule.
 
@@ -600,71 +570,29 @@ Journey: Review rules; preview a liability rule before saving.
 
 [Guide](guides/subscription-lockout.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-## Admin lodge
+### Subscription Categories — subscription-categories
 
-### Events Calendar — calendar
+Screen: `/admin/membership/subscription-categories`.
 
-Screen: `/admin/calendar`.
+Shows: Subscription categories and their fee, the second billing axis alongside membership type.
 
-Shows: Club events and the controls for managing them.
+Journey: Create or edit a category and its flat fee, then assign members from their profile.
 
-Journey: Choose a date range, inspect events, and open an event to manage it. A work party's entries show to members only and open read-only, with a link to Work Parties, where they are changed.
+[Guide](guides/subscription-categories.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/calendar.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+## Admin: Lodge
 
-### Chores — chores
+### Lodge — lodge-ops
 
-Screen: `/admin/chores`.
+Screen: `/admin/lodge-ops`.
 
-Shows: The selected lodge’s chore inventory.
+Shows: The hub landing.
 
-Journey: Choose a lodge, inspect its chore list, and stage chore changes.
-
-[Guide](guides/chores.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Lobby Display — display
-
-Screen: `/admin/display`.
-
-Shows: The lobby-display hub, device management, templates, layouts and previews.
-
-Journey: Open Display Devices, Display Builder, Display Layouts, Display Templates or Display Reference from the display hub.
-
-[Guide](guides/display.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Hut Leaders — hut-leaders
-
-Screen: `/admin/hut-leaders`.
-
-Shows: Lodge-night leadership assignments and coverage.
-
-Journey: Choose lodge and nights, inspect cover, and manage eligible assignments.
-
-[Guide](guides/hut-leaders.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Lodge Kiosk — lodge
-
-Screen: `/admin/lodge`.
-
-Shows: Lodge operational settings and kiosk entry points.
-
-Journey: Inspect lodge operations and open the kiosk or related operational screen.
-
-[Guide](guides/lodge.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Lodge Instructions — lodge-instructions
-
-Screen: `/admin/lodge-instructions`.
-
-Shows: Lodge instructions and supported content tokens.
-
-Journey: Choose lodge content, preview the instructions, and save staged wording.
-
-[Guide](guides/lodge-instructions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Lodges — lodges
 
-Screen: `/admin/lodges`.
+Screen: `/admin/lodge-ops/lodges`.
 
 Shows: The lodge list and each lodge’s settings and feature controls.
 
@@ -672,9 +600,79 @@ Journey: Choose a lodge, open its settings, and manage only that lodge’s confi
 
 [Guide](guides/lodges.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Rooms & Beds — rooms-beds
+
+Screen: `/admin/lodge-ops/rooms-beds`.
+
+Shows: Lodge-specific rooms and beds, plus allocation preferences.
+
+Journey: Choose a lodge, manage its room and bed inventory, and stage allocation preferences.
+
+[Guide](guides/rooms-beds.md) · [History](UX_FLOW_HISTORY.md#bed-allocation-preferences-2593-relocated-2937)
+
+### Lodge Kiosk — lodge
+
+Screen: `/admin/lodge-ops/lodge`.
+
+Shows: Lodge operational settings and kiosk entry points.
+
+Journey: Inspect lodge operations and open the kiosk or related operational screen.
+
+[Guide](guides/lodge.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Hut Leaders — hut-leaders
+
+Screen: `/admin/lodge-ops/hut-leaders`.
+
+Shows: Lodge-night leadership assignments and coverage.
+
+Journey: Choose lodge and nights, inspect cover, and manage eligible assignments.
+
+[Guide](guides/hut-leaders.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Chore Roster — roster
+
+Screen: `/admin/lodge-ops/roster`.
+
+Shows: A day roster including arrivals, departures and staged chore assignments.
+
+Journey: Choose a lodge and day, inspect arrivals and departures, stage roster edits, then save or cancel.
+
+[Guide](guides/roster.md) · [History](UX_FLOW_HISTORY.md#whole-roster-staged-editing-2586)
+
+### Chores — chores
+
+Screen: `/admin/lodge-ops/chores`.
+
+Shows: The selected lodge’s chore inventory.
+
+Journey: Choose a lodge, inspect its chore list, and stage chore changes.
+
+[Guide](guides/chores.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Work Parties — work-parties
+
+Screen: `/admin/lodge-ops/work-parties`.
+
+Shows: Work-party dates, participation and attendance, and whether each is on the Events Calendar.
+
+Journey: Inspect a work party, its participants and attendance before recording changes. Creating one adds it to the Events Calendar when that module is on; Add to calendar puts an older one there, says so in a status line that takes focus, and goes.
+
+[Guide](guides/work-parties.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Lodge Instructions — lodge-instructions
+
+Screen: `/admin/lodge-ops/lodge-instructions`.
+
+Shows: Lodge instructions and supported content tokens.
+
+Journey: Choose lodge content, preview the instructions, and save staged wording.
+
+[Guide](guides/lodge-instructions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ### Lodge Maintenance — maintenance-reports
 
-Screen: `/admin/maintenance-reports`.
+Screen: `/admin/lodge-ops/maintenance-reports`.
 
 Shows: Lodge faults, their descriptions and resolution state. Pages 25 reports; Open and In progress list the oldest first (INV-OPS-020).
 
@@ -684,7 +682,7 @@ Journey: Filter faults by lodge and status, inspect a report, then record the ne
 
 ### Food Orders — food-orders
 
-Screen: `/admin/food-orders`.
+Screen: `/admin/lodge-ops/food-orders`.
 
 Shows: The food officer email orders go to and the officer label.
 
@@ -692,213 +690,79 @@ Journey: Edit, change the address or label, then save or cancel.
 
 [Guide](guides/food-orders.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Rooms & Beds — rooms-beds
+### Lobby Display — display
 
-Screen: `/admin/rooms-beds`.
+Screen: `/admin/lodge-ops/display`.
 
-Shows: Lodge-specific rooms and beds, plus allocation preferences.
+Shows: The lobby-display hub, device management, templates, layouts and previews.
 
-Journey: Choose a lodge, manage its room and bed inventory, and stage allocation preferences.
+Journey: Open Display Devices, Display Builder, Display Layouts, Display Templates or Display Reference from the display hub.
 
-[Guide](guides/rooms-beds.md) · [History](UX_FLOW_HISTORY.md#bed-allocation-preferences-2593-relocated-2937)
+[Guide](guides/display.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Chore Roster — roster
+### Lockers — lockers
 
-Screen: `/admin/roster`.
+Screen: `/admin/lodge-ops/lockers`.
 
-Shows: A day roster including arrivals, departures and staged chore assignments.
+Shows: Lodge-scoped lockers, assignments and availability.
 
-Journey: Choose a lodge and day, inspect arrivals and departures, stage roster edits, then save or cancel.
+Journey: Choose a lodge, inspect lockers and assignments, and manage the selected locker.
 
-[Guide](guides/roster.md) · [History](UX_FLOW_HISTORY.md#whole-roster-staged-editing-2586)
+[Guide](guides/lockers.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Work Parties — work-parties
+### Events Calendar — calendar
 
-Screen: `/admin/work-parties`.
+Screen: `/admin/lodge-ops/calendar`.
 
-Shows: Work-party dates, participation and attendance, and whether each is on the Events Calendar.
+Shows: Club events and the controls for managing them.
 
-Journey: Inspect a work party, its participants and attendance before recording changes. Creating one adds it to the Events Calendar when that module is on; Add to calendar puts an older one there, says so in a status line that takes focus, and goes.
-
-[Guide](guides/work-parties.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-## Admin finance
-
-### Integrations — alpine-server
-
-Screen: `/admin/alpine-server`.
-
-Shows: Central-server registration and synchronisation status.
-
-Journey: Review the central-server connection and its synchronisation state.
-
-[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Fees — fee-configuration
-
-Screen: `/admin/fee-configuration`.
-
-Shows: A redirect to the shared fee editor.
-
-Journey: Follow the redirect to the consolidated Fees screen.
-
-[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Integrations — google
-
-Screen: `/admin/google`.
-
-Shows: The Google sign-in setup wizard and connection verification.
-
-Journey: Open the setup wizard, verify the sign-in credentials, and review connection status.
-
-[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Integrations — integrations
-
-Screen: `/admin/integrations`.
-
-Shows: Provider connection cards and setup links.
-
-Journey: Inspect provider cards and open the appropriate setup or status screen.
-
-[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Internet Banking — internet-banking
-
-Screen: `/admin/internet-banking`.
-
-Shows: Bank-payment instructions and configuration.
-
-Journey: Review bank-payment configuration and the instructions members will see.
-
-[Guide](guides/internet-banking.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Payments — payments
-
-Screen: `/admin/payments`.
-
-Shows: Payment records, statuses and links to related bookings.
-
-Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`). A cancelled imported booking's refund also offers **Give as account credit** (#5005, `INV-PAY-165`).
-
-[Guide](guides/payments.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Refunds & Credits — refund-requests
-
-Screen: `/admin/refund-requests`.
-
-Shows: Refund requests with booking context and decision controls, paged 25 rows with a total line (INV-OPS-020). A credit approval shows the account the requester chose.
-
-Journey: Open a request, inspect the booking and amounts, then use the permitted decision action.
-
-[Guide](guides/refund-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Reports — reports
-
-Screen: `/admin/reports`.
-
-Shows: Financial summaries, period filters and exports.
-
-Journey: Choose a report, set the period and filters, then inspect or export the result.
-
-[Guide](guides/reports.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Integrations — stripe
-
-Screen: `/admin/stripe`.
-
-Shows: The Stripe setup wizard and its verification results.
-
-Journey: Open the setup wizard, review each connection step, and verify status.
-
-[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Subscriptions — subscriptions
-
-Screen: `/admin/subscriptions`.
-
-Shows: Subscription billing records and statuses.
-
-Journey: Filter subscription records and open the member or billing record for details.
-
-[Guide](guides/subscriptions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Events Calendar — video-meetings
-
-Screen: `/admin/video-meetings`.
-
-Shows: Calendar-linked video meeting controls.
-
-Journey: Open the linked calendar event and join or manage its video meeting.
+Journey: Choose a date range, inspect events, and open an event to manage it. A work party's entries show to members only and open read-only, with a link to Work Parties, where they are changed.
 
 [Guide](guides/calendar.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### GST — gst
+## Admin: Website
 
-Screen: `/admin/gst`.
+### Website — website
 
-Shows: GST periods, return records, and Stripe fee GST.
+Screen: `/admin/website`.
 
-Journey: A Full Admin adds, edits or deletes a period and sets Stripe fee GST.
+Shows: The hub landing.
 
-[Guide](guides/gst.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Xero Sync — xero
-
-Screen: `/admin/xero`.
-
-Shows: Connection setup, the health snapshot (including credit used in Xero outside the app), tax category mapping, accounting operations and failure details.
-
-Journey: Inspect connection and operations status; open a failed item to follow its documented recovery.
-
-[Guide](guides/xero.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Xero Unallocated Payments — xero
-
-Screen: `/admin/xero/unallocated-payments`.
-
-Shows: overpayments and prepayments with balance, member and contact link; failures; mismatches (#5204).
-
-Journey: Read the list; finance edit refreshes, or converts one to credit for approval.
-
-[Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-## Admin content
+[History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Site Appearance & Content — appearance
 
-Screen: `/admin/appearance`.
+Screen: `/admin/website/appearance`.
 
-Shows: Theme presets and links to club identity controls. The Club Identity sub-page (`/admin/appearance/identity`) also holds **Where members' data is held**, the hosting provider and data location the `{{data-hosting}}` token publishes.
+Shows: Theme presets and links to club identity controls. The Club Identity sub-page (`/admin/website/appearance/identity`) also holds **Where members' data is held**, the hosting provider and data location the `{{data-hosting}}` token publishes.
 
 Journey: Choose a preset or open the identity editor; preview before saving.
 
 [Guide](guides/appearance.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Image Manager — image-manager
+### Site Style — site-style
 
-Screen: `/admin/image-manager`.
+Screen: `/admin/website/site-style`.
 
-Shows: Reusable content images and upload controls.
+Shows: Theme settings and their preview.
 
-Journey: Browse images, upload an asset, and select it for the intended content.
+Journey: Preview the theme settings and save the staged appearance.
 
-[Guide](guides/image-manager.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/site-style.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Mountain Conditions — mountain-conditions
+### Site Content — site-content
 
-Screen: `/admin/mountain-conditions`.
+Screen: `/admin/website/site-content`.
 
-Shows: The conditions content displayed on the public site.
+Shows: Links to public content editors.
 
-Journey: Inspect the public conditions content, stage an update, and publish it.
+Journey: Open the relevant public-content editor from the hub.
 
-[Guide](guides/mountain-conditions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/site-content.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### Page Content — page-content
 
-Screen: `/admin/page-content`.
+Screen: `/admin/website/page-content`.
 
 Shows: Editable public pages and supported authoritative tokens.
 
@@ -908,7 +772,7 @@ Journey: Choose a public page, edit supported content and tokens, then preview a
 
 ### Site Banners — site-banners
 
-Screen: `/admin/site-banners`.
+Screen: `/admin/website/site-banners`.
 
 Shows: Public banner text and visibility settings.
 
@@ -916,147 +780,79 @@ Journey: Choose banner content and visibility, preview it, then save.
 
 [Guide](guides/site-banners.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Site Content — site-content
+### Image Manager — image-manager
 
-Screen: `/admin/site-content`.
+Screen: `/admin/website/image-manager`.
 
-Shows: Links to public content editors.
+Shows: Reusable content images and upload controls.
 
-Journey: Open the relevant public-content editor from the hub.
+Journey: Browse images, upload an asset, and select it for the intended content.
 
-[Guide](guides/site-content.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/image-manager.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Site Style — site-style
+### Mountain Conditions — mountain-conditions
 
-Screen: `/admin/site-style`.
+Screen: `/admin/website/mountain-conditions`.
 
-Shows: Theme settings and their preview.
+Shows: The conditions content displayed on the public site.
 
-Journey: Preview the theme settings and save the staged appearance.
+Journey: Inspect the public conditions content, stage an update, and publish it.
 
-[Guide](guides/site-style.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/mountain-conditions.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-## Admin support
+## Admin: Messages & email
 
-### Access Roles — access-roles
+### Messages & email — messages
 
-Screen: `/admin/access-roles`.
+Screen: `/admin/messages`.
 
-Shows: Role definitions and their permission assignments.
+Shows: The hub landing.
 
-Journey: Inspect a role, review its permissions, then stage and save changes.
+[History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/access-roles.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+### Notifications & Email — notifications
 
-### AI Help Assistant — ai-assistant
+Screen: `/admin/messages/notifications`.
 
-Screen: `/admin/ai-assistant`.
+Shows: Links to notification, recipient and email configuration.
 
-Shows: Assistant configuration, usage and spending controls.
+Journey: Open the relevant notification settings or delivery screen from the hub.
 
-Journey: Read usage and the spend cap before changing the assistant settings.
+[Guide](guides/notifications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-[Guide](guides/ai-help.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+### Communications — communications
 
-### AI app connections — ai-connections
+Screen: `/admin/messages/communications`.
 
-Screen: `/admin/ai-connections`.
+Shows: Member communication composition and audience selection.
 
-[Guide](guides/mcp-server.md)
+Journey: Choose recipients, choose the kind of message (club notice or club newsletter; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject; confirm to send. Send history pages 25 sends, newest first (INV-OPS-020).
 
-### Audit Log — audit-log
+[Guide](guides/communications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-Screen: `/admin/audit-log`.
+### Member notices — notices
 
-Shows: Searchable events with actor, category and affected record.
+Screen: `/admin/messages/notices`.
 
-Journey: Filter events, open an entry, and follow the affected record.
+Shows: Member notices, audiences and visibility controls.
 
-[Guide](guides/audit-log.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+Journey: Choose an audience, compose a notice, and review its visibility before publishing.
 
-### Background Jobs — background-jobs
+[Guide](guides/member-notices.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-Screen: `/admin/background-jobs`.
+### Message Board — message-board
 
-Shows: Scheduled jobs and their latest execution results.
+Screen: `/admin/messages/message-board`.
 
-Journey: Inspect schedules and recent runs before running an eligible job.
+Shows: Club messages, moderation controls and sharing problems.
 
-[Guide](guides/background-jobs.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+Journey: Read club posts and use the moderation actions their role allows.
 
-### Database Backups — backups
-
-Screen: `/admin/backups`.
-
-Shows: Backup configuration, available backups and recovery controls.
-
-Journey: Inspect backup status and follow the documented download or restore procedure.
-
-[Guide](guides/backups.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Booking Messages — booking-messages
-
-Screen: `/admin/booking-messages`.
-
-Shows: Configurable booking-related messages.
-
-Journey: Read the booking message settings, stage the wording, and save.
-
-[Guide](guides/booking-messages.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Club Currency & Locale — club-format
-
-Screen: `/admin/club-format`.
-
-Shows: The club’s country, currency and related format settings.
-
-Journey: Read the club format; Full Admin can review and change the format.
-
-[Guide](guides/club-format.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Club Time Zone — club-time
-
-Screen: `/admin/club-time`.
-
-Shows: The club timezone and the consequences of changing it.
-
-Journey: Full Admin reviews the club timezone before saving a change.
-
-[Guide](guides/club-time.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Environment Safety — environment
-
-Screen: `/admin/environment`.
-
-Shows: The installation’s declared environment and safety override.
-
-Journey: Full Admin reviews environment identity and the controls for this deployment.
-
-[Guide](guides/environment-role.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Export & Import (config transfer) — config-transfer
-
-Screen: `/admin/config-transfer`.
-
-Shows: Configuration export and import controls.
-
-Journey: Export configuration or inspect an import before applying it.
-
-[Guide](guides/config-transfer.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Email Deliverability — email-deliverability
-
-Screen: `/admin/email-deliverability`.
-
-Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
-
-Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
-
-[Guide](guides/email-deliverability.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide](guides/message-board.md) · [History](UX_FLOW_HISTORY.md#club-message-board-2994-epic-2992)
 
 ### Email Messages — email-messages
 
-Screen: `/admin/email-messages`.
+Screen: `/admin/messages/email-messages`.
 
 Shows: Email templates, editable wording and supported tokens.
 
@@ -1064,9 +860,49 @@ Journey: Choose a message template, inspect its tokens, and stage wording change
 
 [Guide](guides/email-messages.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Booking Messages — booking-messages
+
+Screen: `/admin/messages/booking-messages`.
+
+Shows: Configurable booking-related messages.
+
+Journey: Read the booking message settings, stage the wording, and save.
+
+[Guide](guides/booking-messages.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Delivery Rules — notification-rules
+
+Screen: `/admin/messages/notification-rules`.
+
+Shows: Notification delivery policies and switches.
+
+Journey: Choose a notification, review its delivery rules, and save staged changes.
+
+[Guide](guides/notification-rules.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Recipients — notification-recipients
+
+Screen: `/admin/messages/notification-recipients`.
+
+Shows: Recipient assignments for club notifications.
+
+Journey: Review the officers or addresses receiving each notification.
+
+[Guide](guides/notification-recipients.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+## Admin: Help & system
+
+### Help & system — system
+
+Screen: `/admin/system`.
+
+Shows: The hub landing.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
 ### System Health — health
 
-Screen: `/admin/health`.
+Screen: `/admin/system/health`.
 
 Merged in (#4796): `/admin/setup/integrations` redirects to its Integration readiness section.
 
@@ -1078,7 +914,7 @@ Journey: Inspect health checks and follow the documented recovery for a failing 
 
 ### Issue Reports — issue-reports
 
-Screen: `/admin/issue-reports`.
+Screen: `/admin/system/issue-reports`.
 
 Shows: Reported problems, evidence and triage status.
 
@@ -1086,84 +922,9 @@ Journey: Filter reports, open the evidence, and update the report status.
 
 [Guide](guides/issue-reports.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
-### Modules — modules
-
-Screen: `/admin/modules`.
-
-Shows: Feature switches and their setup prerequisites.
-
-Journey: Review each module’s purpose and prerequisites before enabling or disabling it.
-
-[Guide](guides/modules.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Recipients — notification-recipients
-
-Screen: `/admin/notification-recipients`.
-
-Shows: Recipient assignments for club notifications.
-
-Journey: Review the officers or addresses receiving each notification.
-
-[Guide](guides/notification-recipients.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Delivery Rules — notification-rules
-
-Screen: `/admin/notification-rules`.
-
-Shows: Notification delivery policies and switches.
-
-Journey: Choose a notification, review its delivery rules, and save staged changes.
-
-[Guide](guides/notification-rules.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Notifications & Email — notifications
-
-Screen: `/admin/notifications`.
-
-Shows: Links to notification, recipient and email configuration.
-
-Journey: Open the relevant notification settings or delivery screen from the hub.
-
-[Guide](guides/notifications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Personal-data retention schedule — privacy-retention
-
-Screen: `/admin/privacy-retention`.
-
-Shows: Retention settings, eligible-record previews, the count of stay dietary notes the next run clears, and cleanup actions.
-
-Journey: Preview eligible records before running the documented retention action.
-
-[Guide](PRIVACY_RETENTION.md) · [History](UX_FLOW_HISTORY.md#privacy-and-retention-4457)
-
-### Login & Security — security
-
-Screen: `/admin/security`.
-
-Shows: Sign-in and account-security configuration.
-
-Journey: Inspect authentication controls and use the permitted security settings.
-
-The page also shows the **Officer two-factor** card (policy and grace days; Full Admin saves after confirming
-it is them) and, to a Full Admin, who has not set one up. A gated officer is
-sent to `/login/enroll`; during grace a banner names the deadline. A Full
-Admin resets a lost factor from the member's page.
-
-[Guide](guides/security.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Setup — setup
-
-Screen: `/admin/setup`.
-
-Shows: The installation setup hub and configuration cards.
-
-Journey: Open the setup card for the configuration task you need, run a provider test, or update a step. No card links back to Setup itself; each sub-hub returns here by its Setup back link (#4968). Failed provider tests and step or finish actions take focus and scroll into view; finishing setup announces completion.
-
-[Guide](guides/setup.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
 ### Stuck States — stuck-states
 
-Screen: `/admin/stuck-states`.
+Screen: `/admin/system/stuck-states`.
 
 Shows: Operational incidents and guided repair actions.
 
@@ -1180,6 +941,237 @@ whose dialog names it. Either may offer **Record the Stripe refund**. Each is
 view-only without Finance edit.
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Background Jobs — background-jobs
+
+Screen: `/admin/system/background-jobs`.
+
+Shows: Scheduled jobs and their latest execution results.
+
+Journey: Inspect schedules and recent runs before running an eligible job.
+
+[Guide](guides/background-jobs.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Email Deliverability — email-deliverability
+
+Screen: `/admin/system/email-deliverability`.
+
+Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
+
+Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
+
+[Guide](guides/email-deliverability.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Audit Log — audit-log
+
+Screen: `/admin/system/audit-log`.
+
+Shows: Searchable events with actor, category and affected record.
+
+Journey: Filter events, open an entry, and follow the affected record.
+
+[Guide](guides/audit-log.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### AI Diagnostics deployment and operator guide — ai-diagnostics
+
+Screen: `/admin/system/ai-diagnostics`.
+
+Shows: Access, provisioning, deployment and "Where your data goes".
+
+Journey: Inspect diagnostic access and follow the deployment guide to provision it.
+
+[Guide](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### AI Help Assistant — ai-assistant
+
+Screen: `/admin/system/ai-assistant`.
+
+Shows: Assistant configuration, usage and spending controls.
+
+Journey: Read usage and the spend cap before changing the assistant settings.
+
+[Guide](guides/ai-help.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### AI app connections — ai-connections
+
+Screen: `/admin/system/ai-connections`.
+
+[Guide](guides/mcp-server.md)
+
+### Database Backups — backups
+
+Screen: `/admin/system/backups`.
+
+Shows: Backup configuration, available backups and recovery controls.
+
+Journey: Inspect backup status and follow the documented download or restore procedure.
+
+[Guide](guides/backups.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Testing — testing
+
+Screen: `/admin/system/testing/route-error`.
+
+Shows: A development-only error-boundary probe.
+
+Journey: Developer-only route-error probe; production returns Not Found. It is not an officer journey.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+## Admin: Club settings
+
+### Club settings — settings
+
+Screen: `/admin/settings`.
+
+Shows: The hub landing.
+
+[History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Setup — setup
+
+Screen: `/admin/settings/setup`.
+
+Shows: The installation setup hub and configuration cards.
+
+Journey: Open the setup card for the configuration task you need, run a provider test, or update a step. No card links back to Setup itself; each sub-hub returns here by its Setup back link (#4968). Failed provider tests and step or finish actions take focus and scroll into view; finishing setup announces completion.
+
+[Guide](guides/setup.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Modules — modules
+
+Screen: `/admin/settings/modules`.
+
+Shows: Feature switches and their setup prerequisites.
+
+Journey: Review each module’s purpose and prerequisites before enabling or disabling it.
+
+[Guide](guides/modules.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Login & Security — security
+
+Screen: `/admin/settings/security`.
+
+Shows: Sign-in and account-security configuration.
+
+Journey: Inspect authentication controls and use the permitted security settings.
+
+The page also shows the **Officer two-factor** card (policy and grace days; Full Admin saves after confirming
+it is them) and, to a Full Admin, who has not set one up. A gated officer is
+sent to `/login/enroll`; during grace a banner names the deadline. A Full
+Admin resets a lost factor from the member's page.
+
+[Guide](guides/security.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Access Roles — access-roles
+
+Screen: `/admin/settings/access-roles`.
+
+Shows: Role definitions and their permission assignments.
+
+Journey: Inspect a role, review its permissions, then stage and save changes.
+
+[Guide](guides/access-roles.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Personal-data retention schedule — privacy-retention
+
+Screen: `/admin/settings/privacy-retention`.
+
+Shows: Retention settings, eligible-record previews, the count of stay dietary notes the next run clears, and cleanup actions.
+
+Journey: Preview eligible records before running the documented retention action.
+
+[Guide](PRIVACY_RETENTION.md) · [History](UX_FLOW_HISTORY.md#privacy-and-retention-4457)
+
+### Club Time Zone — club-time
+
+Screen: `/admin/settings/club-time`.
+
+Shows: The club timezone and the consequences of changing it.
+
+Journey: Full Admin reviews the club timezone before saving a change.
+
+[Guide](guides/club-time.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Club Currency & Locale — club-format
+
+Screen: `/admin/settings/club-format`.
+
+Shows: The club’s country, currency and related format settings.
+
+Journey: Read the club format; Full Admin can review and change the format.
+
+[Guide](guides/club-format.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Environment Safety — environment
+
+Screen: `/admin/settings/environment`.
+
+Shows: The installation’s declared environment and safety override.
+
+Journey: Full Admin reviews environment identity and the controls for this deployment.
+
+[Guide](guides/environment-role.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Export & Import (config transfer) — config-transfer
+
+Screen: `/admin/settings/config-transfer`.
+
+Shows: Configuration export and import controls.
+
+Journey: Export configuration or inspect an import before applying it.
+
+[Guide](guides/config-transfer.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Integrations — integrations
+
+Screen: `/admin/settings/integrations`.
+
+Shows: Provider connection cards and setup links.
+
+Journey: Inspect provider cards and open the appropriate setup or status screen.
+
+[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Integrations — stripe
+
+Screen: `/admin/settings/stripe/setup`.
+
+Shows: The Stripe setup wizard and its verification results.
+
+Journey: Open the setup wizard, review each connection step, and verify status.
+
+[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Integrations — google
+
+Screen: `/admin/settings/google/setup`.
+
+Shows: The Google sign-in setup wizard and connection verification.
+
+Journey: Open the setup wizard, verify the sign-in credentials, and review connection status.
+
+[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Integrations — alpine-server
+
+Screen: `/admin/settings/alpine-server/setup`.
+
+Shows: Central-server registration and synchronisation status.
+
+Journey: Review the central-server connection and its synchronisation state.
+
+[Guide](guides/integrations.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+
+### Events Calendar — video-meetings
+
+Screen: `/admin/settings/video-meetings/setup`.
+
+Shows: Calendar-linked video meeting controls.
+
+Journey: Open the linked calendar event and join or manage its video meeting.
+
+[Guide](guides/calendar.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ## Shared screen patterns
 
@@ -1442,7 +1434,7 @@ The rule is `INV-SSOT-007` in
 
 ## Back-link convention (admin drill-down leaves) (#2046)
 
-Admin hubs (`/admin/setup`, `/admin/display`, `/admin/appearance`, …) open a
+Admin hubs (`/admin/settings/setup`, `/admin/lodge-ops/display`, `/admin/website/appearance`, …) open a
 landing page of cards; each card drills into a **leaf** page. Every admin
 drill-down leaf must render the shared `BackLink`
 (`src/components/admin/back-link.tsx`) to its parent so a user — especially on a
@@ -1451,13 +1443,13 @@ predictable way back:
 
 - **Static-hub leaves** (the common case) link to their fixed parent hub, e.g.
   the Lobby Display leaves (`devices`, `layouts`, `templates`, `reference`,
-  `setup`) return to `/admin/display` and `preview` returns to
-  `/admin/display/templates`.
+  `setup`) return to `/admin/lodge-ops/display` and `preview` returns to
+  `/admin/lodge-ops/display/templates`.
 - **Dynamic-parent leaves** (the documented exception) sit under a parent that is
   itself a record or a caller-provided origin rather than a fixed hub — the
-  per-lodge `/admin/lodges/[id]/*` sub-pages, the member detail/merge pages, and
+  per-lodge `/admin/lodge-ops/lodges/[id]/*` sub-pages, the member detail/merge pages, and
   the Xero record drill-down. `BackLink` already takes an arbitrary `href`/`label`,
-  so these pass the resolved dynamic route (e.g. `/admin/lodges/${id}` or a
+  so these pass the resolved dynamic route (e.g. `/admin/lodge-ops/lodges/${id}` or a
   sanitised `returnTo`) — no separate component is needed. Ad-hoc `ArrowLeft`
   buttons/links are normalised onto `BackLink` so the affordance looks and behaves
   the same everywhere.

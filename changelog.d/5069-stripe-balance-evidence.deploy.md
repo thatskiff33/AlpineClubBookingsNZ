@@ -8,4 +8,4 @@ After deploying, if the club's Stripe secret key is a restricted key (`rk_…`),
 
 ## How to check it worked
 
-Within 15 minutes, Admin → Background Jobs shows "Stripe balance evidence" as current, with no warning. A warning quoting Stripe's refusal names the access still to grant.
+Within 15 minutes, Admin → Help & system → Background Jobs shows "Stripe balance evidence" as current, with no warning. A warning quoting Stripe's refusal names the access still to grant.

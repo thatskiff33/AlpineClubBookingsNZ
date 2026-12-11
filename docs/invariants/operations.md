@@ -541,8 +541,8 @@ rules first written here. #2765 extended it with the measured-audience half.
   stored on the row at write time and never re-derived at read time, and
   `buildAuditCategoryWhere`'s legacy action-name fallback fires only for rows
   whose category IS NULL — so a row that already carries a category keeps the
-  superseded one for as long as it is retained. Moving a writer therefore splits
-  that event's history at the release boundary: Admin > Audit Log's Category
+  superseded one while it is retained. Moving a writer therefore splits
+  that event's history at the release boundary: Admin > Help & system > Audit Log's Category
   filter answers "show me what happened that weekend" for one side of the date
   only, and of the two AI Diagnostics correlation entries involved, the one that
   gained the writer returns the newer half while the one that lost it returns the
@@ -614,7 +614,7 @@ rules first written here. #2765 extended it with the measured-audience half.
   member self-timeline; `AUDIT_CATEGORY_CORRELATION_DOMAIN` with
   `AUDIT_CORRELATION_DOMAIN_AREAS` for which AI Diagnostics
   correlation entries can return the row and which admin areas that needs;
-  `AUDIT_TIMELINE_CATEGORY_OPTIONS` for which tab of Admin > Audit Log surfaces
+  `AUDIT_TIMELINE_CATEGORY_OPTIONS` for which tab of Audit Log surfaces
   it; `FINANCE_AUDIT_CATEGORIES` in
   `src/lib/diagnostics/tools/packs/finance-records.ts` for any move into `payment`
   or `xero` on a `Payment`, `Booking`, `ManualRefundTask` or `MemberSubscription`

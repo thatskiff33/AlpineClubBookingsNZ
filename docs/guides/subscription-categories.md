@@ -8,9 +8,8 @@ The page where you define **subscription categories** — a second, independent
 way to bill a member's Annual Membership Fee, alongside their `MembershipType`.
 A category (e.g. "Couple", "Family") carries its own flat fee shared across
 whichever family members you assign it to, while each member keeps their own
-membership type for booking rights and hut rates. Find it at **Admin → Setup &
-Configuration → Membership & Members → Subscription Categories**
-(`/admin/subscription-categories`).
+membership type for booking rights and hut rates. Find it at **Admin → Members → Subscription Categories**
+(`/admin/membership/subscription-categories`).
 
 **Opening this page, and every write on it, requires *membership*-area edit
 access** — the same area as Membership Types. A Membership Officer can both
@@ -61,7 +60,7 @@ member record (the seasonal membership card) or for many members at once from
 the members list — this page only manages the catalog of categories a club has
 defined.
 
-**Finding who is in a category.** On **Admin → Members**, the **Subscription
+**Finding who is in a category.** On **Admin → Members → Members**, the **Subscription
 Category** filter lists the members in one category this season, or
 **Individual (no category)** for everyone billed without one (including members
 with no membership type this season). Archived categories stay in the filter so

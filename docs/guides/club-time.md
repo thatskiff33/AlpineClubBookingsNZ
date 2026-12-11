@@ -7,8 +7,8 @@ Audience: Operator
 The single answer to "what time is it at the club?" Every date and time this
 platform shows a member — a booking confirmation, an invoice date, an email
 timestamp, the roster — is written in **club time**, and this page is where the
-club's time zone is recorded. Find it at `/admin/club-time`
-(**Admin → Setup & Configuration → Club Time Zone**).
+club's time zone is recorded. Find it at **Admin → Club settings → Club Time Zone**
+(`/admin/settings/club-time`).
 
 It is stored as a **place**, not as a number of hours: `Pacific/Auckland`, not
 "NZT" and not "+12:00". That matters because a place carries its own
@@ -61,7 +61,7 @@ there is nothing to embed. It gets one when the manifest gains the page.)*
 
 ### 1. See the current club time zone
 
-1. Open **Admin → Setup & Configuration → Club Time Zone** (`/admin/club-time`).
+1. Open **Admin → Club settings → Club Time Zone** (`/admin/settings/club-time`).
 2. The page shows the zone in use and where it came from:
    - **Configured** — recorded in this installation's settings. This is the
      normal, finished state.
@@ -132,7 +132,7 @@ same date; an invoice keeps its date. Nothing is edited, converted, or migrated.
   you changed the zone, and it clears itself as those are paid or lapse. If that
   set is not empty and you are moving the club eastward by more than an hour or
   two, the safe order is: change the zone, then look at
-  **Admin → Booking Requests** for approved-and-unpaid requests, and re-send a
+  **Admin → Bookings → Booking Requests** for approved-and-unpaid requests, and re-send a
   fresh link to anyone whose check-in has not passed. A re-sent link is minted on
   the new zone, so it and the overnight job then agree exactly.
 
@@ -185,10 +185,10 @@ authority and changing them does not change the club's time. See
 | The page says it is available to full administrators only | Your admin account is not a Full Administrator | Ask a Full Administrator to make the change. Everyone with admin access can still see the current zone on the setup checklist |
 | Times moved by an hour after a change, but only some of them | Expected. Recorded moments are re-displayed in the new zone; calendar dates such as lodge nights are not converted at all | Nothing to fix. If the zone itself is wrong, change it back — no data was altered either way |
 | Times look wrong and the club time zone is correct | Something outside this setting is formatting a date on its own | This is a defect, not a configuration problem. Raise it with the club's technical contact and quote `INV-CONFIG-002` |
-| A scheduled job still runs at the old time after a zone change | Expected, and it needs an action. The nightly jobs read the zone once when the application starts, so they keep the old one until it is restarted | Restart the application. Until you do, **Admin → Setup & Configuration → System health** says so in a banner on the Cron Jobs section, and shows the zone the jobs are **actually running** alongside the one that has been configured |
+| A scheduled job still runs at the old time after a zone change | Expected, and it needs an action. The nightly jobs read the zone once when the application starts, so they keep the old one until it is restarted | Restart the application. Until you do, **Admin → Help & system → System Health** says so in a banner on the Cron Jobs section, and shows the zone the jobs are **actually running** alongside the one that has been configured |
 | A job is due at 2am and the clocks change that night | One hour is skipped in spring and one happens twice in autumn, and several nightly jobs are scheduled between 2am and 3am | Nothing to configure. The zone panel warns about this at the point of change; if a job matters on those two nights, ask the club's technical contact to move it outside that hour |
-| A member says their payment link stopped working before the date they were given, shortly after the club's zone was changed | The link was issued under the old zone and keeps the exact deadline it was issued with; the overnight job now works the check-in day out in the new zone, and if the new zone is ahead of the old one that day ends earlier. So the job cancelled the request and revoked the link first. Nothing was lost or miscalculated — the two were simply measured in different zones | Re-send the member a payment link from **Admin → Booking Requests**. A new link is issued on the current zone, so it and the overnight job agree. To avoid it in the first place, re-send links to approved-and-unpaid requests straight after moving the club eastward — see **What changing it does and does not do** above |
-| Someone changed the zone and nobody knows who | It is audited | **Admin → Audit Log**, action `CLUB_TIME_ZONE_UPDATED`. The entry names the administrator, and the zone before and after |
+| A member says their payment link stopped working before the date they were given, shortly after the club's zone was changed | The link was issued under the old zone and keeps the exact deadline it was issued with; the overnight job now works the check-in day out in the new zone, and if the new zone is ahead of the old one that day ends earlier. So the job cancelled the request and revoked the link first. Nothing was lost or miscalculated — the two were simply measured in different zones | Re-send the member a payment link from **Admin → Bookings → Booking Requests**. A new link is issued on the current zone, so it and the overnight job agree. To avoid it in the first place, re-send links to approved-and-unpaid requests straight after moving the club eastward — see **What changing it does and does not do** above |
+| Someone changed the zone and nobody knows who | It is audited | **Admin → Help & system → Audit Log**, action `CLUB_TIME_ZONE_UPDATED`. The entry names the administrator, and the zone before and after |
 
 ## Related links
 

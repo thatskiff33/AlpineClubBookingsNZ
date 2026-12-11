@@ -9,8 +9,8 @@ boundaries, and two per-tier rules: whether a paid subscription is required to
 book, and whether admins may create a non-login dependant from a family
 request. Tiers tile the whole age range from 0 upward, and each tier's maximum
 age is set automatically to the next tier's minimum age minus one; the top tier
-has no upper limit. Find it at **Admin → Rates & Policies → Age Groups**
-(`/admin/age-tier-settings`).
+has no upper limit. Find it at **Admin → Fees & booking rules → Age Groups**
+(`/admin/rules/age-tier-settings`).
 
 Editing needs **bookings edit** access; a view-only bookings role can read the
 tiers but not change them.
@@ -29,7 +29,7 @@ tiers but not change them.
 
 ### Review the current tiers
 
-1. Go to **Admin → Rates & Policies → Age Groups**. The **Current Boundaries**
+1. Go to **Admin → Fees & booking rules → Age Groups**. The **Current Boundaries**
    table at the bottom summarises every tier: its age range, whether a booking
    subscription is required, and its family-request-creation rule.
 

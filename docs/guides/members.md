@@ -8,7 +8,7 @@ The roster of every member record — search, filter, and sort it; create, edit,
 import, and export members; run bulk activate/deactivate/role changes; send login
 invites and password resets; and open any member for the full detail page (roles,
 seasonal membership, family, finance, committee, lifecycle, and merge). Find it at
-**Admin → Members → Members** (`/admin/members`).
+**Admin → Members → Members** (`/admin/membership/members`).
 
 Members is a **membership** permission area: membership view to read and export,
 membership **edit** to create, edit, import, or bulk-update. Some actions cross
@@ -155,7 +155,7 @@ stored as integer cents; dates are NZ date-only.
 
 ### The member detail page
 
-Opening a member (`/admin/members/[id]`) gives collapsible sections that cover the
+Opening a member (`/admin/membership/members/[id]`) gives collapsible sections that cover the
 rest of a member's lifecycle. The page always opens read-only. A membership-view
 admin can open it; membership edit is needed only after choosing a section's
 **Edit**. Because it is a per-member page, it is documented in prose here rather

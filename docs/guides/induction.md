@@ -8,9 +8,8 @@ The **Induction** page, the induction register: where you start and track lodge-
 for members — new-member, hut-leader, youth-to-full, and re-induction — against
 a versioned checklist template, assign the people who sign them off, and record
 each sign-off. A separate **Induction Settings** page controls the nomination
-eligibility gate and the checklist templates. Find the register at **Admin →
-Members → Induction** (`/admin/induction`); open settings from the **Induction
-settings** button (`/admin/induction/settings`).
+eligibility gate and the checklist templates. Find the register at **Admin → Members → Induction** (`/admin/membership/induction`); open settings from the **Induction
+settings** button (`/admin/membership/induction/settings`).
 
 Induction is a **membership** permission area: you need membership view to read
 the register and membership **edit** to create, complete, void, reassign, or

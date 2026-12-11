@@ -7,7 +7,7 @@ seeds.
 ## Principle: bundles first, seeds later
 
 Iterate display content as **config-transfer bundles** imported through
-**Admin → Export & Import Setup**, not by re-seeding on every deploy. Promote to
+**Admin → Club settings → Export & Import**, not by re-seeding on every deploy. Promote to
 built-in code seeds (`src/lib/lodge-display/built-in-seeds.ts`) only once a
 design has proven out and should ship to every install.
 
@@ -31,7 +31,7 @@ display.
 1. **Deploy first if the bundle uses new modules.** Modules are *code*; a
    template referencing a module the running build doesn't know fails import
    with "unknown module". Roll the app image, then import.
-2. Admin → Export & Import Setup → upload the bundle → **dry-run**.
+2. Admin → Club settings → Export & Import → upload the bundle → **dry-run**.
 3. Select the **`lodge-config`** category and, within it, the
    `display-layout` / `display-template` entities (and the lodge descriptor if
    the bundle carries per-lodge display config). Non-unchanged rows are

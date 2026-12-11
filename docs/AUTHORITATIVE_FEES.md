@@ -2,8 +2,8 @@
 
 Annual membership fees and joining fees are persisted, effective-dated club
 configuration. Hut fees are the lodge-scoped `Season` records; their per-night
-rates are edited in the **Hut Fees** section of the consolidated **Admin > Fees**
-page (`/admin/fees`, #1933 E7 — **Admin > Seasons** now holds only the season
+rates are edited in the **Hut Fees** section of the consolidated **Admin > Fees & booking rules > Fees**
+page (`/admin/fees`, #1933 E7 — **Admin > Fees & booking rules > Seasons** now holds only the season
 windows), keyed by **membership type** in `MembershipTypeSeasonRate` (#1930, E4). Each `MEMBER_RATE` membership
 type carries its own rate rows; non-members price via the built-in
 `NON_MEMBER` type; `NON_MEMBER_RATE` (except `NON_MEMBER`) and `BLOCK_BOOKING`
@@ -46,7 +46,7 @@ including the flat-row fallback, and which seasons are in scope — active, or n
 yet ended against the CLUB's today (`INV-DATE-019`), which a database query
 encodes as the UTC midnight a `@db.Date` column round-trips through rather than
 comparing against the current instant. Two surfaces render that one result: the
-Hut Fees section of **Admin > Fees** flags each affected season while the officer
+Hut Fees section of **Admin > Fees & booking rules > Fees** flags each affected season while the officer
 is setting rates, and setup readiness lists them on the Seasons And Rates step.
 Both are early warnings and neither is a price — no zero is assumed, no other
 type's rate is inherited, no write surface saves a zero-cent row for a rate
@@ -149,7 +149,7 @@ untouched. A `NULL` snapshot (pre-refactor booking) resolves at read time as
 > re-minted. New mints always carry the current-label frozen-format reference.
 
 Public PageContent blocks are double opt-in: their family is enabled in Admin >
-Page Content. The fee embeds draw from these same authoritative schedules:
+Website > Page Content. The fee embeds draw from these same authoritative schedules:
 `{{joining-fees}}` from the joining schedule and `{{hut-fees}}` from the
 per-membership-type season rates (one table per lodge x season, one column per
 publicly-listed type — see `docs/PUBLIC_PAGE_CONTENT_TOKENS.md`), and
@@ -164,16 +164,16 @@ deprecated aliases of `{{annual-fees}}` and `{{joining-fees}}`. `{{first-year-co
 through the same precedence and exemptions as the invoicing, and needs **both**
 the `entranceFees` and `annualFees` opt-ins. Hut-rate blocks
 use active seasons/rates plus configured age-tier labels. Fees are edited on the
-consolidated **Admin > Fees** page (`/admin/fees`); **Admin > Seasons** now holds
+consolidated **Admin > Fees & booking rules > Fees** page (`/admin/fees`); **Admin > Fees & booking rules > Seasons** now holds
 only season windows (name/type/dates/active). Visibility writes are audited and
 invalidate public routes.
 
 ## Operator workflow
 
-1. A Membership editor opens **Admin > Membership Types**, writes a distinct
+1. A Membership editor opens **Admin > Members > Membership Types**, writes a distinct
    public description, and explicitly enables public listing only after review.
    Every migrated and newly created type is hidden by default.
-2. A Finance editor opens **Admin > Fees** (Joining Fees and Annual Membership
+2. A Finance editor opens **Admin > Fees & booking rules > Fees** (Joining Fees and Annual Membership
    Fees sections) and adds an
    inclusive effective-date range. Annual-fee and joining-fee ranges for the same
    type × age tier cannot overlap (different tiers may share a window). NZD
@@ -193,7 +193,7 @@ billing workflow below.
 
 ## Subscription invoice workflow
 
-1. Open **Admin > Subscriptions**, choose the membership year and decision date,
+1. Open **Admin > Finance > Subscriptions**, choose the membership year and decision date,
    and refresh the preview. The preview is read-only and makes no provider call.
 2. Resolve every listed fee, assignment, family, recipient, and
    `subscriptionIncome` mapping exception. A
@@ -254,7 +254,7 @@ prorated charge does: a part set not to prorate is charged in full.
 ## Family billing mode
 
 The club-level `familyBillingMode` on `MembershipSubscriptionBillingSettings`
-(edited from **Admin > Subscriptions**) decides whether family billing exists at
+(edited from **Admin > Finance > Subscriptions**) decides whether family billing exists at
 all, so it changes the operator and subscription rules above.
 
 - `BILL_FAMILY_VIA_BILLING_MEMBER` (the default, preserving pre-#159 behaviour):

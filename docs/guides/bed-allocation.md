@@ -7,8 +7,8 @@ Audience: Operator
 A drag-and-drop board for placing approved bookings' guests onto individual beds
 across a range of nights. You can let the system suggest placements
 automatically, drag guests onto beds yourself, and approve the resulting
-allocation. Find it at **Admin → Bookings & Beds → Bed Allocation**
-(`/admin/bed-allocation`).
+allocation. Find it at **Admin → Bookings → Bed Allocation**
+(`/admin/booking-desk/bed-allocation`).
 
 Each lodge has its own auto-allocation switch and ordered preferences. The
 planner always protects hard safety rules first, then places as many guest
@@ -44,7 +44,7 @@ year in one go).
 
 ### Open the board and set the dates
 
-1. Go to **Admin → Bookings & Beds → Bed Allocation**. Set **Date In** and
+1. Go to **Admin → Bookings → Bed Allocation**. Set **Date In** and
    **Date Out** (the window is capped at 31 nights) and click **Refresh** if
    needed. The header badges show the mode, room count, active bed count, and
    how many allocations exist.
@@ -109,7 +109,7 @@ stay.
 Auto allocation and the order the preferences are compared in are **not** edited
 on this board. They are configuration an operator revisits rarely, so they live
 beside the rooms and beds they order guests into: **Bookings Setup → Rooms &
-Beds** (`/admin/rooms-beds`), at the bottom of the page. The board carries a link
+Beds** (`/admin/lodge-ops/rooms-beds`), at the bottom of the page. The board carries a link
 to it, already pointed at the lodge you are looking at, and the step-by-step is
 in [Rooms & Beds](rooms-beds.md#set-this-lodges-allocation-preferences).
 
@@ -317,7 +317,7 @@ promoted by that action together, rather than one entry per partner.
 
 ### Allocate from inside a booking
 
-You do not have to go to the board at all. Open the booking (**Admin → Bookings
+You do not have to go to the board at all. Open the booking (**Admin → Bookings → Bookings
 →** the booking, or from anywhere that links to it) and scroll to the
 **Bed allocation** card, directly below **Room Request** — it also has its own
 entry, in that same position, in the section list down the side. Only admins who
@@ -435,7 +435,7 @@ bed for another booking.
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | A view-only notice, drag disabled | Your admin role can inspect allocation state and removal previews but cannot write | Use **Remove**, **Remove allocation**, or **Reset allocations…** to review consequences; ask a full admin for bookings edit access to apply a removal, move, assign, approve, or save |
-| Bed Allocation is missing from the sidebar | The `bedAllocation` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| Bed Allocation is missing from the admin menu | The `bedAllocation` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | **Run Auto Allocation** is disabled | Auto-allocation is off for this lodge, or there are no suggestions | Click **Edit**, tick **Auto allocation enabled**, then **Save**; the board reloads automatically |
 | A preference is marked **Disabled** | It is not part of this lodge's saved comparison order | Click **Edit**, then **Enable**; use the arrows or drag to place it where you want |
 | Saving preferences succeeds but the board says it could not reload | The settings write completed, but recomputing the board failed | Use **Try again** on the board. Do not repeat the save unless you intend another settings write |
@@ -453,8 +453,8 @@ bed for another booking.
 | Beds are refused as if held, but no exclusive-hold banner is shown | The banner only lists holds whose own guest rows fall inside the board window; a hold takes the lodge whether or not its guests have been entered yet | Widen the board dates, or open the held booking directly to confirm — then add its guests so it appears on the board like any other booking |
 | "That took too long to save" | The range was large enough for the save to time out; nothing was written | Split it into shorter ranges and assign them one after the other |
 | The member says they can no longer change their requested room | A range assign approved their beds | That is expected: confirming beds locks the room request. Removing every approved allocation re-opens it |
-| The **Room Request** picker does not list a room you expected | The picker offers only the ACTIVE rooms at the booking's own lodge — a room at another lodge is never offered, whichever lodges you or the member may book, because the room a booking asks for must be in that booking's lodge. A retired room the booking already holds still shows, marked inactive, as the value on record | Check the room is at the right lodge and still active under **Admin → Rooms & Beds**. If the member really wants a room at another lodge, that is a different booking, not a room request |
-| The Bed allocation card is missing from a booking | The `bedAllocation` module is off, or your admin role can view but not edit bookings | Enable the module under **Admin → Setup → Modules**, or ask a full admin for bookings edit access — the board is still readable meanwhile |
+| The **Room Request** picker does not list a room you expected | The picker offers only the ACTIVE rooms at the booking's own lodge — a room at another lodge is never offered, whichever lodges you or the member may book, because the room a booking asks for must be in that booking's lodge. A retired room the booking already holds still shows, marked inactive, as the value on record | Check the room is at the right lodge and still active under **Admin → Lodge → Rooms & Beds**. If the member really wants a room at another lodge, that is a different booking, not a room request |
+| The Bed allocation card is missing from a booking | The `bedAllocation` module is off, or your admin role can view but not edit bookings | Enable the module under **Admin → Club settings → Modules**, or ask a full admin for bookings edit access — the board is still readable meanwhile |
 | The card says this booking "cannot hold beds" | The booking really is cancelled, deleted, or in a status that is never allocated beds — this is the booking's status, not a symptom of the dates you are looking at | Nothing to do — any beds it once held were released |
 | The card says "No nights of this booking on this page" | None of the booking's guests is booked on any night of the page shown. On a long stay its nights are on another page; otherwise check the guests' stay dates | Step through with › , or fix the guest stay dates. Assign and **Confirm draft beds** still work — Confirm covers the whole booking |
 | **Confirm draft beds** is greyed out | Nothing on this booking is still in draft | Everything is already confirmed; range assignments confirm as they are written |
