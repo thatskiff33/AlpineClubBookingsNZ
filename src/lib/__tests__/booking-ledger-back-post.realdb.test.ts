@@ -307,7 +307,7 @@ async function lines(bookingId: string) {
       const stored = await lines(id);
       expect(stored.filter((line) => line.kind === "CANCELLATION_FEE").map((line) => line.amountCents)).toEqual([10_000]);
       histories.push(stored.map(({ kind, amountCents }) => `${kind}:${amountCents}`).sort());
-      expect(about(await census(), id)).toEqual(NOTHING);
+      expect(about(await census(), id)).toEqual({ ...NOTHING, classes: ["REFUND_MIRROR_CREDIT_ALLOCATION:REFUNDED"] });
       expect(await runOne(id, true)).toMatchObject({ kind: "NOTHING_TO_POST" });
       expect(await lines(id)).toEqual(stored);
       expect(await refundMoneySnapshot(prisma, NAMES.memberId, id)).toEqual(before);
