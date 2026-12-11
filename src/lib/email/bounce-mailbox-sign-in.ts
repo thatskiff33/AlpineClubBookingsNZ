@@ -278,6 +278,13 @@ async function markExchanging(
   }
 }
 
+/** Whether the stored pending sign-in is still this one, marked as exchanging by another callback. */
+async function isBeingFinished(state: string | null): Promise<boolean> {
+  const stored = await readIntegrationCredentialRow(prisma, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY);
+  const pending = stored.status === "configured" ? parsePending(stored.value) : null;
+  return pending !== null && pending.exchanging === true && isSameOAuthState(pending.state, state);
+}
+
 /**
  * Finish a sign-in the provider sent back. Returns the provider and the
  * account now read; throws `BounceMailboxSignInFailure` with the screen's
@@ -322,7 +329,12 @@ export async function completeBounceMailboxSignIn(params: {
   if (params.providerError || !params.code) return end("cancelled", read.version);
 
   const markedVersion = await markExchanging(read, actor, params.request);
-  if (markedVersion === null) throw new BounceMailboxSignInFailure("in-progress");
+  if (markedVersion === null) {
+    // The mark lost. It is "finishing" only when another callback of this
+    // same sign-in holds the mark; a newer start, a save or a turn-off
+    // replaced or removed it, and then it will never finish.
+    throw new BounceMailboxSignInFailure((await isBeingFinished(state)) ? "in-progress" : "changed");
+  }
 
   // The provider call, outside any transaction.
   let granted: Awaited<ReturnType<typeof exchangeBounceMailboxCode>>;

@@ -341,8 +341,9 @@ describe("completeBounceMailboxSignIn", () => {
     const { state: signInState } = await started();
     // Both callbacks read version v1; the first marks it, then the second's mark loses.
     const fetchImpl = grants();
-    mocks.setCredential.mockImplementationOnce(async ({ key }: { key: string }) => {
-      state.credentials[key] = { ...state.credentials[key]!, version: "moved-by-the-other-callback" };
+    mocks.setCredential.mockImplementationOnce(async ({ key, value }: { key: string; value: string }) => {
+      // The other callback's mark: the same sign-in, now exchanging.
+      state.credentials[key] = { ...state.credentials[key]!, value, version: "moved-by-the-other-callback" };
       throw new StaleCredentialWriteError({
         provider: "bounce-mailbox",
         key,
@@ -354,6 +355,42 @@ describe("completeBounceMailboxSignIn", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     // The winner's sign-in is not removed by the loser.
     expect(state.credentials[PENDING]).toBeDefined();
+  });
+
+  it.each([
+    [
+      "a newer start replaced it",
+      (key: string) => {
+        const newer = { ...JSON.parse(state.credentials[key]!.value), state: "a-newer-start" };
+        state.credentials[key] = { ...state.credentials[key]!, value: JSON.stringify(newer), version: "newer-start" };
+      },
+    ],
+    [
+      "it was rewritten without the mark",
+      (key: string) => {
+        state.credentials[key] = { ...state.credentials[key]!, version: "rewritten-unmarked" };
+      },
+    ],
+    [
+      "a save or a turn-off removed it",
+      (key: string) => {
+        delete state.credentials[key];
+      },
+    ],
+  ] as const)("says the mailbox changed, not that the sign-in is finishing, when %s before the mark", async (_what, change) => {
+    const { state: signInState } = await started();
+    const fetchImpl = grants();
+    mocks.setCredential.mockImplementationOnce(async ({ key }: { key: string }) => {
+      change(key);
+      throw new StaleCredentialWriteError({
+        provider: "bounce-mailbox",
+        key,
+        expectation: { expect: "version", version: "v1" },
+        observedVersion: state.credentials[key]?.version ?? null,
+      });
+    });
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("changes nothing when a newer start, a save or a turn-off replaced the sign-in during the exchange", async () => {
