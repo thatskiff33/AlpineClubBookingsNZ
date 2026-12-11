@@ -58,6 +58,7 @@ import {
   type GroupHistoryName,
 } from "@/lib/__tests__/support/booking-ledger-group-history";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { refundMoneySnapshot } from "@/lib/__tests__/support/refund-money-snapshot";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -279,6 +280,39 @@ async function lines(bookingId: string) {
     ]);
     expect(about(await census(), id)).toEqual(NOTHING);
     expect(await runOne(id, true)).toMatchObject({ kind: "NOTHING_TO_POST" });
+  }, 120_000);
+
+  it("an unmarked partial restore posts the same kept fee and lines as a marked restore", async () => {
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+    const { applyCreditToBooking } = await import("@/lib/member-credit");
+    const histories = [];
+    for (const shape of ["marked", "unmarked"]) {
+      const id = `${PREFIX}partial-${shape}`;
+      await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 15_000, source: "STRIPE", intent: `pi_${id}` } });
+      await prisma.payment.update({ where: { bookingId: id }, data: { creditAppliedCents: 5_000 } });
+      await prisma.memberCredit.create({ data: { memberId: NAMES.memberId, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: `opening ${id}` } });
+      await prisma.$transaction((tx) => applyCreditToBooking(NAMES.memberId, 5_000, id, tx, CLUB_FORMAT_TEST));
+      await settleHistoryByCard(id, 15_000);
+      expect((await cancelBooking(id, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit")).status).toBe(200);
+      const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: id, type: "CANCELLED" } });
+      const snapshot = { ...(event.snapshot as Record<string, unknown>) };
+      delete snapshot.ledger;
+      await prisma.bookingEvent.update({ where: { id: event.id }, data: { snapshot: snapshot as never } });
+      const restore = await prisma.memberCredit.update({ where: { restoredFromBookingId: id }, data: { createdAt: new Date(), restoredFromBookingId: shape === "marked" ? id : null } });
+      expect(restore.amountCents).toBe(2_500);
+      await stripAllLines(prisma, id);
+      const before = await refundMoneySnapshot(prisma, NAMES.memberId, id);
+      expect(await runOne(id, true)).toMatchObject({ kind: "POSTED" });
+      const stored = await lines(id);
+      expect(stored.filter((line) => line.kind === "CANCELLATION_FEE").map((line) => line.amountCents)).toEqual([10_000]);
+      histories.push(stored.map(({ kind, amountCents }) => `${kind}:${amountCents}`).sort());
+      expect(about(await census(), id)).toEqual(NOTHING);
+      expect(await runOne(id, true)).toMatchObject({ kind: "NOTHING_TO_POST" });
+      expect(await lines(id)).toEqual(stored);
+      expect(await refundMoneySnapshot(prisma, NAMES.memberId, id)).toEqual(before);
+    }
+    expect(histories[1]).toEqual(histories[0]);
   }, 120_000);
 
   it("a cancellation from before #3611 replays its kept figure from the frozen retained figure and the credit rows", async () => {
