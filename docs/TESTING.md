@@ -551,6 +551,11 @@ the code.
 - **freeze the clock** — the rest of this page;
 - stub `server-only` (a Next.js guard with no meaning in the Node test
   environment) so server-side modules can be imported at all;
+- answer `next/headers`' `cookies()` outside a request scope with an empty jar
+  (C18 #4815): with the admin hubs live, admin pages and many routes read the
+  Full Admin's preview cookie, and a test calling one directly has no request.
+  A test that mocks `next/headers` itself replaces this, so its mock needs a
+  `cookies` export too;
 - supply fake email-delivery environment values, because
   `src/lib/email-delivery.ts` refuses to build a transport without them
   (nodemailer is mocked, so nothing is ever sent);

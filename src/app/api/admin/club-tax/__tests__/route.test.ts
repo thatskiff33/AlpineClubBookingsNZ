@@ -63,6 +63,8 @@ vi.mock("@/lib/xero-tax-rates", () => ({
   readXeroTaxRatesForMappingsOrNull: async () => h.readXeroTaxRates().catch(() => null),
 }));
 vi.mock("next/headers", () => ({
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
   headers: async () =>
     new Headers({ "x-pathname": "/api/admin/club-tax", "x-request-method": h.requestMethod.value }),
 }));

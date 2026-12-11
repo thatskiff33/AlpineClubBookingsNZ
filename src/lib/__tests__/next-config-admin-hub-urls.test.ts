@@ -90,7 +90,7 @@ describe("next.config.ts with the switch off", () => {
     );
 
   it("redirects each moved page's hub URL, rewrites its old URL, and keeps the asset rewrites", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     const moved = movedPages();
     // Every hub but Home and Settings has moved whole; Settings has moved its
     // setup pages and wizards (C12 part 1 #4809).
@@ -122,7 +122,7 @@ describe("next.config.ts with the switch off", () => {
    * from the moved file; the hub URL redirects to the old URL.
    */
   it("serves each moved page's old URL (200) and redirects its hub URL there", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     const moved = movedPages();
     expect(moved.length).toBeGreaterThan(0);
     for (const page of moved) {
@@ -154,7 +154,7 @@ describe("next.config.ts with the switch off", () => {
     // rules: a respelled old URL reaches the moved file while the proxy and the
     // guards read the path as written. `admin-page-exact-path-proxy.test.ts`
     // proves the proxy answers it with a 404 first; here, the premise.
-    const rules = ((await (await loadConfig()).rewrites()) as {
+    const rules = ((await (await loadConfig({ live: false })).rewrites()) as {
       beforeFiles: { source: string; destination: string }[];
     }).beforeFiles;
     const serverMatch = (url: string) =>
@@ -181,7 +181,7 @@ describe("next.config.ts with the switch off", () => {
   it.each(["/admin/dashboard", "/admin/dashboard/x1"])(
     "routes %s untouched",
     async (url) => {
-      await expect(resolve(await loadConfig(), url)).resolves.toEqual({ kind: "none" });
+      await expect(resolve(await loadConfig({ live: false }), url)).resolves.toEqual({ kind: "none" });
     },
   );
 
@@ -209,7 +209,7 @@ describe("next.config.ts with the switch off", () => {
     // Not yet permanent: a browser caches a 308 with no expiry, so a rollback
     // would leave old links bouncing to tabs the old code does not have. The
     // retired redirects become 308s one release later.
-    const { status, location: actual } = await location(await loadConfig(), url);
+    const { status, location: actual } = await location(await loadConfig({ live: false }), url);
     expect(status).toBe(307);
     const parse = (href: string) => {
       const parsed = new URL(href, "https://example.org");
@@ -231,7 +231,7 @@ describe("next.config.ts with the switch off", () => {
    * the Location. Those same steps, on the real rule:
    */
   it("puts the request's query before the section's fragment, as Next's server writes it", async () => {
-    const rule = (await (await loadConfig()).redirects()).find(
+    const rule = (await (await loadConfig({ live: false })).redirects()).find(
       ({ source }) => source === "/admin/setup/integrations",
     )!;
     const { parsedDestination } = prepareDestination({
@@ -248,7 +248,7 @@ describe("next.config.ts with the switch off", () => {
   });
 
   it("leaves the pages the retired ones were merged into, and their neighbours, alone", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     // Bookings Setup (C6 #4803) and System Health (C7 #4804) have moved: each
     // old URL is served from the moved file, as every moved page's is, and
     // nothing redirects it.
@@ -280,6 +280,22 @@ describe("next.config.ts with the switch off", () => {
     ]) {
       await expect(resolve(config, url), url).resolves.toEqual({ kind: "none" });
     }
+  });
+});
+
+describe("next.config.ts as built (C18 #4815: the switch is on)", () => {
+  it("is the switch-on config: old URLs redirect to hub URLs, and no admin page is rewritten", async () => {
+    const built = await loadConfig();
+    const on = await loadConfig({ live: true });
+    expect(await built.redirects()).toEqual(await on.redirects());
+    expect(await built.rewrites()).toEqual(await on.rewrites());
+    const moved = ADMIN_PAGES.find((page) => page.id === "payments")!;
+    await expect(resolve(built, moved.oldPath)).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: moved.hubPath,
+    });
+    await expect(resolve(built, moved.hubPath)).resolves.toEqual({ kind: "none" });
   });
 });
 

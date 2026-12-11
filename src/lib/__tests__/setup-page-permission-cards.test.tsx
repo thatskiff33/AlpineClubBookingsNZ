@@ -24,6 +24,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 }));
 
 import { SetupPageClient } from "@/app/(admin)/admin/settings/setup/setup-page-client";
+import { adminHref } from "@/lib/admin-hubs";
 
 const setupBody = {
   readiness: {
@@ -44,7 +45,7 @@ const setupBody = {
             required: true,
             message: "Required runtime variables are missing or invalid.",
             details: ["Fix DATABASE_URL"],
-            href: "/admin/setup/foundations",
+            href: adminHref("setup-foundations"),
             progress: "open",
           },
           {
@@ -56,7 +57,7 @@ const setupBody = {
             required: false,
             message: "Membership cancellation settings were not checked.",
             details: [],
-            href: "/admin/membership-cancellations?tab=settings",
+            href: `${adminHref("membership-cancellations")}?tab=settings`,
             progress: "open",
           },
         ],
@@ -134,7 +135,7 @@ describe("SetupPageClient — permission-aware cross-area cards (#1548)", () => 
       expect(screen.getByRole("heading", { level: 1, name: "Setup" })).toBeTruthy();
     });
     expect(screen.queryByTestId("finance-panel")).toBeNull();
-    expect(container.querySelector('a[href="/admin/setup/finance"]')).toBeNull();
+    expect(container.querySelector(`a[href="${adminHref("setup-finance")}"]`)).toBeNull();
   });
 
   it("links to finance setup without rendering mappings on the main page", async () => {
@@ -143,7 +144,7 @@ describe("SetupPageClient — permission-aware cross-area cards (#1548)", () => 
     await waitFor(() => {
       expect(screen.getByText("Setup hubs")).toBeTruthy();
     });
-    expect(container.querySelector('a[href="/admin/setup/finance"]')).toBeTruthy();
+    expect(container.querySelector(`a[href="${adminHref("setup-finance")}"]`)).toBeTruthy();
     expect(screen.queryByTestId("finance-panel")).toBeNull();
   });
 
@@ -183,10 +184,10 @@ describe("SetupPageClient — links offered only where they open (S1 #4796)", ()
     await waitFor(() => {
       expect(screen.getByText("Setup hubs")).toBeTruthy();
     });
-    expect(container.querySelector('a[href="/admin/health#integration-readiness"]')).toBeTruthy();
-    expect(container.querySelector('a[href="/admin/bookings-setup"]')).toBeNull();
+    expect(container.querySelector(`a[href="${adminHref("health")}#integration-readiness"]`)).toBeTruthy();
+    expect(container.querySelector(`a[href="${adminHref("bookings-setup")}"]`)).toBeNull();
     expect(
-      container.querySelector('a[href="/admin/membership-cancellations?tab=settings"]'),
+      container.querySelector(`a[href="${adminHref("membership-cancellations")}?tab=settings"]`),
     ).toBeNull();
   });
 
@@ -198,8 +199,8 @@ describe("SetupPageClient — links offered only where they open (S1 #4796)", ()
     const openLinks = screen
       .getAllByRole("link", { name: /Open/ })
       .map((link) => link.getAttribute("href"));
-    expect(openLinks).toContain("/admin/setup/foundations");
-    expect(openLinks).not.toContain("/admin/membership-cancellations?tab=settings");
+    expect(openLinks).toContain(adminHref("setup-foundations"));
+    expect(openLinks).not.toContain(`${adminHref("membership-cancellations")}?tab=settings`);
   });
 
   it("offers the Open link and the card to an admin who can open the page", async () => {
@@ -210,7 +211,7 @@ describe("SetupPageClient — links offered only where they open (S1 #4796)", ()
     const openLinks = screen
       .getAllByRole("link", { name: /Open/ })
       .map((link) => link.getAttribute("href"));
-    expect(openLinks).toContain("/admin/membership-cancellations?tab=settings");
-    expect(container.querySelector('a[href="/admin/bookings-setup"]')).toBeTruthy();
+    expect(openLinks).toContain(`${adminHref("membership-cancellations")}?tab=settings`);
+    expect(container.querySelector(`a[href="${adminHref("bookings-setup")}"]`)).toBeTruthy();
   });
 });

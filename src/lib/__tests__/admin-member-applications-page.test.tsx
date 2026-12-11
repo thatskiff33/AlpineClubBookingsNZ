@@ -511,7 +511,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(screen.queryAllByText(/Applicant1x0/)).toHaveLength(0);
     await waitFor(() =>
       expect(navigation.replace).toHaveBeenLastCalledWith(
-        "/admin/member-applications?page=2",
+        `${adminHref("member-applications")}?page=2`,
         { scroll: false },
       ),
     );
@@ -527,7 +527,7 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(listUrls.at(-1)!.searchParams.get("page")).toBe("1");
     await waitFor(() =>
       expect(navigation.replace).toHaveBeenLastCalledWith(
-        "/admin/member-applications?status=ALL",
+        `${adminHref("member-applications")}?status=ALL`,
         { scroll: false },
       ),
     );

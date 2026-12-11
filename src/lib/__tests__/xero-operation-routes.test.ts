@@ -167,6 +167,7 @@ import { POST as markFailedOperation } from "@/app/api/admin/xero/operations/[id
 import { GET as listOperations } from "@/app/api/admin/xero/operations/route";
 import { XeroOperationRetryError } from "@/lib/xero-operation-retry";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 describe("Xero operation admin retry routes", () => {
   beforeEach(() => {
@@ -273,7 +274,7 @@ describe("Xero operation admin retry routes", () => {
       data: [
         {
           id: "op_1",
-          localUrl: "/admin/xero/records/Payment/pay_1",
+          localUrl: servedAdminPathname("/admin/xero/records/Payment/pay_1"),
           staleRunning: false,
         },
       ],

@@ -53,6 +53,7 @@ vi.mock("next/navigation", () => ({
 import { AdminSidebar } from "@/components/admin-sidebar";
 import { AdminCommandPalette } from "@/components/admin-command-palette";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { adminHref } from "@/lib/admin-hubs";
 
 /** Behind Greenwich, and NOT what `APP_TIME_ZONE` resolves to under test. */
 const CLUB_BEHIND = "America/Denver";
@@ -64,9 +65,9 @@ const DAY_BEHIND = "2026-06-30";
 const DAY_AHEAD = "2026-07-01";
 
 const HREF_BEHIND =
-  "/admin/bookings?unpaid=finished&checkOutTo=" + DAY_BEHIND;
+  `${adminHref("bookings")}?unpaid=finished&checkOutTo=` + DAY_BEHIND;
 const HREF_AHEAD =
-  "/admin/bookings?unpaid=finished&checkOutTo=" + DAY_AHEAD;
+  `${adminHref("bookings")}?unpaid=finished&checkOutTo=` + DAY_AHEAD;
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),

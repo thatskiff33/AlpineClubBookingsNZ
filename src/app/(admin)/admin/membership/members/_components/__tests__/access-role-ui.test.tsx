@@ -13,6 +13,7 @@ import { MemberTable } from "../member-table";
 import { MemberAccessRolePicker } from "@/components/member-access-role-picker";
 import { buildFallbackAccessRoleOptions } from "@/lib/access-role-definitions";
 import { AdminMemberXeroActionError } from "@/lib/admin-member-xero-actions";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 // Components resolve role options via this hook (a fetch in the browser);
 // tests use the static fallback options, which mirror the seeded defaults.
@@ -279,7 +280,7 @@ function renderMemberTable(
       xeroOrgShortCode={null}
       sortBy="name"
       sortDir="asc"
-      membersListPath="/admin/members"
+      membersListPath={adminHref("members")}
       onToggleSelect={vi.fn()}
       onToggleSelectAll={vi.fn()}
       onToggleSort={vi.fn()}
@@ -370,7 +371,7 @@ describe("admin member access-role UI", () => {
         xeroOrgShortCode={null}
         sortBy="access"
         sortDir="asc"
-        membersListPath="/admin/members?sortBy=access"
+        membersListPath={`${adminHref("members")}?sortBy=access`}
         onToggleSelect={vi.fn()}
         onToggleSelectAll={vi.fn()}
         onToggleSort={onToggleSort}
@@ -431,7 +432,7 @@ describe("admin member access-role UI", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open Alice Summit" })).toHaveAttribute(
       "href",
-      "/admin/members/member-1?returnTo=%2Fadmin%2Fmembers",
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${encodeURIComponent(adminHref("members"))}`,
     );
     expect(screen.getByText("Summit Household")).toBeInTheDocument();
     expect(

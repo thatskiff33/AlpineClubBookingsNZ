@@ -13,6 +13,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
   ADMIN_VIEW_ONLY_ACTION_REASON: "Your admin role can view this area but cannot make changes.",
 }));
 import { PrivacyRetentionClient } from "../privacy-retention-client";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 const empty = { count: 0, rows: [] };
 const PAYLOAD = {
   settings: DEFAULT_PRIVACY_RETENTION_SETTINGS,
@@ -52,7 +53,7 @@ describe("privacy retention settings and dry run", () => {
     expect(screen.getByText(/Name Sentry Session Replay/)).toBeInTheDocument();
     expect(screen.getByText("Has account credit")).toBeInTheDocument();
     expect(screen.getByText("no leaving date — set one to include")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "undated-1" })).toHaveAttribute("href", "/admin/members/undated-1");
+    expect(screen.getByRole("link", { name: "undated-1" })).toHaveAttribute("href", servedAdminPathname("/admin/members/undated-1"));
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
   it("keeps leaving dates as calendar days while projecting log instants into the club zone", async () => {

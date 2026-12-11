@@ -23,6 +23,8 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
   headers: async () =>
     new Headers({ "x-pathname": "/admin/club-format", "x-request-method": "GET" }),
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live.
+  cookies: async () => ({ get: () => undefined }),
 }));
 vi.mock("next/navigation", () => ({
   redirect: (destination: string) => {

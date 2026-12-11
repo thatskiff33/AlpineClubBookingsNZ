@@ -25,6 +25,7 @@ vi.mock("@/lib/email-templates/admin-membership", async (importOriginal) => ({
 }));
 
 import { sendAdminMemberDeleteRequestedAlert } from "@/lib/email/admin-alerts-membership";
+import { adminHref } from "@/lib/admin-hubs";
 
 const ORIGINAL_URL = process.env.NEXTAUTH_URL;
 
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 describe("sendAdminMemberDeleteRequestedAlert (#1938)", () => {
-  it("deep-links the review email at /admin/deletion-requests, not the member page", async () => {
+  it(`deep-links the review email at ${adminHref("deletion-requests")}, not the member page`, async () => {
     await sendAdminMemberDeleteRequestedAlert({
       requesterName: "Admin One",
       memberId: "member-42",
@@ -47,11 +48,11 @@ describe("sendAdminMemberDeleteRequestedAlert (#1938)", () => {
 
     expect(h.deleteRequestedTemplate).toHaveBeenCalledWith(
       expect.objectContaining({
-        reviewUrl: "https://club.example.test/admin/deletion-requests",
+        reviewUrl: `https://club.example.test${adminHref("deletion-requests")}`,
       }),
     );
     const reviewUrl = h.deleteRequestedTemplate.mock.calls[0]?.[0].reviewUrl;
-    expect(reviewUrl).not.toContain("/admin/members/");
+    expect(reviewUrl).not.toContain(`${adminHref("members")}/`);
   });
 
   // #5499: the builder used to paste NEXTAUTH_URL in as written, so a setting
@@ -68,7 +69,7 @@ describe("sendAdminMemberDeleteRequestedAlert (#1938)", () => {
       });
 
       expect(h.deleteRequestedTemplate.mock.calls.at(-1)?.[0].reviewUrl).toBe(
-        "https://club.example.test/admin/deletion-requests",
+        `https://club.example.test${adminHref("deletion-requests")}`,
       );
     },
   );

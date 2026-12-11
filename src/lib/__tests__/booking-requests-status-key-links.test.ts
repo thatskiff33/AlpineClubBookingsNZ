@@ -7,6 +7,7 @@ import {
   buildPublicBookingRequestsHref,
   readPublicBookingRequestFilter,
 } from "@/lib/admin-booking-requests-path";
+import { adminHref } from "@/lib/admin-hubs";
 
 /*
  * The booking-requests links and the panels that open from them share one
@@ -23,7 +24,7 @@ describe("public booking-requests filter links", () => {
   it("names the status in the one key the panels read", () => {
     expect(BOOKING_REQUESTS_STATUS_PARAM).toBe("status");
     expect(buildPublicBookingRequestsHref("ACCEPTED")).toBe(
-      "/admin/booking-requests?tab=public&status=ACCEPTED",
+      `${adminHref("booking-requests")}?tab=public&status=ACCEPTED`,
     );
   });
 
@@ -58,6 +59,6 @@ describe("buildBookingRequestsHref", () => {
         bookingId: "bk_1",
         [BOOKING_REQUESTS_STATUS_PARAM]: "ALL",
       }),
-    ).toBe("/admin/booking-requests?tab=approvals&bookingId=bk_1&status=ALL");
+    ).toBe(`${adminHref("booking-requests")}?tab=approvals&bookingId=bk_1&status=ALL`);
   });
 });

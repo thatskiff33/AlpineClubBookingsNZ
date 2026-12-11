@@ -514,7 +514,7 @@ function buildClubConfigCheck(
     ...(capacityUnconfigured ? [capacityWarningDetail] : []),
     ...(lodgesNotSetUp.length > 0
       ? [
-          `Not set up for bookings yet (no capacity): ${lodgesNotSetUp.join(", ")}. Set a capacity on each lodge's configuration page (/admin/lodges).`,
+          `Not set up for bookings yet (no capacity): ${lodgesNotSetUp.join(", ")}. Set a capacity on each lodge's configuration page (${adminHref("lodges")}).`,
         ]
       : []),
   ];

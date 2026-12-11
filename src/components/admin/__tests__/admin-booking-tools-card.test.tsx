@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { AdminBookingToolsCard } from "@/components/admin/admin-booking-tools-card";
+import { adminHref } from "@/lib/admin-hubs";
 
 // #1997: the admin tools sub-controls now derive view-only gating from the
 // session matrix via useAdminAreaEditAccess("bookings"). Mock an all-edit admin
@@ -148,7 +149,7 @@ describe("AdminBookingToolsCard", () => {
 
     const link = screen.getByRole("link", { name: "Bed allocation" });
 
-    expect(link.getAttribute("href")).toContain("/admin/bed-allocation?");
+    expect(link.getAttribute("href")).toContain(`${adminHref("bed-allocation")}?`);
     expect(link.getAttribute("href")).toContain("bookingId=booking-1");
     expect(link.getAttribute("href")).toContain("from=2026-07-01");
     expect(link.getAttribute("href")).toContain("to=2026-07-03");

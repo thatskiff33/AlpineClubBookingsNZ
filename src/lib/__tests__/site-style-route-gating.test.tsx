@@ -18,6 +18,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 vi.mock("next/headers", () => ({
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
   headers: mocks.headers,
 }));
 
@@ -40,6 +42,8 @@ vi.mock("@/lib/prisma", () => ({
     member: {
       findUnique: mocks.memberFindUnique,
     },
+    // The Full Admin's Preview as role list (C15 #4812), read once the hubs are live.
+    accessRoleDefinition: { findMany: async () => [] },
   },
 }));
 

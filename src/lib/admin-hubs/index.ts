@@ -7,8 +7,8 @@
  * security map from it, C3 the redirects and rewrites, C13 the hub menu and S2
  * the command palette. The epic plan, in #4468's body, says what each of those does.
  *
- * Officers still open every page at its old URL while `ADMIN_HUBS_LIVE` is off.
- * C4 (#4801) has moved the Website pages, C5 (#4802) the Finance pages, C6
+ * Officers open every page at its hub URL since C18 (#4815) set
+ * `ADMIN_HUBS_LIVE`; the old URL answers a temporary redirect there. C4 (#4801) has moved the Website pages, C5 (#4802) the Finance pages, C6
  * (#4803) the Fees & booking rules pages, C7 (#4804) the Help & system pages,
  * C8 (#4805) the Messages & email pages, C9 (#4806) the Members pages, C10
  * (#4807) the Bookings pages, C11 (#4808) the Lodge pages under
@@ -17,9 +17,10 @@
  * `modules`, `security`, `access-roles`, `privacy-retention`, `club-time`,
  * `club-format`, `environment`, `config-transfer` and `integrations`): their
  * files live under the hub,
- * the old URL is served from that file by a `beforeFiles` rewrite, and the hub
- * URL redirects back. Links go through `adminHref`, which keeps returning the
- * old URL until the switch is on.
+ * and links go through `adminHref`, which returns the hub URL. With the switch
+ * set back to `false` (the rollback), the old URL is served from that file by
+ * a `beforeFiles` rewrite, the hub URL redirects back, and `adminHref` returns
+ * the old URL.
  * In production the registry is read by the
  * security map — C2 (#4799) generates the page half of the route map, the
  * admission paths and the admin page module gates from it (`security-map.ts`),

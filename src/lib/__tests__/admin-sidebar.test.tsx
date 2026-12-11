@@ -27,6 +27,7 @@ import {
   getVisibleAdminNavSections,
 } from "@/components/admin-sidebar";
 import { requireCalendarDate } from "@/lib/club-time";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * #3123 — the club's day, first and REQUIRED on the nav exports. The rendered
@@ -159,12 +160,12 @@ describe("AdminSidebar", () => {
       getVisibleAdminNavSections(CLUB_DAY, allOn, scoped, false).flatMap((section) =>
         section.items.map((item) => item.href),
       ),
-    ).not.toContain("/admin/environment");
+    ).not.toContain(adminHref("environment"));
     expect(
       getVisibleAdminNavSections(CLUB_DAY, allOn, scoped, true).flatMap((section) =>
         section.items.map((item) => item.href),
       ),
-    ).toContain("/admin/environment");
+    ).toContain(adminHref("environment"));
   });
 
   it("keeps Club Time Zone out of the sidebar for an admin who is not a Full Admin", () => {
@@ -189,7 +190,7 @@ describe("AdminSidebar", () => {
     const hrefs = asSupportEditor.flatMap((section) =>
       section.items.map((item) => item.href),
     );
-    expect(hrefs).not.toContain("/admin/club-time");
+    expect(hrefs).not.toContain(adminHref("club-time"));
     // …and the same matrix WITH Full Admin does see it.
     expect(
       getVisibleAdminNavSections(
@@ -206,7 +207,7 @@ describe("AdminSidebar", () => {
         },
         true,
       ).flatMap((section) => section.items.map((item) => item.href)),
-    ).toContain("/admin/club-time");
+    ).toContain(adminHref("club-time"));
   });
 
   it("shows Club Currency & Locale to every admitted admin, Full Admin or not (#3596)", () => {
@@ -233,13 +234,13 @@ describe("AdminSidebar", () => {
       getVisibleAdminNavSections(CLUB_DAY, allOn, matrix, fullAdmin).flatMap(
         (section) => section.items.map((item) => item.href),
       );
-    expect(hrefsFor(financeViewerOnly, false)).toContain("/admin/club-format");
+    expect(hrefsFor(financeViewerOnly, false)).toContain(adminHref("club-format"));
     // Its Full-Admin neighbours stay hidden from the same admin, so the entry
     // above is shown by its own rule and not by a loosened filter.
-    expect(hrefsFor(financeViewerOnly, false)).not.toContain("/admin/club-time");
-    expect(hrefsFor(financeViewerOnly, false)).not.toContain("/admin/environment");
+    expect(hrefsFor(financeViewerOnly, false)).not.toContain(adminHref("club-time"));
+    expect(hrefsFor(financeViewerOnly, false)).not.toContain(adminHref("environment"));
     // A Full Admin still sees it.
-    expect(hrefsFor(financeViewerOnly, true)).toContain("/admin/club-format");
+    expect(hrefsFor(financeViewerOnly, true)).toContain(adminHref("club-format"));
     // …and a matrix with no admin area at all does not.
     expect(
       hrefsFor(
@@ -254,7 +255,7 @@ describe("AdminSidebar", () => {
         },
         false,
       ),
-    ).not.toContain("/admin/club-format");
+    ).not.toContain(adminHref("club-format"));
   });
 
   it("renders the Club Currency & Locale link for a signed-in admin who is not a Full Admin (#3596)", () => {
@@ -286,10 +287,10 @@ describe("AdminSidebar", () => {
       screen
         .getByRole("link", { name: "Club Currency & Locale" })
         .getAttribute("href"),
-    ).toBe("/admin/club-format");
+    ).toBe(adminHref("club-format"));
     expect(
       screen.getByRole("link", { name: "AI Diagnostics" }).getAttribute("href"),
-    ).toBe("/admin/ai-diagnostics");
+    ).toBe(adminHref("ai-diagnostics"));
     expect(
       screen.queryByRole("link", { name: "Club Time Zone" }),
     ).toBeNull();
@@ -304,7 +305,7 @@ describe("AdminSidebar", () => {
       (section) => section.label === "Lodge Operations",
     );
     const lobbyDisplayEntries = sections.flatMap((section) =>
-      section.items.filter((item) => item.href === "/admin/display"),
+      section.items.filter((item) => item.href === adminHref("display")),
     );
     const generalEntries = sections
       .filter((section) => section.label === undefined)
@@ -313,7 +314,7 @@ describe("AdminSidebar", () => {
     expect(lodgeOperations?.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          href: "/admin/display",
+          href: adminHref("display"),
           label: "Lobby Display",
         }),
       ]),
@@ -366,7 +367,7 @@ describe("AdminSidebar", () => {
     expect(
       sections
         .flatMap((section) => section.items)
-        .some((item) => item.href === "/admin/display"),
+        .some((item) => item.href === adminHref("display")),
     ).toBe(false);
     expect(
       sections.some((section) => section.label === "Lodge Operations"),
@@ -397,7 +398,7 @@ describe("AdminSidebar", () => {
     const feesVisible = (m: Parameters<typeof getVisibleAdminNavSections>[2]) =>
       getVisibleAdminNavSections(CLUB_DAY, allOn, m)
         .flatMap((section) => section.items.map((item) => item.href))
-        .includes("/admin/fees");
+        .includes(adminHref("fees"));
 
     expect(feesVisible(matrix({ bookings: "view" }))).toBe(true);
     expect(feesVisible(matrix({ finance: "view" }))).toBe(true);
@@ -499,7 +500,7 @@ describe("AdminSidebar", () => {
       `admin-sidebar-club-time.test.tsx`.
     */
     expect(link.getAttribute("href")).toBe(
-      "/admin/bookings?unpaid=finished&checkOutTo=2026-07-01",
+      `${adminHref("bookings")}?unpaid=finished&checkOutTo=2026-07-01`,
     );
     expect(screen.getByText("5")).not.toBeNull();
   });
@@ -536,7 +537,7 @@ describe("AdminSidebar", () => {
     // the bookings list pre-filtered by the shared additionalOwed helper in
     // unpaid-finished-stays.ts, with no date bound so both halves are listed.
     expect(link.getAttribute("href")).toBe(
-      "/admin/bookings?additionalOwed=owed",
+      `${adminHref("bookings")}?additionalOwed=owed`,
     );
     expect(screen.getByText("7")).not.toBeNull();
   });
@@ -664,7 +665,7 @@ describe("AdminSidebar", () => {
     expect(section?.items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          href: "/admin/membership-cancellations",
+          href: adminHref("membership-cancellations"),
           label: "Cancellation Requests",
         }),
       ]),

@@ -19,6 +19,7 @@ vi.mock("@/lib/email-theme", async (importOriginal) => ({
 
 import { sendAdminBookingRequestQuoteAcceptedEmail } from "@/lib/email/admin-alerts-booking";
 import { readPublicBookingRequestFilter } from "@/lib/admin-booking-requests-path";
+import { adminHref } from "@/lib/admin-hubs";
 
 beforeEach(() => {
   h.sendToAdmins.mockReset();
@@ -36,7 +37,7 @@ describe("sendAdminBookingRequestQuoteAcceptedEmail", () => {
 
     const call = h.sendToAdmins.mock.calls[0][0];
     const reviewUrl = new URL(call.templateData.reviewUrl);
-    expect(reviewUrl.pathname).toBe("/admin/booking-requests");
+    expect(reviewUrl.pathname).toBe(adminHref("booking-requests"));
     expect(reviewUrl.searchParams.get("tab")).toBe("public");
     // The panel's own reader decides the opening filter.
     expect(readPublicBookingRequestFilter(reviewUrl.searchParams)).toBe("ACCEPTED");

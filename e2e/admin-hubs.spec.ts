@@ -28,14 +28,14 @@ import { SEEDED_ROLE_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-
 // command palette. Every expectation is read from the hub registry, never
 // written by hand.
 //
-// The hub URLs exist only once `ADMIN_HUBS_LIVE` is true, so this file is
-// skipped until C18 (#4815) flips the switch; that PR is where it first runs.
-// Before the flip the specs that expect admin URLs pass through
-// `adminUrl(id)`, which answers the old URLs, and `admin-hubs-off-state.spec.ts`
-// proves the redirects as they are served today.
+// The hub URLs exist only while `ADMIN_HUBS_LIVE` is true, as it is since C18
+// (#4815), the PR where this file first ran. Were the switch set back to false
+// (the rollback), this file would skip, every spec that expects admin URLs
+// would follow `adminUrl(id)` to the old URLs, and `admin-hubs-off-state.spec.ts`
+// would prove the off-state redirects instead.
 test.skip(
   !ADMIN_HUBS_LIVE,
-  "Admin hubs are off: runs once C18 (#4815) sets ADMIN_HUBS_LIVE",
+  "Admin hubs are off (rollback): admin-hubs-off-state.spec.ts covers this state",
 );
 
 // No serial group: nothing here hands state to the next test, so one failure

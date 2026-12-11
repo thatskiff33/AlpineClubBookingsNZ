@@ -80,6 +80,7 @@ vi.mock("@sentry/nextjs", () => ({
 import * as Sentry from "@sentry/nextjs";
 import { reconcileCreditBalances } from "@/lib/cron-credit-reconciliation";
 import { resetObservabilityBridgeForTests } from "@/lib/observability-bridge";
+import { adminHref } from "@/lib/admin-hubs";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -172,7 +173,7 @@ describe("reconcileCreditBalances", () => {
             refundedAt: "2026-06-20T00:00:00.000Z",
           },
         ],
-        href: "/admin/xero",
+        href: adminHref("xero"),
       },
       "1 refunded Stripe payment(s) are missing Xero refund credit notes"
     );

@@ -42,6 +42,7 @@ vi.mock("next-auth/react", () => ({
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { LODGE_NOT_SET_UP_FOR_BOOKINGS_MESSAGE } from "@/lib/lodge-booking-readiness";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 /*
   #3407 (owner decision 14 Sep 2026): at a lodge nobody has given a capacity the
@@ -102,7 +103,7 @@ beforeEach(() => {
 describe("a lodge with no capacity says it is not set up yet (#3407)", () => {
   it.each([
     ["member", false],
-    ["officer on /admin/book", true],
+    [`officer on ${adminHref("book")}`, true],
   ])("offers the %s no night, and neither Waitlist nor Full", async (_who, allowFullDates) => {
     serveCapacity(0);
     const onDateSelect = vi.fn();
@@ -158,7 +159,7 @@ describe("a lodge with no capacity says it is not set up yet (#3407)", () => {
 });
 
 describe("the not-set-up notice links an officer to the capacity settings (#3407)", () => {
-  it("links /admin/book's calendar to the lodge hub's capacity field", async () => {
+  it(`links ${adminHref("book")}'s calendar to the lodge hub's capacity field`, async () => {
     serveCapacity(0);
     render(
       <BookingCalendar
@@ -172,9 +173,9 @@ describe("the not-set-up notice links an officer to the capacity settings (#3407
 
     const link = await screen.findByRole("link", { name: "Set this lodge's capacity" });
     expect(link.getAttribute("href")).toBe(
-      `/admin/lodges/lodge%202#${LODGE_CAPACITY_OVERRIDE_FIELD_ID}`,
+      `${servedAdminPathname("/admin/lodges/lodge%202")}#${LODGE_CAPACITY_OVERRIDE_FIELD_ID}`,
     );
-    expect(lodgeCapacitySettingsHref(null)).toBe("/admin/lodges");
+    expect(lodgeCapacitySettingsHref(null)).toBe(adminHref("lodges"));
   });
 
   it("shows the member calendar the notice with no link", async () => {
@@ -191,10 +192,10 @@ describe("the not-set-up notice links an officer to the capacity settings (#3407
   });
 
   it.each([
-    ["can view the lodge area", "view", "/admin/lodges/lodge-2#lodge-capacity-override"],
-    ["can edit the lodge area", "edit", "/admin/lodges/lodge-2#lodge-capacity-override"],
+    ["can view the lodge area", "view", `${servedAdminPathname("/admin/lodges/lodge-2")}#lodge-capacity-override`],
+    ["can edit the lodge area", "edit", `${servedAdminPathname("/admin/lodges/lodge-2")}#lodge-capacity-override`],
     ["has no lodge-area access", "none", undefined],
-  ] as const)("hands /admin/book a link only to an officer who %s", (_label, lodge, expected) => {
+  ] as const)(`hands ${adminHref("book")} a link only to an officer who %s`, (_label, lodge, expected) => {
     session.matrix = { ...BOOKINGS_ONLY, lodge };
     const { result } = renderHook(() => useLodgeCapacitySettingsHref("lodge-2"));
     expect(result.current).toBe(expected);
@@ -233,7 +234,7 @@ describe("the not-set-up notice links an officer to the capacity settings (#3407
   }, CENSUS_TIMEOUT_MS);
 
   it("would catch a string-literal prop, a spread, and not a commented-out one", () => {
-    expect(PROP.test(stripComments(`<BookingCalendar lodgeSettingsHref="/admin/lodges" />`))).toBe(true);
+    expect(PROP.test(stripComments(`<BookingCalendar lodgeSettingsHref="${adminHref("lodges")}" />`))).toBe(true);
     expect(SPREAD_INTO.test(stripComments(`<LodgeNotSetUpNotice show {...props} />`))).toBe(true);
     expect(PROP.test(stripComments("// lodgeSettingsHref={x}\nconst a = 1;"))).toBe(false);
   });

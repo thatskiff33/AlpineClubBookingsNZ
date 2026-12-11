@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AdminWaitlistPage from "@/app/(admin)/admin/booking-desk/waitlist/page";
 import RefundRequestsPage from "@/app/(admin)/admin/finance/refund-requests/page";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
 import { htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
@@ -133,13 +133,13 @@ describe("Admin waitlist page", () => {
     });
     const memberHref = decodeURIComponent(memberLink.getAttribute("href") ?? "");
     expect(memberHref).toContain(
-      "/admin/members/member-1?returnTo=/admin/waitlist?from=2026-07-01&to=2026-07-31&page=2&pageSize=10"
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${adminHref("waitlist")}?from=2026-07-01&to=2026-07-31&page=2&pageSize=10`
     );
 
     const bookingLink = screen.getByRole("link", { name: /View booking/i });
     const bookingHref = decodeURIComponent(bookingLink.getAttribute("href") ?? "");
     expect(bookingHref).toContain(
-      "/bookings/booking-1?returnTo=/admin/waitlist?from=2026-07-01&to=2026-07-31&page=2&pageSize=10"
+      `/bookings/booking-1?returnTo=${adminHref("waitlist")}?from=2026-07-01&to=2026-07-31&page=2&pageSize=10`
     );
   });
 
@@ -175,7 +175,7 @@ describe("Admin waitlist page", () => {
     const recoveryLink = screen.getByRole("link", {
       name: /Review email recovery/i,
     });
-    expect(recoveryLink.getAttribute("href")).toBe("/admin/email-deliverability");
+    expect(recoveryLink.getAttribute("href")).toBe(adminHref("email-deliverability"));
   });
 
   it("prints the shared email retry ceiling in a retrying offer email label", async () => {
@@ -239,7 +239,7 @@ describe("Admin waitlist page", () => {
     // `/admin/bookings/<id>` does not exist; the booking page is /bookings/<id>.
     const link = await screen.findByRole("link", { name: /Open the booking/i });
     const href = decodeURIComponent(link.getAttribute("href") ?? "");
-    expect(href.startsWith("/bookings/booking-1?returnTo=/admin/waitlist")).toBe(true);
+    expect(href.startsWith(`/bookings/booking-1?returnTo=${adminHref("waitlist")}`)).toBe(true);
   });
 
   it.each([
@@ -338,7 +338,7 @@ describe("Admin waitlist page", () => {
       name: /View critical audit record/i,
     });
     const auditHref = decodeURIComponent(auditLink.getAttribute("href") ?? "");
-    expect(auditHref).toContain("/admin/audit-log?");
+    expect(auditHref).toContain(`${adminHref("audit-log")}?`);
     expect(auditHref).toContain("eventType=waitlist.force_confirmed_overbook");
     expect(auditHref).toContain("severity=critical");
     expect(auditHref).toContain("q=booking-1");
@@ -596,7 +596,7 @@ describe("Admin waitlist page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     let nextPath = parseRouterPath(mocks.routerReplace.mock.calls.at(-1)?.[0]);
-    expect(nextPath.pathname).toBe("/admin/waitlist");
+    expect(nextPath.pathname).toBe(adminHref("waitlist"));
     expect(nextPath.searchParams.get("page")).toBe("3");
     expect(nextPath.searchParams.get("pageSize")).toBe("10");
 
@@ -727,7 +727,7 @@ describe("Admin refund and credit review page", () => {
     const ledgerLink = screen.getByRole("link", { name: /View credit ledger/i });
     const href = decodeURIComponent(ledgerLink.getAttribute("href") ?? "");
     expect(href).toContain(
-      "/admin/members/member-1?returnTo=/admin/refund-requests?status=APPROVED#account-credit"
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${adminHref("refund-requests")}?status=APPROVED#account-credit`
     );
     expect(screen.queryByText("credit-opaque-1")).toBeNull();
   });
@@ -1492,7 +1492,7 @@ describe("refund appeal paging (#4960)", () => {
     expect(await screen.findByText("Showing 26–40 of 40")).toBeInTheDocument();
     expect(refundUrls.at(-1)!.searchParams.get("page")).toBe("2");
     await waitFor(() =>
-      expect(mocks.routerReplace).toHaveBeenLastCalledWith("/admin/refund-requests?page=2", { scroll: false }),
+      expect(mocks.routerReplace).toHaveBeenLastCalledWith(`${adminHref("refund-requests")}?page=2`, { scroll: false }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Previous page" }));

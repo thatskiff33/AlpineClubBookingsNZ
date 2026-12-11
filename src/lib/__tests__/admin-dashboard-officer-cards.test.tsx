@@ -87,6 +87,7 @@ import {
   netCollectedCaptureEvidenceSelect,
   netCollectedCardRefundSelect,
 } from "@/lib/additional-ledger-gap";
+import { adminHref } from "@/lib/admin-hubs";
 
 /*
  * The club's day the fixtures below are built in (#3123). The dashboard takes
@@ -285,12 +286,12 @@ describe("admin dashboard officer key cards", () => {
 
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
-    expect(html).not.toContain('href="/admin/bed-allocation"');
+    expect(html).not.toContain(`href="${adminHref("bed-allocation")}"`);
     expect(html).not.toContain("awaiting a bed");
     // The count's own read never runs, so no guest is reported as awaiting.
     expect(prisma.bedAllocation.findMany).not.toHaveBeenCalled();
     // The other officer cards are unaffected.
-    expect(html).toContain('href="/admin/roster"');
+    expect(html).toContain(`href="${adminHref("roster")}"`);
   });
 
   it("renders all four officer cards with actionable counts for a full admin", async () => {
@@ -305,10 +306,10 @@ describe("admin dashboard officer key cards", () => {
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
     // Four officer surfaces linked from the primary row.
-    expect(html).toContain('href="/admin/bookings?upcoming=7"');
-    expect(html).toContain('href="/admin/hut-leaders"');
-    expect(html).toContain('href="/admin/roster"');
-    expect(html).toContain('href="/admin/bed-allocation"');
+    expect(html).toContain(`href="${adminHref("bookings")}?upcoming=7"`);
+    expect(html).toContain(`href="${adminHref("hut-leaders")}"`);
+    expect(html).toContain(`href="${adminHref("roster")}"`);
+    expect(html).toContain(`href="${adminHref("bed-allocation")}"`);
 
     // Officer-card-unique copy and headline counts.
     expect(html).toContain("checking in within 7 days");
@@ -456,12 +457,12 @@ describe("admin dashboard officer key cards", () => {
 
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
-    expect(html).toContain('href="/admin/hut-leaders"');
+    expect(html).toContain(`href="${adminHref("hut-leaders")}"`);
     expect(html).toContain("Roster Assignment");
     // Bookings-area officer cards are gone.
-    expect(html).not.toContain('href="/admin/bed-allocation"');
+    expect(html).not.toContain(`href="${adminHref("bed-allocation")}"`);
     expect(html).not.toContain("Bed Allocation");
-    expect(html).not.toContain('href="/admin/bookings?upcoming=7"');
+    expect(html).not.toContain(`href="${adminHref("bookings")}?upcoming=7"`);
     expect(html).not.toContain("checking in within 7 days");
     // Secondary row is entirely hidden.
     expect(html).not.toContain("Net Collected This Month");

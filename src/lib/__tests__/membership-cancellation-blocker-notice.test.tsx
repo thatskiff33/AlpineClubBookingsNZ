@@ -14,6 +14,7 @@ import {
   formatClubDate,
 } from "@/lib/club-time";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * The panel a reviewer actually reads before pressing Approve (#2392). Until
@@ -22,7 +23,7 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
  * serialized to the browser and never rendered (#2392 review, H1/L12).
  */
 
-const RETURN_TO = "/admin/membership-cancellations";
+const RETURN_TO = adminHref("membership-cancellations");
 
 function unpaidInvoice(
   overrides: Partial<MembershipCancellationUnpaidInvoiceBlocker> = {},
@@ -289,7 +290,7 @@ describe("the cancellation review queue's blocker panel", () => {
       name: "Open Membership Cancellation settings",
     });
     const href = new URL(link.getAttribute("href")!, "https://example.org");
-    expect(href.pathname).toBe("/admin/membership-cancellations");
+    expect(href.pathname).toBe(adminHref("membership-cancellations"));
     expect(href.searchParams.get("tab")).toBe("settings");
   });
 

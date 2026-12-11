@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MemberFamilyTreeCard } from "../member-family-tree-card";
 import type { MemberFamilyTree, FamilyTreeNode } from "@/lib/member-family-tree";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 function node(overrides: Partial<FamilyTreeNode> & { id: string }): FamilyTreeNode {
   return {
@@ -149,7 +150,7 @@ describe("MemberFamilyTreeCard", () => {
     mockTreeFetch(tree);
 
     render(
-      <MemberFamilyTreeCard memberId="me" currentMemberPath="/admin/members/me" />,
+      <MemberFamilyTreeCard memberId="me" currentMemberPath={servedAdminPathname("/admin/members/me")} />,
     );
 
     await waitFor(() =>
@@ -190,7 +191,7 @@ describe("MemberFamilyTreeCard", () => {
     const link = screen.getByRole("link", { name: "Ella Whitcombe-Rangi" });
     expect(link).toHaveAttribute(
       "href",
-      expect.stringContaining("/admin/members/ella"),
+      expect.stringContaining(servedAdminPathname("/admin/members/ella")),
     );
 
     // Plain nested lists: the dependant's list sits inside the parent's item.
@@ -238,7 +239,7 @@ describe("MemberFamilyTreeCard", () => {
     mockTreeFetch(tree);
 
     render(
-      <MemberFamilyTreeCard memberId="me" currentMemberPath="/admin/members/me" />,
+      <MemberFamilyTreeCard memberId="me" currentMemberPath={servedAdminPathname("/admin/members/me")} />,
     );
     await waitFor(() =>
       expect(screen.getByText("Ruth Ngata")).toBeInTheDocument(),
@@ -279,7 +280,7 @@ describe("MemberFamilyTreeCard", () => {
     mockTreeFetch(tree);
 
     render(
-      <MemberFamilyTreeCard memberId="kid" currentMemberPath="/admin/members/kid" />,
+      <MemberFamilyTreeCard memberId="kid" currentMemberPath={servedAdminPathname("/admin/members/kid")} />,
     );
     await waitFor(() =>
       expect(
@@ -317,7 +318,7 @@ describe("MemberFamilyTreeCard", () => {
       mockTreeFetch(tree);
 
       render(
-        <MemberFamilyTreeCard memberId="me" currentMemberPath="/admin/members/me" />,
+        <MemberFamilyTreeCard memberId="me" currentMemberPath={servedAdminPathname("/admin/members/me")} />,
       );
       await waitFor(() => expect(screen.getByText("Kid")).toBeInTheDocument());
       expect(screen.getByText(expected)).toBeInTheDocument();
@@ -353,7 +354,7 @@ describe("MemberFamilyTreeCard", () => {
     mockTreeFetch(tree);
 
     render(
-      <MemberFamilyTreeCard memberId="me" currentMemberPath="/admin/members/me" />,
+      <MemberFamilyTreeCard memberId="me" currentMemberPath={servedAdminPathname("/admin/members/me")} />,
     );
     await waitFor(() =>
       expect(screen.getByText("Gran Archived")).toBeInTheDocument(),
@@ -382,7 +383,7 @@ describe("MemberFamilyTreeCard", () => {
     render(
       <MemberFamilyTreeCard
         memberId="solo"
-        currentMemberPath="/admin/members/solo"
+        currentMemberPath={servedAdminPathname("/admin/members/solo")}
       />,
     );
     await waitFor(() =>
@@ -395,7 +396,7 @@ describe("MemberFamilyTreeCard", () => {
   it("shows an error message when the fetch fails", async () => {
     mockTreeFetch(null, false);
     render(
-      <MemberFamilyTreeCard memberId="me" currentMemberPath="/admin/members/me" />,
+      <MemberFamilyTreeCard memberId="me" currentMemberPath={servedAdminPathname("/admin/members/me")} />,
     );
     await waitFor(() =>
       expect(

@@ -19,6 +19,7 @@ vi.mock("next/navigation", () => ({
 
 import { AdminCommandPalette } from "@/components/admin-command-palette";
 import { openAdminCommandPalette } from "@/lib/admin-command-palette-events";
+import { adminHref } from "@/lib/admin-hubs";
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -116,7 +117,7 @@ describe("AdminCommandPalette", () => {
 
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(pushMock).toHaveBeenCalledWith("/admin/payments");
+    expect(pushMock).toHaveBeenCalledWith(adminHref("payments"));
   });
 
   it("navigates with arrow-key selection then Enter", async () => {
@@ -135,7 +136,8 @@ describe("AdminCommandPalette", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     expect(pushMock).toHaveBeenCalledTimes(1);
-    expect(pushMock.mock.calls[0][0]).toMatch(/^\/admin\/xero/);
+    // Xero pages live under the Finance hub (C5 #4802), where adminHref links them.
+    expect(pushMock.mock.calls[0][0].startsWith(adminHref("xero"))).toBe(true);
   });
 
   it("matches keyword synonyms that are not in the label", async () => {
@@ -214,7 +216,7 @@ describe("AdminCommandPalette", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     expect(pushMock).toHaveBeenCalledTimes(1);
-    expect(pushMock).toHaveBeenCalledWith("/admin/chores");
+    expect(pushMock).toHaveBeenCalledWith(adminHref("chores"));
   });
 
   it("opens a retired page's name on the tab that holds it (S2 #4797)", async () => {
@@ -228,7 +230,7 @@ describe("AdminCommandPalette", () => {
     );
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(pushMock).toHaveBeenCalledWith("/admin/family-groups?tab=suggestions");
+    expect(pushMock).toHaveBeenCalledWith(`${adminHref("family-groups")}?tab=suggestions`);
   });
 
   it("ranks groups by their best match, and keeps hub order with no query", async () => {
@@ -311,7 +313,7 @@ describe("AdminCommandPalette", () => {
         screen.queryByPlaceholderText("Search admin features…"),
       ).toBeNull(),
     );
-    expect(pushMock).toHaveBeenCalledWith("/admin/payments");
+    expect(pushMock).toHaveBeenCalledWith(adminHref("payments"));
     // Focus is NOT bounced back to the opener — the destination page takes it.
     // (Only an Escape/overlay dismiss restores focus; see the test above.)
     expect(document.activeElement).not.toBe(opener);

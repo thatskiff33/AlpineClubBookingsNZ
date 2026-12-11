@@ -72,6 +72,7 @@ vi.mock("@/lib/xero-operation-retry", () => ({
 
 import { getXeroRecordActivity } from "@/lib/xero-record-activity";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 describe("getXeroRecordActivity", () => {
   beforeEach(() => {
@@ -168,13 +169,13 @@ describe("getXeroRecordActivity", () => {
       ])
     );
     expect(result?.operations[0]).toMatchObject({
-      localUrl: "/admin/xero/records/Payment/pay_1",
+      localUrl: servedAdminPathname("/admin/xero/records/Payment/pay_1"),
       localLabel: "Payment $123.45",
       xeroObjectUrl: "https://xero.test/INVOICE/xero_inv_1",
       supported: true,
     });
     expect(result?.links[0]).toMatchObject({
-      localUrl: "/admin/xero/records/Payment/pay_1",
+      localUrl: servedAdminPathname("/admin/xero/records/Payment/pay_1"),
       xeroObjectUrl: "https://xero.test/INVOICE/xero_inv_1",
     });
     expect(result?.inboundEvents[0]).toMatchObject({
@@ -191,7 +192,7 @@ describe("getXeroRecordActivity", () => {
       activeLinks: 1,
     });
     expect(result?.backLink).toEqual({
-      href: "/admin/bookings",
+      href: adminHref("bookings"),
       label: "Bookings",
     });
 
@@ -258,9 +259,9 @@ describe("getXeroRecordActivity", () => {
     // And the row is OPENABLE. A `localModel` the admin link builder does not
     // know renders as plain text with no page behind it, which is how a failed
     // second ask stayed invisible.
-    expect(result?.rootRecord.url).toBe("/admin/xero/records/ManualRefundTask/task_2");
+    expect(result?.rootRecord.url).toBe(servedAdminPathname("/admin/xero/records/ManualRefundTask/task_2"));
     expect(result?.backLink).toEqual({
-      href: "/admin/xero/records/Booking/book_1",
+      href: servedAdminPathname("/admin/xero/records/Booking/book_1"),
       label: "Booking Activity",
     });
   });
@@ -286,7 +287,7 @@ describe("getXeroRecordActivity", () => {
       ])
     );
     expect(result?.backLink).toEqual({
-      href: "/admin/members/mem_1",
+      href: servedAdminPathname("/admin/members/mem_1"),
       label: "Riley Chen",
     });
   });

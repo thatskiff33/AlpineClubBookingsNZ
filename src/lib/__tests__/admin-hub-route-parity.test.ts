@@ -29,6 +29,7 @@ import {
   getAdminPage,
   retiredAdminPageHref,
   retiredAdminPageSources,
+  servedAdminPathname,
 } from "@/lib/admin-hubs";
 import { hubRoot, isHubRootLanding, pathCovers, type AdminHubPage } from "@/lib/admin-hubs/define";
 import {
@@ -572,7 +573,11 @@ describe("every page's OLD path answers exactly as main's hand-written map did",
       })),
     ].flatMap((subject) => {
       const actual = getFirstAccessibleAdminHref(subject.input);
-      const expected = oracleFirstAccessible(getAdminPermissionMatrix(subject.input));
+      // The oracle answers in old paths; the landing is linked where the page
+      // is served under the switch (its hub URL since C18 #4815), so no
+      // officer lands through a redirect.
+      const oracle = oracleFirstAccessible(getAdminPermissionMatrix(subject.input));
+      const expected = oracle === null ? oracle : servedAdminPathname(oracle);
       return actual === expected ? [] : [`${subject.label}: ${actual}, oracle ${expected}`];
     });
     expect(drift).toEqual([]);

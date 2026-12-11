@@ -27,6 +27,7 @@ vi.mock("@/components/confirm-its-you", () => ({
   fetchWithRecentAuth: (...args: Parameters<typeof fetch>) => fetch(...args),
 }));
 import MemberMergePage from "@/app/(admin)/admin/membership/members/[id]/merge/page";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 const response = (body: unknown, ok = true) => ({ ok, json: async () => body });
 const preview = {
   masterId: "master",
@@ -150,7 +151,7 @@ describe("Member merge action attention", () => {
     await screen.findByRole("button", { name: "Merge and delete duplicate" });
     // Wait for the async action rather than asserting before it resumes.
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith("/admin/members/master"),
+      expect(push).toHaveBeenCalledWith(servedAdminPathname("/admin/members/master")),
     );
     expect(success).toHaveBeenCalledWith(
       "Members merged. The duplicate has been deleted.",
