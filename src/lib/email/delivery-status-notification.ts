@@ -10,7 +10,14 @@
  * mailbox job's fetch limit, so this reads only what it needs: the top-level
  * content type, the delivery-status fields, and the returned headers. Anything
  * else, a non-standard bounce included (a plain-text "undeliverable" with no
- * report part), is not a DSN here and yields null. It decides nothing: which
+ * report part), is not a DSN here and yields null.
+ *
+ * #5518: Google Workspace and Gmail write standard reports, and also name the
+ * original message in the delivery-status part itself, as an
+ * `X-Original-Message-ID` field among the per-message fields. It is read when
+ * the returned message is not, as when the read stopped before it; it is the
+ * same id, checked the same way by the adapter. Microsoft 365 and Outlook.com
+ * reports are the standard form with no such field. It decides nothing: which
  * email a report is about, and whether it changes anything, is the mailbox
  * adapter's (`mailbox-bounce-feedback.ts`).
  */
@@ -29,7 +36,11 @@ export type DsnRecipient = {
 
 export type DeliveryStatusNotification = {
   recipients: DsnRecipient[];
-  /** The `Message-ID` header of the returned original message, or null when it was not returned. */
+  /**
+   * The `Message-ID` header of the returned original message, else the
+   * `X-Original-Message-ID` field Google's reports carry in their
+   * delivery-status part (#5518), or null when neither is there.
+   */
   originalMessageId: string | null;
 };
 
@@ -252,16 +263,25 @@ export function parseDeliveryStatusNotification(raw: Buffer | string): DeliveryS
 
   let recipients: DsnRecipient[] | null = null;
   let originalMessageId: string | null = null;
+  let reportedMessageId: string | null = null;
   for (const { text: partText, complete } of splitMultipart(top.body, boundary)) {
     const part = splitEntity(partText, complete);
     const partType = parseContentType(fieldValue(part.fields, "content-type")).mediaType;
     if (DELIVERY_STATUS_PART_TYPES.has(partType) && recipients === null) {
-      recipients = parseDeliveryStatusFields(decodePartBody(part.fields, part.body));
+      const statusText = decodePartBody(part.fields, part.body);
+      recipients = parseDeliveryStatusFields(statusText);
+      // The per-message fields are the part's first block, read only when a
+      // blank line or the part's delimiter ended it, so a cut id is not read.
+      const blocks = statusText.split(/\r?\n[ \t]*\r?\n/);
+      if (blocks.length > 1 || complete) {
+        const perMessage = parseHeaderFields(blocks[0] ?? "", true);
+        reportedMessageId = messageIdFrom(fieldValue(perMessage, "x-original-message-id"));
+      }
     } else if (RETURNED_HEADERS_PART_TYPES.has(partType) && originalMessageId === null) {
       const returned = splitEntity(decodePartBody(part.fields, part.body), complete);
       originalMessageId = messageIdFrom(fieldValue(returned.fields, "message-id"));
     }
   }
   if (recipients === null) return null;
-  return { recipients, originalMessageId };
+  return { recipients, originalMessageId: originalMessageId ?? reportedMessageId };
 }

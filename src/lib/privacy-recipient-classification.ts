@@ -172,17 +172,24 @@ export const CREDENTIAL_RECIPIENTS = {
   mirotalk: "mirotalk",
   "mail-feedback": "email",
   // The club's own mailbox, on its own mail service (#5517): read for bounces,
-  // and sent nothing but the read flag on a bounce report it has handled.
+  // and sent nothing but the read flag on a bounce report it has handled. For
+  // Google Workspace or Gmail and Microsoft 365 or Outlook (#5518) it also
+  // holds the club's OAuth app secret and the mailbox's grant.
   "bounce-mailbox": "email",
 } as const satisfies Record<IntegrationCredentialNamespace, keyof typeof PRIVACY_RECIPIENTS>;
 
 /** Literal hosts in server-capable source which do not receive members' information. */
 export const NON_RECIPIENT_HTTPS_HOSTS = {
+  "accounts.google.com": "Google's sign-in page an officer is sent to when connecting the club's own bounce mailbox (#5518); the site sends it no member information.",
   "bookings.example.org": "Fictional booking address in email-preview example content.",
   "calendar.google.com": "User-opened calendar link with event title and dates; not a server upload of member details.",
   "dashboard.stripe.com": "Operator link to a Stripe record; not an additional API recipient.",
   "example.org": "Fictional safe-default club website.",
   "go.xero.com": "Operator link to a Xero record; not an additional API recipient.",
+  "login.microsoftonline.com": "Microsoft's sign-in page and token endpoint for the club's own bounce mailbox (#5518): it receives the club's app credentials and the mailbox's grant, no member information.",
+  "mail.google.com": "Google's name for its mail scope, sent as text in a bounce mailbox sign-in request (#5518); never contacted.",
+  "oauth2.googleapis.com": "Google's token endpoint for the club's own bounce mailbox (#5518): it receives the club's app credentials and the mailbox's grant, no member information.",
+  "outlook.office.com": "Microsoft's name for its IMAP scope, sent as text in a bounce mailbox sign-in request (#5518); never contacted.",
   "outlook.live.com": "User-opened calendar link with event title and dates; not a server upload of member details.",
   "rmca.org.nz": "Legacy literal recognised only by the config-transfer sanitiser.",
   "snowhq.com": "Public snow conditions fetched without member information.",

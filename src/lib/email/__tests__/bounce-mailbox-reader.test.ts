@@ -57,9 +57,7 @@ const CONNECTION = {
   tls: "IMPLICIT" as const,
   username: "bounces@club.example.org",
   folder: "INBOX",
-  password: "secret",
-  uidValidity: null,
-  lastSeenUid: null,
+  secret: { kind: "password" as const, password: "secret" },
 };
 
 const OPTIONS = { sessionDeadlineMs: 180_000 };
@@ -86,6 +84,15 @@ describe("openBounceMailbox", () => {
       logger: false,
     });
     expect(imap.options?.tls).not.toHaveProperty("rejectUnauthorized", false);
+  });
+
+  it("signs in to a Google or Microsoft mailbox with the access token, never a password (#5518)", async () => {
+    await openBounceMailbox(
+      { ...CONNECTION, host: "imap.gmail.com", secret: { kind: "access-token", accessToken: "access-1" } },
+      OPTIONS,
+    );
+    expect(imap.options).toMatchObject({ servername: "imap.gmail.com", secure: true });
+    expect(imap.options?.auth).toEqual({ user: "bounces@club.example.org", accessToken: "access-1" });
   });
 
   it("refuses a TLS version older than 1.2, whichever way the connection is encrypted", async () => {
