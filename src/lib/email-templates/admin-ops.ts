@@ -54,15 +54,13 @@ export interface AdminDigestServerVersion {
   server: string;
 }
 
-const ALPINE_SERVER_SETUP_PATH = adminHref("alpine-server-setup");
-
 function serverVersionEntry(version: AdminDigestServerVersion): string {
   return (
     alertBox(
       "<strong>Central server version.</strong> " +
         escapeHtml(describeServerVersionPause(version.expected, version.server)),
       "warning",
-    ) + button("Open Alpine Central Server setup", BASE_URL + ALPINE_SERVER_SETUP_PATH)
+    ) + button("Open Alpine Central Server setup", BASE_URL + adminHref("alpine-server-setup"))
   );
 }
 

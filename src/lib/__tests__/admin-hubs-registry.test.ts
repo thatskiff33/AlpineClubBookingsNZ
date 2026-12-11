@@ -2521,6 +2521,8 @@ describe("who may import the registry", () => {
     "src/lib/__tests__/admin-hubs-registry.test.ts": "this suite",
     "src/lib/__tests__/admin-hubs-relocation-equivalence.test.ts":
       "C18 (#4815) review: pins relocation, as parsed once, to the algorithm it replaced",
+    "src/lib/__tests__/email-render-hub-links.test.ts":
+      "C18 (#4815) review: maps each moved page's hub path back to its old path in the rendered emails",
     "src/lib/__tests__/admin-hub-route-parity.test.ts":
       "C2's census: each page's old and hub path answer as main's hand-written map did",
     "src/lib/__tests__/admin-hub-menu-palette.test.ts":
