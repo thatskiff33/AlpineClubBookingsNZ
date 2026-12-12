@@ -2631,6 +2631,8 @@ describe("who may import the registry", () => {
       "#108: the Website hub's cards and the Content sidebar menu, linked with adminHref",
     "src/lib/admin-nav-panels.ts":
       "#108: the role menus name their pages by registry id, matched in old-path form",
+    "src/lib/admin-sidebar-menu.ts":
+      "C18: the staff layouts' shared menu rule follows ADMIN_HUBS_LIVE (hub menu, or the legacy panels after a rollback)",
     "src/lib/admin-menu-role.ts":
       "C14: the role switcher decides which hubs to list from the registry's menu destinations",
     "src/app/api/admin/menu-role/route.ts":

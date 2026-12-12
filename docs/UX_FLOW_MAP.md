@@ -1151,18 +1151,21 @@ Journey: Open the linked calendar event and join or manage its video meeting.
 
 Screen: every `/admin` page and the `/finance` workspace.
 
-Shows: a sidebar panel for each role held — Admin (the full menu), Bookings,
-Membership, Content, Finance or Treasurer — chosen from each role's permission
-matrix, never its name. Staff pages drop Book and My Bookings from the top
-bar, an Admin account that is not also a club member never sees My Bookings
-there, and the sidebar leaves
-both dashboards to the top bar. Who's at the lodge is a Lodge Kiosk card button
+Shows: the same sidebar on both: the hub menu, a link per hub the officer's
+roles give (worked out from each role's permission matrix, never its name),
+with a count badge where work is waiting, and **Show menu for** when the
+officer holds two or more roles and is not a Full Admin. After a rollback
+(`ADMIN_HUBS_LIVE` false) it is the legacy per-role panel switcher instead.
+Staff pages drop Book and My Bookings from the top bar, an Admin account that
+is not also a club member never sees My Bookings there, and the top bar's
+Finance link opens `/finance`. Who's at the lodge is a Lodge Kiosk card button
 on `/dashboard`, not a top-bar link.
 
-Journey: open a staff page on the first panel, or use the switcher's buttons
-when more than one role gives a panel; the choice is remembered per browser. A
-panel only narrows the per-item permission filter, so it never shows a link the
-full menu would hide; other pages stay reachable through Ctrl K.
+Journey: open a staff page on **All my roles**, or choose one role under
+**Show menu for**; the choice holds in that browser until it is changed or the
+browser closes, on `/admin` and `/finance` alike. The menu only narrows what
+is listed, so it never shows a link the officer could not open; other pages
+stay reachable through Ctrl K.
 
 [Guide](guides/access-roles.md)
 

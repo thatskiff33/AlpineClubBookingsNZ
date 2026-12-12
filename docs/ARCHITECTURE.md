@@ -3087,11 +3087,13 @@ to `false`, their routes would answer 404 before authentication.
   `admin-menu-role` cookie holds the one role whose hubs the sidebar lists for
   an officer who is not a Full Admin; no cookie means all the officer's roles,
   and a Full Admin's cookie is ignored (`resolveAdminMenu` gives them every
-  hub). HttpOnly, SameSite=Lax, Path=/admin, Secure in production, no Max-Age,
-  and sign-out leaves it. Only `POST /api/admin/menu-role` sets or clears it,
-  for any admin, and only to a role they hold. `src/app/(admin)/layout.tsx`
-  reads it through `resolveAdminMenu`; a value that is not a held role means
-  all roles. It is a menu preference only:
+  hub). HttpOnly, SameSite=Lax, Path=/ (since C18, so the `/finance`
+  workspace draws the same menu), Secure in production, no Max-Age, and
+  sign-out leaves it. Only `POST /api/admin/menu-role` sets or clears it, for
+  any admin, and only to a role they hold. `loadAdminSidebarMenu`
+  (`src/lib/admin-sidebar-menu.ts`), which the admin and finance layouts both
+  call, reads it through `resolveAdminMenu`; a value that is not a held role
+  means all roles. It is a menu preference only:
   `admin-menu-role-guard-census.test.ts` fails if a permission guard's imports
   reach the module.
 - **Role preview** (C15 #4812, `src/lib/admin-preview.ts`). The

@@ -27,6 +27,23 @@ vi.mock("@/lib/auth", () => ({
   auth: mocks.auth,
 }));
 
+// The finance workspace's own guard, so its layout renders here beside the
+// admin layout: the two must draw the same menu (C18 #4815).
+vi.mock("@/lib/finance-auth", () => ({
+  requireFinanceViewer: async () => ({
+    id: "admin-1",
+    firstName: "Ada",
+    lastName: "Admin",
+    email: "ada@example.test",
+    role: "ADMIN",
+    active: true,
+    canLogin: true,
+    forcePasswordChange: false,
+    financeAccessLevel: "NONE",
+    accessRoles: [{ role: "ADMIN" }],
+  }),
+}));
+
 vi.mock("next/headers", () => ({
   // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
   cookies: async () => ({ get: () => undefined }),
@@ -189,6 +206,7 @@ vi.mock("@/components/report-issue-widget", () => ({
 
 import { WebsiteChrome } from "@/components/website/website-chrome";
 import AdminLayout from "@/app/(admin)/layout";
+import FinanceLayout from "@/app/(finance)/finance/layout";
 
 /**
  * The public website's pre-setup gating, asserted where the branch now LIVES.
@@ -311,6 +329,33 @@ describe("site style route-group gating", () => {
       render(await AdminLayout({ children: <p>Admin child</p> }));
       expect(mocks.sidebarProps.length).toBeGreaterThan(0);
       expect(mocks.sidebarProps.at(-1)?.menuHubKeys).toBeUndefined();
+    } finally {
+      mocks.hubsLive = true;
+    }
+  });
+
+  it("gives the finance workspace's sidebar the same menu as the admin layout, in both switch states", async () => {
+    mocks.getWebsiteThemeRenderState.mockResolvedValue({
+      css: "",
+      appCss: "",
+      logoUrl: null,
+      logoDataUrl: null,
+      isComplete: true,
+      values: {},
+    });
+    try {
+      for (const live of [true, false]) {
+        mocks.hubsLive = live;
+        mocks.sidebarProps.length = 0;
+        render(await AdminLayout({ children: <p>Admin child</p> }));
+        const admin = mocks.sidebarProps.at(-1);
+        mocks.sidebarProps.length = 0;
+        render(await FinanceLayout({ children: <p>Finance child</p> }));
+        const finance = mocks.sidebarProps.at(-1);
+        expect(finance, `finance sidebar rendered (live=${live})`).toBeDefined();
+        expect(finance?.menuHubKeys).toEqual(admin?.menuHubKeys);
+        expect(finance?.menuHubKeys === undefined).toBe(!live);
+      }
     } finally {
       mocks.hubsLive = true;
     }

@@ -138,6 +138,9 @@ The Finance Viewer can open the fee console and the finance setup pages in
 Club settings, but not the Fees & booking rules or Club settings hub pages, so
 those two hubs are left out of its menu; the search finds those pages.
 
+The finance workspace (`/finance`, opened from the top bar's Finance link)
+shows the same sidebar as the admin pages.
+
 Someone with more than one role (other than a Full Admin) sees **Show menu
 for** at the top of the sidebar. It starts on **All my roles**, every hub any
 of their roles gives; choosing one role shows only that role's hubs in that
