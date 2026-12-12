@@ -46,7 +46,7 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
 
   it("finds the note by its number and accepts an approved sales note for the amount, the invoice's contact and that invoice", async () => {
     getCreditNotes.mockResolvedValue({ body: { creditNotes: [live] } });
-    await expect(verify(" CN-0123 ")).resolves.toEqual({
+    await expect(verify("CN-0123")).resolves.toEqual({
       creditNoteId: "cn-hand", creditNoteNumber: "CN-0123", amountCents: 20_000, status: "AUTHORISED", total: 200,
       // #4288: the reading's own Xero timestamp, carried to the link write that orders it.
       updatedDateUTC: "2026-06-30T21:15:04.123Z",
@@ -113,9 +113,39 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("not at most $200.00") });
   });
 
-  it("refuses a number Xero's filter cannot take, before calling Xero", async () => {
-    await expect(verify('CN-1" OR 1==1')).rejects.toMatchObject({ status: 400 });
+  it.each([
+    ['CN-1" OR 1==1', `Type the credit note's number as Xero shows it, for example ${copy.EXAMPLE_CREDIT_NOTE_NUMBER}.`],
+    ["CN-1\\", `Type the credit note's number as Xero shows it, for example ${copy.EXAMPLE_CREDIT_NOTE_NUMBER}.`],
+    ["CN-0123 ", "The credit note number starts or ends with a space. Remove it and try again."],
+    ["CN-1\t", "The credit note number starts or ends with a space. Remove it and try again."],
+    ["CN-1\u0000", `Type the credit note's number as Xero shows it, for example ${copy.EXAMPLE_CREDIT_NOTE_NUMBER}.`],
+    [" ", `Type the credit note's number as Xero shows it, for example ${copy.EXAMPLE_CREDIT_NOTE_NUMBER}.`],
+    ["x".repeat(copy.HAND_MADE_CREDIT_NOTE_NUMBER_MAX + 1), `Type the credit note's number as Xero shows it, for example ${copy.EXAMPLE_CREDIT_NOTE_NUMBER}.`],
+  ])("refuses unsafe number %j before any provider call or recording", async (number, message) => {
+    await expect(verify(number)).rejects.toMatchObject({ status: 400, message });
+    expect(callXeroApi).not.toHaveBeenCalled();
     expect(getCreditNotes).not.toHaveBeenCalled();
+    expect(getInvoice).not.toHaveBeenCalled();
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it("both request schemas preserve padding so the real verifier returns the correction", async () => {
+    const { bankRefundVoidAnswerBodySchema } = await import("@/lib/bank-refund-void-answer");
+    const { xeroOperationResolveBodySchema } = await import("@/lib/admin-xero-sync-schemas");
+    const number = "CN-0123 ";
+    const answers = [
+      bankRefundVoidAnswerBodySchema.parse({ answer: "recorded-in-xero", creditNoteNumber: number }),
+      xeroOperationResolveBodySchema.parse({ reason: "  Checked Xero by hand  ", creditNoteNumber: number }),
+    ];
+    expect(answers[1]).toMatchObject({ reason: "Checked Xero by hand" });
+    for (const answer of answers) {
+      expect(answer.creditNoteNumber).toBe(number);
+      await expect(verify(answer.creditNoteNumber)).rejects.toMatchObject({
+        status: 400, message: "The credit note number starts or ends with a space. Remove it and try again.",
+      });
+    }
+    expect(callXeroApi).not.toHaveBeenCalled();
+    expect(findUnique).not.toHaveBeenCalled();
   });
 
   it("says Xero could not be reached, is busy on a rate limit, or has spent its daily limit, rather than guessing", async () => {

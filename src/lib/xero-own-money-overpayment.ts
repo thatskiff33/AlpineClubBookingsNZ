@@ -38,7 +38,6 @@ import { CreditType, type Prisma } from "@prisma/client";
 import { BankTransaction } from "xero-node";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
   buildOwnMoneyOverpaymentPayload,
   OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE,
@@ -49,12 +48,18 @@ import {
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import {
+  findXeroBankTransactionsByReference,
+  readXeroBankTransaction,
+  readXeroBankTransactionById,
+  XeroBankTransactionReadError,
+  type XeroBankTransactionRecord,
+} from "@/lib/xero-bank-transactions";
 import { lockXeroCashCreditDocument } from "@/lib/xero-cash-credit-conversion";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
 import { asRecord } from "@/lib/xero-json";
-import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { xeroOwnMoneyReceiptTax } from "@/lib/xero-tax-rendering";
 
@@ -83,19 +88,9 @@ class OwnMoneyReceiptClaimLostError extends Error {
   override readonly name = "OwnMoneyReceiptClaimLostError";
 }
 
-function readReceipt(raw: BankTransaction | undefined): ReceiptRead | null {
-  if (!raw?.bankTransactionID) return null;
-  return {
-    bankTransactionId: raw.bankTransactionID,
-    overpaymentId: raw.overpaymentID ?? "",
-    contactId: raw.contact?.contactID ?? null,
-    type: String(raw.type ?? ""),
-    status: String(raw.status ?? ""),
-    cents: providerAmountToCents(raw.total),
-    bankAccountCode: raw.bankAccount?.code ?? null,
-    reference: raw.reference ?? null,
-    currencyCode: raw.currencyCode === undefined ? null : String(raw.currencyCode),
-  };
+/** Adapt the shared bank record to the receipt checks' existing shape. */
+function receiptRead(record: XeroBankTransactionRecord): ReceiptRead {
+  return { ...record, overpaymentId: record.overpaymentId ?? "", cents: record.totalCents };
 }
 
 /** Bank transaction statuses Xero gives a receipt that has been taken back out of the books. */
@@ -118,35 +113,31 @@ export function receiptMismatch(
 }
 
 export async function findReceiptsInXero(reference: string): Promise<ReceiptRead[]> {
-  const { xero, tenantId } = await getAuthenticatedXeroClient();
-  const response = await callXeroApi(
-    () => xero.accountingApi.getBankTransactions(tenantId, undefined, `Reference=="${reference}"`),
-    { operation: "getBankTransactions", resourceType: "BANK_TRANSACTION", workflow: WORKFLOW, context: `find receipt (${reference})` },
-  );
-  const listed = response.body.bankTransactions;
-  if (!Array.isArray(listed)) throw new Error("Xero answered the receipt search without a list, so nothing was created.");
-  return listed.map((raw) => {
-    const receipt = readReceipt(raw);
-    if (!receipt) throw new Error("Xero returned an unidentified receipt; nothing was created.");
-    return receipt;
-  });
+  try {
+    const listed = await findXeroBankTransactionsByReference(reference, { workflow: WORKFLOW, context: `find receipt (${reference})` });
+    return listed.map(receiptRead);
+  } catch (error) {
+    if (error instanceof XeroBankTransactionReadError) {
+      throw new Error(error.problem === "missing-list"
+        ? "Xero answered the receipt search without a list, so nothing was created."
+        : "Xero returned an unidentified receipt; nothing was created.", { cause: error });
+    }
+    throw error;
+  }
 }
 
 async function readReceiptInXero(id: string): Promise<ReceiptRead | null> {
-  const { xero, tenantId } = await getAuthenticatedXeroClient();
-  const response = await callXeroApi(
-    () => xero.accountingApi.getBankTransaction(tenantId, id),
-    { operation: "getBankTransaction", resourceType: "BANK_TRANSACTION", workflow: WORKFLOW, context: `check receipt (${id})` },
-  ).catch((error: unknown) => {
-    if (getXeroErrorStatusCode(error) === 404) return null;
+  try {
+    const record = await readXeroBankTransactionById(id, { workflow: WORKFLOW, context: `check receipt (${id})` });
+    return record ? receiptRead(record) : null;
+  } catch (error) {
+    if (error instanceof XeroBankTransactionReadError) {
+      throw new Error(error.problem === "missing-list"
+        ? "Xero did not return a receipt list; nothing was created."
+        : "Xero did not identify the requested receipt; nothing was created.", { cause: error });
+    }
     throw error;
-  });
-  if (!response) return null;
-  if (!Array.isArray(response.body.bankTransactions)) throw new Error("Xero did not return a receipt list; nothing was created.");
-  if (!response.body.bankTransactions.length) return null;
-  const receipt = readReceipt(response.body.bankTransactions[0]);
-  if (receipt?.bankTransactionId !== id) throw new Error("Xero did not identify the requested receipt; nothing was created.");
-  return receipt;
+  }
 }
 
 export async function assertNoLiveOwnMoneyReceipts(payload: OwnMoneyOverpaymentPayload, throughGeneration = payload.receiptGeneration ?? 1): Promise<void> {
@@ -192,9 +183,9 @@ async function createReceiptInXero(
     () => xero.accountingApi.createBankTransactions(tenantId, { bankTransactions: [bankTransaction] }, undefined, undefined, idempotencyKey),
     { operation: "createBankTransactions", resourceType: "BANK_TRANSACTION", workflow: WORKFLOW, context: `createBankTransactions(own-money receipt ${payload.memberCreditId})` },
   );
-  const created = readReceipt(response.body.bankTransactions?.[0]);
+  const created = readXeroBankTransaction(response.body.bankTransactions?.[0]);
   if (!created) throw new Error("Xero did not return the receipt for this credit.");
-  return created;
+  return receiptRead(created);
 }
 
 /** What this operation already recorded of its receipt, from the lot's two links. */

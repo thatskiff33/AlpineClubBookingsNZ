@@ -10,9 +10,7 @@
  * is safer than escaping it, because the stored text then always equals the
  * searched text.
  *
- * Earlier lookups carry their own copies of this rule
- * (`xero-credit-note-correction.ts`, `bank-refund-void-answer.ts`) or none;
- * new ones use this.
+ * Exact-reference and credit-note-number lookups share this rule.
  */
 const UNSAFE = /["\\\u0000-\u001f\u007f]/;
 
@@ -24,9 +22,17 @@ export function xeroWhereValueProblem(value: string): string | null {
   return null;
 }
 
+/** A refused exact-match value, with its shared reason available to officer-facing callers. */
+export class XeroWhereValueError extends Error {
+  constructor(field: "Reference" | "CreditNoteNumber", readonly problem: string) {
+    super(`A Xero ${field.toLowerCase()} cannot be searched for exactly: ${problem}.`);
+    this.name = "XeroWhereValueError";
+  }
+}
+
 /** The `where` clause matching `field` to exactly `value`; throws when the value is not safe to match. */
-export function xeroWhereEquals(field: "Reference", value: string): string {
+export function xeroWhereEquals(field: "Reference" | "CreditNoteNumber", value: string): string {
   const problem = xeroWhereValueProblem(value);
-  if (problem) throw new Error(`A Xero ${field.toLowerCase()} cannot be searched for exactly: ${problem}.`);
+  if (problem) throw new XeroWhereValueError(field, problem);
   return `${field}=="${value}"`;
 }

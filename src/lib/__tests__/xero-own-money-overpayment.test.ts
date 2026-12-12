@@ -313,6 +313,18 @@ describe("a match the app cannot prove is left for finance", () => {
 });
 
 describe("refusals before anything is sent", () => {
+  it.each(['lot"', 'lot\\', 'lot '])("fails the receipt lookup for unsafe lot id %j without posting or stamping", async (memberCreditId) => {
+    install({ memberCredit: [lotRow({ id: memberCreditId })] });
+    const search = vi.spyOn(session.xero.accountingApi, "getBankTransactions");
+    const create = vi.spyOn(session.xero.accountingApi, "createBankTransactions");
+    await expect(run({ ...payload, memberCreditId })).rejects.toThrow("cannot be searched for exactly");
+    expect(mocks.fail).toHaveBeenCalledOnce();
+    expect(search).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(store.tables.xeroObjectLink).toHaveLength(0);
+    expect(store.tables.memberCredit[0].xeroCashCreditId).toBeNull();
+  });
+
   it.each<[string, Partial<OwnMoneyReceiptTables>]>([
     ["no lot", { memberCredit: [] }],
     ["a withdrawn lot", { memberCredit: [lotRow({ outsideSpendConvergedAt: CLAIMED_AT })] }],

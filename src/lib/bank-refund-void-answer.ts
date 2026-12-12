@@ -28,6 +28,7 @@ import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXe
 import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
+import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
 import logger from "@/lib/logger";
 
 /**
@@ -76,7 +77,7 @@ export interface VerifiedHandMadeRefundNote {
  */
 export const bankRefundVoidAnswerBodySchema = z.discriminatedUnion("answer", [
   z.object({ answer: z.literal("fresh-note") }).strict(),
-  z.object({ answer: z.literal("recorded-in-xero"), creditNoteNumber: z.string().trim().min(1).max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX) }).strict(),
+  z.object({ answer: z.literal("recorded-in-xero"), creditNoteNumber: z.string().min(1).max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX) }).strict(),
 ]);
 
 /** What the treasurer is told once the completion took the answer. */
@@ -88,15 +89,6 @@ export function bankRefundVoidAnswerMessage(answer: ResolvedBankRefundVoidAnswer
 export type ResolvedBankRefundVoidAnswer =
   | { answer: Extract<BankRefundVoidAnswer, "fresh-note"> }
   | { answer: Extract<BankRefundVoidAnswer, "recorded-in-xero">; note: VerifiedHandMadeRefundNote };
-
-/** A credit-note number this answer will search Xero for: no quotes or backslashes in Xero's filter. */
-function normaliseCreditNoteNumber(raw: string): string {
-  const number = raw.trim();
-  if (number.length === 0 || number.length > HAND_MADE_CREDIT_NOTE_NUMBER_MAX || /["\\]/.test(number)) {
-    throw new ManualBookingPaymentError(`Type the credit note's number as Xero shows it, for example ${EXAMPLE_CREDIT_NOTE_NUMBER}.`, 400);
-  }
-  return number;
-}
 
 /** The refusal when Xero's daily call limit is spent: nothing to retry until it resets (final review, security low 1). */
 export const XERO_DAILY_LIMIT_MESSAGE = "Xero's daily limit has been reached; try again tomorrow.";
@@ -140,7 +132,21 @@ export interface HandMadeNoteExpectation {
 export async function verifyHandMadeRefundNote(
   input: { creditNoteNumber: string; format: ClubFormat } & HandMadeNoteExpectation,
 ): Promise<VerifiedHandMadeRefundNote> {
-  const number = normaliseCreditNoteNumber(input.creditNoteNumber);
+  const number = input.creditNoteNumber;
+  const invalidNumberMessage = `Type the credit note's number as Xero shows it, for example ${EXAMPLE_CREDIT_NOTE_NUMBER}.`;
+  if (number.length > HAND_MADE_CREDIT_NOTE_NUMBER_MAX) throw new ManualBookingPaymentError(invalidNumberMessage, 400);
+  let where: string;
+  try {
+    where = xeroWhereEquals("CreditNoteNumber", number);
+  } catch (error) {
+    if (!(error instanceof XeroWhereValueError)) throw error;
+    throw new ManualBookingPaymentError(
+      error.problem === "it starts or ends with a space"
+        ? "The credit note number starts or ends with a space. Remove it and try again."
+        : invalidNumberMessage,
+      400,
+    );
+  }
   let creditNotes: Array<{
     creditNoteID?: string;
     creditNoteNumber?: string;
@@ -155,7 +161,7 @@ export async function verifyHandMadeRefundNote(
   try {
     const { xero, tenantId } = await getAuthenticatedXeroClient();
     const response = await callXeroApi(
-      () => xero.accountingApi.getCreditNotes(tenantId, undefined, `CreditNoteNumber=="${number}"`),
+      () => xero.accountingApi.getCreditNotes(tenantId, undefined, where),
       { operation: "getCreditNotes", resourceType: "CREDIT_NOTE", workflow: "verifyHandMadeRefundNote", context: `verifyHandMadeRefundNote(${number})`, ...HAND_MADE_NOTE_READ },
     );
     creditNotes = (response.body.creditNotes ?? []) as typeof creditNotes;

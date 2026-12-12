@@ -1,5 +1,5 @@
 /**
- * THE ONE XERO WRAPPER FOR SPEND MONEY, RECEIVE MONEY AND BANK TRANSFERS
+ * THE ONE XERO BANK-TRANSACTION READER AND SPEND/RECEIVE/TRANSFER WRAPPER
  * (#4997, PR 1 of 2; `INV-SSOT-001`).
  *
  * A Spend Money or Receive Money bank transaction coded to an account, and a
@@ -7,7 +7,7 @@
  * and payout poster (#4997 PR 2) and the Receive Money for Stripe payments the
  * app did not create (#4621) both send through here; neither writes a second
  * wrapper. The member's-own-money receipt (#5527), a receive-overpayment bank
- * transaction, predates this and keeps its own reader in
+ * transaction, also uses this reader; its creator and receipt checks stay in
  * `xero-own-money-overpayment.ts`.
  *
  * Every call goes through `callXeroApi`, so the environment write gate, the
@@ -56,6 +56,7 @@ import { isCalendarDate } from "@/lib/club-time";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { isLockedPeriodRefusal, isXeroValidationRefusal, xeroRefusalReason } from "@/lib/xero-cash-credit-refusal";
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { xeroWhereEquals, xeroWhereValueProblem } from "@/lib/xero-where";
@@ -128,6 +129,19 @@ export interface XeroSpendReceiveRecord {
   totalTaxCents: number | null;
   currencyCode: string | null;
   isReconciled: boolean | null;
+}
+
+/** Any bank transaction, including receipt evidence the caller must check itself. */
+export interface XeroBankTransactionRecord extends XeroSpendReceiveRecord {
+  overpaymentId: string | null;
+}
+
+/** A malformed bank-transaction answer, distinct from an absent document. */
+export class XeroBankTransactionReadError extends Error {
+  override readonly name = "XeroBankTransactionReadError";
+  constructor(readonly problem: "missing-list" | "missing-id" | "wrong-id", message: string) {
+    super(message);
+  }
 }
 
 /** A bank transfer as Xero holds it. */
@@ -265,10 +279,11 @@ export function xeroBankTransferBody(input: XeroBankTransferInput): BankTransfer
   };
 }
 
-function readSpendReceive(raw: BankTransaction | undefined): XeroSpendReceiveRecord | null {
+export function readXeroBankTransaction(raw: BankTransaction | undefined): XeroBankTransactionRecord | null {
   if (!raw?.bankTransactionID) return null;
   return {
     bankTransactionId: raw.bankTransactionID,
+    overpaymentId: raw.overpaymentID ?? null,
     type: String(raw.type ?? ""),
     status: String(raw.status ?? ""),
     contactId: raw.contact?.contactID ?? null,
@@ -280,6 +295,12 @@ function readSpendReceive(raw: BankTransaction | undefined): XeroSpendReceiveRec
     currencyCode: raw.currencyCode === undefined ? null : String(raw.currencyCode),
     isReconciled: raw.isReconciled ?? null,
   };
+}
+
+/** Keep the public Spend/Receive shape unchanged for its existing callers. */
+function spendReceiveRecord(record: XeroBankTransactionRecord): XeroSpendReceiveRecord {
+  const { overpaymentId: _overpaymentId, ...spendReceive } = record;
+  return spendReceive;
 }
 
 function readTransfer(raw: BankTransfer | undefined): XeroBankTransferRecord | null {
@@ -321,9 +342,9 @@ export async function createXeroSpendReceive(
   ).catch((error: unknown) => {
     throw asLockRefusal(error, input.date);
   });
-  const created = readSpendReceive(response.body.bankTransactions?.[0]);
+  const created = readXeroBankTransaction(response.body.bankTransactions?.[0]);
   if (!created) throw new Error("Xero did not return the bank transaction it was sent.");
-  return created;
+  return spendReceiveRecord(created);
 }
 
 /**
@@ -360,19 +381,54 @@ export async function findXeroSpendReceiveByReference(
   read: { workflow: string },
 ): Promise<XeroSpendReceiveRecord[]> {
   assertReference(reference);
+  const listed = await findXeroBankTransactionsByReference(reference, read);
+  return listed.flatMap((record) => {
+    const spendOrReceive = record.type === String(BankTransaction.TypeEnum.SPEND) || record.type === String(BankTransaction.TypeEnum.RECEIVE);
+    return spendOrReceive && record.reference === reference ? [spendReceiveRecord(record)] : [];
+  });
+}
+
+/** All decoded rows Xero returns: no local type, status or reference filtering. */
+export async function findXeroBankTransactionsByReference(
+  reference: string,
+  read: { workflow: string; context?: string },
+): Promise<XeroBankTransactionRecord[]> {
+  const where = xeroWhereEquals("Reference", reference);
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
-    () => xero.accountingApi.getBankTransactions(tenantId, undefined, xeroWhereEquals("Reference", reference)),
-    { operation: "getBankTransactions", resourceType: BANK_TRANSACTION, workflow: read.workflow, context: `find bank transaction (${reference})` },
+    () => xero.accountingApi.getBankTransactions(tenantId, undefined, where),
+    { operation: "getBankTransactions", resourceType: BANK_TRANSACTION, workflow: read.workflow, context: read.context ?? `find bank transaction (${reference})` },
   );
   const listed = response.body.bankTransactions;
-  if (!Array.isArray(listed)) throw new Error("Xero answered the bank transaction search without a list.");
-  return listed.flatMap((raw) => {
-    const record = readSpendReceive(raw);
-    if (!record) throw new Error("Xero listed a bank transaction with no id.");
-    const spendOrReceive = record.type === String(BankTransaction.TypeEnum.SPEND) || record.type === String(BankTransaction.TypeEnum.RECEIVE);
-    return spendOrReceive && record.reference === reference ? [record] : [];
+  if (!Array.isArray(listed)) throw new XeroBankTransactionReadError("missing-list", "Xero answered the bank transaction search without a list.");
+  return listed.map((raw) => {
+    const record = readXeroBankTransaction(raw);
+    if (!record) throw new XeroBankTransactionReadError("missing-id", "Xero listed a bank transaction with no id.");
+    return record;
   });
+}
+
+/** A 404 or empty list is absent; malformed or misidentified replies are failures. */
+export async function readXeroBankTransactionById(
+  id: string,
+  read: { workflow: string; context?: string },
+): Promise<XeroBankTransactionRecord | null> {
+  const { xero, tenantId } = await getAuthenticatedXeroClient();
+  const response = await callXeroApi(
+    () => xero.accountingApi.getBankTransaction(tenantId, id),
+    { operation: "getBankTransaction", resourceType: BANK_TRANSACTION, workflow: read.workflow, context: read.context ?? `check bank transaction (${id})` },
+  ).catch((error: unknown) => {
+    if (getXeroErrorStatusCode(error) === 404) return null;
+    throw error;
+  });
+  if (!response) return null;
+  const listed = response.body.bankTransactions;
+  if (!Array.isArray(listed)) throw new XeroBankTransactionReadError("missing-list", "Xero did not return a bank transaction list.");
+  if (!listed.length) return null;
+  const record = readXeroBankTransaction(listed[0]);
+  if (!record) throw new XeroBankTransactionReadError("missing-id", "Xero returned a bank transaction with no id.");
+  if (record.bankTransactionId !== id) throw new XeroBankTransactionReadError("wrong-id", "Xero did not identify the requested bank transaction.");
+  return record;
 }
 
 /**

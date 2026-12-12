@@ -118,6 +118,32 @@ beforeEach(() => {
 });
 
 describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
+  it.each([
+    ["quote", 'member-"1'],
+    ["backslash", "member-\\1"],
+    ["trailing space", "member-1 "],
+  ])("propagates an unsafe reference refusal (%s) without lookup or mint", async (_label, memberId) => {
+    vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue(null);
+    mockFindOrCreateXeroContact.mockResolvedValue("contact-1");
+    const getInvoices = vi.fn().mockResolvedValue({ body: { invoices: [] } });
+    const createInvoices = vi.fn();
+    mockGetAuthenticatedXeroClient.mockResolvedValue({
+      xero: { accountingApi: { getInvoices, createInvoices } },
+      tenantId: "tenant-1",
+    });
+
+    await expect(createXeroEntranceFeeInvoice(memberId, {
+      syncOperation: xeroClaim("op-unsafe-reference"),
+      precomputedEntranceFee: ADULT_FEE,
+    })).rejects.toThrow("A Xero reference cannot be searched for exactly:");
+
+    expect(getInvoices).not.toHaveBeenCalled();
+    expect(createInvoices).not.toHaveBeenCalled();
+    expect(mockRetryXeroWriteWithContactRepair).not.toHaveBeenCalled();
+    expect(mockCompleteXeroSyncOperation).not.toHaveBeenCalled();
+    expect(prisma.familyGroupMember.findMany).not.toHaveBeenCalled();
+  });
+
   it("adopts the already-linked invoice instead of minting a second (durable-link re-check)", async () => {
     // First mint already wrote the ENTRANCE_FEE_INVOICE link. A second worker
     // run (e.g. an amount-override re-enqueue with a fresh correlation key)

@@ -26,6 +26,7 @@ const {
   createXeroBankTransfer,
   createXeroSpendReceive,
   findXeroBankTransfersByReference,
+  findXeroBankTransactionsByReference,
   findXeroSpendReceiveByReference,
   isDefiniteXeroPeriodLockRefusal,
   XeroPeriodLockedRefusal,
@@ -59,6 +60,22 @@ beforeEach(() => {
   contactId = fake.createContact("contact", "Stripe").contactID;
 });
 afterEach(() => { resetXeroClientForTests(); resetXeroRateLimitStateForTests(); vi.unstubAllEnvs(); });
+
+it("keeps all receipt evidence but projects only exact Spend/Receive matches", async () => {
+  const rows = [
+    { bankTransactionID: "wrong", type: "SPEND", reference: "other" },
+    { bankTransactionID: "receipt", type: "RECEIVE-OVERPAYMENT", overpaymentID: "overpayment", reference: "same" },
+    { bankTransactionID: "removed", type: "RECEIVE", status: "DELETED", reference: "same" },
+  ];
+  const search = vi.spyOn(session.xero.accountingApi, "getBankTransactions").mockResolvedValue({ body: { bankTransactions: rows } } as never);
+  await expect(findXeroBankTransactionsByReference("same ", read)).rejects.toThrow("cannot be searched for exactly");
+  expect(search).not.toHaveBeenCalled();
+  expect(await findXeroBankTransactionsByReference("same", read)).toMatchObject([
+    { bankTransactionId: "wrong", reference: "other" }, { bankTransactionId: "receipt", overpaymentId: "overpayment" },
+    { bankTransactionId: "removed", status: "DELETED" },
+  ]);
+  expect(await findXeroSpendReceiveByReference("same", read)).toMatchObject([{ bankTransactionId: "removed", status: "DELETED" }]);
+});
 
 describe("Spend Money and Receive Money", () => {
   it("sends the fee as Spend Money from the clearing account, with Stripe's own GST on the line", async () => {

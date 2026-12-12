@@ -1,7 +1,8 @@
 schema = 1
 
 [environment]
-packages = ["postgresql", "gh"]
+# Let the image distribution choose compatible PostgreSQL and LLVM versions.
+packages = ["dbus-x11", "gh", "postgresql"]
 
 [setup]
 run = '''

@@ -76,7 +76,7 @@ export function useResolveWithNoteDialog(): {
     setChecking(true)
     setRefusal(null)
     try {
-      const refused = await request.submit({ creditNoteNumber: number, reason: trimmedReason })
+      const refused = await request.submit({ creditNoteNumber, reason: trimmedReason })
       if (refused === null) {
         setRequest(null)
       } else {

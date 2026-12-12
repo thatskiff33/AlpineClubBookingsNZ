@@ -56,6 +56,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { xeroWhereEquals } from "@/lib/xero-where";
 
 export interface CreateXeroEntranceFeeInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -71,12 +72,13 @@ async function findEntranceFeeInvoicesByReference(
   tenantId: string,
   reference: string,
 ) {
+  const where = xeroWhereEquals("Reference", reference);
   const response = await callXeroApi(
     () =>
       xero.accountingApi.getInvoices(
         tenantId,
         undefined,
-        `Reference=="${reference}"`,
+        where,
         undefined,
         undefined,
         undefined,

@@ -524,7 +524,7 @@ export function ManualRefundTaskQueue() {
               ? {
                   bankRefundVoidAnswer:
                     voidAnswer === "recorded-in-xero"
-                      ? { answer: voidAnswer, creditNoteNumber: handMadeNoteNumber.trim() }
+                      ? { answer: voidAnswer, creditNoteNumber: handMadeNoteNumber }
                       : { answer: voidAnswer },
                 }
               : {}),

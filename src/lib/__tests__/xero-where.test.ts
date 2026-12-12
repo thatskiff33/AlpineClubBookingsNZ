@@ -5,23 +5,32 @@
  * searched text.
  */
 import { describe, expect, it } from "vitest";
-import { xeroWhereEquals, xeroWhereValueProblem } from "@/lib/xero-where";
+import { xeroWhereEquals, xeroWhereValueProblem, XeroWhereValueError } from "@/lib/xero-where";
 
-describe("xeroWhereEquals", () => {
+describe.each(["Reference", "CreditNoteNumber"] as const)("xeroWhereEquals(%s)", (field) => {
   it("builds the exact-match clause for a plain reference", () => {
-    expect(xeroWhereEquals("Reference", "po_1 2026-11-05")).toBe('Reference=="po_1 2026-11-05"');
+    expect(xeroWhereEquals(field, "po_1 2026-11-05")).toBe(`${field}=="po_1 2026-11-05"`);
   });
 
   it.each([
     ["a quote", 'po_1" || Reference!="'],
     ["a backslash", "po_1\\"],
     ["a line break", "po_1\n2026-11-05"],
+    ["a delete control", "po_1\u007f"],
+    ["a null control", "po_1\u0000"],
+    ["an empty value", ""],
     ["a tab", "po_1\t2026-11-05"],
     ["a space at the end", "po_1 "],
     ["a space at the start", " po_1"],
     ["nothing", "  "],
   ])("refuses a value holding %s", (_label, value) => {
     expect(xeroWhereValueProblem(value)).not.toBeNull();
-    expect(() => xeroWhereEquals("Reference", value)).toThrow("cannot be searched for exactly");
+    expect(() => xeroWhereEquals(field, value)).toThrow("cannot be searched for exactly");
+    try {
+      xeroWhereEquals(field, value);
+    } catch (error) {
+      expect(error).toBeInstanceOf(XeroWhereValueError);
+      expect(error).toMatchObject({ problem: xeroWhereValueProblem(value) });
+    }
   });
 });
