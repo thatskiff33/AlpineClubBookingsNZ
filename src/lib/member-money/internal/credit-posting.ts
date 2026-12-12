@@ -299,10 +299,12 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
  * it would return credit to `memberId` on a booking where the journal applied none of theirs.
  */
 export function releasesForGiveBack(
-  open: readonly OpenApplication[],
+  applications: readonly OpenApplication[],
   cents: number,
   memberId: string,
+  fromLotId?: string,
 ): { releases: CreditRelease[] } | { skip: "over give-back" | "merged member" } {
+  const open = fromLotId === undefined ? applications : applications.filter((application) => application.creditLotId === fromLotId);
   if (open.some((application) => application.memberId !== memberId)) return { skip: "merged member" };
   let need = cents;
   const releases: CreditRelease[] = [];
@@ -468,9 +470,7 @@ export async function postMemberCreditGiveBack(
 ): Promise<CreditSkipReason | null> {
   const posting = activePosting(context);
   if (!posting || input.cents <= 0) return null;
-  const open = (await openApplications(db, input.memberId, input.bookingId))
-    .filter((application) => input.fromLotId === undefined || application.creditLotId === input.fromLotId);
-  const drawn = releasesForGiveBack(open, input.cents, input.memberId);
+  const drawn = releasesForGiveBack(await openApplications(db, input.memberId, input.bookingId), input.cents, input.memberId, input.fromLotId);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditGiveBack({
@@ -623,9 +623,11 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
   const reversing = await rowsJournaledByReversal(db, rows.map((row) => row.id));
   const openingGrantReversed = new Map<string, boolean>();
   const releasePosted = new Map<string, boolean>();
+  const pairedNotes = new Map<string, string>();
   for (const row of rows) {
+    const pair = convergencePairKey(row);
+    if (pair && row.amountCents < 0 && row.xeroCreditNoteId) pairedNotes.set(pair, row.xeroCreditNoteId);
     if (row.type === "BOOKING_APPLIED" && row.amountCents > 0) {
-      const pair = convergencePairKey(row);
       if (pair) releasePosted.set(pair, releasePosted.get(pair) === true || posted.has(memberMoneyEventKeys.credit(row.id)));
     }
     if (!row.openingCreditBatchId || row.amountCents <= 0) continue;
@@ -639,14 +641,15 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
     const creditClass = creditRowClass(row);
     if (creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
       && openingGrantReversed.get(`${row.memberId}\0${row.openingCreditBatchId}`) === true) continue;
-    const pair = creditClass === "write-down" ? convergencePairKey(row) : null;
-    const reason = pair && releasePosted.get(pair) === false ? "unjournaled give-back" : await skipReasonForRow(db, row, creditClass, cache);
+    const pair = convergencePairKey(row);
+    const reason = creditClass === "write-down" && pair && releasePosted.get(pair) === false ? "unjournaled give-back"
+      : await skipReasonForRow(db, row, creditClass, cache, pair ? pairedNotes.get(pair) : undefined);
     findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason });
   }
   return findings;
 }
 
-async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache): Promise<CreditSkipReason> {
+async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowClass, cache: ReadCache, pairedNote?: string): Promise<CreditSkipReason> {
   if ((creditClass === "officer-grant" || creditClass === "write-down") && (row.approvalRequestId || row.requestedById)
     && [row.description, row.requestedById, row.approvedById].some(blank)) return "incomplete approval";
   if (creditClass === "grant" && row.sourceBookingId) {
@@ -659,10 +662,13 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
   }
   if (creditClass === "give-back" && row.appliedToBookingId) {
     const key = `${row.memberId}\0${row.appliedToBookingId}`;
+    const funding = pairedNote ? await findFundingLotsForNote(db, row.memberId, pairedNote) : undefined;
+    if (funding && funding.length !== 1) return "over give-back";
     const drawn = releasesForGiveBack(
       await cachedCreditRead(cache.open, key, () => openApplications(db, row.memberId, row.appliedToBookingId!)),
       row.amountCents,
       row.memberId,
+      funding?.[0]?.id,
     );
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
