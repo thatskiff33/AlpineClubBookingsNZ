@@ -248,6 +248,46 @@ let retry: typeof import("@/lib/xero-operation-retry");
 
     const readRow = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } });
 
+    const adoptionWriters = {
+      'already-covered create': async () => (await import('@/lib/xero-credit-notes')).createXeroCreditNote(PAYMENT_ID, 20_000),
+      'inbound sync': async () => (await import('@/lib/xero-inbound/credit-note')).reconcileXeroCreditNote(NOTE),
+    };
+
+    it.each(Object.entries(adoptionWriters))('%s does not restore the pointer after a queued void (#5310)', async (_name, run) => {
+      await seed({ pointer: null });
+      const first = await holdPaymentRow();
+      const voided = inboundCancelled('VOIDED');
+      let writer, busy;
+      try {
+        await until(async () => await lockWaiters() === 1, 'the void to queue');
+        writer = run();
+        await until(async () => await lockWaiters() === 2, 'the adoption to queue behind the void');
+        busy = holdPaymentRow();
+        await until(async () => await lockWaiters() === 3, 'a busy Payment row after adoption');
+      } finally {
+        first.release();
+      }
+      const last = await busy;
+      let snapshot;
+      try {
+        await voided;
+        snapshot = await state();
+      } finally {
+        last.release();
+        await Promise.all([first.committed, last.committed, writer]);
+      }
+      expect(snapshot).toEqual({ pointer: null, liveLinks: [] });
+      expect(await state()).toEqual(snapshot);
+    });
+
+    it.each(Object.entries(adoptionWriters))('%s commits adoption before a later void clears it (#5310)', async (_name, run) => {
+      await seed({ pointer: null });
+      await run();
+      expect((await state()).pointer).toBe(NOTE);
+      await inboundCancelled('VOIDED');
+      expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+    });
+
     async function state() {
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } });
       const liveLinks = await prisma.xeroObjectLink.findMany({
