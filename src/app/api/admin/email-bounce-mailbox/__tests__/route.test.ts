@@ -31,7 +31,11 @@ vi.mock("@/lib/email/bounce-mailbox-config", async () => {
       super("Enter the mailbox's password.");
     }
   }
-  class BounceMailboxChangedError extends Error {}
+  class BounceMailboxChangedError extends Error {
+    constructor() {
+      super("Someone else changed the bounce mailbox at the same time.");
+    }
+  }
   return {
     BounceMailboxChangedError,
     BounceMailboxPasswordRequiredError,
@@ -152,6 +156,15 @@ describe("PUT racing another save", () => {
   it("answers 409 when someone else changed the mailbox first", async () => {
     mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxChangedError());
     expect((await PUT(request("PUT", VALID))).status).toBe(409);
+  });
+});
+
+describe("DELETE racing a first-ever setup (#5518 review)", () => {
+  it("answers 409 in words, not an unworded failure, when the settings row changed under it", async () => {
+    mocks.turnOffBounceMailbox.mockRejectedValueOnce(new BounceMailboxChangedError());
+    const response = await DELETE(request("DELETE"));
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ error: "Someone else changed the bounce mailbox at the same time." });
   });
 });
 

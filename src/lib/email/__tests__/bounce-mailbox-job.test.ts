@@ -13,12 +13,14 @@ const mocks = vi.hoisted(() => ({
   resolve: vi.fn(),
   record: vi.fn(),
   apply: vi.fn(),
+  saveRotated: vi.fn(),
 }));
 
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("../bounce-mailbox-config", () => ({
   resolveBounceMailboxConnection: mocks.resolve,
   recordBounceMailboxCheck: mocks.record,
+  saveRotatedBounceMailboxRefreshToken: mocks.saveRotated,
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("../mailbox-bounce-feedback", async (importOriginal) => ({
@@ -27,6 +29,7 @@ vi.mock("../mailbox-bounce-feedback", async (importOriginal) => ({
 }));
 
 const { BounceMailboxOpenError } = await import("../bounce-mailbox-reader");
+const { BounceMailboxRefreshFailure } = await import("../bounce-mailbox-oauth");
 const { BOUNCE_MAILBOX_RUN_LIMITS, BounceMailboxRunError, runBounceMailboxJob } = await import("../bounce-mailbox-job");
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
@@ -63,7 +66,7 @@ function fakeMailbox(messages: Message[], uidValidity = 9n) {
 }
 
 function configured(position: { uidValidity: bigint | null; lastSeenUid: bigint | null } = { uidValidity: null, lastSeenUid: null }) {
-  mocks.resolve.mockResolvedValue({ state: "ready", connection: { ...MAILBOX, password: "secret", ...position } });
+  mocks.resolve.mockResolvedValue({ state: "ready", connection: { ...MAILBOX, auth: { kind: "password", password: "secret" }, ...position } });
 }
 
 const NOT_READ_YET = { uidValidity: null, lastSeenUid: null };
@@ -78,6 +81,7 @@ const MESSAGES: Message[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.record.mockResolvedValue(true);
+  mocks.saveRotated.mockResolvedValue(true);
   mocks.apply.mockImplementation(async (raw: Buffer) => {
     if (raw.toString() === "bounce-applied") return { outcome: "applied", emailLogsMarked: 1 };
     if (raw.toString() === "delay-warning") return { outcome: "not-a-bounce", emailLogsMarked: 0 };
@@ -203,7 +207,7 @@ describe("runBounceMailboxJob", () => {
   );
 
   it("records an unreadable password as a failed sign-in, without connecting", async () => {
-    mocks.resolve.mockResolvedValue({ state: "password-unreadable", mailbox: MAILBOX });
+    mocks.resolve.mockResolvedValue({ state: "secret-unreadable", mailbox: MAILBOX });
     const mailbox = fakeMailbox(MESSAGES);
     await expect(runBounceMailboxJob({ open: mailbox.open, now: () => NOW })).rejects.toMatchObject({ outcome: "SIGN_IN_FAILED" });
     expect(mailbox.open).not.toHaveBeenCalled();
@@ -248,5 +252,71 @@ describe("runBounceMailboxJob", () => {
     const mailbox = fakeMailbox(many);
     const result = await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
     expect(result).toMatchObject({ messagesRead: BOUNCE_MAILBOX_RUN_LIMITS.maxMessages, stoppedEarly: true });
+  });
+
+  describe("a Google or Microsoft mailbox (#5518)", () => {
+    const GOOGLE = { host: "imap.gmail.com", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
+    const oauth = (provider: "GOOGLE" | "MICROSOFT") => ({
+      kind: "oauth",
+      provider,
+      clientId: "client-id",
+      tenant: null,
+      clientSecret: "client-secret",
+      refreshToken: "refresh-1",
+      refreshTokenVersion: "v1",
+    });
+    function oauthConfigured(provider: "GOOGLE" | "MICROSOFT") {
+      mocks.resolve.mockResolvedValue({ state: "ready", connection: { ...GOOGLE, auth: oauth(provider), ...NOT_READ_YET } });
+    }
+
+    it("signs in with a fresh access token, never the refresh token or client secret", async () => {
+      oauthConfigured("GOOGLE");
+      const mailbox = fakeMailbox(MESSAGES);
+      const refresh = vi.fn(async () => ({ accessToken: "access-1", rotatedRefreshToken: null }));
+      await expect(runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW })).resolves.toMatchObject({ status: "SUCCESS" });
+      expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ provider: "GOOGLE", refreshToken: "refresh-1", clientSecret: "client-secret" }));
+      expect(mailbox.open).toHaveBeenCalledWith(
+        { ...GOOGLE, secret: { kind: "access-token", accessToken: "access-1" } },
+        { sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs },
+      );
+      expect(mocks.saveRotated).not.toHaveBeenCalled();
+    });
+
+    it("keeps the refresh token Microsoft replaced, claimed on the one it spent, before reading", async () => {
+      oauthConfigured("MICROSOFT");
+      const mailbox = fakeMailbox([]);
+      const refresh = vi.fn(async () => ({ accessToken: "access-1", rotatedRefreshToken: "refresh-2" }));
+      await runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW });
+      expect(mocks.saveRotated).toHaveBeenCalledWith({ refreshToken: "refresh-2", expectVersion: "v1" });
+      expect(mocks.saveRotated.mock.invocationCallOrder[0]).toBeLessThan(mailbox.open.mock.invocationCallOrder[0]!);
+    });
+
+    it("reads nothing, and records nothing, when an administrator replaced the sign-in while it refreshed", async () => {
+      oauthConfigured("MICROSOFT");
+      // A new sign-in or a turn-off moved the refresh token first, so the replacement was dropped.
+      mocks.saveRotated.mockResolvedValue(false);
+      const mailbox = fakeMailbox(MESSAGES);
+      const refresh = vi.fn(async () => ({ accessToken: "access-from-the-old-grant", rotatedRefreshToken: "refresh-2" }));
+      await expect(runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW })).resolves.toEqual({
+        status: "SKIPPED",
+        reason: "mailbox-changed",
+      });
+      expect(mailbox.open).not.toHaveBeenCalled();
+      expect(mocks.record).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["revoked or expired access", "revoked", "SIGN_IN_FAILED"],
+      ["a provider that could not be asked", "unreachable", "UNREACHABLE"],
+    ] as const)("records %s, without connecting", async (_label, kind, outcome) => {
+      oauthConfigured("GOOGLE");
+      const mailbox = fakeMailbox(MESSAGES);
+      const refresh = vi.fn(async () => {
+        throw new BounceMailboxRefreshFailure(kind);
+      });
+      await expect(runBounceMailboxJob({ open: mailbox.open, refresh, now: () => NOW })).rejects.toEqual(new BounceMailboxRunError(outcome));
+      expect(mailbox.open).not.toHaveBeenCalled();
+      expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({ outcome, bouncesApplied: null }));
+    });
   });
 });
