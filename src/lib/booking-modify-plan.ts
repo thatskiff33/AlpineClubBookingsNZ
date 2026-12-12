@@ -2648,12 +2648,14 @@ export async function applyGuestChanges(
   ): Promise<{ stayStart: Date; stayEnd: Date }> => {
     await tx.bookingGuestNight.deleteMany({ where: { bookingGuestId } });
     const nightDates = bg?.nightDates ?? [];
-    // Reading both ends is what says the guest has nights at all; the envelope
-    // written below is half-open over exactly those nights (INV-DATE), and a
-    // guest with none keeps the caller's fallback envelope as before (#2800).
-    const firstNight = nightDates[0];
-    const lastNight = nightDates.at(-1);
-    if (firstNight !== undefined && lastNight !== undefined) {
+    const seedNight = nightDates[0];
+    if (seedNight !== undefined) {
+      let firstNight = seedNight;
+      let lastNight = seedNight;
+      for (const night of nightDates) {
+        if (night < firstNight) firstNight = night;
+        if (night > lastNight) lastNight = night;
+      }
       await tx.bookingGuestNight.createMany({
         data: nightDates.map((stayDate, k) => ({
           bookingGuestId,
