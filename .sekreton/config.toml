@@ -1,7 +1,8 @@
 schema = 1
 
 [environment]
-packages = ["postgresql", "gh"]
+# Keep the image's X11 D-Bus client in sync with its exact-version dependencies.
+packages = ["postgresql", "gh", "dbus-x11"]
 
 [setup]
 run = '''
