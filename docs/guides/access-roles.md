@@ -120,7 +120,10 @@ hubs, worked out from each role's areas, never from its name (so custom roles
 follow the same rule). A role that edits something gets the hubs holding the
 pages it can edit, plus Home if it can view Admin Overview; a role that edits
 nothing gets the hubs holding the pages it can view. A hub is then listed only
-if its own page would open for you. The seeded roles get:
+if its own page would open for you and at least one of its pages is switched on
+for you: a switched-off module can leave a hub out (a Membership Officer's only
+Lodge page is Lockers, for example). With every module on, the seeded roles
+get:
 
 | Role | Hubs in its menu |
 | --- | --- |
@@ -131,14 +134,14 @@ if its own page would open for you. The seeded roles get:
 | Treasurer | Home, Fees & booking rules, Finance, Club settings |
 | Finance Viewer | Finance |
 
-The Finance Viewer can open the fee console and the payment setup pages, but
-not the Fees & booking rules or Club settings hub pages, so those two hubs are
-left out of its menu; the search finds those pages.
+The Finance Viewer can open the fee console and the finance setup pages in
+Club settings, but not the Fees & booking rules or Club settings hub pages, so
+those two hubs are left out of its menu; the search finds those pages.
 
 Someone with more than one role (other than a Full Admin) sees **Show menu
 for** at the top of the sidebar. It starts on **All my roles**, every hub any
-of their roles gives; choosing one role shows only that role's hubs until they
-choose again. The menus are display only: a page left out of a menu can still
+of their roles gives; choosing one role shows only that role's hubs in that
+browser until they choose again or close it. The menus are display only: a page left out of a menu can still
 be opened from the search (Ctrl K) or a direct link if the role allows it, and
 a page the role cannot open appears in neither. On staff pages (`/admin` and the
 `/finance` workspace) the top bar also leaves out Book and My Bookings. An

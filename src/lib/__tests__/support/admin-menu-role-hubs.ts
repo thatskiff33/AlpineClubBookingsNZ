@@ -40,10 +40,11 @@ export const SEEDED_ROLE_HUB_LABELS: Readonly<Record<string, readonly string[]>>
 };
 
 /**
- * The hubs the sidebar draws for each seeded role: the table above, less each
- * hub whose root the role cannot open (`hubMenuModel`, C13 #4810). Only the
- * Finance Viewer differs: finance view opens the fee console and the setup
- * pages filed under Fees & booking rules and Club settings, but not those
+ * The hubs the sidebar draws for each seeded role, with every module on: the
+ * table above, less each hub whose root the role cannot open (`hubMenuModel`,
+ * C13 #4810). A switched-off module can leave out more (a hub needs one page
+ * still on for the role). Only the Finance Viewer differs: finance view opens
+ * the fee console and the finance setup pages in Club settings, but not those
  * hubs' roots, so its menu is Finance alone and the palette finds the rest.
  *
  * Written by hand, not computed with the menu's own filter.

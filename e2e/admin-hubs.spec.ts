@@ -69,16 +69,17 @@ function escapeRegExp(value: string): string {
 
 /**
  * The sidebar links exactly these hubs, in order, by the name a screen reader
- * announces. A hub with work waiting adds its count ("Home 25 waiting"); the
- * visible digits are hidden from assistive technology, so the text content
- * ("Home25 waiting25") is not what is compared.
+ * announces. A hub with work waiting adds its count ("Home 25 waiting", and
+ * ", urgent" when the badge is the danger colour); the visible digits are
+ * hidden from assistive technology, so the text content ("Home25 waiting25")
+ * is not what is compared.
  */
 async function expectHubMenu(page: Page, labels: readonly string[]) {
   const links = hubLinks(page);
   await expect(links).toHaveCount(labels.length);
   for (const [index, label] of labels.entries()) {
     await expect(links.nth(index)).toHaveAccessibleName(
-      new RegExp(`^${escapeRegExp(label)}(?: \\d+ waiting)?$`),
+      new RegExp(`^${escapeRegExp(label)}(?: \\d+ waiting(?:, urgent)?)?$`),
     );
   }
 }
@@ -223,7 +224,7 @@ test.describe("the role menu", () => {
     (role) => role !== "LODGE",
   );
   for (const role of personas) {
-    test(`the ${role} officer sees exactly that role's hubs`, async ({ page }) => {
+    test(`the ${role} officer sees exactly the hubs its menu draws`, async ({ page }) => {
       await loginPersona(page, ROLE_PERSONAS[role].email);
       await page.goto(adminHref("dashboard"));
       // FINANCE_USER has no Home; the layout sends it to its first page.
@@ -442,6 +443,10 @@ test.describe("the command palette", () => {
         await paletteSearch(dialog).fill("zqxjvw");
         await expect(dialog.getByText("No matching admin pages.")).toBeVisible();
         await expect(dialog.getByRole("option")).toHaveCount(0);
+        // Beside the listbox, never inside it (axe aria-required-children),
+        // and in a live region so it is announced.
+        await expect(dialog.getByRole("listbox")).not.toContainText("No matching");
+        await expect(dialog.getByRole("status")).toHaveText("No matching admin pages.");
 
         // Choosing an entry navigates to it, at its hub address.
         const destination = coverage.offers[0]!;
