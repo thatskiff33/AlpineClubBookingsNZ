@@ -230,8 +230,8 @@ test.describe("the role menu", () => {
       // One menu role: nothing to switch between.
       await expect(page.getByRole("combobox", { name: "Show menu for" })).toHaveCount(0);
       if (role === "FINANCE_USER") {
-        // Its workspace draws the same menu (C18 #4815), reached from the
-        // top bar's Finance link.
+        // Its workspace draws the same menu (C18 #4815). The test opens
+        // /finance directly rather than through a link.
         await page.goto("/finance");
         await expectRendered(page);
         await expectHubMenu(page, hubsFor(role));

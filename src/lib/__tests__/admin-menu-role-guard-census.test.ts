@@ -9,6 +9,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { relative, walk } from "./support/provider-mount-census";
 import { stripComments } from "./support/strip-comments";
 
 const ROOT = process.cwd();
@@ -104,7 +105,22 @@ describe("the staff layouts read the menu only through the shared rule", () => {
   const helper = stripComments(
     readFileSync(path.join(ROOT, "src/lib/admin-sidebar-menu.ts"), "utf8"),
   );
-  const LAYOUTS = ["src/app/(admin)/layout.tsx", "src/app/(finance)/finance/layout.tsx"];
+  // Every file under src/app that renders the sidebar, found on disk so a new
+  // staff layout cannot draw the menu without being checked here.
+  const LAYOUTS = walk(path.join(SRC, "app"), (name) => /\.(?:tsx|jsx)$/.test(name))
+    .filter((file) => stripComments(readFileSync(file, "utf8")).includes("<AdminSidebar"))
+    .map(relative)
+    .sort();
+
+  it("finds every layout that renders the sidebar, the admin and finance ones among them", () => {
+    expect(LAYOUTS.length).toBeGreaterThan(0);
+    expect(LAYOUTS).toEqual(
+      expect.arrayContaining([
+        "src/app/(admin)/layout.tsx",
+        "src/app/(finance)/finance/layout.tsx",
+      ]),
+    );
+  });
 
   it("reads the cookie once, after the hubs-off and preview returns", () => {
     expect(helper.match(/resolveAdminMenu\(/g)).toEqual(["resolveAdminMenu("]);
