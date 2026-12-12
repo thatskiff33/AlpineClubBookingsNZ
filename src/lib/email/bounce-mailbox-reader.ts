@@ -5,7 +5,7 @@ import { ImapFlow, type ImapFlowError } from "imapflow";
 import type { BounceMailboxCheckOutcome } from "@prisma/client";
 
 import { isBlockedDestinationHost } from "@/lib/private-destination-hosts";
-import type { BounceMailboxConnection } from "./bounce-mailbox-config";
+import type { BounceMailboxDraft } from "./bounce-mailbox-settings-shared";
 import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
 
 /**
@@ -16,6 +16,9 @@ import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
  * What the connection may do, and nothing more:
  * - TLS always: from the first byte, or a STARTTLS upgrade the server must
  *   offer (`doSTARTTLS: true`), so the password never crosses in cleartext.
+ *   A Google or Microsoft mailbox (#5518) signs in with a short-lived OAuth
+ *   access token instead of a password (SASL XOAUTH2 or OAUTHBEARER, which
+ *   `imapflow` picks from what the server offers), to the provider's server.
  *   The server's certificate is checked against the name the club gave.
  * - Only a public server: the name is resolved here, refused if any address
  *   it gives is loopback or private (for IPv6, anything outside global
@@ -53,8 +56,13 @@ export interface BounceMailboxSession {
   close(): Promise<void>;
 }
 
+/** Where to sign in, and with what: the password, or an access token the job has just obtained. */
+export type BounceMailboxLogin = BounceMailboxDraft & {
+  secret: { kind: "password"; password: string } | { kind: "access-token"; accessToken: string };
+};
+
 export type OpenBounceMailbox = (
-  connection: BounceMailboxConnection,
+  connection: BounceMailboxLogin,
   options: {
     /** After this long the connection is closed, whatever is in flight; the pending call then fails. */
     sessionDeadlineMs: number;
@@ -146,7 +154,10 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection, { session
     secure: connection.tls === "IMPLICIT",
     doSTARTTLS: connection.tls === "STARTTLS" ? true : undefined,
     tls: { minVersion: "TLSv1.2" },
-    auth: { user: connection.username, pass: connection.password },
+    auth:
+      connection.secret.kind === "password"
+        ? { user: connection.username, pass: connection.secret.password }
+        : { user: connection.username, accessToken: connection.secret.accessToken },
     // Its own logger would write protocol lines, which carry mail headers.
     logger: false,
     disableAutoIdle: true,
