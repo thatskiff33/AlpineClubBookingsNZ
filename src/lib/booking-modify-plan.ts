@@ -2677,10 +2677,7 @@ export async function applyGuestChanges(
           priceSource: nightPriceSourceToWrite(bg, k, stayDate),
         })),
       });
-      return {
-        stayStart: firstNight,
-        stayEnd: addDaysDateOnly(lastNight, 1),
-      };
+      return { stayStart: firstNight, stayEnd: addDaysDateOnly(lastNight, 1) };
     }
     return { stayStart: fallbackStart, stayEnd: fallbackEnd };
   };

@@ -1,0 +1,1 @@
+- Fixed an intermittent booking save failure when correcting guest details or changing a credit election. The guest keeps the same nights and nightly prices regardless of the order the database returns them.
