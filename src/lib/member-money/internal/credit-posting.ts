@@ -8,7 +8,7 @@ import { restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere, findFundingLotsForNote } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
-import { readMemberMoneyApplicationState } from "./application-read";
+import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
 import { convergencePairKey, creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
@@ -378,18 +378,20 @@ async function collectedOnBooking(db: Db, bookingId: string): Promise<number> {
 }
 
 /** Lots, then the two checks that must skip instead of refusing the caller's transaction. */
-async function drawApplication(db: Db, memberId: string, bookingId: string, cents: number, cache: ReadCache): Promise<{ slices: CreditLotSlice[] } | { skip: CreditSkipReason }> {
+async function drawApplication(db: Db, memberId: string, bookingId: string, cents: number, cache: ReadCache, mode: "post" | "census"): Promise<{ slices: CreditLotSlice[]; liveChargeCents: number } | { skip: CreditSkipReason }> {
   const debtorSkip = chargeDebtorSkip(await cachedCreditRead(cache.charge, bookingId, () => chargeObligationFact(db, bookingId)), memberId);
   if (debtorSkip) return { skip: debtorSkip };
   const drawn = slicesFromLots(await cachedCreditRead(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
   if ("skip" in drawn) return drawn;
+  if (mode === "post") await lockMemberMoneyPayment(db, bookingId);
+  const liveChargeCents = await cachedCreditRead(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId));
   const block = applicationCollectionSkip({
     unjournaledGiveBack: await cachedCreditRead(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId)),
     collectedCents: await cachedCreditRead(cache.collected, bookingId, () => collectedOnBooking(db, bookingId)),
-    liveChargeCents: await cachedCreditRead(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId)),
+    liveChargeCents,
     applicationCents: cents,
   });
-  return block ? { skip: block } : drawn;
+  return block ? { skip: block } : { ...drawn, liveChargeCents };
 }
 
 export async function postMemberCreditGrant(
@@ -444,14 +446,14 @@ export async function postMemberCreditApplication(
 ): Promise<CreditSkipReason | null> {
   const posting = activePosting(context);
   if (!posting || input.cents <= 0) return null;
-  const drawn = await drawApplication(db, input.memberId, input.bookingId, input.cents, emptyReadCache());
+  const drawn = await drawApplication(db, input.memberId, input.bookingId, input.cents, emptyReadCache(), "post");
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   const booking = await bookingPlace(db, input.bookingId);
   await postMemberMoneyEvent(db, posting, planCreditApplication({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: input.origin ?? "APP", reason: input.reason,
     actorMemberId: input.actorMemberId, booking, obligationKey: memberMoneyEventKeys.bookingCharge(input.bookingId),
     slices: drawn.slices,
-  }));
+  }), { liveChargeCents: drawn.liveChargeCents });
   return null;
 }
 
@@ -652,7 +654,7 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
       ? "unposted grant" : "no charge obligation";
   }
   if (creditClass === "application" && row.appliedToBookingId) {
-    const drawn = await drawApplication(db, row.memberId, row.appliedToBookingId, -row.amountCents, cache);
+    const drawn = await drawApplication(db, row.memberId, row.appliedToBookingId, -row.amountCents, cache, "census");
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }
   if (creditClass === "give-back" && row.appliedToBookingId) {

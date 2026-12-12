@@ -152,7 +152,9 @@ function projectEvent(event: JournalEvent, select: { journal?: { select?: { appl
   };
 }
 
+const paymentLock = vi.fn(async () => 1);
 const db = {
+  $executeRaw: paymentLock,
   memberCredit: {
     findMany: async ({ where }: { where?: unknown } = {}) => state.credits.filter((row) => rowMatches(row, where ?? {})),
   },
@@ -289,7 +291,7 @@ describe("credit doors", () => {
     expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBe("unjournaled give-back");
 
     state.credits = state.credits.filter((row) => row.id !== "back");
-    state.live.set("b-back", 80);
+    paymentLock.mockImplementationOnce(async () => { state.live.set("b-back", 80); return 1; });
     state.credits.push(credit({ id: "backed", memberId: "m1", amountCents: 50, type: "BOOKING_APPLIED", appliedToBookingId: "b-back" }));
     state.events.push({ eventKey: memberMoneyEventKeys.credit("backed"), kind: "CREDIT_GIVE_BACK", origin: "APP", journal: { id: "j-backed", reversedBy: null, applications: [], lines: [] } });
     expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBe("over the live charge");
@@ -298,6 +300,7 @@ describe("credit doors", () => {
     expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-back", reason: "apply" })).toBeNull();
     expect(posted).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls[0]![2]).toMatchObject({ kind: "CREDIT_APPLICATION", eventKey: "credit:a1" });
+    expect(posted.mock.calls[0]![3]).toEqual({ liveChargeCents: 1_000 });
   });
 
   it("spends a later posted lot when a journaled give-back sits ahead of it", async () => {

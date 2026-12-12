@@ -69,8 +69,6 @@ export async function recoverOwnMoneyReceipt(input: {
       }
       const retiredAt = new Date();
       if (input.action === "withdraw") {
-        // Claim the lot first: a merge takes no credit-ledger key, so a lot that moved
-        // since the read above is a lost claim, and a lost claim writes nothing.
         const lotClaim = await tx.memberCredit.updateMany({
           where: { id: lot.id, memberId: owner.memberId, xeroCashCreditId: null, outsideSpendConvergedAt: null },
           data: { outsideSpendConvergedAt: retiredAt, approvalRequestId: null },

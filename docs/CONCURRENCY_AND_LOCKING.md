@@ -7712,9 +7712,10 @@ they already hold (`INV-LOCK-001`, `INV-LOCK-003`):
   `Payment` write follows (`INV-LOCK-002`).
 - **The mirror (#4270)** keeps the member key alone. Its write-down and undo post
   no application, so they take no `Payment` row.
-- **Credit-note repairs** keep the member key alone, then the `Payment` row: the
-  store's application or give-back takes it, then the repair's own update, the
-  order M5b's review fixed.
+- **Credit-note repairs** take the member key before the `Payment` row. An application
+  locks `Payment` before checking collections and passes that live-charge reading to the
+  store. A competing receipt cannot turn a skip into a rollback. A give-back takes the
+  same row in the store. Both precede the repair's own payment update.
 - **Member merge** takes no blocking credit key. First in each participant
   attempt, after its lodge keys and before any row move or `Member` lock, it tries
   both members' keys, sorted. A busy key throws `MemberCreditLedgerBusyError`;
