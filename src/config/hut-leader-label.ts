@@ -13,6 +13,9 @@
  * (`club-identity-settings.ts`), because the components that render the plural
  * read the label from `useClubIdentity()` in the browser.
  */
+/** The singular term shown to a club that has not named its hut leaders. */
+export const DEFAULT_HUT_LEADER_LABEL = "Hut Leader";
+
 export function pluralHutLeaderLabel(label: string): string {
   const singular = label.trim();
   return /s$/i.test(singular) ? singular : `${singular}s`;

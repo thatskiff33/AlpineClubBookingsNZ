@@ -10,6 +10,7 @@ import {
   type WithheldEmailGroupView,
 } from "@/components/admin/booking-withheld-emails-banner";
 import { withheldEmailDisplayName } from "@/lib/booking-email-suppression";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * CT-4 (#2870): the banner is a SERVER component and now awaits the club's
@@ -276,7 +277,7 @@ describe("BookingWithheldEmailsBanner (#2259)", () => {
     await renderAsync(<BookingWithheldEmailsBanner noEmails total={0} groups={[]} />);
     expect(
       screen.getByRole("link", { name: /Email deliverability/i }),
-    ).toHaveAttribute("href", "/admin/email-deliverability");
+    ).toHaveAttribute("href", adminHref("email-deliverability"));
   });
 
   it("keeps warning after the switch is cleared, because nothing is re-sent", async () => {

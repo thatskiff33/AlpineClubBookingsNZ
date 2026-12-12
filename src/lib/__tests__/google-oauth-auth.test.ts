@@ -100,6 +100,7 @@ vi.mock("@/lib/google-config", () => ({
 }));
 
 import { authConfig, buildRequestAuthConfig } from "@/lib/auth";
+import { adminHref } from "@/lib/admin-hubs";
 
 type SignIn = (params: {
   user?: unknown;
@@ -462,7 +463,7 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
     });
 
     expect(mockRecordGoogleVerified).toHaveBeenCalledTimes(1);
-    expect(result).toBe("/admin/google/setup?googleVerified=1");
+    expect(result).toBe(`${adminHref("google-setup")}?googleVerified=1`);
     // Never mints a session or links anything.
     expect(mockMemberUpdate).not.toHaveBeenCalled();
     expect(mockLinkGoogleAccount).not.toHaveBeenCalled();
@@ -480,7 +481,7 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
 
     // The module kill-switch does NOT block a verify — that is what unlocks it.
     expect(mockRecordGoogleVerified).toHaveBeenCalledTimes(1);
-    expect(result).toBe("/admin/google/setup?googleVerified=1");
+    expect(result).toBe(`${adminHref("google-setup")}?googleVerified=1`);
   });
 
   it("refuses to record when a DIFFERENT member holds the session (stale-cookie guard)", async () => {
@@ -495,7 +496,7 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
     });
 
     expect(mockRecordGoogleVerified).not.toHaveBeenCalled();
-    expect(result).toBe("/admin/google/setup?googleVerifyError=1");
+    expect(result).toBe(`${adminHref("google-setup")}?googleVerifyError=1`);
   });
 
   it("refuses to record when the session is not a Full Admin", async () => {
@@ -510,7 +511,7 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
     });
 
     expect(mockRecordGoogleVerified).not.toHaveBeenCalled();
-    expect(result).toBe("/admin/google/setup?googleVerifyError=1");
+    expect(result).toBe(`${adminHref("google-setup")}?googleVerifyError=1`);
   });
 
   it("refuses to record when there is no current session", async () => {
@@ -523,13 +524,13 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
     });
 
     expect(mockRecordGoogleVerified).not.toHaveBeenCalled();
-    expect(result).toBe("/admin/google/setup?googleVerifyError=1");
+    expect(result).toBe(`${adminHref("google-setup")}?googleVerifyError=1`);
   });
 });
 
 describe("signIn callback — VERIFY return path in both hub switch states (C12 part 1 #4809)", () => {
-  // The return path is Google Sign-in Setup's adminHref: its old URL while
-  // ADMIN_HUBS_LIVE is off (the cases above), its Club settings hub URL once on,
+  // The return path is Google Sign-in Setup's adminHref (the cases above): its
+  // old URL while ADMIN_HUBS_LIVE is off, its Club settings hub URL once on,
   // so the switch moves it with the page and the round-trip takes no extra
   // redirect. It is always relative and same-origin, and never read from the
   // request.

@@ -5,12 +5,13 @@ import { E2E_ADMIN } from "./helpers/fixtures";
 import { ADMIN_HUBS, resolveAdminHref } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 
-// The admin hubs, switched off (epic #4468, C17 #4814): what every officer gets
-// today. For one moved page per hub, chosen from the registry, the old URL
-// renders and the hub URL answers 307 back to it with the query kept. The
-// redirect rules have unit tests (`next-config-admin-hub-urls.test.ts`); this
-// proves the built app serves them. `admin-hubs.spec.ts` is the on-state twin,
-// and C18 (#4815) retires this file when it flips the switch.
+// The admin hubs, switched off (epic #4468, C17 #4814): what officers get if
+// `ADMIN_HUBS_LIVE` is set back to false, the rollback. For one moved page per
+// hub, chosen from the registry, the old URL renders and the hub URL answers
+// 307 back to it with the query kept. The redirect rules have unit tests
+// (`next-config-admin-hub-urls.test.ts`); this proves the built app serves
+// them. `admin-hubs.spec.ts` is the on-state twin. C18 (#4815) switched the hubs
+// on, so this file skips; it is kept, not retired, so a rollback build runs it.
 test.skip(
   ADMIN_HUBS_LIVE,
   "Admin hubs are on: admin-hubs.spec.ts covers the redirects in this state",

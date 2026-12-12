@@ -7,8 +7,8 @@ Audience: Operator
 A small hub that gathers the membership-configuration pages you set up once and
 revisit occasionally. It links to four places: **Membership Types**,
 **Subscription Categories**, **Member Fields**, and **Subscription Lockout**.
-Find it at **Admin → Setup & Configuration → Membership & Members**
-(`/admin/membership-setup`).
+Find it at **Admin → Members → Membership & Members**
+(`/admin/membership/membership-setup`).
 
 Which cards you see depends on the active modules; membership configuration is a
 **membership** permission area.
@@ -25,20 +25,20 @@ Which cards you see depends on the active modules; membership configuration is a
 
 ### Open the hub and pick a card
 
-1. Go to **Admin → Setup & Configuration → Membership & Members**.
+1. Go to **Admin → Members → Membership & Members**.
 
    ![Membership & Members setup hub: cards for Membership Types, Member Fields, and Subscription Lockout](../images/admin/admin-membership-setup.png)
 
 2. Choose a card:
-   - **Membership Types** (`/admin/membership-types`) — seasonal membership
+   - **Membership Types** (`/admin/membership/membership-types`) — seasonal membership
      categories, booking policy, and subscription rules. See
      [Membership Types](membership-types.md).
-   - **Subscription Categories** (`/admin/subscription-categories`) — flat-rate
+   - **Subscription Categories** (`/admin/membership/subscription-categories`) — flat-rate
      billing categories (e.g. Couple, Family) independent of membership type.
      See [Subscription Categories](subscription-categories.md).
-   - **Member Fields** (`/admin/member-fields`) — the extra profile fields
+   - **Member Fields** (`/admin/membership/member-fields`) — the extra profile fields
      collected from members and applicants. See [Member Fields](member-fields.md).
-   - **Subscription Lockout** (`/admin/subscription-lockout`) — when unpaid
+   - **Subscription Lockout** (`/admin/membership/subscription-lockout`) — when unpaid
      subscriptions block booking and access. See
      [Subscription Lockout](subscription-lockout.md).
 
@@ -48,10 +48,10 @@ This page is a launcher, not a settings screen.
 
 | Card | Goes to | What it configures |
 | --- | --- | --- |
-| Membership Types | `/admin/membership-types` | Seasonal membership categories, booking/subscription policy |
-| Subscription Categories | `/admin/subscription-categories` | Flat-rate billing categories (e.g. Couple, Family), independent of membership type |
-| Member Fields | `/admin/member-fields` | Which optional profile fields the club collects |
-| Subscription Lockout | `/admin/subscription-lockout` | The unpaid-subscription booking lockout and financial year |
+| Membership Types | `/admin/membership/membership-types` | Seasonal membership categories, booking/subscription policy |
+| Subscription Categories | `/admin/membership/subscription-categories` | Flat-rate billing categories (e.g. Couple, Family), independent of membership type |
+| Member Fields | `/admin/membership/member-fields` | Which optional profile fields the club collects |
+| Subscription Lockout | `/admin/membership/subscription-lockout` | The unpaid-subscription booking lockout and financial year |
 
 If none of the cards is available, the page shows "No setup pages are available
 for your current permissions."
@@ -60,7 +60,7 @@ for your current permissions."
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| "No setup pages are available for your current permissions" | A module hides all four destinations | Enable the relevant modules under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| "No setup pages are available for your current permissions" | A module hides all four destinations | Enable the relevant modules under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | A card opens read-only | Your admin role has membership view but not edit | Ask a full admin for membership edit access |
 | The Subscription Lockout card bounces you back | Opening that page needs **support**-area view access (the card shows regardless) | Ask for support view access — see [Subscription lockout](subscription-lockout.md) |
 

@@ -7,8 +7,8 @@
  * security map from it, C3 the redirects and rewrites, C13 the hub menu and S2
  * the command palette. The epic plan, in #4468's body, says what each of those does.
  *
- * Officers still open every page at its old URL while `ADMIN_HUBS_LIVE` is off.
- * C4 (#4801) has moved the Website pages, C5 (#4802) the Finance pages, C6
+ * Officers open every page at its hub URL since C18 (#4815) set
+ * `ADMIN_HUBS_LIVE`; the old URL answers a temporary redirect there. C4 (#4801) has moved the Website pages, C5 (#4802) the Finance pages, C6
  * (#4803) the Fees & booking rules pages, C7 (#4804) the Help & system pages,
  * C8 (#4805) the Messages & email pages, C9 (#4806) the Members pages, C10
  * (#4807) the Bookings pages, C11 (#4808) the Lodge pages under
@@ -17,9 +17,10 @@
  * `modules`, `security`, `access-roles`, `privacy-retention`, `club-time`,
  * `club-format`, `environment`, `config-transfer` and `integrations`): their
  * files live under the hub,
- * the old URL is served from that file by a `beforeFiles` rewrite, and the hub
- * URL redirects back. Links go through `adminHref`, which keeps returning the
- * old URL until the switch is on.
+ * and links go through `adminHref`, which returns the hub URL. With the switch
+ * set back to `false` (the rollback), the old URL is served from that file by
+ * a `beforeFiles` rewrite, the hub URL redirects back, and `adminHref` returns
+ * the old URL.
  * In production the registry is read by the
  * security map — C2 (#4799) generates the page half of the route map, the
  * admission paths and the admin page module gates from it (`security-map.ts`),
@@ -33,11 +34,13 @@ import { ADMIN_HUBS_LIVE } from "./release";
 import {
   isAdminMenuDestination,
   normaliseHubPage,
+  pathCovers,
   type AdminHubInput,
   type AdminHubPage,
   type AdminRetiredPage,
 } from "./define";
 import { ADMIN_RETIRED_PAGES } from "./retired";
+import { DYNAMIC_PATH_SEGMENT, relocateAdminPathname } from "./relocate";
 import { DASHBOARD_HUB } from "./hubs/dashboard";
 import { BOOKINGS_HUB } from "./hubs/bookings";
 import { RULES_HUB } from "./hubs/rules";
@@ -174,13 +177,14 @@ export function adminLink<Id extends AdminPageId>(
 /**
  * `href` with `tab` as its `?tab=` and `anchor` as its fragment; refuses a tab
  * or anchor the page does not declare. The first tab is the page's default, so
- * it is linked without a query.
+ * a link names it without a query, unless `nameDefaultTab` says to write it.
  */
 function withTabAndAnchor(
   page: AdminHubPage,
   href: string,
   tab: string | undefined,
   anchor: string | undefined,
+  nameDefaultTab = false,
 ): string {
   if (tab !== undefined && !page.tabs.includes(tab)) {
     throw new Error(`admin hub registry: ${page.id} has no "${tab}" tab`);
@@ -188,7 +192,10 @@ function withTabAndAnchor(
   if (anchor !== undefined && !page.anchors.includes(anchor)) {
     throw new Error(`admin hub registry: ${page.id} has no "${anchor}" anchor`);
   }
-  const query = tab !== undefined && tab !== page.tabs[0] ? `?tab=${encodeURIComponent(tab)}` : "";
+  const query =
+    tab !== undefined && (nameDefaultTab || tab !== page.tabs[0])
+      ? `?tab=${encodeURIComponent(tab)}`
+      : "";
   return `${href}${query}${anchor !== undefined ? `#${anchor}` : ""}`;
 }
 
@@ -234,51 +241,6 @@ export function parseAdminPageTab<Id extends AdminTabbedPageId>(
  */
 export function adminPageRoutePath(page: AdminHubPage): string {
   return page.moved ? page.hubPath : page.oldPath;
-}
-
-/** One whole `[name]` path segment. */
-const DYNAMIC_PATH_SEGMENT = /^\[([^\]/]+)\]$/;
-
-type RelocatedPath = "oldPath" | "hubPath";
-
-/**
- * `pathname` relocated from one of a MOVED page's two paths to the other: the
- * longest moved page whose `from` path is at or above it decides, its dynamic
- * segments carried across by name, whatever lies beneath kept. Anything no
- * moved page covers comes back unchanged. Only moved pages are read: an unmoved
- * page's hub path is served by nothing, so no browser can be at it.
- */
-function relocateAdminPathname(
-  pathname: string,
-  pages: readonly AdminHubPage[],
-  from: RelocatedPath,
-  to: RelocatedPath,
-): string {
-  const segments = pathname.split("/");
-  let best: { page: AdminHubPage; params: Map<string, string>; length: number } | null =
-    null;
-  for (const page of pages) {
-    if (!page.moved || page.hubPath === page.oldPath) continue;
-    const pattern = page[from].split("/");
-    if (pattern.length > segments.length) continue;
-    if (best && pattern.length <= best.length) continue;
-    const params = new Map<string, string>();
-    const matches = pattern.every((segment, index) => {
-      const value = segments[index]!;
-      const dynamic = DYNAMIC_PATH_SEGMENT.exec(segment);
-      if (!dynamic) return segment === value;
-      params.set(dynamic[1]!, value);
-      return value !== "";
-    });
-    if (matches) best = { page, params, length: pattern.length };
-  }
-  if (!best) return pathname;
-  const { page, params, length } = best;
-  const head = page[to].split("/").map((segment) => {
-    const dynamic = DYNAMIC_PATH_SEGMENT.exec(segment);
-    return dynamic ? params.get(dynamic[1]!)! : segment;
-  });
-  return [...head, ...segments.slice(length)].join("/");
 }
 
 /**
@@ -507,42 +469,51 @@ function assertNoCapturedSibling(pages: readonly AdminHubPage[]): void {
   }
 }
 
+/** Every URL a retired page redirects from: its old path, then each `alsoFrom`. */
+export function retiredAdminPageSources(retired: AdminRetiredPage): readonly string[] {
+  return [retired.oldPath, ...(retired.alsoFrom ?? [])];
+}
+
 /**
- * A retired page's redirect (a 307 for its first release, then permanent;
- * see `AdminUrlRedirect`) to the URL its content is served at
- * under the switch: the page it was merged into, at its tab and section. Next
- * merges the request's query into the destination's, the destination's `tab`
- * winning. Refuses a retired path that is dynamic or that any registered page
- * uses or sits beneath, and a destination the registry does not have.
+ * A retired page's redirects (a 307 for its first release, then permanent;
+ * see `AdminUrlRedirect`), one per source URL, each to the URL its content is
+ * served at under the switch: the page it was merged into, at its tab and
+ * section. Next merges the request's query into the destination's, the
+ * destination's `tab` winning. Refuses a source that is dynamic or that any
+ * registered page uses or sits beneath (a source beneath a page, such as
+ * `/admin/display/settings` under `/admin/display`, is fine: the redirect is
+ * exact and comes first), and a destination the registry does not have.
  */
-function retiredRedirect(
+function retiredRedirects(
   retired: AdminRetiredPage,
   live: boolean,
   pages: readonly AdminHubPage[],
-): AdminUrlRedirect {
-  if (retired.oldPath.includes("[")) {
-    throw new Error(`admin hub rules: retired ${retired.oldPath} is dynamic`);
-  }
-  const clash = pages.find((page) =>
-    [page.oldPath, page.hubPath].some(
-      (path) => path === retired.oldPath || path.startsWith(`${retired.oldPath}/`),
-    ),
-  );
-  if (clash) {
-    throw new Error(`admin hub rules: retired ${retired.oldPath} is still ${clash.id}'s path`);
-  }
-  return {
-    source: retired.oldPath,
-    destination: retiredAdminPageHref(retired, live, pages),
-    permanent: false,
-  };
+): AdminUrlRedirect[] {
+  const destination = retiredAdminPageHref(retired, live, pages);
+  return retiredAdminPageSources(retired).map((source) => {
+    if (source.includes("[")) {
+      throw new Error(`admin hub rules: retired ${source} is dynamic`);
+    }
+    const clash = pages.find((page) =>
+      [page.oldPath, page.hubPath].some((path) => pathCovers(source, path)),
+    );
+    if (clash) {
+      throw new Error(`admin hub rules: retired ${source} is still ${clash.id}'s path`);
+    }
+    return { source, destination, permanent: false };
+  });
 }
 
 /**
  * Where a retired page's content is served under the switch: the page it was
- * merged into, at its tab and section. Its redirect goes here, and so does the
+ * merged into, at its tab and section. Its redirects go here, and so does the
  * command palette's entry for its old name (S2 #4797), so the two cannot
  * disagree. Refuses a destination the registry does not have.
+ *
+ * The tab is written even when it is the page's default: a redirect keeps the
+ * request's query, and only a `tab` in the destination overrides one the old
+ * link carried; and a page may read a bare address as "open where the work
+ * is" (Booking Requests, #4969), not as its first tab.
  */
 export function retiredAdminPageHref(
   retired: AdminRetiredPage,
@@ -553,14 +524,49 @@ export function retiredAdminPageHref(
   if (!target) {
     throw new Error(`admin hub rules: retired ${retired.oldPath} was merged into unknown ${retired.mergedInto}`);
   }
-  return withTabAndAnchor(target, resolveAdminHref(target, live), retired.tab, retired.anchor);
+  return withTabAndAnchor(target, resolveAdminHref(target, live), retired.tab, retired.anchor, true);
+}
+
+/** Whether a rule's Next `source` pattern (`:name` a whole segment) matches `pathname` exactly. */
+function sourceMatches(source: string, pathname: string): boolean {
+  const pattern = source.split("/");
+  const segments = pathname.split("/");
+  return (
+    pattern.length === segments.length &&
+    pattern.every((part, index) =>
+      part.startsWith(":") ? segments[index] !== "" : part === segments[index],
+    )
+  );
+}
+
+/**
+ * Refuses a retired page listed twice, by any of its source URLs, and a
+ * retired redirect whose destination another rule would redirect again: each
+ * old link must be one hop.
+ */
+function assertRetiredOneHop(retired: readonly AdminUrlRedirect[], all: readonly AdminUrlRedirect[]): void {
+  const seen = new Set<string>();
+  for (const { source } of retired) {
+    if (seen.has(source)) throw new Error(`admin hub rules: retired ${source} is listed twice`);
+    seen.add(source);
+  }
+  for (const { source, destination } of retired) {
+    const pathname = destination.split(/[?#]/)[0]!;
+    const again = all.find((rule) => sourceMatches(rule.source, pathname));
+    if (again) {
+      throw new Error(
+        `admin hub rules: retired ${source} would chain: ${pathname} is redirected again by ${again.source}`,
+      );
+    }
+  }
 }
 
 /**
  * The redirects and rewrites for the MOVED pages, after the redirects of the
- * RETIRED ones (S1 #4796). An unmoved page has none. A
- * registry in which a moved dynamic page would capture an unmoved static
- * sibling, or the reverse, is refused.
+ * RETIRED ones (S1 #4796, C18 #4815), one per retired source URL. An unmoved
+ * page has none. A registry in which a moved dynamic page would capture an
+ * unmoved static sibling, or the reverse, is refused, and so is a retired URL
+ * listed twice or a retired redirect that another rule would redirect again.
  *
  * The retired redirects come first, in both states, so no moved page's
  * pattern can claim a retired URL; each goes straight to where its
@@ -587,7 +593,7 @@ export function buildAdminUrlRules(
   retiredPages: readonly AdminRetiredPage[] = ADMIN_RETIRED_PAGES,
 ): AdminUrlRules {
   assertNoCapturedSibling(pages);
-  const retired = retiredPages.map((page) => retiredRedirect(page, live, pages));
+  const retired = retiredPages.flatMap((page) => retiredRedirects(page, live, pages));
   const moved = pages
     .filter((page) => page.moved && page.hubPath !== page.oldPath)
     .sort(
@@ -600,28 +606,20 @@ export function buildAdminUrlRules(
     hubUrl: toNextPattern(page.hubPath),
   }));
 
+  const redirects: AdminUrlRedirect[] = [
+    ...retired,
+    ...pairs.map(({ oldUrl, hubUrl }) => ({
+      source: live ? oldUrl : hubUrl,
+      destination: live ? hubUrl : oldUrl,
+      permanent: false as const,
+    })),
+  ];
+  assertRetiredOneHop(retired, redirects);
   if (live) {
-    return {
-      redirects: [
-        ...retired,
-        ...pairs.map(({ oldUrl, hubUrl }) => ({
-          source: oldUrl,
-          destination: hubUrl,
-          permanent: false as const,
-        })),
-      ],
-      rewrites: { beforeFiles: [] },
-    };
+    return { redirects, rewrites: { beforeFiles: [] } };
   }
   return {
-    redirects: [
-      ...retired,
-      ...pairs.map(({ oldUrl, hubUrl }) => ({
-        source: hubUrl,
-        destination: oldUrl,
-        permanent: false as const,
-      })),
-    ],
+    redirects,
     rewrites: {
       beforeFiles: pairs.map(({ oldUrl, hubUrl }) => ({
         source: oldUrl,

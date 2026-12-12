@@ -14,7 +14,6 @@ import {
 } from "@/lib/admin-permissions";
 import {
   ADMIN_FEATURE_SEARCH_GROUP_ORDER,
-  adminPageLabel,
   getAdminFeatureSearchIndex,
   getVisibleAdminNavSections,
   type AdminFeatureSearchEntry,
@@ -32,7 +31,8 @@ import {
   retiredAdminPageHref,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
-import type { AdminHubPage } from "@/lib/admin-hubs/define";
+import { adminMenuPath, adminPageLabel } from "@/lib/admin-menu-path";
+import { isHubRootLanding, type AdminHubPage } from "@/lib/admin-hubs/define";
 import { requireCalendarDate } from "@/lib/club-time";
 import {
   buildUnpaidFinishedStaysHref,
@@ -142,7 +142,8 @@ const QUERY_NAMED_DETAILS = new Set(["/admin/display/preview"]);
 function isDestinationOnDisk(file: string): boolean {
   const pagePath = canonicalAdminPathname(toRawPathname(file));
   // Hub-root landings exist on disk, and the palette offers them only while
-  // the hubs switch is on (C13 #4810). While it is off they are not destinations.
+  // the hubs switch is on (C13 #4810). Were it set back to false (the
+  // rollback), they would not be destinations.
   if (
     !ADMIN_HUBS_LIVE &&
     ADMIN_HUBS.some((hub) => hub.key !== "dashboard" && pagePath === `/admin/${hub.prefix}`)
@@ -221,15 +222,19 @@ describe("getAdminFeatureSearchIndex — every admin page, from disk", () => {
     expect([...indexed].sort()).toEqual([...new Set(DISK_DESTINATIONS)].sort());
   });
 
-  it("never offers a detail, print, stub or test page, even to a Full Admin", () => {
+  it("never offers a detail, print or test page, even to a Full Admin", () => {
     const indexed = indexedPagePaths(fullAdminIndex());
     const offered = DISK_NON_DESTINATIONS.filter(({ path: pagePath }) =>
       indexed.has(canonicalAdminPathname(pagePath)),
     );
-    expect(DISK_NON_DESTINATIONS.length).toBeGreaterThanOrEqual(17);
+    // Fourteen detail, print and test pages; while the switch is off, the nine
+    // hub landings besides Home too.
+    expect(DISK_NON_DESTINATIONS.length).toBeGreaterThanOrEqual(ADMIN_HUBS_LIVE ? 14 : 23);
     expect(offered).toEqual([]);
     for (const page of ADMIN_PAGES.filter((candidate) => candidate.kind !== "page")) {
-      expect(indexed.has(page.oldPath), page.id).toBe(false);
+      // A hub landing is offered at its hub root exactly while the switch is on.
+      const offeredHere = ADMIN_HUBS_LIVE && isHubRootLanding(page);
+      expect(indexed.has(page.oldPath), page.id).toBe(offeredHere);
     }
   });
 
@@ -389,7 +394,8 @@ describe("getAdminFeatureSearchIndex — a retired page under its old name", () 
     const redirects = new Map(
       buildAdminUrlRules(ADMIN_HUBS_LIVE).redirects.map((rule) => [rule.source, rule.destination]),
     );
-    expect(ADMIN_RETIRED_PAGES.length).toBe(5);
+    // Five merges (S1 #4796), then four redirect-only pages (C18 #4815).
+    expect(ADMIN_RETIRED_PAGES.length).toBe(9);
     for (const retired of ADMIN_RETIRED_PAGES) {
       const entry = retiredEntry(index, retired.label);
       expect(entry, retired.label).toBeDefined();
@@ -397,14 +403,20 @@ describe("getAdminFeatureSearchIndex — a retired page under its old name", () 
       const destination = getAdminPage(retired.mergedInto);
       expect(entry!.section).toBe(ADMIN_HUBS.find((hub) => hub.key === destination.hub)!.label);
     }
-    // Pinned, so a target cannot drift to a default tab unnoticed.
-    expect(retiredEntry(index, "Family Suggestions")?.href).toBe("/admin/family-groups?tab=suggestions");
+    // Pinned, so a target cannot drift to a default tab unnoticed: the page
+    // from the registry (its served URL under the switch), the tab by hand.
+    expect(retiredEntry(index, "Family Suggestions")?.href).toBe(`${adminHref("family-groups")}?tab=suggestions`);
     expect(retiredEntry(index, "Membership Cancellation Settings")?.href).toBe(
-      "/admin/membership-cancellations?tab=settings",
+      `${adminHref("membership-cancellations")}?tab=settings`,
     );
-    expect(retiredEntry(index, "Cancellation Setup")?.href).toBe("/admin/membership-cancellations?tab=settings");
-    expect(retiredEntry(index, "Booking Rules")?.href).toBe("/admin/bookings-setup");
-    expect(retiredEntry(index, "Integrations Readiness")?.href).toBe("/admin/health#integration-readiness");
+    expect(retiredEntry(index, "Cancellation Setup")?.href).toBe(`${adminHref("membership-cancellations")}?tab=settings`);
+    expect(retiredEntry(index, "Booking Rules")?.href).toBe(adminHref("bookings-setup"));
+    expect(retiredEntry(index, "Integrations Readiness")?.href).toBe(`${adminHref("health")}#integration-readiness`);
+    expect(retiredEntry(index, "Fee Configuration")?.href).toBe(adminHref("fees"));
+    // The first tab is named: a bare Booking Requests link opens where the work is.
+    expect(retiredEntry(index, "Booking Approvals")?.href).toBe(`${adminHref("booking-requests")}?tab=approvals`);
+    expect(retiredEntry(index, "Booking Change Requests")?.href).toBe(`${adminHref("booking-requests")}?tab=changes`);
+    expect(retiredEntry(index, "Display Settings")?.href).toBe(adminHref("display-devices"));
   });
 
   it("is offered exactly when the page that holds it is", () => {
@@ -452,10 +464,18 @@ describe("adminPageLabel — one relabel for the sidebar and the palette", () =>
     ).toBe("Wardens");
   });
 
-  it("is the only place the sidebar module pluralises the term", () => {
-    const source = fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8");
+  it("is the only place the sidebar, the palette and a written menu path pluralise the term", () => {
+    // C18 (#4815) moved it out of the sidebar so a written menu path names Hut
+    // Leaders as the sidebar does, without importing a client component.
+    const sidebar = fs.readFileSync(path.join(process.cwd(), "src/components/admin-sidebar.tsx"), "utf8");
+    expect(sidebar).not.toMatch(/pluralHutLeaderLabel\(/);
+    expect(sidebar).toMatch(/import \{ adminPageLabel \} from "@\/lib\/admin-menu-path"/);
+    const source = fs.readFileSync(path.join(process.cwd(), "src/lib/admin-menu-path.ts"), "utf8");
     expect(source.match(/pluralHutLeaderLabel\(/g)).toHaveLength(1);
     expect(source).toMatch(/export function adminPageLabel\([\s\S]*?pluralHutLeaderLabel\(/);
+    expect(adminMenuPath("hut-leaders", { hutLeaderLabel: "Warden", live: true })).toBe(
+      "Admin → Lodge → Wardens",
+    );
   });
 });
 
@@ -508,8 +528,21 @@ describe("getAdminFeatureSearchIndex — it never offers a page that will not op
     expect(DEFAULT_ACCESS_ROLE_DEFINITIONS.length).toBeGreaterThanOrEqual(6);
   });
 
+  it("links every moved menu destination at its hub URL, as the switch is on (C18 #4815)", () => {
+    expect(ADMIN_HUBS_LIVE).toBe(true);
+    const moved = ADMIN_MENU_DESTINATIONS.filter(({ page }) => page.moved);
+    expect(moved.length).toBeGreaterThan(80);
+    expect(moved.filter(({ page, href }) => href !== page.hubPath).map(({ page }) => page.id)).toEqual([]);
+  });
+
   it("offers exactly the pages each subject may open, under every module setting", () => {
-    const pageByHref = new Map(ADMIN_MENU_DESTINATIONS.map(({ page, href }) => [href, page]));
+    // A destination, or (the switch on) a hub landing, which opens at its hub root.
+    const pageByHref = new Map([
+      ...ADMIN_MENU_DESTINATIONS.map(({ page, href }) => [href, page] as const),
+      ...ADMIN_PAGES.filter((page) => ADMIN_HUBS_LIVE && isHubRootLanding(page)).map(
+        (page) => [adminHref(page.id as Parameters<typeof adminHref>[0]), page] as const,
+      ),
+    ]);
     /** The page an entry opens: a destination, or the page a retired name was merged into. */
     const pageOf = (entry: AdminFeatureSearchEntry): AdminHubPage | undefined => {
       const retired = ADMIN_RETIRED_PAGES.find(
@@ -557,8 +590,9 @@ describe("getAdminFeatureSearchIndex — it never offers a page that will not op
       }
     }
     expect(failures).toEqual([]);
-    // A sweep of every subject and module setting: about 3s alone, past the 5s
-    // default when its shard runs beside other suites.
+    // A sweep of every subject and module setting: about 6s alone with the hubs
+    // live (5.9s measured for C18 #4815, every href a hub path), past the 5s
+    // default even before its shard runs beside other suites.
   }, 30_000);
 
   it("fails closed: no permission matrix yields an EMPTY index", () => {

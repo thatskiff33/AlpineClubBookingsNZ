@@ -21,8 +21,7 @@ meets applies unchanged. The rules are `INV-MCP-001` … `INV-MCP-009` in
 [`mcp-connections.md`](../invariants/mcp-connections.md).
 
 Find the club's settings at **Admin → Help & system → AI app connections**
-(`/admin/system/ai-connections`). It has no direct sidebar entry — open it from
-the **Help & system** hub. The page exists only while the module is on.
+(`/admin/system/ai-connections`). The page exists only while the module is on.
 
 Members, and officers within their admin role, can do through an AI app
 everything on the website that is not kept on the website for a stated
@@ -46,7 +45,7 @@ method is either an action below or has a permanent reason in
 
 ### Turn the module on
 
-1. Go to **Admin → Setup & Configuration → Modules** and switch on **AI app
+1. Go to **Admin → Club settings → Modules** and switch on **AI app
    connections (MCP)**. It is **off** by default, because switching it on lets
    members send their club data to an AI provider ([Modules](modules.md)).
 2. Open **Admin → Help & system → AI app connections** and check the four
@@ -849,7 +848,7 @@ An officer who holds the **Lodge Operations** admin area can do through an AI
 app what they can do on that area's admin screens: hut leaders, chore
 rosters, chores, work parties, lodges and their settings, the Other lodges
 registry, maintenance reports, the food-order settings (read only), and the
-club calendar, which `/admin/calendar` (a Lodge page) edits. The actions live in
+club calendar, which `/admin/lodge-ops/calendar` (a Lodge page) edits. The actions live in
 [`src/lib/mcp/catalogue/`](../../src/lib/mcp/catalogue/) (`lodge-*.ts`).
 Who is offered them, the officer's approval, and the audit work as for
 Bookings & Beds above.

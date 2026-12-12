@@ -16,11 +16,11 @@ decides which members receive it (#4987):
 - A **club newsletter** is optional club news. It goes only to members who
   turned on **Club newsletters** on their profile.
 
-Find it at **Admin → Members → Communications**
-(`/admin/communications`).
+Find it at **Admin → Messages & email → Communications**
+(`/admin/messages/communications`).
 
-Communications is gated by the **Communications** module (Admin → Modules),
-which is on by default — if the sidebar entry is missing, that module is off.
+Communications is gated by the **Communications** module (Admin → Club settings → Modules),
+which is on by default — if the menu entry is missing, that module is off.
 Sending is a **membership**-area edit action: a view-only membership admin sees
 the page but the **Send to Members** button is disabled.
 
@@ -100,7 +100,7 @@ older sends. After a send it returns to the first page, where the new send is.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| No **Communications** entry in the sidebar | The Communications module is off | Turn it on in [Modules](modules.md) |
+| No **Communications** page on the Messages & email hub | The Communications module is off | Turn it on in [Modules](modules.md) |
 | **Send to Members** is disabled | Your role has membership view, not edit, or the subject, body or kind of message is missing | Fill all three; ask a full admin for membership edit access |
 | Far fewer recipients than expected | You chose **Club newsletter**, which reaches only members who turned Club newsletters on | If it is club business, send it as a **Club notice** instead; the count shows how many never opted in |
 | A member still got a club notice after turning off newsletters | Club notices and Club newsletters are separate preferences | Expected — they turn off **Club notices** to stop club notices |

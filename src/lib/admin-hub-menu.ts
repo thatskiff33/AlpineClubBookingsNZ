@@ -117,6 +117,15 @@ export interface HubMenuBadge {
   readonly danger: boolean;
 }
 
+/**
+ * What a screen reader hears for a count badge, beside its hub or page name.
+ * The danger colour marks a queue that needs action soon (a refund owed, a
+ * deletion request, a broken sync), so it is said, not only shown.
+ */
+export function hubBadgeSpokenText(badge: HubMenuBadge): string {
+  return badge.danger ? `${badge.count} waiting, urgent` : `${badge.count} waiting`;
+}
+
 function badgeFor(
   queues: readonly AdminWorkQueue[],
   counts: AdminPendingCounts,

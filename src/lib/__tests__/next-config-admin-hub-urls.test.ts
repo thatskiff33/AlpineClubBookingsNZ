@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import url from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { NextConfig } from "next";
 import {
   unstable_getResponseFromNextConfig,
@@ -16,10 +16,12 @@ import {
   ADMIN_PAGES,
   ADMIN_RETIRED_PAGES,
   isInexactAdminPagePath,
+  retiredAdminPageSources,
 } from "@/lib/admin-hubs";
 import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { toPosix } from "../../../scripts/audit/ts-call-site-scan";
+import { loadNextConfig, resolveThroughNextConfig } from "./support/next-config-routes";
 
 // ---------------------------------------------------------------------------
 // `next.config.ts` and the admin hub URLs (epic #4468, C3 #4800).
@@ -38,41 +40,8 @@ import { toPosix } from "../../../scripts/audit/ts-call-site-scan";
 // of the registry through the generated rules themselves.
 // ---------------------------------------------------------------------------
 
-type Config = NextConfig & {
-  redirects: NonNullable<NextConfig["redirects"]>;
-  rewrites: NonNullable<NextConfig["rewrites"]>;
-};
-
-/**
- * The real `next.config.ts`, loaded fresh. With `live`, the switch reads that
- * value. Nothing else is replaced.
- */
-async function loadConfig(options: { live?: boolean } = {}) {
-  vi.resetModules();
-  vi.doUnmock("@/lib/admin-hubs/release");
-  if (options.live !== undefined) {
-    vi.doMock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: options.live }));
-  }
-  return (await import("../../../next.config")).default as Config;
-}
-
-type Outcome = { kind: "redirect"; status: number; url: string } | { kind: "rewrite"; url: string } | { kind: "none" };
-
-async function resolve(nextConfig: NextConfig, url: string): Promise<Outcome> {
-  const response = await unstable_getResponseFromNextConfig({
-    url: `https://example.org${url}`,
-    nextConfig,
-  });
-  const redirect = getRedirectUrl(response);
-  const canonical = (target: string) => {
-    const parsed = new URL(target, "https://example.org");
-    const search = new URLSearchParams(parsed.search).toString();
-    return search ? `${parsed.pathname}?${search}` : parsed.pathname;
-  };
-  if (redirect) return { kind: "redirect", status: response.status, url: canonical(redirect) };
-  if (isRewrite(response)) return { kind: "rewrite", url: canonical(getRewrittenUrl(response)!) };
-  return { kind: "none" };
-}
+const loadConfig = loadNextConfig;
+const resolve = resolveThroughNextConfig;
 
 /** The redirect's full Location, fragment included, against the page's origin. */
 async function location(nextConfig: NextConfig, url: string) {
@@ -121,14 +90,14 @@ describe("next.config.ts with the switch off", () => {
     );
 
   it("redirects each moved page's hub URL, rewrites its old URL, and keeps the asset rewrites", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     const moved = movedPages();
     // Every hub but Home and Settings has moved whole; Settings has moved its
     // setup pages and wizards (C12 part 1 #4809).
     expect(new Set(moved.map((page) => page.hub))).toEqual(
       new Set(["website", "finance", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
-    const retired = ADMIN_RETIRED_PAGES.map(({ oldPath }) => oldPath);
+    const retired = ADMIN_RETIRED_PAGES.flatMap(retiredAdminPageSources);
     expect(
       (await config.redirects()).map(({ source, permanent }) => ({ source, permanent })),
     ).toEqual([
@@ -153,7 +122,7 @@ describe("next.config.ts with the switch off", () => {
    * from the moved file; the hub URL redirects to the old URL.
    */
   it("serves each moved page's old URL (200) and redirects its hub URL there", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     const moved = movedPages();
     expect(moved.length).toBeGreaterThan(0);
     for (const page of moved) {
@@ -185,7 +154,7 @@ describe("next.config.ts with the switch off", () => {
     // rules: a respelled old URL reaches the moved file while the proxy and the
     // guards read the path as written. `admin-page-exact-path-proxy.test.ts`
     // proves the proxy answers it with a 404 first; here, the premise.
-    const rules = ((await (await loadConfig()).rewrites()) as {
+    const rules = ((await (await loadConfig({ live: false })).rewrites()) as {
       beforeFiles: { source: string; destination: string }[];
     }).beforeFiles;
     const serverMatch = (url: string) =>
@@ -212,7 +181,7 @@ describe("next.config.ts with the switch off", () => {
   it.each(["/admin/dashboard", "/admin/dashboard/x1"])(
     "routes %s untouched",
     async (url) => {
-      await expect(resolve(await loadConfig(), url)).resolves.toEqual({ kind: "none" });
+      await expect(resolve(await loadConfig({ live: false }), url)).resolves.toEqual({ kind: "none" });
     },
   );
 
@@ -240,7 +209,7 @@ describe("next.config.ts with the switch off", () => {
     // Not yet permanent: a browser caches a 308 with no expiry, so a rollback
     // would leave old links bouncing to tabs the old code does not have. The
     // retired redirects become 308s one release later.
-    const { status, location: actual } = await location(await loadConfig(), url);
+    const { status, location: actual } = await location(await loadConfig({ live: false }), url);
     expect(status).toBe(307);
     const parse = (href: string) => {
       const parsed = new URL(href, "https://example.org");
@@ -262,7 +231,7 @@ describe("next.config.ts with the switch off", () => {
    * the Location. Those same steps, on the real rule:
    */
   it("puts the request's query before the section's fragment, as Next's server writes it", async () => {
-    const rule = (await (await loadConfig()).redirects()).find(
+    const rule = (await (await loadConfig({ live: false })).redirects()).find(
       ({ source }) => source === "/admin/setup/integrations",
     )!;
     const { parsedDestination } = prepareDestination({
@@ -279,7 +248,7 @@ describe("next.config.ts with the switch off", () => {
   });
 
   it("leaves the pages the retired ones were merged into, and their neighbours, alone", async () => {
-    const config = await loadConfig();
+    const config = await loadConfig({ live: false });
     // Bookings Setup (C6 #4803) and System Health (C7 #4804) have moved: each
     // old URL is served from the moved file, as every moved page's is, and
     // nothing redirects it.
@@ -311,6 +280,22 @@ describe("next.config.ts with the switch off", () => {
     ]) {
       await expect(resolve(config, url), url).resolves.toEqual({ kind: "none" });
     }
+  });
+});
+
+describe("next.config.ts as built (C18 #4815: the switch is on)", () => {
+  it("is the switch-on config: old URLs redirect to hub URLs, and no admin page is rewritten", async () => {
+    const built = await loadConfig();
+    const on = await loadConfig({ live: true });
+    expect(await built.redirects()).toEqual(await on.redirects());
+    expect(await built.rewrites()).toEqual(await on.rewrites());
+    const moved = ADMIN_PAGES.find((page) => page.id === "payments")!;
+    await expect(resolve(built, moved.oldPath)).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: moved.hubPath,
+    });
+    await expect(resolve(built, moved.hubPath)).resolves.toEqual({ kind: "none" });
   });
 });
 
@@ -370,7 +355,7 @@ describe("next.config.ts over the moved Finance hub", () => {
   it("PREMISE: the moved state really does produce rules, so the state above is not vacuous", async () => {
     const off = await loadConfig({ live: false });
     // The moved pages' own redirects, beside the retired pages'.
-    const retired = new Set<string>(ADMIN_RETIRED_PAGES.map(({ oldPath }) => oldPath));
+    const retired = new Set<string>(ADMIN_RETIRED_PAGES.flatMap(retiredAdminPageSources));
     expect((await off.redirects()).filter((rule) => !retired.has(rule.source)).length).toBeGreaterThan(0);
     const rewrites = (await off.rewrites()) as { beforeFiles: unknown[] };
     expect(rewrites.beforeFiles.length).toBeGreaterThan(0);
@@ -597,7 +582,8 @@ describe("next.config.ts over the moved Bookings hub", () => {
   // Bookings moved in C10 (#4807). The prefix is `booking-desk`, not `bookings`.
   it("PREMISE: every Bookings page has moved", () => {
     const bookings = pagesThatMove("bookings");
-    expect(bookings).toHaveLength(9);
+    // 9 until C18 (#4815) retired Booking Approvals and Booking Change Requests.
+    expect(bookings).toHaveLength(7);
     expect(bookings.filter((page) => !page.moved).map((page) => page.id)).toEqual([]);
   });
 
@@ -614,7 +600,7 @@ describe("next.config.ts over the moved Bookings hub", () => {
     });
   });
 
-  it("off: Booking Requests keeps its tab and status, and each stub is served from its moved file", async () => {
+  it("off: Booking Requests keeps its tab and status, and each retired Bookings address lands on its tab in one hop", async () => {
     const config = await loadConfig({ live: false });
     await expect(
       resolve(config, "/admin/booking-desk/booking-requests?tab=approvals&status=PENDING"),
@@ -627,14 +613,39 @@ describe("next.config.ts over the moved Bookings hub", () => {
       kind: "rewrite",
       url: "/admin/booking-desk/booking-requests?tab=approvals&status=PENDING",
     });
-    await expect(resolve(config, "/admin/booking-approvals?status=PENDING")).resolves.toEqual({
-      kind: "rewrite",
-      url: "/admin/booking-desk/booking-approvals?status=PENDING",
-    });
-    await expect(resolve(config, "/admin/booking-change-requests?status=PENDING")).resolves.toEqual({
-      kind: "rewrite",
-      url: "/admin/booking-desk/booking-change-requests?status=PENDING",
-    });
+    // C18 (#4815): each former stub's old and hub URL is redirected straight
+    // to where Booking Requests is served, at its tab, never to a stub page.
+    for (const [source, tab] of [
+      ["/admin/booking-approvals", "approvals"],
+      ["/admin/booking-desk/booking-approvals", "approvals"],
+      ["/admin/booking-change-requests", "changes"],
+      ["/admin/booking-desk/booking-change-requests", "changes"],
+    ] as const) {
+      await expect(resolve(config, `${source}?status=PENDING`), source).resolves.toEqual({
+        kind: "redirect",
+        status: 307,
+        url: `/admin/booking-requests?status=PENDING&tab=${tab}`,
+      });
+    }
+  });
+
+  it("on: each retired Bookings address lands on Booking Requests' hub URL at its tab in one hop", async () => {
+    const config = await loadConfig({ live: true });
+    for (const [source, tab] of [
+      ["/admin/booking-approvals", "approvals"],
+      ["/admin/booking-desk/booking-approvals", "approvals"],
+      ["/admin/booking-change-requests", "changes"],
+      ["/admin/booking-desk/booking-change-requests", "changes"],
+    ] as const) {
+      await expect(resolve(config, `${source}?status=PENDING`), source).resolves.toEqual({
+        kind: "redirect",
+        status: 307,
+        url: `/admin/booking-desk/booking-requests?status=PENDING&tab=${tab}`,
+      });
+    }
+    await expect(
+      resolve(config, "/admin/booking-desk/booking-requests?status=PENDING&tab=approvals"),
+    ).resolves.toEqual({ kind: "none" });
   });
 
   it.each([false, true])("leaves the hub's root alone, which no page is at yet (live=%s)", async (live) => {

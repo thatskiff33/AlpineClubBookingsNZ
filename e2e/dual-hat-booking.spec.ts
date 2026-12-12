@@ -46,6 +46,12 @@ test("a dual-hat admin books their own stay through the member wizard", async ({
   // which fails immediately if the redirect still fires.
   await bookSelfToReviewStep(page, DUAL_HAT_ADMIN, window);
   await expect(page).not.toHaveURL(adminUrl("book"));
+  // Nor anywhere else in the admin portal, in either hubs switch state: the
+  // portal's root segment does not move with the switch (C18 #4815 restored
+  // the breadth the pre-hub `not.toContain("/admin/book")` check had).
+  expect(new URL(page.url()).pathname.split("/")[1], "the member wizard, not the admin portal").not.toBe(
+    "admin",
+  );
 
   // Creating the booking proves the API accepts a dual-hat self-booking and
   // that it takes the normal member payment path (payment owed immediately),

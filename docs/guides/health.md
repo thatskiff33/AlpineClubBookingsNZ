@@ -7,8 +7,8 @@ Audience: Operator
 A live status board for the running application: an overall health verdict,
 per-service checks (database, config, Stripe, Xero, SMTP, payment recovery),
 system info (version, Node, memory, uptime, Sentry), and a 24-hour webhook
-summary. Find it at **Admin → Monitoring & Support → System Health**
-(`/admin/health`).
+summary. Find it at **Admin → Help & system → System Health**
+(`/admin/system/health`).
 
 The page is read-only and refreshes on demand. It is the top of the monitoring
 trio — from here you can jump to [Email Deliverability](email-deliverability.md)
@@ -26,7 +26,7 @@ and [Background Jobs](background-jobs.md), which drill into their own detail.
 
 ### Read the status board
 
-1. Go to **Admin → System Health**.
+1. Go to **Admin → Help & system → System Health**.
 
    ![System Health showing the overall status banner, the service-check grid, system info, and the 24-hour webhook summary](../images/admin/admin-health.png)
 
@@ -49,7 +49,7 @@ admin who can view its page (the Xero cards need the finance area). This was the
 Setup page's separate **Operational Integrations** page
 (`/admin/setup/integrations`) until #4796 folded it in here; that address, and
 the Setup page's **Integration Readiness** card, open this section
-(`/admin/health#integration-readiness`).
+(`/admin/system/health#integration-readiness`).
 
 ## Settings reference
 

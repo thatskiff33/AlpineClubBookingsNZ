@@ -7,8 +7,8 @@ Audience: Operator
 The page for creating and managing discount codes and vouchers — percentage
 off, a fixed amount off, free nights, or a fixed nightly price — with usage
 caps, date windows, member restrictions, and optional Xero accounting codes.
-Find it at **Admin → Rates & Policies → Promo Codes**
-(`/admin/promo-codes`).
+Find it at **Admin → Fees & booking rules → Promo Codes**
+(`/admin/rules/promo-codes`).
 
 Managing promo codes needs **bookings edit** access. The create/edit form can
 also pull your Xero chart of accounts and items; if your role has no finance
@@ -29,7 +29,7 @@ number such as `25.00` and stored as integer cents; dates are NZ date-only lodge
 
 ### Review existing codes
 
-1. Go to **Admin → Rates & Policies → Promo Codes**. Each active code is a card
+1. Go to **Admin → Fees & booking rules → Promo Codes**. Each active code is a card
    showing the code, its type badge, its benefit, **Benefits given** (how many
    times the code has actually changed someone's price — counted once per member
    per booking, which is what the total-uses limit counts), **Members who
@@ -258,8 +258,7 @@ nothing. The price stays as it was until the booking is next edited when:
 
 #### How the booker chooses the codes: guest chips
 
-On the booking's review step, on its edit panel, and on Admin → Book on
-Behalf, the booker sees each code they could use as a **chip** (#3492):
+On the booking's review step, on its edit panel, and on Admin → Bookings → Book on Behalf, the booker sees each code they could use as a **chip** (#3492):
 
 - **Their own codes**, as before.
 - **Their guests' codes**, grouped under the guest who holds them and marked
@@ -313,7 +312,7 @@ written to the audit log as `promo_code.guest_lookup` (see the
 | Xero Item Code / Account Code | Post the discount line to a specific Xero item/account | none | Item's mapped account wins over the account code |
 | Restrict to Lodges | Limit redemption to chosen lodges | all lodges | Multi-lodge only |
 | Assign to Specific Members | Limit use to named members, with a scope choice | none | Own-nights-only or whole booking |
-| Several promo codes on one booking (Admin → Modules) | Whether one booking may carry more than one code | off | A rollout switch (#3826): while off, a second code on a booking is refused and a code entered on a booking with a working-bee discount replaces it, as before. Turn it on only after the upgrade that added it has fully cut over |
+| Several promo codes on one booking (Admin → Club settings → Modules) | Whether one booking may carry more than one code | off | A rollout switch (#3826): while off, a second code on a booking is refused and a code entered on a booking with a working-bee discount replaces it, as before. Turn it on only after the upgrade that added it has fully cut over |
 
 ## After upgrading to this release
 
@@ -347,10 +346,10 @@ That is the intended correction, not a fault.
 | A second code is refused with "Already covered by …" | Every night it could discount already carries an earlier code in the booker's list | Move it earlier in the booking's list, or leave it off — see [Several codes on one booking](#several-codes-on-one-booking) |
 | A code gave a guest's nights nothing | The guest is still pending acceptance; no code discounts their nights until they accept | Nothing to do — the codes are applied again when they accept |
 | A guest accepted but the price did not drop | The booking's lower price could not all go back the way it was paid, or the booking was under review, waitlisted or already under way | Edit the booking: the ordinary edit re-prices its codes |
-| "Only one promo code can be used on a booking" | The **Several promo codes on one booking** module is off | Turn it on (Admin → Modules) once the upgrade that added it has fully cut over |
+| "Only one promo code can be used on a booking" | The **Several promo codes on one booking** module is off | Turn it on (Admin → Club settings → Modules) once the upgrade that added it has fully cut over |
 | A guest's code does not appear as a chip | The guest is from outside the booker's family and is not confirmed yet (on a new booking, no outside guest's codes appear at all); or the code is in the "booker picks guests" mode or is a group fixed-nightly code, which only its own member can book with; or it is inactive, expired, used up, or not allowed at this lodge | Ask the guest to accept their place; the chip then appears on the booking's edit panel. Otherwise check the code's assignment mode and settings |
-| The booker cannot add a second chip | The **Several promo codes on one booking** module is off, so a booking takes one code | Turn it on (Admin → Modules) once the upgrade that added it has fully cut over |
-| A booking's edit panel lists its codes but offers no way to change them | The booking carries several codes and the **Several promo codes on one booking** module is off | Turn it on (Admin → Modules); other changes to the booking still re-price its codes meanwhile |
+| The booker cannot add a second chip | The **Several promo codes on one booking** module is off, so a booking takes one code | Turn it on (Admin → Club settings → Modules) once the upgrade that added it has fully cut over |
+| A booking's edit panel lists its codes but offers no way to change them | The booking carries several codes and the **Several promo codes on one booking** module is off | Turn it on (Admin → Club settings → Modules); other changes to the booking still re-price its codes meanwhile |
 | "Too many requests. Your guests' promo codes can't be checked just now" under the promo codes | The guest-code lookup is limited to 30 a quarter-hour per member; until it answers, no guest chip is offered and the edit panel shows a several-code booking's codes without changes | Wait a few minutes and reload; an ordinary booking uses a handful |
 | "We couldn't check your guests' promo codes just now" | The guest-code lookup failed | Reload the page; if it keeps happening, check the server log |
 

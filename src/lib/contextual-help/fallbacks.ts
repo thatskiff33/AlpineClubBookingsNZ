@@ -6,6 +6,7 @@
  * the fallback content at load, the same way it does for a real entry.
  */
 import { help, type HelpQuestion } from "./types";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 export const adminFallbackHelp = help(
   "Admin Help",
@@ -70,7 +71,7 @@ export const financeFallbackHelp = help(
   ],
   [
     "Money values are shown from stored integer cents and mapped finance snapshots; this page does not move money.",
-    "Xero data depends on the latest successful finance sync and the report mapping configuration in Admin > Setup.",
+    `Xero data depends on the latest successful finance sync and the report mapping configuration on ${adminMenuPath("setup-finance")}.`,
   ],
 );
 

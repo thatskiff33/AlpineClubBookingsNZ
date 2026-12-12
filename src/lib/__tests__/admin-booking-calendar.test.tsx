@@ -21,6 +21,7 @@ import {
   bookingStatusLabel,
   bookingStatusSwatchClass,
 } from "@/lib/status-colors";
+import { adminHref } from "@/lib/admin-hubs";
 
 // The component reads router/search params from next/navigation; provide
 // minimal stand-ins so it renders outside the App Router.
@@ -181,8 +182,8 @@ describe("AdminBookingCalendar", () => {
     render(<AdminBookingCalendar />);
     const links = await screen.findAllByRole("link", { name: /Paula Paid.*PAID.*2026-07-05.*2026-07-07/ });
     const link = links[0]!;
-    for (const segment of links) expect(segment.getAttribute("href")).toBe("/bookings/booking-paid?returnTo=%2Fadmin%2Fbookings%3Fmonth%3D2026-07");
-    expect(link.getAttribute("href")).toBe("/bookings/booking-paid?returnTo=%2Fadmin%2Fbookings%3Fmonth%3D2026-07");
+    for (const segment of links) expect(segment.getAttribute("href")).toBe(`/bookings/booking-paid?returnTo=${encodeURIComponent(adminHref("bookings"))}%3Fmonth%3D2026-07`);
+    expect(link.getAttribute("href")).toBe(`/bookings/booking-paid?returnTo=${encodeURIComponent(adminHref("bookings"))}%3Fmonth%3D2026-07`);
     for (let step = 0; step < 30 && document.activeElement !== link; step++) await user.tab();
     expect(document.activeElement).toBe(link);
   });

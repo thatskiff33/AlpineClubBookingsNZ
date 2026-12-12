@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
 import { BookingChangeRequestsPanel } from "@/components/admin/booking-requests/booking-change-requests-panel";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 /**
  * #3750: on a FINISHED stay, approving a locked-period change request APPLIES it
@@ -225,7 +226,7 @@ describe("change-request panel on a finished stay (#3750)", () => {
     ];
     render(<BookingChangeRequestsPanel />);
     const link = await screen.findByRole("link", { name: "open member" });
-    expect(link.getAttribute("href")).toContain("/admin/members/m-9");
+    expect(link.getAttribute("href")).toContain(servedAdminPathname("/admin/members/m-9"));
     expect(screen.getByText(/member guest rules and any consent step apply/i)).toBeInTheDocument();
   });
 

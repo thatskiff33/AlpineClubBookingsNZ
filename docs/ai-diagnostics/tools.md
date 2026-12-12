@@ -421,7 +421,7 @@ this **must** also show progress while it waits — a 15-second worst case with 
 makes an admin reload, and a reload during contention adds another queued reader.
 
 **It does not apply to every entry.** `background_job_health` reads through a shared
-Admin > Health helper that takes no transaction client (exemption `cron-runs-own-budget`),
+Admin > Help & system > System Health helper that takes no transaction client (exemption `cron-runs-own-budget`),
 so it never opens the seam and this wait does not govern it; it still refuses on its own
 read budget with `evidence_unavailable`.
 

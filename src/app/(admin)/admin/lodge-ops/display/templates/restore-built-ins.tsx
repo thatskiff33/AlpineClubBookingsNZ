@@ -8,6 +8,8 @@ import {
   BUILT_IN_DISPLAY_TEMPLATES,
 } from "@/lib/lodge-display/built-in-seeds";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { adminHref } from "@/lib/admin-hubs";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 // "Restore built-in boards" + the honest empty state for the Templates gallery
 // (#2247). The behaviour lives here rather than in `templates/page.tsx` so that
@@ -124,13 +126,13 @@ export function DisplayTemplatesEmptyState({
     return (
       <EmptyStateBox heading="Your sign-in may have expired, or the Lobby TV display module is switched off.">
         The templates list returned <strong>404 Not found</strong>. Every{" "}
-        <code className="bg-muted rounded px-1">/admin/display</code> address
+        <code className="bg-muted rounded px-1">{adminHref("display")}</code> address
         answers that way both while the module is off — and it is off by
         default — and when the sign-in behind an open tab has expired, so this
         page cannot tell you which it is. Sign in again (another tab is fine)
         and reload. If it still says this, turn{" "}
         <strong>Lobby TV display</strong> on under{" "}
-        <strong>Admin → Setup → Modules</strong>.
+        <strong>{adminMenuPath("modules")}</strong>.
       </EmptyStateBox>
     );
   }

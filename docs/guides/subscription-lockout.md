@@ -6,9 +6,8 @@ Audience: Operator
 
 The page that decides whether members who have not paid their Annual Membership
 Fee are blocked from booking, sets the club's financial-year window, and
-configures how a paid subscription is recognised from Xero. Find it at **Admin →
-Setup & Configuration → Membership & Members → Subscription Lockout**
-(`/admin/subscription-lockout`); it has no direct sidebar entry — reach it through
+configures how a paid subscription is recognised from Xero. Find it at **Admin → Members → Subscription Lockout**
+(`/admin/membership/subscription-lockout`); you can also reach it through
 the [Membership & Members setup hub](membership-setup.md).
 
 **Opening this page requires *membership*-area view access** — the same area as

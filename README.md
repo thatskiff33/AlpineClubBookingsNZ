@@ -43,7 +43,7 @@ normal way to adopt this is **configure, don't fork**, on four levers:
 - **Setting** — every club has the capability, each supplies its own value or
   policy. Edited in the app, stored in the database, live immediately; no
   redeploy, no `.env` edit. A fresh install's club settings are set at
-  `/admin/setup`; `config/club.json` is only an optional seed
+  `/admin/settings/setup`; `config/club.json` is only an optional seed
   ([`CONFIGURATION.md`](CONFIGURATION.md#club-config)).
 - **Seed default** — the value a fresh install starts with. Change it when it is
   a poor starting point for a *typical* club, and send that upstream.
@@ -183,17 +183,17 @@ credentials.
 configuration:
 
 1. Migrate and seed the first admin, then sign in.
-2. Set your club name, beds and age tiers at `/admin/setup` (or run
+2. Set your club name, beds and age tiers at `/admin/settings/setup` (or run
    `pnpm run setup:wizard` against the migrated database), set nightly rates at
-   `/admin/seasons`, and finish the rest of the checklist there. The Docker app
+   `/admin/rules/seasons`, and finish the rest of the checklist there. The Docker app
    container never reads `config/club.json`, so its seed starts from
    placeholder values; the file is optional
    ([`CONFIGURATION.md`](CONFIGURATION.md#club-config)).
-3. Brand it — colours, fonts, and logo at `/admin/site-style`, no redeploy
+3. Brand it — colours, fonts, and logo at `/admin/website/site-style`, no redeploy
    needed — and replace the included club branding and copy with your own
    ([`NOTICE.md`](NOTICE.md)).
-4. Toggle the capabilities you want under **Admin → Modules**. Connecting Xero
-   is fully in-app — a guided wizard at **Admin → Xero → Setup** walks you
+4. Toggle the capabilities you want under **Admin → Club settings → Modules**. Connecting Xero
+   is fully in-app — a guided wizard at **Admin → Finance → Xero Setup** walks you
    through creating the Xero app, entering its credentials (encrypted at rest),
    and the OAuth connect, with no `.env` edits or key generation.
 
@@ -229,7 +229,7 @@ blue/green production setup is in [`DEPLOYMENT.md`](DEPLOYMENT.md).
   migration-drift, static-analysis, and E2E checks are all required on `main`
   ([`docs/MAINTENANCE.md`](docs/MAINTENANCE.md)).
 - **Backups are drilled, not assumed.** S3-backed PostgreSQL backups are
-  configured in-app, through the Backup Setup wizard at Admin → Integrations
+  configured in-app, through the Backup Setup wizard at Admin → Help & system → Backup Setup
   (no `.env` edits), run on demand or nightly, and ship with a scripted quarterly restore
   drill ([`DEPLOYMENT.md`](DEPLOYMENT.md),
   [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md)).

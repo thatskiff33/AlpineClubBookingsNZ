@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BookingInvoiceSyncFault } from "@/lib/booking-invoice-sync-status";
 import type { BookingProviderMismatchDependencies } from "@/lib/booking-provider-mismatches";
 import { getBookingProviderMismatches } from "@/lib/booking-provider-mismatches";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
@@ -96,7 +97,7 @@ describe("getBookingProviderMismatches", () => {
     expect(mismatches.map((mismatch) => mismatch.id)).toEqual([
       "xero-invoice-pending",
     ]);
-    expect(mismatches[0].href).toBe("/admin/xero/records/Payment/payment-1");
+    expect(mismatches[0].href).toBe(servedAdminPathname("/admin/xero/records/Payment/payment-1"));
   });
 
   it("says an officer resolved the invoice in Xero, not that it is pending (#3635)", async () => {
@@ -195,7 +196,7 @@ describe("getBookingProviderMismatches", () => {
     expect(mismatches.map((mismatch) => mismatch.id)).toEqual([
       "waitlist-offer-email-failed",
     ]);
-    expect(mismatches[0].href).toBe("/admin/waitlist");
+    expect(mismatches[0].href).toBe(adminHref("waitlist"));
   });
 
   it("stays quiet for a waitlist offer whose email was delivered", async () => {
@@ -313,7 +314,7 @@ describe("a failed Xero invoice operation, on the booking (#3001)", () => {
     expect(mismatch.description).toContain("it has not been cancelled");
     expect(mismatch.description).toContain("account code missing");
     expect(mismatch.description).toContain("You can retry it");
-    expect(mismatch.href).toBe("/admin/xero/records/Booking/booking-1");
+    expect(mismatch.href).toBe(servedAdminPathname("/admin/xero/records/Booking/booking-1"));
     expect(mismatch.linkLabel).toBe("Retry from Xero activity");
   });
 

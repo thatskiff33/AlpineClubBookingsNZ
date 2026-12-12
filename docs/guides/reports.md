@@ -6,7 +6,7 @@ Audience: Operator
 
 A read-only analytics dashboard for booking occupancy, booked revenue, collected cash, booking-status
 trends, and member-subscription stats over a date range you choose, with CSV and
-PDF export. Find it at **Admin → Finance → Reports** (`/admin/reports`).
+PDF export. Find it at **Admin → Finance → Reports** (`/admin/finance/reports`).
 
 This page is a **finance** permission area: you need finance view access to open
 it. Money is stored as integer cents and shown to exact cents; dates are NZ

@@ -97,20 +97,20 @@ describe("admin setup hub pages", () => {
     expect(html).toContain("Lobby Display");
     // The four surfaces the old four-item sidebar group linked, now cards.
     expect(html).toContain("Devices");
-    expect(html).toContain("/admin/display/devices");
+    expect(html).toContain(adminHref("display-devices"));
     expect(html).toContain("Layouts");
-    expect(html).toContain("/admin/display/layouts");
+    expect(html).toContain(adminHref("display-layouts"));
     expect(html).toContain("Templates");
-    expect(html).toContain("/admin/display/templates");
+    expect(html).toContain(adminHref("display-templates"));
     expect(html).toContain("Reference");
-    expect(html).toContain("/admin/display/reference");
+    expect(html).toContain(adminHref("display-reference"));
     // #2249: the guided setup wizard is reachable from the hub at all times.
     // These renders have no database, so the readiness counts fall back to
     // "already set up" and it appears as an ordinary card rather than the gold
     // lead card — which is exactly the always-available half of the entry-point
     // decision (the lead-vs-ordinary switch itself is pinned in
     // `src/app/(admin)/admin/lodge-ops/display/__tests__/display-setup-entry.test.tsx`).
-    expect(html).toContain("/admin/display/setup");
+    expect(html).toContain(adminHref("display-setup"));
   });
 
   it("hides Lobby Display hub cards when the module is disabled", async () => {
@@ -121,8 +121,8 @@ describe("admin setup hub pages", () => {
 
     const html = await renderPage(DisplayHubPage);
 
-    expect(html).not.toContain("/admin/display/devices");
-    expect(html).not.toContain("/admin/display/layouts");
+    expect(html).not.toContain(adminHref("display-devices"));
+    expect(html).not.toContain(adminHref("display-layouts"));
   });
 
   it("renders the Bookings Setup hub without the removed sidebar duplicate", async () => {
@@ -133,12 +133,12 @@ describe("admin setup hub pages", () => {
     expect(html).toContain("Booking Messages");
     // S1 (#4796): the Booking Rules page's cards are merged in here.
     for (const href of [
-      "/admin/booking-policies",
-      "/admin/seasons",
-      "/admin/age-tier-settings",
-      "/admin/promo-codes",
-      "/admin/rooms-beds",
-      "/admin/booking-messages",
+      adminHref("booking-policies"),
+      adminHref("seasons"),
+      adminHref("age-tier-settings"),
+      adminHref("promo-codes"),
+      adminHref("rooms-beds"),
+      adminHref("booking-messages"),
     ]) {
       expect(html).toContain(`href="${href}"`);
     }
@@ -158,24 +158,24 @@ describe("admin setup hub pages", () => {
     const html = await renderPage(BookingsSetupHubPage);
 
     for (const href of [
-      "/admin/booking-policies",
-      "/admin/seasons",
-      "/admin/age-tier-settings",
-      "/admin/promo-codes",
+      adminHref("booking-policies"),
+      adminHref("seasons"),
+      adminHref("age-tier-settings"),
+      adminHref("promo-codes"),
       // Rooms & Beds opens on lodge OR bookings (#2937).
-      "/admin/rooms-beds",
+      adminHref("rooms-beds"),
     ]) {
       expect(html).toContain(`href="${href}"`);
     }
     // Booking Messages is `support`.
-    expect(html).not.toContain('href="/admin/booking-messages"');
+    expect(html).not.toContain(`href="${adminHref("booking-messages")}"`);
   });
 
   it("offers a hub card exactly when its page would open, OR admissions included (S1 #4796)", () => {
     const sections = [
-      { href: "/admin/fees", title: "Fees", description: "d", icon: Coins },
-      { href: "/admin/rooms-beds", title: "Rooms", description: "d", icon: BedDouble },
-      { href: "/admin/booking-messages", title: "Messages", description: "d", icon: MessageSquareText },
+      { href: adminHref("fees"), title: "Fees", description: "d", icon: Coins },
+      { href: adminHref("rooms-beds"), title: "Rooms", description: "d", icon: BedDouble },
+      { href: adminHref("booking-messages"), title: "Messages", description: "d", icon: MessageSquareText },
     ];
     const cards = (permissionMatrix: AdminPermissionMatrix) =>
       renderToStaticMarkup(
@@ -183,17 +183,17 @@ describe("admin setup hub pages", () => {
       );
     // The fee console opens on bookings OR finance; Rooms & Beds on lodge OR bookings.
     const financeOnly = cards({ ...emptyAdminPermissionMatrix(), finance: "view" });
-    expect(financeOnly).toContain('href="/admin/fees"');
-    expect(financeOnly).not.toContain('href="/admin/rooms-beds"');
-    expect(financeOnly).not.toContain('href="/admin/booking-messages"');
+    expect(financeOnly).toContain(`href="${adminHref("fees")}"`);
+    expect(financeOnly).not.toContain(`href="${adminHref("rooms-beds")}"`);
+    expect(financeOnly).not.toContain(`href="${adminHref("booking-messages")}"`);
     const bookingsOnly = cards({ ...emptyAdminPermissionMatrix(), bookings: "view" });
-    expect(bookingsOnly).toContain('href="/admin/fees"');
-    expect(bookingsOnly).toContain('href="/admin/rooms-beds"');
-    expect(bookingsOnly).not.toContain('href="/admin/booking-messages"');
+    expect(bookingsOnly).toContain(`href="${adminHref("fees")}"`);
+    expect(bookingsOnly).toContain(`href="${adminHref("rooms-beds")}"`);
+    expect(bookingsOnly).not.toContain(`href="${adminHref("booking-messages")}"`);
     const supportOnly = cards({ ...emptyAdminPermissionMatrix(), support: "view" });
-    expect(supportOnly).not.toContain('href="/admin/fees"');
-    expect(supportOnly).not.toContain('href="/admin/rooms-beds"');
-    expect(supportOnly).toContain('href="/admin/booking-messages"');
+    expect(supportOnly).not.toContain(`href="${adminHref("fees")}"`);
+    expect(supportOnly).not.toContain(`href="${adminHref("rooms-beds")}"`);
+    expect(supportOnly).toContain(`href="${adminHref("booking-messages")}"`);
   });
 
   it("hides Bookings Setup's module-gated card when the module is off", async () => {
@@ -201,15 +201,15 @@ describe("admin setup hub pages", () => {
 
     const html = await renderPage(BookingsSetupHubPage);
 
-    expect(html).not.toContain('href="/admin/promo-codes"');
-    expect(html).toContain('href="/admin/seasons"');
+    expect(html).not.toContain(`href="${adminHref("promo-codes")}"`);
+    expect(html).toContain(`href="${adminHref("seasons")}"`);
   });
 
   it("shows feature-gated cards when their modules are enabled", async () => {
     const html = await renderPage(AppearanceHubPage);
 
     expect(html).toContain("Mountain Conditions");
-    expect(html).toContain("/admin/mountain-conditions");
+    expect(html).toContain(adminHref("mountain-conditions"));
   });
 
   it("hides feature-gated cards when their modules are disabled", async () => {
@@ -221,7 +221,7 @@ describe("admin setup hub pages", () => {
     const html = await renderPage(AppearanceHubPage);
 
     expect(html).not.toContain("Mountain Conditions");
-    expect(html).not.toContain("/admin/mountain-conditions");
+    expect(html).not.toContain(adminHref("mountain-conditions"));
   });
 
   it("keeps the Integrations hub reachable with Xero off, hiding only the Xero card (#2216)", async () => {
@@ -238,21 +238,21 @@ describe("admin setup hub pages", () => {
 
     expect(html).toContain("Integrations");
     expect(html).not.toContain("Xero Setup");
-    expect(html).not.toContain("/admin/xero/setup");
+    expect(html).not.toContain(adminHref("xero-setup"));
     // Other integration cards remain reachable from the hub.
-    expect(html).toContain("/admin/stripe/setup");
-    expect(html).toContain("/admin/backups");
+    expect(html).toContain(adminHref("stripe-setup"));
+    expect(html).toContain(adminHref("backups"));
   });
 
   it("renders the setup drill-down hub pages", async () => {
     const foundationHtml = await renderPage(FoundationsSetupHubPage);
 
     expect(foundationHtml).toContain(getAdminPage("setup-foundations").label);
-    expect(foundationHtml).toContain("/admin/modules");
+    expect(foundationHtml).toContain(adminHref("modules"));
     // E3 follow-up #1966: foundations cross-links the content-gated Club
     // Identity cards under Admin > Appearance.
     expect(foundationHtml).toContain("Club Identity");
-    expect(foundationHtml).toContain("/admin/appearance/identity");
+    expect(foundationHtml).toContain(adminHref("club-identity"));
   });
 
   it("renders System Health's integration readiness, the old Operational Integrations page (S1 #4796)", () => {
@@ -263,10 +263,10 @@ describe("admin setup hub pages", () => {
     expect(html).toContain('id="integration-readiness"');
     expect(html).toContain("Integration readiness");
     for (const href of [
-      "/admin/xero/setup",
-      "/admin/xero",
-      "/admin/modules",
-      "/admin/email-deliverability",
+      adminHref("xero-setup"),
+      adminHref("xero"),
+      adminHref("modules"),
+      adminHref("email-deliverability"),
     ]) {
       expect(html).toContain(`href="${href}"`);
     }
@@ -279,8 +279,8 @@ describe("admin setup hub pages", () => {
         permissionMatrix={{ ...emptyAdminPermissionMatrix(), support: "view" }}
       />,
     );
-    expect(supportOnly).not.toContain('href="/admin/xero');
-    expect(supportOnly).toContain('href="/admin/modules"');
+    expect(supportOnly).not.toContain(`href="${adminHref("xero")}`);
+    expect(supportOnly).toContain(`href="${adminHref("modules")}"`);
 
     const xeroOff = renderToStaticMarkup(
       <IntegrationReadinessSection
@@ -288,8 +288,8 @@ describe("admin setup hub pages", () => {
         permissionMatrix={allAreasView}
       />,
     );
-    expect(xeroOff).not.toContain('href="/admin/xero');
-    expect(xeroOff).toContain('href="/admin/email-deliverability"');
+    expect(xeroOff).not.toContain(`href="${adminHref("xero")}`);
+    expect(xeroOff).toContain(`href="${adminHref("email-deliverability")}"`);
   });
 
   it("hides the Club Identity cross-link without content access (#1966)", async () => {
@@ -301,7 +301,7 @@ describe("admin setup hub pages", () => {
     const html = await renderPage(FoundationsSetupHubPage);
 
     expect(html).not.toContain("Club Identity");
-    expect(html).not.toContain("/admin/appearance/identity");
+    expect(html).not.toContain(adminHref("club-identity"));
   });
 
   it("renders a back link to the Setup page on every setup sub-hub", async () => {
@@ -346,7 +346,7 @@ describe("admin setup hub pages", () => {
     expect(html).toContain("Xero Mappings");
     // The card opens Xero Setup at its Account mapping step, not an anchor
     // Xero Sync never renders (#4972).
-    expect(html).toContain('href="/admin/xero/setup?step=mapping"');
+    expect(html).toContain(`href="${adminHref("xero-setup")}?step=mapping"`);
     expect(html).toContain("Finance Report Mappings");
     expect(html).toContain("aria-expanded=\"false\"");
     expect(html).not.toContain("Finance mappings editor");

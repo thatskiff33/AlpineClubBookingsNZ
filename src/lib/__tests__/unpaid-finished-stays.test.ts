@@ -12,6 +12,7 @@ import {
   buildUnsettledAdditionalFinishedStaysWhere,
 } from "@/lib/unpaid-finished-stays";
 import { buildUnpaidFinishedStaysHref } from "@/lib/unpaid-finished-stays-hrefs";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * The day these helpers are ASKED about. Every one of them is a pure function
@@ -60,7 +61,7 @@ describe("unpaid finished stays helpers", () => {
     const dayKey = formatDateOnly(GIVEN_DAY);
 
     expect(buildUnpaidFinishedStaysHref(dayKey)).toBe(
-      `/admin/bookings?unpaid=finished&checkOutTo=${dayKey}`,
+      `${adminHref("bookings")}?unpaid=finished&checkOutTo=${dayKey}`,
     );
   });
 });

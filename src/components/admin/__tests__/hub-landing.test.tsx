@@ -40,7 +40,8 @@ vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/module-settings", () => ({
   loadEffectiveModuleFlags: async () => ({}),
 }));
-vi.mock("@/lib/admin-hub-menu", () => ({
+vi.mock("@/lib/admin-hub-menu", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/admin-hub-menu")),
   visibleDestinations: () => menu.links,
   pageQueueBadges: () => menu.badges,
 }));

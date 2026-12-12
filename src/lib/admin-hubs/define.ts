@@ -37,10 +37,13 @@ export type AdminPageAdmission =
  *   and a static path that names its record in the query and cannot open
  *   without it (`display/preview`, S2 #4797).
  * - `print`: a printable view of one record.
- * - `stub`: a `page.tsx` that only redirects, kept so old links still work.
  * - `test`: a test-only probe that 404s in production.
+ *
+ * There is no redirect-only page: an old URL that only forwards is an
+ * `AdminRetiredPage` (C18 #4815), redirected by `next.config.ts`, never a
+ * `page.tsx` that calls `redirect()`.
  */
-export type AdminPageKind = "page" | "landing" | "detail" | "print" | "stub" | "test";
+export type AdminPageKind = "page" | "landing" | "detail" | "print" | "test";
 
 /** One page as a hub fragment writes it. Omitted fields take the defaults below. */
 export interface AdminHubPageInput {
@@ -139,16 +142,38 @@ export function isHubRootLanding(page: Pick<AdminHubPage, "kind">): boolean {
   return page.kind === "landing";
 }
 
+/**
+ * Each registry path's static head, worked out once. With the hubs live, every
+ * admission check on a hub path asks it for every page (C18 #4815 review).
+ * Only registry paths are passed in today, a few hundred at most. The cap
+ * keeps that true by construction: were a caller ever to pass request
+ * pathnames, the memo stops growing and the answer is simply recomputed.
+ */
+const STATIC_HEADS = new Map<string, string>();
+const STATIC_HEADS_LIMIT = 2048;
+
 /** A path up to its first dynamic segment, so `[id]` covers a real value. */
 export function staticHead(path: string): string {
-  const segments = path.split("/");
-  const dynamic = segments.findIndex((segment) => segment.startsWith("["));
-  return dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+  let head = STATIC_HEADS.get(path);
+  if (head === undefined) {
+    const segments = path.split("/");
+    const dynamic = segments.findIndex((segment) => segment.startsWith("["));
+    head = dynamic === -1 ? path : segments.slice(0, dynamic).join("/");
+    if (STATIC_HEADS.size < STATIC_HEADS_LIMIT) STATIC_HEADS.set(path, head);
+  }
+  return head;
 }
 
 /** `pathname` equals `head`, or sits beneath it. The slash keeps a lookalike prefix out. */
 export function pathCovers(head: string, pathname: string): boolean {
-  return pathname === head || pathname.startsWith(`${head}/`);
+  return pathname === head || isStrictlyBeneath(pathname, head);
+}
+
+/** `pathname` sits beneath `head`: `head` then a slash, without building the prefix. */
+function isStrictlyBeneath(pathname: string, head: string): boolean {
+  return (
+    pathname.length > head.length && pathname[head.length] === "/" && pathname.startsWith(head)
+  );
 }
 
 /**
@@ -160,10 +185,15 @@ export function pageOwnsPath(
   page: Pick<AdminHubPage, "oldPath" | "hubPath">,
   pathname: string,
 ): boolean {
-  return [page.oldPath, page.hubPath].some((path) => {
-    if (pathCovers(staticHead(path), pathname)) return true;
-    return path === pathname || path.startsWith(`${pathname}/`);
-  });
+  return ownsVia(page.oldPath, pathname) || ownsVia(page.hubPath, pathname);
+}
+
+function ownsVia(path: string, pathname: string): boolean {
+  return (
+    pathCovers(staticHead(path), pathname) ||
+    path === pathname ||
+    isStrictlyBeneath(path, pathname)
+  );
 }
 
 /**
@@ -210,12 +240,14 @@ export function normaliseHubPage(
 }
 
 /**
- * A page that no longer exists because it was merged into another (S1 #4796).
- * Its old URL redirects (307 for its first release, permanent one release
- * later) to the page it was merged into, at the tab or section that now holds
- * its content; `buildAdminUrlRules` generates the rule. A retired page is not a page: it has no file, no hub path and no entry
- * in the security map, because the redirect runs before the proxy and nothing
- * else is served at its URL.
+ * A page that no longer exists because it was merged into another (S1 #4796),
+ * or a redirect-only page retired into an exact redirect (C18 #4815). Its old
+ * URL, and each of its `alsoFrom` URLs, redirects (307 for its first release,
+ * permanent one release later) to the page it was merged into, at the tab or
+ * section that now holds its content; `buildAdminUrlRules` generates one rule
+ * per URL. A retired page is not a page: it has no file, no hub path and no
+ * entry in the security map, because the redirect runs before the proxy and
+ * nothing else is served at its URL.
  */
 export interface AdminRetiredPage<
   Id extends string = string,
@@ -224,6 +256,13 @@ export interface AdminRetiredPage<
 > {
   /** The URL it was served at, which keeps working as a redirect. Static only. */
   readonly oldPath: `/admin/${string}`;
+  /**
+   * Other URLs it was served at that keep working as the same redirect, such as
+   * the hub URL a redirect-only page had while it was still a page (C18 #4815).
+   * Static only. Redirect sources only: the command palette offers the page once,
+   * under `label`.
+   */
+  readonly alsoFrom?: readonly `/admin/${string}`[];
   readonly label: string;
   /** The registered page that now holds its content. */
   readonly mergedInto: Id;

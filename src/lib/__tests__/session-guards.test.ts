@@ -13,6 +13,8 @@ const { mockFindUnique, mockAuth, requestPath } = vi.hoisted(() => ({
 // be driven; with `value: null` the header is absent, which is how the guards
 // behave for a route the proxy does not run on.
 vi.mock("next/headers", () => ({
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
   headers: async () =>
     new Headers(requestPath.value ? { "x-pathname": requestPath.value } : {}),
 }));

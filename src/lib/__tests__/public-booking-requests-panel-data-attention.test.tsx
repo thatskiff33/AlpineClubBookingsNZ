@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PublicBookingRequestsPanel } from "@/components/admin/booking-requests/public-booking-requests-panel";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import { adminHref } from "@/lib/admin-hubs";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -247,7 +248,7 @@ describe("PublicBookingRequestsPanel saved-data marker (#2342)", () => {
     expect(
       screen.getByRole("link", { name: "Open affected booking" }).getAttribute("href"),
     ).toBe(
-      "/bookings/booking%2Fheld?returnTo=%2Fadmin%2Fbooking-requests",
+      `/bookings/booking%2Fheld?returnTo=${encodeURIComponent(adminHref("booking-requests"))}`,
     );
 
     fireEvent.click(button(/Approve & invoice school/i));

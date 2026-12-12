@@ -1,3 +1,4 @@
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 // @vitest-environment jsdom
 
 /**
@@ -87,7 +88,7 @@ function renderPanel(body: unknown = { review }) {
     <ErasedMemberContactsPanel
       open
       onToggle={() => {}}
-      currentXeroPath="/admin/xero"
+      currentXeroPath={adminHref("xero")}
       shortCode="ABC123"
     />,
   )
@@ -181,7 +182,7 @@ describe("erased-member Xero contact panel (#3058)", () => {
     expect(anonymised.tagName).toBe("A")
     expect(anonymised).toHaveAttribute(
       "href",
-      expect.stringContaining("/admin/members/member-anon"),
+      expect.stringContaining(servedAdminPathname("/admin/members/member-anon")),
     )
 
     // The id is still shown — it is what ties the row to the club's own audit

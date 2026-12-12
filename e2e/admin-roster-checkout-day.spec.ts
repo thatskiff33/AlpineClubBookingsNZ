@@ -77,6 +77,15 @@ async function loadRosterDate(page: Page, date: string): Promise<BrowserRoster> 
   return response.json() as Promise<BrowserRoster>;
 }
 
+/**
+ * The roster's guest pickers, by the name each one carries ("Person for
+ * <chore>, assignment <n>"). Not the page's first combobox: the admin chrome
+ * has its own (Preview as role, and the menu-role switcher).
+ */
+function rosterGuestSelects(page: Page) {
+  return page.getByRole("combobox", { name: /^Person for .+, assignment \d+$/ });
+}
+
 async function regenerate(page: Page, date: string): Promise<BrowserRoster> {
   const action = rosterAction(page, date, "regenerate");
   const reload = rosterGet(page, date);
@@ -97,7 +106,7 @@ async function regenerate(page: Page, date: string): Promise<BrowserRoster> {
 async function editAndSave(page: Page, date: string) {
   await page.getByRole("button", { name: "Edit roster" }).click();
   await expect(page.getByRole("button", { name: "Save roster" })).toBeDisabled();
-  const firstSelect = page.getByRole("combobox").first();
+  const firstSelect = rosterGuestSelects(page).first();
   const currentValue = await firstSelect.inputValue();
   const optionValues = await firstSelect
     .locator("option")
@@ -186,7 +195,7 @@ test("rosters a mixed turnover day with both sides of midday", async ({ page }) 
   // dropdown offers them and Save accepts them. Save is dirty-gated, so pick
   // a departing guest who is NOT already the current assignee.
   await page.getByRole("button", { name: "Edit roster" }).click();
-  const firstSelect = page.getByRole("combobox").first();
+  const firstSelect = rosterGuestSelects(page).first();
   const firstDeparting = must(
     departing[0],
     "the turnover day must list a departing guest",

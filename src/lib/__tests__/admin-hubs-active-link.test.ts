@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { getVisibleAdminNavSections } from "@/components/admin-sidebar";
@@ -15,6 +15,11 @@ import { getContextualHelp } from "@/lib/contextual-help";
 import type { AdminHubPage } from "@/lib/admin-hubs/define";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+
+// The legacy sidebar is the menu only while the switch is off, which since C18
+// (#4815) is the rollback state; this file pins its active link in that state,
+// so the switch reads false here. The on-state case is "over a moved registry".
+vi.mock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: false }));
 
 // ---------------------------------------------------------------------------
 // The registry's `samePage()` for the sidebar (epic #4468, C3 #4800):

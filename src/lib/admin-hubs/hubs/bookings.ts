@@ -28,28 +28,15 @@ export const BOOKINGS_HUB = defineHub({
       moved: true,
     },
     {
+      // The page renders these tabs itself, walking `BOOKING_REQUESTS_TABS`
+      // (`admin-booking-requests-path.ts`), which is read from here; the first
+      // is the one a parsed `?tab=` falls back to. Booking Approvals and Booking
+      // Change Requests were retired into its first two (C18 #4815).
       id: "booking-requests",
       label: "Booking Requests",
       oldPath: "/admin/booking-requests",
       area: "bookings",
-      moved: true,
-    },
-    {
-      // Redirect stub into Booking Requests' approvals tab.
-      id: "booking-approvals",
-      label: "Booking Approvals",
-      oldPath: "/admin/booking-approvals",
-      area: "bookings",
-      kind: "stub",
-      moved: true,
-    },
-    {
-      // Redirect stub into Booking Requests' changes tab.
-      id: "booking-change-requests",
-      label: "Booking Change Requests",
-      oldPath: "/admin/booking-change-requests",
-      area: "bookings",
-      kind: "stub",
+      tabs: ["approvals", "changes", "exceptions", "public"],
       moved: true,
     },
     {

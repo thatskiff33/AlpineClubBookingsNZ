@@ -547,7 +547,7 @@ resolver classifies every guest as `OWN_TYPE` (a `MEMBER_RATE` member on their
 own rows), `NON_MEMBER_DEFAULT` (a true non-member on the `NON_MEMBER` rows), or
 `TYPE_POLICY_FORCED` (a member whose type forces the non-member rate, priced on
 the `NON_MEMBER` rows). A missing rate for a type × in-scope season is a hard
-throw at pricing, plus an early warning on the Hut Fees section of Admin > Fees
+throw at pricing, plus an early warning on the Hut Fees section of Admin > Fees & booking rules > Fees
 and on setup readiness — warnings only: neither invents a rate, substitutes zero
 or inherits another type's amount, and no write surface saves a zero-cent row
 nobody entered. Which types owe rows, and which seasons are in scope, are asked

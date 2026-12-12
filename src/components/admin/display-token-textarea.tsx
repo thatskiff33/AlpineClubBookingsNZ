@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -362,7 +361,7 @@ export function DisplayTokenTextarea(props: DisplayTokenTextareaProps) {
                       : "Search tokens, or type a config key…"
                   }
                 />
-                <CommandList>
+                <CommandList empty="No matching token.">
                   {mode === "css" ? (
                     <CssTokenGroups q={q} tokens={cssTokens} onInsert={insertToken} />
                   ) : (
@@ -373,7 +372,6 @@ export function DisplayTokenTextarea(props: DisplayTokenTextareaProps) {
                       onInsert={insertToken}
                     />
                   )}
-                  <CommandEmpty>No matching token.</CommandEmpty>
                 </CommandList>
               </Command>
               <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t bg-muted px-3 py-1.5 text-[11px]">

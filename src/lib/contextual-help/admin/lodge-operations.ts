@@ -1,12 +1,16 @@
 /**
- * Help for the "Lodge Operations" admin section: hut leaders, rosters, chores,
- * work parties, the calendar, the kiosk and the lobby display.
+ * Help for the pages of the legacy sidebar's "Lodge Operations" section: hut
+ * leaders, rosters, chores, work parties, the calendar, the kiosk and the lobby
+ * display.
  *
- * Section per the sidebar's `buildAdminNavSections`. Lockers and chores sit here too:
+ * The corpus is split by the legacy sidebar's sections (`buildAdminNavSections`),
+ * kept for rollback; officers reach these pages from the hub menu (C18 #4815),
+ * and a page's help is found by its path, not by its section. Lockers and chores sit here too:
  * both are lodge assets managed on the ground rather than menu entries.
  */
 import { entry, help, type HelpEntry } from "../types";
-import { getAdminPage } from "@/lib/admin-hubs";
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 
 export const adminLodgeOperationsHelpEntries: HelpEntry[] = [
   entry(
@@ -215,7 +219,7 @@ export const adminLodgeOperationsHelpEntries: HelpEntry[] = [
         {
           name: "Video meeting (MiroTalk)",
           description:
-            "Attaches a self-hosted MiroTalk room to the event; set the meeting server address on Admin -> Integrations -> Video Meetings Setup (or leave MIROTALK_URL doing it).",
+            `Attaches a self-hosted MiroTalk room to the event; set the meeting server address on ${adminMenuPath("video-meetings-setup")} (or leave MIROTALK_URL doing it).`,
         },
       ],
     ),
@@ -261,7 +265,7 @@ export const adminLodgeOperationsHelpEntries: HelpEntry[] = [
       "Lobby Display",
       "Lobby Display pairs the TVs in your lodges and authors the boards they show. Three words, two of them stored: a Layout is the skeleton, a Template is a Layout filled in, and a board is what a screen actually shows.",
       [
-        "Setting up a screen for the first time, or replacing one? Open the guided setup wizard at /admin/display/setup — it walks the whole path from the module being off to a TV showing the right board, and it can be re-run safely at any time.",
+        `Setting up a screen for the first time, or replacing one? Open the guided setup wizard at ${adminHref("display-setup")} — it walks the whole path from the module being off to a TV showing the right board, and it can be re-run safely at any time.`,
         "Use Display Devices to pair a screen, swap which board it shows, change its refresh interval, or revoke a screen that has left the building.",
         "Use the Display Builder to compose a board without writing HTML; Display Layouts and Display Templates are the advanced, hand-authored equivalents.",
         "Restore built-in boards on the Display Templates page if the shipped boards are missing — it never runs by itself, and it overwrites anything saved under a reserved built-in key.",

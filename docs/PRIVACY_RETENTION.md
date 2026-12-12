@@ -19,7 +19,7 @@ Four automatic jobs exist. Three cover old email logs, rejected membership
 applications and former-member profile anonymisation. They ship **OFF**.
 Their periods are club settings, with defaults of **2 years**, **1 year from
 reviewedAt**, and **7 years from explicit leavingDate**, respectively. Review
-counts and candidates in **Admin → Privacy retention** (`/admin/privacy-retention`)
+counts and candidates in **Admin → Club settings → Privacy & Retention** (`/admin/settings/privacy-retention`)
 before enabling them. Support view permission is required; member previews also
 require membership view permission. Editing requires support edit permission; changes to member or application
 periods and switches also require membership edit permission. The combined
@@ -71,7 +71,7 @@ them. Two downloads produce the same file, from the same builder
 - **A member** downloads their own copy from **Profile → Download My Data**,
   at most five times a day. Each download is recorded in their activity.
 - **A Full Admin** produces the copy for anyone else from **Admin → Members →
-  a member → Lifecycle & Deletion → Subject access report**. Only Full Admins
+  Members → a member → Lifecycle & Deletion → Subject access report**. Only Full Admins
   see the card, the server checks the role again, and it asks you to confirm
   your sign-in first. Each officer may produce 20 reports a day. Every report is
   recorded in the audit log under `privacy`, naming you and the person.

@@ -8,8 +8,8 @@ A grid of your admin users, each with a set of checkboxes for the system
 alerts they personally receive — new bookings, payment failures, refund
 requests, Xero sync errors, the daily digest, and so on. It controls *who on the
 team* is emailed when an alert fires, per admin. Find it at
-**Admin → Setup & Configuration → Notifications & Email → Recipients**
-(`/admin/notification-recipients`). It has no direct sidebar entry — open it from
+**Admin → Messages & email → Recipients**
+(`/admin/messages/notification-recipients`). You can also open it from
 the **Recipients** card on the Notifications & Email hub.
 
 Every admin user is listed, not just Full Admins: Booking Officers, Membership

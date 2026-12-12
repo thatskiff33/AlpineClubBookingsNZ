@@ -62,8 +62,8 @@ writes a row other than its own audit record.
 ## Permissions, and why they are shaped this way
 
 `bookings:view` is the area that already governs Admin > Bookings, the waitlist
-and Admin > Bed Allocation. `membership:view` is the area that already governs
-Admin > Members and Admin > Family Groups. **AID-6B permission split: 7
+and Admin > Bookings > Bed Allocation. `membership:view` is the area that already governs
+Admin > Members and Admin > Members > Family Groups. **AID-6B permission split: 7
 booking-only, 6 membership-only, 3 combined.** Thirteen of the sixteen entries
 require exactly one of those two areas and nothing else.
 
@@ -854,7 +854,7 @@ model reads as "there is no problem" — is the failure mode the whole
   entry.** It lives in a different table because it has no booking id until it is
   converted, so `booking_exception_request_state` cannot see it and
   `booking_block_state` does not count it. **An empty result there does not mean
-  the member never asked.** Admin > Exception Requests lists both kinds together.
+  the member never asked.** Admin > Bookings > Booking Requests (the Policy Exceptions tab) lists both kinds together.
 - **There is no "role in the family group" to report.** `FamilyGroupMember` has no
   `role` column: it was physically dropped by the contract migration
   `20260803030000_contract_drop_family_group_member_role`, because family-group
@@ -897,7 +897,7 @@ model reads as "there is no problem" — is the failure mode the whole
   change request is filed under that record's own type and id — and both
   audit entries read only their own domain's categories. The honest answer to an
   empty result is that no categorised event of that kind matched, and that
-  Admin > Audit Log lists uncategorised rows and every category together.
+  Admin > Help & system > Audit Log lists uncategorised rows and every category together.
 - **Three of #2376's requested membership audit subjects were dropped, because
   they could never have matched.** The predicate is
   `entityType = ANY(...) AND entityId = ... AND category = ANY(membership
@@ -1277,7 +1277,7 @@ the waitlist queue is derived on read from the live queue the offer pass walks
 never updated, so it was wrong as soon as anyone ahead left; it is now null on
 every new entry and is being retired. Deriving the position in this pack's SQL would
 be a second copy of the queue order (`INV-SSOT-001`), so the field and its grant were
-removed instead. Admin > Waitlist shows the live position.
+removed instead. Admin > Bookings > Waitlist shows the live position.
 
 Two more fields are worth reading carefully. `exceptionHeldNightCount` is the
 **only** reliable test of whether an open request is holding beds — never infer it
@@ -1471,7 +1471,7 @@ So the lattice is now the source and the divergence is a single subtraction,
 by the pack's contract test: what remains matches the domain's declared areas, and
 the only thing removed is `support`. **Why the carve-out is right:** a correlation
 entry sweeps a *window* of recent events across a whole domain with no record to
-anchor it — that is the Admin > Audit Log question, and Admin > Audit Log is a
+anchor it — that is the Admin > Help & system > Audit Log question, and Admin > Help & system > Audit Log is a
 support screen. A record-scoped entry is keyed to one exact record id supplied by
 an operator who already holds the domain area, projects strictly fewer columns (no
 request id at all), and answers the per-record history already shown on the booking
@@ -1677,11 +1677,11 @@ audit row — which now also records whether consent was granted or refused.
 | A search returns several rows for one booking reference | A booking reference is the first eight characters of a cuid and is not unique | Pick the booking by its lodge, nights and party size, then use the exact booking id |
 | A name search returns a whole family | A prefix matches given **and** family names | Ask the operator which member they mean; the tool will not choose |
 | A member quotes a "membership number" and nothing matches | This platform stores no member number | Search by exact email address or mobile instead; the number is probably a Xero contact or invoice number |
-| A server-owned booking tool refuses with `evidence_unavailable` | The booking exceeds 31 nights, has more than 30 guests, a guest has more than 31 explicit/fallback nights or an equal start/end fallback envelope, block state has more than 18 open requests, capacity sees more than 930 in-envelope consistent allocation rows, or a read/deadline fails | Inspect the record on Admin > Booking detail / Bed Allocation; a bounded-population or zero-night refusal may indicate corrupt legacy data, while a database error or deadline means evidence was unavailable rather than absent |
+| A server-owned booking tool refuses with `evidence_unavailable` | The booking exceeds 31 nights, has more than 30 guests, a guest has more than 31 explicit/fallback nights or an equal start/end fallback envelope, block state has more than 18 open requests, capacity sees more than 930 in-envelope consistent allocation rows, or a read/deadline fails | Inspect the record on Admin > Bookings > Bookings (the booking's own page) / Admin > Bookings > Bed Allocation; a bounded-population or zero-night refusal may indicate corrupt legacy data, while a database error or deadline means evidence was unavailable rather than absent |
 | `member_eligibility_state` alone is unavailable | The persisted financial-year settings read failed, or a connected Xero tenant's year-end month is not stored locally | Retry the database read or inspect Membership Lockout settings; Diagnostics will not substitute the March default for a failed read or call Xero |
-| The party looks smaller than the operator expects | The result was refused as `result_too_large`, or the rendered block listed only some rows | The header says how many of how many were listed; Admin > Booking detail shows the whole party |
+| The party looks smaller than the operator expects | The result was refused as `result_too_large`, or the rendered block listed only some rows | The header says how many of how many were listed; Admin > Bookings > Bookings (the booking's own page) shows the whole party |
 | A guest's stay range looks wrong | The envelope is not the stay — a guest may occupy non-contiguous nights | Read `nightsAreContiguous`: true means no gap, false means there is one, and null means the guest has no per-night rows at all |
-| An audit history is empty for something an operator watched happen | A historical pre-categorisation event lacks category, or the event is filed under another entity type or another domain. No current production writer omits a category; the census checks every site on every build. | Admin > Audit Log lists historical uncategorised rows and every category and entity type together |
+| An audit history is empty for something an operator watched happen | A historical pre-categorisation event lacks category, or the event is filed under another entity type or another domain. No current production writer omits a category; the census checks every site on every build. | Admin > Help & system > Audit Log lists historical uncategorised rows and every category and entity type together |
 | `booking_block_state` reports no blockers on a booking the member cannot see | The booking is soft-deleted or terminal, so every other check is suppressed by design | Read `bookingLifecycleState` on the same row; its money may still need finance attention |
 
 Incident response is unchanged from AID-6A: the audit trail for tool use is

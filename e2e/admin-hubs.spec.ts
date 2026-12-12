@@ -10,31 +10,33 @@ import {
 } from "./helpers/admin-url";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
+import { hubLinkName } from "./helpers/hub-link-name";
 import {
   ADMIN_HUBS,
   ADMIN_RETIRED_PAGES,
   getAdminPage,
   resolveAdminHref,
   retiredAdminPageHref,
+  retiredAdminPageSources,
   type AdminPageId,
 } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { PREVIEW_VIEW_ONLY_MESSAGE } from "@/lib/admin-preview-message";
-import { SEEDED_ROLE_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-hubs";
+import { SEEDED_ROLE_DRAWN_HUB_LABELS } from "@/lib/__tests__/support/admin-menu-role-hubs";
 
 // The admin hubs, switched on (epic #4468, C17 #4814): the moved and retired
 // pages' redirects, the role menu and its switcher, Preview as role, and the
 // command palette. Every expectation is read from the hub registry, never
 // written by hand.
 //
-// The hub URLs exist only once `ADMIN_HUBS_LIVE` is true, so this file is
-// skipped until C18 (#4815) flips the switch; that PR is where it first runs.
-// Before the flip the specs that expect admin URLs pass through
-// `adminUrl(id)`, which answers the old URLs, and `admin-hubs-off-state.spec.ts`
-// proves the redirects as they are served today.
+// The hub URLs exist only while `ADMIN_HUBS_LIVE` is true, as it is since C18
+// (#4815), the PR where this file first ran. Were the switch set back to false
+// (the rollback), this file would skip, every spec that expects admin URLs
+// would follow `adminUrl(id)` to the old URLs, and `admin-hubs-off-state.spec.ts`
+// would prove the off-state redirects instead.
 test.skip(
   !ADMIN_HUBS_LIVE,
-  "Admin hubs are off: runs once C18 (#4815) sets ADMIN_HUBS_LIVE",
+  "Admin hubs are off (rollback): admin-hubs-off-state.spec.ts covers this state",
 );
 
 // No serial group: nothing here hands state to the next test, so one failure
@@ -52,11 +54,28 @@ function hubLinks(page: Page) {
     .getByRole("link");
 }
 
-/** A seeded role's hub labels, as C14's unit test pins them. */
+/**
+ * The hubs a seeded role's sidebar draws, as `admin-menu-role.test.ts` pins
+ * them: the role's hubs less any whose root it cannot open (C13, C14).
+ */
 function hubsFor(role: string): string[] {
-  const labels = SEEDED_ROLE_HUB_LABELS[role];
+  const labels = SEEDED_ROLE_DRAWN_HUB_LABELS[role];
   if (!labels) throw new Error(`no seeded hub row for ${role}`);
   return [...labels];
+}
+
+/**
+ * The sidebar links exactly these hubs, in order, by the name a screen reader
+ * announces (`hubLinkName`: the label, then any count badge's spoken text).
+ */
+async function expectHubMenu(page: Page, labels: readonly string[]) {
+  const links = hubLinks(page);
+  await expect(links).toHaveCount(labels.length);
+  for (const [index, label] of labels.entries()) {
+    await expect(links.nth(index)).toHaveAccessibleName(
+      hubLinkName(label),
+    );
+  }
 }
 
 /** Opens the command palette with its shortcut, once the page has hydrated. */
@@ -145,16 +164,20 @@ test.describe("old addresses redirect once to the hubs", () => {
     });
   }
 
-  for (const retired of ADMIN_RETIRED_PAGES) {
-    test(`retired ${retired.oldPath} lands on its merged page in one hop`, async ({
+  // Each retired page's old URL and, for a retired redirect-only page, the hub
+  // URL it had (C18 #4815).
+  for (const [retired, source] of ADMIN_RETIRED_PAGES.flatMap((entry) =>
+    retiredAdminPageSources(entry).map((url) => [entry, url] as const),
+  )) {
+    test(`retired ${source} lands on its merged page in one hop`, async ({
       page,
     }) => {
       const expected = redirectTarget(retiredAdminPageHref(retired, true));
 
-      const res = await page.request.get(`${retired.oldPath}?hub=1`, {
+      const res = await page.request.get(`${source}?hub=1`, {
         maxRedirects: 0,
       });
-      expect(res.status(), `${retired.oldPath} should redirect`).toBe(307);
+      expect(res.status(), `${source} should redirect`).toBe(307);
       const location = redirectTarget(res.headers()["location"] ?? "");
       expect(location.pathname).toBe(expected.pathname);
       for (const [key, value] of expected.searchParams) {
@@ -171,7 +194,7 @@ test.describe("old addresses redirect once to the hubs", () => {
       const again = next.headers()["location"];
       expect(
         again === undefined || !redirectTarget(again).pathname.startsWith("/admin"),
-        `${retired.oldPath} chained to ${again}`,
+        `${source} chained to ${again}`,
       ).toBe(true);
     });
   }
@@ -183,8 +206,12 @@ test.describe("the role menu", () => {
     try {
       const page = await context.newPage();
       await page.goto(adminHref("dashboard"));
-      await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN"));
+      await expectHubMenu(page, hubsFor("ADMIN"));
       await expect(page.getByRole("combobox", { name: "Show menu for" })).toHaveCount(0);
+      // The finance workspace draws the same menu (C18 #4815).
+      await page.goto("/finance");
+      await expectRendered(page);
+      await expectHubMenu(page, hubsFor("ADMIN"));
     } finally {
       await context.close();
     }
@@ -195,13 +222,20 @@ test.describe("the role menu", () => {
     (role) => role !== "LODGE",
   );
   for (const role of personas) {
-    test(`the ${role} officer sees exactly that role's hubs`, async ({ page }) => {
+    test(`the ${role} officer sees exactly the hubs its menu draws`, async ({ page }) => {
       await loginPersona(page, ROLE_PERSONAS[role].email);
       await page.goto(adminHref("dashboard"));
       // FINANCE_USER has no Home; the layout sends it to its first page.
-      await expect(hubLinks(page)).toHaveText(hubsFor(role));
+      await expectHubMenu(page, hubsFor(role));
       // One menu role: nothing to switch between.
       await expect(page.getByRole("combobox", { name: "Show menu for" })).toHaveCount(0);
+      if (role === "FINANCE_USER") {
+        // Its workspace draws the same menu (C18 #4815). The test opens
+        // /finance directly rather than through a link.
+        await page.goto("/finance");
+        await expectRendered(page);
+        await expectHubMenu(page, hubsFor(role));
+      }
     });
   }
 
@@ -255,7 +289,7 @@ test.describe("the role menu", () => {
 
       await switcher.click();
       await page.getByRole("option", { name: "Content Manager", exact: true }).click();
-      await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN_CONTENT"));
+      await expectHubMenu(page, hubsFor("ADMIN_CONTENT"));
       await expect(hubLinks(page).filter({ hasText: "Website" })).toHaveCount(1);
       await expect(hubLinks(page).filter({ hasText: "Finance" })).toHaveCount(0);
       // The menu narrows; what the officer may open does not. The palette
@@ -269,7 +303,7 @@ test.describe("the role menu", () => {
 
       await switcher.click();
       await page.getByRole("option", { name: "Treasurer", exact: true }).click();
-      await expect(hubLinks(page)).toHaveText(hubsFor("FINANCE_ADMIN"));
+      await expectHubMenu(page, hubsFor("FINANCE_ADMIN"));
       await expect(hubLinks(page).filter({ hasText: "Finance" })).toHaveCount(1);
       await expect(hubLinks(page).filter({ hasText: "Website" })).toHaveCount(0);
     } finally {
@@ -291,14 +325,18 @@ test("Preview as role is view-only, and Exit restores the full menu", async ({
   try {
     const page = await context.newPage();
     await page.goto(adminHref("club-identity"));
-    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    // The page has a staged-edit section per card, each with its own Edit;
+    // this is the club names section's (club-identity-smoke.spec.ts).
+    const edit = page
+      .getByRole("region", { name: "Club names and details", exact: true })
+      .getByRole("button", { name: "Edit", exact: true });
     await expect(edit).toBeEnabled();
 
     await page.getByRole("combobox", { name: "Preview as role" }).click();
     await page.getByRole("option", { name: "Content Manager", exact: true }).click();
     const banner = page.getByRole("status").filter({ hasText: "Previewing as Content Manager" });
     await expect(banner).toBeVisible();
-    await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN_CONTENT"));
+    await expectHubMenu(page, hubsFor("ADMIN_CONTENT"));
     await expect(page).toHaveURL(adminUrl("club-identity"));
 
     // The server refuses the save whatever the screen offers. The body is
@@ -313,7 +351,7 @@ test("Preview as role is view-only, and Exit restores the full menu", async ({
 
     await banner.getByRole("button", { name: "Exit", exact: true }).click();
     await expect(banner).toBeHidden();
-    await expect(hubLinks(page)).toHaveText(hubsFor("ADMIN"));
+    await expectHubMenu(page, hubsFor("ADMIN"));
     await expect(edit).toBeEnabled();
   } finally {
     await context.close();
@@ -410,6 +448,10 @@ test.describe("the command palette", () => {
         await paletteSearch(dialog).fill("zqxjvw");
         await expect(dialog.getByText("No matching admin pages.")).toBeVisible();
         await expect(dialog.getByRole("option")).toHaveCount(0);
+        // Beside the listbox, never inside it (axe aria-required-children),
+        // and in a live region so it is announced.
+        await expect(dialog.getByRole("listbox")).not.toContainText("No matching");
+        await expect(dialog.getByRole("status")).toHaveText("No matching admin pages.");
 
         // Choosing an entry navigates to it, at its hub address.
         const destination = coverage.offers[0]!;

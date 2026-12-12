@@ -57,6 +57,7 @@ vi.mock("@/components/club-identity-provider", () => ({
 }));
 
 import LoginPage from "../page";
+import { adminHref } from "@/lib/admin-hubs";
 
 function sessionUser(overrides: Record<string, unknown> = {}) {
   return {
@@ -127,7 +128,7 @@ describe("LoginPage authenticated self-heal", () => {
       })
     );
 
-    await expect(runLoginPage()).rejects.toThrow("redirect:/admin/bookings");
+    await expect(runLoginPage()).rejects.toThrow(`redirect:${adminHref("bookings")}`);
   });
 
   it("lets an explicit callbackUrl win over an admin's role default", async () => {

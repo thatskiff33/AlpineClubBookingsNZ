@@ -1,4 +1,5 @@
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 interface PrivacyRecipient {
   name: string;
@@ -60,7 +61,7 @@ export const PRIVACY_RECIPIENTS = {
     name: "Hosting provider",
     dataSent: "The application database, uploaded content, request and server logs, including members' personal information.",
     enablement: "Running the application and database on the club's chosen infrastructure enables this flow; ending hosting requires an operational migration or shutdown.",
-    processing: "The club's choice: see Admin → Setup & Configuration → Site Appearance & Content → Club Identity → Where members' data is held. Ask the Privacy Officer if it is not set.",
+    processing: `The club's choice: see ${adminMenuPath("club-identity", { within: ["Where members' data is held"] })}. Ask the Privacy Officer if it is not set.`,
     memberFacing: true,
     availability: "always",
     hosts: [],

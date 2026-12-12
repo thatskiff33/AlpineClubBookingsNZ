@@ -8,6 +8,7 @@ import {
   REFUNDS_OWED_LABEL,
 } from "@/lib/refunds-and-credits-owed-shared";
 import { entry, help, type HelpEntry } from "./types";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 export const financeHelpEntries: HelpEntry[] = [
   entry(
@@ -49,7 +50,7 @@ export const financeHelpEntries: HelpEntry[] = [
         },
       ],
       [
-        "Finance dashboard output depends on the latest successful finance sync and Admin > Setup finance mappings.",
+        `Finance dashboard output depends on the latest successful finance sync and the report mappings on ${adminMenuPath("setup-finance")}.`,
         "Exports reflect the currently applied filters.",
       ],
       [

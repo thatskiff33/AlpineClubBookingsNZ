@@ -7,9 +7,9 @@ Audience: Operator
 Where you link members of a household into a **family group** so they appear in
 each other's booking quick-add lists, review the queue of pending family-link
 requests (join, child, same-email adult, and removal requests), and manage
-outstanding partner email invitations. Find it at **Admin → Members → Family
-Groups** (`/admin/family-groups`). It also appears under **Needs Attention** while
-family requests are pending.
+outstanding partner email invitations. Find it at **Admin → Members → Family Groups** (`/admin/membership/family-groups`).
+While family requests are pending, their count shows on the **Members**
+entry in the admin menu and on this page's link on that hub's landing page.
 
 The page has two tabs: **Groups** (everything below) and **Suggestions**, which
 proposes groups for members not yet in one; see

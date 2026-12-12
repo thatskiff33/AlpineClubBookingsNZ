@@ -51,6 +51,7 @@ vi.mock("@/components/ui/select", async () => {
 });
 
 import { AlpineServerSetup } from "./alpine-server-setup";
+import { adminHref } from "@/lib/admin-hubs";
 
 const fetchMock = vi.fn();
 const VERSION = { status: "match", serverVersion: "2.6", expected: "2.6", checkedAt: null, couldNotCheck: false, missingBaseUrl: false };
@@ -231,6 +232,6 @@ describe("Other Clubs details", () => {
   it("links to every lodge's details", async () => {
     routes("registered");
     render(<AlpineServerSetup initialState={initialState} />);
-    expect(screen.getByRole("link", { name: "View all lodge details" }).getAttribute("href")).toBe("/admin/lodges");
+    expect(screen.getByRole("link", { name: "View all lodge details" }).getAttribute("href")).toBe(adminHref("lodges"));
   });
 });

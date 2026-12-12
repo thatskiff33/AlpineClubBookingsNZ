@@ -6,20 +6,20 @@ Audience: Operator
 
 The hub for connected external services used by accounting and other
 provider-backed workflows. It holds a card per integration — **Xero Setup**,
-**Stripe Setup**, **Google Sign-in Setup**, **Google Analytics**, **Backup
+**Stripe Setup** (`/admin/settings/stripe/setup`), **Google Sign-in Setup**
+(`/admin/settings/google/setup`), **Google Analytics**, **Backup
 Setup**, **AI help assistant**, **Video Meetings Setup** and **Alpine Central
 Server Setup**. Most cards open that provider's own setup page and carry its
 name from the admin page registry, the name admin search shows; **Google
-Analytics** opens its settings in place, on the hub. Find it at **Admin → Setup &
-Configuration → Integrations** (`/admin/integrations`).
+Analytics** opens its settings in place, on the hub. Find it at **Admin → Club settings → Integrations** (`/admin/settings/integrations`).
 
-> **The hub itself is not feature-gated (#2216).** `/admin/integrations` is
+> **The hub itself is not feature-gated (#2216).** `/admin/settings/integrations` is
 > deliberately *not* listed under any module flag in
 > `src/config/feature-routes.ts`, so the hub renders whenever any integration
 > module is on. Each card is feature- and permission-filtered individually by
 > `AdminHubPage`, and every destination keeps its own gate — so the hub simply
 > shows whichever integrations are enabled for the current admin. In particular
-> the **Xero Setup** card (and the `/admin/xero/*` routes behind it) stays gated
+> the **Xero Setup** card (and the `/admin/finance/xero/*` routes behind it) stays gated
 > by the `xeroIntegration` module: with Xero off the card is absent but the hub —
 > and the other cards / their back-links to it — remain reachable. The
 > demo/staging seed leaves Xero **off** (the `xeroIntegration` module defaults
@@ -41,11 +41,11 @@ Configuration → Integrations** (`/admin/integrations`).
 ### Open Xero setup
 
 1. Enable the **Xero integration** module on [Modules](modules.md) (the Xero
-   Setup card and the `/admin/xero/*` routes stay hidden until it is on; the
+   Setup card and the `/admin/finance/xero/*` routes stay hidden until it is on; the
    Integrations hub itself remains reachable regardless).
-2. Go to **Admin → Setup & Configuration → Integrations**. With Xero enabled the
+2. Go to **Admin → Club settings → Integrations**. With Xero enabled the
    hub shows the **Xero Setup** card.
-3. Open **Xero Setup** (`/admin/xero/setup`) to connect Xero and configure the
+3. Open **Xero Setup** (`/admin/finance/xero/setup`) to connect Xero and configure the
    accounting settings finance workflows rely on. The connection, sync,
    reconciliation ledger, and records browser are documented in the
    [Xero Sync](xero.md) guide and [`xero/ARCHITECTURE.md`](../xero/ARCHITECTURE.md).
@@ -61,11 +61,11 @@ admin completes the steps below. No restart or redeploy is needed.
 
 1. Enable the **Google Analytics** module on [Modules](modules.md). With the
    module off there is no card, no configuration API, and no tag on the website.
-2. Go to **Admin → Setup & Configuration → Integrations** and open **Set up
+2. Go to **Admin → Club settings → Integrations** and open **Set up
    Google Analytics** on the Google Analytics card.
 3. Select **Edit**, then paste your **GA4 measurement id**. It looks like
-   `G-ABCDE12345` and is in Google Analytics under **Admin → Data streams → your
-   web stream**. A Google Tag Manager container id (`GTM-…`) or a Universal
+   `G-ABCDE12345` and is in Google Analytics: open its own **Admin** menu, then **Data streams →
+   your web stream**. A Google Tag Manager container id (`GTM-…`) or a Universal
    Analytics property id (`UA-…`) will not work.
 4. Choose the **visitor consent banner** mode:
    - **Show the consent banner (recommended).** Nothing at all is sent to Google
@@ -81,8 +81,8 @@ admin completes the steps below. No restart or redeploy is needed.
    labels are set by the application.
 6. Select **Save**. The status chip on the card then reads **Configured with
    consent banner** or **Configured without consent banner**.
-7. **Required, and do not skip it.** In Google Analytics, open **Admin → Data
-   streams → your web stream → Enhanced measurement** and switch **Page changes
+7. **Required, and do not skip it.** In Google Analytics, open its own **Admin** menu,
+   then **Data streams → your web stream → Enhanced measurement**, and switch **Page changes
    based on browser history events** off. This is not a tidiness step: left on,
    Google reports addresses this application deliberately keeps from it.
 
@@ -221,7 +221,7 @@ it. Until then the search shows "beds
 available unknown". It also answers nothing while **Other
 lodges** sharing is off. The server names the lodge by its **permanent central
 id**, and your site answers for the local lodge linked to it under **Admin →
-Lodges → Configure → Central lodge** (see [Lodges](lodges.md#configure-a-lodge)).
+Lodge → Lodges → Configure → Central lodge** (see [Lodges](lodges.md#configure-a-lodge)).
 **Every club saves that link, even a club with one lodge**: a lodge with no saved
 link answers nothing, so the search shows its free beds as unknown. A club with
 one active lodge that owns one central lodge finds it already chosen when it
@@ -388,9 +388,9 @@ with the two numbers), sharing and withdrawing board posts, the message-board
 pull, push registration, and the central server's own pushes (which are still
 accepted and answered, but not acted on). Nothing is sent or received until the
 versions match. The page carries one message naming both numbers, the Other
-lodges panel on **Lodges** says the list may be out of date, the admin
-sidebar's **Needs Attention** shows **Alpine Server Out of Sync** (with a
-matching card on the [Admin Dashboard](dashboard.md)) linking back to this page,
+lodges panel on **Lodges** says the list may be out of date, the
+[Admin Dashboard](dashboard.md) shows an **Alpine Server Out of Sync** card,
+counted on the **Club settings** entry in the admin menu, linking back to this page,
 and the
 [Daily digest](notification-recipients.md) carries a *Central server version*
 entry every day until the two match — to the digest's own readers and to
@@ -468,11 +468,11 @@ between them they decide where a credential is sent.
 
 | Card | What it opens | Requires |
 | --- | --- | --- |
-| Xero Setup | The Xero connection and accounting configuration (`/admin/xero/setup`) | The `xeroIntegration` module; Xero OAuth credentials and tenant tokens configured server-side |
+| Xero Setup | The Xero connection and accounting configuration (`/admin/finance/xero/setup`) | The `xeroIntegration` module; Xero OAuth credentials and tenant tokens configured server-side |
 | Google Analytics | Its settings in place on the hub: GA4 measurement id, consent-banner mode, banner wording, and **Ask visitors to choose again** | The `analytics` module; finance **view** to see the status, finance **edit** to change anything |
-| Alpine Central Server Setup | The ServerNZ connection and shared-data setup (`/admin/alpine-server/setup`), including the **Server software version** check that pauses syncing while the two sides differ | The `alpineCentralServer` module; finance **view** to see the versions, finance **edit** to enable an item or run a sync, **Full Admin** for the server address and API key |
-| Video Meetings Setup | The MiroTalk meeting server, join-link behaviour and host sign-in (`/admin/video-meetings/setup`) | Finance **view** to read where every value comes from, **Full Admin** to change any of it — including the three host sign-in secrets. See [Calendar and meetings](calendar.md) |
-| Backup Setup | The guided backup setup wizard (`/admin/backups/setup`): S3 credentials, destination, nightly schedule, and a verification run | Support view; the S3 credentials and destination writes require Full Admin. See [Database Backups](backups.md) |
+| Alpine Central Server Setup | The ServerNZ connection and shared-data setup (`/admin/settings/alpine-server/setup`), including the **Server software version** check that pauses syncing while the two sides differ | The `alpineCentralServer` module; finance **view** to see the versions, finance **edit** to enable an item or run a sync, **Full Admin** for the server address and API key |
+| Video Meetings Setup | The MiroTalk meeting server, join-link behaviour and host sign-in (`/admin/settings/video-meetings/setup`) | Finance **view** to read where every value comes from, **Full Admin** to change any of it — including the three host sign-in secrets. See [Calendar and meetings](calendar.md) |
+| Backup Setup | The guided backup setup wizard (`/admin/system/backups/setup`): S3 credentials, destination, nightly schedule, and a verification run | Support view; the S3 credentials and destination writes require Full Admin. See [Database Backups](backups.md) |
 
 Integrations is a **support**/**finance** area hub; the Xero credentials
 themselves are configured outside this table (see [`CONFIGURATION.md`](../../CONFIGURATION.md)
@@ -483,7 +483,7 @@ and [`DEPLOYMENT.md`](../../DEPLOYMENT.md)).
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | No **Xero Setup** card on the Integrations hub | The `xeroIntegration` module is off (the hub still renders; only its Xero card is hidden) | Enable it on [Modules](modules.md) |
-| `/admin/integrations` shows a 404 | No integration surfaces are reachable at all, or the admin layout gate blocks you | Confirm you have an integration/finance/support area role; the hub itself is not module-gated (#2216) |
+| `/admin/settings/integrations` shows a 404 | No integration surfaces are reachable at all, or the admin layout gate blocks you | Confirm you have an integration/finance/support area role; the hub itself is not module-gated (#2216) |
 | Xero Setup won't connect | Xero OAuth credentials/tenant tokens aren't configured server-side | Configure them per [`CONFIGURATION.md`](../../CONFIGURATION.md); see [`xero/ARCHITECTURE.md`](../xero/ARCHITECTURE.md) |
 | Analytics stopped working after an upgrade | Expected: `NEXT_PUBLIC_GA_MEASUREMENT_ID` no longer works and its value was not copied over (#2573) | Re-enter the measurement id on the Google Analytics card, then remove the environment variable |
 | No **Google Analytics** card on the hub | The `analytics` module is off | Enable it on [Modules](modules.md) |

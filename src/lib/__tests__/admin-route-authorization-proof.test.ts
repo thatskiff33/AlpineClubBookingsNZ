@@ -114,6 +114,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/headers", () => ({
   headers: async () => mocks.requestHeaders,
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live.
+  cookies: async () => ({ get: () => undefined }),
 }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 // Each grid's member row is projected through the reading guard's own `select`
@@ -163,7 +165,7 @@ import {
   adminPagePaths,
   allAdminPaths,
 } from "@/lib/__tests__/helpers/admin-route-enumeration";
-import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath } from "@/lib/admin-hubs";
+import { ADMIN_MENU_DESTINATIONS, ADMIN_PAGES, adminPageRoutePath, getAdminPage } from "@/lib/admin-hubs";
 import { isHubRootLanding } from "@/lib/admin-hubs/define";
 import {
   adminApiRouteGates,
@@ -858,8 +860,10 @@ describe("a page path spelled another way is refused by the layout guard", () =>
       if ((await pageAdmits(FULL_ADMIN, url)).ok) admitted.push(url);
     }
     expect(admitted).toEqual([]);
-    // The same Full Admin is admitted at the exact spelling.
-    expect((await pageAdmits(FULL_ADMIN, "/admin/site-style")).ok).toBe(true);
+    // The same Full Admin is admitted at the exact spelling, old and hub.
+    for (const pathname of [getAdminPage("site-style").oldPath, getAdminPage("site-style").hubPath]) {
+      expect((await pageAdmits(FULL_ADMIN, pathname)).ok, pathname).toBe(true);
+    }
   }, 120_000);
 });
 
@@ -1074,31 +1078,35 @@ describe("the real guardAdminLayout enforces the real route map on every admin p
 
 describe("#3596 admission: the Currency & locale page admits any admitted admin", () => {
   it("opens the page for every single-area grid, and for nobody else", async () => {
-    for (const area of AREAS) {
-      const grid = viewGridFor(area);
-      expect(
-        (await pageAdmits(grid, "/admin/club-format")).ok,
-        `${area}:view only must be able to open the Currency & locale page`,
-      ).toBe(true);
+    const { oldPath, hubPath } = getAdminPage("club-format");
+    expect(oldPath).not.toBe(hubPath);
+    for (const pathname of [oldPath, hubPath]) {
+      for (const area of AREAS) {
+        const grid = viewGridFor(area);
+        expect(
+          (await pageAdmits(grid, pathname)).ok,
+          `${area}:view only must be able to open the Currency & locale page at ${pathname}`,
+        ).toBe(true);
+      }
+      expect((await pageAdmits(PLAIN_MEMBER, pathname)).ok, pathname).toBe(false);
     }
-    expect((await pageAdmits(PLAIN_MEMBER, "/admin/club-format")).ok).toBe(
-      false,
-    );
   });
 });
 
 describe("ADR-002 §1 admission: the Diagnostics surfaces admit any admitted admin", () => {
   it("opens the workspace shell for every single-area grid, and for nobody else", async () => {
-    for (const area of AREAS) {
-      const grid = viewGridFor(area);
-      expect(
-        (await pageAdmits(grid, "/admin/ai-diagnostics")).ok,
-        `${area}:view only must be able to open the Diagnostics shell`,
-      ).toBe(true);
+    const { oldPath, hubPath } = getAdminPage("ai-diagnostics");
+    expect(oldPath).not.toBe(hubPath);
+    for (const pathname of [oldPath, hubPath]) {
+      for (const area of AREAS) {
+        const grid = viewGridFor(area);
+        expect(
+          (await pageAdmits(grid, pathname)).ok,
+          `${area}:view only must be able to open the Diagnostics shell at ${pathname}`,
+        ).toBe(true);
+      }
+      expect((await pageAdmits(PLAIN_MEMBER, pathname)).ok, pathname).toBe(false);
     }
-    expect((await pageAdmits(PLAIN_MEMBER, "/admin/ai-diagnostics")).ok).toBe(
-      false,
-    );
   });
 
   it("admits every single-area grid to the ask route through the real guard", async () => {
@@ -1313,17 +1321,17 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
   }, 120_000);
 
   it("reaches the consolidated fee console, which admits on bookings OR finance (#1933)", async () => {
-    // The console's file is under the Rules hub (C6 #4803); its old URL is still
-    // the route the layout guard sees, and the hub URL answers the same.
-    expect(anchorRouteExists("/admin/fees")).toBe(true);
-    expect((await pageAdmits(FINANCE_ONLY, "/admin/fees")).ok).toBe(true);
-    expect((await pageAdmits(FINANCE_ONLY, "/admin/rules/fees")).ok).toBe(true);
-    expect((await pageAdmits(viewGridFor("bookings"), "/admin/fees")).ok).toBe(
-      true,
-    );
-    expect(
-      (await pageAdmits(viewGridFor("membership"), "/admin/fees")).ok,
-    ).toBe(false);
+    // The console's file is under the Rules hub (C6 #4803). Its old and hub
+    // URLs are both proved: the guard sees the served URL, which is the hub
+    // URL while the hubs are live and the old URL after a rollback.
+    const { oldPath, hubPath } = getAdminPage("fees");
+    expect(oldPath).not.toBe(hubPath);
+    expect(anchorRouteExists(oldPath)).toBe(true);
+    for (const pathname of [oldPath, hubPath]) {
+      expect((await pageAdmits(FINANCE_ONLY, pathname)).ok, pathname).toBe(true);
+      expect((await pageAdmits(viewGridFor("bookings"), pathname)).ok, pathname).toBe(true);
+      expect((await pageAdmits(viewGridFor("membership"), pathname)).ok, pathname).toBe(false);
+    }
   });
 
   it("reaches Rooms & Beds, which admits on lodge OR bookings (#2937)", async () => {
@@ -1333,8 +1341,10 @@ describe("#2984: finance-only standing grants Finance and nothing else", () => {
     // exactly the officer who was standing on that board.
     // C11 (#4808): the file is at its hub path; the old URL is still served,
     // and both answer alike.
-    expect(anchorRouteExists("/admin/rooms-beds")).toBe(true);
-    for (const pathname of ["/admin/rooms-beds", "/admin/lodge-ops/rooms-beds"]) {
+    const { oldPath, hubPath } = getAdminPage("rooms-beds");
+    expect(oldPath).not.toBe(hubPath);
+    expect(anchorRouteExists(oldPath)).toBe(true);
+    for (const pathname of [oldPath, hubPath]) {
       expect((await pageAdmits(viewGridFor("bookings"), pathname)).ok, pathname).toBe(true);
       expect((await pageAdmits(viewGridFor("lodge"), pathname)).ok, pathname).toBe(true);
       // It is an OR, not an opening: neither area means no page.
