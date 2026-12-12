@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { lockMemberCreditLedger } from "@/lib/member-credit-ledger-lock";
 import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
+import { creditNoteWriteDownDescription } from "@/lib/xero-credit-note-write-down";
 import { memberMoneyEventKeys, MemberMoneyPlanError } from "@/lib/member-money";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import {
@@ -417,6 +418,20 @@ describe("credit doors", () => {
 });
 
 describe("the unjournaled credit census", () => {
+  it("does not count another lot's application toward a converge release", async () => {
+    const outsideSpendConvergedAt = new Date("2026-07-01T00:00:00Z");
+    state.credits.push(
+      credit({ id: "fund", memberId: "m1", amountCents: 500, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: "note" }),
+      credit({ id: "applied", memberId: "m1", amountCents: -400, type: "BOOKING_APPLIED", appliedToBookingId: "booking" }),
+      credit({ id: "release", memberId: "m1", amountCents: 400, type: "BOOKING_APPLIED", appliedToBookingId: "booking", outsideSpendConvergedAt }),
+      credit({ id: "spent", memberId: "m1", amountCents: -400, type: "ADMIN_ADJUSTMENT", description: creditNoteWriteDownDescription("booking"), xeroCreditNoteId: "note", outsideSpendConvergedAt }),
+    );
+    state.events.push(applicationEvent("applied", "booking", [openApp("app", "booking", 400, "other-lot")]));
+    expect(await listUnjournaledCreditRows(db)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ creditId: "release", reason: "over give-back" }),
+      expect.objectContaining({ creditId: "spent", reason: "unjournaled give-back" }),
+    ]));
+  });
   it("names why each row with no credit event was left, and omits a posted row and a reversed opening's negative", async () => {
     expect(await listUnjournaledCreditRows(db)).toEqual([]);
 
@@ -468,8 +483,8 @@ describe("the unjournaled credit census", () => {
       ["apply-none", "application", "no charge obligation"],
       ["later", "officer-grant", "unposted grant"],
       ["deducted", "write-down", "older unposted lot"],
-      ["cancelled", "write-down-reversal", "unposted write-down"],
-      ["undone", "write-down-reversal", "unposted write-down"],
+      ["cancelled", "write-down-reversal", "no linked write-down reversal"],
+      ["undone", "write-down-reversal", "no linked write-down reversal"],
       ["zero-applied", "application", "unposted grant"],
       ["age", "age-up", "unposted grant"],
       ["open-pos", "opening", "unposted grant"],

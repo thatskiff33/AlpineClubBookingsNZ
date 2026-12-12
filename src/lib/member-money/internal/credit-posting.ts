@@ -50,6 +50,7 @@ export const CREDIT_SKIP_REASONS = [
   "merged member",
   // M5c: a reversal whose write-down the journal never took, and an undone outside spend no whole batch matches.
   "unposted write-down",
+  "no linked write-down reversal",
   "partial un-spend",
   // M5c: an officer's grant or deduction whose request lacks a reason (a description of spaces) or a person.
   "incomplete approval",
@@ -679,8 +680,7 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
     const linked = await cachedCreditRead(cache.links, key, () => restoreLinks(db, row.memberId, restoredFrom));
     return "skip" in linked ? linked.skip : "unposted grant";
   }
-  // M5c: a reversal is posted only against a write-down the journal took, so one left out never had it.
-  if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "unposted write-down";
+  if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "no linked write-down reversal";
   if (creditClass === "write-down" && row.requestedById && row.approvedById) {
     const where = deductionLotWhere(row.xeroCreditNoteId, row.xeroCashCreditId);
     const drawn = slicesFromLots(await lotFacts(db, row.memberId, where), -row.amountCents);
