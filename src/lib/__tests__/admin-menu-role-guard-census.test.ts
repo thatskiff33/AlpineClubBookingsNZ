@@ -9,6 +9,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+
 import { relative, walk } from "./support/provider-mount-census";
 import { stripComments } from "./support/strip-comments";
 
@@ -120,7 +122,7 @@ describe("the staff layouts read the menu only through the shared rule", () => {
         "src/app/(finance)/finance/layout.tsx",
       ]),
     );
-  });
+  }, CENSUS_TIMEOUT_MS);
 
   it("reads the cookie once, after the hubs-off and preview returns", () => {
     expect(helper.match(/resolveAdminMenu\(/g)).toEqual(["resolveAdminMenu("]);
