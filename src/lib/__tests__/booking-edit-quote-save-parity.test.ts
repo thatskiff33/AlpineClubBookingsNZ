@@ -821,8 +821,10 @@ describe("#3031 no magic zero reaches a night row", () => {
    */
   function writeDouble() {
     const created: unknown[] = [];
+    const update = vi.fn().mockResolvedValue(undefined);
     return {
       created,
+      update,
       tx: {
         bookingGuestNight: {
           deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -831,10 +833,44 @@ describe("#3031 no magic zero reaches a night row", () => {
             return { count: 1 };
           }),
         },
-        bookingGuest: { update: vi.fn().mockResolvedValue(undefined) },
+        bookingGuest: { update },
       } as never,
     };
   }
+
+  it("bounds a remaining guest by date without reordering the priced nights", async () => {
+    const { applyGuestChanges } = await import("@/lib/booking-modify-plan");
+    const { tx, created, update } = writeDouble();
+    const earlier = D("2026-08-10");
+    const later = D("2026-08-11");
+
+    await applyGuestChanges(tx, {
+      guestDietarySeeding: bookingGuestDietarySeeding(false),
+      bookingId: "bk-parity",
+      newCheckIn: D("2026-08-09"),
+      newCheckOut: D("2026-08-13"),
+      removedGuests: [],
+      remainingGuests: [{ id: "g1" } as never],
+      proposedRemainingGuests: [],
+      normalizedAddGuests: undefined,
+      inProgressPlan: null,
+      priceBreakdown: { guests: [{
+        priceCents: 9000,
+        nightDates: [later, earlier],
+        perNightCents: [4000, 5000],
+        perNightPriceSources: ["SOLD", "OFFICER_PRICED"],
+      }] },
+    });
+
+    expect(created).toEqual([[
+      { bookingGuestId: "g1", stayDate: later, priceCents: 4000, priceSource: "SOLD" },
+      { bookingGuestId: "g1", stayDate: earlier, priceCents: 5000, priceSource: "OFFICER_PRICED" },
+    ]]);
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "g1" },
+      data: expect.objectContaining({ stayStart: earlier, stayEnd: D("2026-08-12") }),
+    });
+  });
 
   const PLAN_ENTRY = {
     guest: { id: "g1", memberId: "m1" },
