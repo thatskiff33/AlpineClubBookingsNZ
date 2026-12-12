@@ -3,6 +3,7 @@ import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
 
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
+import { hubLinkName } from "./helpers/hub-link-name";
 import { ADMIN_HUBS, getAdminPage } from "@/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
@@ -199,14 +200,11 @@ test("the conversation survives a navigation but the chosen record does not", as
   if (!hub) throw new Error(`no hub ${payments.hub}`);
   const sections = page.getByRole("navigation", { name: "Admin sections" });
   if (ADMIN_HUBS_LIVE) {
-    // A count badge follows the name ("Finance 4 waiting").
-    await sections
-      .getByRole("link", { name: new RegExp(`^${hub.label}(?: |$)`) })
-      .click();
+    await sections.getByRole("link", { name: hubLinkName(hub.label) }).click();
     await expect(page.getByRole("heading", { level: 1, name: hub.label })).toBeVisible();
     await page
       .getByRole("main")
-      .getByRole("link", { name: new RegExp(`^${payments.label}(?: |$)`) })
+      .getByRole("link", { name: hubLinkName(payments.label) })
       .click();
   } else {
     await sections.getByRole("link", { name: payments.label, exact: true }).click();

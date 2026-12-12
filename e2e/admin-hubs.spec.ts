@@ -10,6 +10,7 @@ import {
 } from "./helpers/admin-url";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN, ROLE_PERSONAS } from "./helpers/fixtures";
+import { hubLinkName } from "./helpers/hub-link-name";
 import {
   ADMIN_HUBS,
   ADMIN_RETIRED_PAGES,
@@ -63,23 +64,16 @@ function hubsFor(role: string): string[] {
   return [...labels];
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
  * The sidebar links exactly these hubs, in order, by the name a screen reader
- * announces. A hub with work waiting adds its count ("Home 25 waiting", and
- * ", urgent" when the badge is the danger colour); the visible digits are
- * hidden from assistive technology, so the text content ("Home25 waiting25")
- * is not what is compared.
+ * announces (`hubLinkName`: the label, then any count badge's spoken text).
  */
 async function expectHubMenu(page: Page, labels: readonly string[]) {
   const links = hubLinks(page);
   await expect(links).toHaveCount(labels.length);
   for (const [index, label] of labels.entries()) {
     await expect(links.nth(index)).toHaveAccessibleName(
-      new RegExp(`^${escapeRegExp(label)}(?: \\d+ waiting(?:, urgent)?)?$`),
+      hubLinkName(label),
     );
   }
 }
@@ -214,6 +208,10 @@ test.describe("the role menu", () => {
       await page.goto(adminHref("dashboard"));
       await expectHubMenu(page, hubsFor("ADMIN"));
       await expect(page.getByRole("combobox", { name: "Show menu for" })).toHaveCount(0);
+      // The finance workspace draws the same menu (C18 #4815).
+      await page.goto("/finance");
+      await expectRendered(page);
+      await expectHubMenu(page, hubsFor("ADMIN"));
     } finally {
       await context.close();
     }
@@ -231,6 +229,13 @@ test.describe("the role menu", () => {
       await expectHubMenu(page, hubsFor(role));
       // One menu role: nothing to switch between.
       await expect(page.getByRole("combobox", { name: "Show menu for" })).toHaveCount(0);
+      if (role === "FINANCE_USER") {
+        // Its workspace draws the same menu (C18 #4815), reached from the
+        // top bar's Finance link.
+        await page.goto("/finance");
+        await expectRendered(page);
+        await expectHubMenu(page, hubsFor(role));
+      }
     });
   }
 
