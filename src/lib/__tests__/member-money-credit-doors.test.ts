@@ -513,12 +513,12 @@ describe("M5c credit doors (#4517)", () => {
     const input = { memberId: "m1", approval: officer, reason: "deducted" };
     expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d1", cents: 250, lots: { kind: "noteless" } })).toBeNull();
     expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d2", cents: 300, lots: { kind: "cash", xeroCashCreditId: "cash-1" } })).toBeNull();
-    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d3", cents: 400, lots: { kind: "lot", creditLotId: "noted" } })).toBeNull();
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d3", cents: 400, lots: { kind: "reserved", slices: [{ creditLotId: "noted", cents: 400 }] } })).toBeNull();
     const slices = posted.mock.calls.map(([, , plan]) => plan.kind !== "ZERO" && plan.legs.filter((leg) => leg.account === "MEMBER_CREDIT").map((leg) => [leg.creditLotId, leg.type === "amount" ? leg.amountCents : 0]));
     expect(slices).toEqual([[["plain-a", 100], ["plain-b", 150]], [["cash", 300]], [["noted", 400]]]);
     expect(posted.mock.calls.every(([, , plan]) => plan.kind !== "ZERO" && plan.legs.some((leg) => leg.account === "GOODWILL" && leg.side === "CREDIT"))).toBe(true);
     posted.mockClear();
-    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d4", cents: 401, lots: { kind: "lot", creditLotId: "noted" } })).toBe("over remaining");
+    expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d4", cents: 450, lots: { kind: "reserved", slices: [{ creditLotId: "noted", cents: 401 }, { creditLotId: "plain-b", cents: 49 }] } })).toBe("over remaining");
     expect(posted).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@ import { CreditType, type MemberCredit, type Prisma } from "@prisma/client";
 import { adminGrantCreditNoteOperationWhere } from "@/lib/admin-grant-credit-note";
 import { assertNoPendingReceiptLots } from "@/lib/own-money-receipt";
 import { buildAdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
-import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
+import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLine, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fundingLotWhere } from "@/lib/xero-applied-credit-slice-lookup";
@@ -52,7 +52,7 @@ export async function writeNotelessCreditDeduction(
  */
 export interface DeductionReserveRow {
   credit: MemberCredit;
-  sourceMemberCreditId: string | null;
+  slices?: DeductionLine["slices"];
 }
 
 /**
@@ -129,11 +129,11 @@ export async function reserveNotedCreditDeduction(
       memberId: request.memberId, amountCents: -plan.notelessCents, description: request.description,
       approvedById: request.approvedById, requestedById: request.requestedById, approvalRequestId: request.id,
     });
-    rows.push({ credit: firstCredit, sourceMemberCreditId: null });
+    rows.push({ credit: firstCredit });
   }
   // Nothing goes to Xero: the money stays on the document and the finance queue flags it.
   for (const line of plan.cashLines) {
-    rows.push({ credit: await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId }), sourceMemberCreditId: null });
+    rows.push({ credit: await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId }) });
   }
   let correctionId: string | null = null;
   if (plan.lines.length > 0) {
@@ -141,7 +141,7 @@ export async function reserveNotedCreditDeduction(
     correctionId = correction.id;
     for (const line of plan.lines) {
       const row = await writeCredit(line.amountCents, { noteId: line.xeroCreditNoteId });
-      rows.push({ credit: row, sourceMemberCreditId: line.memberCreditId });
+      rows.push({ credit: row, slices: line.slices });
       await tx.adminCreditDeductionCorrectionLine.create({ data: {
         correctionId, memberCreditId: row.id, sourceMemberCreditId: line.memberCreditId,
         xeroCreditNoteId: line.xeroCreditNoteId, amountCents: line.amountCents, mode: line.mode,

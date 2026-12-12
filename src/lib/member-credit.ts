@@ -1187,7 +1187,7 @@ async function postApprovedAdjustment(
   for (const row of input.reserved) {
     await postMemberCreditDeduction(tx, journal, {
       memberId: request.memberId, memberCreditId: row.credit.id, cents: -row.credit.amountCents, approval, reason,
-      lots: row.sourceMemberCreditId ? { kind: "lot", creditLotId: row.sourceMemberCreditId }
+      lots: row.slices ? { kind: "reserved", slices: row.slices }
         : row.credit.xeroCashCreditId ? { kind: "cash", xeroCashCreditId: row.credit.xeroCashCreditId } : { kind: "noteless" },
     });
   }

@@ -28,7 +28,6 @@ export interface CensusRow {
   approvedById: string | null;
   xeroCreditNoteId: string | null;
   xeroCashCreditId: string | null;
-  deductionCorrectionLine: { sourceMemberCreditId: string } | null;
   ageUpAdjustment: { id: string } | null;
 }
 

@@ -1570,7 +1570,7 @@ M5c (#4517 PR 3) posts the writers M5b left through `credit-posting.ts` and
   (`EXTERNAL_CONTROL`). No design row names that account; it is the M5c lane's
   choice, re-mappable through the one constant.
 - An approved deduction posts each reserve row from the lots it came from: a
-  noted line's source lot, a converted document's lots, or the other lots in
+  noted line's exact reserved shares (even when several lots share a note), a converted document's lots, or the other lots in
   `CREDIT_LOT_USE_ORDER`. R11 says a debit "posts the approved write-down
   against its documented counterpart" and names no account, so
   `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT` (`GOODWILL`) is the lane's choice too.

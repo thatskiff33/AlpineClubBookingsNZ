@@ -202,8 +202,8 @@ export function slicesFromLots(lots: readonly LotFact[], cents: number): { slice
   return { slices };
 }
 
-export function deductionLotWhere(sourceLotId: string | null, cashCreditId: string | null): Prisma.MemberCreditWhereInput {
-  if (sourceLotId) return { id: sourceLotId };
+export function deductionLotWhere(noteId: string | null, cashCreditId: string | null): Prisma.MemberCreditWhereInput {
+  if (noteId) return { xeroCreditNoteId: noteId };
   if (cashCreditId) return { xeroCashCreditId: cashCreditId };
   return { xeroCreditNoteId: null, xeroCashCreditId: null };
 }
@@ -611,7 +611,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       id: true, memberId: true, amountCents: true, type: true, description: true, openingCreditBatchId: true,
       restoredFromBookingId: true, approvalRequestId: true, appliedToBookingId: true, sourceBookingId: true,
       outsideSpendConvergedAt: true, requestedById: true, approvedById: true, ageUpAdjustment: { select: { id: true } },
-      xeroCreditNoteId: true, xeroCashCreditId: true, deductionCorrectionLine: { select: { sourceMemberCreditId: true } },
+      xeroCreditNoteId: true, xeroCashCreditId: true,
     },
   });
   const keys = rows.flatMap((row) => [memberMoneyEventKeys.credit(row.id), memberMoneyEventKeys.creditRestore(row.id)]);
@@ -682,7 +682,7 @@ async function skipReasonForRow(db: Db, row: CensusRow, creditClass: CreditRowCl
   // M5c: a reversal is posted only against a write-down the journal took, so one left out never had it.
   if (creditClass === "write-down-reversal") return row.description === CREDIT_NOTE_MIRROR_RESTORE_DESCRIPTION ? "partial un-spend" : "unposted write-down";
   if (creditClass === "write-down" && row.requestedById && row.approvedById) {
-    const where = deductionLotWhere(row.deductionCorrectionLine?.sourceMemberCreditId ?? null, row.xeroCashCreditId);
+    const where = deductionLotWhere(row.xeroCreditNoteId, row.xeroCashCreditId);
     const drawn = slicesFromLots(await lotFacts(db, row.memberId, where), -row.amountCents);
     return "skip" in drawn ? drawn.skip : "unposted grant";
   }

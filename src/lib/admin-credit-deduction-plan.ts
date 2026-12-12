@@ -14,6 +14,7 @@ export interface DeductionLot {
 
 /** One per Xero note: its reference and idempotency keys name the request and the note alone. */
 export interface DeductionLine {
+  slices: { creditLotId: string; cents: number }[];
   /** The first lot the line draws on. */
   memberCreditId: string;
   xeroCreditNoteId: string;
@@ -80,7 +81,9 @@ export function planAdminCreditDeduction(
     if (amountCents <= 0) continue;
     remaining -= amountCents;
     const sameNote = lines.find((line) => line.xeroCreditNoteId === lot.xeroCreditNoteId);
+    const slice = { creditLotId: lot.memberCreditId, cents: amountCents };
     if (sameNote) {
+      sameNote.slices.push(slice);
       sameNote.amountCents += amountCents;
       sameNote.mode = "INVOICE";
       continue;
@@ -88,6 +91,7 @@ export function planAdminCreditDeduction(
     // Voiding takes the whole note, so only a lot that is the whole note may plan it.
     const wholeNote = !lot.sharesNote && !lot.hasSlices && lot.writtenDownCents === 0 && amountCents === lot.totalCents;
     lines.push({
+      slices: [slice],
       memberCreditId: lot.memberCreditId,
       xeroCreditNoteId: lot.xeroCreditNoteId,
       amountCents,

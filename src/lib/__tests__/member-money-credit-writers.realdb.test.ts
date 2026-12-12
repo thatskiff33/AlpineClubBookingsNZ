@@ -62,7 +62,7 @@ let postMemberMergeTransfer: typeof import("@/lib/member-money/doors").postMembe
 async function creditEvents(id: string) {
   return prisma.memberMoneyEvent.findMany({
     where: { eventKey: { in: [memberMoneyEventKeys.credit(id), memberMoneyEventKeys.creditRestore(id)] } },
-    select: { id: true, eventKey: true, kind: true, journal: { select: { sources: { select: { sourceKind: true, sourceId: true, sourceVersion: true } } } } },
+    select: { id: true, eventKey: true, kind: true, origin: true, journal: { select: { sources: { select: { sourceKind: true, sourceId: true, sourceVersion: true } } } } },
   });
 }
 
@@ -580,6 +580,17 @@ async function clean(): Promise<void> {
     expect(await lotRemaining(MEMBER_ID, latest)).toBe(300);
   });
 
+  it("posts one noted deduction from both reserved lots when they share the note", async () => {
+    await postCharge(20_000);
+    const first = await postedLot(1_000);
+    const second = await postedLot(1_000);
+    await prisma.memberCredit.updateMany({ where: { id: { in: [first, second] } }, data: { xeroCreditNoteId: "m5c-shared" } });
+    await adjustmentRequest("m5c-shared-deduction", -1_400);
+    const approved = await credit.reviewAdminAdjustmentRequest(MEMBER_ID, "m5c-shared-deduction", "APPROVE", APPROVER_ID);
+    expect(await creditEvents(approved.credit!.id)).toHaveLength(1);
+    expect([await lotRemaining(MEMBER_ID, first), await lotRemaining(MEMBER_ID, second)]).toEqual([0, 600]);
+  });
+
   it("commits a deduction the journal cannot fund, with no event, and leaves every lot non-negative", async () => {
     await postCharge(20_000);
     // An older lot the journal never saw blocks the walk: the deduction skips instead of refusing.
@@ -608,6 +619,13 @@ async function clean(): Promise<void> {
     const events = await prisma.memberMoneyEvent.findMany({ where: { eventKey: memberMoneyEventKeys.credit(mirrored[0]!.id) }, select: { kind: true, origin: true } });
     expect(events).toEqual([{ kind: "CREDIT_APPLICATION", origin: "XERO" }]);
     expect(await lotRemaining(MEMBER_ID, lot)).toBe(300);
+    for (let replay = 0; replay < 2; replay++) {
+      await repairAccountCreditAllocationBusinessState("m5c-note", [{ invoiceId: "m5c-invoice", amountCents: 400 }]);
+    }
+    const releases = await prisma.memberCredit.findMany({ where: { appliedToBookingId: BOOKING_ID, amountCents: 300 } });
+    expect(releases).toHaveLength(1);
+    expect(await creditEvents(releases[0]!.id)).toMatchObject([{ kind: "CREDIT_APPLICATION", origin: "XERO" }]);
+    expect(await lotRemaining(MEMBER_ID, lot)).toBe(600);
   });
 
   it("serialises an approval and a Xero repair queued together on the member's credit key", async () => {

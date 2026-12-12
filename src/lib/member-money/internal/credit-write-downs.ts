@@ -1,7 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { signedCredit } from "./credit-caps";
-import type { CreditOfficerApproval } from "./credit-plan";
+import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
@@ -64,7 +64,7 @@ export async function postMemberCreditOutsideSpend(
  * note, no document) in `CREDIT_LOT_USE_ORDER`.
  */
 export type CreditDeductionLots =
-  | { kind: "lot"; creditLotId: string }
+  | { kind: "reserved"; slices: readonly CreditLotSlice[] }
   | { kind: "cash"; xeroCashCreditId: string }
   | { kind: "noteless" };
 
@@ -81,8 +81,10 @@ export async function postMemberCreditDeduction(
   if (!posting || input.cents <= 0) return null;
   if (approvalProblems(input.approval)) return skipped("incomplete approval", input.memberCreditId);
   const { lots } = input;
-  const where = deductionLotWhere(lots.kind === "lot" ? lots.creditLotId : null, lots.kind === "cash" ? lots.xeroCashCreditId : null);
-  const drawn = slicesFromLots(await lotFacts(db, input.memberId, where), input.cents);
+  const reserved = lots.kind === "reserved" ? new Map(lots.slices.map((slice) => [slice.creditLotId, slice.cents])) : null;
+  const where = reserved ? { id: { in: [...reserved.keys()] } } : deductionLotWhere(null, lots.kind === "cash" ? lots.xeroCashCreditId : null);
+  const facts = await lotFacts(db, input.memberId, where);
+  const drawn = slicesFromLots(reserved ? facts.map((lot) => ({ ...lot, remaining: Math.min(lot.remaining, reserved.get(lot.id)!) })) : facts, input.cents);
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: "OFFICER", reason: input.reason,
