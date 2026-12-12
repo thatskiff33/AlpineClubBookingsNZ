@@ -50,6 +50,22 @@ const SUGGESTIONS = {
   hiddenCount: 0,
 };
 
+const SAME_NAME = {
+  ...SUGGESTIONS,
+  suggestions: [
+    SUGGESTIONS.suggestions[0]!,
+    {
+      ...SUGGESTIONS.suggestions[0]!,
+      signature: "sig-2",
+      reason: "Shared email address",
+      members: SUGGESTIONS.suggestions[0]!.members.map((member) => ({
+        ...member,
+        id: `${member.id}-b`,
+      })),
+    },
+  ],
+};
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -69,5 +85,19 @@ describe("a family group suggestion's name field", () => {
     // Named from the suggestion, not the edit: typing does not rename it.
     fireEvent.change(field, { target: { value: "Renamed Family" } });
     expect(field).toHaveAccessibleName("Name for the suggested Example Family group");
+  });
+
+  it("tells two suggestions with the same name apart by their reasons", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(SAME_NAME), { status: 200 })),
+    );
+    render(<FamilySuggestionsPanel />);
+    const fields = await screen.findAllByRole("textbox", {
+      name: "Name for the suggested Example Family group",
+    });
+    expect(fields).toHaveLength(2);
+    expect(fields[0]).toHaveAccessibleDescription("Shared surname");
+    expect(fields[1]).toHaveAccessibleDescription("Shared email address");
   });
 });

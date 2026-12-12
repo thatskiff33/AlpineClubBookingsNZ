@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useId, useState, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -70,6 +70,9 @@ export function FamilySuggestionsPanel() {
   // family-suggestions routes; a view-only membership admin browses the
   // suggestions but cannot act (#1997).
   const canEdit = useAdminAreaEditAccess("membership")
+  // Each card's reason describes its name field, so two "Smith Family"
+  // suggestions are told apart by why they were suggested.
+  const reasonIdBase = useId()
   const [data, setData] = useState<SuggestionsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -270,7 +273,8 @@ export function FamilySuggestionsPanel() {
         </Card>
       )}
 
-      {data?.suggestions.map((suggestion) => {
+      {data?.suggestions.map((suggestion, index) => {
+        const reasonId = `${reasonIdBase}-suggestion-${index}-reason`
         if (
           dismissed.has(suggestion.signature) ||
           hidden.has(suggestion.signature)
@@ -292,6 +296,7 @@ export function FamilySuggestionsPanel() {
                 <div className="flex items-center gap-3">
                   <Input
                     aria-label={`Name for the suggested ${suggestion.suggestedName} group`}
+                    aria-describedby={reasonId}
                     value={editNames[suggestion.signature] ?? suggestion.suggestedName}
                     onChange={(e) =>
                       setEditNames((prev) => ({
@@ -338,7 +343,7 @@ export function FamilySuggestionsPanel() {
                   </ViewOnlyActionButton>
                 </div>
               </div>
-              <CardDescription>{suggestion.reason}</CardDescription>
+              <CardDescription id={reasonId}>{suggestion.reason}</CardDescription>
             </CardHeader>
             <CardContent>
               <AdminDataTable showDensityToggle={false}>
