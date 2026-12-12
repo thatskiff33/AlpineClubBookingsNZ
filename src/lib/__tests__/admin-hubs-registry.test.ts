@@ -3010,6 +3010,8 @@ describe("who may import the registry", () => {
       "C17: the on-state hub specs are generated from ADMIN_PAGES, ADMIN_RETIRED_PAGES and ADMIN_HUBS_LIVE",
     "e2e/admin-hubs-off-state.spec.ts":
       "C17: the off-state smoke spec picks one moved page per hub from ADMIN_HUBS and skips on ADMIN_HUBS_LIVE",
+    "e2e/ai-diagnostics.spec.ts":
+      "C18: moves in-app through the payments page's hub link (ADMIN_HUBS label) and its landing link (page label)",
     "src/lib/__tests__/admin-url-census.test.ts":
       "C17: pins adminUrlPattern against the registry in both switch states",
     "src/app/(admin)/admin/settings/alpine-server/setup/alpine-server-setup.tsx": "C11 part 1 (#4808): the Lodges link is adminHref",
