@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 // Each suggestion's editable group name is a text field with no visible label
-// beside it. It carries an accessible name, so a screen reader says what it is
+// beside it. It carries an accessible name naming its suggestion (one card per
+// suggestion, so the names differ), so a screen reader says what it is
 // and the browser suite's axe audit (rule `label`) passes on the Suggestions
 // tab, where the retired Family Suggestions page now lands (C18 #4815).
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
@@ -62,8 +63,11 @@ describe("a family group suggestion's name field", () => {
     );
     render(<FamilySuggestionsPanel />);
     const field = await screen.findByRole("textbox", {
-      name: "Name for this family group",
+      name: "Name for the suggested Example Family group",
     });
     expect(field).toHaveValue("Example Family");
+    // Named from the suggestion, not the edit: typing does not rename it.
+    fireEvent.change(field, { target: { value: "Renamed Family" } });
+    expect(field).toHaveAccessibleName("Name for the suggested Example Family group");
   });
 });

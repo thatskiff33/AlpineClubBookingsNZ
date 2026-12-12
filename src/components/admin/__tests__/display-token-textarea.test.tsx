@@ -211,6 +211,21 @@ describe("DisplayTokenTextarea", () => {
     );
   });
 
+  it("in CSS mode says a search matched nothing beside the listbox, not inside it", async () => {
+    render(<Harness mode="css" />);
+    openPicker();
+    fireEvent.change(searchInput(), { target: { value: "zqxjvw" } });
+
+    const picker = screen.getByRole("dialog", { name: "Insert theme token" });
+    await waitFor(() =>
+      expect(within(picker).getByText("No matching token.")).not.toBeNull()
+    );
+    // A listbox may own only options and groups (axe aria-required-children).
+    const listbox = within(picker).getByRole("listbox");
+    expect(listbox.contains(within(picker).getByText("No matching token."))).toBe(false);
+    expect(within(picker).queryAllByRole("option")).toEqual([]);
+  });
+
   it("Escape closes the picker and returns focus to the textarea at the old caret", async () => {
     render(<Harness initial="abcdef" configSource={readySource()} />);
     placeCaret(3);

@@ -95,8 +95,15 @@ CommandInput.displayName = CommandPrimitive.Input.displayName
  * `empty` is drawn BESIDE the listbox, never inside it: a listbox may own only
  * options and groups, so text inside it is a critical axe failure
  * (`aria-required-children`) and a screen reader reads it as part of a list
- * of choices. An empty listbox is valid. There is no separate empty part to
- * place by hand, so it cannot be put back inside.
+ * of choices. axe reports an empty listbox for review, not as a violation;
+ * text with no option is a violation. This wrapper exports no separate empty
+ * part, so a caller of it cannot put the message back inside (cmdk's own
+ * `Command.Empty` is still importable directly; nothing here stops that).
+ *
+ * The message sits in a polite live region that is always mounted while
+ * `empty` is set, so a search that stops matching is announced: cmdk's empty
+ * part arrives already filled, which some screen readers do not announce.
+ * With matches the region is empty and takes no space.
  */
 const CommandList = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.List>,
@@ -114,9 +121,11 @@ const CommandList = React.forwardRef<
       {...props}
     />
     {empty === undefined ? null : (
-      <CommandPrimitive.Empty className="py-6 text-center text-sm text-muted-foreground">
-        {empty}
-      </CommandPrimitive.Empty>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <CommandPrimitive.Empty className="py-6 text-center text-sm text-muted-foreground">
+          {empty}
+        </CommandPrimitive.Empty>
+      </div>
     )}
   </>
 ))

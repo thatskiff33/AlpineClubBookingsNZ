@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
@@ -269,6 +270,9 @@ describe("AdminCommandPalette", () => {
     const listbox = screen.getByRole("listbox");
     expect(listbox.textContent).toBe("");
     expect(listbox.contains(screen.getByText("No matching admin pages."))).toBe(false);
+    // Said aloud: the message is inside a polite live region.
+    const dialog = screen.getByRole("dialog", { name: "Search admin features" });
+    expect(within(dialog).getByRole("status").textContent).toBe("No matching admin pages.");
   });
 
   it("still finds pages by their old sidebar section name", async () => {
