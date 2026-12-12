@@ -639,7 +639,7 @@ function sourceDrift(row: BookingLedgerCensusRow, line: CensusLedgerLine, review
         return line.amountCents === keptCents - stayingFees ? null : `the CANCELLED event froze ${keptCents} kept, the fee line carries ${line.amountCents}`;
       }
       if (line.kind !== "CREDIT_ISSUED") return null;
-      const restore = cancellationRestoreFor(row);
+      const restore = row.credits.find((credit) => credit.restoredFromBookingId === bookingId);
       if (!restore) return "a restore line with no restore row";
       return line.amountCents === -restore.amountCents ? null : `restore row holds ${restore.amountCents}, line ${line.amountCents}`;
     }
