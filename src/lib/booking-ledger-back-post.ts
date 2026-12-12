@@ -255,7 +255,7 @@ async function cancellationKept(
   const kept = cancelledSnapshotKept(booking.events[0]?.snapshot);
   if (kept === null || !("retainedAmountCents" in kept)) return kept;
   const restored = await tx.memberCredit.aggregate({
-    where: cancellationCreditRestoreWhere(booking.id),
+    where: { restoredFromBookingId: booking.id },
     _sum: { amountCents: true },
   });
   return {

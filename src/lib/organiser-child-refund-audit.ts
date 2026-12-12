@@ -75,7 +75,6 @@ export async function findUnbackedOrganiserChildRefundMirrors(
           sourceBookingId: payment.booking.id,
           amountCents: { gt: 0 },
           restoredFromBookingId: null,
-          NOT: cancellationCreditRestoreWhere(payment.booking.id),
         },
         _sum: { amountCents: true },
       }),

@@ -29,7 +29,7 @@ import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { deriveCardAppliedCreditDoublePayFinding } from "@/lib/card-applied-credit-double-pay";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 import { internetBankingSettlementEvidence, type InternetBankingSettlementEvidence } from "@/lib/internet-banking-settlement-evidence";
-import { isCreditAppliedToBooking, isCreditIssuedFromBooking } from "@/lib/member-credit-booking-rows";
+import { isCancellationCreditRestoreRow, isCreditAppliedToBooking, isCreditIssuedFromBooking, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
@@ -190,6 +190,10 @@ export function sumKinds(lines: readonly CensusLedgerLine[], kinds: readonly Led
 }
 
 type Credit = BookingLedgerCensusRow["credits"][number];
+
+export function cancellationRestoreFor(row: BookingLedgerCensusRow) {
+  return row.credits.find((credit) => isCancellationCreditRestoreRow(credit) && restoredBookingIdOf(credit) === row.booking.id);
+}
 
 /** Credit applied to the booking by its rows: `deriveBookingAppliedCreditCents`'s sum, unfloored. */
 function appliedRowsCents(row: BookingLedgerCensusRow): number {

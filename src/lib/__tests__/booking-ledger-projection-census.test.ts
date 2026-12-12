@@ -1416,7 +1416,7 @@ function defect3792(): BookingLedgerCensusRow {
 describe("historical cancellation restores", () => {
   it.each([null, B])("a restore (%s marker) rules out #3792, unlike cash minted for the same booking", (marker) => {
     const subject = defect3792();
-    const details = (credits: BookingLedgerCensusRow["credits"]) => identity({ ...subject, credits }, "PRICE").explainedBy.map((item) => item.detail);
+    const details = (credits: BookingLedgerCensusRow["credits"]) => cancelledOwedComponents({ ...subject, credits }).flat().map((item) => item.detail);
     expect(details(subject.credits)).toContain("#3792");
     const restore = credit("restore", "CANCELLATION_REFUND", 8_000, { description: `${RESTORED_CREDIT_PREFIX} ${B}`, restoredFromBookingId: marker });
     expect(details([...subject.credits, restore])).not.toContain("#3792");

@@ -47,7 +47,6 @@ import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { calendarDateOfDateOnlyInstant } from "@/lib/club-time";
 import { compareOrdinal } from "@/lib/ordinal-order";
-import { isCancellationCreditRestoreRow, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
 import type { InternetBankingSettlementEvidence } from "@/lib/internet-banking-settlement-evidence";
 import {
   isCapturedTransactionStatus,
@@ -58,6 +57,7 @@ import {
   CAPTURE_KINDS,
   additionalComponents,
   cancelledOwedComponents,
+  cancellationRestoreFor,
   capturedComponents,
   changeFeeComponents,
   creditAppliedComponents,
@@ -639,7 +639,7 @@ function sourceDrift(row: BookingLedgerCensusRow, line: CensusLedgerLine, review
         return line.amountCents === keptCents - stayingFees ? null : `the CANCELLED event froze ${keptCents} kept, the fee line carries ${line.amountCents}`;
       }
       if (line.kind !== "CREDIT_ISSUED") return null;
-      const restore = row.credits.find((credit) => isCancellationCreditRestoreRow(credit) && restoredBookingIdOf(credit) === bookingId);
+      const restore = cancellationRestoreFor(row);
       if (!restore) return "a restore line with no restore row";
       return line.amountCents === -restore.amountCents ? null : `restore row holds ${restore.amountCents}, line ${line.amountCents}`;
     }
