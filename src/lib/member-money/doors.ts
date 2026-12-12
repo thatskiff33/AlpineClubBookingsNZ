@@ -14,7 +14,7 @@ export { isBookingJournalInactive, type BookingJournalContext } from "./internal
 // One statement, kept outside the boundary (`../booking-row-lock`) so a lock-only caller names no journal module (#4845).
 export { lockBookingRowForOwnerRead } from "../booking-row-lock";
 export { postBookingLedgerJournal, postMemberMergeTransfer, postPendingBookingJournal } from "./internal/booking-posting";
-// #4517 (M5b): the app's credit writers. Outside spend stays uncalled until M5c.
+// #4517 (M5b): the app's credit writers. M5c adds officer deductions, outside spend, write-down reversals and the merge's credit transfer.
 export {
   postMemberCreditApplication,
   postMemberCreditGiveBack,
@@ -24,6 +24,15 @@ export {
   postUnjournaledBookingCreditApplications,
   lockUnjournaledCreditApplicationMembers,
 } from "./internal/credit-posting";
+export {
+  postMemberCreditDeduction,
+  postMemberCreditMergeTransfer,
+  postMemberCreditOutsideSpend,
+  postMemberCreditOutsideSpendUndo,
+  postMemberCreditWriteDownReversal,
+  type CreditDeductionLots,
+  type CreditWriteDowns,
+} from "./internal/credit-write-downs";
 // #4628 (M3c): a bank-transfer booking's charge before settlement, planned by the legacy side.
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
 export { resolveBookingDoorClock, resolveBookingMoneyPostingContext } from "./internal/door-context";

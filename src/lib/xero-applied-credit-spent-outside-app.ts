@@ -61,6 +61,7 @@ import {
   writtenDownCentsByCreditNote,
 } from "./xero-credit-note-write-down";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { postMemberCreditGiveBack, postMemberCreditOutsideSpend, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 
 /** `XeroSyncOperation.manuallyResolvedReason` for a failure this routine closed. */
 export const CREDIT_SPENT_OUTSIDE_APP_RESOLUTION_REASON =
@@ -166,6 +167,8 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
   const lockedOwnerId = booking ? bookingOwner(booking).memberId : null;
   if (!booking?.payment || !lockedOwnerId) return { converged: false, reason: "no-payment-or-owner" };
   const paymentId = booking.payment.id;
+  // #4517 (M5c): the journal's posting context, before the transaction (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
 
   const result = await prisma.$transaction(async (tx): Promise<ConvergeResult> => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -259,7 +262,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
     // Additive rows, never edits. The write-down burns the lot; the release undoes
     // the application; together they leave the member's balance where it was.
     const convergedAt = new Date();
-    await tx.memberCredit.create({
+    const writeDown = await tx.memberCredit.create({
       data: {
         memberId: lockedOwnerId,
         amountCents: -downCents,
@@ -269,7 +272,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
         outsideSpendConvergedAt: convergedAt,
       },
     });
-    await tx.memberCredit.create({
+    const release = await tx.memberCredit.create({
       data: {
         memberId: lockedOwnerId,
         amountCents: downCents,
@@ -280,6 +283,16 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
       },
     });
     await syncBookingLedgerCredits({ bookingId, store: tx });
+    // #4517 (M5c): the release gives back the applications this note's lot paid (R10), then that lot is written
+    // down (R22), only after a posted release: alone it would burn credit the journal still holds applied.
+    const released = await postMemberCreditGiveBack(tx, journal, {
+      memberId: lockedOwnerId, memberCreditId: release.id, cents: downCents, bookingId, origin: "XERO",
+      reason: creditNoteReleaseDescription(bookingId), fromLotId: lot.id,
+    });
+    await postMemberCreditOutsideSpend(tx, journal, {
+      memberId: lockedOwnerId, memberCreditId: writeDown.id, creditLotId: lot.id, cents: downCents, origin: "XERO",
+      reason: creditNoteWriteDownDescription(bookingId), afterGiveBack: released,
+    });
     // The slice Xero never received shrinks (or goes), so every reader that totals a
     // booking's allocations sees only what Xero holds.
     if (downCents >= slice.amountCents) {

@@ -15,7 +15,7 @@ import {
   type MemberMoneyTaxContext,
 } from "./plan";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
-import { appendMemberMoneyReservationRelease, readMemberMoneyJournalToReverse, writeMemberMoneyBatch, type MemberMoneyPosting } from "./store";
+import { appendMemberMoneyReservationRelease, readMemberMoneyJournalToReverse, writeMemberMoneyBatch, type ApplicationCheck, type MemberMoneyPosting } from "./store";
 
 /**
  * Resolve a posting context BEFORE the business transaction opens
@@ -79,8 +79,9 @@ export async function postMemberMoneyEvent(
   tx: Prisma.TransactionClient,
   context: MemberMoneyPostingContext,
   plan: MemberMoneyPlan,
+  check?: ApplicationCheck,
 ): Promise<MemberMoneyPosting> {
-  return writeMemberMoneyBatch(tx, buildMemberMoneyBatch(context, plan));
+  return writeMemberMoneyBatch(tx, buildMemberMoneyBatch(context, plan), undefined, check);
 }
 
 /**

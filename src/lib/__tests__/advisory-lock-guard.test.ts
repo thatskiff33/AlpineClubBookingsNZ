@@ -1234,10 +1234,15 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // back, after member-lifecycle keys are already held; a miss is the existing
   // partner-share lodge 409, not a wait, so it adds no lodge-after-member edge.
   "src/lib/lodge-capacity-lock.ts": 2,
-  // The per-member credit-ledger key: `lockMemberCreditLedger`, moved here from
+  // TWO: the per-member credit-ledger key: `lockMemberCreditLedger`, moved here from
   // `member-credit.ts` (which re-exports it) so the member-money store can
-  // assert the key without importing the credit module (#4517, M5a).
-  "src/lib/member-credit-ledger-lock.ts": 1,
+  // assert the key without importing the credit module (#4517, M5a); and
+  // `tryLockMemberCreditLedgers` (#4517, M5c), the same key, sorted and never
+  // waiting. Member merge calls it first in each participant attempt, after its
+  // lodge keys and before any row moves or Member row lock; a busy key rolls the
+  // attempt back to its savepoint (releasing the keys) and the wrapper retries,
+  // so it adds no member-after-row edge (docs/CONCURRENCY_AND_LOCKING.md).
+  "src/lib/member-credit-ledger-lock.ts": 2,
   // #5204 (`INV-PAY-173`): `lockXeroCashCreditDocument` takes
   // `pg_advisory_xact_lock(hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>))`
   // - a NEW keyspace in its own namespace, keyed on one Xero overpayment or
@@ -2800,6 +2805,50 @@ describe("member credit-ledger key on the reduction mint and the charge hook (#4
     const groupKeys = at(group, "await lockUnjournaledCreditApplicationMembers(", "group settlement");
     expect(groupKeys).toBeLessThan(at(group, "await postBookingLedgerJournal(", "group settlement"));
     expect(groupKeys).toBeLessThan(at(group, "await postUnjournaledBookingCreditApplications(", "group settlement"));
+  });
+});
+
+describe("M5c credit writers keep the member credit key before rows, payments and journal posts (#4517)", () => {
+  const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const inOrder = (body: string, markers: readonly string[], label: string) => {
+    const at = markers.map((marker) => body.indexOf(marker));
+    markers.forEach((marker, i) => expect(at[i], `${label}: ${marker} is missing`).toBeGreaterThanOrEqual(0));
+    for (let i = 1; i < at.length; i += 1) expect(at[i], `${label}: ${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]!);
+  };
+
+  it("tries both merge members' credit keys first in each participant attempt, after the lodge keys, and transfers credit after the receivables", () => {
+    const merge = source("src/lib/member-merge.ts");
+    const attempt = merge.slice(merge.indexOf("await withMemberMergeParticipantRows(tx, async () => {"));
+    inOrder(attempt, [
+      "await lockPartnerShareLodgesAppearedSincePrefix(",
+      "await tryLockMemberCreditLedgers([masterId, loserId], tx);",
+      "await nullSelfRelationCycles(",
+      "await applyMoves(",
+      "await postMemberMergeTransfer(tx, journal,",
+      "await postMemberCreditMergeTransfer(tx, journal,",
+      "await moveMergedPaymentAttributionLast(",
+    ], "member merge");
+    expect(merge).not.toMatch(/\blockMemberCreditLedger\(/);
+  });
+
+  it("posts each credit writer's journal rows under its member key, before any Payment write, with the context resolved before the transaction", () => {
+    const repairs = source("src/lib/xero-inbound/credit-note-repairs.ts");
+    const repair = repairs.slice(repairs.indexOf("export async function repairAccountCreditAllocationBusinessState("));
+    inOrder(repair, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "await lockMemberCreditLedger(creditLedgerMemberId, tx);",
+      "await postRepairedAppliedCredit(tx, journal,", "tx.payment.update("], "credit-note repairs");
+    const converge = source("src/lib/xero-applied-credit-spent-outside-app.ts");
+    inOrder(converge, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "SELECT pg_advisory_xact_lock(1)",
+      "await lockMemberCreditLedger(lockedOwnerId, tx);", "await postMemberCreditGiveBack(tx, journal,", "await postMemberCreditOutsideSpend(tx, journal,", "tx.payment.update("], "outside-app converge");
+    const mirror = source("src/lib/xero-credit-note-mirror.ts");
+    inOrder(mirror, ["await resolveBookingMoneyPostingContext({ db })", "db.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
+      "await postMemberCreditOutsideSpend(tx, journal,", "await postMemberCreditOutsideSpendUndo(tx, journal,"], "credit-note mirror");
+    const cancel = source("src/lib/admin-credit-deduction-cancel.ts");
+    inOrder(cancel, ["assertXeroCreditNoteCorrectionUntouched(", "await resolveBookingMoneyPostingContext()", "prisma.$transaction(",
+      "await lockMemberCreditLedger(input.memberId, tx);", "postMemberCreditWriteDownReversal(tx, journal,"], "deduction cancel");
+    const credit = source("src/lib/member-credit.ts");
+    const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
+    inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
+      "await postApprovedAdjustment(tx, journal,"], "adjustment review");
   });
 });
 

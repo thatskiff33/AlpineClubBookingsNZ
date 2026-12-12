@@ -67,6 +67,11 @@ vi.mock("@/lib/prisma", () => ({
 // `booking-ledger-credit-sync.test.ts` and against Postgres; here it is a spy,
 // so these suites keep testing the credit rows and can assert the handoff.
 const mockSyncBookingLedgerCredits = vi.fn().mockResolvedValue(undefined);
+// #4517 (M5c): approval resolves the journal itself; inactive here, so every credit door posts nothing.
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "unit test" }),
+}));
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: mockSyncBookingLedgerCredits,
 }));

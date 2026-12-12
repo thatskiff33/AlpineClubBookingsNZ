@@ -82,6 +82,13 @@ vi.mock("@/lib/booking-ledger-credit-sync", () => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: h.lockLedger }));
+// #4517 (M5c): the mirrored row's journal posting; the doors themselves are proved in `member-money-credit-doors.test.ts`.
+const creditDoors = vi.hoisted(() => ({ apply: vi.fn(), giveBack: vi.fn() }));
+vi.mock("@/lib/member-money/doors", () => ({
+  postMemberCreditApplication: creditDoors.apply,
+  postMemberCreditGiveBack: creditDoors.giveBack,
+  resolveBookingMoneyPostingContext: async () => ({ journal: "context" }),
+}));
 vi.mock("@/lib/xero-applied-credit-allocation-repair", () => ({
   repairLegacyAppliedCreditNoteAllocationsForBooking: h.repairPrecise,
 }));
@@ -137,6 +144,9 @@ describe("provider-aware inbound applied-credit repair", () => {
         .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
         .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
         .mockResolvedValue({ _sum: { amountCents: -targetCents } });
+      h.memberCreditCreate.mockImplementationOnce(async ({ data }) => ({ id: "offset-row", ...data }));
+      creditDoors.apply.mockClear();
+      creditDoors.giveBack.mockClear();
 
       await repairAccountCreditAllocationBusinessState("cn-1", [{
         invoiceId: "invoice-1",
@@ -163,6 +173,13 @@ describe("provider-aware inbound applied-credit repair", () => {
       });
       // #3599: the appended row reaches the ledger, for ITS booking, in this transaction.
       expect(syncCredits).toHaveBeenCalledWith({ bookingId: "booking-1", store: h.tx });
+      // #4517 (M5c): a positive offset gives credit back, a negative one applies it, both as XERO, before the Payment write.
+      const [door, other] = expectedOffsetCents > 0 ? [creditDoors.giveBack, creditDoors.apply] : [creditDoors.apply, creditDoors.giveBack];
+      expect(door).toHaveBeenCalledWith(h.tx, { journal: "context" }, expect.objectContaining({
+        memberCreditId: "offset-row", cents: Math.abs(expectedOffsetCents), bookingId: "booking-1", origin: "XERO",
+      }));
+      expect(other).not.toHaveBeenCalled();
+      expect(door.mock.invocationCallOrder[0]).toBeLessThan(h.paymentUpdate.mock.invocationCallOrder[0]!);
       expect(h.paymentUpdate).toHaveBeenCalledWith({
         where: { id: "payment-1" },
         data: { creditAppliedCents: targetCents },

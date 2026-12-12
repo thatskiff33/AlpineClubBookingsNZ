@@ -2,6 +2,7 @@ import { CreditType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { CreditRowLinks } from "@/lib/admin-credit-deduction-reserve";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
+import { postMemberCreditWriteDownReversal, resolveBookingMoneyPostingContext, type CreditWriteDowns } from "@/lib/member-money/doors";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { assertXeroCreditNoteCorrectionUntouched } from "@/lib/xero-credit-note-correction";
 import { adminCreditDeductionOperationWhere, adminCreditDeductionReference } from "@/lib/admin-credit-deduction-payload";
@@ -47,6 +48,8 @@ export async function cancelAdminCreditDeductionCorrection(input: {
       throw new MemberCreditValidationError(held ? HELD_IN_XERO : XERO_UNREADABLE);
     }
   }
+  // #4517 (M5c): the journal's posting context, after the Xero reads and before the transaction (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
   await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(input.memberId, tx);
     const claim = await tx.xeroSyncOperation.updateMany({
@@ -63,16 +66,28 @@ export async function cancelAdminCreditDeductionCorrection(input: {
     const at = new Date();
     const notelessCents = -correction.request.amountCents - correction.lines.reduce((sum, line) => sum + line.amountCents, 0);
     // A literal ADMIN_ADJUSTMENT names no booking, so it has no booking-ledger leg to sync (INV-MONEY-035).
+    const reason = `Credit deduction cancelled: ${correction.request.description}`;
     const restore = (amountCents: number, noteId?: string) => {
       const links: CreditRowLinks = noteId === undefined ? {} : { xeroCreditNoteId: noteId, outsideSpendConvergedAt: at };
       return tx.memberCredit.create({ data: {
         ...links,
         memberId: input.memberId, amountCents, type: CreditType.ADMIN_ADJUSTMENT, approvedById: input.adminId,
-        description: `Credit deduction cancelled: ${correction.request.description}`,
+        description: reason,
       } });
     };
-    if (notelessCents > 0) await restore(notelessCents);
-    for (const line of correction.lines) await restore(line.amountCents, line.xeroCreditNoteId);
+    // #4517 (M5c): each restore is the exact reversal of the deduction rows it gives back: a noted line's own
+    // row, or the request's other rows (noteless and converted-document) for the noteless restore.
+    const reverse = (restoreRowId: string, writeDowns: CreditWriteDowns) =>
+      postMemberCreditWriteDownReversal(tx, journal, { restoreRowId, writeDowns, reason, actorMemberId: input.adminId, origin: "OFFICER" });
+    if (notelessCents > 0) {
+      const row = await restore(notelessCents);
+      await reverse(row.id, { memberId: input.memberId, approvalRequestId: correction.requestId,
+        exceptRowIds: correction.lines.map((line) => line.memberCreditId), cents: notelessCents });
+    }
+    for (const line of correction.lines) {
+      const row = await restore(line.amountCents, line.xeroCreditNoteId);
+      await reverse(row.id, { memberId: input.memberId, rowIds: [line.memberCreditId] });
+    }
     await createAuditLog({
       action: "member.credit.deduction.xero_correction.cancel", category: "payment",
       entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,

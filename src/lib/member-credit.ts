@@ -17,10 +17,12 @@ import { isPrismaUniqueConstraintError } from "./prisma-errors";
 import { withStoreTransaction } from "@/lib/db-transaction";
 import {
   postMemberCreditApplication,
+  postMemberCreditDeduction,
   postMemberCreditGiveBack,
   postMemberCreditGrant,
   postMemberCreditGrantReversal,
   postMemberCreditRestore,
+  resolveBookingMoneyPostingContext,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 export type { BookingJournalContext };
@@ -54,7 +56,7 @@ import {
   validateCreditApplicationAgainstBalance,
   validateNegativeAdjustmentAgainstBalance,
 } from "@/lib/policies/member-credit";
-import { auditQueuedDeductionApproval, creditDeductedDisclosureText, reserveNotedCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
+import { auditQueuedDeductionApproval, creditDeductedDisclosureText, reserveNotedCreditDeduction, type DeductionReserveRow } from "@/lib/admin-credit-deduction-reserve";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 
 // The key is derived in its leaf module; its many importers keep reaching it here.
@@ -988,7 +990,7 @@ export async function reverseOpeningCreditRows(
   for (const credit of input.credits) {
     if (!credit.id) continue;
     await postMemberCreditGrantReversal(tx, input.journal, {
-      memberCreditId: credit.id, reason: input.reason ?? OPENING_CREDIT_REVERSED_DESCRIPTION, actorMemberId: input.approvedById,
+      memberId: credit.memberId, memberCreditId: credit.id, reason: input.reason ?? OPENING_CREDIT_REVERSED_DESCRIPTION, actorMemberId: input.approvedById,
     });
   }
 }
@@ -1154,6 +1156,44 @@ export async function createAdminAdjustmentRequest(
 }
 
 /**
+ * #4517 (M5c): the review's journal context, resolved before its transaction opens (`INV-LOCK-004`): the one
+ * place this module resolves anything. A rejection posts nothing, so it resolves nothing.
+ */
+async function resolveAdjustmentReviewJournal(decision: "APPROVE" | "REJECT"): Promise<BookingJournalContext | null> {
+  return decision === "APPROVE" ? resolveBookingMoneyPostingContext() : null;
+}
+
+/**
+ * #4517 (M5c): post an approved adjustment to the journal. A grant is R11, funded by what the request names:
+ * a converted Xero document, the member's receipt account, or goodwill. Deductions draw from the reserved lots.
+ */
+async function postApprovedAdjustment(
+  tx: Prisma.TransactionClient,
+  journal: BookingJournalContext,
+  input: { request: AdminAdjustmentRequestRecord; approverId: string; credit: { id: string }; reserved: readonly DeductionReserveRow[] },
+): Promise<void> {
+  const { request } = input;
+  // The officers' description is the approval's reason; the event's own reason is fixed, so a blank one skips, never refuses.
+  const approval = { requestId: request.id, requesterId: request.requestedById, approverId: input.approverId, reason: request.description };
+  const reason = "Officer-approved credit adjustment";
+  const common = { memberId: request.memberId, reason, actorMemberId: input.approverId };
+  if (request.amountCents > 0) {
+    const grant = { ...common, rule: "R11" as const, memberCreditId: input.credit.id, cents: request.amountCents, approval };
+    if (request.xeroCashCreditId) await postMemberCreditGrant(tx, journal, { ...grant, classification: "conversion" });
+    else if (request.ownMoneyReceiptAccount) await postMemberCreditGrant(tx, journal, { ...grant, classification: "own-money", receiptAccount: request.ownMoneyReceiptAccount });
+    else if (request.grantAccount) await postMemberCreditGrant(tx, journal, { ...grant, classification: "officer" });
+    return;
+  }
+  for (const row of input.reserved) {
+    await postMemberCreditDeduction(tx, journal, {
+      memberId: request.memberId, memberCreditId: row.credit.id, cents: -row.credit.amountCents, approval, reason,
+      lots: row.sourceMemberCreditId ? { kind: "lot", creditLotId: row.sourceMemberCreditId }
+        : row.credit.xeroCashCreditId ? { kind: "cash", xeroCashCreditId: row.credit.xeroCashCreditId } : { kind: "noteless" },
+    });
+  }
+}
+
+/**
  * Review a pending admin adjustment request.
  * Approval applies the adjustment and stamps both admins onto the credit row.
  */
@@ -1170,6 +1210,7 @@ export async function reviewAdminAdjustmentRequest(
   const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
   // #5527: the receipt account's Xero code, read before the transaction like every settings read.
   const receipt = decision === "APPROVE" ? await readReceiptBeforeApproval(requestId) : null;
+  const journal = await resolveAdjustmentReviewJournal(decision);
 
   const result = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);
@@ -1289,6 +1330,9 @@ export async function reviewAdminAdjustmentRequest(
 
     // #5527 (F1): spendable immediately; Xero allocation waits for the receipt.
     if (request.amountCents > 0 && receipt) await enqueueOwnMoneyOverpayment(tx, { ...request, memberCreditId: credit.id }, receipt);
+
+    // #4517 (M5c): the approved grant (R11) or each reserve row of the deduction (R11 debit), under the member key taken above.
+    if (journal) await postApprovedAdjustment(tx, journal, { request, approverId: adminId, credit, reserved: reservation?.rows ?? [] });
 
     if (!correctionId) await createAuditLog(
       {

@@ -1299,26 +1299,26 @@ Member credit is one liability per lot and member: the creating `MemberCredit`
 row, named with its member on every `MEMBER_CREDIT` leg. Lot credits less
 debits, and booking debits less credits, never go below zero. An application,
 a restore, or a batch reversing an application names its booking on every
-credit leg. Only a grant, an application, a restore or a reversal puts credit
-on a lot. Before its first write, and only while the caller's transaction
-holds each credited member's `lockMemberCreditLedger` (derived only in
-`member-credit-ledger-lock.ts`), the store refuses either cap as
-`C5_credit_lot_cap`, not a refund cap. Under their own messages it refuses a
-grant or restore onto a lot with a posted line, and lots that disagree with a
-batch's applications: the receivable leg names the lot that paid it, and a
-give-back returns credit only there. The verifier reports
-`credit_lot_overdrawn` and `credit_batch_shape`, decided by `credit-caps.ts`.
-`credit-plan.ts` takes the caller's slices per spend and never orders lots.
-`CREDIT_LOT_USE_ORDER` is the only lot order; the application door walks it
-over grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
-approved R11 grant debits `GOODWILL`, or own money as `BANK` or
-`STRIPE_CLEARING`, from one map keyed by the receipt account, with no revenue
-or GST. A system approval is allowed only for classification `age-up`. An R09
-cancellation or reduction credited to account debits the receivable or the
-refund debt, never both, and that reduction credit is not posted a second
-time. A row the door cannot take whole posts no event, so `credit:<id>` or
-`credit-restore:<id>` stays unused for back-post, including over the live
-charge, an unjournaled give-back and a merged member.
+credit leg. Only a grant, an application, a restore, a reversal or a member
+merge's `TRANSFER` (one lot, merged-away member to survivor, no booking) puts
+credit on a lot. Before its first write, and only while the caller's
+transaction holds each credited member's `lockMemberCreditLedger` (derived only
+in `member-credit-ledger-lock.ts`), the store refuses either cap as
+`C5_credit_lot_cap`. It also refuses a grant or restore onto a lot with a
+posted line, and lots that disagree with a batch's applications: the
+receivable leg names the lot that paid it, and a give-back returns credit only
+there. The verifier reports `credit_lot_overdrawn` and `credit_batch_shape`,
+decided by `credit-caps.ts`. `credit-plan.ts` takes the caller's slices and
+never orders lots; `CREDIT_LOT_USE_ORDER` is the only lot order, walked over
+grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
+approved R11 grant debits `GOODWILL`, own money as `BANK` or
+`STRIPE_CLEARING`, or a converted Xero document as
+`CONVERTED_CREDIT_FUNDING_ACCOUNT`, never revenue or GST; an R11 deduction
+credits `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`. A system approval is allowed
+only for `age-up`. An R09 credit debits the receivable or the refund debt,
+never both, once. A row the door cannot take whole posts no event, so
+`credit:<id>` or `credit-restore:<id>` stays unused for back-post, and its
+credit write still commits (`CREDIT_SKIP_REASONS`).
 Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
 `member-money-credit-doors.test.ts`, `member-money-credit.realdb.test.ts`,
@@ -1337,7 +1337,11 @@ links' unique key backs the last. A link records where the credit came from,
 not how much is left: the linked application may since have been reversed by
 a partial give-back and collected again, and the per-booking cap bounds the
 amount. A reversed restore keeps its links, so its
-rows are never restored again. The verifier reports
+rows are never restored again. A write-down undone (a cancelled deduction, an
+undone outside spend, an own-money withdrawal) is the exact reversal of whole
+posted batches, sourced to the undoing row (version `reverses:<row>`), so it
+never returns more than was written down; an undo no whole batch matches posts
+nothing. The verifier reports
 `restore_without_application` for an unlinked restore, a link without its
 application, or a booking whose credit returned exceeds what was applied.
 Pins: `member-money-credit.realdb.test.ts`, `member-money-credit-writers.realdb.test.ts`,

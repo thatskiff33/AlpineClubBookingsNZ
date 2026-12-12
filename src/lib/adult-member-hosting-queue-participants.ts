@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
+import { MemberCreditLedgerBusyError } from "@/lib/member-credit-ledger-lock";
 import {
   MemberMergeBookingOwnershipDriftError,
   MemberMergeBookingRowBusyError,
@@ -448,6 +449,9 @@ async function firstSkippedParticipantRow(
   return undefined;
 }
 
+/** How long a merge attempt that found a credit-ledger key busy pauses, holding nothing, before it tries again (#4517). */
+const CREDIT_LEDGER_RETRY_PAUSE_MS = 50;
+
 async function rollBackAttempt(db: MemberMergeParticipantDb): Promise<void> {
   await db.$executeRaw(ATTEMPT_SAVEPOINT.rollBack);
   await db.$executeRaw(ATTEMPT_SAVEPOINT.release);
@@ -482,6 +486,13 @@ async function rollBackAttempt(db: MemberMergeParticipantDb): Promise<void> {
  * {@link MemberMergeBookingOwnershipDriftError}, which propagates. The
  * participant ids come from the attempt itself, because the hosting plan that
  * names the ancillary owners is part of it.
+ *
+ * A second retry (#4517, M5c): {@link MemberCreditLedgerBusyError}, from the
+ * credit-ledger try-lock merge takes first in each attempt. The savepoint rolls
+ * back, which releases every credit key the attempt took and every row it
+ * wrote, and merge tries again after a short pause, never waiting on the key
+ * itself. A key still busy when the shared budget is spent propagates the same
+ * error, which merge turns into its credit-busy 409.
  *
  * EACH ATTEMPT, inside a savepoint: `moveAndPlan`, then one `FOR UPDATE SKIP
  * LOCKED` over the sorted ids. If it locks every id, the savepoint is released
@@ -525,6 +536,12 @@ export async function withMemberMergeParticipantRows<T>(
       planned = await moveAndPlan();
     } catch (error) {
       await rollBackAttempt(db);
+      if (error instanceof MemberCreditLedgerBusyError) {
+        if (remainingBudget() <= CREDIT_LEDGER_RETRY_PAUSE_MS) throw error;
+        await new Promise((resolve) => setTimeout(resolve, CREDIT_LEDGER_RETRY_PAUSE_MS));
+        lastWaitWasBooking = false;
+        continue;
+      }
       if (error instanceof MemberMergeBookingRowBusyError) {
         // Read after the attempt, so the wait ends inside the 10s total.
         const remaining = remainingBudget();
