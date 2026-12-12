@@ -1,7 +1,12 @@
 schema = 1
 
 [environment]
-packages = ["postgresql", "gh"]
+# The Noble runner can start with dbus-x11 behind its installed dbus libraries.
+# In that state apt requires the PostgreSQL dependency set in the same request.
+packages = [
+  "dbus-x11", "gh", "postgresql", "postgresql-16", "postgresql-client-16",
+  "postgresql-common", "postgresql-client-common", "libjson-perl", "libllvm17t64", "libpq5",
+]
 
 [setup]
 run = '''
