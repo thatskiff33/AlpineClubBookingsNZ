@@ -1,8 +1,9 @@
 schema = 1
 
 [environment]
-# Keep the image's X11 D-Bus client in sync with its exact-version dependencies.
-packages = ["postgresql", "gh", "dbus-x11"]
+# On Noble's partially upgraded runner, apt needs the matching D-Bus client
+# and PostgreSQL's dependency set in the same install transaction.
+packages = ["postgresql", "gh", "dbus-x11", "postgresql-16", "postgresql-client-16", "postgresql-common", "postgresql-client-common", "libpq5", "libllvm17t64", "libjson-perl"]
 
 [setup]
 run = '''
