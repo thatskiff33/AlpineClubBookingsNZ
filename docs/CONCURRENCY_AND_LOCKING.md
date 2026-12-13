@@ -9335,7 +9335,7 @@ names it. It then calls `upsertXeroObjectLink` with that client, which writes
 the link and then the payment it already holds: link, then Payment, the order
 of the #2901 repair apply and of the funnel's own pointer release (#4046).
 
-**The accepted inversion, and why it cannot deadlock.** Three writers take the
+**The accepted inversion, and why it cannot deadlock.** These writers take the
 same two rows Payment first, inside their own transactions:
 
 - the refund-note create's record (`recordCreatedRefundNote`, from
@@ -9350,6 +9350,12 @@ same two rows Payment first, inside their own transactions:
 - a refund-note repair's completion that adopts its note (#4279,
   `completeUnderPaymentRows`): the Payment row, its claim of its own
   operation row, the pointer, then the link writes.
+
+Two other writers take Payment for the pointer alone (#5310): the create
+builder finding an existing note and the inbound sync finding one eligible
+payment. `adoptExistingRefundNote` locks Payment with the usual row wait
+budget, then calls `adoptCanonicalRefundNote` in that transaction. Neither
+holds a link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
 Payment row into SQLSTATE 55P03 at once (`isPostgresLockNotAvailable`), the
@@ -9782,6 +9788,12 @@ that read the note as live before that void committed would otherwise write
 the link back active. On the canonical role the retry's write fell back to the
 note itself once the void had released the pointer, so it re-armed the mirror
 (#4223, reproduced on a real database).
+
+For existing-note adoption (#5310), the Payment row serialises the eligibility
+check and pointer write with an explicit void. If the void commits first,
+adoption sees the stored void and writes nothing. If adoption commits first,
+the void clears the pointer. Neither order relies on a later statusless link
+write acquiring Payment with `SKIP LOCKED`.
 
 So every refund-note link write, either role, starts in
 `keepStoredRefundNoteVoid` (`xero-refund-note-status.ts`, called from the link

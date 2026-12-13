@@ -18,7 +18,8 @@ import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
-import { mayRecordAsCanonicalRefundNote, readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { adoptExistingRefundNote } from "@/lib/xero-refund-note-adoption";
+import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import {
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
@@ -583,15 +584,9 @@ export async function createXeroCreditNote(
     if (
       refundRequestId === null &&
       !perRefundNote &&
-      payment.xeroRefundCreditNoteId !== existingCreditNoteId &&
-      (await mayRecordAsCanonicalRefundNote(paymentId, existingCreditNoteId, prisma))
+      payment.xeroRefundCreditNoteId !== existingCreditNoteId
     ) {
-      await prisma.payment.update({
-        where: { id: paymentId },
-        data: {
-          xeroRefundCreditNoteId: existingCreditNoteId,
-        },
-      });
+      await adoptExistingRefundNote({ paymentId, creditNoteId: existingCreditNoteId });
     }
 
     await upsertXeroObjectLink({

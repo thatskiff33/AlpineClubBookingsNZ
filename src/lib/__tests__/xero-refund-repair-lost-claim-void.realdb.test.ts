@@ -249,42 +249,56 @@ let retry: typeof import("@/lib/xero-operation-retry");
     const readRow = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } });
 
     const adoptionWriters = {
-      'already-covered create': async () => (await import('@/lib/xero-credit-notes')).createXeroCreditNote(PAYMENT_ID, 20_000),
-      'inbound sync': async () => (await import('@/lib/xero-inbound/credit-note')).reconcileXeroCreditNote(NOTE),
+      "already-covered create": async () => (await import("@/lib/xero-credit-notes")).createXeroCreditNote(PAYMENT_ID, 20_000),
+      "inbound sync": async () => (await import("@/lib/xero-inbound/credit-note")).reconcileXeroCreditNote(NOTE),
     };
 
-    it.each(Object.entries(adoptionWriters))('%s does not restore the pointer after a queued void (#5310)', async (_name, run) => {
+    it.each(Object.entries(adoptionWriters))("%s does not restore the pointer after a queued void (#5310)", async (_name, run) => {
       await seed({ pointer: null });
       const first = await holdPaymentRow();
-      const voided = inboundCancelled('VOIDED');
-      let writer, busy;
+      const voided = inboundCancelled("VOIDED");
+      let writer: Promise<unknown> | undefined;
+      let busy: ReturnType<typeof holdPaymentRow> | undefined;
       try {
-        await until(async () => await lockWaiters() === 1, 'the void to queue');
+        await until(async () => (await lockWaiters()) === 1, "the void to queue");
         writer = run();
-        await until(async () => await lockWaiters() === 2, 'the adoption to queue behind the void');
+        await until(async () => (await lockWaiters()) === 2, "the adoption to queue behind the void");
         busy = holdPaymentRow();
-        await until(async () => await lockWaiters() === 3, 'a busy Payment row after adoption');
+        await until(async () => (await lockWaiters()) === 3, "a busy Payment row after adoption");
+        first.release();
+        await busy;
+        await voided;
+        expect(await state()).toEqual({ pointer: null, liveLinks: [] });
       } finally {
         first.release();
+        const last = await busy;
+        last?.release();
+        await Promise.all([first.committed, voided, writer, last?.committed]);
       }
-      const last = await busy;
-      let snapshot;
-      try {
-        await voided;
-        snapshot = await state();
-      } finally {
-        last.release();
-        await Promise.all([first.committed, last.committed, writer]);
-      }
-      expect(snapshot).toEqual({ pointer: null, liveLinks: [] });
-      expect(await state()).toEqual(snapshot);
+      expect(await state()).toEqual({ pointer: null, liveLinks: [] });
     });
 
-    it.each(Object.entries(adoptionWriters))('%s commits adoption before a later void clears it (#5310)', async (_name, run) => {
+    it.each(Object.entries(adoptionWriters))("%s commits adoption before a queued void clears it (#5310)", async (_name, run) => {
       await seed({ pointer: null });
-      await run();
-      expect((await state()).pointer).toBe(NOTE);
-      await inboundCancelled('VOIDED');
+      const first = await holdPaymentRow();
+      const writer = run();
+      let observer: ReturnType<typeof holdPaymentRow> | undefined;
+      let voided: Promise<unknown> | undefined;
+      try {
+        await until(async () => (await lockWaiters()) === 1, "the adoption to queue");
+        observer = holdPaymentRow();
+        await until(async () => (await lockWaiters()) === 2, "the observer to queue behind adoption");
+        voided = inboundCancelled("VOIDED");
+        await until(async () => (await lockWaiters()) === 3, "the void to queue last");
+        first.release();
+        await observer;
+        expect((await state()).pointer).toBe(NOTE);
+      } finally {
+        first.release();
+        const held = await observer;
+        held?.release();
+        await Promise.all([first.committed, held?.committed, writer, voided]);
+      }
       expect(await state()).toEqual({ pointer: null, liveLinks: [] });
     });
 

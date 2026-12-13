@@ -1,11 +1,6 @@
-// #4279: a refund note becomes the payment's one canonical refund note
-// (`Payment.xeroRefundCreditNoteId`) only inside the transaction that records
-// it, after that transaction's claim wins and under the Payment row: the
-// create's record (`recordCreatedRefundNote`) and a refund-note repair's
-// completion (`completeXeroSyncOperation` carrying `canonicalRefundNote`, in
-// the Payment-first transaction `completeUnderPaymentRows`).
-// The eligibility rule itself stays in `xero-refund-note-status.ts`.
 import type { Prisma } from "@prisma/client";
+import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
+import { prisma } from "@/lib/prisma";
 import { mayRecordAsCanonicalRefundNote } from "@/lib/xero-refund-note-status";
 
 /**
@@ -34,4 +29,11 @@ export async function adoptCanonicalRefundNote(
   if (!(await mayRecordAsCanonicalRefundNote(adoption.paymentId, adoption.creditNoteId, db))) return false;
   await db.payment.update({ where: { id: adoption.paymentId }, data: { xeroRefundCreditNoteId: adoption.creditNoteId } });
   return true;
+}
+
+export function adoptExistingRefundNote(adoption: CanonicalRefundNoteAdoption): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    await lockPaymentForRefundedTotal(tx, adoption.paymentId);
+    return adoptCanonicalRefundNote(adoption, tx);
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
