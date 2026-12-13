@@ -129,7 +129,7 @@ export const READ_ONLY_SEAM_EXEMPTIONS: readonly DiagnosticsReadOnlySeamExemptio
       module: "src/lib/admin-cron-runs.ts",
       symbol: "getCronRunsForAdminHealth",
       reason:
-        `It is shared with the ${adminPageLabelById("health")} page (${adminMenuPath("health")}) and enforces its own caller-supplied deadline, which the job-health entry deliberately sets below the executor's race so a slow job table refuses rather than consuming the whole evidence budget; putting it inside a transaction-scoped statement timeout would give one read two competing deadlines and change which of them refuses first.`,
+        `It is shared with ${adminMenuPath("health")} and enforces its own caller-supplied deadline, which the job-health entry deliberately sets below the executor's race so a slow job table refuses rather than consuming the whole evidence budget; putting it inside a transaction-scoped statement timeout would give one read two competing deadlines and change which of them refuses first.`,
       residual:
         `This one is a DESIGN choice rather than a structural impossibility, and the row says so rather than dressing it up: the helper takes a deadline, not a client, so threading it would mean giving the shared ${adminPageLabelById("health")} calculation a transaction client and then reconciling two bounds over one read. That is a reasonable future change and not a forced one. Until then the job-health reads run outside the READ ONLY fence, bounded only by their own deadline.`,
     },

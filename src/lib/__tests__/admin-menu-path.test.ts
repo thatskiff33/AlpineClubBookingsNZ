@@ -183,6 +183,8 @@ const LABELLED_DIRECTION = (() => {
  *  - markup between the word and the marker (`<b>Admin</b> →`);
  *  - a direction hidden by `stripComments`, which reads a `//` inside JSX text
  *    as the start of a comment, so text after it on that line is not read;
+ *  - a registry label then a bare `>` ("Members > Lodges"): the label rule
+ *    leaves a bare `>` out, for the reason given beside it;
  *  - a marker spelling not listed above; and
  *  - any file outside `src` (scripts, prisma, docs, e2e).
  */
@@ -250,6 +252,7 @@ describe("no rendered instruction writes an admin direction by hand", () => {
       `<p>Set it at Admin&nbsp;→ Lodges</p>`,
       `<p>Set it at Admin&nbsp;&rarr; Lodges</p>`,
       `<p>Set it at Admin&#160;&gt; Lodges</p>`,
+      `<p>Set it at Admin&#xA0;&rarr; Lodges</p>`,
       // A line break after the marker, and before it.
       `<p>Set it at Admin →\n          Lodges</p>`,
       `<p>assign it from Admin &gt;\n          Members.</p>`,
@@ -303,14 +306,24 @@ describe("no rendered instruction names an admin page by label and a step", () =
   it("reads its labels from the registry, and catches a hub or a page label then a marker", () => {
     const hub = ADMIN_HUBS[0]!.label;
     const page = ADMIN_PAGES[0]!.label;
+    // A label with "&" in it, so the `&amp;` spelling of a label is really exercised.
+    const ampersand = [...ADMIN_HUBS, ...ADMIN_PAGES].map((entry) => entry.label).find((label) => label.includes("&"))!;
+    expect(ampersand).toBeTruthy();
     for (const direction of [
       `const a = "Go to ${hub} → somewhere";`,
       `const a = "Go to ${page} -> somewhere";`,
-      `<p>Go to ${page.replace("&", "&amp;")} &rarr; somewhere</p>`,
+      `const a = "Go to ${ampersand} → somewhere";`,
+      `<p>Go to ${ampersand.replace("&", "&amp;")} &rarr; somewhere</p>`,
+      `<p>Go to ${page}&#xA0;&rarr; somewhere</p>`,
       `<p>Go to ${page}\n  › somewhere</p>`,
     ]) {
       expect(labelledDirectionsIn(direction), direction).toHaveLength(1);
     }
+  });
+
+  it("states its blind spot: a label then a bare `>` still gets past it", () => {
+    const page = ADMIN_PAGES[0]!.label;
+    expect(labelledDirectionsIn(`const a = "Go to ${page} > somewhere";`)).toEqual([]);
   });
 
   it("leaves a label with no marker, a comment, and a longer word alone", () => {
