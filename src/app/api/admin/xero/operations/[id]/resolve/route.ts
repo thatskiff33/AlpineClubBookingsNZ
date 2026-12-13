@@ -48,7 +48,10 @@ export async function POST(
   }
 
   const { id } = await params;
-  const offeredNumber = parsed.data.creditNoteNumber || undefined;
+  // A blank number is no number. One with text is checked as it was typed,
+  // never trimmed: a space at either end is refused with words that say so
+  // (`verifyHandMadeRefundNote`, `xero-where.ts`).
+  const offeredNumber = parsed.data.creditNoteNumber?.trim() ? parsed.data.creditNoteNumber : undefined;
 
   /** The route's one audit write: a mark kept, or (#4421) a refusal or a withdrawal. */
   const audit = (entry: { outcome: "success" | "failure"; summary: string; details: string; metadata: Record<string, unknown> }) =>

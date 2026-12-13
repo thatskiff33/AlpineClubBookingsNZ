@@ -8,31 +8,53 @@
  * Xero holds to the value exactly, and a value Xero might store differently
  * would never match the document the app itself created. Refusing the value
  * is safer than escaping it, because the stored text then always equals the
- * searched text.
+ * searched text. A value is never trimmed or repaired here either: the caller
+ * is told why, and says so in its own words.
  *
- * Exact-reference and credit-note-number lookups share this rule.
+ * Every exact-reference and credit-note-number lookup builds its clause here;
+ * `xero-where-census.test.ts` fails on one written by hand.
  */
 const UNSAFE = /["\\\u0000-\u001f\u007f]/;
 
-/** Why `value` cannot be matched exactly in a `where` clause, or null when it can. */
-export function xeroWhereValueProblem(value: string): string | null {
-  if (!value.trim()) return "it is blank";
-  if (value !== value.trim()) return "it starts or ends with a space";
-  if (UNSAFE.test(value)) return "it holds a quote, a backslash or a control character";
+/** Why a value is refused, in words that finish "the value cannot be used: …". */
+const PROBLEMS = {
+  blank: "it is blank",
+  "edge-space": "it starts or ends with a space",
+  "unsafe-character": "it holds a quote, a backslash or a control character",
+} as const;
+type XeroWhereValueProblemCode = keyof typeof PROBLEMS;
+
+function problemCode(value: string): XeroWhereValueProblemCode | null {
+  if (!value.trim()) return "blank";
+  if (value !== value.trim()) return "edge-space";
+  if (UNSAFE.test(value)) return "unsafe-character";
   return null;
 }
 
-/** A refused exact-match value, with its shared reason available to officer-facing callers. */
+/** Why `value` cannot be matched exactly in a `where` clause, or null when it can. */
+export function xeroWhereValueProblem(value: string): string | null {
+  const code = problemCode(value);
+  return code && PROBLEMS[code];
+}
+
+/** The fields the app searches for exactly: a document's reference, and a credit note's number. */
+type XeroWhereField = "Reference" | "CreditNoteNumber";
+
+/**
+ * A value `xeroWhereEquals` refused. `code` names which part of the rule it
+ * broke, so a caller that words its own refusal for an officer branches on
+ * that, never on the message.
+ */
 export class XeroWhereValueError extends Error {
-  constructor(field: "Reference" | "CreditNoteNumber", readonly problem: string) {
-    super(`A Xero ${field.toLowerCase()} cannot be searched for exactly: ${problem}.`);
-    this.name = "XeroWhereValueError";
+  override readonly name = "XeroWhereValueError";
+  constructor(field: XeroWhereField, readonly code: XeroWhereValueProblemCode) {
+    super(`A Xero ${field.toLowerCase()} cannot be searched for exactly: ${PROBLEMS[code]}.`);
   }
 }
 
-/** The `where` clause matching `field` to exactly `value`; throws when the value is not safe to match. */
-export function xeroWhereEquals(field: "Reference" | "CreditNoteNumber", value: string): string {
-  const problem = xeroWhereValueProblem(value);
-  if (problem) throw new XeroWhereValueError(field, problem);
+/** The `where` clause matching `field` to exactly `value`; throws `XeroWhereValueError` when the value is not safe to match. */
+export function xeroWhereEquals(field: XeroWhereField, value: string): string {
+  const code = problemCode(value);
+  if (code) throw new XeroWhereValueError(field, code);
   return `${field}=="${value}"`;
 }

@@ -88,9 +88,19 @@ class OwnMoneyReceiptClaimLostError extends Error {
   override readonly name = "OwnMoneyReceiptClaimLostError";
 }
 
-/** Adapt the shared bank record to the receipt checks' existing shape. */
+/** The receipt checks' view of a bank transaction read through the shared reader (`xero-bank-transactions.ts`). */
 function receiptRead(record: XeroBankTransactionRecord): ReceiptRead {
-  return { ...record, overpaymentId: record.overpaymentId ?? "", cents: record.totalCents };
+  return {
+    bankTransactionId: record.bankTransactionId,
+    overpaymentId: record.overpaymentId ?? "",
+    contactId: record.contactId,
+    type: record.type,
+    status: record.status,
+    cents: record.totalCents,
+    bankAccountCode: record.bankAccountCode,
+    reference: record.reference,
+    currencyCode: record.currencyCode,
+  };
 }
 
 /** Bank transaction statuses Xero gives a receipt that has been taken back out of the books. */
@@ -112,6 +122,12 @@ export function receiptMismatch(
   return null;
 }
 
+/**
+ * Every bank transaction Xero lists under the receipt's reference, with none
+ * left out, so a removed or differing one is seen and left for finance. A
+ * reference that cannot be searched for exactly throws before Xero is asked
+ * (`xero-where.ts`): the lookup fails, and is never read as "none found".
+ */
 export async function findReceiptsInXero(reference: string): Promise<ReceiptRead[]> {
   try {
     const listed = await findXeroBankTransactionsByReference(reference, { workflow: WORKFLOW, context: `find receipt (${reference})` });
@@ -126,6 +142,7 @@ export async function findReceiptsInXero(reference: string): Promise<ReceiptRead
   }
 }
 
+/** The receipt Xero holds under this id, or null when Xero holds none. */
 async function readReceiptInXero(id: string): Promise<ReceiptRead | null> {
   try {
     const record = await readXeroBankTransactionById(id, { workflow: WORKFLOW, context: `check receipt (${id})` });

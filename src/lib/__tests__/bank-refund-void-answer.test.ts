@@ -133,14 +133,12 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     const { bankRefundVoidAnswerBodySchema } = await import("@/lib/bank-refund-void-answer");
     const { xeroOperationResolveBodySchema } = await import("@/lib/admin-xero-sync-schemas");
     const number = "CN-0123 ";
-    const answers = [
-      bankRefundVoidAnswerBodySchema.parse({ answer: "recorded-in-xero", creditNoteNumber: number }),
-      xeroOperationResolveBodySchema.parse({ reason: "  Checked Xero by hand  ", creditNoteNumber: number }),
-    ];
-    expect(answers[1]).toMatchObject({ reason: "Checked Xero by hand" });
-    for (const answer of answers) {
-      expect(answer.creditNoteNumber).toBe(number);
-      await expect(verify(answer.creditNoteNumber)).rejects.toMatchObject({
+    const answer = bankRefundVoidAnswerBodySchema.parse({ answer: "recorded-in-xero", creditNoteNumber: number });
+    const resolve = xeroOperationResolveBodySchema.parse({ reason: "  Checked Xero by hand  ", creditNoteNumber: number });
+    expect(resolve).toMatchObject({ reason: "Checked Xero by hand" });
+    for (const parsed of [answer.answer === "recorded-in-xero" ? answer.creditNoteNumber : undefined, resolve.creditNoteNumber]) {
+      expect(parsed).toBe(number);
+      await expect(verify(parsed)).rejects.toMatchObject({
         status: 400, message: "The credit note number starts or ends with a space. Remove it and try again.",
       });
     }

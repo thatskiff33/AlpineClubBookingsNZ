@@ -1,14 +1,15 @@
 /**
- * THE ONE XERO BANK-TRANSACTION READER AND SPEND/RECEIVE/TRANSFER WRAPPER
- * (#4997, PR 1 of 2; `INV-SSOT-001`).
+ * THE ONE XERO WRAPPER FOR SPEND MONEY, RECEIVE MONEY AND BANK TRANSFERS, AND
+ * THE ONE READER OF ANY BANK TRANSACTION (#4997, PR 1 of 2; `INV-SSOT-001`).
  *
  * A Spend Money or Receive Money bank transaction coded to an account, and a
  * transfer between two of the organisation's bank accounts. The Stripe fee
  * and payout poster (#4997 PR 2) and the Receive Money for Stripe payments the
  * app did not create (#4621) both send through here; neither writes a second
  * wrapper. The member's-own-money receipt (#5527), a receive-overpayment bank
- * transaction, also uses this reader; its creator and receipt checks stay in
- * `xero-own-money-overpayment.ts`.
+ * transaction, is created and checked in `xero-own-money-overpayment.ts`, but
+ * reads Xero through this module too (`findXeroBankTransactionsByReference`,
+ * `readXeroBankTransactionById`), so one module decodes a bank transaction.
  *
  * Every call goes through `callXeroApi`, so the environment write gate, the
  * metered usage row and `withXeroRetry` apply. Nothing here runs inside a
@@ -131,12 +132,25 @@ export interface XeroSpendReceiveRecord {
   isReconciled: boolean | null;
 }
 
-/** Any bank transaction, including receipt evidence the caller must check itself. */
+/** A bank transaction of any type as Xero holds it. Unread fields are null, never guessed. */
 export interface XeroBankTransactionRecord extends XeroSpendReceiveRecord {
+  /** The overpayment Xero made for a receive-overpayment; null on every other type. */
   overpaymentId: string | null;
 }
 
-/** A malformed bank-transaction answer, distinct from an absent document. */
+/** What a read sends with its call: the names its usage row and logs carry. */
+export interface XeroBankReadContext {
+  workflow: string;
+  /** Defaults to a description naming the reference or id read. */
+  context?: string;
+}
+
+/**
+ * Xero answered a bank-transaction read with something that is not a document
+ * list the app can trust: no list at all, a document with no id, or (by id) a
+ * different document. Never the same as Xero holding nothing. `problem` lets
+ * a caller word the failure for its own document.
+ */
 export class XeroBankTransactionReadError extends Error {
   override readonly name = "XeroBankTransactionReadError";
   constructor(readonly problem: "missing-list" | "missing-id" | "wrong-id", message: string) {
@@ -279,11 +293,11 @@ export function xeroBankTransferBody(input: XeroBankTransferInput): BankTransfer
   };
 }
 
-export function readXeroBankTransaction(raw: BankTransaction | undefined): XeroBankTransactionRecord | null {
+/** The fields every bank transaction carries, whatever its type. */
+function readSpendReceive(raw: BankTransaction | undefined): XeroSpendReceiveRecord | null {
   if (!raw?.bankTransactionID) return null;
   return {
     bankTransactionId: raw.bankTransactionID,
-    overpaymentId: raw.overpaymentID ?? null,
     type: String(raw.type ?? ""),
     status: String(raw.status ?? ""),
     contactId: raw.contact?.contactID ?? null,
@@ -297,10 +311,10 @@ export function readXeroBankTransaction(raw: BankTransaction | undefined): XeroB
   };
 }
 
-/** Keep the public Spend/Receive shape unchanged for its existing callers. */
-function spendReceiveRecord(record: XeroBankTransactionRecord): XeroSpendReceiveRecord {
-  const { overpaymentId: _overpaymentId, ...spendReceive } = record;
-  return spendReceive;
+/** Any bank transaction as Xero sent it, or null when it carries no id. */
+export function readXeroBankTransaction(raw: BankTransaction | undefined): XeroBankTransactionRecord | null {
+  const record = readSpendReceive(raw);
+  return record && { ...record, overpaymentId: raw?.overpaymentID ?? null };
 }
 
 function readTransfer(raw: BankTransfer | undefined): XeroBankTransferRecord | null {
@@ -342,9 +356,9 @@ export async function createXeroSpendReceive(
   ).catch((error: unknown) => {
     throw asLockRefusal(error, input.date);
   });
-  const created = readXeroBankTransaction(response.body.bankTransactions?.[0]);
+  const created = readSpendReceive(response.body.bankTransactions?.[0]);
   if (!created) throw new Error("Xero did not return the bank transaction it was sent.");
-  return spendReceiveRecord(created);
+  return created;
 }
 
 /**
@@ -381,18 +395,38 @@ export async function findXeroSpendReceiveByReference(
   read: { workflow: string },
 ): Promise<XeroSpendReceiveRecord[]> {
   assertReference(reference);
-  const listed = await findXeroBankTransactionsByReference(reference, read);
-  return listed.flatMap((record) => {
+  const listed = await listBankTransactionsByReference(reference, read, readSpendReceive);
+  return listed.filter((record) => {
     const spendOrReceive = record.type === String(BankTransaction.TypeEnum.SPEND) || record.type === String(BankTransaction.TypeEnum.RECEIVE);
-    return spendOrReceive && record.reference === reference ? [spendReceiveRecord(record)] : [];
+    return spendOrReceive && record.reference === reference;
   });
 }
 
-/** All decoded rows Xero returns: no local type, status or reference filtering. */
+/**
+ * Every bank transaction Xero lists for this reference, exactly as Xero
+ * answered: nothing is left out here for its type, its status or a reference
+ * that differs from the one asked for. A caller that must prove a document is
+ * or is not its own (the member's-own-money receipt) needs to see each of
+ * those, so it does the checking itself.
+ */
 export async function findXeroBankTransactionsByReference(
   reference: string,
-  read: { workflow: string; context?: string },
+  read: XeroBankReadContext,
 ): Promise<XeroBankTransactionRecord[]> {
+  return listBankTransactionsByReference(reference, read, readXeroBankTransaction);
+}
+
+/**
+ * The one by-reference bank-transaction query. The reference is checked before
+ * anything is asked of Xero (`XeroWhereValueError`); an answer with no list,
+ * or a listed document with no id, is a `XeroBankTransactionReadError`, never
+ * an empty result.
+ */
+async function listBankTransactionsByReference<Record>(
+  reference: string,
+  read: XeroBankReadContext,
+  decode: (raw: BankTransaction) => Record | null,
+): Promise<Record[]> {
   const where = xeroWhereEquals("Reference", reference);
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
@@ -402,16 +436,21 @@ export async function findXeroBankTransactionsByReference(
   const listed = response.body.bankTransactions;
   if (!Array.isArray(listed)) throw new XeroBankTransactionReadError("missing-list", "Xero answered the bank transaction search without a list.");
   return listed.map((raw) => {
-    const record = readXeroBankTransaction(raw);
+    const record = decode(raw);
     if (!record) throw new XeroBankTransactionReadError("missing-id", "Xero listed a bank transaction with no id.");
     return record;
   });
 }
 
-/** A 404 or empty list is absent; malformed or misidentified replies are failures. */
+/**
+ * One bank transaction by its Xero id. A 404 or an empty list means Xero does
+ * not hold it (null); an answer with no list, or a document that carries no
+ * id or another id, is a `XeroBankTransactionReadError`, never taken for
+ * absence.
+ */
 export async function readXeroBankTransactionById(
   id: string,
-  read: { workflow: string; context?: string },
+  read: XeroBankReadContext,
 ): Promise<XeroBankTransactionRecord | null> {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(

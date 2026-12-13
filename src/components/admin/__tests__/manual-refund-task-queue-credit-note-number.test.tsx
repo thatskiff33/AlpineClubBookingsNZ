@@ -8,8 +8,9 @@ import { ManualRefundTaskQueue } from "@/components/admin/manual-refund-task-que
 import { waitForManualRefundQueueLoaded } from "@/lib/__tests__/support/manual-refund-task-queue-loaded";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/hooks/use-admin-area-edit-access", async (original) => ({
-  ...await original<typeof import("@/hooks/use-admin-area-edit-access")>(), useAdminAreaEditAccess: () => true,
+vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
+  useAdminAreaEditAccess: () => true,
 }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

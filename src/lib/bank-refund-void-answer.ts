@@ -74,6 +74,8 @@ export interface VerifiedHandMadeRefundNote {
  * The answer as the completion route receives it: raise a fresh credit note,
  * or the number of the note the treasurer already made in Xero (checked
  * against Xero before anything is written, `prepareBankRefundVoidAnswer`).
+ * The number is kept as typed, never trimmed: the check refuses a space at
+ * either end and says so.
  */
 export const bankRefundVoidAnswerBodySchema = z.discriminatedUnion("answer", [
   z.object({ answer: z.literal("fresh-note") }).strict(),
@@ -89,6 +91,25 @@ export function bankRefundVoidAnswerMessage(answer: ResolvedBankRefundVoidAnswer
 export type ResolvedBankRefundVoidAnswer =
   | { answer: Extract<BankRefundVoidAnswer, "fresh-note"> }
   | { answer: Extract<BankRefundVoidAnswer, "recorded-in-xero">; note: VerifiedHandMadeRefundNote };
+
+/**
+ * Xero's filter for the typed number, or the 400 the treasurer reads when the
+ * number cannot be searched for exactly. Nothing has been asked of Xero yet.
+ */
+function handMadeNoteNumberWhere(number: string): string {
+  const invalid = `Type the credit note's number as Xero shows it, for example ${EXAMPLE_CREDIT_NOTE_NUMBER}.`;
+  if (number.length > HAND_MADE_CREDIT_NOTE_NUMBER_MAX) throw new ManualBookingPaymentError(invalid, 400);
+  try {
+    return xeroWhereEquals("CreditNoteNumber", number);
+  } catch (error) {
+    if (!(error instanceof XeroWhereValueError)) throw error;
+    // A pasted number often carries a space the treasurer cannot see, so that case says what to fix.
+    throw new ManualBookingPaymentError(
+      error.code === "edge-space" ? "The credit note number starts or ends with a space. Remove it and try again." : invalid,
+      400,
+    );
+  }
+}
 
 /** The refusal when Xero's daily call limit is spent: nothing to retry until it resets (final review, security low 1). */
 export const XERO_DAILY_LIMIT_MESSAGE = "Xero's daily limit has been reached; try again tomorrow.";
@@ -132,21 +153,10 @@ export interface HandMadeNoteExpectation {
 export async function verifyHandMadeRefundNote(
   input: { creditNoteNumber: string; format: ClubFormat } & HandMadeNoteExpectation,
 ): Promise<VerifiedHandMadeRefundNote> {
+  // The number is searched for as typed, never trimmed or repaired: what is
+  // recorded must be the text Xero was asked for (`xero-where.ts`).
   const number = input.creditNoteNumber;
-  const invalidNumberMessage = `Type the credit note's number as Xero shows it, for example ${EXAMPLE_CREDIT_NOTE_NUMBER}.`;
-  if (number.length > HAND_MADE_CREDIT_NOTE_NUMBER_MAX) throw new ManualBookingPaymentError(invalidNumberMessage, 400);
-  let where: string;
-  try {
-    where = xeroWhereEquals("CreditNoteNumber", number);
-  } catch (error) {
-    if (!(error instanceof XeroWhereValueError)) throw error;
-    throw new ManualBookingPaymentError(
-      error.problem === "it starts or ends with a space"
-        ? "The credit note number starts or ends with a space. Remove it and try again."
-        : invalidNumberMessage,
-      400,
-    );
-  }
+  const where = handMadeNoteNumberWhere(number);
   let creditNotes: Array<{
     creditNoteID?: string;
     creditNoteNumber?: string;

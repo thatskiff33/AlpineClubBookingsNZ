@@ -86,6 +86,8 @@ export const xeroOperationResolveBodySchema = z.object({
   // #4421: the Xero credit note the officer made, asked of a FAILED payment
   // refund note's create that names no note of its own
   // (`refundNoteResolveShape`). Refused for every other row (review, money F5).
+  // Kept as typed: the check refuses a space at either end and says so, so the
+  // number recorded is the one Xero was asked for (`xero-where.ts`).
   creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).optional(),
 });
 

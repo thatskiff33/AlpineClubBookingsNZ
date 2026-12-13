@@ -1,3 +1,20 @@
+/**
+ * `INV-SSOT-001`: a value searched for exactly in a Xero `where` clause is
+ * built by `xeroWhereEquals` (`xero-where.ts`), the one rule that refuses a
+ * value able to end the quoted literal or to be stored differently. This
+ * census reads every production file under `src/lib/` and fails on a quoted
+ * equality clause (`Field=="…"`) written by hand: as a string, a template, or
+ * a concatenation.
+ *
+ * The inventory below lists the clauses that are not exact-value lookups and
+ * stay as they are: a fixed type or status, a typed enum, a Guid. Each entry
+ * is one occurrence, so a second copy in the same file fails too.
+ *
+ * The scan reads string and template nodes from the TypeScript syntax tree,
+ * so a comment, a JavaScript `===` comparison and a date bound (`Date >=
+ * DateTime(…)`) are never clauses; and a clause must start the text or follow
+ * a connector, so a sentence that merely quotes one is not flagged.
+ */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
@@ -6,34 +23,43 @@ import { productionSourceFiles } from "@/lib/__tests__/support/prisma-delegate-r
 import { xeroWhereEquals } from "@/lib/xero-where";
 import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
-const inventory = [
-  ['src/lib/xero-where.ts', '${field}=="${value}"'],
-  ['src/lib/xero-membership-sync.ts', 'Type=="ACCREC"'],
-  ['src/lib/finance-sync-xero-datasets/invoice-helpers.ts', 'Type=="${invoiceType}"'],
-  ['src/lib/xero-deleted-payment-link-backfill.ts', 'Status=="DELETED"'],
-  ['src/lib/xero-cash-credits.ts', 'Status=="AUTHORISED"'],
-  ['src/lib/xero-sync-now.ts', 'Contact.ContactID==Guid("${contactId}")'],
-] as const;
+/** One entry per occurrence: the file, and the clause text as the scan reads it. */
+const INVENTORY: ReadonlyArray<readonly [path: string, clause: string]> = [
+  // The builder itself.
+  ["src/lib/xero-where.ts", '${field}=="${value}"'],
+  // Not exact-value lookups: a fixed or typed constant, or a Guid.
+  ["src/lib/xero-membership-sync.ts", 'Type=="ACCREC"'],
+  ["src/lib/finance-sync-xero-datasets/invoice-helpers.ts", 'Type=="${invoiceType}"'],
+  ["src/lib/xero-deleted-payment-link-backfill.ts", 'Status=="DELETED"'],
+  ["src/lib/xero-cash-credits.ts", 'Status=="AUTHORISED"'],
+  ["src/lib/xero-sync-now.ts", 'Contact.ContactID==Guid("${contactId}")'],
+];
 
-function whereConstructions(source: string, path: string) {
+/** `Field=="` or `Field==Guid("`, at the start of the text or after `AND`, `OR`, `&&` or `||`. */
+const QUOTED_EQUALITY = /(?:^|&&|\|\||\bAND\b|\bOR\b)\s*(?:[\w.]+|\$\{[^}]+\})\s*==\s*(?:"|Guid\(")/;
+
+interface Clause { clause: string; line: number }
+
+/** Every hand-built quoted equality clause in `source`, with an interpolated expression shown as `${…}`. */
+function quotedEqualityClauses(source: string, path: string): Clause[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  const hits: { clause: string; line: number }[] = [];
-  function cooked(node: ts.Expression): string {
-    if (ts.isParenthesizedExpression(node)) return cooked(node.expression);
+  const hits: Clause[] = [];
+  const isConcatenation = (node: ts.Node): node is ts.BinaryExpression =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  /** The text a string, template or concatenation builds; anything else is an interpolation. */
+  function built(node: ts.Expression): string {
+    if (ts.isParenthesizedExpression(node)) return built(node.expression);
     if (ts.isStringLiteralLike(node)) return node.text;
-    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(
-      (span) => '${' + span.expression.getText(file) + '}' + span.literal.text,
-    ).join('');
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      return cooked(node.left) + cooked(node.right);
+    if (ts.isTemplateExpression(node)) {
+      return node.head.text + node.templateSpans.map((span) => "${" + span.expression.getText(file) + "}" + span.literal.text).join("");
     }
-    return '${' + node.getText(file) + '}';
+    if (isConcatenation(node)) return built(node.left) + built(node.right);
+    return "${" + node.getText(file) + "}";
   }
-  function visit(node: ts.Node) {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) ||
-      (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
-      const clause = cooked(node);
-      if (/^(?:[\w.]+|\$\{\w+\})\s*==\s*(?:"|Guid\(")/.test(clause)) {
+  function visit(node: ts.Node): void {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isConcatenation(node)) {
+      const clause = built(node);
+      if (QUOTED_EQUALITY.test(clause)) {
         hits.push({ clause, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1 });
         return;
       }
@@ -44,31 +70,38 @@ function whereConstructions(source: string, path: string) {
   return hits;
 }
 
-it('recognises quoted equality in cooked strings, templates and concatenations', () => {
-  const control = xeroWhereEquals('Reference', 'sample');
+it("reads a hand-built clause out of a string, a template and a concatenation, and nothing else", () => {
+  // The builder's own output is the control: the scan must see exactly what the app sends.
+  const control = xeroWhereEquals("Reference", "sample");
   const source = [
     `const literal = ${JSON.stringify(control)};`,
     'const template = `Reference==\\"${sample}\\"`;',
-    `const joined = 'Reference' + '==' + '"' + sample + '"';`,
-    '// Reference=="comment"', 'const equal = Reference === "value";',
-    `const text = 'a value containing Reference=="not a filter"';`,
-  ].join('\n');
-  expect(whereConstructions(source, 'probe.ts')).toEqual([
-    { clause: control, line: 1 }, { clause: 'Reference=="${sample}"', line: 2 },
-    { clause: 'Reference=="${sample}"', line: 3 },
+    `const joined = 'CreditNoteNumber' + '==' + '"' + sample + '"';`,
+    'const compound = `Date >= DateTime(2026,7,1) AND Reference=="${sample}"`;',
+    '// Reference=="a comment"',
+    'const compared = reference === "value" || reference == "value";',
+    "const bound = `Date >= DateTime(${year},${month},1)`;",
+    `const prose = 'a sentence that quotes Reference=="not a filter"';`,
+  ].join("\n");
+  expect(quotedEqualityClauses(source, "probe.ts")).toEqual([
+    { clause: control, line: 1 },
+    { clause: 'Reference=="${sample}"', line: 2 },
+    { clause: 'CreditNoteNumber=="${sample}"', line: 3 },
+    { clause: 'Date >= DateTime(2026,7,1) AND Reference=="${sample}"', line: 4 },
   ]);
 });
 
-it('keeps Xero equality filters in the exact-match builder or the counted inventory', () => {
-  const remaining = inventory.map(([path, clause]) => ({ path, clause }));
-  const problems: string[] = [];
+it("builds every exact-value Xero filter in src/lib with xeroWhereEquals (INV-SSOT-001)", () => {
+  const unused = INVENTORY.map(([path, clause]) => ({ path, clause }));
+  const handBuilt: string[] = [];
   const repoRoot = process.cwd();
-  for (const path of productionSourceFiles(repoRoot).filter((file) => file.startsWith('src/lib/'))) {
-    for (const { clause, line } of whereConstructions(readFileSync(resolve(repoRoot, path), 'utf8'), path)) {
-      const match = remaining.findIndex((entry) => entry.path === path && entry.clause === clause);
-      if (match === -1) problems.push(`${path}:${line}: INV-SSOT-001: ${clause}`);
-      else remaining.splice(match, 1);
+  for (const path of productionSourceFiles(repoRoot).filter((file) => file.startsWith("src/lib/"))) {
+    for (const { clause, line } of quotedEqualityClauses(readFileSync(resolve(repoRoot, path), "utf8"), path)) {
+      const entry = unused.findIndex((candidate) => candidate.path === path && candidate.clause === clause);
+      if (entry === -1) handBuilt.push(`${path}:${line}: INV-SSOT-001: build this filter with xeroWhereEquals (src/lib/xero-where.ts), not by hand: ${clause}`);
+      else unused.splice(entry, 1);
     }
   }
-  expect({ problems, remaining }).toEqual({ problems: [], remaining: [] });
+  // `unused` names an inventory entry whose clause is gone: remove the entry with it.
+  expect({ handBuilt, unused }).toEqual({ handBuilt: [], unused: [] });
 }, AST_CENSUS_TIMEOUT_MS);
