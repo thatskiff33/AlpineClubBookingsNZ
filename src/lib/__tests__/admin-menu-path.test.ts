@@ -313,7 +313,7 @@ describe("no rendered instruction names an admin page by label and a step", () =
       `const a = "Go to ${hub} → somewhere";`,
       `const a = "Go to ${page} -> somewhere";`,
       `const a = "Go to ${ampersand} → somewhere";`,
-      `<p>Go to ${ampersand.replace("&", "&amp;")} &rarr; somewhere</p>`,
+      `<p>Go to ${ampersand.replaceAll("&", "&amp;")} &rarr; somewhere</p>`,
       `<p>Go to ${page}&#xA0;&rarr; somewhere</p>`,
       `<p>Go to ${page}\n  › somewhere</p>`,
     ]) {
