@@ -126,15 +126,40 @@ describe("database theme app-shell contract", () => {
     );
   });
 
-  it.each(["src/app/(authenticated)/layout.tsx", "src/app/(admin)/layout.tsx"])(
-    "moves keyboard focus to the skip-link target in %s",
+  // Every staff and member layout draws the one skip link and moves keyboard
+  // focus into its `<main>` (ALP-897: /finance had neither).
+  it.each([
+    "src/app/(authenticated)/layout.tsx",
+    "src/app/(admin)/layout.tsx",
+    "src/app/(finance)/finance/layout.tsx",
+  ])("moves keyboard focus to the skip-link target in %s", (path) => {
+    const layout = readRepoFile(path);
+
+    expect(layout).toContain("<SkipToMainLink />");
+    expect(layout).toMatch(/<main\s+[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+    // One landmark target per page: no second element takes the id.
+    expect(layout.match(/id="main-content"/g)).toHaveLength(1);
+  });
+
+  it.each(["src/app/(public)/layout.tsx", "src/components/website/website-chrome.tsx"])(
+    "draws the skip link and its target in %s",
     (path) => {
       const layout = readRepoFile(path);
 
-      expect(layout).toContain('href="#main-content"');
-      expect(layout).toMatch(/<main\s+[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+      expect(layout).toContain("<SkipToMainLink />");
+      expect(layout).toMatch(/<main\s+[^>]*id="main-content"/);
     },
   );
+
+  it("keeps the skip link's markup in one component, not copied into a layout", () => {
+    const drawn = listSourceFiles("src").filter(
+      (file) =>
+        !file.includes("__tests__") &&
+        readRepoFile(file).includes("Skip to main content"),
+    );
+
+    expect(drawn).toEqual(["src/components/skip-to-main-link.tsx"]);
+  }, CENSUS_TIMEOUT_MS);
 
   it("keeps the shared error Alert on the AA danger pair", () => {
     const alert = readRepoFile("src/components/ui/alert.tsx");
