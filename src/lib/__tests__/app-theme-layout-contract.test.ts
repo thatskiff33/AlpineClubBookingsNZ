@@ -155,13 +155,15 @@ describe("database theme app-shell contract", () => {
   // `mains` is every `<main>` the file draws. The website chrome has a second
   // one, in its pre-setup holding screen, which draws no link and is not a
   // skip target.
-  it.each([
+  const SKIP_LINK_LAYOUTS = [
     { path: "src/app/(authenticated)/layout.tsx", topBar: "<NavBar", mains: 1 },
     { path: "src/app/(admin)/layout.tsx", topBar: "<NavBar", mains: 1 },
     { path: "src/app/(finance)/finance/layout.tsx", topBar: "<NavBar", mains: 1 },
     { path: "src/app/(public)/layout.tsx", topBar: "<WebsiteHeader", mains: 1 },
     { path: "src/components/website/website-chrome.tsx", topBar: "<WebsiteHeader", mains: 2 },
-  ])("moves keyboard focus to the skip-link target in $path", ({ path, topBar, mains }) => {
+  ];
+
+  it.each(SKIP_LINK_LAYOUTS)("moves keyboard focus to the skip-link target in $path", ({ path, topBar, mains }) => {
     const layout = skipLinkLayout(path);
 
     expect(layout.link).toBeGreaterThanOrEqual(0);
@@ -174,6 +176,18 @@ describe("database theme app-shell contract", () => {
     expect(layout.targets).toHaveLength(1);
     expect(layout.targets[0]).toContain("tabIndex={-1}");
   });
+
+  // The table above is every file that draws the link: a new layout that adds
+  // it must be added there, and so held to the same rule.
+  it("holds every file that draws the skip link to the rule above", () => {
+    const drawing = listSourceFiles("src").filter(
+      (file) =>
+        !file.includes("__tests__") &&
+        stripComments(readRepoFile(file)).includes("<SkipToMainLink"),
+    );
+
+    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
+  }, CENSUS_TIMEOUT_MS);
 
   it("keeps the skip link's markup in one component, not copied into a layout", () => {
     const drawn = listSourceFiles("src").filter(
