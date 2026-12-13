@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -713,7 +714,7 @@ describe("setup-readiness", () => {
     const report = renderSetupCheckReport(readiness);
 
     expect(report).toContain(
-      "reconnect Xero from the in-app setup (Admin > Xero > Setup)",
+      `reconnect Xero from the in-app setup (${adminMenuPath("xero-setup")})`,
     );
     expect(report).toContain("Stored Xero tokens no longer decrypt");
     // Must NOT read as connected/complete over dead tokens.

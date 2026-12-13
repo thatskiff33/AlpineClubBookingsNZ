@@ -318,14 +318,17 @@ export async function assertByHandReviewRefundWithinUnpromisedCash(
 }
 
 /**
- * #3949 (`INV-PAY-137`): an edit's or an approved appeal's hand-back on a
- * joiner's booking the organiser paid for by internet banking completes onto
- * the child's mirror (`group-settlement-mirror-hand-back.ts`), which no
+ * #3949 (`INV-PAY-137`): a hand-back on a joiner's booking the organiser paid
+ * for by internet banking (an edit's, an approved appeal's, a refund-direction
+ * review's, or the joiner's own cancellation's) completes onto the child's
+ * mirror (`group-settlement-mirror-hand-back.ts`), which no
  * `PaymentTransaction` backs, so the ledger cap inside
  * `applyLocalRefundAllocation` cannot guard it. This is its cap, before the
  * claim and under the completion's `lock(1)` and the Payment row: what the
  * child's payment still holds, less every OTHER open edit or appeal hand-back
- * on it (this task's own amount is the one being settled).
+ * on it (this task's own amount is the one being settled). A cancellation's own
+ * open task is not netted here: it was netted when each refund was sized
+ * (`INV-PAY-117` for the cancel after an edit, `INV-PAY-118` for an appeal).
  */
 export async function assertGroupMirrorHandBackWithinUnpromisedCash(
   db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment">,

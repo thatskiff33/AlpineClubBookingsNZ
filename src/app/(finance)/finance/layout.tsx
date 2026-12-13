@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { AppProviders } from "@/components/app-providers";
 import { Badge } from "@/components/ui/badge";
 import { NavBar } from "@/components/nav-bar";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { ReportIssueWidget } from "@/components/report-issue-widget";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
 import { HelpWidgetAdmin } from "@/components/help-widget/help-widget-admin";
@@ -81,6 +82,7 @@ export default async function FinanceLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
+        <SkipToMainLink />
         <NavBar
           features={effectiveModules}
           user={{
@@ -109,7 +111,11 @@ export default async function FinanceLayout({
           isFullAdmin={showingAsFullAdmin}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
         />
-        <main className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+        >
           {ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? (
             <AdminPreviewBar
               options={previewOptions}

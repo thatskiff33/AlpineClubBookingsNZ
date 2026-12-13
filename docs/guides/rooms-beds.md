@@ -116,7 +116,7 @@ looking at.
      anything about the club's settings.
    - If somebody switches **Bed Allocation** off while you have the page open,
      the card says the module is switched off and that someone who can manage
-     Feature modules can turn it on.
+     the Modules page can turn it on.
    - If the reply cannot be read at all — a gateway error page rather than an
      answer from the club system — the card falls back to "Failed to save
      allocation preferences" rather than showing raw technical output.

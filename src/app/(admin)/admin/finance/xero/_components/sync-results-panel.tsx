@@ -1,5 +1,6 @@
 "use client"
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { buildXeroContactUrl } from "@/lib/xero-links"
@@ -164,7 +165,7 @@ export function SyncResultsPanel({
                   ) : null}
                   {syncResult.keptExistingAssignments.some((kept) => !kept.sameType) ? (
                     <p className="ml-4 text-xs text-muted-foreground">
-                      To change a member kept on a different type, use Members → bulk membership type.
+                      To change a member kept on a different type, use Set Membership Type on {adminMenuPath("members")}.
                     </p>
                   ) : null}
                 </div>

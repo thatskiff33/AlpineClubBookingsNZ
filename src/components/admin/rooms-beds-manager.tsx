@@ -1492,7 +1492,7 @@ export function RoomsBedsManager({
       ) : null}
 
       {/*
-        #2937: allocation preferences live HERE — Bookings Setup -> Rooms & Beds
+        #2937: allocation preferences live HERE, on the Rooms & Beds page
         — rather than on the daily Bed Allocation board, beside the rooms and
         beds the preferences order guests into. Deliberately OUTSIDE the
         `lodgeScopeReady` gate above, so the panel states its own per-scope

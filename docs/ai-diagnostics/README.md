@@ -660,7 +660,7 @@ module is off. The card has five outcomes and none of them is silence:
 
 | situation | what the operator is told |
 |---|---|
-| module off | the budget cannot be read or changed, with a link to Feature modules |
+| module off | the budget cannot be read or changed, with a link to the Modules page |
 | module flag **unreadable** (`null`, #2803) | it could not be *established* — explicitly not the same as off, and explicitly do not go and switch the module on |
 | no `support:view` | the budget is not shown to your role, and who can see it |
 | `support:view` only | the figure, read-only, with the standard view-only reason |

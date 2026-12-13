@@ -9,6 +9,7 @@
  * product (`INV-CONFIG-001`). The caller resolves the zone and passes it in;
  * this module states no zone of its own.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { BOOKING_MONEY_CENSUS_CRON_SCHEDULE, BOOKING_MONEY_CENSUS_JOB_NAME } from "@/lib/booking-money-census-job";
 import { FINANCE_SYNC_CRON_JOB_NAME, FINANCE_SYNC_CRON_SCHEDULE } from "@/lib/finance-sync-cron-config";
 import {
@@ -568,8 +569,8 @@ export function getAdminCronJobDefinitions(
       defineCronJob({ jobName, label, schedule: "30 3 * * *", timezone: clubTimeZone,
         expectedLocalTime: `03:30 daily in ${clubTimeZone}`, staleAfterMinutes: DAILY_STALE_AFTER_MINUTES,
         note: jobName === BOOKING_DIETARY_CLEAR_JOB_NAME
-          ? `Ships on: clears stay dietary notes ${DEFAULT_PRIVACY_RETENTION_SETTINGS.bookingDietaryRetentionDays} days after the stay by default. Configure in Admin → Privacy retention; switched off it records SKIPPED.`
-          : "Ships off. Review Admin → Privacy retention before enabling; disabled jobs record SKIPPED.",
+          ? `Ships on: clears stay dietary notes ${DEFAULT_PRIVACY_RETENTION_SETTINGS.bookingDietaryRetentionDays} days after the stay by default. Configure in ${adminMenuPath("privacy-retention")}; switched off it records SKIPPED.`
+          : `Ships off. Review ${adminMenuPath("privacy-retention")} before enabling; disabled jobs record SKIPPED.`,
       }, globalDisabledReason)),
     defineCronJob(
       {

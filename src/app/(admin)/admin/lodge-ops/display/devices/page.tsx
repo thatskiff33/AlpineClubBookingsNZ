@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useCallback, useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -292,8 +293,7 @@ export default function AdminDisplayDevicesPage() {
             Settings location at the new home. */}
         <p className="text-muted-foreground mt-2 text-sm">
           Per-lodge display values (guest name granularity, committee notice,
-          and {"{{config:key}}"} values) are edited on each lodge — Admin →
-          Lodges.
+          and {"{{config:key}}"} values) are edited on each lodge — {adminMenuPath("lodges")}.
         </p>
       </div>
 

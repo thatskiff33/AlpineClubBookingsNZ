@@ -6,13 +6,44 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+// The three writers a raise hands on to once the task exists. Each is proved in
+// its own suite; here only WHAT the raise hands them is pinned (#5290, #4516).
+const handOn = vi.hoisted(() => ({
+  postHandBackObligation: vi.fn(async () => undefined),
+  bindOrganiserExtraRefundToHandBack: vi.fn(async () => false),
+  seedUnevidencedCardCapture: vi.fn(async () => null),
+}));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  postHandBackObligation: handOn.postHandBackObligation,
+}));
+vi.mock("@/lib/organiser-extra-netting", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/organiser-extra-netting")),
+  bindOrganiserExtraRefundToHandBack: handOn.bindOrganiserExtraRefundToHandBack,
+}));
+vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/payment-transactions")),
+  seedUnevidencedCardCapture: handOn.seedUnevidencedCardCapture,
+}));
+
+import { honourSelect } from "@/lib/__tests__/helpers/prisma-mocks";
+import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
+  assertByHandReviewRefundWithinUnpromisedCash,
+  assertGroupMirrorHandBackWithinUnpromisedCash,
   editRefundBankTransferPayee,
   editRefundGoesBackByHand,
   raiseEditRefundHandBackIfOwed,
   raiseRefundRequestHandBack,
+  refundableCashNetOfOpenHandBacks,
 } from "@/lib/edit-refund-hand-back";
+import {
+  GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
+} from "@/lib/edit-financial-review-refund-refusals";
 import { GROUP_CANCEL_IN_PROGRESS_RAISE_MESSAGE } from "@/lib/group-cancel-in-progress";
+import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import {
   EDIT_REFUND_HAND_BACK_KEY_PREFIX,
   editRefundHandBackOccurrenceKey,
@@ -20,11 +51,96 @@ import {
   NOT_NON_CANCELLATION_HAND_BACK_WHERE,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { bookingModifiedRefundSentence } from "@/lib/booking-modified-email-copy";
-import { disputedEditRefundHandBackReason, DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE } from "@/lib/manual-refund-task-copy";
+import { disputedEditRefundHandBackReason, DISPUTED_HAND_BACK_LOSS_ON_ANOTHER_REFUND, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_WAIT_FOR_OPEN_DISPUTE, editRefundHandBackReason, refundRequestHandBackReason } from "@/lib/manual-refund-task-copy";
 
 function tx() {
   return { manualRefundTask: { createMany: vi.fn(async () => ({ count: 1 })), findUniqueOrThrow: vi.fn(async () => ({ id: "handback" })) }, xeroSyncOperation: { findMany: vi.fn(async () => []) } };
 }
+
+type Row = Record<string, unknown>;
+
+/** The first row a `where` selects, shaped by the query's `select` as the client would return it. */
+function findRow(rows: readonly Row[], model: "Booking" | "Payment" | "ManualRefundTask") {
+  return vi.fn(honourSelect(async (args) => rows.find((row) => matchesWhere(row, (args as { where?: Row } | undefined)?.where)) ?? null, model));
+}
+
+/**
+ * A hand-back table that keeps the unique occurrence key: `createMany` skips a
+ * key already taken (ON CONFLICT DO NOTHING), and the read finds the row by its
+ * key and returns only the columns it selected. It starts with another edit's
+ * hand-back on the same booking, so a read that lost its key finds the wrong row.
+ */
+function handBackStore(seed: Row[] = []) {
+  const tasks: Row[] = [
+    { id: "task-other", occurrenceKey: "edit-refund-hand-back:mod-0", amountCents: 1234, paymentId: "pay-1" },
+    ...seed,
+  ];
+  const read = findRow(tasks, "ManualRefundTask");
+  return {
+    tasks,
+    manualRefundTask: {
+      createMany: vi.fn(async ({ data }: { data: Row[]; skipDuplicates: boolean }) => {
+        let count = 0;
+        for (const row of data) {
+          if (tasks.some((task) => task.occurrenceKey === row.occurrenceKey)) continue;
+          tasks.push({ id: `task-${tasks.length}`, ...row });
+          count += 1;
+        }
+        return { count };
+      }),
+      findUniqueOrThrow: vi.fn(async (args: unknown) => {
+        const row = await read(args as never);
+        if (!row) throw new Error("No ManualRefundTask found");
+        return row;
+      }),
+    },
+    // The organiser's group cancel is not under way: the child is live and so is its group.
+    booking: {
+      findUnique: findRow([{ id: "child-1", status: "PAID", parentBookingId: "organiser-1" }], "Booking"),
+      findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
+    },
+    groupBooking: { findUnique: vi.fn(async () => ({ status: "OPEN" })) },
+  };
+}
+
+/**
+ * The reads a dispute-held raise makes, each answering by its `where` and
+ * shaped by its `select`: the payment (another payment comes first), the
+ * payment's captured transactions, and the disputes on any intent. pay-1's
+ * disputes sit on its own intent, its top-up's and a transaction's; pay-0's
+ * disputes (its own intent's and its transaction's) and a WON one on pay-1
+ * hold nothing for this edit.
+ */
+function disputeReads() {
+  const transactions: Row[] = [
+    { paymentId: "pay-0", stripePaymentIntentId: "pi_other_txn" },
+    { paymentId: "pay-1", stripePaymentIntentId: "pi_txn" },
+    { paymentId: "pay-1", stripePaymentIntentId: null },
+  ];
+  const disputes: Row[] = [
+    { stripeDisputeId: "dp_other", stripePaymentIntentId: "pi_other", status: "LOST", amountCents: 900 },
+    { stripeDisputeId: "dp_main", stripePaymentIntentId: "pi_main", status: "LOST", amountCents: 3000 },
+    { stripeDisputeId: "dp_won", stripePaymentIntentId: "pi_main", status: "WON", amountCents: 500 },
+    { stripeDisputeId: "dp_extra", stripePaymentIntentId: "pi_extra", status: "OPEN", amountCents: 2000 },
+    { stripeDisputeId: "dp_txn", stripePaymentIntentId: "pi_txn", status: "LOST", amountCents: 1000 },
+    { stripeDisputeId: "dp_other_txn", stripePaymentIntentId: "pi_other_txn", status: "LOST", amountCents: 800 },
+  ];
+  const payments = [
+    { id: "pay-0", stripePaymentIntentId: "pi_other", additionalPaymentIntentId: null },
+    { id: "pay-1", stripePaymentIntentId: "pi_main", additionalPaymentIntentId: "pi_extra" },
+  ];
+  const where = (rows: Row[]) => vi.fn(honourSelect(async (args) => rows.filter((row) => matchesWhere(row, (args as { where?: Row }).where))));
+  return {
+    payment: { findUniqueOrThrow: findRow(payments, "Payment") },
+    paymentTransaction: { findMany: where(transactions) },
+    stripeDispute: { findMany: where(disputes) },
+  };
+}
+
+const JOURNAL = { journal: "edit-1" } as never;
+const MEMBER_PAID = { organiserSettled: false, parentBookingId: null, payment: null };
+const ORGANISER_PAID_BY_BANK = { organiserSettled: true, parentBookingId: "organiser-1", payment: { source: "INTERNET_BANKING" } };
+const BANK_REDUCTION = { refundAmountCents: 6000, hasSucceededPayment: false, refundHeldForDispute: false };
 
 describe("which edit refunds go back by hand (D-3813-6)", () => {
   it("a refund not captured through Stripe does; a card refund, credit, or nothing does not", () => {
@@ -66,6 +182,7 @@ describe("raising the edit's refund hand-back", () => {
       }),
     ]);
     expect(String(data[0]!.reason).length).toBeLessThanOrEqual(500);
+    expect(data[0]!.reason).toBe(editRefundHandBackReason({ bookingId: "booking-1", editLabel: "date change", payee: "member" }));
   });
 
   it("raises nothing for a card refund, a zero refund or a booking with no payment row", async () => {
@@ -86,6 +203,144 @@ describe("raising the edit's refund hand-back", () => {
       expect(raised).toBe(false);
       expect(store.manualRefundTask.createMany).not.toHaveBeenCalled();
     }
+  });
+
+  it("cuts a reason longer than the column to the column's width, and an appeal's too", async () => {
+    const editLabel = "x".repeat(600);
+    const edit = handBackStore();
+    await raiseEditRefundHandBackIfOwed(edit as never, {
+      bookingId: "booking-1", paymentId: "pay-1", bookingModificationId: "mod-1", adjusted: BANK_REDUCTION, editLabel, booking: MEMBER_PAID,
+    });
+    expect(edit.tasks.at(-1)!.reason).toBe(editRefundHandBackReason({ bookingId: "booking-1", editLabel, payee: "member" }).slice(0, MANUAL_REFUND_TASK_REASON_MAX));
+    expect(edit.tasks.at(-1)!.reason).toHaveLength(MANUAL_REFUND_TASK_REASON_MAX);
+    const bookingId = "b".repeat(600);
+    const appeal = handBackStore();
+    await raiseRefundRequestHandBack(appeal as never, { bookingId, paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 2500, booking: MEMBER_PAID });
+    expect(appeal.tasks.at(-1)!.reason).toBe(refundRequestHandBackReason({ bookingId, payee: "member" }).slice(0, MANUAL_REFUND_TASK_REASON_MAX));
+    expect(appeal.tasks.at(-1)!.reason).toHaveLength(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+});
+
+/*
+  #4516 (M4d) and #5290: once the task exists, the raise hands it on. With the
+  journal, the task's refund debt (R05) posts for the amount the task holds;
+  a member's own bank reduction also seeds the card money Stripe has no record
+  of; an organiser's binds the organiser's waiting refund note to the task.
+  Without the journal, a member's raise reads nothing back.
+*/
+describe("what an edit's hand-back hands on once raised", () => {
+  const editRaise = (store: ReturnType<typeof handBackStore>, overrides: Partial<Parameters<typeof raiseEditRefundHandBackIfOwed>[1]> = {}) =>
+    raiseEditRefundHandBackIfOwed(store as never, {
+      bookingId: "booking-1", paymentId: "pay-1", bookingModificationId: "mod-1", adjusted: BANK_REDUCTION, editLabel: "date change", booking: MEMBER_PAID,
+      ...overrides,
+    });
+
+  it("a member's, with the journal: posts the task's refund debt for its amount and seeds the unevidenced card capture", async () => {
+    const store = handBackStore();
+    await expect(editRaise(store, { journal: JOURNAL, actorMemberId: "officer-1" })).resolves.toBe(true);
+    const raisedId = store.tasks.at(-1)!.id;
+    expect(raisedId).toBe("task-1");
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, {
+      bookingId: "booking-1", taskId: "task-1", amountCents: 6000, origin: "APP", actorMemberId: "officer-1", debtorRead: "booking-row",
+    });
+    expect(handOn.seedUnevidencedCardCapture).toHaveBeenCalledTimes(1);
+    expect(handOn.seedUnevidencedCardCapture).toHaveBeenCalledWith(store, JOURNAL, "pay-1");
+    expect(handOn.bindOrganiserExtraRefundToHandBack).not.toHaveBeenCalled();
+  });
+
+  it("names no actor as null", async () => {
+    const store = handBackStore();
+    await editRaise(store, { journal: JOURNAL });
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ actorMemberId: null }));
+  });
+
+  it("a member's, without the journal: reads nothing back, posts nothing, seeds nothing", async () => {
+    const store = handBackStore();
+    await expect(editRaise(store)).resolves.toBe(true);
+    expect(store.manualRefundTask.createMany).toHaveBeenCalledTimes(1);
+    expect(store.manualRefundTask.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+    expect(handOn.seedUnevidencedCardCapture).not.toHaveBeenCalled();
+    expect(handOn.bindOrganiserExtraRefundToHandBack).not.toHaveBeenCalled();
+  });
+
+  it("an organiser's, without the journal: binds the organiser's refund to the task, and posts and seeds nothing", async () => {
+    const store = handBackStore();
+    await expect(editRaise(store, { bookingId: "child-1", booking: ORGANISER_PAID_BY_BANK })).resolves.toBe(true);
+    expect(handOn.bindOrganiserExtraRefundToHandBack).toHaveBeenCalledTimes(1);
+    expect(handOn.bindOrganiserExtraRefundToHandBack).toHaveBeenCalledWith(store, { bookingId: "child-1", handBackTaskId: "task-1" });
+    expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+    expect(handOn.seedUnevidencedCardCapture).not.toHaveBeenCalled();
+  });
+
+  it("an organiser's, with the journal: binds and posts, but seeds no card capture (the organiser's money, not the member's card)", async () => {
+    const store = handBackStore();
+    await expect(editRaise(store, { bookingId: "child-1", booking: ORGANISER_PAID_BY_BANK, journal: JOURNAL })).resolves.toBe(true);
+    expect(handOn.bindOrganiserExtraRefundToHandBack).toHaveBeenCalledWith(store, { bookingId: "child-1", handBackTaskId: "task-1" });
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ bookingId: "child-1", taskId: "task-1", amountCents: 6000 }));
+    expect(handOn.seedUnevidencedCardCapture).not.toHaveBeenCalled();
+  });
+
+  it("a dispute-held one, with the journal: posts, but seeds no capture (a card refund is held, not missing)", async () => {
+    const store = { ...handBackStore(), ...disputeReads() };
+    await expect(editRaise(store as never, { adjusted: { refundAmountCents: 6000, hasSucceededPayment: true, refundHeldForDispute: true }, journal: JOURNAL })).resolves.toBe(true);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.seedUnevidencedCardCapture).not.toHaveBeenCalled();
+  });
+
+  it("a replay over a task with no amount posts no debt", async () => {
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "edit-refund-hand-back:mod-1", amountCents: null, paymentId: "pay-1" }]);
+    await expect(editRaise(store, { journal: JOURNAL })).resolves.toBe(true);
+    expect(store.tasks).toHaveLength(2);
+    expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+  });
+
+  it("a replay posts the amount the task holds, not the amount this raise asked for", async () => {
+    // The task was raised earlier for 4000; this raise of 6000 adds no second task, and the debt is the task's.
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "edit-refund-hand-back:mod-1", amountCents: 4000, paymentId: "pay-1" }]);
+    await expect(editRaise(store, { journal: JOURNAL })).resolves.toBe(true);
+    expect(store.tasks).toHaveLength(2);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ taskId: "task-old", amountCents: 4000 }));
+  });
+});
+
+describe("what an appeal's hand-back hands on once raised (#4516)", () => {
+  const appealRaise = (store: ReturnType<typeof handBackStore>, journal: typeof JOURNAL | null, actorMemberId?: string) =>
+    raiseRefundRequestHandBack(store as never, { bookingId: "booking-1", paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 2500, booking: MEMBER_PAID, journal, actorMemberId });
+
+  it("with the journal: posts the task's refund debt as an officer's concession, for the amount the task holds", async () => {
+    const store = handBackStore();
+    await expect(appealRaise(store, JOURNAL, "officer-1")).resolves.toBe(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, {
+      bookingId: "booking-1", taskId: "task-1", amountCents: 2500, origin: "OFFICER", actorMemberId: "officer-1", debtorRead: "booking-row", concession: true,
+    });
+    await appealRaise(handBackStore(), JOURNAL);
+    expect(handOn.postHandBackObligation).toHaveBeenLastCalledWith(expect.anything(), JOURNAL, expect.objectContaining({ actorMemberId: null }));
+  });
+
+  it("without the journal: reads nothing back and posts nothing", async () => {
+    const store = handBackStore();
+    await expect(appealRaise(store, null)).resolves.toBe(1);
+    expect(store.manualRefundTask.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+  });
+
+  it("a replay over a task with no amount posts no debt and reports nothing raised", async () => {
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: null, paymentId: "pay-1" }]);
+    await expect(appealRaise(store, JOURNAL)).resolves.toBe(0);
+    expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+  });
+
+  it("a replay posts the amount the task holds, not the amount this raise asked for, and reports nothing raised", async () => {
+    // The task was raised earlier for 1800; this raise of 2500 adds no second task, and the debt is the task's.
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 1800, paymentId: "pay-1" }]);
+    await expect(appealRaise(store, JOURNAL)).resolves.toBe(0);
+    expect(store.tasks).toHaveLength(2);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ taskId: "task-old", amountCents: 1800 }));
   });
 });
 
@@ -140,17 +395,30 @@ describe("#5061 follow-up: a disputed card refund is handed back by hand", () =>
     expect(String(data[0]!.reason)).toContain("dp_1");
     expect(String(data[0]!.reason)).toContain("date change");
   });
+
+  it("the reason names every dispute holding this payment's captures - its own intent's, its top-up's and a transaction's - and no other's", async () => {
+    const store = { ...handBackStore(), ...disputeReads() };
+    await raiseEditRefundHandBackIfOwed(store as never, {
+      bookingId: "booking-1", paymentId: "pay-1", bookingModificationId: "mod-1", adjusted: DISPUTED, editLabel: "date change", booking: MEMBER_PAID,
+    });
+    const named = [
+      { stripeDisputeId: "dp_main", status: "LOST" as const },
+      { stripeDisputeId: "dp_extra", status: "OPEN" as const },
+      { stripeDisputeId: "dp_txn", status: "LOST" as const },
+    ];
+    expect(store.tasks.at(-1)!.reason).toBe(disputedEditRefundHandBackReason({ bookingId: "booking-1", editLabel: "date change", disputes: named }));
+  });
 });
 
 describe("#3949 review round 4: no refund to the organiser is raised while the group cancel is part-way through", () => {
-  const ORGANISER_PAID = { organiserSettled: true, parentBookingId: "organiser-1", payment: { source: "INTERNET_BANKING" } };
   function groupTx(childStatus: string, groupStatus: string) {
     return {
       ...tx(),
       booking: {
-        findUnique: vi.fn(async () => ({ status: childStatus, parentBookingId: "organiser-1" })),
+        // Read by id and shaped by its select; another booking comes first, so a read that lost its key finds the wrong one.
+        findUnique: findRow([{ id: "other-1", status: "PAID", parentBookingId: null }, { id: "child-1", status: childStatus, parentBookingId: "organiser-1" }], "Booking"),
         // #5290 review: an appeal's raise records whether a card could carry it (`bookingNoCardRefundAtRaiseContext`).
-        findUniqueOrThrow: vi.fn(async () => ({ ...ORGANISER_PAID, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
+        findUniqueOrThrow: vi.fn(async () => ({ ...ORGANISER_PAID_BY_BANK, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
       },
       groupBooking: { findUnique: vi.fn(async () => ({ status: groupStatus })) },
     };
@@ -158,10 +426,10 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
   const editRaise = (store: ReturnType<typeof groupTx>) =>
     raiseEditRefundHandBackIfOwed(store as never, {
       bookingId: "child-1", paymentId: "pay-1", bookingModificationId: "mod-1",
-      adjusted: { refundAmountCents: 10_000, hasSucceededPayment: false, refundHeldForDispute: false }, editLabel: "date change", booking: ORGANISER_PAID,
+      adjusted: { refundAmountCents: 10_000, hasSucceededPayment: false, refundHeldForDispute: false }, editLabel: "date change", booking: ORGANISER_PAID_BY_BANK,
     });
   const appealRaise = (store: ReturnType<typeof groupTx>) =>
-    raiseRefundRequestHandBack(store as never, { bookingId: "child-1", paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 10_000, booking: ORGANISER_PAID });
+    raiseRefundRequestHandBack(store as never, { bookingId: "child-1", paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 10_000, booking: ORGANISER_PAID_BY_BANK });
 
   it("an edit's and an appeal's are refused (409) while the group is CANCELLED and the child not yet claimed; nothing is raised", async () => {
     for (const raise of [editRaise, appealRaise]) {
@@ -179,6 +447,78 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
         expect(store.manualRefundTask.createMany).toHaveBeenCalledTimes(1);
       }
     }
+  });
+});
+
+/*
+  #3827 (`INV-PAY-117`) and #3949 (`INV-PAY-137`): what a refund sent by hand may
+  still promise is the payment's refundable cash less the edit and appeal
+  hand-backs still open on it. Each read answers by its `where` and returns only
+  the columns it selected, so a query that loses a key or a column changes the cap.
+*/
+describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
+  // pay-1: $300 captured, $50 already refunded, so $250 refundable. Another payment comes first.
+  const payments: Row[] = [
+    { id: "pay-2", status: "SUCCEEDED", amountCents: 90000, refundedAmountCents: 0 },
+    { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 5000 },
+  ];
+  // Netted on pay-1: an open edit hand-back ($100) and an open appeal hand-back ($60), so $90 is unpromised.
+  // Not netted: the cancellation's own (keyless), a dismissed edit's, and one on pay-2.
+  const handBack = { kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", paymentId: "pay-1" };
+  const tasks: Row[] = [
+    { ...handBack, id: "task-edit", occurrenceKey: "edit-refund-hand-back:mod-1", amountCents: 10000 },
+    { ...handBack, id: "task-appeal", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 6000 },
+    { ...handBack, id: "task-cancel", occurrenceKey: null, amountCents: 4000 },
+    { ...handBack, id: "task-dismissed", status: "DISMISSED", occurrenceKey: "edit-refund-hand-back:mod-0", amountCents: 3000 },
+    { ...handBack, id: "task-elsewhere", paymentId: "pay-2", occurrenceKey: "edit-refund-hand-back:mod-9", amountCents: 7000 },
+  ];
+  function capStore(rows: Row[] = payments) {
+    return {
+      payment: { findUnique: findRow(rows, "Payment") },
+      manualRefundTask: {
+        // Sums only what `_sum` asks for, as the client does.
+        aggregate: vi.fn(async ({ where, _sum }: { where: Row; _sum: { amountCents?: boolean } }) => {
+          const matched = tasks.filter((task) => matchesWhere(task, where));
+          if (_sum.amountCents !== true) return { _sum: {} };
+          return { _sum: { amountCents: matched.length === 0 ? null : matched.reduce((sum, task) => sum + Number(task.amountCents ?? 0), 0) } };
+        }),
+      },
+    };
+  }
+
+  it("an edit review refunded by hand may take the unpromised cash to the cent, and not a cent more", async () => {
+    await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore() as never, "pay-1", 9000)).resolves.toBeUndefined();
+    const refused = assertByHandReviewRefundWithinUnpromisedCash(capStore() as never, "pay-1", 9001);
+    await expect(refused).rejects.toBeInstanceOf(ManualBookingPaymentError);
+    await expect(refused).rejects.toMatchObject({ status: 400, message: REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE });
+  });
+
+  it("a payment with nothing captured caps it at nothing", async () => {
+    const pending = payments.map((row) => (row.id === "pay-1" ? { ...row, status: "PENDING" } : row));
+    await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(pending) as never, "pay-1", 1)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("a group mirror's hand-back nets every OTHER open edit or appeal hand-back on the child's payment, never its own or the cancellation's", async () => {
+    // Completing the $60 appeal hand-back: $250 less the other open one ($100) leaves $150 for it.
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15000 })).resolves.toBeUndefined();
+    const refused = assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15001 });
+    await expect(refused).rejects.toBeInstanceOf(ManualBookingPaymentError);
+    await expect(refused).rejects.toMatchObject({ status: 400, message: GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE });
+    // Completing the $100 edit hand-back: the other open one is the $60 appeal, so $190 is left for it.
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-edit", amountCents: 19000 })).resolves.toBeUndefined();
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-edit", amountCents: 19001 })).rejects.toMatchObject({ status: 400 });
+    // Completing the cancellation's own hand-back: both the edit and the appeal are netted, so $90 is left for it.
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9000 })).resolves.toBeUndefined();
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9001 })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("the advisory figure reads no hand-backs when nothing is left to refund", async () => {
+    for (const payment of [null, { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 30000 }, { id: "pay-1", status: "PENDING", amountCents: 30000, refundedAmountCents: 0 }]) {
+      const store = capStore();
+      await expect(refundableCashNetOfOpenHandBacks(store as never, payment as never)).resolves.toBe(0);
+      expect(store.manualRefundTask.aggregate).not.toHaveBeenCalled();
+    }
+    await expect(refundableCashNetOfOpenHandBacks(capStore() as never, payments[1] as never)).resolves.toBe(9000);
   });
 });
 
