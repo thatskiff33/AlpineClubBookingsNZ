@@ -1326,7 +1326,7 @@ function buildFeatureFlagCheck(
       required: false,
       message: adminChecked
         ? "Admin Modules activation was checked."
-        : "Review optional module activation on the admin Modules page.",
+        : `Review optional module activation at ${adminMenuPath("modules")}.`,
       details: adminDetails,
     },
     progress,
@@ -1939,7 +1939,7 @@ function buildFinanceDashboardCheck(
           ? "Finance dashboard is enabled; Xero connection state was not checked."
           : operationalConnected
             ? "Finance dashboard is ready and the shared Xero connection is active."
-            : "Finance dashboard is enabled; connect Xero from the admin Xero page so finance sync can run.",
+            : `Finance dashboard is enabled; connect Xero at ${adminMenuPath("xero")} so finance sync can run.`,
       details: [
         formatModuleActivationDetail(db, moduleState.adminEnabled),
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
@@ -1948,7 +1948,7 @@ function buildFinanceDashboardCheck(
           ? "Database connection state not checked."
           : operationalConnected
             ? "Operational Xero is connected; run a finance sync to load reporting data."
-            : "No active Xero token found. Connect Xero from the admin Xero page.",
+            : `No active Xero token found. Connect Xero at ${adminMenuPath("xero")}.`,
       ],
       href: "/finance",
     },

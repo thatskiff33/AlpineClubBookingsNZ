@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action";
 import { MODULE_DISABLED_ERROR_CODE } from "@/lib/api-error-message";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import {
   ALLOCATION_PREFERENCES_MODULE_OFF_REASON,
   ALLOCATION_PREFERENCES_NOT_FOUND_REASON,
@@ -690,8 +691,8 @@ describe("AllocationPreferencesSection", () => {
    * `diagnostics-readiness-tiers.ts`; this pins that this card follows it.
    */
   it("names who can switch the module on, rather than ordering the reader to", () => {
-    expect(ALLOCATION_PREFERENCES_MODULE_OFF_REASON).toMatch(
-      /Someone who can manage Feature modules can turn it on/,
+    expect(ALLOCATION_PREFERENCES_MODULE_OFF_REASON).toContain(
+      `Someone who can manage the ${adminPageLabelById("modules")} page can turn it on`,
     );
     expect(ALLOCATION_PREFERENCES_MODULE_OFF_REASON).not.toMatch(/first\.$/);
   });

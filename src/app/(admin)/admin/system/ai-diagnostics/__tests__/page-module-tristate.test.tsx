@@ -33,6 +33,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import type { DiagnosticsReadiness } from "@/lib/ai-diagnostics-config";
 
 const mocks = vi.hoisted(() => ({
@@ -113,7 +114,7 @@ describe("an unreadable module flag (#2803)", () => {
   it("does not send the operator to switch on a module", async () => {
     await renderPage(null);
     // The old markup's exact offer. It was wrong 100% of the times it appeared.
-    expect(screen.queryByText("Open Feature modules")).toBeNull();
+    expect(screen.queryByText(`Open ${adminPageLabelById("modules")}`)).toBeNull();
     expect(
       screen.getByText(/could not be established/).textContent,
     ).toContain("switching it on will not help");

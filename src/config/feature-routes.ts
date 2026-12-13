@@ -16,7 +16,7 @@ interface FeatureRouteRule {
    * There is exactly one legitimate shape for this: a guided setup surface whose
    * whole job is to TURN THE MODULE ON. Gating it behind its own flag makes it
    * unreachable in the only state it exists to fix, so the operator is sent back
-   * to Feature modules — the detour the wizard exists to remove.
+   * to the Modules page — the detour the wizard exists to remove.
    *
    * Deliberately EXACT-MATCH (against `normaliseForRules()`), never a
    * prefix: an exemption that matched by prefix would silently un-gate every

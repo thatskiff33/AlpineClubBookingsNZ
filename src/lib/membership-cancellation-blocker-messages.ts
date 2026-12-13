@@ -15,6 +15,7 @@
  * reason for living here — the wording is written once and read by both sides.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { currencyHasTwoDecimalPlaces } from "@/lib/club-currency-minor-unit";
 import { formatCentsPlain } from "@/lib/utils";
 
@@ -207,7 +208,7 @@ function describeInvoiceCheckUnavailable(
 ): string {
   switch (reason) {
     case "disconnected":
-      return `Xero is not connected, so its unpaid invoices could not be checked. Reconnect Xero from the admin Xero page — this one will not clear on its own. ${ARCHIVE_SETTING_ESCAPE_HATCH}`;
+      return `Xero is not connected, so its unpaid invoices could not be checked. Reconnect Xero at ${adminMenuPath("xero")}; this one will not clear on its own. ${ARCHIVE_SETTING_ESCAPE_HATCH}`;
     case "rate_limited":
       return `Xero's API limit has been reached, so its unpaid invoices could not be checked. Try again once the limit resets — Xero's daily limit resets at midnight UTC, which is about midday in New Zealand, so that can be most of a working day away. ${ARCHIVE_SETTING_ESCAPE_HATCH}`;
     case "unavailable":

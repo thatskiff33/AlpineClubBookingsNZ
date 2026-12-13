@@ -25,6 +25,18 @@ export function adminPageLabel(
   return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
+/**
+ * The label page `id` is shown under, by its registry id: for a sentence that
+ * names a page without giving its path ("Open Modules"), so the name cannot
+ * drift from the menu either.
+ */
+export function adminPageLabelById(
+  id: AdminPageId,
+  { hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL }: { readonly hutLeaderLabel?: string } = {},
+): string {
+  return adminPageLabel(getAdminPage(id), { hutLeaderLabel });
+}
+
 /** Between two steps of a written menu path. */
 const MENU_STEP = " → ";
 

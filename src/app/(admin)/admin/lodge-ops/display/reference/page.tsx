@@ -222,7 +222,7 @@ function TemplateGallery({
       <CardContent className="space-y-4">
         <p className="text-muted-foreground text-sm">
           The pre-built boards. Built-in boards are seeded into every install and
-          appear on <span className="font-medium">Display → Templates</span> ready
+          appear on <span className="font-medium">{adminMenuPath("display-templates")}</span> ready
           to assign; the extras ship in the importable bundle{" "}
           <InlineCode>display-template-pack.bundle.zip</InlineCode> ({adminMenuPath("config-transfer")}). Every board also carries the fixed lodge header and
           the info footer. Thumbnails are placeholders — open a live{" "}
