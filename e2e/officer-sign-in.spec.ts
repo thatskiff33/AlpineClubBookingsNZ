@@ -219,6 +219,12 @@ test("an officer on an emailed code is reminded during grace, then held at set-u
       security.getByText(/^Set up an authenticator app or a passkey by .+\.$/),
     ).toBeVisible();
     await expect(page.getByRole("dialog", { name: CONFIRM_DIALOG })).toHaveCount(0);
+    // The profile's notification preferences are answered while grace still
+    // runs. Ending grace with that request in flight refuses it, and the audit
+    // then reads a page the settled profile never shows (flake invariant 9;
+    // ALP-901).
+    const reminderSwitch = page.getByRole("switch", { name: "Check-in Reminders" });
+    await expect(reminderSwitch).toHaveAttribute("aria-checked", /^(true|false)$/);
 
     // ── Grace over: every page sends the officer to set-up ──
     // Past the longest grace a club can set, whatever the E2E club's is.
@@ -228,6 +234,16 @@ test("an officer on an emailed code is reminded during grace, then held at set-u
     await expect(page.getByRole("heading", { name: "Set up two-factor authentication" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Add a passkey from your profile" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Email", exact: true })).toHaveCount(0);
+
+    // The profile stays open so a passkey can be added there, but the
+    // preferences route is refused until set-up is done. The card says it
+    // could not load; it never draws the refusal as five switches (ALP-901).
+    await page.goto("/profile");
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(page.locator("#security")).toBeVisible();
+    await expect(page.getByText("Failed to load notification preferences.")).toBeVisible();
+    await expect(reminderSwitch).toHaveCount(0);
+    await expect(page).toHaveTitle(/\S/);
 
     // Adding the app needs an emailed-code sign-in from the last five minutes
     // (the sign-in that enrolled the code proved nothing), so sign in again.

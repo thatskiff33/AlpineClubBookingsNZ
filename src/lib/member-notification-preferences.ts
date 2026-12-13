@@ -35,6 +35,25 @@ export const memberNotificationPreferencesUpdateSchema = z.object(
 );
 
 /**
+ * A whole set of preferences, as `/api/notifications/preferences` answers it.
+ * A reader that holds a body which is not this (a refusal, an error) holds no
+ * preferences, so it cannot show or send one back as if it were (ALP-901).
+ */
+const memberNotificationPreferencesSchema = z.object(
+  Object.fromEntries(
+    MEMBER_NOTIFICATION_PREFERENCE_KEYS.map((key) => [key, z.boolean()]),
+  ) as Record<MemberNotificationPreferenceKey, z.ZodBoolean>,
+);
+
+/** The preferences in `body`, or null when it is not a whole set of them. */
+export function parseMemberNotificationPreferences(
+  body: unknown,
+): MemberNotificationPreferences | null {
+  const parsed = memberNotificationPreferencesSchema.safeParse(body);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
  * The same body as an AI app connection may send it (ALP-718): marketing
  * email is an opt-in consent (`INV-PRIV-026`), which the member gives on the
  * website, so a connection may turn it off but never on.
