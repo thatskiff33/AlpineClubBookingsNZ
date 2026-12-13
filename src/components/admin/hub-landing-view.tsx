@@ -3,8 +3,8 @@
  * decides whether it is shown; this is only the markup.
  */
 import Link from "next/link";
-import { hubBadgeSpokenText, type HubMenuBadge } from "@/lib/admin-hub-menu";
-import { cn } from "@/lib/utils";
+import { QueueCountBadge } from "@/components/admin/queue-count-badge";
+import type { QueueCount } from "@/lib/admin-queue-count";
 
 export function HubLandingView({
   label,
@@ -17,7 +17,7 @@ export function HubLandingView({
     id: string;
     href: string;
     label: string;
-    badge: HubMenuBadge | null;
+    badge: QueueCount | null;
   }[];
 }) {
   return (
@@ -35,17 +35,7 @@ export function HubLandingView({
             >
               <span className="flex-1">{link.label}</span>
               {link.badge ? (
-                <span
-                  className={cn(
-                    "ml-auto inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-xs font-semibold",
-                    link.badge.danger
-                      ? "bg-danger text-danger-foreground"
-                      : "bg-warning text-warning-foreground",
-                  )}
-                >
-                  <span className="sr-only">{hubBadgeSpokenText(link.badge)}</span>
-                  <span aria-hidden="true">{link.badge.count > 99 ? "99+" : link.badge.count}</span>
-                </span>
+                <QueueCountBadge queueCount={link.badge} variant="pill" />
               ) : null}
             </Link>
           </li>

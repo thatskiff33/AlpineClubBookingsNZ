@@ -64,6 +64,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { QueueCountBadge } from "@/components/admin/queue-count-badge";
 import {
   Sheet,
   SheetContent,
@@ -812,10 +813,6 @@ function SidebarLinks({
               section.items.map(({ href, label, icon: Icon }) => {
                 const active = href === activeHref;
                 const badgeCount = badges[href];
-                const badgeClasses =
-                  queuesByHref.get(href)?.tone === "danger"
-                    ? "bg-danger text-danger-foreground"
-                    : "bg-warning text-warning-foreground";
 
                 return (
                   <Link
@@ -837,14 +834,14 @@ function SidebarLinks({
                     />
                     <span className="flex-1">{label}</span>
                     {badgeCount != null && badgeCount > 0 && (
-                      <span
-                        className={cn(
-                          "ml-auto inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold",
-                          badgeClasses,
-                        )}
-                      >
-                        {badgeCount > 99 ? "99+" : badgeCount}
-                      </span>
+                      <QueueCountBadge
+                        queueCount={{
+                          count: badgeCount,
+                          danger: queuesByHref.get(href)?.tone === "danger",
+                        }}
+                        variant="pill"
+                        className="text-[11px]"
+                      />
                     )}
                   </Link>
                 );

@@ -244,4 +244,22 @@ describe("AdminSidebar pending counts", () => {
     expect(alert.textContent).toContain("Couldn't load some counts");
     expect(issueReportsBadge()).toContain("2");
   });
+
+  it("says how many are waiting, and that a danger queue is urgent (ALP-897)", async () => {
+    // Issue Reports is a warning queue and Refund Requests a danger one
+    // (`tone` in `ADMIN_WORK_QUEUES`); the badge says so, not only its colour.
+    queueReplies({ issueReports: 2, refundAppeals: 3 });
+    render(<AdminSidebar features={allOn} />);
+
+    await waitFor(() =>
+      expect(screen.getAllByText("2 waiting").length).toBeGreaterThan(0),
+    );
+    expect(screen.getAllByText("3 waiting, urgent").length).toBeGreaterThan(0);
+    // The drawn digits are hidden from assistive technology; the spoken text is not.
+    const [digits] = screen.getAllByText("2");
+    expect(digits?.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      screen.getAllByRole("link", { name: /Issue Reports\s*2 waiting$/ }).length,
+    ).toBeGreaterThan(0);
+  });
 });
