@@ -1165,15 +1165,16 @@ when the address shown differs (#5295).
 
 A page can still move itself for a real reason, and that move drops the title
 the same way. Booking Requests opened from a bare link writes `?tab=approvals`
-at mount, then replaces to the first tab with work once its counts load
-(#4969). `e2e/whole-lodge-request.spec.ts` opened it bare in a `beforeAll`
-warm-up, waited for the heading alone and closed the page; in four CI runs the
-audit at that close reported `document-title`. The fixture keeps reports until
-the next test's teardown, so the failure was charged to the file's first test,
-which opens no page. This cause is also inferred from the code and not
-reproduced in a browser. Open such a page at the address it settles on
-(`?tab=approvals`), or wait for that address, before the three assertions
-below.
+at mount and, when another tab has pending work, replaces to that tab once its
+counts load (#4969). `e2e/whole-lodge-request.spec.ts` opened it bare in a
+`beforeAll` warm-up, waited for the heading alone and closed the page. In CI
+runs 48558800821, 48596410481, 49060210283 and 49066491172 the file's first
+test, which opens no page, failed `document-title` on that page and passed on
+its retry. The fixture keeps reports until the next test's teardown, so an
+audit that fails as a `beforeAll` page closes lands on the first test. This
+cause is also inferred from the code and not reproduced in a browser. Open
+such a page on a named tab, or wait for the address it settles on, before the
+three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a

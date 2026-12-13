@@ -4,6 +4,9 @@ import {
   expect,
   test,
 } from "./helpers/accessibility";
+import { adminUrlPattern } from "./helpers/admin-url";
+import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
+import { getAdminPage } from "@/lib/admin-hubs";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import {
   bookingCreateIsolation,
@@ -247,20 +250,26 @@ test.beforeAll(async ({ browser }) => {
   // navigation. It doubles as the cheapest possible assertion that the officer
   // can reach the queue at all.
   //
-  // ?tab=approvals, NOT the bare path. A bare link is moved by the page itself:
-  // the Approvals panel writes `?tab=approvals` at mount, and the page then
-  // replaces to the first tab with work once the counts load (#4969). Each move
-  // is a soft navigation that drops the streamed <title> for a moment, and the
-  // audit that runs as this page closes read it in that window. Its
-  // `document-title` report was then charged to the first test, which opens no
-  // page of its own. A named tab is already the page's own address, so nothing
+  // The Approvals tab by name, NOT the bare path. A bare link is moved by the
+  // page itself: the Approvals panel writes `?tab=approvals` at mount, and when
+  // another tab has pending work the page then replaces to it once the counts
+  // load (#4969). Each move is a soft navigation that drops the streamed
+  // <title> for a moment. Most likely (read from the code, not reproduced in a
+  // browser) the audit that runs as this page closes read it in that window:
+  // the fixture keeps its reports until the next test's teardown, and the
+  // `document-title` failures landed on the first test, which opens no page of
+  // its own. A named tab is already the page's own address, so nothing
   // navigates after the load (flake invariant 9, docs/E2E_PLAYWRIGHT.md).
   const adminWarmup = await adminContext.newPage();
-  await adminWarmup.goto("/admin/booking-requests?tab=approvals");
-  await expect(adminWarmup).toHaveURL(/\/booking-requests\?tab=approvals$/);
+  const approvalsHref = buildBookingRequestsHref("approvals");
+  await adminWarmup.goto(approvalsHref);
+  await expect(adminWarmup).toHaveURL(adminUrlPattern(approvalsHref));
   await expect(adminWarmup.locator("[data-route-loading]")).toHaveCount(0);
   await expect(
-    adminWarmup.getByRole("heading", { level: 1, name: "Booking Requests" }),
+    adminWarmup.getByRole("heading", {
+      level: 1,
+      name: getAdminPage("booking-requests").label,
+    }),
   ).toBeVisible();
   await expect(
     adminWarmup.getByRole("tab", { name: /Approvals/, selected: true }),
