@@ -366,7 +366,12 @@ async function lines(bookingId: string) {
       expect(await moneyOutsideLedgerSnapshot(prisma, NAMES.memberId, id), restoreRow).toEqual(before);
     }
     expect(posted.unmarked).toEqual(posted.marked);
-    expect(posted.unmarked!.reduce((sum, line) => sum + Number(line.split(":")[3]), 0)).toBe(0);
+    // Charged: the stay posted and reversed, leaving the fee. Held: 15,000 of
+    // card and 5,000 of credit in, 7,500 and 2,500 back out as credit.
+    const total = (kinds: string[]) => posted.unmarked!.filter((line) => kinds.includes(line.split(":")[0]!)).reduce((sum, line) => sum + Number(line.split(":")[3]), 0);
+    expect(total(["GUEST_NIGHT", "CANCELLATION_FEE"])).toBe(10_000);
+    expect(total(["CARD_CAPTURE", "CREDIT_APPLIED", "CREDIT_ISSUED"])).toBe(10_000);
+    expect(posted.unmarked).toHaveLength(13);
   }, 120_000);
 
   it("credit minted from the booking that is not a restore is not read as one: the back-post refuses and posts nothing", async () => {
