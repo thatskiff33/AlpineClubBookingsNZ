@@ -28,7 +28,7 @@ minimumReleaseAgeExclude:
 # overrides below point here too, so each range is written exactly once; bump
 # it here.
 catalog:
-  nodemailer: ^10.6.1
+  nodemailer: ^10.6.3
   sharp: ^0.35.6
 
 # The former npm `overrides` block, translated one entry for one entry, less
