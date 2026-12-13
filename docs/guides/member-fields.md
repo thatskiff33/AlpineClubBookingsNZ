@@ -8,8 +8,8 @@ A short settings page that chooses which **optional member profile fields** — 
 **Title** (salutation), **Gender**, **Occupation** and **Dietary/allergy
 information** — the club collects and displays. Turning a field off hides it from the member editor, onboarding and
 profile, and CSV import/export; data already stored is not deleted. Find it at
-**Admin → Setup & Configuration → Membership & Members → Member Fields**
-(`/admin/member-fields`); it has no direct sidebar entry — reach it through the
+**Admin → Members → Member Fields**
+(`/admin/membership/member-fields`); you can also reach it through the
 [Membership & Members setup hub](membership-setup.md).
 
 Member fields are a **membership** permission area: membership view to read,
@@ -87,7 +87,7 @@ it behaves differently from the other three:
   booking's copy is cleared on the booking page.
 - **A booking's copy is cleared automatically after the stay** — by default 30
   days after it ends, for members and non-members alike. That is a separate
-  setting under **Admin → Privacy retention**: turning this field off neither
+  setting under **Admin → Club settings → Privacy & Retention**: turning this field off neither
   starts nor stops it. See the
   [retention schedule](../PRIVACY_RETENTION.md#automatic-retention-and-operator-review).
 

@@ -3,7 +3,7 @@
  * would on its own area, a hub whose root would not open is left out of the
  * menu, and badges sum the queues.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { requireCalendarDate } from "@/lib/club-time";
@@ -22,6 +22,21 @@ import {
   ZERO_ADMIN_PENDING_COUNTS,
   type AdminPendingCounts,
 } from "@/lib/admin-work-queues";
+import { adminHref } from "@/lib/admin-hubs";
+
+// The switch is on since C18 (#4815); setting it off is the rollback, and the
+// menu must then offer no hub landing. Read per call, so each test picks its state.
+const hubs = vi.hoisted(() => ({ live: true }));
+
+vi.mock("@/lib/admin-hubs/release", () => ({
+  get ADMIN_HUBS_LIVE() {
+    return hubs.live;
+  },
+}));
+
+afterEach(() => {
+  hubs.live = true;
+});
 
 const allOn: FeatureFlags = Object.fromEntries(
   MODULE_KEYS.map((key) => [key, true]),
@@ -52,8 +67,8 @@ describe("a hub root's admission", () => {
     expect(canOpenAdminPathWithMatrix(finance, "/admin/rules")).toBe(false);
     expect(canOpenAdminPathWithMatrix(finance, "/admin/settings")).toBe(false);
     expect(canOpenAdminPathWithMatrix(finance, "/admin/system")).toBe(false);
-    expect(canOpenAdminPathWithMatrix(finance, "/admin/fees")).toBe(true);
-    expect(canOpenAdminPathWithMatrix(finance, "/admin/payments")).toBe(true);
+    expect(canOpenAdminPathWithMatrix(finance, adminHref("fees"))).toBe(true);
+    expect(canOpenAdminPathWithMatrix(finance, adminHref("payments"))).toBe(true);
   });
 
   it("opens neither /admin/finance nor /admin/finance/x123 for overview alone", () => {
@@ -85,10 +100,13 @@ describe("which pages the hub lists", () => {
 });
 
 describe("the hub menu", () => {
-  it("offers no landing while the hubs switch is off", () => {
-    expect(visibleLandings(allOn, matrix({ finance: "edit", overview: "edit" }), true)).toEqual(
-      [],
-    );
+  it("offers the landing of each hub whose root opens, and none while the hubs switch is off", () => {
+    const officer = matrix({ finance: "edit", overview: "edit" });
+    expect(visibleLandings(allOn, officer, true).map((page) => page.id)).toEqual(["finance-landing"]);
+    // The rollback: `hub-landing.tsx` answers Not Found, so no landing is offered.
+    hubs.live = false;
+    expect(visibleLandings(allOn, officer, true)).toEqual([]);
+    expect(visibleLandings(allOn, matrix({ finance: "edit", bookings: "edit", content: "edit" }), true)).toEqual([]);
   });
 
   it("does not link a hub whose root this officer cannot open", () => {
@@ -103,7 +121,7 @@ describe("the hub menu", () => {
       "ok",
     );
     expect(model.rows.map((row) => row.key)).toEqual(["finance"]);
-    expect(canOpenAdminPathWithMatrix(finance, "/admin/fees")).toBe(true);
+    expect(canOpenAdminPathWithMatrix(finance, adminHref("fees"))).toBe(true);
   });
 
   it("keeps Fees & booking rules for a bookings officer, and leaves Lodge out when only Rooms & Beds would open", () => {
@@ -118,7 +136,7 @@ describe("the hub menu", () => {
       "ok",
     );
     expect(model.rows.map((row) => row.key)).toEqual(["bookings", "rules"]);
-    expect(canOpenAdminPathWithMatrix(bookings, "/admin/rooms-beds")).toBe(true);
+    expect(canOpenAdminPathWithMatrix(bookings, adminHref("rooms-beds"))).toBe(true);
     expect(canOpenAdminPathWithMatrix(bookings, "/admin/lodge-ops")).toBe(false);
   });
 

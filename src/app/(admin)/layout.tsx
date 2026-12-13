@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppProviders } from "@/components/app-providers";
 import { guardAdminLayout } from "@/lib/admin-layout-guard";
@@ -15,13 +14,8 @@ import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { getAiAssistantAvailability } from "@/lib/ai-assistant-config";
 import { adminHref } from "@/lib/admin-hubs";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { ADMIN_PREVIEW_LIVE } from "@/lib/admin-preview-release";
-import {
-  ADMIN_MENU_ROLE_COOKIE,
-  hubsForRoleMatrix,
-  resolveAdminMenu,
-} from "@/lib/admin-menu-role";
+import { loadAdminSidebarMenu } from "@/lib/admin-sidebar-menu";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
 import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
@@ -70,16 +64,12 @@ export default async function AdminLayout({
     area: "content",
     level: "edit",
   });
-  // The cookie is a menu preference. It is not read while hubs are off or
-  // while a preview is showing that role's own hubs, and it is never passed
-  // to the palette, the help widget or a guard.
-  const menu =
-    ADMIN_HUBS_LIVE && !preview
-      ? resolveAdminMenu(
-          member,
-          (await cookies()).get(ADMIN_MENU_ROLE_COOKIE)?.value,
-        )
-      : null;
+  // The sidebar's menu, by the rule the finance workspace shares. The
+  // menu-role cookie it may read is a preference, never passed to a guard.
+  const sidebarMenu = await loadAdminSidebarMenu(
+    member,
+    preview ? permissionMatrix : null,
+  );
   const previewOptions =
     ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview
@@ -138,9 +128,7 @@ export default async function AdminLayout({
             isFullAdmin={showingAsFullAdmin}
             panels={adminNavPanels}
             hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
-            menuHubKeys={preview ? hubsForRoleMatrix(permissionMatrix) : menu?.hubKeys}
-            menuRoles={preview ? undefined : menu?.roles}
-            selectedMenuRole={preview ? undefined : menu?.selected}
+            {...sidebarMenu}
           />
           <AdminCommandPalette
             features={effectiveModules}

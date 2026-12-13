@@ -24,6 +24,7 @@ import {
   type SetupReadiness,
 } from "@/lib/setup-readiness";
 import { renderSetupCheckReport } from "@/lib/setup-readiness-report";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * A resolved environment role for the fixtures below, built by the REAL
@@ -292,7 +293,7 @@ describe("setup-readiness", () => {
       database: checked ? completeDatabase : undefined,
       now: new Date("2026-07-01T00:00:00.000Z"),
     });
-    expect(findStep(readiness, "xero-mappings")?.href).toBe("/admin/xero/setup?step=mapping");
+    expect(findStep(readiness, "xero-mappings")?.href).toBe(`${adminHref("xero-setup")}?step=mapping`);
   });
 
   it("warns without blocking setup when the connected role is a superuser", () => {
@@ -497,7 +498,7 @@ describe("setup-readiness", () => {
     });
     const check = findStep(readiness, "key-rate-holders");
     expect(check?.status).toBe("warning");
-    expect(check?.href).toBe("/admin/membership-types");
+    expect(check?.href).toBe(adminHref("membership-types"));
     expect(check?.details).toContain("Full (FULL) is archived; Reactivate it.");
   });
 
@@ -982,7 +983,7 @@ describe("setup-readiness club-config DB-first gate (#1987, C8)", () => {
       "Rimutaka Alpine Club is configured, but one lodge is not set up for bookings yet.",
     );
     expect(check.details).toContain(
-      "Not set up for bookings yet (no capacity): River Lodge. Set a capacity on each lodge's configuration page (/admin/lodges).",
+      `Not set up for bookings yet (no capacity): River Lodge. Set a capacity on each lodge's configuration page (${adminHref("lodges")}).`,
     );
   });
 
@@ -1109,7 +1110,7 @@ describe("setup-readiness environment role (ENV-SAFETY 1, #3034)", () => {
   it("is a required foundation step pointing at the environment page", () => {
     const check = environmentRoleCheck(completeDatabase);
     expect(check.required).toBe(true);
-    expect(check.href).toBe("/admin/environment");
+    expect(check.href).toBe(adminHref("environment"));
     expect(SETUP_STEP_IDS).toContain("environment-role");
   });
 
@@ -1657,7 +1658,7 @@ describe("setup-readiness club timezone (CT-1, #2989)", () => {
     );
     expect(check).toBeDefined();
     expect(check?.required).toBe(true);
-    expect(check?.href).toBe("/admin/club-time");
+    expect(check?.href).toBe(adminHref("club-time"));
     expect(SETUP_STEP_IDS).toContain("club-time-zone");
   });
 
@@ -1776,7 +1777,7 @@ describe("setup-readiness club timezone (CT-1, #2989)", () => {
       expect(text).toContain("Pacific/Auckland");
       expect(text).toMatch(/not a place|name no place/i);
       expect(text).toMatch(/default/i);
-      expect(text).toContain("/admin/club-time");
+      expect(text).toContain(adminHref("club-time"));
     },
   );
 
@@ -1803,7 +1804,7 @@ describe("setup-readiness club timezone (CT-1, #2989)", () => {
       // It does not claim to know whether the zone was chosen or defaulted — the
       // row records no provenance — so it asks, and names both ways out.
       expect(text).toMatch(/acknowledge/i);
-      expect(text).toContain("/admin/club-time");
+      expect(text).toContain(adminHref("club-time"));
     },
   );
 

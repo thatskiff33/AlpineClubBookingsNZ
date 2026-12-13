@@ -211,16 +211,6 @@ export const LODGE_OPS_HUB = defineHub({
       moved: true,
     },
     {
-      // Redirect stub to display/devices.
-      id: "display-settings",
-      label: "Display Settings",
-      oldPath: "/admin/display/settings",
-      area: "lodge",
-      flags: ["lobbyDisplay"],
-      kind: "stub",
-      moved: true,
-    },
-    {
       // Exempt from lobbyDisplay (#2249): it is how the module is turned on.
       id: "display-setup",
       label: "Display Setup",

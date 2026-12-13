@@ -5,8 +5,7 @@ Audience: Operator
 ## What it is
 
 The club's procedure for suspected loss, disclosure or unauthorised access to
-members' personal information. Start with **Admin → Monitoring & Support → Audit
-Log** (`/admin/audit-log`) for recorded activity. There is no incident-management
+members' personal information. Start with **Admin → Help & system → Audit Log** (`/admin/system/audit-log`) for recorded activity. There is no incident-management
 screen: keep the incident record privately, with access limited to the response
 team. This text-only guide joins the existing controls and runbooks.
 
@@ -218,9 +217,8 @@ backups through their existing operator queues. Review officer access and
 using synthetic data. Record the root cause, completed fixes and named owners
 for further work in the private incident record.
 
-Keep the public disclosure accurate. Open **Admin → Setup & Configuration →
-Site Appearance & Content → Club Identity**
-(`/admin/appearance/identity`), section **Where members' data is held**.
+Keep the public disclosure accurate. Open **Admin → Website → Club Identity**
+(`/admin/website/appearance/identity`), section **Where members' data is held**.
 With content edit access, set **Hosting provider** and **Where your data is
 held**, naming both locations if database and backups differ; keep them current
 when hosting changes. These are public plain-text disclosures, never credentials.

@@ -33,6 +33,7 @@ import { GoogleAccountCard } from "@/app/(authenticated)/profile/google-account-
 import { TwoFactorSecurityCard } from "@/app/(authenticated)/profile/two-factor-security-card";
 import { DataExportButton } from "@/app/(authenticated)/profile/data-export-button";
 import type { MembershipCancellationConfirmationDetails } from "@/lib/membership-cancellation-requests";
+import { resolveMemberNotificationPreferences } from "@/lib/member-notification-preferences";
 
 const FAILURE = "The club could not do that just now.";
 
@@ -136,7 +137,8 @@ const failures: Array<{
     ui: <NotificationPreferences />,
     alertId: "notification-preferences-error",
     steps: [/^Edit$/, /Save Changes/],
-    load: {},
+    // A whole set: anything less is a failed load, with no Edit to press.
+    load: resolveMemberNotificationPreferences(),
     // The save reports its own wording, not the server's.
     failsWith: { ok: false, body: {} },
   },

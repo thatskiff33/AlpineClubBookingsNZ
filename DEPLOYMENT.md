@@ -267,7 +267,7 @@ on the next run.
   which can read every table. A dump now carries `OWNER TO tac_migrator` and the
   grants. It restores with them **as the operator** on a cluster where the roles
   exist. On a new cluster, run step 2 against the empty database first.
-- **Restore validation** (the optional shadow database on Admin → Backups) never
+- **Restore validation** (the optional shadow database on Admin → Help & system → Database Backups) never
   needs a superuser. Give it a dedicated role that owns only the shadow database:
 
   ```sql
@@ -284,7 +284,7 @@ on the next run.
   and reports the run as failed with the reason. So give the shadow database its
   own name. A URL with no database names the
   database after its user, as libpq does.
-- **Restoring over the live database from Admin → Backups no longer works** once
+- **Restoring over the live database from Admin → Help & system → Database Backups no longer works** once
   the app is split: the application role may not drop the schema, so PostgreSQL
   refuses the restore before anything is touched. Restore as the operator with
   `psql`, on a cluster that has the roles.
@@ -715,11 +715,11 @@ Minimum production categories:
   `CADDY_LEGACY_ROUTES=on`; see "Hostnames and DNS records" below for the
   records each needs.
 - Modules: optional modules are database-backed in `ClubModuleSettings` and
-  controlled from Admin > Modules after first login. No `FEATURE_*`
+  controlled from Admin > Club settings > Modules after first login. No `FEATURE_*`
   environment variables are supported or read by the app.
 - Stripe: **no env vars** (#2082). The Stripe secret key, publishable key, and
   webhook signing secret are captured **in-app** through the guided setup wizard
-  at **Admin > Integrations > Stripe** (Full Admin only) and stored encrypted.
+  at **Admin > Club settings > Integrations > Stripe** (Full Admin only) and stored encrypted.
   The publishable key is delivered to the browser at **runtime** from the store
   (`GET /api/stripe/publishable-key`), so there is no build-time
   `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` inlining. The webhook route is
@@ -739,7 +739,7 @@ Minimum production categories:
   evidence is stored; payments and refunds are unaffected.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at
-  **Admin > Xero > Setup** (#2080; Full Admin only) and stored encrypted; the
+  **Admin > Finance > Xero Setup** (#2080; Full Admin only) and stored encrypted; the
   redirect URI derives from `NEXTAUTH_URL`. This
   single connection serves bookings, payments, subscriptions, and the finance
   dashboard. Configure the Xero app with the exact operational scopes requested
@@ -770,15 +770,15 @@ Minimum production categories:
   the only email-identity env var (besides these transport secrets): it is the
   envelope / Return-Path sender and must be a provider-verified (SES) address.
   Email identity — from display name, support address, and contact-form
-  recipient — is admin-managed DB-first from **Admin > Email Messages**
+  recipient — is admin-managed DB-first from **Admin > Messages & email > Email Messages**
   (`EmailMessageSetting`); the former `EMAIL_FROM_NAME`, `SUPPORT_EMAIL`,
   `CONTACT_EMAIL`, and the dead `NEXT_PUBLIC_CONTACT_EMAIL` env vars were removed
   (#1986). **Upgrade note:** a deployment that previously relied on the
   `CONTACT_EMAIL` env var to route the contact form must set the DB
-  `contactEmail` (Admin > Email Messages); if unset it falls back to the support
+  `contactEmail` (Admin > Messages & email > Email Messages); if unset it falls back to the support
   address per the existing precedence, so there is no hard break.
 - Cron and backups: `CRON_SECRET`, `BACKUP_CRON_SCHEDULE` (nightly backup
-  timing; all other backup settings are configured in-app at `/admin/backups`,
+  timing; all other backup settings are configured in-app at `/admin/system/backups`,
   #2095), optional `AUDIT_ARCHIVE_DATABASE_URL`
 - Bootstrap provisioning (optional): `CONFIG_BUNDLE_IMPORT_PATH` — path to a
   config-transfer bundle applied non-interactively on boot **only** when the
@@ -1011,7 +1011,7 @@ and [Adding a data-encryption key](#adding-a-data-encryption-key-4456).
    docker compose ps
    ```
 
-9. **Open Admin → Setup** after seeding the intended admin (step 7). Confirm
+9. **Open Admin → Club settings → Setup** after seeding the intended admin (step 7). Confirm
    **Data Encryption Key** and **Database role** are complete before connecting
    providers or enrolling authenticator apps. `pnpm run setup:check` shows the
    same checks for its own shell connection; the database-role warning never
@@ -1951,7 +1951,7 @@ deploy env + bundle file  →  run --rm migrate  →  run --rm seed  →  boot a
 
 ### Placement and enabling
 
-- Export the source club's bundle from **Admin → Setup & Configuration →
+- Export the source club's bundle from **Admin → Club settings →
   Export & Import** (tick the categories to carry; door codes are opt-in).
 - The app containers run with a **read-only root filesystem** and, out of the
   box, mount only the `image_uploads` volume — there is no pre-existing
@@ -2030,7 +2030,7 @@ default induction template, the example chore templates), so a bundle whose
 source club **renamed** those defaults produces rename candidates that need a
 human decision, and the bootstrap aborts with `refused-invalid` (nothing
 written) — see the rename-abort log below. The fallback is the interactive
-import (**Admin → Setup & Configuration → Export & Import**), where the renames
+import (**Admin → Club settings → Export & Import**), where the renames
 are resolved by hand.
 
 Unlike the self-heal, this import is **not** gated on config provenance: the
@@ -2070,7 +2070,7 @@ nothing to protect); every other safeguard applies.
   decision, which cannot be made non-interactively: induction-template "…", … .
   This can happen when the source club renamed seed-created defaults (e.g. the
   induction template or example chore templates). Import the bundle through
-  Admin → Setup & Configuration → Export & Import instead, and resolve the
+  Admin → Club settings → Export & Import instead, and resolve the
   renames there. Nothing was written.`
 - **Bad bundle / path** (ERROR or WARN): a validation-error, oversized-file,
   unreadable-path, or apply-failure message — always stating that nothing was
@@ -2112,9 +2112,9 @@ synthetic data.
 
 The app runs scheduled PostgreSQL dumps to S3-compatible storage. **Backups are
 configured in-app (#2095), not by environment variables.** Enable and configure
-them with the **Backup Setup** wizard (**Admin → Integrations → Backup Setup**),
-then edit them at **Admin → Monitoring & Support → Database Backups**
-(`/admin/backups`):
+them with the **Backup Setup** wizard (**Admin → Help & system → Backup Setup**),
+then edit them at **Admin → Help & system → Database Backups**
+(`/admin/system/backups`):
 
 - the **enabled** switch and the **retention** window (support-area edit),
 - the S3 **bucket** and **region** (Full Admin only — repointing the destination
@@ -2205,8 +2205,7 @@ Configure webhook endpoints for the deployed domain:
 
 The relay mail service's endpoint answers only for the one service
 `EMAIL_RELAY_SERVICE` declares (read with `USE_SMTP_RELAY=true`), and only once
-a Full Admin has stored that service's webhook secret on **Admin → Monitoring &
-Support → Email Deliverability**, which also shows the exact address to give
+a Full Admin has stored that service's webhook secret on **Admin → Help & system → Email Deliverability**, which also shows the exact address to give
 the service. The secret is stored encrypted, never as an env var. Every other
 service's address, and the declared one's until its secret is stored, refuses
 every report with the same `401`. The endpoint must be reachable from the mail
@@ -2214,15 +2213,15 @@ service over public HTTPS and needs no other deployment configuration. Details:
 [`CONFIGURATION.md`](CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service).
 
 The SES SNS topic is env-configured (`SES_SNS_TOPIC_ARN`). The **Stripe**
-webhook signing secret is captured in-app (Admin > Integrations > Stripe) and
+webhook signing secret is captured in-app (Admin > Club settings > Integrations > Stripe) and
 stored encrypted; the `STRIPE_WEBHOOK_SECRET` env var is ignored. The **Xero**
 webhook key is **not** an env var since #2079 — it is captured in-app
-(Admin > Integrations) and stored encrypted, and the `/api/webhooks/xero` route
+(Admin > Club settings > Integrations) and stored encrypted, and the `/api/webhooks/xero` route
 resolves it from there and stays **fail-closed** (a missing/unreadable key
 rejects every delivery, it never accepts). Rotate the Stripe signing secret and
 the Xero key if either is exposed.
 
-The guided setup wizard (**Admin → Xero → Setup**, step 4 "Webhooks", #2081)
+The guided setup wizard (**Admin → Finance → Xero Setup**, step 4 "Webhooks", #2081)
 shows the exact delivery URL to paste into Xero, captures the webhook signing
 key (Full Admin only), and **Verify** waits for Xero's intent-to-receive
 validation ping to reach `/api/webhooks/xero` and pass HMAC before confirming.
@@ -2378,7 +2377,7 @@ alert, "Lost card payment dispute now won". If you recorded the loss in Xero:
    bank transfer and record it in Xero as you record the task's payment.
 
 If Stripe webhook delivery was missed while the endpoint, DNS, TLS, or the
-signing secret stored under **Admin > Integrations > Stripe** was wrong (it is
+signing secret stored under **Admin > Club settings > Integrations > Stripe** was wrong (it is
 entered in-app since #2082, not from an env var), fix that first, then in Stripe
 open Workbench → Webhooks (Developers → Webhooks), select the endpoint and
 resend the failed deliveries. Verify the event appears in webhook logs and the
@@ -2392,7 +2391,7 @@ is replayed by the payment recovery cron.
 
 Since #2079 provider credentials (Xero here; Stripe/Google/Backup in later
 releases) are stored **only** in the encrypted `IntegrationCredential` table and
-captured in-app under **Admin > Integrations** (Full Admin only). Bootstrap-class
+captured in-app under **Admin > Club settings > Integrations** (Full Admin only). Bootstrap-class
 config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
 
 **What stops working at the upgrade** for a previously env-configured deployment
@@ -2413,7 +2412,7 @@ config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
    secret; setup readiness shows a passive amber warning before you start.
 2. Deploy the new release. Nothing fails at boot; readiness shows the legacy-env
    warnings and the Xero "reconnect" prompt.
-3. Open **Admin > Xero > Setup** (the Integrations hub and the Modules "Set up"
+3. Open **Admin > Finance > Xero Setup** (the Integrations hub and the Modules "Set up"
    CTA link here) and follow the **guided Xero setup wizard** (#2080): it walks
    you through creating the Xero app with copy-paste-exact values (including the
    resolved redirect URI), re-entering the client id and client secret, and
@@ -2431,7 +2430,7 @@ config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
 present). Card payments pause until the keys are re-entered because the
 publishable key is now delivered at runtime from the store, and the webhook
 route is fail-closed until its signing secret is stored. Re-enter under
-**Admin > Integrations > Stripe**: (1) with a strong auth secret, open the
+**Admin > Club settings > Integrations > Stripe**: (1) with a strong auth secret, open the
 wizard and paste the secret and publishable keys (test mode first if
 validating); (2) run **Verify connection** and confirm the Stripe account name
 shown is the right one; (3) **reuse the webhook endpoint your Stripe account
@@ -2461,7 +2460,7 @@ admin enters and saves a valid measurement id.
 
 **This is a required post-deploy step for any club that uses analytics.** With
 finance edit access: enable the **Google Analytics** module at
-**Admin → Modules** if it is not already on, then open **Admin → Integrations**,
+**Admin → Club settings → Modules** if it is not already on, then open **Admin → Club settings → Integrations**,
 select **Set up Google Analytics** on that card, and enter the measurement id
 (`G-…`), the consent-banner mode, and the banner wording. Save takes effect at
 once — it clears both the tagged public-layout cache and the stored public pages,
@@ -2509,14 +2508,14 @@ Production operator steps are the owner's.
    any instance without the ring** (the previous colour during this redeploy,
    or anywhere the variable is unset).
 5. **Move what is still on `AUTH_SECRET`, and retire the old recovery codes**,
-   once no container runs without the ring. Copy the fingerprint Admin → Setup
+   once no container runs without the ring. Copy the fingerprint Admin → Club settings → Setup
    → "Data Encryption Key" shows for the current key, run
    `pnpm run data-keys:reencrypt --dry-run`, then
    `pnpm run data-keys:reencrypt --expect-fingerprint <that fingerprint> --retire-legacy-recovery-codes`
    ([Moving stored data to the current key](#moving-stored-data-to-the-current-key-4456)).
    It refuses unless its own key has that fingerprint. Run it again until it
    reports `remaining on old keys: 0` for both tables.
-6. When Admin → Setup → "Data Encryption Key" is **green**, nothing stored
+6. When Admin → Club settings → Setup → "Data Encryption Key" is **green**, nothing stored
    depends on `AUTH_SECRET`; rotating it now only signs everyone out and
    invalidates links signed with it. To stop the app reading anything under it
    at all, set `DATA_ENCRYPTION_LEGACY_KEY=retired`
@@ -2561,11 +2560,11 @@ first cut-over's overlap: during that redeploy the previous colour (ring
    `DATA_ENCRYPTION_KEYS=k2027:<new>,k2026:<old>`, and redeploy. New writes use
    `k2027`; the previous colour already holds it, so it reads them.
 3. Once that redeploy has finished, move the rows still on the old key with
-   `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>`,
-   taking the fingerprint Admin → Setup now shows for `k2027`. A command still holding
+   `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Club settings → Setup>`,
+   taking the fingerprint Admin → Club settings → Setup now shows for `k2027`. A command still holding
    the step-1 ring (`k2026` first) refuses, rather than moving the app's
    `k2027` rows back to `k2026`.
-4. Remove the old entry only once Admin → Setup → "Data Encryption Key" shows
+4. Remove the old entry only once Admin → Club settings → Setup → "Data Encryption Key" shows
    **no provider credential or authenticator secret under it**; until then the
    step stays amber and names them. Removing a key any earlier strands every
    such row. Unused recovery codes under it are listed but do not hold the step
@@ -2591,7 +2590,7 @@ first key is the app's previous one, which would move the app's newer rows
 back. Two checks stop that:
 
 - **A run that writes needs `--expect-fingerprint`**, copied from Admin →
-  Setup → "Data Encryption Key" **in the browser**, which shows the running
+  Club settings → Setup → "Data Encryption Key" **in the browser**, which shows the running
   app's current key's fingerprint (a one-way hash, never the key). Never take
   it from `pnpm run setup:check` or from this command's own output: both read
   this shell's environment and `.env`, the very ring being checked, and
@@ -2659,7 +2658,7 @@ credential or authenticator secret is read under the auth secret any more, and
 `AUTH_SECRET` signs sessions and links only.
 
 1. Run `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint>` until it reports `remaining on old keys: 0`
-   for both tables, and Admin → Setup → "Data Encryption Key" is green.
+   for both tables, and Admin → Club settings → Setup → "Data Encryption Key" is green.
 2. Set `DATA_ENCRYPTION_LEGACY_KEY=retired` and redeploy. The two colours may
    differ during the redeploy: they disagree only about rows under
    `AUTH_SECRET`, and there are none.
@@ -2677,7 +2676,7 @@ every write, and turns the setup step red; no write ever falls back to
 
 ### Auth-secret rotation runbook
 
-**If `DATA_ENCRYPTION_KEYS` is set and Admin → Setup → "Data Encryption Key"
+**If `DATA_ENCRYPTION_KEYS` is set and Admin → Club settings → Setup → "Data Encryption Key"
 is green**, rotating `AUTH_SECRET`/`NEXTAUTH_SECRET` drops only the sessions
 and the links and tokens signed with it; stored credentials and 2FA enrolments
 are unaffected. Do that first if you can
@@ -2710,7 +2709,7 @@ a casual refresh. Rotation drops, all at once:
    path.
 3. Rotate the secret and redeploy.
 4. Sign in, **re-enable/re-enroll 2FA** for admins first, then re-enter provider
-   credentials (Admin > Integrations) and reconnect Xero.
+   credentials (Admin > Club settings > Integrations) and reconnect Xero.
 5. Communicate to members that they must re-enroll 2FA on next sign-in.
 
 **Security consequence (see `docs/SECURITY-ATTACK-SURFACE.md`):** while

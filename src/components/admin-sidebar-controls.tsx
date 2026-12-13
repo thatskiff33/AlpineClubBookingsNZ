@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { openAdminCommandPalette } from "@/lib/admin-command-palette-events";
-import { hubMenuModel, type HubMenuRow } from "@/lib/admin-hub-menu";
+import { hubBadgeSpokenText, hubMenuModel, type HubMenuRow } from "@/lib/admin-hub-menu";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import { useClubTime } from "@/components/club-time-provider";
@@ -341,7 +341,7 @@ function HubMenuLinkList({
                   badgeClasses,
                 )}
               >
-                <span className="sr-only">{hub.badge.count} waiting</span>
+                <span className="sr-only">{hubBadgeSpokenText(hub.badge)}</span>
                 <span aria-hidden="true">{hub.badge.count > 99 ? "99+" : hub.badge.count}</span>
               </span>
             ) : null}

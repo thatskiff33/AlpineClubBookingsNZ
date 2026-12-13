@@ -3,8 +3,9 @@
  * style, page content, banners, site content, mountain conditions and the image
  * manager.
  *
- * Split out of "Setup & Configuration" rather than invented: `/admin/appearance`
- * is the hub the sidebar links, and every page here is one of its cards. Kept
+ * Split out of the legacy sidebar's "Setup & Configuration" rather than
+ * invented: `/admin/appearance` was the hub that sidebar linked, and every page
+ * here is one of its cards; officers now reach them from the Website hub. Kept
  * separate because the settings section would otherwise be half the corpus.
  *
  * The keys are the pages' registry OLD paths, also now that the pages live under

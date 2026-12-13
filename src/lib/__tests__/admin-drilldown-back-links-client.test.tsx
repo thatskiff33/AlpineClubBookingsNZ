@@ -9,6 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { Suspense } from "react";
 import { act, cleanup, render, screen, waitFor } from "@/lib/__tests__/support/club-season-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 // Every page below reads the session permission matrix; provide an edit-level
 // admin so gating never short-circuits the render we are asserting on.
@@ -46,7 +47,7 @@ afterEach(() => {
 });
 
 describe("admin drill-down BackLink conversions (client-gated)", () => {
-  it("renders the Lodge configuration error fallback with a BackLink to /admin/lodges", async () => {
+  it(`renders the Lodge configuration error fallback with a BackLink to ${adminHref("lodges")}`, async () => {
     // A non-ok /api/admin/lodges response drives the catch → error fallback,
     // which renders the converted <BackLink href=\"/admin/lodges\" label=\"Lodges\">.
     vi.stubGlobal(
@@ -60,10 +61,10 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     render(<LodgeConfigurationHubPage />);
 
     const link = await screen.findByRole("link", { name: "← Lodges" });
-    expect(link).toHaveAttribute("href", "/admin/lodges");
+    expect(link).toHaveAttribute("href", adminHref("lodges"));
   });
 
-  it("renders the Lodge setup 'not found' fallback with a BackLink to /admin/lodges", async () => {
+  it(`renders the Lodge setup 'not found' fallback with a BackLink to ${adminHref("lodges")}`, async () => {
     // F5: a non-ok /api/admin/lodges response drives the setup wizard's
     // loadError fallback, which now renders <BackLink href=\"/admin/lodges\"
     // label=\"Lodges\"> in place of the old plain underline link.
@@ -78,7 +79,7 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     render(<LodgeSetupWizardPage />);
 
     const link = await screen.findByRole("link", { name: "← Lodges" });
-    expect(link).toHaveAttribute("href", "/admin/lodges");
+    expect(link).toHaveAttribute("href", adminHref("lodges"));
   });
 
   it("renders the loaded Lodge setup wizard with a BackLink to lodge configuration", async () => {
@@ -112,7 +113,7 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     const link = await screen.findByRole("link", {
       name: "← Lodge configuration",
     });
-    expect(link).toHaveAttribute("href", "/admin/lodges/lodge-7");
+    expect(link).toHaveAttribute("href", servedAdminPathname("/admin/lodges/lodge-7"));
   });
 
   it("renders the member merge page with a BackLink to the master member", async () => {
@@ -137,10 +138,10 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     });
 
     const link = await screen.findByRole("link", { name: "← Member" });
-    expect(link).toHaveAttribute("href", "/admin/members/master-1");
+    expect(link).toHaveAttribute("href", servedAdminPathname("/admin/members/master-1"));
   });
 
-  it("renders the member detail error fallback with a BackLink to /admin/members", async () => {
+  it(`renders the member detail error fallback with a BackLink to ${adminHref("members")}`, async () => {
     // A 404 on the member load sets pageError → the error fallback renders the
     // converted <BackLink> whose label resolves via getMemberDetailBackLabel.
     vi.stubGlobal(
@@ -165,7 +166,7 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("link", { name: "← Members" }),
-      ).toHaveAttribute("href", "/admin/members");
+      ).toHaveAttribute("href", adminHref("members"));
     });
   });
 
@@ -173,7 +174,7 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
   // are "use client" pages that fetch on mount, so — like the lodge/member leaves
   // above — they carry the shared BackLink to the /admin/notices hub and are
   // enforced here rather than in the static-markup suite.
-  it("renders the New Notice page with a BackLink to /admin/notices", async () => {
+  it(`renders the New Notice page with a BackLink to ${adminHref("notices")}`, async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
@@ -191,10 +192,10 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     });
 
     const link = await screen.findByRole("link", { name: "← Member notices" });
-    expect(link).toHaveAttribute("href", "/admin/notices");
+    expect(link).toHaveAttribute("href", adminHref("notices"));
   });
 
-  it("renders the notice edit page with a BackLink to /admin/notices", async () => {
+  it(`renders the notice edit page with a BackLink to ${adminHref("notices")}`, async () => {
     // The page renders its BackLink unconditionally at the top of the return, so
     // a benign fetch of the notice detail + reads is enough to reach it.
     vi.stubGlobal(
@@ -237,6 +238,6 @@ describe("admin drill-down BackLink conversions (client-gated)", () => {
     });
 
     const link = await screen.findByRole("link", { name: "← Member notices" });
-    expect(link).toHaveAttribute("href", "/admin/notices");
+    expect(link).toHaveAttribute("href", adminHref("notices"));
   });
 });

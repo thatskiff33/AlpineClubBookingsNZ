@@ -4,7 +4,7 @@ import type { ComponentProps, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ClubSeasonTestProvider } from "@/lib/__tests__/support/club-season-render";
 import { describe, expect, it, vi } from "vitest";
-import { getAdminPage } from "@/lib/admin-hubs";
+import { getAdminPage, adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 // #1940: several leaf pages now read the session permission matrix for view-only
 // gating; provide an edit-level admin session so the back-link render succeeds.
@@ -118,21 +118,21 @@ describe("admin drill-down leaf back links", () => {
   it("points a Booking Policies leaf back at the Booking Policies hub (replaced inline link)", () => {
     const html = renderLeaf(<BookingPeriodsPage />);
 
-    expect(html).toContain('href="/admin/booking-policies"');
+    expect(html).toContain(`href="${adminHref("booking-policies")}"`);
     expect(html).toContain("← Booking Policies");
   });
 
   it("points the Membership Types leaf back at the Membership & Members hub (new link — owner finding 7)", () => {
     const html = renderLeaf(<AdminMembershipTypesPage />);
 
-    expect(html).toContain('href="/admin/membership-setup"');
+    expect(html).toContain(`href="${adminHref("membership-setup")}"`);
     expect(html).toContain("← Membership &amp; Members");
   });
 
   it("points a Site Appearance leaf back at the Site Appearance & Content hub (new link)", () => {
     const html = renderLeaf(<SiteContentAdminPage />);
 
-    expect(html).toContain('href="/admin/appearance"');
+    expect(html).toContain(`href="${adminHref("appearance")}"`);
     expect(html).toContain("← Site Appearance &amp; Content");
   });
 
@@ -141,7 +141,7 @@ describe("admin drill-down leaf back links", () => {
   it("points the Induction Settings leaf back at the Induction page by its menu name (#4968)", () => {
     const html = renderLeaf(<AdminInductionSettingsPage />);
 
-    expect(html).toContain('href="/admin/induction"');
+    expect(html).toContain(`href="${adminHref("induction")}"`);
     expect(html).toContain(`← ${getAdminPage("induction").label}`);
   });
 
@@ -149,15 +149,15 @@ describe("admin drill-down leaf back links", () => {
   // (Preview is reached from Templates). Every one must carry the shared BackLink
   // to its STATIC parent hub. Adding a leaf here without a BackLink fails the test.
   it.each([
-    ["Devices", DisplayDevicesPage, "/admin/display", "← Lobby Display"],
-    ["Layouts", DisplayLayoutsPage, "/admin/display", "← Lobby Display"],
-    ["Templates", DisplayTemplatesPage, "/admin/display", "← Lobby Display"],
-    ["Reference", DisplayReferencePage, "/admin/display", "← Lobby Display"],
-    ["Builder", DisplayBuilderPage, "/admin/display", "← Lobby Display"],
+    ["Devices", DisplayDevicesPage, adminHref("display"), "← Lobby Display"],
+    ["Layouts", DisplayLayoutsPage, adminHref("display"), "← Lobby Display"],
+    ["Templates", DisplayTemplatesPage, adminHref("display"), "← Lobby Display"],
+    ["Reference", DisplayReferencePage, adminHref("display"), "← Lobby Display"],
+    ["Builder", DisplayBuilderPage, adminHref("display"), "← Lobby Display"],
     [
       "Preview",
       DisplayPreviewPage,
-      "/admin/display/templates",
+      adminHref("display-templates"),
       "← Display Templates",
     ],
   ])(
@@ -178,7 +178,7 @@ describe("admin drill-down leaf back links", () => {
   it("points the Lobby Display guided setup wizard back at its parent hub", async () => {
     const html = renderToStaticMarkup(await DisplaySetupPage());
 
-    expect(html).toContain('href="/admin/display"');
+    expect(html).toContain(`href="${adminHref("display")}"`);
     expect(html).toContain("← Lobby Display");
   });
 
@@ -193,7 +193,7 @@ describe("admin drill-down leaf back links", () => {
       }),
     );
 
-    expect(html).toContain('href="/admin/lodges/lodge-42"');
+    expect(html).toContain(`href="${servedAdminPathname("/admin/lodges/lodge-42")}"`);
     expect(html).toContain("← Lodge configuration");
   });
 
@@ -209,7 +209,7 @@ describe("admin drill-down leaf back links", () => {
       }),
     );
 
-    expect(html).toContain('href="/admin/lodges/lodge-42"');
+    expect(html).toContain(`href="${servedAdminPathname("/admin/lodges/lodge-42")}"`);
     expect(html).toContain("← Lodge configuration");
   });
 
@@ -235,7 +235,7 @@ describe("admin drill-down leaf back links", () => {
             active: true,
             archivedAt: null,
           },
-          backHref: "/admin/members",
+          backHref: adminHref("members"),
           backLabel: "Members",
           pendingDeleteRequest: undefined,
           xeroConnected: null,
@@ -249,7 +249,7 @@ describe("admin drill-down leaf back links", () => {
       />,
     );
 
-    expect(html).toContain('href="/admin/members"');
+    expect(html).toContain(`href="${adminHref("members")}"`);
     expect(html).toContain("← Members");
   });
 
@@ -267,6 +267,7 @@ describe("admin drill-down leaf back links", () => {
       }),
     );
 
+    // The mocked loader's back link, echoed as given.
     expect(html).toContain('href="/admin/bookings"');
     expect(html).toContain("← Bookings");
   });

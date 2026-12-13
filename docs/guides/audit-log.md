@@ -7,8 +7,8 @@ Audience: Operator
 A searchable timeline of everything the system records: member, booking,
 finance, payment, Xero, admin, security, and privacy activity, each with the
 actor who did it, the member it affected, the outcome, and (when present) the
-request ID, IP, and retention class. Find it at **Admin → Monitoring & Support → Audit Log**
-(`/admin/audit-log`).
+request ID, IP, and retention class. Find it at **Admin → Help & system → Audit Log**
+(`/admin/system/audit-log`).
 
 For an entry made by a visitor's request, the IP is the address the proxy
 nearest the app saw, the same one the rate limits count, not one the visitor can
@@ -48,7 +48,7 @@ explains the rule and has a read-only query to count them.
 
 ### Find the events you need
 
-1. Go to **Admin → Audit Log**. The most recent events load first, 25 per page.
+1. Go to **Admin → Help & system → Audit Log**. The most recent events load first, 25 per page.
 
    ![Audit Log with the filter bar (event type, category, member, date range, outcome, severity, entity, search) above the paged event table](../images/admin/admin-audit-log.png)
 
@@ -252,11 +252,11 @@ can see what.**
   not Lodge**. The bed-allocation screens are gated on Bookings, not Lodge, so a
   Booking Officer can still make every allocation and can still read the full
   record here on this screen, but will no longer see their own allocations
-  through AI Diagnostics. Everyone in both groups keeps Admin → Audit Log. This
+  through AI Diagnostics. Everyone in both groups keeps Admin → Help & system → Audit Log. This
   applies to the older allocations too, because the same release moves the
   entries already recorded — see below.
 
-**None of the three changes affects what this screen shows you. Admin → Audit Log
+**None of the three changes affects what this screen shows you. Admin → Help & system → Audit Log
 shows every entry to anyone with Support access**, exactly as before — the
 categories above only govern the AI Diagnostics tools, which are deliberately
 narrower.
@@ -458,7 +458,7 @@ because the entry's own category is `admin`, which on this screen is Support onl
 a Booking Officer who cannot find the entry in the Audit Log can still read its
 words on the booking.
 
-A **view-only** booking admin sees the queue on **Admin → Bookings** — which
+A **view-only** booking admin sees the queue on **Admin → Bookings → Bookings** — which
 booking, whose, which nights, how many uncovered guest-nights and the cause label
 — and, on the booking itself, no reason. That is the same line drawn twice:
 noticing that a booking needs attention and reading an officer's private note
@@ -1016,7 +1016,7 @@ that went, and **neither records anything about what the picture showed**.
 | `issue_report.screenshot_withheld` | Each time an officer OPENS a report and is refused an admin-taken screenshot. Resolving or reopening a report is not a view and is not recorded as one, exactly as before this change | Who was refused, which report, and a fixed reason. Severity **important**, so a run of them is easy to spot |
 
 Both are `privacy`, matching every other issue-report event. **Be clear about
-what that does and does not do.** Anyone who can open Admin > Audit Log reads
+what that does and does not do.** Anyone who can open Admin → Help & system → Audit Log reads
 these rows in full — that screen is a support-area surface with no
 per-category filter, so `privacy` withholds nothing from a support-only
 officer there. What the category decides is which AI Diagnostics correlation

@@ -3,7 +3,8 @@
  *
  * While hubs are off the route is a 404 before authentication. While they are
  * on it stores only a menu role the caller actually holds, and the cookie is
- * a preference: HttpOnly, SameSite=Lax, Path=/admin, no Max-Age.
+ * a preference: HttpOnly, SameSite=Lax, Path=/ (`/admin` and the `/finance`
+ * workspace draw the same menu, C18), no Max-Age.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -108,7 +109,7 @@ describe("POST /api/admin/menu-role", () => {
     expect(cookie?.value).toBe("FINANCE_ADMIN");
     expect(cookie?.httpOnly).toBe(true);
     expect(cookie?.sameSite).toBe("lax");
-    expect(cookie?.path).toBe("/admin");
+    expect(cookie?.path).toBe("/");
     expect(cookie?.secure).toBe(false);
     expect(cookie?.maxAge).toBeUndefined();
   });
@@ -133,7 +134,7 @@ describe("POST /api/admin/menu-role", () => {
     const cookie = response.cookies.get(ADMIN_MENU_ROLE_COOKIE);
     expect(cookie?.value).toBe("");
     expect(cookie?.maxAge).toBe(0);
-    expect(cookie?.path).toBe("/admin");
+    expect(cookie?.path).toBe("/");
     expect(cookie?.httpOnly).toBe(true);
   });
 

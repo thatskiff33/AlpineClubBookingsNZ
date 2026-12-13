@@ -7,8 +7,9 @@ Audience: Operator
 One review queue for two money-back flows: member **refund appeals** (approve a
 refund to the original card or as account credit, or reject) and admin-raised
 **manual credit approvals** (a second admin approves a credit adjustment). Find it
-at **Admin → Finance → Refunds & Credits** (`/admin/refund-requests`). It also
-appears under **Needs Attention** while requests are pending.
+at **Admin → Finance → Refunds & Credits** (`/admin/finance/refund-requests`).
+While requests are pending, their count shows on the **Finance**
+entry in the admin menu and on this page's link on that hub's landing page.
 
 Refunds & Credits is a **finance** permission area: finance view to read the
 queue, finance **edit** to approve, reject, or process. Amounts are integer cents;
@@ -65,8 +66,7 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    booking page, approving its appeal is refused (a 409 with the reason) —
    there is no card money to refund, so approving would silently refund $0
    while telling the member money is coming. The booking's cancellation
-   already raised a **manual refund task** in the queue on **Admin → Finance →
-   Payments** (`/admin/payments`) for what the cancellation policy returns;
+   already raised a **manual refund task** in the queue on **Admin → Finance → Payments** (`/admin/finance/payments`) for what the cancellation policy returns;
    complete the task there once the club has actually paid the member back. If
    the member declined or it was settled another way, **Dismiss** asks why and
    records that answer (#5355; see [payments](payments.md#pay-back-a-refund-for-a-cash-booking)). Settle any

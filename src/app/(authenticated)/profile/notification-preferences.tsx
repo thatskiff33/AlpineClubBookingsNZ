@@ -5,16 +5,21 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { CLUB_NOTICE_SCOPE } from "@/lib/email/bulk-audience";
+import {
+  parseMemberNotificationPreferences,
+  type MemberNotificationPreferences as Preferences,
+} from "@/lib/member-notification-preferences";
 
-interface Preferences {
-  bookingConfirmation: boolean;
-  bookingReminder: boolean;
-  bookingBumped: boolean;
-  bookingCancelled: boolean;
-  bookingAddedByFamily: boolean;
-  choreRoster: boolean;
-  clubNotices: boolean;
-  marketingEmails: boolean;
+const PREFERENCES_URL = "/api/notifications/preferences";
+
+/**
+ * The preferences in a response, or null. A refusal (a gated officer may open
+ * the profile but not this route) or any other body that is not a whole set of
+ * preferences is a failed load, never preferences (ALP-901).
+ */
+async function readPreferences(res: Response): Promise<Preferences | null> {
+  if (!res.ok) return null;
+  return parseMemberNotificationPreferences(await res.json().catch(() => null));
 }
 
 const PREFERENCE_LABELS: Record<keyof Preferences, { label: string; description: string }> = {
@@ -89,8 +94,8 @@ export function NotificationPreferences() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/notifications/preferences")
-      .then((res) => res.json())
+    fetch(PREFERENCES_URL)
+      .then(readPreferences)
       .then((data) => {
         setPrefs(data);
         setEditPrefs(data);
@@ -122,13 +127,13 @@ export function NotificationPreferences() {
     setError(null);
 
     try {
-      const res = await fetch("/api/notifications/preferences", {
+      const res = await fetch(PREFERENCES_URL, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(editPrefs),
       });
-      if (res.ok) {
-        const updated = await res.json();
+      const updated = await readPreferences(res);
+      if (updated) {
         setPrefs(updated);
         setEditPrefs(updated);
         setEditing(false);

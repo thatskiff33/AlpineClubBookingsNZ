@@ -9,6 +9,7 @@ import {
   inferAuditCategoryFromAction,
 } from "@/lib/audit-query";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 /**
  * The club's persisted timezone, supplied rather than read (#3123): the audit
@@ -63,7 +64,7 @@ describe("audit query helpers", () => {
     expect(links).toEqual([
       expect.objectContaining({
         label: "Open member",
-        href: "/admin/members/member-1",
+        href: servedAdminPathname("/admin/members/member-1"),
         primary: true,
       }),
       expect.objectContaining({
@@ -72,7 +73,7 @@ describe("audit query helpers", () => {
       }),
       expect.objectContaining({
         label: "Payment activity",
-        href: "/admin/xero/records/Payment/payment-1",
+        href: servedAdminPathname("/admin/xero/records/Payment/payment-1"),
       }),
     ]);
   });
@@ -90,7 +91,7 @@ describe("audit query helpers", () => {
     ).toEqual([
       expect.objectContaining({
         label: "Open communications",
-        href: "/admin/communications",
+        href: adminHref("communications"),
       }),
     ]);
   });

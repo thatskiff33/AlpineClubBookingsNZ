@@ -4,6 +4,8 @@ import {
   expect,
   test,
 } from "./helpers/accessibility";
+import { adminUrlPattern } from "./helpers/admin-url";
+import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import {
   bookingCreateIsolation,
@@ -246,11 +248,30 @@ test.beforeAll(async ({ browser }) => {
   // admin API from a context whose session had never been materialised by a
   // navigation. It doubles as the cheapest possible assertion that the officer
   // can reach the queue at all.
+  //
+  // The Approvals tab by name, NOT the bare path. A bare link is moved by the
+  // page itself: the Approvals panel writes `?tab=approvals` at mount, and when
+  // another tab has pending work the page then replaces to it once the counts
+  // load (#4969). Each move is a soft navigation that drops the streamed
+  // <title> for a moment. Most likely (read from the code, not reproduced in a
+  // browser) the audit that runs as this page closes read it in that window:
+  // the fixture keeps its reports until the next test's teardown, and the
+  // `document-title` failures landed on the first test, which opens no page of
+  // its own. A named tab is already the page's own address, so nothing
+  // navigates after the load (flake invariant 9, docs/E2E_PLAYWRIGHT.md).
   const adminWarmup = await adminContext.newPage();
-  await adminWarmup.goto("/admin/booking-requests");
+  const approvalsHref = buildBookingRequestsHref("approvals");
+  await adminWarmup.goto(approvalsHref);
+  await expect(adminWarmup).toHaveURL(adminUrlPattern(approvalsHref));
+  await expect(adminWarmup.locator("[data-route-loading]")).toHaveCount(0);
+  // The page writes this heading itself; it is not drawn from the hub registry.
   await expect(
-    adminWarmup.getByRole("heading", { name: /booking requests/i }).first(),
+    adminWarmup.getByRole("heading", { level: 1, name: "Booking Requests" }),
   ).toBeVisible();
+  await expect(
+    adminWarmup.getByRole("tab", { name: /Approvals/, selected: true }),
+  ).toBeVisible();
+  await expect(adminWarmup).toHaveTitle(/\S/);
   await adminWarmup.close();
 
   // World C needs a CONFIRMED (capacity-holding) booking, and the only route to

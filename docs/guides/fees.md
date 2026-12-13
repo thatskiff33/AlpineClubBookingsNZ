@@ -8,8 +8,7 @@ The consolidated fee console: **hut nightly fees**, **joining fees**, **annual
 membership fees**, and **subscription category fees** in one place, plus the
 **family billing members** panel. Hut fees are edited by bookings admins; the
 other fee sections and the family billing panel by finance admins — you may be
-able to edit one group and only view the other. Find it at **Admin → Finance →
-Fees** (`/admin/fees`). The old `/admin/fee-configuration` route redirects here.
+able to edit one group and only view the other. Find it at **Admin → Fees & booking rules → Fees** (`/admin/rules/fees`). The old `/admin/fee-configuration` route redirects here.
 
 Fees is unusual: you can open it with **either** bookings **or** finance view
 access, and each section self-gates its own editing. All amounts are stored as
@@ -32,7 +31,7 @@ date-only.
 
 ### Set hut nightly fees
 
-1. Go to **Admin → Finance → Fees**. The **Hut fees** section lists each season
+1. Go to **Admin → Fees & booking rules → Fees**. The **Hut fees** section lists each season
    with its per-type, per-age-tier nightly rates.
 
    ![Fees console: Hut fees seasons with per-age-tier rates, plus the Joining fees, Annual membership fees, and Family billing members sections](../images/admin/admin-fees.png)
