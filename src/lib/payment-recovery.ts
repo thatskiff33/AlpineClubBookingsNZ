@@ -3498,9 +3498,10 @@ export async function processPaymentRecoveryOperations(options?: {
   }
 
   // #3653: an organiser child refund Stripe accepted as pending and later
-  // failed is owed again. The combined intent has no Payment for the webhook to
-  // resolve, so the cron's run reads those refunds back. Isolated: a failure
-  // here never fails the run that has already processed the queue above.
+  // failed is owed again. The cron's run reads those refunds back, so a
+  // refund-failed event that was missed or not subscribed to is still caught
+  // (ALP-889: the webhook records one too). Isolated: a failure here never
+  // fails the run that has already processed the queue above.
   if (options?.reconcilePendingChildRefunds) {
     try {
       const { reconcilePendingOrganiserChildRefunds } = await import("@/lib/organiser-child-refund-executor");

@@ -308,8 +308,9 @@ export function organiserChildRefundMade(debt: { status: string } | null): boole
  * The allocation an organiser child refund debt carries: one slice naming a
  * transaction that cannot exist (see `reserveOrganiserChildRefund`), so a
  * worker older than #3653 fails the row rather than closing it. The executor
- * reads one thing from it - `reopenedAfterRefundId`, written when the cron
- * reopens a debt whose recorded refund Stripe later failed. The reopen restarts
+ * reads one thing from it - `reopenedAfterRefundId`, written when a debt whose
+ * recorded refund Stripe later failed is reopened
+ * (`recordOrganiserChildRefundStatus`). The reopen restarts
  * the retry budget at 0 attempts, so the attempts count alone cannot say an
  * earlier refund failed; this marker survives every claim, which `lastError`
  * does not.

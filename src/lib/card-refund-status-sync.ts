@@ -43,6 +43,13 @@ export type RefusedCardRefundOutcome = "not-refused" | "not-a-card-payment" | "r
  * - owing it would owe it twice whenever the door lives. A door with no row
  * persisted before its call that crashes there leaves no debt, as the same
  * crash before the call would (`docs/CONCURRENCY_AND_LOCKING.md`).
+ *
+ * STATED LIMIT (ALP-889): an organiser child's refund is recorded here only
+ * once its row exists. A refusal that arrives before the executor has written
+ * the row is answered "not-a-card-payment" and nothing is written. If the row
+ * is then written `pending` the cron's read-back finds the refusal; if it is
+ * written `succeeded` from Stripe's first answer, the refusal is not seen
+ * again unless Stripe sends another event for the refund.
  */
 export async function recordRefusedCardRefund(refund: Stripe.Refund): Promise<RefusedCardRefundOutcome> {
   if (!isRefusedRefundStatus(refund.status)) return "not-refused";
