@@ -21,6 +21,7 @@ import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { getVisibleAdminNavSections } from "@/components/admin-sidebar";
 import { ADMIN_HUBS, ADMIN_PAGES, getAdminPage, type AdminPageId } from "@/lib/admin-hubs";
+import { ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs/retired";
 import { isAdminMenuDestination, isHubRootLanding } from "@/lib/admin-hubs/define";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
@@ -162,12 +163,18 @@ const HAND_WRITTEN_DIRECTION = new RegExp(String.raw`(?<![A-Za-z])Admin(?:${GAP}
 /**
  * A direction that names a page without the word "Admin": a hub's or a page's
  * label, as the registry holds it, then a step marker ("Fees → Hut Fees"). The
- * labels are read from `ADMIN_HUBS` and `ADMIN_PAGES`, so this rule keeps no
- * list of its own and follows a renamed page. A bare `>` is left out: after a
- * one-word label such as "Members" or "Setup" it is too often not a direction.
+ * labels are read from `ADMIN_HUBS`, `ADMIN_PAGES` and `ADMIN_RETIRED_PAGES`
+ * (the name each merged page had, ALP-909), so this rule keeps no list of its
+ * own, follows a renamed page, and refuses a direction to a page the menu no
+ * longer has. A bare `>` is left out: after a one-word label such as "Members"
+ * or "Setup" it is too often not a direction.
  */
 const LABELLED_DIRECTION = (() => {
-  const labels = new Set<string>([...ADMIN_HUBS.map((hub) => hub.label), ...ADMIN_PAGES.map((page) => page.label)]);
+  const labels = new Set<string>([
+    ...ADMIN_HUBS.map((hub) => hub.label),
+    ...ADMIN_PAGES.map((page) => page.label),
+    ...ADMIN_RETIRED_PAGES.map((page) => page.label),
+  ]);
   const longestFirst = [...labels].sort((a, b) => b.length - a.length).map(escape);
   return new RegExp(String.raw`(?<![A-Za-z])(?:${longestFirst.join("|")})${GAP}*${MARKER}`);
 })();
@@ -176,9 +183,10 @@ const LABELLED_DIRECTION = (() => {
  * What both rules still cannot see (the known blind spots):
  *  - a direction split across two literals or built by concatenation
  *    (`"Admin" + " → Lodges"`);
- *  - one that names a page by part of its name or an old name ("Display →
- *    Templates", "Feature modules"), or without a registry label before the
- *    marker, or in lower case ("admin → lodges": the rules are case-sensitive,
+ *  - one that names a page by part of its name, or by an old name the registry
+ *    does not record ("Feature modules": only a page merged away keeps its
+ *    name, in `ADMIN_RETIRED_PAGES`, and that rule does read it), or without a
+ *    registry label before the marker, or in lower case ("admin → lodges": the rules are case-sensitive,
  *    so ordinary words such as "admin" and "fees" stay clear of them);
  *  - markup between the word and the marker (`<b>Admin</b> →`);
  *  - a direction hidden by `stripComments`, which reads a `//` inside JSX text
@@ -186,10 +194,18 @@ const LABELLED_DIRECTION = (() => {
  *  - a registry label then a bare `>` ("Members > Lodges"): the label rule
  *    leaves a bare `>` out, for the reason given beside it;
  *  - a marker spelling not listed above; and
- *  - any file outside `src` (scripts, prisma, docs, e2e).
+ *  - any file outside `src` and the TypeScript files in `scripts` (`.mjs` and `.sh` scripts, prisma, docs, e2e).
  */
 
-/** Every app source file under `dir`: not a test, and not a `__tests__` folder. No file is exempt from the rules below. */
+/** Where the rules below read: the app, and the TypeScript scripts (ALP-909: a trial scan of both found no direction in `scripts`). */
+const SCANNED_ROOTS = ["src", "scripts"];
+
+/** Every scanned source file: not a test, and not a `__tests__` folder. No file is exempt from the rules below. */
+function scannedFiles(): string[] {
+  return SCANNED_ROOTS.flatMap((root) => sourceFiles(path.join(ROOT, root)));
+}
+
+/** Every source file under `dir`, by the same rule. */
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -220,8 +236,8 @@ function directionsIn(code: string, rule: RegExp): string[] {
 }
 
 describe("no rendered instruction writes an admin direction by hand", () => {
-  it("finds none in the app's source", () => {
-    const offenders = sourceFiles(path.join(ROOT, "src")).flatMap((file) =>
+  it("finds none in the app's or the scripts' source", () => {
+    const offenders = scannedFiles().flatMap((file) =>
       handWrittenDirectionsIn(fs.readFileSync(file, "utf8")).map(
         (hit) => `${path.relative(ROOT, file)}: ${hit}`,
       ),
@@ -296,8 +312,8 @@ describe("no rendered instruction writes an admin direction by hand", () => {
 });
 
 describe("no rendered instruction names an admin page by label and a step", () => {
-  it("finds none in the app's source", () => {
-    const offenders = sourceFiles(path.join(ROOT, "src")).flatMap((file) =>
+  it("finds none in the app's or the scripts' source", () => {
+    const offenders = scannedFiles().flatMap((file) =>
       labelledDirectionsIn(fs.readFileSync(file, "utf8")).map((hit) => `${path.relative(ROOT, file)}: ${hit}`),
     );
     expect(offenders).toEqual([]);
@@ -318,6 +334,13 @@ describe("no rendered instruction names an admin page by label and a step", () =
       `<p>Go to ${page}\n  › somewhere</p>`,
     ]) {
       expect(labelledDirectionsIn(direction), direction).toHaveLength(1);
+    }
+  });
+
+  it("catches the name of a page that was merged away, which the registry keeps", () => {
+    expect(ADMIN_RETIRED_PAGES.length).toBeGreaterThan(0);
+    for (const retired of ADMIN_RETIRED_PAGES) {
+      expect(labelledDirectionsIn(`const a = "Go to ${retired.label} → somewhere";`), retired.label).toHaveLength(1);
     }
   });
 
@@ -344,8 +367,8 @@ describe("no rendered instruction names a legacy sidebar group", () => {
     expect(LEGACY_GROUPS).not.toContain("Finance");
   });
 
-  it("finds none in the app's source", () => {
-    const offenders = sourceFiles(path.join(ROOT, "src")).flatMap((file) =>
+  it("finds none in the app's or the scripts' source", () => {
+    const offenders = scannedFiles().flatMap((file) =>
       legacyDirectionsIn(fs.readFileSync(file, "utf8")).map(
         (hit) => `${path.relative(ROOT, file)}: ${hit}`,
       ),
