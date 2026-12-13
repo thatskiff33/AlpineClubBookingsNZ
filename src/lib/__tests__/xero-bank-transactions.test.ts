@@ -19,6 +19,7 @@ vi.mock("@/lib/xero-api-usage", async (original) => ({
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 const { setXeroClientForTests, resetXeroClientForTests } = await import("@/lib/xero-test-client-override");
 const { resetXeroRateLimitStateForTests } = await import("@/lib/xero-api-client");
+const { getXeroErrorStatusCode } = await import("@/lib/xero-error-shape");
 const { markXeroErrorAfterUnansweredTry, responseNamesXeroDocument, responseProvesXeroRefusedCreate } = await import("@/lib/xero-json");
 const { BASELINE_XERO_TAX_RENDERING, xeroTaxRenderingOf } = await import("@/lib/xero-tax-rendering");
 const UNREGISTERED = xeroTaxRenderingOf({ registered: false });
@@ -29,6 +30,8 @@ const {
   findXeroBankTransactionsByReference,
   findXeroSpendReceiveByReference,
   isDefiniteXeroPeriodLockRefusal,
+  readXeroBankTransactionById,
+  XeroBankTransactionReadError,
   XeroPeriodLockedRefusal,
 } = await import("@/lib/xero-bank-transactions");
 type SpendReceiveInput = import("@/lib/xero-bank-transactions").XeroSpendReceiveInput;
@@ -75,6 +78,38 @@ it("keeps all receipt evidence but projects only exact Spend/Receive matches", a
     { bankTransactionId: "removed", status: "DELETED" },
   ]);
   expect(await findXeroSpendReceiveByReference("same", read)).toMatchObject([{ bankTransactionId: "removed", status: "DELETED" }]);
+});
+
+describe("one bank transaction by its id", () => {
+  const answer = (body: unknown) => vi.spyOn(session.xero.accountingApi, "getBankTransaction").mockResolvedValue({ body } as never);
+
+  it("reads the document Xero holds, with the overpayment a receive-overpayment carries", async () => {
+    answer({ bankTransactions: [{ bankTransactionID: "held", type: "RECEIVE-OVERPAYMENT", overpaymentID: "overpayment", total: 12.5 }] });
+    expect(await readXeroBankTransactionById("held", read)).toMatchObject({ bankTransactionId: "held", overpaymentId: "overpayment", totalCents: 1250 });
+  });
+
+  it("is null when Xero holds none: a 404, or an empty list", async () => {
+    // The fake holds no bank transaction, so its own answer is the 404.
+    expect(await readXeroBankTransactionById("absent", read)).toBeNull();
+    answer({ bankTransactions: [] });
+    expect(await readXeroBankTransactionById("absent", read)).toBeNull();
+  });
+
+  it.each([
+    ["no list", {}, "missing-list"],
+    ["a document with no id", { bankTransactions: [{ reference: "x" }] }, "missing-id"],
+    ["another document", { bankTransactions: [{ bankTransactionID: "another" }] }, "wrong-id"],
+  ])("never reads %s as Xero holding nothing", async (_label, body, problem) => {
+    answer(body);
+    const error = await caught(readXeroBankTransactionById("asked", read));
+    expect(error).toBeInstanceOf(XeroBankTransactionReadError);
+    expect(error).toMatchObject({ problem });
+  });
+
+  it("passes on any other failure as Xero gave it", async () => {
+    session.failNext({ statusCode: 403, body: { Message: "forbidden" } });
+    expect(getXeroErrorStatusCode(await caught(readXeroBankTransactionById("asked", read)))).toBe(403);
+  });
 });
 
 describe("Spend Money and Receive Money", () => {

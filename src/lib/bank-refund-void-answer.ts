@@ -75,11 +75,15 @@ export interface VerifiedHandMadeRefundNote {
  * or the number of the note the treasurer already made in Xero (checked
  * against Xero before anything is written, `prepareBankRefundVoidAnswer`).
  * The number is kept as typed, never trimmed: the check refuses a space at
- * either end and says so.
+ * either end and says so. A number of nothing but spaces is no answer, and is
+ * refused here as a missing one always was.
  */
 export const bankRefundVoidAnswerBodySchema = z.discriminatedUnion("answer", [
   z.object({ answer: z.literal("fresh-note") }).strict(),
-  z.object({ answer: z.literal("recorded-in-xero"), creditNoteNumber: z.string().min(1).max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX) }).strict(),
+  z.object({
+    answer: z.literal("recorded-in-xero"),
+    creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).refine((number) => number.trim().length > 0),
+  }).strict(),
 ]);
 
 /** What the treasurer is told once the completion took the answer. */
