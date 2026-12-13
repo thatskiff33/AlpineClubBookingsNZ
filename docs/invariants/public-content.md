@@ -115,8 +115,8 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   (#4951, #5216).
 - Notice H1 renders as H2; a lodge instruction's shallowest heading as H3,
   deeper ones in step to H6. Stored HTML and the editor keep them.
-- An authored `main` saves and renders as `div`, class and children kept; a
-  display layout, being its whole page, keeps its own.
+- An authored `main` renders as `div`, class and children kept; a display
+  layout's body, being its whole page, keeps its own.
 - Limit: an H1 in `/join/apply`'s stored header or body HTML, or a display
   layout's authored HTML, adds a second level-1 heading. The guest chore sheet
   (`/chores/[token]`) has no level-1 heading.

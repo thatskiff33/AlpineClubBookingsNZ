@@ -421,13 +421,21 @@ describe("sanitizePageContentHtml — an authored main landmark (ALP-913)", () =
 
   it("keeps the link and image rewrites and still strips scripts, with or without the main", () => {
     const html =
-      '<main><a href="https://example.nz">x</a><script>alert(1)</script></main>';
-    expect(sanitizePageContentHtml(html)).toBe(
-      '<div><a href="https://example.nz" rel="noopener noreferrer">x</a></div>',
-    );
+      '<main><a href="https://example.nz">x</a><img src="/uploads/hut.png"><script>alert(1)</script></main>';
+    const inner =
+      '<a href="https://example.nz" rel="noopener noreferrer">x</a><img src="/uploads/hut.png" alt="hut" />';
+    expect(sanitizePageContentHtml(html)).toBe(`<div>${inner}</div>`);
     expect(sanitizePageContentHtml(html, { keepMainLandmark: true })).toBe(
-      '<main><a href="https://example.nz" rel="noopener noreferrer">x</a></main>',
+      `<main>${inner}</main>`,
     );
+    // The display's image rule is a separate option and is not lost either.
+    const external = '<main><img src="https://example.nz/a.png" alt="a"></main>';
+    expect(sanitizePageContentHtml(external, { restrictImgSrc: true })).toBe(
+      '<div><img alt="a" /></div>',
+    );
+    expect(
+      sanitizePageContentHtml(external, { restrictImgSrc: true, keepMainLandmark: true }),
+    ).toBe('<main><img alt="a" /></main>');
   });
 
   it("lets no other tag claim the main landmark through a role attribute", () => {

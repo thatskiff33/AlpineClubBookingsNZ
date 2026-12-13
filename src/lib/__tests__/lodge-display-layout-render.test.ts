@@ -138,19 +138,27 @@ describe("buildLayoutRender — LTV-028 value-token resolution", () => {
   });
 });
 
-// Issue hoppers99/AlpineClubBookingsNZ#161 (ADR-003 residual): the display img-src CSP is now 'self' data:,
-// so an <img> pointed at an external host — including one saved BEFORE this
-// change — must render with its src stripped, not throw and blank the board.
-// ALP-913. The CMS sanitiser turns an authored `<main>` into a `<div>`, since
-// CMS content sits inside a layout's own. A display layout is its whole page.
-describe("buildLayoutRender — a layout's own main landmark (ALP-913)", () => {
-  it("keeps the main an author writes on every authored surface", () => {
+// ALP-913. A display layout's body is its whole page, so the `<main>` an author
+// writes there stays. Slot, area-default and footer HTML is placed inside or
+// beside that body, so a `<main>` there would be a second one: it becomes a
+// `<div>`, as the CMS sanitiser does on every other page.
+describe("buildLayoutRender — the display's one main landmark (ALP-913)", () => {
+  it("keeps the layout body's main, and turns one on any other authored surface into a div", () => {
+    const base = input();
     const render = buildLayoutRender(
-      input({
+      {
+        ...base,
         bodyHtml: '<main class="board">{{area:main}}{{area:withdefault}}</main>',
+        areas: [
+          base.areas[0],
+          {
+            ...base.areas[1],
+            defaultContent: { html: '<main class="d"><p>Default</p></main>' },
+          },
+        ],
         slotContent: { main: { html: "<main><p>Slot</p></main>" } },
         footerHtml: "<main>Footer</main>",
-      }),
+      },
       state(),
       CLUB_FORMAT_TEST,
     );
@@ -158,11 +166,18 @@ describe("buildLayoutRender — a layout's own main landmark (ALP-913)", () => {
       '<main class="board"><div data-display-area="main"></div>' +
         '<div data-display-area="withdefault"></div></main>',
     );
-    expect(slotHtml(render, "main")).toBe("<main><p>Slot</p></main>");
-    expect(render.footerHtml).toBe("<main>Footer</main>");
+    expect(slotHtml(render, "main")).toBe("<div><p>Slot</p></div>");
+    expect(render.footerHtml).toBe("<div>Footer</div>");
+    const withDefault = render.areas.find((area) => area.key === "withdefault");
+    expect(withDefault?.defaultContent).toEqual({
+      html: '<div class="d"><p>Default</p></div>',
+    });
   });
 });
 
+// Issue hoppers99/AlpineClubBookingsNZ#161 (ADR-003 residual): the display img-src CSP is now 'self' data:,
+// so an <img> pointed at an external host — including one saved BEFORE this
+// change — must render with its src stripped, not throw and blank the board.
 describe("buildLayoutRender — display img-src restriction (issue hoppers99/AlpineClubBookingsNZ#161)", () => {
   it("strips an external <img> src from every authored html surface without throwing", () => {
     const render = buildLayoutRender(

@@ -211,13 +211,13 @@ export interface SanitizePageContentHtmlOptions {
    */
   headingPlacement?: HeadingPlacement;
   /**
-   * Lobby-display layouts ONLY. Everywhere else the HTML is rendered inside a
-   * layout that already draws the page's one `<main>`, so an author's `<main>`
-   * comes out as a `<div>` with its class and children kept (`INV-PUB-006`):
-   * a second one nested in the first gives a screen reader two main landmarks.
-   * A display layout IS its whole page, with no layout around it, and its
-   * `<main class="board">` is that page's only one. Demoting is the default so
-   * a new caller cannot forget it.
+   * A lobby-display layout's BODY only. Everywhere else the HTML is rendered
+   * inside or beside something that already draws, or should draw, the page's
+   * one `<main>`, so an author's `<main>` comes out as a `<div>` with its class
+   * and children kept (`INV-PUB-006`): a second one gives a screen reader two
+   * main landmarks. A display layout's body IS its whole page, with no layout
+   * around it, and its `<main class="board">` is that page's only one. Demoting
+   * is the default so a new caller cannot forget it.
    */
   keepMainLandmark?: boolean;
 }
