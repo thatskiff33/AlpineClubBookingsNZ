@@ -715,11 +715,11 @@ Minimum production categories:
   `CADDY_LEGACY_ROUTES=on`; see "Hostnames and DNS records" below for the
   records each needs.
 - Modules: optional modules are database-backed in `ClubModuleSettings` and
-  controlled from Admin > Club settings > Modules after first login. No `FEATURE_*`
+  controlled from Admin → Club settings → Modules after first login. No `FEATURE_*`
   environment variables are supported or read by the app.
 - Stripe: **no env vars** (#2082). The Stripe secret key, publishable key, and
   webhook signing secret are captured **in-app** through the guided setup wizard
-  at **Admin > Club settings > Integrations > Stripe** (Full Admin only) and stored encrypted.
+  at **Admin → Club settings → Stripe Setup** (Full Admin only) and stored encrypted.
   The publishable key is delivered to the browser at **runtime** from the store
   (`GET /api/stripe/publishable-key`), so there is no build-time
   `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` inlining. The webhook route is
@@ -739,7 +739,7 @@ Minimum production categories:
   evidence is stored; payments and refunds are unaffected.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at
-  **Admin > Finance > Xero Setup** (#2080; Full Admin only) and stored encrypted; the
+  **Admin → Finance → Xero Setup** (#2080; Full Admin only) and stored encrypted; the
   redirect URI derives from `NEXTAUTH_URL`. This
   single connection serves bookings, payments, subscriptions, and the finance
   dashboard. Configure the Xero app with the exact operational scopes requested
@@ -770,12 +770,12 @@ Minimum production categories:
   the only email-identity env var (besides these transport secrets): it is the
   envelope / Return-Path sender and must be a provider-verified (SES) address.
   Email identity — from display name, support address, and contact-form
-  recipient — is admin-managed DB-first from **Admin > Messages & email > Email Messages**
+  recipient — is admin-managed DB-first from **Admin → Messages & email → Email Messages**
   (`EmailMessageSetting`); the former `EMAIL_FROM_NAME`, `SUPPORT_EMAIL`,
   `CONTACT_EMAIL`, and the dead `NEXT_PUBLIC_CONTACT_EMAIL` env vars were removed
   (#1986). **Upgrade note:** a deployment that previously relied on the
   `CONTACT_EMAIL` env var to route the contact form must set the DB
-  `contactEmail` (Admin > Messages & email > Email Messages); if unset it falls back to the support
+  `contactEmail` (Admin → Messages & email → Email Messages); if unset it falls back to the support
   address per the existing precedence, so there is no hard break.
 - Cron and backups: `CRON_SECRET`, `BACKUP_CRON_SCHEDULE` (nightly backup
   timing; all other backup settings are configured in-app at `/admin/system/backups`,
@@ -2213,10 +2213,10 @@ service over public HTTPS and needs no other deployment configuration. Details:
 [`CONFIGURATION.md`](CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service).
 
 The SES SNS topic is env-configured (`SES_SNS_TOPIC_ARN`). The **Stripe**
-webhook signing secret is captured in-app (Admin > Club settings > Integrations > Stripe) and
+webhook signing secret is captured in-app (Admin → Club settings → Stripe Setup) and
 stored encrypted; the `STRIPE_WEBHOOK_SECRET` env var is ignored. The **Xero**
 webhook key is **not** an env var since #2079 — it is captured in-app
-(Admin > Club settings > Integrations) and stored encrypted, and the `/api/webhooks/xero` route
+(Admin → Finance → Xero Setup) and stored encrypted, and the `/api/webhooks/xero` route
 resolves it from there and stays **fail-closed** (a missing/unreadable key
 rejects every delivery, it never accepts). Rotate the Stripe signing secret and
 the Xero key if either is exposed.
@@ -2377,7 +2377,7 @@ alert, "Lost card payment dispute now won". If you recorded the loss in Xero:
    bank transfer and record it in Xero as you record the task's payment.
 
 If Stripe webhook delivery was missed while the endpoint, DNS, TLS, or the
-signing secret stored under **Admin > Club settings > Integrations > Stripe** was wrong (it is
+signing secret stored under **Admin → Club settings → Stripe Setup** was wrong (it is
 entered in-app since #2082, not from an env var), fix that first, then in Stripe
 open Workbench → Webhooks (Developers → Webhooks), select the endpoint and
 resend the failed deliveries. Verify the event appears in webhook logs and the
@@ -2391,7 +2391,7 @@ is replayed by the payment recovery cron.
 
 Since #2079 provider credentials (Xero here; Stripe/Google/Backup in later
 releases) are stored **only** in the encrypted `IntegrationCredential` table and
-captured in-app under **Admin > Club settings > Integrations** (Full Admin only). Bootstrap-class
+captured in-app under **Admin → Club settings → Integrations** (Full Admin only). Bootstrap-class
 config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
 
 **What stops working at the upgrade** for a previously env-configured deployment
@@ -2412,7 +2412,7 @@ config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
    secret; setup readiness shows a passive amber warning before you start.
 2. Deploy the new release. Nothing fails at boot; readiness shows the legacy-env
    warnings and the Xero "reconnect" prompt.
-3. Open **Admin > Finance > Xero Setup** (the Integrations hub and the Modules "Set up"
+3. Open **Admin → Finance → Xero Setup** (the Integrations hub and the Modules "Set up"
    CTA link here) and follow the **guided Xero setup wizard** (#2080): it walks
    you through creating the Xero app with copy-paste-exact values (including the
    resolved redirect URI), re-entering the client id and client secret, and
@@ -2430,7 +2430,7 @@ config (`AUTH_SECRET`, `DATABASE_URL`, `NEXTAUTH_URL`, SMTP/SES) is unchanged.
 present). Card payments pause until the keys are re-entered because the
 publishable key is now delivered at runtime from the store, and the webhook
 route is fail-closed until its signing secret is stored. Re-enter under
-**Admin > Club settings > Integrations > Stripe**: (1) with a strong auth secret, open the
+**Admin → Club settings → Stripe Setup**: (1) with a strong auth secret, open the
 wizard and paste the secret and publishable keys (test mode first if
 validating); (2) run **Verify connection** and confirm the Stripe account name
 shown is the right one; (3) **reuse the webhook endpoint your Stripe account
@@ -2709,7 +2709,7 @@ a casual refresh. Rotation drops, all at once:
    path.
 3. Rotate the secret and redeploy.
 4. Sign in, **re-enable/re-enroll 2FA** for admins first, then re-enter provider
-   credentials (Admin > Club settings > Integrations) and reconnect Xero.
+   credentials (Admin → Club settings → Integrations) and reconnect Xero.
 5. Communicate to members that they must re-enroll 2FA on next sign-in.
 
 **Security consequence (see `docs/SECURITY-ATTACK-SURFACE.md`):** while

@@ -129,6 +129,8 @@ const nextConfig: NextConfig = {
    * `FileSystemCache.get()` runs on the entry whichever store it came from.
    */
   experimental: {
+    turbopackMemoryEviction: 'full',
+    turbopackSourceMaps: false,
     isrFlushToDisk: false,
   },
   /**

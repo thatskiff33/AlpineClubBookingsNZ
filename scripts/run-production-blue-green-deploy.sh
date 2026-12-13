@@ -1767,14 +1767,14 @@ warn_legacy_backup_env() {
   # legacy BACKUP_ENABLED / BACKUP_S3_* / BACKUP_RETENTION_DAYS /
   # BACKUP_RESTORE_VALIDATION_URL env vars are ignored by the app now; warn
   # (never fail) so operators know to remove them after migrating config in-app
-  # at Admin → Backups. BACKUP_CRON_SCHEDULE is deliberately NOT listed — it is
+  # on the Database Backups page. BACKUP_CRON_SCHEDULE is deliberately NOT listed — it is
   # cron-leader timing and legitimately stays in the environment.
   local key
   local value
   for key in BACKUP_ENABLED BACKUP_S3_BUCKET BACKUP_S3_REGION BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_RETENTION_DAYS BACKUP_RESTORE_VALIDATION_URL; do
     value="$(trim_whitespace "$(get_env_file_value "$key")")"
     if [ -n "$value" ]; then
-      warn "Legacy $key is set but no longer used — backup configuration is managed in-app now (#2095). Remove it from .env."
+      warn "Legacy $key is set but no longer used — manage backup configuration on the Database Backups page (#2095). Remove it from .env."
     fi
   done
 }
