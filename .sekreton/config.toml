@@ -1,7 +1,30 @@
 schema = 1
 
+# The checks need two things: `postgresql` (the disposable cluster in
+# scripts/ci/disposable-postgres.sh) and `gh`. The rest of the list is a
+# workaround for the sandbox image as at 14 Dec 2026, which ships `dbus-x11`
+# one patch behind the dbus packages it depends on. apt treats that as a broken
+# system and, until it is repaired, will not pull in a new package's
+# dependencies by itself: `apt-get install postgresql gh` stops with
+# "postgresql : Depends: postgresql-16 but it is not going to be installed",
+# and setup never reaches `pnpm install`. Naming `dbus-x11` upgrades it in the
+# same transaction, and naming PostgreSQL's dependencies gives apt nothing left
+# to resolve. On a healthy image the extra names are no-ops. Once
+# `apt-get install -s postgresql gh` succeeds on a fresh sandbox, cut the list
+# back to `["postgresql", "gh"]`.
 [environment]
-packages = ["postgresql", "gh"]
+packages = [
+  "postgresql",
+  "gh",
+  "dbus-x11",
+  "postgresql-16",
+  "postgresql-client-16",
+  "postgresql-common",
+  "postgresql-client-common",
+  "libpq5",
+  "libllvm17t64",
+  "libjson-perl",
+]
 
 [setup]
 run = '''

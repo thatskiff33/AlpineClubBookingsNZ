@@ -2338,7 +2338,7 @@ bank-transfer refund. When the Finance alert says a dispute was lost:
 3. Reconcile both against the Stripe payout that carried them.
 4. Do not refund or credit the member for the lost amount: the bank has
    already returned it. Resolve the cancellation's or edit's treasurer task in
-   Finance > Payments. The lost amount is counted once across all the refunds
+   Admin → Finance → Payments. The lost amount is counted once across all the refunds
    on that card payment, oldest refund first. Where it covers what a task still
    owes, the task offers **Dismiss** (give the dispute id as the reason). Where
    it covers only part, the task offers **Reduce by lost dispute**, which takes
@@ -2347,7 +2347,7 @@ bank-transfer refund. When the Finance alert says a dispute was lost:
    Neither task offers **Mark paid back** while lost money is set against it,
    and while another dispute on the payment is still open, wait for it.
    **Before upgrading to the release with this rule (#4516),** look in
-   Finance > Payments for refund tasks on a disputed card payment that were
+   Admin → Finance → Payments for refund tasks on a disputed card payment that were
    dismissed while the dispute was still open. The app counts every dismissed
    one as lost money already applied, so a later refund on that payment is
    reduced by less than was lost (a $50 refund dismissed early, then $150 lost
