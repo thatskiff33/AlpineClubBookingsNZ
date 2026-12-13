@@ -3,23 +3,55 @@ import { test, expect } from "../../e2e/helpers/accessibility";
 const good = '<!doctype html><html lang="en"><head><title>Fixture</title></head><body><main><h1>Ready</h1><a href="/next">Next</a></main></body></html>';
 const bad = good.replace("<h1>Ready</h1>", '<h1>Ready</h1><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">');
 
-test("a toast can start leaving after the audit samples running animations", async ({ page }) => {
-  const toast = `<style>
-    [data-sonner-toast] { color: black; background: white; transition: opacity 60s linear -40s; }
-    [data-removed=true] { opacity: 0; }
-  </style><div data-sonner-toast>Details confirmed</div>`;
-  await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good.replace("</main>", `${toast}</main>`) }));
-  await page.goto("https://fixture.test/toast");
-  await page.evaluate(() => {
-    const getAnimations = document.getAnimations.bind(document);
-    document.getAnimations = () => {
-      const running = getAnimations();
-      document.querySelector<HTMLElement>("[data-sonner-toast]")!.dataset.removed = "true";
-      document.getAnimations = getAnimations;
-      return running;
-    };
+// A toast marked the way sonner marks one, with sonner's fades (the toast
+// itself arriving and leaving, its parts when a newer toast covers it) slowed
+// to a minute and started halfway. Left to fade, it is half-transparent
+// whenever axe measures it: its settled grey passes on white (7:1) and its
+// half-faded grey does not (2.3:1).
+const toastPage = (attributes: string) => good.replace("</main>", `<style>
+    [data-sonner-toast], [data-sonner-toast] > * { transition: opacity 60s linear -30s; }
+    [data-sonner-toast] { color: #595959; background: white; opacity: 0; }
+    [data-sonner-toast][data-mounted=true] { opacity: 1; }
+    [data-sonner-toast][data-removed=true], [data-sonner-toast][data-front=false] > * { opacity: 0; }
+  </style><div data-sonner-toast data-front="true" ${attributes}><div data-title>Details confirmed</div></div></main>`);
+
+for (const { change, attributes, flip, fades, settledOpacity } of [
+  { change: "arrive", attributes: "", flip: ["mounted", "true"], fades: "[data-sonner-toast]", settledOpacity: "1" },
+  { change: "leave", attributes: 'data-mounted="true"', flip: ["removed", "true"], fades: "[data-sonner-toast]", settledOpacity: "0" },
+  { change: "be covered by a newer toast", attributes: 'data-mounted="true"', flip: ["front", "false"], fades: "[data-title]", settledOpacity: "0" },
+] as const) {
+  test(`a toast that starts to ${change} after the audit has looked for movement is not measured half-faded`, async ({ page }) => {
+    await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: toastPage(attributes) }));
+    await page.goto("https://fixture.test/toast");
+    // The fixture's look for running animations is the last moment a wait could
+    // catch the toast moving, so the toast starts to move straight after it.
+    await page.evaluate(([attribute, value]) => {
+      const getAnimations = document.getAnimations.bind(document);
+      document.getAnimations = () => {
+        const running = getAnimations();
+        document.querySelector<HTMLElement>("[data-sonner-toast]")!.dataset[attribute] = value;
+        document.getAnimations = getAnimations;
+        return running;
+      };
+    }, flip);
+    await page.getByRole("link").press("Escape");
+    await expect(page.locator("[data-sonner-toast]")).toHaveAttribute(`data-${flip[0]}`, flip[1]);
+    const fading = page.locator(fades);
+    await expect(fading).toHaveCSS("opacity", settledOpacity);
+    // The audit hands the page back as it found it: the toast fades again.
+    await expect(fading).toHaveCSS("transition-duration", "60s");
   });
-  await page.close();
+}
+
+test("axe still reports unreadable text on a settled toast", {
+  annotation: { type: "expected-axe-rule", description: "color-contrast" },
+}, async ({ page }) => {
+  test.fail(true, "The audit must report the toast's own text contrast");
+  await page.route("https://fixture.test/**", (route) => route.fulfill({
+    contentType: "text/html",
+    body: toastPage('data-mounted="true" style="color:#aaa"'),
+  }));
+  await page.goto("https://fixture.test/toast");
 });
 
 test("a clean page passes and locator chaining still works", async ({ page }) => {

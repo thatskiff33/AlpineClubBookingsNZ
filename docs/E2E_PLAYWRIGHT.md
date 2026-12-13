@@ -102,7 +102,9 @@ the journey's assertions settle streaming content first; no fixed sleeps or
 finite CSS transitions and animations finish (capped at two seconds; infinite
 ones such as spinners are ignored), so a toast fading in or an overlay fading
 out is measured at its settled colours, and waits (with the same cap) for the
-`<title>` Next streams in after an in-app navigation. That wait cannot see a
+`<title>` Next streams in after an in-app navigation. A toast can also *start*
+leaving during the scan; see [the toast exit rule](#13-a-toast-can-start-leaving-during-an-audit).
+The title wait cannot see a
 `router.refresh()` still on its way: if the title is present when the audit
 starts and the refresh then replaces it, axe reports `document-title`. A step
 that refreshes before the next audit waits for the refresh's own server-rendered
@@ -1309,6 +1311,16 @@ is the refresh overlapping the scan.
   `page.waitForFunction` inside the open, so a navigation that replaces the
   page retries the wait, and still asserts that confirming with the passkey
   is what lets the officer through.
+
+### 13. A toast can start leaving during an audit
+
+Do not wait for a success message to disappear before the next action. On
+`/book`, axe reported 3.96:1 for “Details confirmed” while Sonner was removing
+it. The settled light-theme text (`#166534` on `#dcfce7`) measures 6.49:1.
+Checking for a leaving toast before axe starts still races its dismissal timer.
+During each audit the shared fixture makes a removed Sonner toast jump to the
+end of its exit instead of fading through intermediate colours. Its dismissal
+time is unchanged, and visible toasts are still audited for contrast.
 
 ### What is deliberately NOT the fix
 
