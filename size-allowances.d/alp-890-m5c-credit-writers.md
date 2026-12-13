@@ -2,7 +2,8 @@
 
 M5c posts each remaining credit writer's journal row beside the legacy write it
 records, as M5b did. The new doors themselves went to their own module
-(`credit-write-downs.ts`) so `credit-posting.ts` stays within its budget.
+(`credit-write-downs.ts`), and the doors' pure skip decisions to
+`credit-skip-rules.ts`, so `credit-posting.ts` stays within its budget.
 
 file: src/lib/member-credit.ts
 lines: 1410

@@ -1563,6 +1563,8 @@ own link rule and skips where it would refuse. Nothing already written is back-p
 
 M5c (#4517 PR 3) posts the writers M5b left through `credit-posting.ts` and
 `credit-write-downs.ts`. When a row cannot be posted, its credit write still commits.
+Both modules and the census decide a skip with the same pure rules
+(`credit-skip-rules.ts`), from lots and applied rows `credit-posting.ts` reads.
 
 - An officer's approved grant (`reviewAdminAdjustmentRequest`) is R11, funded
   as the request says: goodwill, the member's own money in its receipt account,

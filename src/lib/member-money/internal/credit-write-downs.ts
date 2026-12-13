@@ -10,11 +10,10 @@ import {
   sliceOfLot,
   rowsJournaledByReversal,
   skipped,
-  slicesFromLots,
   writeDownReversalSource,
   type CreditOrigin,
-  type CreditSkipReason,
 } from "./credit-posting";
+import { slicesFromLots, type CreditSkipReason } from "./credit-skip-rules";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyEventKeys } from "./keys";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";

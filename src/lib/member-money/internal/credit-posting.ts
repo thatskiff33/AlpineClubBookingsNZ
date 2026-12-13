@@ -1,4 +1,4 @@
-import type { MemberMoneyDebtorKind, MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
+import type { MemberMoneyOrigin, OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
 import logger from "../../logger";
 import { lockMemberCreditLedger } from "../../member-credit-ledger-lock";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -12,13 +12,16 @@ import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./appli
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
 import { convergencePairKey, creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
-import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditRelease, CreditSystemApproval } from "./credit-plan";
+import type { CreditGrantFunding, CreditLotSlice, CreditOfficerApproval, CreditSystemApproval } from "./credit-plan";
 import { approvalProblems, planCreditApplication, planCreditGiveBack, planCreditGrant, planCreditRestore } from "./credit-plan";
+import {
+  applicationCollectionSkip, chargeDebtorSkip, releasesForGiveBack, slicesFromLots,
+  type ChargeFact, type CreditSkipReason, type LotFact, type OpenApplication,
+} from "./credit-skip-rules";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { CREDIT_EVENT_KEY_PREFIX, memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
 import { blank, MemberMoneyPlanError, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
-import { collectExceedsLiveCharge } from "./store";
 
 /**
  * THE APP'S CREDIT DOORS (#4517, Ledger M5b and M5c). With `credit-write-downs.ts` (M5c's write-downs, their
@@ -30,32 +33,14 @@ import { collectExceedsLiveCharge } from "./store";
  * an own-money withdrawal, the merge transfer) check what the store would refuse first and return a
  * skip reason instead, so the legacy write they follow always commits.
  *
- * Lot slices are this module's, in `CREDIT_LOT_USE_ORDER` (`INV-MONEY-054`). The builders do not order.
- * A restore links each negative `BOOKING_APPLIED` row and no give-back (`INV-MONEY-055`). The live-charge
- * and restore-link skips ask the store's own rules (`collectExceedsLiveCharge`, `restoreLinkProblems`), so a
- * skip cannot drift from what the store would refuse. After a member merge the journal still names the
- * merged-away member, so a door that would spend, release or collect against that member's lines skips.
+ * Lots and applied rows are read here, in `CREDIT_LOT_USE_ORDER` (`INV-MONEY-054`); the builders do not order.
+ * Whether a row is skipped, and the slices or releases it posts, is decided from those reads by the pure
+ * rules in `credit-skip-rules.ts`. A restore links each negative `BOOKING_APPLIED` row and no give-back
+ * (`INV-MONEY-055`). The live-charge and restore-link skips ask the store's own rules
+ * (`collectExceedsLiveCharge`, `restoreLinkProblems`), so a skip cannot drift from what the store would refuse.
+ * After a member merge the journal still names the merged-away member, so a door that would spend, release or
+ * collect against that member's lines skips.
  */
-
-/** Why a credit row was left out of the journal. The census reports the same words. */
-export const CREDIT_SKIP_REASONS = [
-  "no charge obligation",
-  "older unposted lot",
-  "over remaining",
-  "over give-back",
-  "unrestorable link",
-  "unposted grant",
-  "unjournaled give-back",
-  "over the live charge",
-  "merged member",
-  // M5c: a reversal whose write-down the journal never took, and an undone outside spend no whole batch matches.
-  "unposted write-down",
-  "no linked write-down reversal",
-  "partial un-spend",
-  // M5c: an officer's grant or deduction whose request lacks a reason (a description of spaces) or a person.
-  "incomplete approval",
-] as const;
-export type CreditSkipReason = (typeof CREDIT_SKIP_REASONS)[number];
 
 /**
  * A reversal a credit row records (#4517, M5c): its source is that row, versioned by the row whose batch it
@@ -105,13 +90,6 @@ async function creditRowsInUseOrder<S extends Prisma.MemberCreditSelect>(
   return db.memberCredit.findMany({ where, orderBy: [...CREDIT_LOT_USE_ORDER], select });
 }
 
-/** The booking's root charge obligation: its debtor, and whether a member merge's successor has replaced it. */
-interface ChargeFact {
-  debtorKind: MemberMoneyDebtorKind;
-  memberId: string | null;
-  superseded: boolean;
-}
-
 async function chargeObligationFact(db: Db, bookingId: string): Promise<ChargeFact | null> {
   const obligationKey = memberMoneyEventKeys.bookingCharge(bookingId);
   const obligation = await db.memberMoneyObligation.findUnique({ where: { obligationKey }, select: { debtorKind: true, memberId: true } });
@@ -123,28 +101,10 @@ async function chargeObligationFact(db: Db, bookingId: string): Promise<ChargeFa
   return { ...obligation, superseded: successor !== null };
 }
 
-/**
- * An application collects the root charge, which must name the spending member. A merge leaves it
- * naming the merged-away member until a collection posts a successor; the store refuses either.
- */
-export function chargeDebtorSkip(charge: ChargeFact | null, memberId: string): "no charge obligation" | "merged member" | null {
-  if (!charge) return "no charge obligation";
-  if (charge.superseded || charge.debtorKind !== "MEMBER" || charge.memberId !== memberId) return "merged member";
-  return null;
-}
-
 async function bookingPlace(db: Db, bookingId: string): Promise<{ bookingId: string; lodgeId: string }> {
   const booking = await db.booking.findUnique({ where: { id: bookingId }, select: { lodgeId: true } });
   if (!booking) throw new MemberMoneyPlanError([`booking ${bookingId} does not exist`]);
   return { bookingId, lodgeId: booking.lodgeId };
-}
-
-interface LotFact {
-  id: string;
-  /** A `MEMBER_CREDIT` line names this lot. No line means the grant was never posted. */
-  posted: boolean;
-  /** Credits less debits. Zero is spent, not missing. */
-  remaining: number;
 }
 
 /**
@@ -184,63 +144,10 @@ export async function lotFacts(db: Db, memberId: string, where: Prisma.MemberCre
   return lots.map((lot) => ({ id: lot.id, posted: (posted.has(lot.id) && !elsewhere.get(lot.id)) || carried.has(lot.id), remaining: remaining.get(lot.id) ?? 0 }));
 }
 
-/**
- * Spend `cents` from lots in the order given. An older lot with no posted line blocks the walk:
- * a newer posted lot is not used ahead of it. Lots the journal has already spent are passed.
- */
-export function slicesFromLots(lots: readonly LotFact[], cents: number): { slices: CreditLotSlice[] } | { skip: CreditSkipReason } {
-  let need = cents;
-  const slices: CreditLotSlice[] = [];
-  for (const lot of lots) {
-    if (need === 0) break;
-    if (!lot.posted) return { skip: "older unposted lot" };
-    if (lot.remaining <= 0) continue;
-    const take = Math.min(lot.remaining, need);
-    slices.push({ creditLotId: lot.id, cents: take });
-    need -= take;
-  }
-  if (need > 0 || slices.length === 0) return { skip: "over remaining" };
-  return { slices };
-}
-
 export function deductionLotWhere(noteId: string | null, cashCreditId: string | null): Prisma.MemberCreditWhereInput {
   if (noteId) return { xeroCreditNoteId: noteId };
   if (cashCreditId) return { xeroCashCreditId: cashCreditId };
   return { xeroCreditNoteId: null, xeroCashCreditId: null };
-}
-
-/**
- * An application the lots can fund still stays unjournaled when posting it would
- * collect the gross after a give-back the journal never took, or would collect
- * more than the booking's live charge. Either one refuses the confirmation
- * (`C2`) and rolls the settle back; leaving the key unused does not.
- */
-export function applicationCollectionSkip(input: {
-  unjournaledGiveBack: boolean;
-  collectedCents: number;
-  liveChargeCents: number;
-  applicationCents: number;
-}): "unjournaled give-back" | "over the live charge" | null {
-  if (input.unjournaledGiveBack) return "unjournaled give-back";
-  if (collectExceedsLiveCharge({
-    beforeCents: input.collectedCents,
-    afterCents: input.collectedCents + input.applicationCents,
-    liveChargeCents: input.liveChargeCents,
-  })) return "over the live charge";
-  return null;
-}
-
-interface OpenApplication {
-  id: string;
-  applicationKey: string;
-  amountCents: number;
-  sourceLineId: string;
-  creditLotId: string;
-  obligationKey: string;
-  /** The member the application's credit line names. A merge moves the row, never the line. */
-  memberId: string | null;
-  /** The credit row whose journal posted it, for ordering keeps with the application they continue. */
-  rowId: string;
 }
 
 /** The application id a partial give-back's keep continues, from the keep's own key. */
@@ -292,35 +199,6 @@ async function openApplications(db: Db, memberId: string, bookingId: string): Pr
     return rowIndex.get(rowId) ?? rows.length;
   };
   return open.sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
-}
-
-/**
- * Release oldest open applications until `cents` is covered. The last, partial slice sets `keepCents`.
- * An open application whose line names another member (a merge) skips the whole give-back: releasing
- * it would return credit to `memberId` on a booking where the journal applied none of theirs.
- */
-export function releasesForGiveBack(
-  applications: readonly OpenApplication[],
-  cents: number,
-  memberId: string,
-  fromLotId?: string,
-): { releases: CreditRelease[] } | { skip: "over give-back" | "merged member" } {
-  const open = fromLotId === undefined ? applications : applications.filter((application) => application.creditLotId === fromLotId);
-  if (open.some((application) => application.memberId !== memberId)) return { skip: "merged member" };
-  let need = cents;
-  const releases: CreditRelease[] = [];
-  for (const application of open) {
-    if (need === 0) break;
-    const take = Math.min(application.amountCents, need);
-    if (take <= 0) continue;
-    releases.push({
-      applicationId: application.id, sourceLineId: application.sourceLineId, obligationKey: application.obligationKey,
-      creditLotId: application.creditLotId, applicationCents: application.amountCents, keepCents: application.amountCents - take,
-    });
-    need -= take;
-  }
-  if (need > 0 || releases.length === 0) return { skip: "over give-back" };
-  return { releases };
 }
 
 type RestoreLinks = { ids: string[] } | { skip: "unrestorable link" };
