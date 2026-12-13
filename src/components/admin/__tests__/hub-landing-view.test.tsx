@@ -34,7 +34,8 @@ describe("HubLandingView", () => {
         ]}
       />,
     );
-    expect(screen.getByText("120 waiting")).toBeTruthy();
+    // The danger colour is said too, not only shown (WCAG 1.4.1).
+    expect(screen.getByText("120 waiting, urgent")).toBeTruthy();
     expect(screen.getByText("99+")).toBeTruthy();
     expect(screen.queryByText(/finance workspace/)).toBeNull();
   });

@@ -696,8 +696,6 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/backups/setup": "support",
   "/admin/bed-allocation": "bookings",
   "/admin/book": "bookings",
-  "/admin/booking-approvals": "bookings",
-  "/admin/booking-change-requests": "bookings",
   "/admin/booking-desk": "overview",
   // #5005: opening the import page is a bookings read; its API also needs finance.
   "/admin/booking-import": "bookings",
@@ -728,14 +726,12 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/display/layouts": "lodge",
   "/admin/display/preview": "lodge",
   "/admin/display/reference": "lodge",
-  "/admin/display/settings": "lodge",
   "/admin/display/setup": "lodge",
   "/admin/display/templates": "lodge",
   "/admin/email-deliverability": "support",
   "/admin/email-messages": "support",
   "/admin/environment": "support",
   "/admin/family-groups": "membership",
-  "/admin/fee-configuration": "finance",
   "/admin/fees": "bookings",
   "/admin/finance": "overview",
   "/admin/food-orders": "lodge",
@@ -818,10 +814,10 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
 };
 
 /**
- * The five pages S1 (#4796) retired by merging them into another, with the
- * area each was pinned to above until then. Their rows left the table with
- * their files; this keeps what they admitted on, so each merge is checked
- * against it.
+ * The five pages S1 (#4796) retired by merging them into another, and the four
+ * redirect-only pages C18 (#4815) retired, with the area each was pinned to
+ * above until then. Their rows left the table with their files; this keeps
+ * what they admitted on, so each merge is checked against it.
  */
 const RETIRED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/family-suggestions": "membership",
@@ -829,10 +825,14 @@ const RETIRED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/setup/booking-rules": "bookings",
   "/admin/setup/cancellation": "support",
   "/admin/setup/integrations": "support",
+  "/admin/fee-configuration": "finance",
+  "/admin/booking-approvals": "bookings",
+  "/admin/booking-change-requests": "bookings",
+  "/admin/display/settings": "lodge",
 };
 
 /**
- * The one merge whose destination is on a different area, reviewed: the
+ * The merges whose destination is pinned to a different area, reviewed. The
  * Cancellation setup page was a `support` page of links to two `membership`
  * pages and Email Messages; its content is now a `membership` tab. An admin
  * who reaches it now needs `membership`, as every link on it already did, so
@@ -840,6 +840,11 @@ const RETIRED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
  */
 const RETIRED_AREA_CHANGES: Record<string, AdminPermissionArea> = {
   "/admin/setup/cancellation": "membership",
+  // C18 (#4815), reviewed: the Fee Configuration page only forwarded to the
+  // fee console, which is pinned to `bookings` but opens on bookings OR
+  // finance view (`fees-or`). Every finance officer it admitted still opens
+  // the content, as they did through the forwarding page.
+  "/admin/fee-configuration": "bookings",
 };
 
 /** A concrete URL for a registry path: every `[name]` filled with `x123`. */

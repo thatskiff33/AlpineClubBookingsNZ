@@ -31,6 +31,7 @@ import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
 } from "../bounce-mailbox-section";
+import { adminHref } from "@/lib/admin-hubs";
 
 const REDIRECT_URI = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
 const CONFIGURED = {
@@ -304,7 +305,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     // The real location here: the result is read from the address and taken out of it.
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=token-refused");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=token-refused`);
     stubApi(SIGNED_IN);
     renderSection();
     expect(
@@ -315,7 +316,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     expect(window.location.search).toBe("");
 
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=%3Cb%3Eanything%3C%2Fb%3E");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=%3Cb%3Eanything%3C%2Fb%3E`);
     stubApi(SIGNED_IN);
     renderSection();
     await screen.findAllByText("Google Workspace or Gmail");
@@ -325,7 +326,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
   it("says a reloaded sign-in is still finishing, not that someone else changed the mailbox (#5518 review)", async () => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=in-progress");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=in-progress`);
     stubApi(SIGNED_IN);
     renderSection();
     expect(await screen.findByText("This sign-in is already finishing. Reload the page to see the result.")).toBeInTheDocument();
@@ -335,7 +336,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
   it("says nothing was connected for a crafted link this tab did not start", async () => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     window.sessionStorage.clear();
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE`);
     stubApi(NOT_CONFIGURED);
     renderSection();
     expect(await screen.findByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
@@ -347,14 +348,14 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     // The tab went to the provider once, and the person came back some other way.
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
-    window.history.replaceState(null, "", "/admin/email-deliverability");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}`);
     stubApi(NOT_CONFIGURED);
     const first = renderSection();
     await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
     expect(window.sessionStorage.getItem("bounce-mailbox-sign-in-started")).toBeNull();
     first.unmount();
 
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE`);
     stubApi(NOT_CONFIGURED);
     renderSection();
     await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
@@ -385,7 +386,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
   it("confirms a sign-in this tab started", async () => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
-    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE`);
     stubApi(SIGNED_IN);
     renderSection();
     expect(await screen.findByText("Signed in with Google Workspace or Gmail. The mailbox is read within 30 minutes.")).toBeInTheDocument();

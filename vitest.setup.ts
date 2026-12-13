@@ -29,6 +29,35 @@ import { applyRealdbTimeouts, RESOLVED_TIMEOUTS_KEY } from "./src/lib/__tests__/
 // module fails to load. Applies to all test files via setupFiles.
 vi.mock("server-only", () => ({}));
 
+// Since the admin hubs went live (C18 #4815), every admin page and many routes
+// ask for the Full Admin's preview cookie (`readHonouredAdminPreview`, C15
+// #4812), through `next/headers`' `cookies()`. A unit test that calls a route or
+// renders a page directly has no request, so the real `cookies()` throws "was
+// called outside a request scope". Here, and only here, that case reads as a
+// request carrying no cookies, which is the answer a real request without the
+// preview cookie gets. Inside a request scope the real jar is returned, and a
+// test that mocks `next/headers` itself replaces this default.
+vi.mock("next/headers", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("next/headers");
+  const { RequestCookies } = await import("next/dist/server/web/spec-extension/cookies");
+  const { RequestCookiesAdapter } = await import(
+    "next/dist/server/web/spec-extension/adapters/request-cookies"
+  );
+  return {
+    ...actual,
+    cookies: async () => {
+      try {
+        return await actual.cookies();
+      } catch (error) {
+        if (error instanceof Error && /`cookies` was called outside a request scope/.test(error.message)) {
+          return RequestCookiesAdapter.seal(new RequestCookies(new Headers()));
+        }
+        throw error;
+      }
+    },
+  };
+});
+
 process.env.EMAIL_FROM ??= SAFE_DEFAULT_CONFIG.supportEmail;
 process.env.AWS_SES_ACCESS_KEY_ID ??= "test-ses-access-key-id";
 process.env.AWS_SES_SECRET_ACCESS_KEY ??= "test-ses-secret-access-key";

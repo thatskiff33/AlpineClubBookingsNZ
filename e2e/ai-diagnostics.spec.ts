@@ -3,6 +3,9 @@ import { adminHref, adminHrefPattern, adminUrl } from "./helpers/admin-url";
 
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
+import { hubLinkName } from "./helpers/hub-link-name";
+import { ADMIN_HUBS, getAdminPage } from "@/lib/admin-hubs";
+import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { overrideModules, setModuleSettings } from "./helpers/modules";
 
 /**
@@ -188,11 +191,24 @@ test("the conversation survives a navigation but the chosen record does not", as
   // to avoid that UX cost") — the first cut of this test asserted D8 through a
   // reload and was testing Q5's cost instead.
   //
-  // C18 (#4815): with the hubs on, the admin sidebar lists hubs ("Finance"), not
-  // pages, so no "Payments" link may exist here. The URL below is already right
-  // for either state; this click target is the one part that is not known to be.
-  // If C18's run fails here, move in-app through the Finance hub's page list.
-  await page.getByRole("link", { name: "Payments" }).click();
+  // Since C18 (#4815) the sidebar lists hubs, not pages: move through the
+  // payments page's hub link, then that hub landing's list, both soft
+  // navigations. Labels come from the hub registry. (After a rollback the
+  // legacy sidebar names the page itself, so its link is taken directly.)
+  const payments = getAdminPage("payments");
+  const hub = ADMIN_HUBS.find((entry) => entry.key === payments.hub);
+  if (!hub) throw new Error(`no hub ${payments.hub}`);
+  const sections = page.getByRole("navigation", { name: "Admin sections" });
+  if (ADMIN_HUBS_LIVE) {
+    await sections.getByRole("link", { name: hubLinkName(hub.label) }).click();
+    await expect(page.getByRole("heading", { level: 1, name: hub.label })).toBeVisible();
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: hubLinkName(payments.label) })
+      .click();
+  } else {
+    await sections.getByRole("link", { name: payments.label, exact: true }).click();
+  }
   await page.waitForURL(adminUrl("payments"));
   // No launcher click: the panel never closed. It is still on Diagnostics.
   await expect(page.getByTestId("diagnostics-input")).toBeVisible();

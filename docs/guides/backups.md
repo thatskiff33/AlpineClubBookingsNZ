@@ -26,13 +26,13 @@ received it.
 
 There are two ways in:
 
-- **Guided setup wizard** (`/admin/backups/setup`) — the **Backup Setup** card
-  on **Admin → Integrations** opens this. It walks first-time setup step by step
+- **Guided setup wizard** (`/admin/system/backups/setup`) — the **Backup Setup** card
+  on **Admin → Club settings → Integrations** opens this. It walks first-time setup step by step
   (S3 credentials → destination → turn on nightly backups → a real verification
   run) with the same guided experience as Stripe, Xero and Google sign-in, and
   will not let you jump ahead until each step is done.
-- **Flat backups page** (`/admin/backups`, the **Database Backups** link under
-  **Monitoring & Support** in the admin sidebar) — the post-setup editing
+- **Flat backups page** (**Admin → Help & system → Database Backups**,
+  `/admin/system/backups`) — the post-setup editing
   surface: status, configuration, credentials, and run history all on one page.
 
 Since #2095 the backup configuration lives entirely in the app (encrypted in the
@@ -67,7 +67,7 @@ procedure](privacy-incidents.md) for containment, evidence and notification.
 
 ### First-time setup with the wizard (recommended)
 
-Open **Admin → Integrations → Backup Setup** to start the guided wizard. It
+Open **Admin → Help & system → Backup Setup** to start the guided wizard. It
 has four steps and gates each one until it is satisfied:
 
 1. **S3 credentials** (Full Admin) — enter the S3 **access key ID** and **secret
@@ -91,7 +91,7 @@ If a deployment still has legacy `BACKUP_*` environment variables set, step 1
 shows a migration callout naming the values to re-enter (bucket, region, access
 key ID, secret access key) and listing the variables to remove afterwards.
 
-After setup, use the flat **Database Backups** page (`/admin/backups`) for
+After setup, use the flat **Database Backups** page (`/admin/system/backups`) for
 ongoing configuration, credential rotation, and run history.
 
 ### Configure the destination and credentials (Full Admin)
@@ -99,7 +99,7 @@ ongoing configuration, credential rotation, and run history.
 The flat page exposes the same settings without the step gating, for edits after
 initial setup:
 
-1. Go to **Admin → Monitoring & Support → Database Backups**.
+1. Go to **Admin → Help & system → Database Backups**.
 2. In **AWS S3 Backup → Credentials (Full Admin only)**, enter the S3 **access
    key ID** and **secret access key**. These are write-only — once saved they are
    never shown again; leave a field blank to keep the current value.
@@ -117,7 +117,7 @@ initial setup:
 A local backup writes each dump to a directory on the machine running the app,
 as well as — or instead of — uploading it to S3.
 
-1. Go to **Admin → Monitoring & Support → Database Backups** and press **Edit**
+1. Go to **Admin → Help & system → Database Backups** and press **Edit**
    on the **Local backup** panel.
 2. Tick **Enable local backups**.
 3. Check the **backup directory**. It is mandatory, and on a Docker deployment

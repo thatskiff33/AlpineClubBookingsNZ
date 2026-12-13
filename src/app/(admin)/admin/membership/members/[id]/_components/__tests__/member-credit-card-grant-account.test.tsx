@@ -14,6 +14,7 @@ import { MemberCreditCard } from "@/app/(admin)/admin/membership/members/[id]/_c
 import type { PendingCreditAdjustmentItem } from "@/app/(admin)/admin/membership/members/[id]/_types";
 import { GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, OWN_MONEY_GRANT_CONFIRMATION_LABEL, type OwnMoneyDocumentNotice } from "@/lib/admin-credit-grant-account";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { adminHref } from "@/lib/admin-hubs";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -255,7 +256,7 @@ it("shows a reserved deduction and lets an officer cancel it", () => {
   })} />);
   expect(screen.getByText("Waiting for Xero correction")).toBeInTheDocument();
   expect(screen.getByText(/Mistaken grant/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Retry in Xero operations" })).toHaveAttribute("href", "/admin/xero?section=operations");
+  expect(screen.getByRole("link", { name: "Retry in Xero operations" })).toHaveAttribute("href", `${adminHref("xero")}?section=operations`);
   fireEvent.click(screen.getByRole("button", { name: "Cancel correction" }));
   expect(onCancelCorrection).toHaveBeenCalledWith("correction-1");
 });

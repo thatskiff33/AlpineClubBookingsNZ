@@ -37,7 +37,11 @@ vi.mock("@/lib/financial-year-server", () => ({
 // What follows is the admin layout's own dependencies, stubbed as
 // `site-style-route-gating.test.tsx` stubs them; none is what this file is about.
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
-vi.mock("next/headers", () => ({ headers: mocks.headers }));
+vi.mock("next/headers", () => ({
+  headers: mocks.headers,
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
@@ -56,7 +60,11 @@ vi.mock("@/lib/club-theme-fonts", () => ({
   clubThemeFontVariableClassName: "font-vars",
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { member: { findUnique: mocks.memberFindUnique } },
+  prisma: {
+    member: { findUnique: mocks.memberFindUnique },
+    // The Full Admin's Preview as role list (C15 #4812), read once the hubs are live.
+    accessRoleDefinition: { findMany: async () => [] },
+  },
 }));
 vi.mock("@/lib/module-settings", () => ({
   loadEffectiveModuleFlags: vi.fn(async () => ({})),

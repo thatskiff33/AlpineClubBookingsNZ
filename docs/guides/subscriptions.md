@@ -7,7 +7,7 @@ Audience: Operator
 Where you track and drive **annual membership-fee billing** — see each member's
 subscription status per season, preview and confirm the annual billing batch,
 reconcile paid status from Xero, and mark a member paid manually for cash/cheque
-payments. Find it at **Admin → Members → Subscriptions** (`/admin/subscriptions`).
+payments. Find it at **Admin → Finance → Subscriptions** (`/admin/finance/subscriptions`).
 
 Subscriptions is a **finance** permission area: finance view to read status and
 previews, finance **edit** to change settings, confirm billing, retry Xero
@@ -27,7 +27,7 @@ configurable — see [Subscription lockout](subscription-lockout.md)).
 
 ### Review subscription status
 
-1. Go to **Admin → Members → Subscriptions**. Summary cards show Total, Paid,
+1. Go to **Admin → Finance → Subscriptions**. Summary cards show Total, Paid,
    Unpaid, Overdue, and Not Required; filter by **Season Year**, **Status**, **Age
    Group**, and **Xero Contact Group**. **Reset** restores the list filters, sort,
    and page while keeping the selected **Season Year** as the billing context.

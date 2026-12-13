@@ -82,6 +82,7 @@ import { GET as getSubscriptions } from "@/app/api/admin/subscriptions/route";
 import { GET as getPayments } from "@/app/api/admin/payments/route";
 import { GET as getAuditLog } from "@/app/api/admin/audit-log/route";
 import { NOT_REQUIRED_ROW_BILLING_NOTE } from "@/lib/subscription-season-row-note";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 const mockedAuth = vi.mocked(auth);
 
@@ -1126,7 +1127,7 @@ describe("Admin Audit Log API", () => {
     );
     expect(body.data[0].drilldowns).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ href: "/admin/members/member-1" }),
+        expect.objectContaining({ href: servedAdminPathname("/admin/members/member-1") }),
         expect.objectContaining({ href: "/bookings/booking-1" }),
       ])
     );

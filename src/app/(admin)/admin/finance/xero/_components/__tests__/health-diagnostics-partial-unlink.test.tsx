@@ -1,3 +1,4 @@
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest"
@@ -37,7 +38,7 @@ const mismatchResponse = {
 }
 
 const healthResponse = {
-  unlinkedMembers: { count: 0, href: "/admin/members" },
+  unlinkedMembers: { count: 0, href: adminHref("members") },
   failedOperations: { count: 0, legacyCount: 0 },
   pendingOperations: { count: 0 },
   lastMembershipRefresh: {
@@ -138,7 +139,7 @@ describe("Xero health diagnostics partial unlink recovery (#2597)", () => {
       <HealthAndDiagnosticsPanels
         connected
         shortCode={null}
-        currentXeroPath="/admin/xero"
+        currentXeroPath={adminHref("xero")}
         healthOpen={false}
         contactGroupMismatchesOpen={false}
         contactLinkMismatchesOpen
@@ -164,7 +165,7 @@ describe("Xero health diagnostics partial unlink recovery (#2597)", () => {
     expect(alert).toContainElement(recoveryAction)
     expect(recoveryAction).toHaveAttribute(
       "href",
-      "/admin/members/member-1?returnTo=%2Fadmin%2Fxero",
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${encodeURIComponent(adminHref("xero"))}`,
     )
 
     await act(async () => {
@@ -187,14 +188,14 @@ describe("Xero health diagnostics partial unlink recovery (#2597)", () => {
     expect(recoveryAction).toBeInTheDocument()
     expect(recoveryAction).toHaveAttribute(
       "href",
-      "/admin/members/member-1?returnTo=%2Fadmin%2Fxero",
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${encodeURIComponent(adminHref("xero"))}`,
     )
 
     rerender(
       <HealthAndDiagnosticsPanels
         connected
         shortCode={null}
-        currentXeroPath="/admin/xero"
+        currentXeroPath={adminHref("xero")}
         healthOpen={false}
         contactGroupMismatchesOpen={false}
         contactLinkMismatchesOpen
@@ -273,7 +274,7 @@ describe("Xero health diagnostics partial unlink recovery (#2597)", () => {
       <HealthAndDiagnosticsPanels
         connected
         shortCode={null}
-        currentXeroPath="/admin/xero"
+        currentXeroPath={adminHref("xero")}
         healthOpen={false}
         contactGroupMismatchesOpen={false}
         contactLinkMismatchesOpen
@@ -301,14 +302,14 @@ describe("Xero health diagnostics partial unlink recovery (#2597)", () => {
     expect(alert).toContainElement(recoveryAction)
     expect(recoveryAction).toHaveAttribute(
       "href",
-      "/admin/members/member-1?returnTo=%2Fadmin%2Fxero",
+      `${servedAdminPathname("/admin/members/member-1")}?returnTo=${encodeURIComponent(adminHref("xero"))}`,
     )
 
     rerender(
       <HealthAndDiagnosticsPanels
         connected
         shortCode={null}
-        currentXeroPath="/admin/xero"
+        currentXeroPath={adminHref("xero")}
         healthOpen={false}
         contactGroupMismatchesOpen={false}
         contactLinkMismatchesOpen

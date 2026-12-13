@@ -31,6 +31,7 @@ import { isPublicWebsitePath } from "@/lib/setup-gate";
 import * as assetNotFoundRoute from "@/app/asset-not-found/route";
 import nextConfig from "../../../next.config";
 import { ADMIN_PAGES } from "@/lib/admin-hubs";
+import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { config, getFeatureFlagBlockResponse } from "../../proxy";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -380,7 +381,7 @@ describe("the shipped next.config.ts, through Next's own pipeline", () => {
     },
   );
 
-  it("ships the asset rules in afterFiles, and the moved-page rewrites in beforeFiles", async () => {
+  it("ships the asset rules in afterFiles, and the moved-page rewrites in beforeFiles only while the hubs switch is off", async () => {
     // The stage cannot be read back from `unstable_getResponseFromNextConfig` —
     // it flattens beforeFiles/afterFiles/fallback into one list — so it is
     // asserted against the config's own return value. Asset rules in
@@ -425,8 +426,11 @@ describe("the shipped next.config.ts, through Next's own pipeline", () => {
         "/admin/settings/setup",
       ]),
     );
+    // Since C18 (#4815) the switch is on: each moved page is served at its hub
+    // URL, its old URL redirects, and nothing is rewritten. The off state (the
+    // rollback) ships the rewrites; `next-config-admin-hub-urls.test.ts` loads both.
     expect(rewrites).toEqual({
-      beforeFiles: movedRewrites,
+      beforeFiles: ADMIN_HUBS_LIVE ? [] : movedRewrites,
       afterFiles: [...ASSET_NOT_FOUND_REWRITES],
       fallback: [],
     });
