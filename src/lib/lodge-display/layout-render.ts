@@ -102,15 +102,28 @@ function replaceModuleEmbeds(html: string): string {
  * injected config value can only ever be inert text. Area/module tokens survive
  * both steps; the caller swaps them for inert markers as the final step.
  */
-function renderAuthoredHtml(html: string, state: DisplayState, format: ClubDateFormat): string {
+function renderAuthoredHtml(
+  html: string,
+  state: DisplayState,
+  format: ClubDateFormat,
+  surface: "layoutBody" | "insideBody" = "insideBody"
+): string {
   // restrictImgSrc: true (issue hoppers99/AlpineClubBookingsNZ#161, ADR-003 residual) — the display's own
   // img-src CSP is 'self' data:, so an <img src="https://…"> an author saved
   // before this change (or hand-edited around the save-time warning) has its
   // src stripped here too rather than being served to fail silently against
   // the tighter CSP. The CMS's own sanitizePageContentHtml() default (used for
   // public-site page content) is untouched — see page-content-html.ts.
+  // keepMainLandmark, for the layout BODY only: the body is the display's whole
+  // page, so the `<main>` an author writes there is that page's only one. Slot,
+  // area-default and footer HTML is placed inside or beside that body, so a
+  // `<main>` there would be a second one and takes the sanitiser's default: it
+  // becomes a `<div>`, as on every other page (`INV-PUB-006`).
   return resolveDisplayHtml(
-    sanitizePageContentHtml(html, { restrictImgSrc: true }),
+    sanitizePageContentHtml(html, {
+      restrictImgSrc: true,
+      keepMainLandmark: surface === "layoutBody",
+    }),
     state,
     format
   );
@@ -191,7 +204,9 @@ export function buildLayoutRender(
     // inert `<div data-display-area="key">` marker the client portals its Area
     // into. Shipping the body WHOLE (not split into sibling fragments) keeps an
     // area nested inside an authored container in place (LTV-041, issue hoppers99/AlpineClubBookingsNZ#96).
-    bodyHtml: replaceAreaPlaceholders(renderAuthoredHtml(input.bodyHtml, state, format)),
+    bodyHtml: replaceAreaPlaceholders(
+      renderAuthoredHtml(input.bodyHtml, state, format, "layoutBody")
+    ),
     // Non-authored club-theme variables, unscoped so `:root { --brand-* }`
     // cascades to the whole page; injected BEFORE the authored CSS.
     themeCss: input.themeCss ?? "",

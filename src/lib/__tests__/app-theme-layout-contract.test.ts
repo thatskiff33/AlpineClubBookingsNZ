@@ -212,7 +212,9 @@ describe("database theme app-shell contract", () => {
   // rendered inside one of those layouts does not nest a second main landmark
   // in the layout's (ALP-912: the guest chores page did). Not read here: the
   // two standalone HTML documents built as strings in `.ts` files, which have
-  // no layout around them, and HTML an officer writes, which is data. A
+  // no layout around them, and HTML an officer writes, which is data: the
+  // sanitiser turns an authored `<main>` into a `<div>` everywhere but a
+  // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A
   // surface outside those layouts that wants a `<main>` with no skip link gets
   // its own reviewed list here, and this case then expects the two lists
   // together; it does not join the table above.
