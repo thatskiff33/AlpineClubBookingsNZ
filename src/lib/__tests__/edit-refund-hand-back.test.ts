@@ -498,7 +498,7 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(pending) as never, "pay-1", 1)).rejects.toMatchObject({ status: 400 });
   });
 
-  it("a group mirror's hand-back nets every OTHER open hand-back on the child's payment, not its own", async () => {
+  it("a group mirror's hand-back nets every OTHER open edit or appeal hand-back on the child's payment, never its own or the cancellation's", async () => {
     // Completing the $60 appeal hand-back: $250 less the other open one ($100) leaves $150 for it.
     await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15000 })).resolves.toBeUndefined();
     const refused = assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15001 });
