@@ -112,7 +112,7 @@ function loopbackFallback(): string {
       `[mirotalk] No meeting server address is set in ${adminMenuPath("video-meetings-setup")} or ` +
         "in MIROTALK_URL, and the app origin resolves to a loopback host; " +
         "meeting join links point at the localhost dev instance " +
-        "(http://localhost:3010). Set the address on the Video meetings setup page.",
+        "(http://localhost:3010). Set the address in one of them.",
     );
   }
   return LOCAL_MIROTALK_FALLBACK;

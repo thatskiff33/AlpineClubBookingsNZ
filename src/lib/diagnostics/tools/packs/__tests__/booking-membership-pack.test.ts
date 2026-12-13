@@ -3344,7 +3344,7 @@ describe("AID-6B booking/membership pack: the code catalogues (#2376)", () => {
     const awaitingMeaning = BOOKING_GUEST_CONSENT_SUB_STATES.awaiting_target;
     expect(awaitingMeaning).not.toContain("consentExpiresAtUtc");
     expect(awaitingMeaning).toContain("does not return the exact deadline");
-    expect(awaitingMeaning).toContain(`the booking's own page, opened from ${adminMenuPath("bookings")}`);
+    expect(awaitingMeaning).toContain(`the booking's own page (opened from ${adminMenuPath("bookings")})`);
     // The raw five columns, including responder and expiry, must reach the
     // canonical TypeScript discriminator. Removing either makes malformed
     // shapes look valid; the projection tests above exercise that mutation.
