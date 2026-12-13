@@ -1,0 +1,244 @@
+import { expect, test, type Page } from "./helpers/accessibility";
+import { adminHref, adminUrlPattern } from "./helpers/admin-url";
+import { storageStatePath } from "./helpers/auth";
+import { E2E_ADMIN } from "./helpers/fixtures";
+import {
+  BOOKING_REQUEST_PENDING_COUNTS_PATH,
+  buildBookingRequestsHref,
+} from "@/lib/admin-booking-requests-path";
+
+// Does an admin page that rewrites its own address lose its page title while it
+// does (Sekreton ALP-903)? Flake invariant 9 in docs/E2E_PLAYWRIGHT.md said so,
+// from reading the code. This spec asks a browser.
+//
+// Booking Requests is the page with two such moves: opened from a link that
+// names no tab, its Approvals panel writes `?tab=approvals`, and once the
+// pending counts arrive the page replaces to the first tab with work (#4969).
+// The counts are the only thing this spec fulfils itself, so the second move
+// always happens and always after the first; the page, the router and the
+// title are the built app's own.
+//
+// Read-only: one admin page opened, one GET answered locally, nothing written,
+// nothing for a retry to undo.
+test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
+
+type TitleRecord = {
+  /** The first non-blank title this document had, and the address it had it at. */
+  first: { title: string; href: string } | null;
+  /** Every time the title went blank after that, with the address at that moment. */
+  blanks: Array<{ href: string; atMs: number; restoredAfterMs: number | null }>;
+  /** Every address the document moved to without loading a new document. */
+  addresses: Array<{ href: string; title: string }>;
+  /** Times a `<title>` element left the document, blank or not: context for a reader. */
+  titleElementsRemoved: number;
+};
+
+type RecorderWindow = Window & {
+  __titleRecorder?: { drain: () => TitleRecord };
+};
+
+/**
+ * Watches the document title from before the page's first script. A poll would
+ * miss a title that is gone for one frame; a MutationObserver is told about
+ * every change. `blanks` is sticky: an episode stays recorded after the title
+ * comes back.
+ *
+ * A blank counts when the title is empty at the moment the observer is told,
+ * the earliest moment any other code (axe, a screen reader's event) could run.
+ * A title swapped for another inside one synchronous commit is never empty to
+ * anyone and is not a blank; `titleElementsRemoved` still counts it. A document
+ * that has not had a title yet (the initial parse) is not a blank either.
+ */
+async function recordTitle(page: Page) {
+  await page.addInitScript(() => {
+    const record: TitleRecord = {
+      first: null,
+      blanks: [],
+      addresses: [],
+      titleElementsRemoved: 0,
+    };
+    let open: TitleRecord["blanks"][number] | null = null;
+
+    const hasTitleElement = (node: Node) =>
+      node instanceof Element &&
+      (node.localName === "title" || node.querySelector("title") !== null);
+
+    const read = (mutations: MutationRecord[]) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.removedNodes) {
+          if (hasTitleElement(node)) record.titleElementsRemoved += 1;
+        }
+      }
+      const title = document.title.trim();
+      if (record.first === null) {
+        if (title) record.first = { title, href: location.href };
+        return;
+      }
+      if (!title && open === null) {
+        open = { href: location.href, atMs: performance.now(), restoredAfterMs: null };
+        record.blanks.push(open);
+      } else if (title && open !== null) {
+        open.restoredAfterMs = performance.now() - open.atMs;
+        open = null;
+      }
+    };
+
+    const observer = new MutationObserver(read);
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    // The Navigation API reports `history.replaceState` and `pushState` without
+    // this spec patching either, so the router runs unmodified.
+    const navigation = (window as unknown as { navigation?: EventTarget }).navigation;
+    navigation?.addEventListener("currententrychange", () => {
+      record.addresses.push({ href: location.href, title: document.title.trim() });
+    });
+
+    (window as RecorderWindow).__titleRecorder = {
+      drain: () => {
+        read(observer.takeRecords());
+        return record;
+      },
+    };
+  });
+}
+
+/** What the recorder has seen in the current document, pending changes included. */
+async function titleRecord(page: Page): Promise<TitleRecord> {
+  return page.evaluate(() => {
+    const recorder = (window as RecorderWindow).__titleRecorder;
+    if (!recorder) throw new Error("The title recorder is not installed in this document");
+    return recorder.drain();
+  });
+}
+
+const CONTROL_URL = "https://title-recorder.test/control";
+const CONTROL_PAGE =
+  '<!doctype html><html lang="en"><head><title>Recorder control</title></head><body><main><h1>Recorder control</h1></main></body></html>';
+
+// Pending work on the Changes tab only, so the page's own rule (#4969) moves a
+// bare link there. The panel under the tab reads the real, seeded queue.
+const COUNTS_WITH_WORK_ON_CHANGES_ONLY = {
+  bookingReviews: 0,
+  lockedPeriodChangeRequests: 1,
+  policyExceptionRequests: 0,
+  publicBookingRequests: 0,
+};
+
+test("Booking Requests keeps its page title continuously when a bare link selects a tab", async ({
+  page,
+}, testInfo) => {
+  await recordTitle(page);
+
+  await test.step("the recorder reports a title that is gone for less than a frame", async () => {
+    await page.route(CONTROL_URL, (route) =>
+      route.fulfill({ contentType: "text/html", body: CONTROL_PAGE }),
+    );
+    await page.goto(CONTROL_URL);
+    await expect(page).toHaveTitle("Recorder control");
+    expect((await titleRecord(page)).blanks).toEqual([]);
+
+    // Removed and restored inside one task, with only a microtask between: no
+    // frame is drawn and no timer runs while the title is missing.
+    const control = await page.evaluate(async () => {
+      const title = document.querySelector("title")!;
+      title.remove();
+      await Promise.resolve();
+      document.head.append(title);
+      await Promise.resolve();
+      return (window as RecorderWindow).__titleRecorder!.drain();
+    });
+    expect(control.first).toEqual({ title: "Recorder control", href: CONTROL_URL });
+    expect(control.blanks).toHaveLength(1);
+    expect(control.blanks[0]).toMatchObject({ href: CONTROL_URL });
+    expect(control.blanks[0].restoredAfterMs).not.toBeNull();
+    await expect(page).toHaveTitle("Recorder control");
+  });
+
+  const bareHref = adminHref("booking-requests");
+  const approvalsHref = buildBookingRequestsHref("approvals");
+  const changesHref = buildBookingRequestsHref("changes");
+
+  // The first counts read is held until the page has made its first move, so
+  // the two moves cannot merge into one. Later rereads (window focus, tab
+  // visibility) are answered at once with the same counts.
+  let releaseCounts!: () => void;
+  const countsHeld = new Promise<void>((resolve) => {
+    releaseCounts = resolve;
+  });
+  let countsReads = 0;
+  await page.route(
+    (url) => url.pathname === BOOKING_REQUEST_PENDING_COUNTS_PATH,
+    async (route) => {
+      countsReads += 1;
+      if (countsReads === 1) await countsHeld;
+      await route.fulfill({ json: COUNTS_WITH_WORK_ON_CHANGES_ONLY });
+    },
+  );
+
+  // Every server round trip a soft navigation makes, so the last check below
+  // runs after the last of them has delivered its whole body.
+  const softNavigations: Array<Promise<unknown>> = [];
+  page.on("request", (request) => {
+    if (request.headers()["rsc"] !== "1") return;
+    softNavigations.push(
+      request.response().then((response) => response?.finished()),
+    );
+  });
+
+  await test.step("first move: the Approvals panel names its tab in the address", async () => {
+    await page.goto(bareHref);
+    await expect(page).toHaveURL(adminUrlPattern(approvalsHref));
+    await expect(page).toHaveTitle(/\S/);
+    await expect(
+      page.getByRole("tab", { name: /^Approvals/, selected: true }),
+    ).toBeVisible();
+    expect(countsReads, "the counts read is still held").toBe(1);
+  });
+
+  await test.step("second move: the counts arrive and the page selects the tab with work", async () => {
+    releaseCounts();
+    await expect(page).toHaveURL(adminUrlPattern(changesHref));
+    await expect(
+      page.getByRole("tab", { name: /^Changes/, selected: true }),
+    ).toBeVisible();
+    const panel = page.getByRole("tabpanel", { name: /^Changes/ });
+    await expect(panel.getByRole("button", { name: "Requested", exact: true })).toBeVisible();
+    await expect(panel.getByText("Loading...", { exact: true })).toHaveCount(0);
+    await Promise.all(softNavigations);
+  });
+
+  const record = await titleRecord(page);
+  await testInfo.attach("title-record", {
+    body: JSON.stringify(record, null, 2),
+    contentType: "application/json",
+  });
+
+  // Both moves happened, in order, inside the one document that had the title.
+  const origin = new URL(page.url()).origin;
+  expect(record.first, "the page had a title before it moved").toEqual({
+    title: expect.stringMatching(/\S/),
+    href: `${origin}${bareHref}`,
+  });
+  expect(record.addresses.map((address) => address.href)).toEqual([
+    `${origin}${approvalsHref}`,
+    `${origin}${changesHref}`,
+  ]);
+
+  // The claim under test.
+  expect(
+    record.blanks,
+    "the page title went blank while the page rewrote its own address",
+  ).toEqual([]);
+
+  // Leave a settled page for the fixture's teardown audit (flake invariant 9).
+  await expect(page).toHaveURL(adminUrlPattern(changesHref));
+  await expect(page.locator("[data-route-loading]")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Booking Requests" }),
+  ).toBeVisible();
+  await expect(page).toHaveTitle(/\S/);
+});
