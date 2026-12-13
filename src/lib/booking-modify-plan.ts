@@ -2648,6 +2648,11 @@ export async function applyGuestChanges(
   ): Promise<{ stayStart: Date; stayEnd: Date }> => {
     await tx.bookingGuestNight.deleteMany({ where: { bookingGuestId } });
     const nightDates = bg?.nightDates ?? [];
+    // The envelope written below is half-open over exactly these nights
+    // (INV-DATE), bounded by date and not by position: an echoed breakdown
+    // carries the nights in the order the database returned them, which nothing
+    // promises is chronological (INV-MOD-004). A guest with no nights keeps the
+    // caller's fallback envelope as before (#2800).
     const seedNight = nightDates[0];
     if (seedNight !== undefined) {
       let firstNight = seedNight;
