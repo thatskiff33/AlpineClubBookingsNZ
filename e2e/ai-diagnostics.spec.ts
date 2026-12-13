@@ -96,10 +96,10 @@ test("the module switch controls the tab AND the route together", async ({
   await expect(panel(page)).toBeVisible();
   await diagnosticsTab(page).click();
   await expect(page.getByText("AI Diagnostics is switched off")).toBeVisible();
-  // Its call to action must be a page that EXISTS with the module off — Feature
-  // modules — never /admin/ai-diagnostics, which 404s in exactly this state.
+  // Its call to action must be a page that EXISTS with the module off — the Modules
+  // page — never /admin/ai-diagnostics, which 404s in exactly this state.
   await expect(
-    panel(page).getByRole("link", { name: "Open Feature modules" }),
+    panel(page).getByRole("link", { name: `Open ${getAdminPage("modules").label}` }),
   ).toHaveAttribute("href", adminHrefPattern(adminHref("modules")));
 
   // Back on, for the specs that follow.

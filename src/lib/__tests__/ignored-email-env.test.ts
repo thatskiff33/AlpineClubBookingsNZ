@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { describe, it, expect } from "vitest";
 import { getIgnoredEmailEnvWarning } from "../ignored-email-env";
 
@@ -23,7 +24,7 @@ describe("getIgnoredEmailEnvWarning", () => {
     expect(warning!.vars).toEqual(["SUPPORT_EMAIL"]);
     expect(warning!.message).toContain("SUPPORT_EMAIL");
     expect(warning!.message).toContain("#1986");
-    expect(warning!.message).toContain("Admin → Email Messages");
+    expect(warning!.message).toContain(adminMenuPath("email-messages"));
   });
 
   it("names every set var, in declaration order", () => {

@@ -21,6 +21,7 @@
  * nowhere else for the value to have been kept.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import type { DiagnosticsEvidenceState } from "../case/states";
@@ -213,18 +214,18 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message:
       "Diagnostics is not ready to answer questions in this deployment yet.",
     nextStep:
-      "Open Admin → AI Diagnostics to see what is still needed, or ask someone with support access to finish the setup.",
+      `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask someone with support access to finish the setup.`,
   },
   not_configured: {
     message: "Diagnostics has not been given its own API key yet.",
     nextStep:
-      "Someone with support access can add it in Admin → AI Diagnostics.",
+      `Someone with support access can add it in ${adminMenuPath("ai-diagnostics")}.`,
   },
   budget_exhausted: {
     message:
       "Diagnostics has reached this month's spending limit, so it cannot answer any more questions right now.",
     nextStep:
-      "Someone who can manage the diagnostics budget can raise it in Admin → AI Diagnostics.",
+      `Someone who can manage the diagnostics budget can raise it in ${adminMenuPath("ai-diagnostics")}.`,
   },
   metering_unavailable: {
     message:

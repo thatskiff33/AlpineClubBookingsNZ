@@ -3,6 +3,7 @@ import { getAdminPage } from "@/lib/admin-hubs";
 import { adminHref, adminUrl } from "./helpers/admin-url";
 import { loginPersona } from "./helpers/auth";
 import { relDateOnly, ROLE_PERSONAS } from "./helpers/fixtures";
+import { expectSkipLinkReachesMain } from "./helpers/skip-link";
 
 // High row (docs/END_TO_END_TEST_MATRIX.md): "Role boundaries for full admin,
 // read-only admin, booking officer, membership officer, Treasurer, content
@@ -47,6 +48,7 @@ test("read-only admin views every area but cannot write", async ({
   await page.goto(adminHref("members"));
   await expect(page).toHaveURL(adminUrl("members"));
   await expectSettled(page, membersTable(page));
+  await expectSkipLinkReachesMain(page);
   await page.goto(adminHref("bookings"));
   await expect(page).toHaveURL(adminUrl("bookings"));
   await expectSettled(page, heading(page, getAdminPage("bookings").label));
@@ -58,6 +60,7 @@ test("read-only admin views every area but cannot write", async ({
   await page.goto("/finance");
   await expect(page).toHaveURL(/\/finance/);
   await expectSettled(page, heading(page, /finance workspace/));
+  await expectSkipLinkReachesMain(page);
   // In-page fetch so the write carries the browser's full request context.
   // The members route deliberately maps forbidden -> 401 "Unauthorized"
   // (adminGuardOptions.forbiddenResponse override in

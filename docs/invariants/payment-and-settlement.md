@@ -2816,8 +2816,9 @@ _Legacy: settles tasks raised before #4317._
   `paidByOrganiserInternetBanking` is the one test. The mirror has no
   `PaymentTransaction`, so `applyLocalRefundAllocation` cannot carry it.
   - **Completing it** (`group-settlement-mirror-hand-back.ts`) takes `lock(1)`,
-    then the `Payment` row; caps at what the payment holds less every OTHER
-    open hand-back; raises `refundedAmountCents`, posts `BANK_REFUND` and
+    then the `Payment` row; caps at the payment's remainder less every OTHER
+    open edit or appeal hand-back (`INV-PAY-117`, `INV-PAY-118` net a
+    cancellation's); raises `refundedAmountCents`, posts `BANK_REFUND` and
     `REFUNDED`. The `GroupBookingSettlement` is untouched. A payment a
     transaction backs keeps the ledger route.
   - **Not while the organiser's group cancel is part-way through**

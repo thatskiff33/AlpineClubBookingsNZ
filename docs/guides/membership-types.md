@@ -118,7 +118,7 @@ change.
 | From season / To season | Roll-forward source and target seasons | current / current+1 | Integer year; must differ |
 
 There are **no price fields here** — nightly rates live in
-[Fees → Hut Fees](fees.md), and joining/annual fees in the Joining and Annual
+[Admin → Fees & booking rules → Fees → Hut fees](fees.md), and joining/annual fees in the Joining and Annual
 sections of [Fees](fees.md). Xero contact-group rules are not edited here either;
 they live on the **Xero member grouping** surface.
 

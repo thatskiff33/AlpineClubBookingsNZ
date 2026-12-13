@@ -6,9 +6,13 @@
 import { describe, expect, it } from "vitest";
 import {
   agreedAdjustmentKey,
+  agreedGiveBackKey,
   captureKey,
   confirmationNightKey,
   confirmationPromotionKey,
+  groupSettlementRefundKey,
+  groupSettlementShareKey,
+  isAgreedGiveBackKey,
   modificationChangeFeeKey,
   modificationNightKey,
   modificationPromotionKey,
@@ -30,6 +34,17 @@ describe("booking-ledger posting keys", () => {
     expect(modificationPromotionKey("m1")).toBe("modification:m1:promotion");
     expect(modificationChangeFeeKey("m1")).toBe("modification:m1:change-fee");
     expect(agreedAdjustmentKey("t1")).toBe("agreed-adjustment:t1");
+    expect(agreedGiveBackKey("t1")).toBe("agreed-give-back:t1");
+    // #3854: a joiner's share of a group settlement, and the refund the organiser's cancel hands back on it.
+    expect(groupSettlementShareKey("gs1", "c1")).toBe("group-settlement:gs1:child:c1");
+    expect(groupSettlementRefundKey("gs1", "c1")).toBe("group-settlement:gs1:refund:c1");
+  });
+
+  it("tells an agreed give-back's key from any other, and a line with no key from one", () => {
+    expect(isAgreedGiveBackKey(agreedGiveBackKey("t1"))).toBe(true);
+    expect(isAgreedGiveBackKey(agreedAdjustmentKey("t1"))).toBe(false);
+    // A line posted before #3595 has no key.
+    expect(isAgreedGiveBackKey(null)).toBe(false);
   });
 
   it("reads a stored night as the calendar day it encodes, whatever the host zone", () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -139,7 +140,7 @@ export function LodgeDetailsPanel() {
     return (
       <p className="text-sm text-muted-foreground">
         This club has more than one lodge. Manage each lodge&apos;s name,
-        address, travel note, and door code under Admin &gt; Setup &gt; Lodges.
+        address, travel note, and door code under {adminMenuPath("lodges")}.
       </p>
     );
   if (!lodge)

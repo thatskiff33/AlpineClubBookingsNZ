@@ -380,6 +380,75 @@ describe("sanitizePageContentHtml — headingPlacement underSectionTitle (#5345)
   });
 });
 
+// ALP-913. CMS content is rendered inside a layout that already draws the
+// page's one `<main>`, so an authored `<main>` must not survive as one. The
+// lobby display's layouts are the one caller that keeps it.
+describe("sanitizePageContentHtml — an authored main landmark (ALP-913)", () => {
+  const authored = '<main class="board"><h2>Rules</h2><p>Be kind.</p></main>';
+  const demoted = '<div class="board"><h2>Rules</h2><p>Be kind.</p></div>';
+
+  it("turns an author's main into a div, keeping its class and children", () => {
+    expect(sanitizePageContentHtml(authored)).toBe(demoted);
+  });
+
+  it("turns every main into a div, nested and upper-case ones included", () => {
+    expect(
+      sanitizePageContentHtml("<MAIN><main><p>a</p></main></MAIN><main>b</main>"),
+    ).toBe("<div><div><p>a</p></div></div><div>b</div>");
+  });
+
+  it.each([
+    ["underPageTitle", '<div class="board"><h2>Rules</h2><p>Be kind.</p></div>'],
+    ["underSectionTitle", '<div class="board"><h3>Rules</h3><p>Be kind.</p></div>'],
+  ] as const)("still does so under the %s heading placement", (placement, expected) => {
+    expect(
+      sanitizePageContentHtml(authored, { headingPlacement: placement }),
+    ).toBe(expected);
+  });
+
+  it("does so for the display's image rule on its own: the two options are separate", () => {
+    expect(sanitizePageContentHtml(authored, { restrictImgSrc: true })).toBe(demoted);
+  });
+
+  it("keeps the main for a display layout, which is its whole page", () => {
+    expect(
+      sanitizePageContentHtml(authored, {
+        restrictImgSrc: true,
+        keepMainLandmark: true,
+      }),
+    ).toBe(authored);
+  });
+
+  it("keeps the link and image rewrites and still strips scripts, with or without the main", () => {
+    const html =
+      '<main><a href="https://example.nz">x</a><img src="/uploads/hut.png"><script>alert(1)</script></main>';
+    const inner =
+      '<a href="https://example.nz" rel="noopener noreferrer">x</a><img src="/uploads/hut.png" alt="hut" />';
+    expect(sanitizePageContentHtml(html)).toBe(`<div>${inner}</div>`);
+    expect(sanitizePageContentHtml(html, { keepMainLandmark: true })).toBe(
+      `<main>${inner}</main>`,
+    );
+    // The display's image rule is a separate option and is not lost either.
+    const external = '<main><img src="https://example.nz/a.png" alt="a"></main>';
+    expect(sanitizePageContentHtml(external, { restrictImgSrc: true })).toBe(
+      '<div><img alt="a" /></div>',
+    );
+    expect(
+      sanitizePageContentHtml(external, { restrictImgSrc: true, keepMainLandmark: true }),
+    ).toBe('<main><img alt="a" /></main>');
+  });
+
+  it("lets no other tag claim the main landmark through a role attribute", () => {
+    expect(
+      sanitizePageContentHtml('<div role="main"><p>a</p></div><article role="main">b</article>'),
+    ).toBe("<div><p>a</p></div><article>b</article>");
+  });
+
+  it("is idempotent: content saved once and read again does not change", () => {
+    expect(sanitizePageContentHtml(sanitizePageContentHtml(authored))).toBe(demoted);
+  });
+});
+
 describe("pageContentHtmlToPlainText", () => {
   it("strips markup and collapses whitespace", () => {
     expect(

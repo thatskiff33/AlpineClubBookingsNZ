@@ -138,6 +138,7 @@ export const MUTATION_TARGET_GLOBS = [
 export const MUTATION_TEST_FILES = [
   "src/lib/__tests__/booking-ledger-balance.test.ts",
   "src/lib/__tests__/booking-ledger-write.test.ts",
+  "src/lib/__tests__/booking-ledger-charge-line.test.ts",
   "src/lib/__tests__/booking-ledger-posting-keys.test.ts",
   "src/lib/__tests__/booking-ledger-confirmation-posting.test.ts",
   "src/lib/__tests__/booking-ledger-modification-posting.test.ts",
@@ -148,4 +149,8 @@ export const MUTATION_TEST_FILES = [
   "src/lib/__tests__/paid-cancellation-money.test.ts",
   "src/lib/__tests__/cancel-refund-method.test.ts",
   "src/lib/__tests__/edit-refund-hand-back.test.ts",
+  // The appeal hand-back and its ceiling, and the open-hand-back netting: both
+  // drive `edit-refund-hand-back.ts` directly against a fake transaction.
+  "src/lib/__tests__/refund-request-hand-back.test.ts",
+  "src/lib/__tests__/edit-refund-open-task-netting.test.ts",
 ];

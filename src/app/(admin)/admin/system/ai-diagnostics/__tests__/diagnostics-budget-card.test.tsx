@@ -24,6 +24,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ClubFormatProvider } from "@/components/club-format-provider";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 
 import { DiagnosticsBudgetCard } from "../_components/diagnostics-budget-card";
 
@@ -70,15 +71,15 @@ describe("the module gate (#2378 decision 3, #2803)", () => {
     );
     // The route is hard-gated on the flag, so a request here could only 404.
     expect(fetch).not.toHaveBeenCalled();
-    expect(screen.getByText("Open Feature modules")).toBeTruthy();
+    expect(screen.getByText(`Open ${adminPageLabelById("modules")}`)).toBeTruthy();
   });
 
   it("says UNKNOWN, not off, when the module flag could not be read", async () => {
     render(<DiagnosticsBudgetCard moduleEnabled={null} />);
     const notice = await screen.findByTestId("budget-module-unknown");
     expect(notice.textContent).toContain("could not be established");
-    // The whole point: it must not send anyone to Feature modules.
-    expect(screen.queryByText("Open Feature modules")).toBeNull();
+    // The whole point: it must not send anyone to the Modules page.
+    expect(screen.queryByText(`Open ${adminPageLabelById("modules")}`)).toBeNull();
     expect(screen.queryByTestId("budget-module-off")).toBeNull();
   });
 

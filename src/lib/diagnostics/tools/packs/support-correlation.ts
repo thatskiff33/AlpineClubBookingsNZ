@@ -139,6 +139,7 @@
  */
 
 import "server-only";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 import { z } from "zod";
 
@@ -615,7 +616,7 @@ export const DIAGNOSTICS_CORRELATION_CATEGORY_SETS: Readonly<
  * completeness flag is read as an authoritative "this never happened".
  */
 const SHARED_DESCRIPTION_TAIL =
-  "Returns only stable codes and timestamps: the event reference, action code, category, severity, outcome, what kind of record it concerned, the request identifier, and when it happened in UTC. It never returns which record, which member, event descriptions, stored metadata, IP addresses, user agents or error text. Newest first, at most 22 events, and the window always applies — widen it if the event you are looking for is older. It searches only the audit categories listed above: if nothing matches, say that nothing matched IN THOSE CATEGORIES rather than that the event did not happen, and consider whether a related event would have been recorded under another category by another correlation tool. Every current write path records a category, but audit rows created before that change do not, and they have not yet been given one. A row with no category is invisible to every correlation tool, so never report that something did not happen on the strength of an empty correlation result; say that no categorised audit event matched, and suggest Admin > Audit Log, which lists those rows as well.";
+  `Returns only stable codes and timestamps: the event reference, action code, category, severity, outcome, what kind of record it concerned, the request identifier, and when it happened in UTC. It never returns which record, which member, event descriptions, stored metadata, IP addresses, user agents or error text. Newest first, at most 22 events, and the window always applies — widen it if the event you are looking for is older. It searches only the audit categories listed above: if nothing matches, say that nothing matched IN THOSE CATEGORIES rather than that the event did not happen, and consider whether a related event would have been recorded under another category by another correlation tool. Every current write path records a category, but audit rows created before that change do not, and they have not yet been given one. A row with no category is invisible to every correlation tool, so never report that something did not happen on the strength of an empty correlation result; say that no categorised audit event matched, and suggest ${adminMenuPath("audit-log")}, which lists those rows as well.`;
 
 export const DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS: readonly DiagnosticsToolEntry[] =
   [

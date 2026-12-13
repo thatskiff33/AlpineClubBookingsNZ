@@ -21,7 +21,7 @@ import {
 } from "@/lib/theme/app-tokens";
 import { G5A_CARD_SEPARATION } from "@/lib/theme/guarantees";
 import { balancedBrackets } from "./support/balanced-brackets";
-import { blankLiterals, stripCssComments } from "./support/strip-comments";
+import { blankLiterals, stripComments, stripCssComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 function readRepoFile(path: string) {
@@ -126,15 +126,119 @@ describe("database theme app-shell contract", () => {
     );
   });
 
-  it.each(["src/app/(authenticated)/layout.tsx", "src/app/(admin)/layout.tsx"])(
-    "moves keyboard focus to the skip-link target in %s",
-    (path) => {
-      const layout = readRepoFile(path);
+  // Every `<main>` tag a file draws, attributes included. Found in the source
+  // with comments and string contents blanked, so text in a comment or a string
+  // is not a tag; read back from the source at the same place for its
+  // attributes. The one reader both rules below use (`INV-SSOT-004`).
+  function drawnMainTags(path: string): string[] {
+    const source = readRepoFile(path);
+    const blanked = blankLiterals(source);
+    expect(blanked.length, `blankLiterals changed the length of ${path}`).toBe(source.length);
+    return [...blanked.matchAll(/<main(?![\w-])[^>]*>/g)].map((tag) =>
+      source.slice(tag.index, tag.index + tag[0].length),
+    );
+  }
 
-      expect(layout).toContain('href="#main-content"');
-      expect(layout).toMatch(/<main\s+[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
-    },
-  );
+  // Every layout with a skip link draws the one shared link first and moves
+  // keyboard focus into its `<main>` (ALP-897: /finance had neither; ALP-910:
+  // the public layout and website chrome had the id but no `tabIndex`). Read
+  // from the code with comments removed, so a comment cannot satisfy it.
+  function skipLinkLayout(path: string) {
+    const code = stripComments(readRepoFile(path));
+    // The link is the first thing a keyboard user reaches: before the top bar,
+    // any banner or notice the layout draws, the site header and the skip
+    // target.
+    const chrome = [
+      "<SiteBanners",
+      "<AdminPreviewNotice",
+      "<OfficerGraceBanner",
+      "<NavBar",
+      "<WebsiteHeader",
+    ].filter((token) => code.includes(token));
+    // The tag's own attributes, not any `id` or `tabIndex` elsewhere in the file.
+    const mains = drawnMainTags(path);
+    const targets = mains.filter((tag) => tag.includes('id="main-content"'));
+    const earlier = [...chrome, ...targets].map((token) => ({
+      token,
+      index: code.indexOf(token),
+    }));
+    return { link: code.indexOf("<SkipToMainLink />"), chrome, mains, targets, earlier };
+  }
+
+  // `mains` is every `<main>` the file draws. The website chrome has a second
+  // one, in its pre-setup holding screen, which draws no link and is not a
+  // skip target.
+  const SKIP_LINK_LAYOUTS = [
+    { path: "src/app/(authenticated)/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(admin)/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(finance)/finance/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(public)/layout.tsx", topBar: "<WebsiteHeader", mains: 1 },
+    { path: "src/components/website/website-chrome.tsx", topBar: "<WebsiteHeader", mains: 2 },
+  ];
+
+  it.each(SKIP_LINK_LAYOUTS)("moves keyboard focus to the skip-link target in $path", ({ path, topBar, mains }) => {
+    const layout = skipLinkLayout(path);
+
+    expect(layout.link).toBeGreaterThanOrEqual(0);
+    expect(layout.chrome).toContain(topBar);
+    for (const { token, index } of layout.earlier) {
+      expect(layout.link, `the link must come before ${token}`).toBeLessThan(index);
+    }
+    // One skip target, with the id and the focusable `tabIndex` on that very tag.
+    expect(layout.mains).toHaveLength(mains);
+    expect(layout.targets).toHaveLength(1);
+    expect(layout.targets[0]).toContain("tabIndex={-1}");
+  });
+
+  // The table above is every file that draws the link: a new layout that adds
+  // it must be added there, and so held to the same rule. Found by the module
+  // path as well as the tag, so a file that imports the component under another
+  // name, loads it lazily, re-exports it or wraps it is found too.
+  it("holds every file that draws the skip link to the rule above", () => {
+    const drawing = listSourceFiles("src").filter((file) => {
+      if (file.includes("__tests__")) return false;
+      const code = stripComments(readRepoFile(file));
+      return (
+        code.includes("<SkipToMainLink") ||
+        /["'][^"']*\/skip-to-main-link(?:\.tsx?)?["']/.test(code)
+      );
+    });
+
+    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
+  }, CENSUS_TIMEOUT_MS);
+
+  // Those same files are the only `.tsx` source files that draw a `<main>`
+  // element, or give another element `role="main"`, so a page or component
+  // rendered inside one of those layouts does not nest a second main landmark
+  // in the layout's (ALP-912: the guest chores page did). Not read here: the
+  // two standalone HTML documents built as strings in `.ts` files, which have
+  // no layout around them, and HTML an officer writes, which is data: the
+  // sanitiser turns an authored `<main>` into a `<div>` everywhere but a
+  // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A
+  // surface outside those layouts that wants a `<main>` with no skip link gets
+  // its own reviewed list here, and this case then expects the two lists
+  // together; it does not join the table above.
+  it("lets only the skip-link layouts draw a main landmark", () => {
+    const drawing = listSourceFiles("src").filter(
+      (file) =>
+        /\.tsx$/.test(file) &&
+        !file.includes("__tests__") &&
+        (drawnMainTags(file).length > 0 ||
+          /\brole=\{?["']main["']/.test(stripComments(readRepoFile(file)))),
+    );
+
+    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
+  }, CENSUS_TIMEOUT_MS);
+
+  it("keeps the skip link's markup in one component, not copied into a layout", () => {
+    const drawn = listSourceFiles("src").filter(
+      (file) =>
+        !file.includes("__tests__") &&
+        readRepoFile(file).includes("Skip to main content"),
+    );
+
+    expect(drawn).toEqual(["src/components/skip-to-main-link.tsx"]);
+  }, CENSUS_TIMEOUT_MS);
 
   it("keeps the shared error Alert on the AA danger pair", () => {
     const alert = readRepoFile("src/components/ui/alert.tsx");
