@@ -126,10 +126,6 @@ describe("database theme app-shell contract", () => {
     );
   });
 
-  // Every layout with a skip link draws the one shared link first and moves
-  // keyboard focus into its `<main>` (ALP-897: /finance had neither; ALP-910:
-  // the public layout and website chrome had the id but no `tabIndex`). Read
-  // from the code with comments removed, so a comment cannot satisfy it.
   // Every `<main>` tag a file draws, attributes included. Found in the source
   // with comments and string contents blanked, so text in a comment or a string
   // is not a tag; read back from the source at the same place for its
@@ -137,12 +133,16 @@ describe("database theme app-shell contract", () => {
   function drawnMainTags(path: string): string[] {
     const source = readRepoFile(path);
     const blanked = blankLiterals(source);
-    expect(blanked).toHaveLength(source.length);
+    expect(blanked.length, `blankLiterals changed the length of ${path}`).toBe(source.length);
     return [...blanked.matchAll(/<main(?![\w-])[^>]*>/g)].map((tag) =>
       source.slice(tag.index, tag.index + tag[0].length),
     );
   }
 
+  // Every layout with a skip link draws the one shared link first and moves
+  // keyboard focus into its `<main>` (ALP-897: /finance had neither; ALP-910:
+  // the public layout and website chrome had the id but no `tabIndex`). Read
+  // from the code with comments removed, so a comment cannot satisfy it.
   function skipLinkLayout(path: string) {
     const code = stripComments(readRepoFile(path));
     // The link is the first thing a keyboard user reaches: before the top bar,
