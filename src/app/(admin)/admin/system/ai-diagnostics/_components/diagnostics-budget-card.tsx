@@ -14,13 +14,14 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";
 import { adminHref } from "@/lib/admin-hubs";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 
 /**
  * THE MONTHLY DIAGNOSTICS BUDGET, shown and edited (AID-7, #2378, owner decision 3).
  *
  * "Show the Diagnostics budget on the Diagnostics page and allow editing only while
  * the `aiDiagnostics` module is enabled, using the existing authorised configuration-
- * write semantics. Module off shows the state and a route/link to Feature modules
+ * write semantics. Module off shows the state and a route/link to the Modules page
  * rather than an active budget editor."
  *
  * THE SERVER OWNS THE NUMBER, and this component never caches a second copy of it
@@ -36,7 +37,7 @@ import { adminHref } from "@/lib/admin-hubs";
  * shipped; contract review, 13 Aug 2026), so the union is the census and this list
  * just says what each refusal tells the operator:
  *
- *   - module off  -> the budget cannot be read or changed; link to Feature modules.
+ *   - module off  -> the budget cannot be read or changed; link to the Modules page.
  *     (`/api/admin/ai-diagnostics/settings` is hard-gated on the flag and 404s.)
  *   - module flag UNREADABLE (`null`, #2803) -> could not be established; explicitly
  *     not the same as off, and explicitly do not go switch the module on.
@@ -195,7 +196,7 @@ export function DiagnosticsBudgetCard({
         </p>
         <p className="mt-2">
           <Link className="underline" href={adminHref("modules")}>
-            Open Feature modules
+            Open {adminPageLabelById("modules")}
           </Link>
         </p>
       </div>

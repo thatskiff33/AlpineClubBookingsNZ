@@ -7,6 +7,7 @@ import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settle
 import type { PaymentHandBackTask } from "@/lib/manual-refund-task-hand-back-journal";
 import { REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE } from "@/lib/manual-refund-task-reopen";
 import { lateWinOwedAgain } from "@/lib/stripe-dispute-late-win";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { stripeDisputeWonAfterLossNextStep } from "@/lib/stripe-dispute-note";
 
 /**
@@ -101,7 +102,7 @@ describe("the won-after-loss alert's next step (#5197)", () => {
     expect(step).toContain("Check the booking's payments by hand");
     expect(step).not.toMatch(/counted that money in its own refund/);
     // Reopen is refused for this one, so the list never tells the treasurer simply to reopen it.
-    expect(step).toContain("Check each one by hand: reopen it under Finance → Payments where the app allows");
+    expect(step).toContain(`Check each one by hand: reopen it under ${adminMenuPath("payments")} where the app allows`);
     expect(step).not.toMatch(/Reopen them under/);
   });
 

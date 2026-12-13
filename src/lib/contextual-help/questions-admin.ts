@@ -9,6 +9,7 @@
  * (C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807, C12 #4809;
  * see `admin/finance.ts`).
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { getAdminPage } from "@/lib/admin-hubs";
 import type { HelpQuestion } from "./types";
 
@@ -46,7 +47,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
     },
     {
       q: "How does a non-member get to the request form?",
-      a: "By default, only from you. The form ships unlisted: nothing on the public site links to it and search engines are told to ignore it, so you copy the link from the Public Requests tab and send it to a guest the club has agreed to host. If your club would rather advertise it, give the Booking Requests page a menu title under Site Appearance & Content → Page Content and it joins the site menu and becomes searchable.",
+      a: `By default, only from you. The form ships unlisted: nothing on the public site links to it and search engines are told to ignore it, so you copy the link from the Public Requests tab and send it to a guest the club has agreed to host. If your club would rather advertise it, give the Booking Requests page a menu title under ${adminMenuPath("page-content")} and it joins the site menu and becomes searchable.`,
     },
   ],
   [getAdminPage("bookings").oldPath]: [
@@ -202,7 +203,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
     },
     {
       q: "Where do I turn auto allocation on or change the preference order?",
-      a: "In Bookings Setup -> Rooms & Beds, at the foot of the page, for the lodge chosen at the top. This board links to it for the lodge you are looking at. Changes there apply to the next allocation run and never move a guest who is already placed.",
+      a: `In ${adminMenuPath("rooms-beds")}, at the foot of the page, for the lodge chosen at the top. This board links to it for the lodge you are looking at. Changes there apply to the next allocation run and never move a guest who is already placed.`,
     },
   ],
   [getAdminPage("communications").oldPath]: [

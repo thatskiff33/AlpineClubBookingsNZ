@@ -14,6 +14,7 @@
  * itself rather than on whether the member happens to be linked.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -52,7 +53,7 @@ describe("member Xero contact summary lifecycle blocker (#2623 T7)", () => {
     const notice = screen.getByTestId("xero-lifecycle-blocker");
     expect(notice.textContent).toContain("Member merge and account deletion");
     expect(notice.textContent).toContain("op-abc123");
-    expect(notice.textContent).toContain("Admin → Xero → Operations");
+    expect(notice.textContent).toContain(adminMenuPath("xero", { within: ["Xero Operations"] }));
   });
 
   it("shows nothing when no operation is blocking", () => {

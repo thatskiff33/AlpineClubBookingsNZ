@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import "@testing-library/jest-dom/vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -215,7 +216,7 @@ describe("MemberGuestSettingsCard", () => {
     expect(
       screen.getByText(/turn the module on under/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Admin › Modules" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: adminMenuPath("modules") })).toHaveAttribute(
       "href",
       adminHref("modules"),
     );

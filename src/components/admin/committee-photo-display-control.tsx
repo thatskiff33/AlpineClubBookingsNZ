@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -108,8 +109,7 @@ export function CommitteePhotoDisplayControl() {
         <p className="mt-1 text-sm text-muted-foreground">
           Whether published committee members&apos; photos appear on the public
           committee roster, and their shape. Members without a photo show their
-          initials. (This is the same setting as under Site Appearance &amp;
-          Content &rarr; Page Content.)
+          initials. (This is the same setting as under {adminMenuPath("page-content")}.)
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
           &ldquo;Don&apos;t show photos&rdquo; takes the pictures off the public

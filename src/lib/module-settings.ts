@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { cache } from "react";
 import type { PrismaClient } from "@prisma/client";
 import {
@@ -117,7 +118,7 @@ function readinessMessage(params: {
     return {
       status: "credentials_missing",
       message:
-        "Google Analytics is enabled, but no valid GA4 measurement ID has been saved. Complete the setup under Admin → Integrations → Google Analytics.",
+        `Google Analytics is enabled, but no valid GA4 measurement ID has been saved. Complete the setup under ${adminMenuPath("integrations", { within: ["Google Analytics"] })}.`,
     };
   }
 
@@ -127,7 +128,7 @@ function readinessMessage(params: {
     return {
       status: "credentials_missing",
       message:
-        "Alpine Central Server is enabled, but no API key has been saved. Complete the setup under Admin → Integrations → Alpine Central Server Setup.",
+        `Alpine Central Server is enabled, but no API key has been saved. Complete the setup under ${adminMenuPath("alpine-server-setup")}.`,
     };
   }
 
@@ -161,7 +162,7 @@ function buildModuleStatusList(
       effectiveEnabled: adminEnabled,
       readiness: {
         ...readiness,
-        dependencies: resolveModuleDependencies(definition, format),
+        dependencies: resolveModuleDependencies(definition, format, adminMenuPath),
       },
     };
   });

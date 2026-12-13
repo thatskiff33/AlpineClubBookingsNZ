@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -310,7 +311,9 @@ describe("the legacy-read switch, DATA_ENCRYPTION_LEGACY_KEY (#4456 PR 2)", () =
     const read = () => decryptCredential({ provider: "p", key: "k", ...legacy });
     expect(read).toThrow(/stored under AUTH_SECRET, which DATA_ENCRYPTION_LEGACY_KEY has retired for reads/);
     // The fix it names carries the flag, with its value from Admin → Setup (round 3, S4).
-    expect(read).toThrow(/run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>/);
+    expect(read).toThrow(
+      `run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>`,
+    );
     let message = "";
     try {
       read();

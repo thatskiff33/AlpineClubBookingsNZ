@@ -16,6 +16,7 @@
  * whether a booking IS the strand at all.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { WAITLIST_CONFIRM_OFFER_RELEASE_FAILED_AUDIT_ACTION } from "@/lib/waitlist-confirm-recovery-contract";
 
@@ -55,7 +56,7 @@ export const RETURN_TO_WAITLIST_PAYMENT_PRESENT_MESSAGE =
  * not evidence.
  */
 export const RETURN_TO_WAITLIST_NO_STRAND_EVIDENCE_MESSAGE =
-  "Nothing on this booking records a waitlist confirmation that got stuck, so this is not the failure this repair fixes — a free booking can sit in Payment pending for several ordinary reasons. Nothing was changed. Check Admin -> Audit log for a 'waitlist.confirm_offer_release_failed' entry on this booking before using any other tool.";
+  `Nothing on this booking records a waitlist confirmation that got stuck, so this is not the failure this repair fixes — a free booking can sit in Payment pending for several ordinary reasons. Nothing was changed. Check ${adminMenuPath("audit-log")} for a 'waitlist.confirm_offer_release_failed' entry on this booking before using any other tool.`;
 
 /**
  * The cheap shape a stranded free waitlist confirm sits in: `PAYMENT_PENDING`,

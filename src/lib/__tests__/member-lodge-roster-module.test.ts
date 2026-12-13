@@ -15,7 +15,10 @@ import {
   MODULE_DEFINITIONS,
   MODULE_KEYS,
   getEffectiveModuleFlags,
+  resolveModuleDependencies,
 } from "@/config/modules";
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { FEATURE_ROUTE_RULES } from "@/config/feature-routes";
 import { DEFAULT_ROSTER_NAME_GRANULARITY } from "@/lib/member-lodge-roster";
 
@@ -67,8 +70,12 @@ describe("memberLodgeRoster module flag", () => {
     // to one another, and the card is the only place they read before doing
     // it. A card that described the feature without that sentence would be
     // accurate and still leave them uninformed.
-    const { description, dependencies } =
-      MODULE_DEFINITIONS.memberLodgeRoster;
+    const { description } = MODULE_DEFINITIONS.memberLodgeRoster;
+    const dependencies = resolveModuleDependencies(
+      MODULE_DEFINITIONS.memberLodgeRoster,
+      CLUB_FORMAT_TEST,
+      adminMenuPath,
+    );
     const copy = `${description} ${dependencies.join(" ")}`;
     expect(description).toMatch(/SHOWS MEMBERS TO EACH OTHER/i);
     expect(copy).toMatch(/no way for an individual to hide themselves/i);
