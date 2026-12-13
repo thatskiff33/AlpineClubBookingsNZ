@@ -7,7 +7,9 @@
  * agent accounts only; the holder's later claim updates count as activity), its
  * last `LANE-SYNC:`, the pull requests linked to it with draft or ready state, CI on
  * the exact head commit and conflict state, and the claims the `lanes:stale`
- * rule calls stale. It prints markdown; `.github/workflows/status-board.yml`
+ * rule calls stale. Above the lanes it lists every scheduled workflow and warns
+ * on one whose schedule has gone quiet (Sekreton ALP-905; the reading and the
+ * rule are `scripts/lib/scheduled-workflow-health.mjs`). It prints markdown; `.github/workflows/status-board.yml`
  * overwrites one issue's body with it. It replaces the hand-kept ownership
  * tables (#3905). Claims, releases and the stale rule are read by
  * `scripts/lib/lane-reservations.mjs`, shared with `pnpm run lanes:stale`.
@@ -20,6 +22,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   STALE_HOURS, activeClaim, claimBranch, collectReservations, holderOf, lastLaneSyncAt, readGithub, staleReservations,
 } from "./lib/lane-reservations.mjs";
+import { collectScheduledWorkflows, scheduleHealth } from "./lib/scheduled-workflow-health.mjs";
 
 /** GitHub rejects an issue body past 65,536 characters; stay well inside it. */
 const MAX_BODY_CHARS = 60000;
@@ -28,6 +31,15 @@ export const BOARD_HEADING = "# Status board";
 /** Only these conclusions pass. Cancelled, stale, timed out, action required and anything unknown do not. */
 const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 const failed = (run) => run.status === "completed" && !PASSING_CONCLUSIONS.has(run.conclusion);
+/**
+ * The one scheduled workflow whose success says more than "it ran": its job
+ * fails when the money modules' mutation score is under the committed floor
+ * (`thresholds.break`, `scripts/ci/money-test-baseline.json`), so a scheduled
+ * success confirms the floor at that commit. Nothing else confirms it: a run
+ * can fail for other reasons, so any other result reads "floor not confirmed",
+ * never "below the floor".
+ */
+const FLOOR_WORKFLOW_FILE = "money-mutation.yml";
 
 /**
  * Issue numbers a pull request body closes in `repo` (`Closes #1`, `fixes: owner/repo#2`);
@@ -116,8 +128,12 @@ const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
  * read. A pull request into any other base (a stacked one) has no CI at all, and
  * is marked so rather than shown "running" for ever. GitHub computes `mergeable` lazily, so a `null`
  * is read once more after `mergeRetryMs`.
+ *
+ * The scheduled workflows are read first and nothing about them is caught: a
+ * failed read rejects here, so the board is never built without them.
  */
 export async function collectBoard(repo, read = readGithub, base = "main", { mergeRetryMs = 2000 } = {}) {
+  const scheduledWorkflows = await collectScheduledWorkflows(repo, read, base);
   const requiredByBase = new Map();
   const requiredFor = async (name) => {
     if (!requiredByBase.has(name)) requiredByBase.set(name, await requiredChecks(read, repo, name));
@@ -149,7 +165,7 @@ export async function collectBoard(repo, read = readGithub, base = "main", { mer
       else if (!own.failed && !baseRef.startsWith("epic/")) { pr.required = null; pr.noCi = true; }
     }
   }
-  return { repo, threads, pulls };
+  return { repo, threads, pulls, scheduledWorkflows };
 }
 
 /** A pull request is linked to a lane by being it, by closing it in this repository, or by its branch in this repository. */
@@ -161,8 +177,24 @@ function linkedPulls(thread, pulls, repo) {
     .sort((a, b) => a.number - b.number);
 }
 
-/** Pure: the board's rows from collected data and an explicit `now`. */
+/**
+ * One scheduled workflow's row: its evidence, its health at `now`, and for the
+ * floor workflow whether its last scheduled run confirms the floor.
+ */
+function scheduleRow(workflow, now) {
+  const row = { ...workflow, ...scheduleHealth(workflow, now), floor: null };
+  if (workflow.file === FLOOR_WORKFLOW_FILE) row.floor = workflow.lastRun?.conclusion === "success" ? "met" : "not-confirmed";
+  return row;
+}
+
+/**
+ * Pure: the board's rows from collected data and an explicit `now`. A model
+ * without the scheduled-workflow evidence throws: a board that left the section
+ * out would read as "nothing is overdue".
+ */
 export function buildBoard(model, now) {
+  if (!Array.isArray(model.scheduledWorkflows)) throw new Error("The board model carries no scheduled-workflow evidence; refusing to build a board without it.");
+  const schedules = model.scheduledWorkflows.map((workflow) => scheduleRow(workflow, now)).sort((a, b) => a.file.localeCompare(b.file, "en"));
   const stale = new Map(staleReservations(model.threads, now).map((row) => [row.number, row]));
   const claimed = model.threads.map((thread) => ({ thread, claim: activeClaim(thread.comments) }))
     .filter((entry) => entry.claim).sort((a, b) => a.thread.number - b.thread.number);
@@ -181,7 +213,7 @@ export function buildBoard(model, now) {
     requiredKnown: Boolean(pr.noCi || pr.required), merge: mergeLabel(pr),
     lanes: lanes.filter((lane) => lane.pulls.includes(pr.number)).map((lane) => lane.number),
   }));
-  return { repo: model.repo, requiredKnown: pulls.every((pr) => pr.requiredKnown), lanes, pulls, stale: [...stale.values()].sort((a, b) => a.number - b.number) };
+  return { repo: model.repo, requiredKnown: pulls.every((pr) => pr.requiredKnown), schedules, lanes, pulls, stale: [...stale.values()].sort((a, b) => a.number - b.number) };
 }
 
 /**
@@ -212,8 +244,40 @@ function table(header, rows) {
   return [`| ${header.join(" | ")} |`, `| ${header.map(() => "---").join(" | ")} |`, ...rows.map((row) => `| ${row.join(" | ")} |`)];
 }
 
+/** A whole number of minutes, hours (up to 72) or days, rounded down; never negative. */
+function span(ms) {
+  const minutes = Math.max(0, Math.floor(ms / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours <= 72 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+/** Whether the schedule is being kept, apart from how the last run ended. */
+function scheduleHealthText(row) {
+  const overdue = row.warnings.includes("overdue");
+  const seen = row.ageMs === null ? null : `${span(row.ageMs)} ago${row.limitMs === null ? "" : `, limit ${span(row.limitMs)}`}`;
+  if (!row.warnings.length) return `on time: ${seen}`;
+  const reasons = [];
+  if (row.warnings.includes("not-active")) reasons.push(`workflow is ${cell(row.state, 40)}, not active`);
+  if (row.warnings.includes("cadence-unknown")) reasons.push("cadence not understood");
+  if (row.warnings.includes("no-run")) reasons.push("no completed scheduled run found");
+  if (overdue) reasons.push(`overdue: ${seen}`);
+  else if (seen) reasons.push(`last run ${seen}`);
+  return `**WARNING** ${reasons.join("; ")}`;
+}
+
+/** How the last scheduled run ended, linked to it. For the floor workflow, whether that confirms the floor. */
+function scheduleResultText(row) {
+  const run = row.lastRun;
+  const link = (text) => (run && /^https:\/\/github\.com\/[\w.\-/]+$/.test(run.url) ? `[${text}](${run.url})` : text);
+  if (row.floor === "met") return link(`floor met at ${/^[0-9a-f]{7,40}$/.test(run.headSha) ? `\x60${run.headSha.slice(0, 7)}\x60` : "an unknown commit"}`);
+  if (row.floor) return `${link("floor not confirmed")}${run ? ` (${cell(run.conclusion ?? "no conclusion", 40)})` : ""}`;
+  return run ? link(cell(run.conclusion ?? "no conclusion", 40)) : "—";
+}
+
 /** Pure: the markdown for a built board. */
 export function renderBoard(board, now) {
+  const quiet = board.schedules.filter((row) => row.warnings.length).length;
   const pullsByNumber = new Map(board.pulls.map((pr) => [pr.number, pr]));
   const staleCount = board.lanes.filter((lane) => lane.stale).length;
   const red = board.pulls.filter((pr) => pr.ci.state === "fail").length;
@@ -221,13 +285,27 @@ export function renderBoard(board, now) {
   const drafts = board.pulls.filter((pr) => pr.draft).length;
   const lines = [
     BOARD_HEADING, "",
-    `Generated ${new Date(now).toISOString()} from the open issues and pull requests of \`${board.repo}\`. `
+    `Generated ${new Date(now).toISOString()} from the open issues, pull requests and scheduled workflows of \`${board.repo}\`. `
     + "The scheduled job overwrites this body every run (#4464); edit nothing here. "
     + "Claim text is shown as posted and is not verified.", "",
-    `${board.lanes.length} active claims (${staleCount} stale), ${board.pulls.length} open pull requests `
+    `${board.schedules.length} scheduled workflows (${quiet} with a schedule warning), `
+    + `${board.lanes.length} active claims (${staleCount} stale), ${board.pulls.length} open pull requests `
     + `(${drafts} draft, ${red} red, ${conflicting} conflicting).`, "",
-    "## Lanes", "",
+    "## Scheduled workflows", "",
   ];
+  if (!board.schedules.length) lines.push("No scheduled workflows.");
+  else {
+    lines.push(
+      "A schedule gets a warning when its workflow is not active, when GitHub lists no completed scheduled run of it on the default branch, "
+      + "or when the last one started more than twice its interval ago (times and schedules are UTC). A manual run does not clear a warning. "
+      + "This board is itself a scheduled workflow: if the time above is old, its own schedule has stopped.", "",
+      ...table(["Workflow", "Schedule", "State", "Last scheduled run", "Schedule health", "Result"],
+        board.schedules.map((row) => [
+          `[${cell(row.name, 60)}](${row.url})`, row.crons.map((cron) => (cron ? `\x60${cell(cron, 40)}\x60` : "unreadable")).join("<br>"),
+          cell(row.state, 40), when(row.lastRunAt), scheduleHealthText(row), scheduleResultText(row),
+        ])));
+  }
+  lines.push("", "## Lanes", "");
   if (!board.lanes.length) lines.push("No active claims.");
   else {
     lines.push(...table(["Thread", "Holder", "Claimed", "Last LANE-SYNC", "Last push", "Status", "Pull requests"],

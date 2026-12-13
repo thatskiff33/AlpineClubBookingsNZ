@@ -53,6 +53,7 @@ jobs:
       issues: write
       pull-requests: read
       checks: read
+      actions: read
     env:
       STATUS_BOARD_ISSUE: ${{ vars.STATUS_BOARD_ISSUE }}
       # Pull requests are judged against this branch's required checks. A

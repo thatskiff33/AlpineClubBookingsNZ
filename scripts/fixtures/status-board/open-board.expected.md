@@ -1,8 +1,20 @@
 # Status board
 
-Generated 2026-07-01T00:00:00.000Z from the open issues and pull requests of `thatskiff33/AlpineClubBookingsNZ`. The scheduled job overwrites this body every run (#4464); edit nothing here. Claim text is shown as posted and is not verified.
+Generated 2026-07-01T00:00:00.000Z from the open issues, pull requests and scheduled workflows of `thatskiff33/AlpineClubBookingsNZ`. The scheduled job overwrites this body every run (#4464); edit nothing here. Claim text is shown as posted and is not verified.
 
-5 active claims (1 stale), 10 open pull requests (1 draft, 2 red, 1 conflicting).
+5 scheduled workflows (3 with a schedule warning), 5 active claims (1 stale), 10 open pull requests (1 draft, 2 red, 1 conflicting).
+
+## Scheduled workflows
+
+A schedule gets a warning when its workflow is not active, when GitHub lists no completed scheduled run of it on the default branch, or when the last one started more than twice its interval ago (times and schedules are UTC). A manual run does not clear a warning. This board is itself a scheduled workflow: if the time above is old, its own schedule has stopped.
+
+| Workflow | Schedule | State | Last scheduled run | Schedule health | Result |
+| --- | --- | --- | --- | --- | --- |
+| [Branch sync](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/branch-sync.yml) | `20 */6 * * *` | disabled_manually | 2026-06-30 18:21Z | **WARNING** workflow is disabled_manually, not active; last run 5h ago, limit 12h | [success](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/runs/9004) |
+| [Clock proof](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/clock-proof.yml) | `0 14 * * *` | active | 2026-06-30 14:05Z | on time: 9h ago, limit 48h | [failure](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/runs/9001) |
+| [Load probe](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/load-probe.yml) | `23 16 * * 0` | active | — | **WARNING** no completed scheduled run found | — |
+| [Money mutation](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/money-mutation.yml) | `30 14 * * *` | active | 2026-06-30 14:31Z | on time: 9h ago, limit 48h | [floor met at `0123abc`](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/runs/9002) |
+| [Rollover proof](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/rollover-proof.yml) | `20 15 * * 0`<br>`20 15 27 * *` | active | 2026-06-14 15:25Z | **WARNING** overdue: 16d ago, limit 14d | [success](https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/runs/9003) |
 
 ## Lanes
 
