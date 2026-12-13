@@ -55,6 +55,14 @@ export function TokenChips({ tokens }: { tokens: TokenChip[] }) {
   );
 }
 
+/**
+ * The menu wording with a club's own hut-leader term, as its sidebar shows it.
+ * The club's term goes last, so no description's own options can replace it.
+ */
+export function menuForClub(hutLeaderLabel: string): TokenMenuPath {
+  return (id, options) => adminMenuPath(id, { ...options, hutLeaderLabel });
+}
+
 function TokenEntry({
   definition,
   menu,
@@ -104,9 +112,7 @@ export function TokenCatalogueSections({
   context: TokenContextId;
 }) {
   const { hutLeaderLabel } = useClubIdentity();
-  // The menu wording with this club's own hut-leader term, as the sidebar shows it.
-  const menu: TokenMenuPath = (id, options) =>
-    adminMenuPath(id, { hutLeaderLabel, ...options });
+  const menu = menuForClub(hutLeaderLabel);
   const tokens = tokensForContext(context);
   const embedTokens = tokens.filter((token) => token.kind === "embed");
   const textTokens = tokens.filter((token) => token.kind === "text");

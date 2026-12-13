@@ -2,9 +2,10 @@
 
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { TokenCatalogueSections } from "@/components/admin/token-help-dialog";
+import { TokenCatalogueSections, menuForClub } from "@/components/admin/token-help-dialog";
 import { ClubIdentityProvider } from "@/components/club-identity-provider";
 import { clubIdentity } from "@/config/club-identity";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   HTML_TOKEN_CATALOGUE,
@@ -15,14 +16,9 @@ import {
 // names that page with the club's own term (#3976), so the help must too
 // (ALP-909; INV-CONFIG-001): the path is built when the help is shown, from
 // the label the provider holds, never once when the catalogue loads.
-function renderHelp(hutLeaderLabel: string | undefined) {
+function renderHelp(hutLeaderLabel: string) {
   render(
-    <ClubIdentityProvider
-      value={{
-        ...clubIdentity,
-        ...(hutLeaderLabel === undefined ? {} : { hutLeaderLabel }),
-      }}
-    >
+    <ClubIdentityProvider value={{ ...clubIdentity, hutLeaderLabel }}>
       <TokenCatalogueSections context="lodge-instructions" />
     </ClubIdentityProvider>,
   );
@@ -40,8 +36,17 @@ describe("token help: the hut-leader direction", () => {
     expect(text).not.toContain("Hut Leaders");
   });
 
+  it("keeps the club's term even when a description passes its own options", () => {
+    const menu = menuForClub("Lodge Leader");
+    expect(menu("hut-leaders", { hutLeaderLabel: "Warden" })).toMatch(/ → Lodge Leaders$/);
+    // Its other options still pass through.
+    expect(menu("hut-leaders", { within: ["Roster"] })).toMatch(/ → Lodge Leaders → Roster$/);
+  });
+
   it("names the page by the default term when the club has set none", () => {
-    const text = renderHelp(undefined);
+    // The default is given outright: `clubIdentity` reads the local club config,
+    // which a developer's machine may set to something else.
+    const text = renderHelp(DEFAULT_HUT_LEADER_LABEL);
     expect(text).toMatch(/ → Hut Leaders\./);
     expect(text).toContain(`under ${adminMenuPath("hut-leaders")}.`);
   });

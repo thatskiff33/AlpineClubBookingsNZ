@@ -1720,7 +1720,7 @@ left in place becomes an uninvoiceable `PER_FAMILY_FEE_IN_INDIVIDUAL_MODE`
 exception under individual billing.
 
 Each annual fee is itemised into one or more **components** (E6, #1932), edited
-under its fee row in the Annual Membership Fees section of `/admin/rules/fees`. Every invoiceable fee has at
+under its fee row in the Annual membership fees section of `/admin/rules/fees`. Every invoiceable fee has at
 least one component and the components' integer-cent amounts must sum exactly to
 the fee total (an amount edit is rejected unless its components are reconciled in
 the same request); each component becomes its own GST-inclusive Xero invoice
@@ -2714,8 +2714,8 @@ from. There is no environment variable.
 Annual membership and joining fee amounts are database configuration, not
 environment variables or provider metadata. Membership editors own public
 descriptions/listing under `/admin/membership/membership-types`; Finance editors own
-effective-dated amounts and family billing members in the Joining Fees and
-Annual Membership Fees sections of `/admin/rules/fees`. Joining fees (`JoiningFee`, #1931) key on membership
+effective-dated amounts and family billing members in the Joining fees and
+Annual membership fees sections of `/admin/rules/fees`. Joining fees (`JoiningFee`, #1931) key on membership
 type × optional age tier, resolved with no legacy mapping fallback; the Family
 fee is strictly type-driven (only members assigned the Family type get it — the
 composition heuristic is removed). Hut fees remain lodge season/rate

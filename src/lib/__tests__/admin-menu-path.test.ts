@@ -20,8 +20,7 @@ import { describe, expect, it } from "vitest";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { getVisibleAdminNavSections } from "@/components/admin-sidebar";
-import { ADMIN_HUBS, ADMIN_PAGES, getAdminPage, type AdminPageId } from "@/lib/admin-hubs";
-import { ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs/retired";
+import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES, getAdminPage, type AdminPageId } from "@/lib/admin-hubs";
 import { isAdminMenuDestination, isHubRootLanding } from "@/lib/admin-hubs/define";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
@@ -236,6 +235,12 @@ function directionsIn(code: string, rule: RegExp): string[] {
 }
 
 describe("no rendered instruction writes an admin direction by hand", () => {
+  it("reads the app's source and the TypeScript scripts", () => {
+    const scanned = scannedFiles().map((file) => path.relative(ROOT, file).split(path.sep).join("/"));
+    expect(scanned.some((file) => file.startsWith("src/"))).toBe(true);
+    expect(scanned.some((file) => file.startsWith("scripts/"))).toBe(true);
+  });
+
   it("finds none in the app's or the scripts' source", () => {
     const offenders = scannedFiles().flatMap((file) =>
       handWrittenDirectionsIn(fs.readFileSync(file, "utf8")).map(

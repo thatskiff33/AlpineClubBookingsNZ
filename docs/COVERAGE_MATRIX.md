@@ -217,7 +217,7 @@ page, matching the batch-1 pattern:
   its addresses redirect to Fees in one hop.
 - **`fees` is the one row whose Permission area is not a single area.** The
   consolidated fee console (#1933) puts Hut fees (historically bookings) and
-  Joining/Annual Fees (historically finance) on one screen, so it admits on view
+  Joining fees and Annual membership fees (historically finance) on one screen, so it admits on view
   of **either** — `canAccessConsolidatedFeesPage`, applied by `canOpenAdminPath`.
   Its prefix resolves to `bookings` in `ROUTE_AREA_PREFIXES` (which is what the
   single-area drift guard sees), and each section still gates its own edit
