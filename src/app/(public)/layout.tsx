@@ -84,7 +84,7 @@ export default async function PublicLayout({
           logoUrl={theme.logoUrl}
           logoDataUrl={theme.logoDataUrl}
         />
-        <main className="flex-1" id="main-content">
+        <main className="flex-1" id="main-content" tabIndex={-1}>
           <div className="mx-auto flex w-full max-w-7xl justify-end px-4 pt-4 sm:px-6 lg:px-8">
             <ThemeSwitcher className="w-full max-w-sm" />
           </div>
