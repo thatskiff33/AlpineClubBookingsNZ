@@ -3,6 +3,25 @@ import { test, expect } from "../../e2e/helpers/accessibility";
 const good = '<!doctype html><html lang="en"><head><title>Fixture</title></head><body><main><h1>Ready</h1><a href="/next">Next</a></main></body></html>';
 const bad = good.replace("<h1>Ready</h1>", '<h1>Ready</h1><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">');
 
+test("a toast can start leaving after the audit samples running animations", async ({ page }) => {
+  const toast = `<style>
+    [data-sonner-toast] { color: black; background: white; transition: opacity 60s linear -40s; }
+    [data-removed=true] { opacity: 0; }
+  </style><div data-sonner-toast>Details confirmed</div>`;
+  await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good.replace("</main>", `${toast}</main>`) }));
+  await page.goto("https://fixture.test/toast");
+  await page.evaluate(() => {
+    const getAnimations = document.getAnimations.bind(document);
+    document.getAnimations = () => {
+      const running = getAnimations();
+      document.querySelector<HTMLElement>("[data-sonner-toast]")!.dataset.removed = "true";
+      document.getAnimations = getAnimations;
+      return running;
+    };
+  });
+  await page.close();
+});
+
 test("a clean page passes and locator chaining still works", async ({ page }) => {
   await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: good }));
   await page.goto("https://fixture.test/good");
