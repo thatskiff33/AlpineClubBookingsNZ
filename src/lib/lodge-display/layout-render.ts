@@ -109,8 +109,11 @@ function renderAuthoredHtml(html: string, state: DisplayState, format: ClubDateF
   // src stripped here too rather than being served to fail silently against
   // the tighter CSP. The CMS's own sanitizePageContentHtml() default (used for
   // public-site page content) is untouched — see page-content-html.ts.
+  // keepMainLandmark: a display layout is its whole page, so the `<main>` an
+  // author writes is that page's only one. Everywhere else the sanitiser turns
+  // an authored `<main>` into a `<div>` (`INV-PUB-006`).
   return resolveDisplayHtml(
-    sanitizePageContentHtml(html, { restrictImgSrc: true }),
+    sanitizePageContentHtml(html, { restrictImgSrc: true, keepMainLandmark: true }),
     state,
     format
   );
