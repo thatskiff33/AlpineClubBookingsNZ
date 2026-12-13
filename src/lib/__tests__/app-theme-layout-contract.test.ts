@@ -130,6 +130,19 @@ describe("database theme app-shell contract", () => {
   // keyboard focus into its `<main>` (ALP-897: /finance had neither; ALP-910:
   // the public layout and website chrome had the id but no `tabIndex`). Read
   // from the code with comments removed, so a comment cannot satisfy it.
+  // Every `<main>` tag a file draws, attributes included. Found in the source
+  // with comments and string contents blanked, so text in a comment or a string
+  // is not a tag; read back from the source at the same place for its
+  // attributes. The one reader both rules below use (`INV-SSOT-004`).
+  function drawnMainTags(path: string): string[] {
+    const source = readRepoFile(path);
+    const blanked = blankLiterals(source);
+    expect(blanked).toHaveLength(source.length);
+    return [...blanked.matchAll(/<main(?![\w-])[^>]*>/g)].map((tag) =>
+      source.slice(tag.index, tag.index + tag[0].length),
+    );
+  }
+
   function skipLinkLayout(path: string) {
     const code = stripComments(readRepoFile(path));
     // The link is the first thing a keyboard user reaches: before the top bar,
@@ -143,7 +156,7 @@ describe("database theme app-shell contract", () => {
       "<WebsiteHeader",
     ].filter((token) => code.includes(token));
     // The tag's own attributes, not any `id` or `tabIndex` elsewhere in the file.
-    const mains = code.match(/<main\b[^>]*>/g) ?? [];
+    const mains = drawnMainTags(path);
     const targets = mains.filter((tag) => tag.includes('id="main-content"'));
     const earlier = [...chrome, ...targets].map((token) => ({
       token,
@@ -194,18 +207,22 @@ describe("database theme app-shell contract", () => {
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
 
-  // Those same files are the only ones that draw a `<main>` at all, so a page
-  // or component rendered inside one of those layouts cannot nest a second
-  // main landmark in the layout's (ALP-912: the guest chores page did). Text
-  // in a string, such as the display template example, is not a drawn tag. A
+  // Those same files are the only `.tsx` source files that draw a `<main>`
+  // element, or give another element `role="main"`, so a page or component
+  // rendered inside one of those layouts does not nest a second main landmark
+  // in the layout's (ALP-912: the guest chores page did). Not read here: the
+  // two standalone HTML documents built as strings in `.ts` files, which have
+  // no layout around them, and HTML an officer writes, which is data. A
   // surface outside those layouts that wants a `<main>` with no skip link gets
-  // its own reviewed list here, not an entry in the table above.
+  // its own reviewed list here, and this case then expects the two lists
+  // together; it does not join the table above.
   it("lets only the skip-link layouts draw a main landmark", () => {
     const drawing = listSourceFiles("src").filter(
       (file) =>
         /\.tsx$/.test(file) &&
         !file.includes("__tests__") &&
-        /<main\b/.test(blankLiterals(stripComments(readRepoFile(file)))),
+        (drawnMainTags(file).length > 0 ||
+          /\brole=\{?["']main["']/.test(stripComments(readRepoFile(file)))),
     );
 
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
