@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { XeroSyncNowButton } from "@/components/admin/xero-sync-now-button";
 import { Badge } from "@/components/ui/badge";
 import { ExternalLink } from "lucide-react";
@@ -64,7 +65,7 @@ export function MemberXeroContactSummary({
               {member.xeroContactLifecycleBlocker.operationId}
             </span>{" "}
             ({member.xeroContactLifecycleBlocker.status}). Wait for it to
-            finish, or clear it under Admin → Xero → Operations with “Resolve
+            finish, or clear it under {adminMenuPath("xero", { within: ["Xero Operations"] })} with “Resolve
             (fixed in Xero)” once the contact is correct in Xero.
           </p>
         )}

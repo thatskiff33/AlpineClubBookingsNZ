@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { readFileSync } from "fs";
 import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -350,7 +351,7 @@ describe("Admin modules API", () => {
     const analytics = await analyticsReadiness();
 
     expect(analytics.readiness.status).toBe("credentials_missing");
-    expect(analytics.readiness.message).toContain("Admin → Integrations");
+    expect(analytics.readiness.message).toContain(adminMenuPath("integrations", { within: ["Google Analytics"] }));
     expect(analytics.readiness.message).not.toContain(
       "NEXT_PUBLIC_GA_MEASUREMENT_ID",
     );

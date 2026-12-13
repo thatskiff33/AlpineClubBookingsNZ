@@ -8,10 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useClubIdentity } from "@/components/club-identity-provider";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
+  resolveTokenDescription,
   tokensForContext,
   type HtmlTokenDefinition,
   type TokenContextId,
+  type TokenMenuPath,
 } from "@/lib/token-catalogue";
 import { parseTokenParameters } from "@/lib/token-parameters";
 
@@ -51,7 +55,21 @@ export function TokenChips({ tokens }: { tokens: TokenChip[] }) {
   );
 }
 
-function TokenEntry({ definition }: { definition: HtmlTokenDefinition }) {
+/**
+ * The menu wording with a club's own hut-leader term, as its sidebar shows it.
+ * The club's term goes last, so no description's own options can replace it.
+ */
+export function menuForClub(hutLeaderLabel: string): TokenMenuPath {
+  return (id, options) => adminMenuPath(id, { ...options, hutLeaderLabel });
+}
+
+function TokenEntry({
+  definition,
+  menu,
+}: {
+  definition: HtmlTokenDefinition;
+  menu: TokenMenuPath;
+}) {
   const parameterKeys = parameterKeysFromExample(definition.parameterExample);
   return (
     <div>
@@ -60,7 +78,7 @@ function TokenEntry({ definition }: { definition: HtmlTokenDefinition }) {
           <b>{definition.token}</b>
         </i>
       </p>
-      <p>{definition.description}</p>
+      <p>{resolveTokenDescription(definition, menu)}</p>
       <p>
         Example: <code>{definition.example}</code>
       </p>
@@ -93,6 +111,8 @@ export function TokenCatalogueSections({
 }: {
   context: TokenContextId;
 }) {
+  const { hutLeaderLabel } = useClubIdentity();
+  const menu = menuForClub(hutLeaderLabel);
   const tokens = tokensForContext(context);
   const embedTokens = tokens.filter((token) => token.kind === "embed");
   const textTokens = tokens.filter((token) => token.kind === "text");
@@ -117,7 +137,11 @@ export function TokenCatalogueSections({
             renders.
           </p>
           {embedTokens.map((definition) => (
-            <TokenEntry key={definition.token} definition={definition} />
+            <TokenEntry
+              key={definition.token}
+              definition={definition}
+              menu={menu}
+            />
           ))}
         </>
       ) : null}
@@ -129,7 +153,11 @@ export function TokenCatalogueSections({
             content is shown to readers.
           </p>
           {textTokens.map((definition) => (
-            <TokenEntry key={definition.token} definition={definition} />
+            <TokenEntry
+              key={definition.token}
+              definition={definition}
+              menu={menu}
+            />
           ))}
         </>
       ) : null}

@@ -14,6 +14,7 @@ import {
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 import type { DiagnosticsReadiness } from "@/lib/ai-diagnostics-config";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import { readinessForAdmin } from "@/lib/diagnostics-readiness-tiers";
 
 function matrixWith(support: AdminPermissionLevel): AdminPermissionMatrix {
@@ -85,7 +86,7 @@ describe("readiness is tiered on the server, not in the markup (#2378 Q6)", () =
 
     // Saying "ask someone with support access" to a person who only needed to flip
     // a switch is wrong in the annoying direction.
-    expect(tiered.whoCanResolve).toMatch(/Feature modules/i);
+    expect(tiered.whoCanResolve).toContain(adminPageLabelById("modules"));
     expect(tiered.whoCanResolve).not.toMatch(/support access/i);
   });
 
@@ -110,7 +111,7 @@ describe("readiness is tiered on the server, not in the markup (#2378 Q6)", () =
     if (tiered.tier !== "coarse") throw new Error("expected the coarse tier");
 
     expect(tiered.whoCanResolve).not.toMatch(/switched off/i);
-    expect(tiered.whoCanResolve).not.toMatch(/Feature modules/i);
+    expect(tiered.whoCanResolve).not.toContain(adminPageLabelById("modules"));
     // It falls to the honest generic message instead.
     expect(tiered.whoCanResolve).toMatch(/support access/i);
     // And the unknown is carried through rather than flattened to a boolean, so a

@@ -1,6 +1,7 @@
 /**
  * The data-encryption key ring's MATERIAL and its parser (#4456): pure, with no
- * application imports, so the runtime readiness check (`runtime-config.ts`) can
+ * application imports but the admin menu's wording (`admin-menu-path.ts`, which
+ * reads only the hub registry), so the runtime readiness check (`runtime-config.ts`) can
  * refuse an invalid ring without an import cycle. Which key the environment
  * names for a write, a read or a lookup is `data-encryption-keys.ts`; the
  * reasons for each rule are in that module's header.
@@ -11,6 +12,7 @@
  */
 
 import { createHash, hkdfSync } from "node:crypto";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /** The environment variable that holds the ring. */
 export const DATA_ENCRYPTION_KEYS_ENV = "DATA_ENCRYPTION_KEYS";
@@ -47,11 +49,10 @@ export const DATA_KEY_REENCRYPT_JOB_NAME = "data-key-reencrypt";
 /**
  * The re-encrypt as an instruction (#4456 review): the ONE spelling every
  * message that tells an operator to run it uses. Its fingerprint is a
- * placeholder because only Admin → Setup, the running app's own page, may
+ * placeholder because only the Setup page, the running app's own page, may
  * supply the value.
  */
-export const REENCRYPT_RUN_COMMAND =
-  "pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>";
+export const REENCRYPT_RUN_COMMAND = `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>`;
 
 /** Every ring key is exactly this many bytes. */
 export const DATA_KEY_BYTES = 32;

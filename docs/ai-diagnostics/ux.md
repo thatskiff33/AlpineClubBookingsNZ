@@ -126,7 +126,7 @@ says where the state is produced and what the operator is told to do next.
 
 | # | state | where it comes from | what the operator gets |
 |---|---|---|---|
-| 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to Feature modules. The route's 404 is byte-identical to the feature gate's |
+| 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to the Modules page. The route's 404 is byte-identical to the feature gate's |
 | 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — someone with support access can add the key. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
 | 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed |
 | 4 | detailed readiness permission denied | `readinessForAdmin` | the coarse tier plus "who can resolve this" — never a blocker list with fields blanked |

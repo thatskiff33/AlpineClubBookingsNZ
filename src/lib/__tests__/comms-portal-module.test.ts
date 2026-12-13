@@ -6,7 +6,10 @@ import {
   MODULE_DEFINITIONS,
   MODULE_KEYS,
   getEffectiveModuleFlags,
+  resolveModuleDependencies,
 } from "@/config/modules";
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /**
  * #2993 (epic #2992) — the member message board's module flag and its
@@ -35,7 +38,8 @@ describe("commsPortal module flag", () => {
     // The card is the only place an operator learns what the switch does before
     // throwing it, so the consequence has to be legible there rather than only
     // in this repository's docs.
-    const { description, dependencies } = MODULE_DEFINITIONS.commsPortal;
+    const { description } = MODULE_DEFINITIONS.commsPortal;
+    const dependencies = resolveModuleDependencies(MODULE_DEFINITIONS.commsPortal, CLUB_FORMAT_TEST, adminMenuPath);
     const text = [description, ...dependencies].join(" ").toLowerCase();
     expect(text).toContain("club");
     expect(text).toMatch(/shar/);
@@ -45,7 +49,7 @@ describe("commsPortal module flag", () => {
     // Children 1-3 of the epic ship a board that never contacts the central
     // server. An admin who thinks the module needs that connection will not
     // turn it on.
-    const text = MODULE_DEFINITIONS.commsPortal.dependencies.join(" ");
+    const text = resolveModuleDependencies(MODULE_DEFINITIONS.commsPortal, CLUB_FORMAT_TEST, adminMenuPath).join(" ");
     expect(text).toMatch(/without|club-only|no central-server/i);
   });
 

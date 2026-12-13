@@ -40,6 +40,7 @@
  * admin-tools gate and never computes the withheld list for a member. Nothing
  * here is safe to show a member — a member must never learn the switch exists.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import Link from "next/link";
 import { clubTime } from "@/lib/club-time/server";
 import type { WithheldEmailRemedy } from "@/lib/booking-email-suppression";
@@ -205,7 +206,7 @@ export async function BookingWithheldEmailsBanner({
           className="font-medium underline"
           href={adminHref("email-deliverability")}
         >
-          Admin &rarr; Email deliverability
+          {adminMenuPath("email-deliverability")}
         </Link>{" "}
         instead — worth a look before you tell the member this is the whole
         list.

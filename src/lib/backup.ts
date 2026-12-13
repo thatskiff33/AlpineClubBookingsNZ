@@ -16,6 +16,7 @@
  * process listing (`ps`) on the host.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { execFileSync } from "child_process";
 import {
   existsSync,
@@ -99,7 +100,7 @@ export async function runDatabaseBackup(): Promise<BackupResult> {
     return {
       success: false,
       error:
-        "Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on Admin → Backups.",
+        `Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on ${adminMenuPath("backups")}.`,
     };
   }
 
@@ -111,7 +112,7 @@ export async function runDatabaseBackup(): Promise<BackupResult> {
     return {
       success: false,
       skipped: true,
-      reason: "Backups are disabled. Enable them on Admin → Backups.",
+      reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
     };
   }
 
@@ -364,7 +365,7 @@ export function buildBackupCronOutcome(result: BackupResult): BackupCronOutcome 
       return {
         status: "FAILURE",
         error:
-          "Backup completed only to local ephemeral storage; configure an S3 destination on Admin → Backups for durable backups",
+          `Backup completed only to local ephemeral storage; configure an S3 destination on ${adminMenuPath("backups")} for durable backups`,
         resultSummary: {
           ...resultSummary,
           healthSignal: "backup-not-durable",
@@ -420,7 +421,7 @@ export function buildBackupCronOutcome(result: BackupResult): BackupCronOutcome 
 export const LEGACY_BACKUP_ENV_UNMIGRATED_MESSAGE =
   "Legacy BACKUP_* environment variables are set but backups are disabled or " +
   "not configured for durable (S3) storage in the app. The old env config is " +
-  "no longer read — migrate it at Admin → Backups so nightly backups resume. " +
+  `no longer read — migrate it at ${adminMenuPath("backups")} so nightly backups resume. ` +
   "Backups are NOT running.";
 
 /**

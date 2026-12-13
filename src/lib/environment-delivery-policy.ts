@@ -395,7 +395,7 @@ export function describeDeliveryDecision(
     // re-declares it, and replaying weeks of stale mail at real members if they
     // ever did would be worse than not sending it.
     return decision.decidedBy === "database-safer-override"
-      ? "Held back: an administrator has switched this installation's safer override on, so it behaves as a copy and does not contact real members. Nothing was sent and no provider was contacted. Turn the override off under Admin -> Environment if this really is the club's live site."
+      ? `Held back: an administrator has switched this installation's safer override on, so it behaves as a copy and does not contact real members. Nothing was sent and no provider was contacted. Turn the override off under ${adminMenuPath("environment")} if this really is the club's live site.`
       : "Held back: this deployment declares itself a copy (APP_ENVIRONMENT_ROLE=non-production), so it does not contact real members. Nothing was sent and no provider was contacted. To let a copy send into a local capture mailbox instead, declare USE_LOCAL_CAPTURE=true and point EMAIL_SERVER_HOST at it.";
   }
   if (decision.kind === "block_capture_public_host") {

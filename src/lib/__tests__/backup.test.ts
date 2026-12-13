@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
 import path from "node:path";
@@ -150,7 +151,7 @@ describe("backup", () => {
     await expect(runDatabaseBackup()).resolves.toEqual({
       success: false,
       skipped: true,
-      reason: "Backups are disabled. Enable them on Admin → Backups.",
+      reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
     });
   });
 
@@ -160,7 +161,7 @@ describe("backup", () => {
     await expect(runDatabaseBackup()).resolves.toEqual({
       success: false,
       error:
-        "Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on Admin → Backups.",
+        `Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on ${adminMenuPath("backups")}.`,
     });
 
     // A decrypt failure is a FAILURE the cron alerts on, never a silent skip.
@@ -168,7 +169,7 @@ describe("backup", () => {
       buildBackupCronOutcome({
         success: false,
         error:
-          "Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on Admin → Backups.",
+          `Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on ${adminMenuPath("backups")}.`,
       }).status,
     ).toBe("FAILURE");
   });
@@ -203,7 +204,7 @@ describe("backup", () => {
     ).toEqual({
       status: "FAILURE",
       error:
-        "Backup completed only to local ephemeral storage; configure an S3 destination on Admin → Backups for durable backups",
+        `Backup completed only to local ephemeral storage; configure an S3 destination on ${adminMenuPath("backups")} for durable backups`,
       resultSummary: {
         filename: "backup.sql.gz",
         sizeBytes: 1024,
@@ -259,7 +260,7 @@ describe("backup", () => {
     const skipped = buildBackupCronOutcome({
       success: false,
       skipped: true,
-      reason: "Backups are disabled. Enable them on Admin → Backups.",
+      reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
     });
 
     it("upgrades a SKIPPED run to FAILURE when legacy backup env is present", () => {
@@ -283,7 +284,7 @@ describe("backup", () => {
       const failure = buildBackupCronOutcome({
         success: false,
         error:
-          "Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on Admin → Backups.",
+          `Backup credentials could not be decrypted (the app auth secret changed). Re-enter the S3 credentials on ${adminMenuPath("backups")}.`,
       });
       // needsReentry / not-durable FAILUREs are already loud; the gate is a no-op.
       expect(applyLegacyBackupEnvGate(failure, { legacyEnvPresent: true })).toBe(
@@ -307,12 +308,12 @@ describe("backup", () => {
       buildBackupCronOutcome({
         success: false,
         skipped: true,
-        reason: "Backups are disabled. Enable them on Admin → Backups.",
+        reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
       })
     ).toEqual({
       status: "SKIPPED",
       resultSummary: {
-        reason: "Backups are disabled. Enable them on Admin → Backups.",
+        reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
       },
     });
   });

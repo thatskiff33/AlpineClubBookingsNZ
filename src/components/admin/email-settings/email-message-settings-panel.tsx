@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Eye, GitCompareArrows, RotateCcw, Save } from "lucide-react";
 import { EmailBodyRichEditor } from "@/components/admin/email-settings/email-body-rich-editor";
@@ -765,7 +766,7 @@ export function EmailMessageSettingsPanel() {
         </div>
         <p className="text-sm text-muted-foreground">
           Lodge name, travel note, and door code now come from each lodge&apos;s
-          own settings (Admin → Lodges).
+          own settings ({adminMenuPath("lodges")}).
         </p>
         <ViewOnlyActionButton
           canEdit={canEdit}

@@ -1,5 +1,6 @@
 "use client";
 
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import {
@@ -85,7 +86,7 @@ type AllocationPreferencesDraft = Pick<
  * A 404 without it is the other cause, and is worded as such.
  */
 export const ALLOCATION_PREFERENCES_MODULE_OFF_REASON =
-  "Bed allocation is switched off for this club, so allocation preferences cannot be loaded or saved. Someone who can manage Feature modules can turn it on.";
+  `Bed allocation is switched off for this club, so allocation preferences cannot be loaded or saved. Someone who can manage the ${adminPageLabelById("modules")} page can turn it on.`;
 
 /**
  * 401. The gate that turns an anonymous 401 into a 404 fails OPEN when the
