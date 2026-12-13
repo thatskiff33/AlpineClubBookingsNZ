@@ -432,33 +432,47 @@ describe("server-only boundary self-test: adjudication", () => {
     },
   );
 
+  // `auth.ts` is refused at its marker, but Next's own traces for that error
+  // reach it through the SSR layer only. The cases below print a browser trace
+  // naming the fixture somewhere else, and none of them may be lent to it.
+  const AUTH_BOUNDARY_SSR_ONLY = AUTH_BOUNDARY.replaceAll(
+    BROWSER_LAYER,
+    "[Client Component SSR]",
+  );
+  const BROWSER_ENTRIES = [
+    `    ./src/lib/auth.ts ${BROWSER_LAYER}`,
+    `    ${FIXTURE_PAGE} ${BROWSER_LAYER}`,
+  ].join("\n");
+
   it.each([
+    // The first three are headings, so the block ends above them.
     ["a bare path", "./src/lib/other.ts"],
     ["a placed path", "./src/lib/other.ts:3:1"],
     ["an indented heading", "    ./src/lib/other.ts:3:1"],
+    // Nothing marks the rest as headings and their lines do stay in the block
+    // above. The borrowed trace is then kept out by where the trace is read
+    // from: the block's own first import-trace section.
+    ["a line the parser has never seen", "[project]/src/lib/other.ts"],
+    ["a path in another file system", "[next]/dist/client/other.js"],
+    [
+      "bare indented trace entries",
+      "    ./src/lib/other.ts\n    ./src/lib/another.ts",
+    ],
+    ["nothing at all", ""],
   ])(
     "does not borrow a browser trace from an untitled diagnostic headed by %s",
     (_form, heading) => {
-      // The trace is read from the whole block, so it is the block's end that
-      // has to keep this one out. `auth.ts` is refused at its marker, but its
-      // own traces reach it through the SSR layer only; the browser trace that
-      // names the fixture is printed under a heading with no title.
-      const ssrOnly = AUTH_BOUNDARY.replaceAll(
-        BROWSER_LAYER,
-        "[Client Component SSR]",
-      );
       const borrowedTrace = [
         heading,
         "Import traces:",
         "  Client Component Browser:",
-        `    ./src/lib/auth.ts ${BROWSER_LAYER}`,
-        `    ${FIXTURE_PAGE} ${BROWSER_LAYER}`,
+        BROWSER_ENTRIES,
         "",
         "",
       ].join("\n");
       const output = REAL_SEEDED_BUILD.replace(
         AUTH_BOUNDARY,
-        `${ssrOnly}\n${borrowedTrace}`,
+        `${AUTH_BOUNDARY_SSR_ONLY}\n${borrowedTrace}`,
       );
       const problems = problemsWithSeededBuild({ exitCode: 1, output });
       expect(problems).toHaveLength(1);
@@ -466,6 +480,60 @@ describe("server-only boundary self-test: adjudication", () => {
       expect(problems[0]).toContain("not attributable");
     },
   );
+
+  it.each([
+    [
+      // Next ends each trace with one empty line, so a second one in a row is
+      // past the last trace. One empty line would make these the next trace.
+      "after the empty lines that end its traces",
+      `${AUTH_BOUNDARY_SSR_ONLY}\n${BROWSER_ENTRIES}\n\n`,
+    ],
+    [
+      // Where Next prints a `Module not found` error's documentation link.
+      "after a column-zero line under its traces",
+      `${AUTH_BOUNDARY_SSR_ONLY.trimEnd()}\n\nhttps://nextjs.org/docs/messages/odd\n\n${BROWSER_ENTRIES}\n\n\n`,
+    ],
+    [
+      "above its import-trace heading",
+      AUTH_BOUNDARY_SSR_ONLY.replace(
+        "\nImport traces:\n",
+        `\n${BROWSER_ENTRIES}\n\nImport traces:\n`,
+      ),
+    ],
+  ])(
+    "does not read browser-layer entries printed %s",
+    (_place, authBlock) => {
+      // No second heading of any kind: just trace-shaped lines inside the
+      // block, outside the section Next's printer writes its traces in.
+      expect(authBlock).toContain(BROWSER_ENTRIES);
+      const output = REAL_SEEDED_BUILD.replace(AUTH_BOUNDARY, authBlock);
+      const [, authBoundary] = splitErrorBlocks(output);
+      expect(authBoundary.lines).toContain(BROWSER_ENTRIES.split("\n")[0]);
+      const problems = problemsWithSeededBuild({ exitCode: 1, output });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("./src/lib/auth.ts");
+      expect(problems[0]).toContain("not attributable");
+    },
+  );
+
+  it("reads the single trace Next prints under `Import trace:`", () => {
+    // One trace is headed in the singular, and its layer label is indented by
+    // a single space (`formatIssue` in Next 16.5.0).
+    const ownTraces = AUTH_BOUNDARY.slice(AUTH_BOUNDARY.indexOf("Import traces:"));
+    const singleTrace = [
+      "Import trace:",
+      " [Client Component Browser]:",
+      BROWSER_ENTRIES,
+      "",
+      "",
+    ].join("\n");
+    const output = REAL_SEEDED_BUILD.replace(
+      AUTH_BOUNDARY,
+      AUTH_BOUNDARY.replace(ownTraces, singleTrace),
+    );
+    expect(output).not.toBe(REAL_SEEDED_BUILD);
+    expect(problemsWithSeededBuild({ exitCode: 1, output })).toEqual([]);
+  });
 
   it("rejects a boundary error reported away from the root's own marker", () => {
     // Were Next to head the error at the statement that IMPORTS a marked
@@ -637,9 +705,30 @@ describe("server-only boundary self-test: output parsing", () => {
     expect(pointsAtMarker(block)).toBe(true);
   });
 
-  it("does not treat a bare path mention as an error heading", () => {
-    // Import traces name files too. Only a `path:line:col` line on its own
-    // starts a block, or every trace entry would split one.
+  it("keeps indented import-trace entries in the block they belong to", () => {
+    // Import traces name files too: one indented path an entry, with or
+    // without a layer and never a position. They are not headings, or every
+    // trace entry would end the block it is part of.
+    const underHeading = [
+      "Error: odd",
+      "Import traces:",
+      "  Server Component:",
+      "    ./src/lib/auth.ts",
+      "    ./src/lib/prisma.ts",
+      "",
+      "  Client Component Browser:",
+      `    ./src/lib/auth.ts ${BROWSER_LAYER}`,
+      `    ${FIXTURE_PAGE} ${BROWSER_LAYER}`,
+    ];
+    const blocks = splitErrorBlocks(
+      ["./src/lib/auth.ts:11:1", ...underHeading].join("\n"),
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].lines).toEqual(underHeading);
+  });
+
+  it("starts no block at a bare path with no position", () => {
+    // Only a `path:line:col` line on its own starts a block.
     expect(splitErrorBlocks("./src/lib/auth.ts\n./src/lib/prisma.ts")).toEqual(
       [],
     );

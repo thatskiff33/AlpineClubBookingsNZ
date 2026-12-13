@@ -175,6 +175,13 @@ export const MARKED_ROOTS = [
 export const BOUNDARY_MESSAGE =
   'You\'re importing a module that depends on "server-only" into a React Client Component module.';
 
+/**
+ * The title a block must carry to count: the sentence behind the label Next
+ * prints for an error. A warning or an info line with the same sentence is not
+ * a refusal.
+ */
+const BOUNDARY_TITLE = `Error: ${BOUNDARY_MESSAGE}`;
+
 /** The browser layer's label in a Turbopack import trace. */
 export const BROWSER_LAYER = "[Client Component Browser]";
 
@@ -224,8 +231,10 @@ const TITLE_LINE = /^(?:Error|Warning|Info):/;
  * - Any column-zero line starting `./`, titled or not. The printer writes one
  *   with no title: an "additional source" inside a diagnostic is a path, with
  *   or without a position, and a code frame under it.
- * - An indented path placed at a `:LINE:COL`. An import-trace entry is an
- *   indented path too, but it never carries a position.
+ * - An indented path placed at a `:LINE:COL`. This one is defensive: nothing
+ *   in 16.5.0's `formatIssue` writes such a line. It places a path only at
+ *   column zero, and an import-trace entry, which is an indented path too,
+ *   never carries a position.
  *
  * The last two end a block on a line that may still belong to the diagnostic
  * above: the import traces of one that has an additional source are printed
@@ -262,8 +271,15 @@ function couldHeadADiagnostic(line, nextLine) {
  * lost its marker could in principle have borrowed the server-only message and
  * a matching code frame from the error printed after one of its remaining
  * blocks. Nothing known printed that, but the parser no longer allows it: a
- * line it cannot place ends the block, and everything up to the next heading
- * it can place is attributed to nobody.
+ * line that could head a diagnostic ends the block, and everything from there
+ * to the next heading the pattern accepts is attributed to nobody.
+ *
+ * That is not every stray line. Text with neither a path-shaped heading nor a
+ * title gives the parser nothing to end on, and it stays in the block above.
+ * What keeps such text from counting is where each check reads:
+ * `carriesBoundaryMessage` reads the title line only, `pointsAtMarker` only
+ * the code frame printed with the title, and `importTraceEntries` only the
+ * block's own import traces.
  */
 export function splitErrorBlocks(output) {
   const lines = stripAnsi(output).split(/\r?\n/);
@@ -292,7 +308,7 @@ export function splitErrorBlocks(output) {
  * block can never count as the reason that block was reported.
  */
 export function carriesBoundaryMessage(block) {
-  return block.lines[0]?.startsWith(`Error: ${BOUNDARY_MESSAGE}`) ?? false;
+  return block.lines[0]?.startsWith(BOUNDARY_TITLE) ?? false;
 }
 
 /**
@@ -332,6 +348,39 @@ export function pointsAtMarker(block) {
   });
 }
 
+/** The line Next's printer opens a diagnostic's import traces with. */
+const IMPORT_TRACE_HEADING = /^Import traces?:$/;
+
+/**
+ * The entries of the block's own import traces, trimmed: what Next's printer
+ * writes under the block's first `Import trace:` or `Import traces:` line. It
+ * writes that line once per diagnostic, at column zero, then every label and
+ * entry indented, with one empty line after each trace.
+ *
+ * So the section ends at the first line back at column zero (the
+ * documentation link of a `Module not found` error, or a second `Import
+ * traces:` line) and at a second empty line in a row. Trace-shaped lines
+ * further down the block are not this diagnostic's traces. They are text the
+ * parser found no heading for, and a browser-layer entry there says nothing
+ * about how THIS error was reached: a root Next reported through the SSR
+ * layer alone must not borrow one. A block with no such line has no entries.
+ */
+function importTraceEntries(block) {
+  const heading = block.lines.findIndex((line) =>
+    IMPORT_TRACE_HEADING.test(line),
+  );
+  if (heading === -1) return [];
+  const entries = [];
+  let previous;
+  for (const line of block.lines.slice(heading + 1)) {
+    const backAtColumnZero = line !== "" && !/^\s/.test(line);
+    if (backAtColumnZero || (line === "" && previous === "")) break;
+    if (line !== "") entries.push(line.trim());
+    previous = line;
+  }
+  return entries;
+}
+
 /**
  * Everything that must be true for the seeded build to count as proof. Returns
  * the list of problems, so a failure names all of them at once rather than
@@ -364,7 +413,7 @@ export function problemsWithSeededBuild({ exitCode, output }) {
     if (withMessage.length === 0) {
       problems.push(
         `${root} was reported, but not with the server-only boundary message. ` +
-          `Expected an error whose title begins: Error: ${BOUNDARY_MESSAGE}`,
+          `Expected an error whose title begins: ${BOUNDARY_TITLE}`,
       );
       continue;
     }
@@ -380,13 +429,11 @@ export function problemsWithSeededBuild({ exitCode, output }) {
     }
 
     const attributed = atMarker.some((block) => {
-      const browserTrace = block.lines.some(
-        (line) => line.trim() === `${root} ${BROWSER_LAYER}`,
+      const entries = importTraceEntries(block);
+      return (
+        entries.includes(`${root} ${BROWSER_LAYER}`) &&
+        entries.includes(`${FIXTURE_PAGE} ${BROWSER_LAYER}`)
       );
-      const namesFixture = block.lines.some(
-        (line) => line.trim() === `${FIXTURE_PAGE} ${BROWSER_LAYER}`,
-      );
-      return browserTrace && namesFixture;
     });
     if (!attributed) {
       problems.push(
