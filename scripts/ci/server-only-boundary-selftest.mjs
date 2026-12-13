@@ -16,8 +16,8 @@
  *
  * That distinction is not academic here. Dragging `@/lib/auth` into the browser
  * layer also drags Prisma's `pg` driver, which fails to resolve `node:util` and
- * friends, so the seeded build reports dozens of errors (sixteen on Next 16.4.6,
- * 51 on 16.5.0) of which most are collateral. A check that only asserted "the build failed" would still pass
+ * friends, so the seeded build reports dozens of errors, of which most are
+ * collateral. A check that only asserted "the build failed" would still pass
  * with Next's server-only rule switched off entirely. So this asserts the
  * SPECIFIC error: Next's server-only message, attributed to EACH protected root
  * itself and pointing at that root's own `import "server-only"` line, with an

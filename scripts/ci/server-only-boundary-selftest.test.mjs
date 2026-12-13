@@ -232,7 +232,15 @@ Import traces:
     ./src/app/not-found.tsx
 `;
 
-/** One block of `REAL_SEEDED_BUILD`, cut out by its heading line. */
+/**
+ * One block of `REAL_SEEDED_BUILD`, cut out by its heading line.
+ *
+ * The end-of-block pattern here is NOT the parser's heading pattern, on
+ * purpose: it also stops at a bare `./path` line with no `:LINE:COL`, so the
+ * `pg` block can be cut out without the fixture page's code-generation error
+ * that the parser folds into it. Every slice is still judged through
+ * `problemsWithSeededBuild`, so the parser's own pattern is what is tested.
+ */
 function blockAt(heading) {
   const start = REAL_SEEDED_BUILD.indexOf(`\n${heading}\n`);
   if (start === -1) throw new Error(`no block headed ${heading}`);
