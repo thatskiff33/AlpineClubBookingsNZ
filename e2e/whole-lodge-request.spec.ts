@@ -6,7 +6,6 @@ import {
 } from "./helpers/accessibility";
 import { adminUrlPattern } from "./helpers/admin-url";
 import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
-import { getAdminPage } from "@/lib/admin-hubs";
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import {
   bookingCreateIsolation,
@@ -265,11 +264,9 @@ test.beforeAll(async ({ browser }) => {
   await adminWarmup.goto(approvalsHref);
   await expect(adminWarmup).toHaveURL(adminUrlPattern(approvalsHref));
   await expect(adminWarmup.locator("[data-route-loading]")).toHaveCount(0);
+  // The page writes this heading itself; it is not drawn from the hub registry.
   await expect(
-    adminWarmup.getByRole("heading", {
-      level: 1,
-      name: getAdminPage("booking-requests").label,
-    }),
+    adminWarmup.getByRole("heading", { level: 1, name: "Booking Requests" }),
   ).toBeVisible();
   await expect(
     adminWarmup.getByRole("tab", { name: /Approvals/, selected: true }),
