@@ -657,6 +657,9 @@ export function getRenderedAdminNavSections(
     );
 }
 
+// A size under the shared pill's `text-xs`; named so its test can assert it.
+export const LEGACY_BADGE_TEXT_SIZE = "text-[11px]";
+
 function SidebarLinks({
   features,
   permissionMatrix,
@@ -840,7 +843,7 @@ function SidebarLinks({
                           danger: queuesByHref.get(href)?.tone === "danger",
                         }}
                         variant="pill"
-                        className="text-[11px]"
+                        className={LEGACY_BADGE_TEXT_SIZE}
                       />
                     )}
                   </Link>

@@ -7,6 +7,7 @@
  *
  * Client-safe on purpose: no Prisma, no server-only import.
  */
+import { escapeRegExp } from "@/lib/escape-regexp";
 
 /** A queue's number, and whether it needs action soon (`tone === "danger"`). */
 export interface QueueCount {
@@ -15,12 +16,17 @@ export interface QueueCount {
 }
 
 /** The largest number drawn in a pill; a bigger one reads "99+". */
-export const QUEUE_COUNT_PILL_CAP = 99;
+const QUEUE_COUNT_PILL_CAP = 99;
 
 /** The number as a pill draws it. The spoken text always carries the real count. */
 export function queueCountPillText(count: number): string {
   return count > QUEUE_COUNT_PILL_CAP ? `${QUEUE_COUNT_PILL_CAP}+` : String(count);
 }
+
+// The two phrases of the spoken wording. The formatter and the pattern below are
+// both built from these, so neither can change without the other (INV-SSOT-002).
+const SPOKEN_WAITING = "waiting";
+const SPOKEN_URGENT_SUFFIX = ", urgent";
 
 /**
  * What a screen reader hears for a count, beside its queue, page or hub name.
@@ -28,7 +34,16 @@ export function queueCountPillText(count: number): string {
  * deletion request, a broken sync), so it is said, not only shown.
  */
 export function queueCountSpokenText(queueCount: QueueCount): string {
-  return queueCount.danger
-    ? `${queueCount.count} waiting, urgent`
-    : `${queueCount.count} waiting`;
+  return `${queueCount.count} ${SPOKEN_WAITING}${
+    queueCount.danger ? SPOKEN_URGENT_SUFFIX : ""
+  }`;
 }
+
+/**
+ * The `RegExp` source that matches what `queueCountSpokenText` produces, in
+ * either tone, for any count. The browser specs name a link by its label and
+ * this text (`hubLinkName`, e2e/helpers/hub-link-name.ts).
+ */
+export const QUEUE_COUNT_SPOKEN_PATTERN = `\\d+ ${escapeRegExp(SPOKEN_WAITING)}(?:${escapeRegExp(
+  SPOKEN_URGENT_SUFFIX,
+)})?`;

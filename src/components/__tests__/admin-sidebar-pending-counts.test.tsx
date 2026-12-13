@@ -34,7 +34,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => navigation.pathname,
 }));
 
-import { AdminSidebar } from "@/components/admin-sidebar";
+import { AdminSidebar, LEGACY_BADGE_TEXT_SIZE } from "@/components/admin-sidebar";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 
 const allOn: FeatureFlags = Object.fromEntries(
@@ -258,8 +258,27 @@ describe("AdminSidebar pending counts", () => {
     // The drawn digits are hidden from assistive technology; the spoken text is not.
     const [digits] = screen.getAllByText("2");
     expect(digits?.getAttribute("aria-hidden")).toBe("true");
+    // `\s*`, not `\s`: jsdom applies no stylesheet, so the label's `flex-1` span
+    // is inline and the name has no separator here ("Issue Reports2 waiting"). A
+    // browser blockifies a flex item and reads "Issue Reports 2 waiting"; the
+    // same label-then-badge markup is what `hubLinkName` (e2e/helpers/hub-link-name.ts)
+    // matches with a space in admin-hubs.spec.ts. No browser spec renders this
+    // legacy sidebar (hubs are on), so its separator is proved only by that twin.
     expect(
       screen.getAllByRole("link", { name: /Issue Reports\s*2 waiting$/ }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("keeps the legacy badge's smaller text size (ALP-897)", async () => {
+    queueReplies({ issueReports: 2 });
+    render(<AdminSidebar features={allOn} />);
+
+    await waitFor(() =>
+      expect(screen.getAllByText("2 waiting").length).toBeGreaterThan(0),
+    );
+    // The spoken span sits inside the pill, which carries the size.
+    const pill = screen.getAllByText("2 waiting")[0]!.parentElement!;
+    expect(pill.className).toContain(LEGACY_BADGE_TEXT_SIZE);
+    expect(pill.className).not.toMatch(/\btext-xs\b/);
   });
 });

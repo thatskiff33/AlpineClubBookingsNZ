@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  QUEUE_COUNT_SPOKEN_PATTERN,
   queueCountPillText,
   queueCountSpokenText,
 } from "@/lib/admin-queue-count";
@@ -30,5 +31,27 @@ describe("queue count wording", () => {
   it("caps the drawn number at 99+", () => {
     expect(queueCountPillText(99)).toBe("99");
     expect(queueCountPillText(100)).toBe("99+");
+  });
+
+  // The browser specs name a link by its label and this text (`hubLinkName`), so
+  // the pattern must accept whatever the formatter says (INV-SSOT-002).
+  describe("the pattern the browser specs match it with", () => {
+    const whole = new RegExp(`^${QUEUE_COUNT_SPOKEN_PATTERN}$`);
+
+    it.each([
+      { count: 1, danger: false },
+      { count: 3, danger: true },
+      { count: 120, danger: false },
+      { count: 120, danger: true },
+    ])("matches $count waiting (danger: $danger)", (queueCount) => {
+      expect(queueCountSpokenText(queueCount)).toMatch(whole);
+    });
+
+    it.each(["3 pending", "3 waiting, soon", "waiting", "3 waiting, urgent!", "3waiting"])(
+      "does not match a different wording: %s",
+      (wording) => {
+        expect(wording).not.toMatch(whole);
+      },
+    );
   });
 });

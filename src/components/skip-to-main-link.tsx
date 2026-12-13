@@ -5,8 +5,10 @@
  * until it has focus, and jumps past the top bar and sidebar to the layout's
  * `<main id="main-content">`. The layout must still draw that `<main>`: a
  * programmatically focusable one (`tabIndex={-1}`) moves focus into the content,
- * not only the scroll position. `app-theme-layout-contract.test.ts` pins both
- * halves for each layout.
+ * not only the scroll position. `app-theme-layout-contract.test.ts` pins the id
+ * and `tabIndex` on the admin, member and finance layouts, and the id alone on
+ * the public layout and website chrome, whose `<main>` has no `tabIndex` yet
+ * (tracked as a follow-up, Sekreton ALP-910).
  *
  * Server-renderable: no hooks, no client state, and it reads neither the session
  * nor the request, so the cacheable public chrome may use it.
