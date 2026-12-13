@@ -138,6 +138,7 @@ export const MUTATION_TARGET_GLOBS = [
 export const MUTATION_TEST_FILES = [
   "src/lib/__tests__/booking-ledger-balance.test.ts",
   "src/lib/__tests__/booking-ledger-write.test.ts",
+  "src/lib/__tests__/booking-ledger-charge-line.test.ts",
   "src/lib/__tests__/booking-ledger-posting-keys.test.ts",
   "src/lib/__tests__/booking-ledger-confirmation-posting.test.ts",
   "src/lib/__tests__/booking-ledger-modification-posting.test.ts",
