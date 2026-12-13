@@ -70,7 +70,7 @@ one of the recognised `SITE_CONTENT_KEYS`.
 | --- | --- | --- |
 | A footer column disappeared from the public site | Its section was saved empty | Re-add content and save; empty hides the column by design |
 | Formatting looks different on the public site | The HTML was sanitised on save | Use the allowed tags shown in the toolbar; check the HTML Editor view |
-| A `main` element in pasted HTML became a `div` | A page has one main content area, which the site draws itself; a second one confuses screen readers | Nothing to do: the content and its class are kept, and the page looks the same on screen |
+| A `main` element in pasted HTML became a `div` | A page should have one main content area, and the site draws it itself; a second one confuses screen readers | Nothing to do: the content and its class are kept, and the page looks the same on screen |
 | Everything is read-only | Your admin role can view but not edit under the content area | Ask a full admin for content edit access |
 | Save is rejected as too long | The content exceeds the `SITE_CONTENT_LIMITS` cap | Shorten the column content |
 | A configuration import left a footer column showing the old content | **Merge** mode skips blank bundle fields, so it cannot clear a column | Re-import in **Overwrite** mode, or clear the column here and save |
