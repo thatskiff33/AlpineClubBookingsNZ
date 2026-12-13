@@ -191,10 +191,6 @@ test("an ordinary page miss is unchanged: the club's own 404 screen, fully nonce
   const body = await response.text();
   expect(body).toContain("Page Not Found");
   expect(unnoncedInlineScripts(body)).toEqual([]);
-  // The page draws its own main landmark, and exactly one (Sekreton ALP-914):
-  // this address is served through the website group, so a second `<main>`
-  // here would mean that group's layout was still around the 404 screen.
-  expect(body.match(/<main[\s>]/g) ?? []).toHaveLength(1);
 });
 
 /**

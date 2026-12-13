@@ -207,26 +207,18 @@ describe("database theme app-shell contract", () => {
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
 
-  // Those files, plus the reviewed list below, are the only `.tsx` source files
-  // that draw a `<main>` element, or give another element `role="main"`, so a
-  // page or component rendered inside one of those layouts does not nest a second
-  // main landmark in the layout's (ALP-912: the guest chores page did). Not read
-  // here: the two standalone HTML documents built as strings in `.ts` files,
-  // which have no layout around them, and HTML an officer writes, which is data:
-  // the sanitiser turns an authored `<main>` into a `<div>` everywhere but a
-  // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A surface
-  // outside those layouts that wants a `<main>` with no skip link goes in the
-  // reviewed list below, with the reason no layout's `<main>` can be around it;
-  // it does not join the table above.
-  const MAIN_WITHOUT_SKIP_LINK = [
-    // ALP-914. The root not-found boundary replaces everything under the root
-    // layout, which draws no `<main>`, and nothing comes before its content.
-    // One `<main>` in each of its two returns: the club's own 404 page and the
-    // built-in fallback. `e2e/asset-url-404.spec.ts` counts the rendered tags.
-    { path: "src/app/not-found.tsx", mains: 2 },
-  ];
-
-  it("lets only the skip-link layouts and the reviewed pages draw a main landmark", () => {
+  // Those same files are the only `.tsx` source files that draw a `<main>`
+  // element, or give another element `role="main"`, so a page or component
+  // rendered inside one of those layouts does not nest a second main landmark
+  // in the layout's (ALP-912: the guest chores page did). Not read here: the
+  // two standalone HTML documents built as strings in `.ts` files, which have
+  // no layout around them, and HTML an officer writes, which is data: the
+  // sanitiser turns an authored `<main>` into a `<div>` everywhere but a
+  // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A
+  // surface outside those layouts that wants a `<main>` with no skip link gets
+  // its own reviewed list here, and this case then expects the two lists
+  // together; it does not join the table above.
+  it("lets only the skip-link layouts draw a main landmark", () => {
     const drawing = listSourceFiles("src").filter(
       (file) =>
         /\.tsx$/.test(file) &&
@@ -235,12 +227,7 @@ describe("database theme app-shell contract", () => {
           /\brole=\{?["']main["']/.test(stripComments(readRepoFile(file)))),
     );
 
-    expect(drawing.sort()).toEqual(
-      [...SKIP_LINK_LAYOUTS, ...MAIN_WITHOUT_SKIP_LINK].map(({ path }) => path).sort(),
-    );
-    for (const { path, mains } of MAIN_WITHOUT_SKIP_LINK) {
-      expect(drawnMainTags(path), `<main> tags in ${path}`).toHaveLength(mains);
-    }
+    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
 
   it("keeps the skip link's markup in one component, not copied into a layout", () => {

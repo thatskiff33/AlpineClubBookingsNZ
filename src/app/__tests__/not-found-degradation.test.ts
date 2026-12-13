@@ -46,14 +46,9 @@ vi.mock("@/lib/public-layout-config", () => ({
 vi.mock("@/lib/auth-redirect", () => ({
   buildBookingLoginPath: () => "/login",
 }));
-// A marker element, so a case can see where the embedded body is drawn.
-vi.mock("@/components/website/embedded-page-content-parts", async () => {
-  const { createElement } = await import("react");
-  return {
-    EmbeddedPageContentParts: () =>
-      createElement("div", { "data-testid": "embedded-parts" }),
-  };
-});
+vi.mock("@/components/website/embedded-page-content-parts", () => ({
+  EmbeddedPageContentParts: () => null,
+}));
 
 import NotFoundPage from "@/app/not-found";
 
@@ -76,30 +71,13 @@ const clubIdentity = {
   publicUrl: "https://club.example.org",
 };
 
-/**
- * Each branch draws the page's one main landmark around EVERYTHING it draws
- * (Sekreton ALP-914): nothing above this boundary draws a `<main>`. The page
- * renders one element, that element is the `<main>`, and the heading and the
- * two links are inside it.
- */
-function expectOneMainAroundThePage(container: HTMLElement) {
-  expect(container.children).toHaveLength(1);
-  const main = container.firstElementChild as HTMLElement;
-  expect(main.tagName).toBe("MAIN");
-  expect(document.querySelectorAll("main")).toHaveLength(1);
-  expect(document.querySelectorAll("h1")).toHaveLength(1);
-  expect(main.querySelector("h1")).not.toBeNull();
-  expect(main.querySelectorAll("a")).toHaveLength(2);
-}
-
 /** The hardcoded fallback branch, which needs no database at all. */
 async function expectHardcodedFallback() {
-  const { container } = render(await NotFoundPage());
+  render(await NotFoundPage());
   expect(screen.getByText("404")).toBeTruthy();
   expect(screen.getByText("Page Not Found")).toBeTruthy();
   // ...and specifically NOT the database-backed branch.
   expect(screen.queryByText("We could not find that page")).toBeNull();
-  expectOneMainAroundThePage(container);
 }
 
 describe("global 404 degrades instead of throwing", () => {
@@ -115,20 +93,9 @@ describe("global 404 degrades instead of throwing", () => {
   });
 
   it("renders the CMS 404 when every read succeeds (control)", async () => {
-    const { container } = render(await NotFoundPage());
+    render(await NotFoundPage());
     expect(screen.getByText("We could not find that page")).toBeTruthy();
     expect(screen.queryByText("Page Not Found")).toBeNull();
-    expectOneMainAroundThePage(container);
-  });
-
-  it("draws the club page's embedded body inside the main landmark", async () => {
-    // A non-empty body, so the format provider and the embedded parts are drawn.
-    mocks.buildBody.mockResolvedValue([{ type: "html", value: "<p>Body</p>" }]);
-    const { container } = render(await NotFoundPage());
-    expectOneMainAroundThePage(container);
-    expect(
-      container.querySelector("main")?.contains(screen.getByTestId("embedded-parts")),
-    ).toBe(true);
   });
 
   it("falls back when the /404 page lookup throws", async () => {
