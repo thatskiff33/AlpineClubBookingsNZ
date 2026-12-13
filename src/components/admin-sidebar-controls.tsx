@@ -20,7 +20,8 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { openAdminCommandPalette } from "@/lib/admin-command-palette-events";
-import { hubBadgeSpokenText, hubMenuModel, type HubMenuRow } from "@/lib/admin-hub-menu";
+import { QueueCountBadge } from "@/components/admin/queue-count-badge";
+import { hubMenuModel, type HubMenuRow } from "@/lib/admin-hub-menu";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import { useClubTime } from "@/components/club-time-provider";
@@ -317,9 +318,6 @@ function HubMenuLinkList({
       ) : null}
       {rows.map((hub) => {
         const active = pathname === hub.href || pathname.startsWith(`${hub.href}/`);
-        const badgeClasses = hub.badge?.danger
-          ? "bg-danger text-danger-foreground"
-          : "bg-warning text-warning-foreground";
         return (
           <Link
             key={hub.key}
@@ -335,15 +333,7 @@ function HubMenuLinkList({
           >
             <span className="flex-1">{hub.label}</span>
             {hub.badge ? (
-              <span
-                className={cn(
-                  "ml-auto inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-xs font-semibold",
-                  badgeClasses,
-                )}
-              >
-                <span className="sr-only">{hubBadgeSpokenText(hub.badge)}</span>
-                <span aria-hidden="true">{hub.badge.count > 99 ? "99+" : hub.badge.count}</span>
-              </span>
+              <QueueCountBadge queueCount={hub.badge} variant="pill" />
             ) : null}
           </Link>
         );

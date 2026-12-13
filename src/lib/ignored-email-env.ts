@@ -10,6 +10,7 @@
  * Pure and env-injectable so it is trivially unit-testable; the boot wiring in
  * `src/instrumentation.node.ts` logs the result once, best-effort.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /** Env vars that #1986 stopped reading; their presence is now a no-op. */
 const IGNORED_EMAIL_ENV_VARS = [
@@ -46,7 +47,7 @@ export function getIgnoredEmailEnvWarning(
     `Ignoring email-identity env var(s) ${list}: these were removed in #1986 ` +
     `and are no longer read. Email identity — sender display name, support ` +
     `address, and contact-form recipient — is admin-managed; set it under ` +
-    `Admin → Email Messages.`;
+    `${adminMenuPath("email-messages")}.`;
 
   return { vars: [...vars], message };
 }

@@ -323,7 +323,7 @@ Alpine Central Server**, for you to check its bookings and **Hide** it.
    module off the setup page is not reachable and the nightly sync does not run,
    so this is your off switch as well as your on switch.
 2. Ask the central server's operator for a connection. They issue you an API key.
-3. Open **Integrations → Alpine Central Server Setup** and enter the server address.
+3. Open **Admin → Club settings → Alpine Central Server Setup** and enter the server address.
    It must be an `https://` address on the public internet — the API key travels
    to it as a bearer token, so a plain `http://` address, or an internal one, is
    refused. **Changing the address clears the stored key**, because a key issued

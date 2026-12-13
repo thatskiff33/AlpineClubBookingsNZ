@@ -14,6 +14,7 @@
  * (An INVALID ring is different: `runtime-config.ts` fails readiness for it.)
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   DATA_ENCRYPTION_KEYS_ENV,
   DATA_ENCRYPTION_LEGACY_KEY_ENV,
@@ -240,7 +241,7 @@ export function buildDataEncryptionKeyCheck(
   // prints no fingerprint, and says where the fingerprint comes from (round 3).
   const keyLine = fromApp
     ? `The current key "${ring.current.id}" has the fingerprint ${dataKeyFingerprint(ring.current)}. pnpm run data-keys:reencrypt writes only when run with --expect-fingerprint ${dataKeyFingerprint(ring.current)}, and refuses if its own key differs.`
-    : `This shell's ring lists "${ring.current.id}" first: this shell's key, not necessarily the running app's. Take the fingerprint for pnpm run data-keys:reencrypt --expect-fingerprint only from Admin → Setup in the browser.`;
+    : `This shell's ring lists "${ring.current.id}" first: this shell's key, not necessarily the running app's. Take the fingerprint for pnpm run data-keys:reencrypt --expect-fingerprint only from ${adminMenuPath("setup")} in the browser.`;
   const newData = fromApp
     ? `New data is encrypted under the data key "${ring.current.id}"`
     : `This shell's ring puts new data under "${ring.current.id}" (not necessarily the running app's key)`;

@@ -613,8 +613,7 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   **separate** namespace so the two are never shared or confused (#2371).
 - `servernz` — the Alpine Central Server API key, issued by the central server
   to this club. Stranding it stops the nightly Other Clubs sync (upload and
-  download) until an admin re-enters it under Admin → Club settings → Integrations → Alpine
-  Central Server Setup. The same namespace holds `push_secret`, the secret the
+  download) until an admin re-enters it under Admin → Club settings → Alpine Central Server Setup. The same namespace holds `push_secret`, the secret the
   central server issued when this install registered for pushes; it verifies
   the posts and free-beds webhooks, and `push_registered_url`, the callback
   address that secret was issued for (a `NEXTAUTH_URL` on another origin, host name or port, never takes the

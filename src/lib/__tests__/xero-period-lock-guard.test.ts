@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -571,7 +572,7 @@ describe("lock-date check-failure classification (#2105)", () => {
     expect(error).toBeInstanceOf(XeroLockDateCheckFailedError);
     expect(error?.reason).toBe("reconnect_required");
     expect(error?.message).toBe(
-      "Could not verify the Xero lock dates because the Xero connection needs re-authorising. Reconnect Xero (Admin → Xero → Setup), then try again.",
+      `Could not verify the Xero lock dates because the Xero connection needs re-authorising. Reconnect Xero (${adminMenuPath("xero-setup")}), then try again.`,
     );
     expect(getXeroLockGuardErrorResponse(error)).toEqual({
       body: {

@@ -1,4 +1,5 @@
 import type { ClubModuleSettings, Prisma, PrismaClient } from "@prisma/client";
+import type { adminMenuPath } from "@/lib/admin-menu-path";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import {
@@ -209,14 +210,24 @@ export const DEFAULT_MODULE_SETTINGS: ModuleSettingsValues = {
 };
 
 /**
- * One dependency bullet on a module card. A plain string for the many bullets
- * that carry no amount; a function of the club's format for the few that render
- * one (#3565, INV-CONFIG-006), because this module is on the browser's import
- * graph and cannot read the persisted format for itself. A reader that shows
- * the bullets resolves them through `resolveModuleDependencies` with the format
- * it already holds.
+ * The admin menu's wording (`adminMenuPath`), passed to a bullet that tells the
+ * reader where to go. This module is loaded early (the club's defaults import
+ * it) and is on the browser's import graph, so it names the function by type
+ * only and never reads the hub registry itself: whoever resolves the bullets
+ * supplies the real one, and a bullet cannot write the direction by hand.
  */
-export type ModuleDependency = string | ((format: ClubFormat) => string);
+export type ModuleMenuPath = typeof adminMenuPath;
+
+/**
+ * One dependency bullet on a module card. A plain string for the many bullets
+ * that carry no amount and no direction; a function of the club's format for the
+ * few that render an amount (#3565, INV-CONFIG-006), because this module is on
+ * the browser's import graph and cannot read the persisted format for itself;
+ * and a function of the admin menu's wording for a bullet that points at an
+ * admin page (ALP-896). A reader that shows the bullets resolves them through
+ * `resolveModuleDependencies` with the format and the menu wording it holds.
+ */
+export type ModuleDependency = string | ((format: ClubFormat, menu: ModuleMenuPath) => string);
 
 export interface ModuleDefinition {
   key: ModuleKey;
@@ -225,13 +236,14 @@ export interface ModuleDefinition {
   dependencies: ModuleDependency[];
 }
 
-/** The module's dependency bullets as text, every amount in the club's format. */
+/** The module's dependency bullets as text, every amount in the club's format and every direction in the menu's wording. */
 export function resolveModuleDependencies(
   definition: ModuleDefinition,
   format: ClubFormat,
+  menu: ModuleMenuPath,
 ): string[] {
   return definition.dependencies.map((dependency) =>
-    typeof dependency === "function" ? dependency(format) : dependency,
+    typeof dependency === "function" ? dependency(format, menu) : dependency,
   );
 }
 
@@ -427,7 +439,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Let members sign in with their linked Google account. Additive to password login, never a replacement. A member links their own Google account from their profile while signed in — no account is ever created from Google, and unlinked Google accounts are refused.",
     dependencies: [
-      "Your club's Google Cloud OAuth credentials are entered and verified in-app on the Google sign-in setup page (Admin → Integrations → Google Sign-in Setup) — no environment variables or restart. The module stays locked until a real Google sign-in round-trip verifies.",
+      (_format, menu) =>
+        `Your club's Google Cloud OAuth credentials are entered and verified in-app on the Google sign-in setup page (${menu("google-setup")}) — no environment variables or restart. The module stays locked until a real Google sign-in round-trip verifies.`,
     ],
   },
   analytics: {
@@ -438,7 +451,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     dependencies: [
       // #2573: the measurement ID moved into the database and the environment
       // variable was removed from runtime, so this no longer names one.
-      "Complete the Google Analytics setup under Admin → Integrations after enabling this module. Analytics stays off until a valid GA4 measurement ID is saved there.",
+      (_format, menu) =>
+        `Complete the Google Analytics setup under ${menu("integrations")} after enabling this module. Analytics stays off until a valid GA4 measurement ID is saved there.`,
     ],
   },
   lobbyDisplay: {
@@ -456,7 +470,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Free-text help questions answered by a paid AI model, grounded in each page's help content. Curated page help works without it.",
     dependencies: [
-      "Enter your Anthropic API key under Admin → Integrations before the assistant can answer.",
+      (_format, menu) =>
+        `Enter your Anthropic API key under ${menu("integrations")} before the assistant can answer.`,
       // The default renders through the canonical money formatter in the
       // club's configured currency (#3354, INV-CONFIG-001) — never a literal.
       (format) =>
@@ -500,7 +515,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     dependencies: [
       // Stated because the module switch is NOT what opens the public door, and
       // an admin reading this card is the person most likely to assume it is.
-      "The QR code that lets somebody report a fault WITHOUT signing in is off until you switch it on under Admin -> Lodge -> Maintenance reports, and each lodge needs its own code generated on that lodge's page.",
+      (_format, menu) =>
+        `The QR code that lets somebody report a fault WITHOUT signing in is off until you switch it on under ${menu("maintenance-reports")}, and each lodge needs its own code generated on that lodge's page.`,
       "The questions the form asks are yours to edit, reorder and retire; five plain-English ones are set up for you.",
       "Photos attached to a report are deleted automatically after the number of days you set (30 by default); the report itself is kept.",
     ],
@@ -514,7 +530,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
       // Stated because turning the switch on does NOT by itself enable anything
       // that spends money — the two setup steps below, and a passing readiness
       // check, are what make the product usable.
-      "Enter a DEDICATED Anthropic API key under Admin → Integrations (a separate key from the AI help assistant — the keys are never shared).",
+      (_format, menu) =>
+        `Enter a DEDICATED Anthropic API key under ${menu("integrations")} (a separate key from the AI help assistant — the keys are never shared).`,
       (format) =>
         `Set a monthly spend budget on the AI Diagnostics settings. It ships at ${formatCents(AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS, format)}, which hard-stops every paid diagnostics call until you raise it.`,
     ],
@@ -525,7 +542,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Connect this club to the Alpine Central Server (ServerNZ) to upload and download data shared across clubs — starting with the Other Clubs registry. SHARES DATA OUTSIDE THIS CLUB: your lodges' names, locations, bed counts and booking-officer contact details are sent to the central server and redistributed to every other connected club. The booking-officer email is the committee role's shared address, never a member's personal one, and a member's phone is shared only if your club already publishes it on your own committee page. Nothing is sent until you also enable an item on the setup page.",
     dependencies: [
-      "Request a connection and obtain an API key from the central server, then enter it under Admin → Integrations → Alpine Central Server Setup.",
+      (_format, menu) =>
+        `Request a connection and obtain an API key from the central server, then enter it under ${menu("alpine-server-setup")}.`,
     ],
   },
   commsPortal: {
@@ -547,7 +565,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Let a signed-in person connect an approved AI app, such as Claude or ChatGPT, to their own account. The app acts as that person, with that person's permissions only. SENDS DATA OUTSIDE THE CLUB: whatever the person asks about is sent to the AI app's provider. Off unless you turn it on.",
     dependencies: [
-      "Choose who may connect, the most a connection may do, and which apps are approved under Admin → Help & system → AI app connections. Connections start view-only.",
+      (_format, menu) =>
+        `Choose who may connect, the most a connection may do, and which apps are approved under ${menu("ai-connections")}. Connections start view-only.`,
       "An officer's connection can read other members' details, so officers have their own switch, off by default. Cover this in the club's privacy notice before switching it on.",
       "Actions that need a fresh sign-in proof stay on the website, and card details are never entered through an AI app.",
       "When off, the connection endpoints and screens return Not Found and every connected app stops working. Existing connections are kept and work again when it is switched back on.",
@@ -559,7 +578,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Let a signed-in member see who else is staying, for the next 30 nights, at a lodge they can already book. Names and nights only — no contact details, no prices and no booking information. SHOWS MEMBERS TO EACH OTHER: a member's name and the nights they are staying become visible to every other member with access to that lodge, and there is no way for an individual to hide themselves. Off unless you turn it on.",
     dependencies: [
-      "Choose how much of a name is shown for each lodge under Admin → Lodges → the lodge → Member roster. The default shows full names.",
+      (_format, menu) =>
+        `Choose how much of a name is shown for each lodge under ${menu("lodges", { within: ["the lodge", "Member roster"] })}. The default shows full names.`,
       "A booking that includes a child never names anyone in it: it shows a family or group label instead, at every setting.",
       "Nights under a whole-lodge hold are shown as \"Reserved for a private booking\", without naming or counting the party. The booking calendar still shows them as full.",
       "When off, the roster page returns Not Found and no roster data is read.",
@@ -572,7 +592,8 @@ export const MODULE_DEFINITIONS: Record<ModuleKey, ModuleDefinition> = {
     description:
       "Members order food for a lodge stay from a card on their dashboard. Each order is emailed to your food officer, and a hut leader or Lodge Operations admin marks it received when it arrives. The price can be recorded for the club's history; nothing is charged.",
     dependencies: [
-      "Enter the food officer's email address under Admin → Lodge → Food Orders before members can order. Until then the order page says ordering is not set up.",
+      (_format, menu) =>
+        `Enter the food officer's email address under ${menu("food-orders")} before members can order. Until then the order page says ordering is not set up.`,
       "Hut leaders at that lodge and Lodge Operations edit admins tick items received as they arrive (the order closes on the last) and record its price. The price is a record only: it is never charged, invoiced or sent to Xero.",
       "When off, the order and history pages and their APIs return Not Found, and the dashboard card and settings page are hidden. Existing orders are kept.",
     ],
