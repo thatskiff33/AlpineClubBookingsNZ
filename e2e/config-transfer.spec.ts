@@ -16,8 +16,8 @@ test.describe.configure({ mode: "serial" });
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
 
 test("export → re-upload → dry-run → apply round trip", async ({ page }) => {
-  // Applying an import is a listed step-up route (src/lib/step-up-routes.ts);
-  // the stored admin sign-in is stale.
+  // Exporting a bundle and applying an import are both listed step-up routes
+  // (src/lib/step-up-routes.ts); the stored admin sign-in is stale.
   await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/config-transfer");
   await expect(
@@ -35,8 +35,15 @@ test("export → re-upload → dry-run → apply round trip", async ({ page }) =
   if (!(await siteContent.isChecked())) await siteContent.click();
   await expect(siteContent).toBeChecked();
 
+  const exportButton = page.getByRole("button", { name: /export bundle/i });
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: /export bundle/i }).click();
+  await exportButton.click();
+  // The button reads "Exporting…" until the export has answered. Waiting on it
+  // is also what answers "Confirm it's you" when the export opens it: the
+  // helper's handler runs only inside a locator action or a web-first
+  // assertion, and waiting for the download event is neither (flake
+  // invariant 11).
+  await expect(exportButton).toBeEnabled();
   const download = await downloadPromise;
   const bundlePath = await download.path();
   expect(bundlePath).toBeTruthy();
