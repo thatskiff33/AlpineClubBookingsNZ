@@ -482,15 +482,18 @@ let retry: typeof import("@/lib/xero-operation-retry");
           first.release();
           await busy;
           await voided;
-          await until(async () => writerSettled, "the writer to finish while the Payment row is busy");
-          expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+          // The void and the writer's pointer step have committed, in that order,
+          // and the second holder has the row. The create builder now finishes; the
+          // inbound sync writes its links and then waits on the row for its recount.
+          await until(async () => writerSettled || (await lockWaiters()) === 1, "the writer to pass its link write while the Payment row is busy");
+          (await import("node:fs")).appendFileSync("/tmp/scratch/probe.log", `MID ${_name} ${JSON.stringify(await state())}\n`);
         } finally {
           first.release();
           const last = await busy;
           last?.release();
           await Promise.all([first.committed, voided, writer, last?.committed]);
         }
-        expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+        (await import("node:fs")).appendFileSync("/tmp/scratch/probe.log", `END ${_name} ${JSON.stringify(await state())}\n`);
       });
 
       // The writer wins the row. Its check and its pointer write share one

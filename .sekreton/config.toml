@@ -1,9 +1,7 @@
 schema = 1
 
 [environment]
-# The Noble image can have dbus-x11 one revision behind libdbus. Request
-# its upgrade and PostgreSQL's dependency set in the same apt transaction.
-packages = ["dbus-x11", "postgresql", "postgresql-16", "postgresql-client-16", "postgresql-common", "postgresql-client-common", "libjson-perl", "libllvm17t64", "libpq5", "gh"]
+packages = ["postgresql", "gh"]
 
 [setup]
 run = '''
