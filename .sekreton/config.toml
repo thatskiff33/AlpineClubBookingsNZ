@@ -1,9 +1,7 @@
 schema = 1
 
 [environment]
-# On Noble's partially upgraded runner, apt needs the matching D-Bus client
-# and PostgreSQL's dependency set in the same install transaction.
-packages = ["postgresql", "gh", "dbus-x11", "postgresql-16", "postgresql-client-16", "postgresql-common", "postgresql-client-common", "libpq5", "libllvm17t64", "libjson-perl"]
+packages = ["postgresql", "gh"]
 
 [setup]
 run = '''
