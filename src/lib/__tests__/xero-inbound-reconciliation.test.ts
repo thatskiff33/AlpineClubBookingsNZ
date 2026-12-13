@@ -152,6 +152,10 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
   postMemberCreditGrant: vi.fn(async () => null),
   postMemberCreditRestore: vi.fn(async () => null),
+  // #4517 (M5c): a repaired applied-credit row's posting is asserted in `xero-inbound-applied-credit-repair.test.ts`
+  // and runs on PostgreSQL in `member-money-credit-writers.realdb.test.ts`.
+  postMemberCreditApplication: vi.fn(async () => null),
+  postMemberCreditGiveBack: vi.fn(async () => null),
   postBookingReceipts: receiptDoors.postBookingReceipts,
   // #4516 (M4d): the organisation's late cash is a hand-back debt; here, that the delivery asks for it.
   postHandBackObligation: receiptDoors.postHandBackObligation,
@@ -681,7 +685,6 @@ describe("processStoredXeroInboundEvents", () => {
           updateMany: mocks.memberCreditUpdateMany,
           aggregate: mocks.memberCreditAggregate,
         },
-        memberMoneyEvent: { findMany: async () => [] },
         memberCreditNoteAllocation: {
           aggregate: mocks.memberCreditNoteAllocationAggregate,
         },
