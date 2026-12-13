@@ -35,6 +35,7 @@ vi.mock("next-auth/react", () => ({
 }));
 
 import AdminMembershipTypesPage from "@/app/(admin)/admin/membership/membership-types/page";
+import { adminHref } from "@/lib/admin-hubs";
 
 const fetchMock = vi.fn();
 
@@ -636,6 +637,6 @@ describe("AdminMembershipTypesPage", () => {
     const helperLink = await screen.findByRole("link", {
       name: "age tier settings",
     });
-    expect(helperLink.getAttribute("href")).toBe("/admin/age-tier-settings");
+    expect(helperLink.getAttribute("href")).toBe(adminHref("age-tier-settings"));
   });
 });

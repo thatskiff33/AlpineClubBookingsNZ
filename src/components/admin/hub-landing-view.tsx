@@ -3,7 +3,7 @@
  * decides whether it is shown; this is only the markup.
  */
 import Link from "next/link";
-import type { HubMenuBadge } from "@/lib/admin-hub-menu";
+import { hubBadgeSpokenText, type HubMenuBadge } from "@/lib/admin-hub-menu";
 import { cn } from "@/lib/utils";
 
 export function HubLandingView({
@@ -43,7 +43,7 @@ export function HubLandingView({
                       : "bg-warning text-warning-foreground",
                   )}
                 >
-                  <span className="sr-only">{link.badge.count} waiting</span>
+                  <span className="sr-only">{hubBadgeSpokenText(link.badge)}</span>
                   <span aria-hidden="true">{link.badge.count > 99 ? "99+" : link.badge.count}</span>
                 </span>
               ) : null}

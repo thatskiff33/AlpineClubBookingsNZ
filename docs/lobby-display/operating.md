@@ -18,7 +18,7 @@ collapsible **Lodge Operations** sidebar section (`/admin/display`), a hub of
 cards, each named for the page it opens: **Display Devices**, **Display
 Builder**, **Display Layouts**, **Display Templates**, and **Display
 Reference**. Per-lodge display settings live on the lodge configuration hub
-(**Admin → Lodges → [lodge]**), not under Lobby Display.
+(**Admin → Lodge → Lodges → [lodge]**), not under Lobby Display.
 
 ### 1. Pair the device
 
@@ -83,7 +83,7 @@ one Template serves every lodge — lodge-specific values come from
 
 ### 4. Set the per-lodge display config
 
-On **Admin → Lodges → [lodge]**, the **Lobby Display settings** card (below the
+On **Admin → Lodge → Lodges → [lodge]**, the **Lobby Display settings** card (below the
 Capacity card, shown only when the module is enabled) holds the three per-lodge
 controls. It edits **the lodge you are viewing**:
 

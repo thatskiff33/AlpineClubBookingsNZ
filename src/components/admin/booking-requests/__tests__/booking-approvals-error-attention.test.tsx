@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { BookingApprovalsPanel } from "../booking-approvals-panel"
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus"
+import { adminHref } from "@/lib/admin-hubs"
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/",
@@ -167,7 +168,7 @@ describe("BookingApprovalsPanel action error attention (#2597)", () => {
     const recoveryLink = screen.getByRole("link", { name: "Open affected booking" })
     expect(recoveryLink).toHaveAttribute(
       "href",
-      "/bookings/booking-1?returnTo=%2Fadmin%2Fbooking-requests",
+      `/bookings/booking-1?returnTo=${encodeURIComponent(adminHref("booking-requests"))}`,
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Reject and cancel" }))

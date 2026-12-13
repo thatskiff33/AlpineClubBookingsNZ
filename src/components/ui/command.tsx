@@ -89,32 +89,47 @@ const CommandInput = React.forwardRef<
 ))
 CommandInput.displayName = CommandPrimitive.Input.displayName
 
+/**
+ * The suggestions listbox, and what it says when nothing matches.
+ *
+ * `empty` is drawn BESIDE the listbox, never inside it: a listbox may own only
+ * options and groups, so text inside it is a critical axe failure
+ * (`aria-required-children`) and a screen reader reads it as part of a list
+ * of choices. axe reports an empty listbox for review, not as a violation;
+ * text with no option is a violation. This wrapper exports no separate empty
+ * part, so a caller of it cannot put the message back inside (cmdk's own
+ * `Command.Empty` is still importable directly; nothing here stops that).
+ *
+ * The message sits in a polite live region that is always mounted while
+ * `empty` is set, so a search that stops matching is announced: cmdk's empty
+ * part arrives already filled, which some screen readers do not announce.
+ * With matches the region is empty and takes no space.
+ */
 const CommandList = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.List>,
-  React.ComponentPropsWithoutRef<typeof CommandPrimitive.List>
->(({ className, ...props }, ref) => (
-  <CommandPrimitive.List
-    ref={ref}
-    className={cn(
-      "max-h-[320px] overflow-y-auto overflow-x-hidden",
-      className
+  React.ComponentPropsWithoutRef<typeof CommandPrimitive.List> & {
+    empty?: React.ReactNode
+  }
+>(({ className, empty, ...props }, ref) => (
+  <>
+    <CommandPrimitive.List
+      ref={ref}
+      className={cn(
+        "max-h-[320px] overflow-y-auto overflow-x-hidden",
+        className
+      )}
+      {...props}
+    />
+    {empty === undefined ? null : (
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <CommandPrimitive.Empty className="py-6 text-center text-sm text-muted-foreground">
+          {empty}
+        </CommandPrimitive.Empty>
+      </div>
     )}
-    {...props}
-  />
+  </>
 ))
 CommandList.displayName = CommandPrimitive.List.displayName
-
-const CommandEmpty = React.forwardRef<
-  React.ElementRef<typeof CommandPrimitive.Empty>,
-  React.ComponentPropsWithoutRef<typeof CommandPrimitive.Empty>
->((props, ref) => (
-  <CommandPrimitive.Empty
-    ref={ref}
-    className="py-6 text-center text-sm text-muted-foreground"
-    {...props}
-  />
-))
-CommandEmpty.displayName = CommandPrimitive.Empty.displayName
 
 const CommandGroup = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.Group>,
@@ -177,7 +192,6 @@ export {
   CommandDialog,
   CommandInput,
   CommandList,
-  CommandEmpty,
   CommandGroup,
   CommandItem,
   CommandSeparator,

@@ -18,6 +18,7 @@ import {
 } from "@/components/admin/environment-xero-containment";
 import { ClubTimeProvider } from "@/components/club-time-provider";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 /** The club's persisted zone under test. Deliberately NOT the environment's. */
 const CLUB_ZONE = "Pacific/Auckland";
@@ -117,7 +118,7 @@ describe("EnvironmentXeroContainment", () => {
     expect(html).toContain("environment-xero-rewritten-contacts");
     expect(html).toContain("Ada Lovelace");
     expect(html).toContain(`https://go.xero.com/Contacts/View/${CONTACT_A}`);
-    expect(html).toContain('href="/admin/members/member-1"');
+    expect(html).toContain(`href="${servedAdminPathname("/admin/members/member-1")}"`);
     // A contact no member points at any more is still a contact this
     // installation edited, so it is still listed — named by its provider id and
     // labelled rather than silently dropped.

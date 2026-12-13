@@ -15,6 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/sup
 import { StrictMode, useLayoutEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditTimelineEntry } from "@/lib/audit-query";
+import { adminHref } from "@/lib/admin-hubs";
 
 let currentSearchParams = new URLSearchParams();
 // Opt-in per test: with this on, `router.replace` feeds its address back into
@@ -488,7 +489,7 @@ describe("admin audit log member filter URL (#2733)", () => {
     // this proves the legacy keys do not come back once removed, rather than
     // only that the first rewrite dropped them.
     expectNoPersonFields(replacedPaths());
-    expect(replacedPaths().at(-1)).toBe(`/admin/audit-log?memberId=${JANE.id}`);
+    expect(replacedPaths().at(-1)).toBe(`${adminHref("audit-log")}?memberId=${JANE.id}`);
   });
 
   it("puts only the id in the URL when a member is picked from the search box", async () => {

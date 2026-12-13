@@ -59,6 +59,7 @@ vi.mock("../two-factor-panels", () => ({
 
 import EnrollPage from "../enroll/page";
 import VerifyPage from "../verify/page";
+import { adminHref } from "@/lib/admin-hubs";
 
 function matrix(
   overrides: Partial<AdminPermissionMatrix> = {},
@@ -119,7 +120,7 @@ describe("/login/enroll post-detour landing (#2090)", () => {
     );
 
     const element = (await runEnroll()) as unknown as { props: { callbackUrl: string } };
-    expect(element.props.callbackUrl).toBe("/admin/payments");
+    expect(element.props.callbackUrl).toBe(adminHref("payments"));
   });
 
   it("lets a genuine deep link win over the admin role default", async () => {
@@ -174,7 +175,7 @@ describe("/login/enroll post-detour landing (#2090)", () => {
       }),
     );
 
-    await expect(runEnroll()).rejects.toThrow("redirect:/admin/payments");
+    await expect(runEnroll()).rejects.toThrow(`redirect:${adminHref("payments")}`);
   });
 
   it("sends an anonymous visitor back to /login", async () => {
@@ -192,7 +193,7 @@ describe("/login/verify post-detour landing (#2090)", () => {
     );
 
     const element = (await runVerify()) as unknown as { props: { callbackUrl: string } };
-    expect(element.props.callbackUrl).toBe("/admin/payments");
+    expect(element.props.callbackUrl).toBe(adminHref("payments"));
   });
 
   it("lets a genuine deep link win over the admin role default", async () => {

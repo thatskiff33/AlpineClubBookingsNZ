@@ -8,6 +8,7 @@ import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@/lib/__tests__/support/club-time-render";
 import { WebhookAmberBadge } from "../webhook-amber-badge";
+import { adminHref } from "@/lib/admin-hubs";
 
 const h = vi.hoisted(() => ({ fetch: vi.fn() }));
 const status = (value: unknown) => new Response(JSON.stringify(value));
@@ -21,7 +22,7 @@ describe("webhook amber badge", () => {
     h.fetch.mockResolvedValue(status({ verified: false, webhooksVerifiable: true }));
     render(<WebhookAmberBadge connected />);
     const link = await screen.findByRole("link", { name: "Xero Setup" });
-    expect(link).toHaveAttribute("href", "/admin/xero/setup?step=webhooks");
+    expect(link).toHaveAttribute("href", `${adminHref("xero-setup")}?step=webhooks`);
   });
 
   it("offers no link where webhooks cannot be verified on this deployment", async () => {

@@ -18,6 +18,7 @@ import type {
   AuditTimelineResponse,
 } from "@/lib/audit-query";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 vi.mock("next/link", () => ({
   default: ({
@@ -179,7 +180,7 @@ describe("AuditTimeline", () => {
 
     expect(await screen.findByText("Member profile updated")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Member/ }).getAttribute("href"))
-      .toBe("/admin/members/member-1");
+      .toBe(servedAdminPathname("/admin/members/member-1"));
 
     fireEvent.click(screen.getByText("Metadata"));
     expect(container.textContent).toContain('"field": "email"');

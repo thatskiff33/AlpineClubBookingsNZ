@@ -1,3 +1,4 @@
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest"
@@ -90,7 +91,7 @@ describe("ContactSyncPanel participant retry recovery (#2597)", () => {
     render(
       <ContactSyncPanel
         connected
-        currentXeroPath="/admin/xero?section=contactSync&view=failed"
+        currentXeroPath={`${adminHref("xero")}?section=contactSync&view=failed`}
         open
         onToggle={vi.fn()}
         clubName="Test Club"
@@ -143,7 +144,7 @@ describe("ContactSyncPanel participant retry recovery (#2597)", () => {
     expect(alert).toContainElement(recoveryAction)
     expect(recoveryAction).toHaveAttribute(
       "href",
-      "/admin/members/member%2Foff-page?returnTo=%2Fadmin%2Fxero%3Fsection%3DcontactSync%26view%3Dfailed",
+      `${servedAdminPathname("/admin/members/member%2Foff-page")}?returnTo=${encodeURIComponent(adminHref("xero"))}%3Fsection%3DcontactSync%26view%3Dfailed`,
     )
     expect(onRefreshDiagnostics).toHaveBeenCalledTimes(1)
     expect(recoveryAction).toBeInTheDocument()
@@ -172,7 +173,7 @@ describe("ContactSyncPanel participant retry recovery (#2597)", () => {
     render(
       <ContactSyncPanel
         connected
-        currentXeroPath="/admin/xero"
+        currentXeroPath={adminHref("xero")}
         open={false}
         onToggle={vi.fn()}
         clubName="Test Club"

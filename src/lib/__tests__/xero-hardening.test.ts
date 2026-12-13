@@ -130,6 +130,7 @@ import {
 } from "@/lib/xero-hardening";
 import { canonicalLinkCleanupFailureMessage } from "@/lib/xero-hardening-shared";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 describe("maybeNotifyXeroRepeatedFailure", () => {
   beforeEach(() => {
@@ -189,7 +190,7 @@ describe("maybeNotifyXeroRepeatedFailure", () => {
         subject: "Repeated Xero Failure: payment:pay_1:invoice:v1",
         correlationKey: "payment:pay_1:invoice:v1",
         failureCount: 3,
-        localUrl: "/admin/xero/records/Payment/pay_1",
+        localUrl: servedAdminPathname("/admin/xero/records/Payment/pay_1"),
       })
     );
   });
@@ -594,7 +595,7 @@ describe("buildXeroReconciliationReport", () => {
       expect.objectContaining({
         correlationKey: "payment:pay_1:invoice:v1",
         failureCount: 3,
-        localUrl: "/admin/xero/records/Payment/pay_1",
+        localUrl: servedAdminPathname("/admin/xero/records/Payment/pay_1"),
         latestOperationId: "op_3",
         xeroObjectUrl: "https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=inv_1",
       }),
@@ -602,7 +603,7 @@ describe("buildXeroReconciliationReport", () => {
     expect(report.unsupportedPartials).toEqual([
       expect.objectContaining({
         operationId: "op_4",
-        localUrl: "/admin/members/mem_1",
+        localUrl: servedAdminPathname("/admin/members/mem_1"),
         xeroObjectUrl: "https://go.xero.com/Contacts/View/contact_1",
         reason: "This partial Xero operation does not have a repair handler yet.",
       }),
@@ -615,7 +616,7 @@ describe("buildXeroReconciliationReport", () => {
         items: [
           expect.objectContaining({
             operationId: "op_4",
-            localUrl: "/admin/members/mem_1",
+            localUrl: servedAdminPathname("/admin/members/mem_1"),
           }),
         ],
       }),
