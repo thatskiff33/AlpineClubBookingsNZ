@@ -43,6 +43,7 @@ import {
 } from "@/lib/edit-financial-review-refund-refusals";
 import { GROUP_CANCEL_IN_PROGRESS_RAISE_MESSAGE } from "@/lib/group-cancel-in-progress";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import {
   EDIT_REFUND_HAND_BACK_KEY_PREFIX,
   editRefundHandBackOccurrenceKey,
@@ -204,17 +205,19 @@ describe("raising the edit's refund hand-back", () => {
     }
   });
 
-  it("cuts a reason longer than the column to its 500 characters, and an appeal's too", async () => {
+  it("cuts a reason longer than the column to the column's width, and an appeal's too", async () => {
     const editLabel = "x".repeat(600);
     const edit = handBackStore();
     await raiseEditRefundHandBackIfOwed(edit as never, {
       bookingId: "booking-1", paymentId: "pay-1", bookingModificationId: "mod-1", adjusted: BANK_REDUCTION, editLabel, booking: MEMBER_PAID,
     });
-    expect(edit.tasks.at(-1)!.reason).toBe(editRefundHandBackReason({ bookingId: "booking-1", editLabel, payee: "member" }).slice(0, 500));
+    expect(edit.tasks.at(-1)!.reason).toBe(editRefundHandBackReason({ bookingId: "booking-1", editLabel, payee: "member" }).slice(0, MANUAL_REFUND_TASK_REASON_MAX));
+    expect(edit.tasks.at(-1)!.reason).toHaveLength(MANUAL_REFUND_TASK_REASON_MAX);
     const bookingId = "b".repeat(600);
     const appeal = handBackStore();
     await raiseRefundRequestHandBack(appeal as never, { bookingId, paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 2500, booking: MEMBER_PAID });
-    expect(appeal.tasks.at(-1)!.reason).toBe(refundRequestHandBackReason({ bookingId, payee: "member" }).slice(0, 500));
+    expect(appeal.tasks.at(-1)!.reason).toBe(refundRequestHandBackReason({ bookingId, payee: "member" }).slice(0, MANUAL_REFUND_TASK_REASON_MAX));
+    expect(appeal.tasks.at(-1)!.reason).toHaveLength(MANUAL_REFUND_TASK_REASON_MAX);
   });
 });
 
@@ -292,6 +295,15 @@ describe("what an edit's hand-back hands on once raised", () => {
     expect(store.tasks).toHaveLength(2);
     expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
   });
+
+  it("a replay posts the amount the task holds, not the amount this raise asked for", async () => {
+    // The task was raised earlier for 4000; this raise of 6000 adds no second task, and the debt is the task's.
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "edit-refund-hand-back:mod-1", amountCents: 4000, paymentId: "pay-1" }]);
+    await expect(editRaise(store, { journal: JOURNAL })).resolves.toBe(true);
+    expect(store.tasks).toHaveLength(2);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ taskId: "task-old", amountCents: 4000 }));
+  });
 });
 
 describe("what an appeal's hand-back hands on once raised (#4516)", () => {
@@ -320,6 +332,15 @@ describe("what an appeal's hand-back hands on once raised (#4516)", () => {
     const store = handBackStore([{ id: "task-old", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: null, paymentId: "pay-1" }]);
     await expect(appealRaise(store, JOURNAL)).resolves.toBe(0);
     expect(handOn.postHandBackObligation).not.toHaveBeenCalled();
+  });
+
+  it("a replay posts the amount the task holds, not the amount this raise asked for, and reports nothing raised", async () => {
+    // The task was raised earlier for 1800; this raise of 2500 adds no second task, and the debt is the task's.
+    const store = handBackStore([{ id: "task-old", occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 1800, paymentId: "pay-1" }]);
+    await expect(appealRaise(store, JOURNAL)).resolves.toBe(0);
+    expect(store.tasks).toHaveLength(2);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledTimes(1);
+    expect(handOn.postHandBackObligation).toHaveBeenCalledWith(store, JOURNAL, expect.objectContaining({ taskId: "task-old", amountCents: 1800 }));
   });
 });
 
@@ -390,7 +411,6 @@ describe("#5061 follow-up: a disputed card refund is handed back by hand", () =>
 });
 
 describe("#3949 review round 4: no refund to the organiser is raised while the group cancel is part-way through", () => {
-  const ORGANISER_PAID = { organiserSettled: true, parentBookingId: "organiser-1", payment: { source: "INTERNET_BANKING" } };
   function groupTx(childStatus: string, groupStatus: string) {
     return {
       ...tx(),
@@ -398,7 +418,7 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
         // Read by id and shaped by its select; another booking comes first, so a read that lost its key finds the wrong one.
         findUnique: findRow([{ id: "other-1", status: "PAID", parentBookingId: null }, { id: "child-1", status: childStatus, parentBookingId: "organiser-1" }], "Booking"),
         // #5290 review: an appeal's raise records whether a card could carry it (`bookingNoCardRefundAtRaiseContext`).
-        findUniqueOrThrow: vi.fn(async () => ({ ...ORGANISER_PAID, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
+        findUniqueOrThrow: vi.fn(async () => ({ ...ORGANISER_PAID_BY_BANK, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
       },
       groupBooking: { findUnique: vi.fn(async () => ({ status: groupStatus })) },
     };
@@ -406,10 +426,10 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
   const editRaise = (store: ReturnType<typeof groupTx>) =>
     raiseEditRefundHandBackIfOwed(store as never, {
       bookingId: "child-1", paymentId: "pay-1", bookingModificationId: "mod-1",
-      adjusted: { refundAmountCents: 10_000, hasSucceededPayment: false, refundHeldForDispute: false }, editLabel: "date change", booking: ORGANISER_PAID,
+      adjusted: { refundAmountCents: 10_000, hasSucceededPayment: false, refundHeldForDispute: false }, editLabel: "date change", booking: ORGANISER_PAID_BY_BANK,
     });
   const appealRaise = (store: ReturnType<typeof groupTx>) =>
-    raiseRefundRequestHandBack(store as never, { bookingId: "child-1", paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 10_000, booking: ORGANISER_PAID });
+    raiseRefundRequestHandBack(store as never, { bookingId: "child-1", paymentId: "pay-1", refundRequestId: "rr-1", amountCents: 10_000, booking: ORGANISER_PAID_BY_BANK });
 
   it("an edit's and an appeal's are refused (409) while the group is CANCELLED and the child not yet claimed; nothing is raised", async () => {
     for (const raise of [editRaise, appealRaise]) {

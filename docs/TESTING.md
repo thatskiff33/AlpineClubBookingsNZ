@@ -491,9 +491,8 @@ stay owned that is not measured.
   and on demand (`workflow_dispatch`), never on a pull request. It takes about
   eight minutes.
 - **Where the report is.** Runs are listed at
-  <https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/money-mutation.yml>;
-  the first nightly run after this merges produces the first report. Open a
-  run's `money-mutation-report` artifact (kept 30 days): `index.html` shows every
+  <https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/money-mutation.yml>.
+  Open a run's `money-mutation-report` artifact (kept 30 days): `index.html` shows every
   mutant in the source with its status, and `mutation.json` is the same data. The
   job summary lists the score and each survivor by file and line. The recorded
   score below is from a local run.
