@@ -39,7 +39,8 @@ mv "$tmp" "$1"
 EOF
 chmod +x "$hooks_dir/commit-msg" &&
 { ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1 || {
-  as_root=$([ "$(id -u)" -eq 0 ] || echo sudo) &&
+  as_root=$([ "$(id -u)" -eq 0 ] || echo "sudo -n") &&
+  $as_root apt-get update -qq &&
   $as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql
 }; } &&
 node_version=$(cat .nvmrc) &&
