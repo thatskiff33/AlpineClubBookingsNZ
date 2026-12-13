@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { createHmac, timingSafeEqual } from "crypto";
 import {
   AccessRole,
@@ -551,7 +552,7 @@ async function evaluateContactCreateRecoveryBlockers(
   // whose link has since been repaired reads as clean everywhere else, so an
   // unexplained refusal left the operator with nothing to search for.
   const remedy = (operationId: string) =>
-    `Wait for it to finish, or resolve the failed Xero operation (${operationId}) under Admin → Xero → Operations, before merging.`;
+    `Wait for it to finish, or resolve the failed Xero operation (${operationId}) under ${adminMenuPath("xero", { within: ["Xero Operations"] })}, before merging.`;
   if (masterPending) {
     blockers.push({
       code: "master_xero_contact_create_recovery_pending",

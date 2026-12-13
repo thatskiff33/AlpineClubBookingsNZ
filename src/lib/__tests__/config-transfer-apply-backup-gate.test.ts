@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8 } from "fflate";
 
@@ -120,7 +121,7 @@ describe("config import pre-apply backup durability gate (ADR-002)", () => {
     );
     // Operator-actionable: names the missing durable destination.
     await expect(applyWith(prisma, "overwrite")).rejects.toThrow(
-      /S3 destination in Admin -> Backups/,
+      new RegExp(`S3 destination in ${adminMenuPath("backups")}`),
     );
 
     // The gate fires BEFORE the destructive transaction: nothing was written.
@@ -164,7 +165,7 @@ describe("config import pre-apply backup durability gate (ADR-002)", () => {
     vi.mocked(runDatabaseBackup).mockResolvedValue({
       success: false,
       skipped: true,
-      reason: "Backups are disabled. Enable them on Admin → Backups.",
+      reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
     });
     const { prisma, create } = applyHarness();
 

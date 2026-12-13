@@ -9,6 +9,7 @@
  * is handed, and what the audit facts say. The reading's link rule (`creditNoteReadingLinks`) and the retirement
  * marker's reader run for real.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CreditNote } from "xero-node";
 
@@ -364,7 +365,7 @@ describe("retireRefundNoteXeroCannotFind: refusals change nothing (#5233)", () =
 
   it.each([
     ["daily-limit", { message: "The app's share of today's Xero calls is used up. Retire the link tomorrow.", status: 429 }],
-    ["reconnect", { message: "Xero needs reconnecting (Admin → Finance → Xero Sync) before a link can be retired.", status: 409 }],
+    ["reconnect", { message: `Xero needs reconnecting (${adminMenuPath("xero")}) before a link can be retired.`, status: 409 }],
   ] as const)("refuses when the read stops for %s", async (reason, expected) => {
     h.readNote.mockRejectedValue(new RevivedReportStop(reason, "stopped"));
     expect((await refusal()).sync).toEqual(expected);

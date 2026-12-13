@@ -40,6 +40,7 @@
  * a plaintext lives only between the read and the write of its own row.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   isIntegrationCredentialNamespace,
   type IntegrationCredentialNamespace,
@@ -348,13 +349,13 @@ function requireExpectedFingerprint(target: DataKey, options: ReencryptOptions):
     // No fingerprint of this command's own key here (round 3): only the app's
     // page may supply the value, so nothing here offers one to copy.
     throw new ReencryptRefusedError(
-      `Refused: a run that writes must be run as ${REENCRYPT_RUN_COMMAND}, with the fingerprint Admin → Setup → "Data Encryption Key" shows for the app's current key. Run with --dry-run to see what would move.`,
+      `Refused: a run that writes must be run as ${REENCRYPT_RUN_COMMAND}, with the fingerprint ${adminMenuPath("setup", { within: ["Data Encryption Key"] })} shows for the app's current key. Run with --dry-run to see what would move.`,
     );
   }
   // The supplied value is never echoed (round 3): a mis-paste may be a key.
   if (!FINGERPRINT_PATTERN.test(options.expectFingerprint.trim())) {
     throw new ReencryptRefusedError(
-      "Refused before reading anything: --expect-fingerprint is not a fingerprint (four groups of four hex digits, as Admin → Setup shows it). The value given is not repeated here.",
+      `Refused before reading anything: --expect-fingerprint is not a fingerprint (four groups of four hex digits, as ${adminMenuPath("setup")} shows it). The value given is not repeated here.`,
     );
   }
   if (normaliseFingerprint(options.expectFingerprint) !== actual) {
@@ -514,8 +515,8 @@ export function formatReencryptReport(report: ReencryptReport): string[] {
     ...(report.fingerprintConfirmed
       ? [`Key "${report.currentKeyId}", fingerprint ${report.currentKeyFingerprint}: matches --expect-fingerprint.`]
       : [
-          `This command's key "${report.currentKeyId}" has the fingerprint ${report.currentKeyFingerprint}: compare with Admin → Setup, do not copy into the command.`,
-          `If Admin → Setup → "Data Encryption Key" shows that same fingerprint for the app's current key, run: ${report.runCommand}`,
+          `This command's key "${report.currentKeyId}" has the fingerprint ${report.currentKeyFingerprint}: compare with ${adminMenuPath("setup")}, do not copy into the command.`,
+          `If ${adminMenuPath("setup", { within: ["Data Encryption Key"] })} shows that same fingerprint for the app's current key, run: ${report.runCommand}`,
         ]),
     report.keyCheckedAgainst
       ? `Decrypt check: this command's key "${report.currentKeyId}" reads ${report.keyCheckedAgainst} stored under that id.`

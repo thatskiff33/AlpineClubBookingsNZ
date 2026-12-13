@@ -16,6 +16,7 @@
  * refuses. A token that cannot be read that way is "unknown", never
  * "granted". The token is never logged, returned or stored by this module.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { XERO_REQUIRED_ACCOUNTING_OAUTH_SCOPES } from "@/lib/xero-config";
 import { loadXeroTokens } from "@/lib/xero-token-store";
 
@@ -72,5 +73,5 @@ export async function missingXeroAccountingScopes(): Promise<string[]> {
 export function xeroReconnectForScopesMessage(missing: readonly string[]): string | null {
   if (missing.length === 0) return null;
   const them = missing.length === 1 ? "it" : "them";
-  return `Reconnect Xero: this connection was made before the app asked for ${missing.join(", ")}, so Xero refuses what needs ${them}. Add ${them} to the Xero app's allowed scopes first, then reconnect from the in-app setup (Admin > Xero > Setup).`;
+  return `Reconnect Xero: this connection was made before the app asked for ${missing.join(", ")}, so Xero refuses what needs ${them}. Add ${them} to the Xero app's allowed scopes first, then reconnect from the in-app setup (${adminMenuPath("xero-setup")}).`;
 }

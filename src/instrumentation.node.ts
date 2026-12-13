@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { PAYMENTS_CRON_SENTRY_MONITOR_SLUG } from "@/lib/payments-cron-jobs";
 import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
@@ -353,7 +354,7 @@ export async function register() {
         },
         clubZoneResolution.readFailed
           ? "The club's persisted timezone could not be read at boot; every scheduled job below is pinned to a fallback zone until this process is restarted"
-          : "No club timezone is configured; every scheduled job below is pinned to a fallback zone. Set it on Admin → Club Time Zone and restart",
+          : `No club timezone is configured; every scheduled job below is pinned to a fallback zone. Set it on ${adminMenuPath("club-time")} and restart`,
       );
     }
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 import { prisma } from "@/lib/prisma";
 import { getAppBaseUrl } from "@/lib/app-url";
@@ -108,7 +109,7 @@ function loopbackFallback(): string {
   if (process.env.NODE_ENV === "production" && !warnedLoopbackFallback) {
     warnedLoopbackFallback = true;
     console.warn(
-      "[mirotalk] No meeting server address is set in Admin -> Integrations or " +
+      `[mirotalk] No meeting server address is set in ${adminMenuPath("video-meetings-setup")} or ` +
         "in MIROTALK_URL, and the app origin resolves to a loopback host; " +
         "meeting join links point at the localhost dev instance " +
         "(http://localhost:3010). Set the address on the Video meetings setup page.",

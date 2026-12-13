@@ -5,6 +5,8 @@
 // from it. Deliberately no "server-only" import and no server dependencies —
 // client components import this directly.
 
+import { adminMenuPath } from "@/lib/admin-menu-path"; // wording only: reads the hub registry, no server code
+
 /** Editor surfaces a token can be used in. */
 export type TokenContextId =
   | "page-content-body"
@@ -337,7 +339,7 @@ export const HTML_TOKEN_CATALOGUE: readonly HtmlTokenDefinition[] = [
       "Inserts the club's configured hut-leader role label (default " +
       '"Hut Leader"; some clubs set e.g. "Lodge Leader") when the content ' +
       "renders. It is the role name only, never a specific person's name. " +
-      "Manage who currently holds the role under Admin > Hut Leaders. Use it " +
+      `Manage who currently holds the role under ${adminMenuPath("hut-leaders")}. Use it ` +
       "for headings or standalone references.",
     example: "{{hut-leader}}",
     allowsLegacySingleBrace: false,

@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { MEMBER_CONTACT_ERASURE_PATCH } from "@/lib/member-contact-erasure";
 import { leavingDateForDeactivation } from "@/lib/member-leaving-date";
 /**
@@ -1230,7 +1231,7 @@ export async function POST(
         blocker: {
           code: err.code,
           message: err.message,
-          remedy: `Wait for or resolve the current Xero contact operation (${err.operationId}) under Admin → Xero → Operations, then retry only the remaining deletion cleanup.`,
+          remedy: `Wait for or resolve the current Xero contact operation (${err.operationId}) under ${adminMenuPath("xero", { within: ["Xero Operations"] })}, then retry only the remaining deletion cleanup.`,
         },
       });
       return NextResponse.json(

@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -724,7 +725,7 @@ describe("Xero contact containment (INV-CONFIG-005)", () => {
           xero,
           tenantId: "tenant-1",
         }),
-      ).rejects.toThrow(/count on Admin -> Environment will not include it/);
+      ).rejects.toThrow(new RegExp(`count on ${adminMenuPath("environment")} will not include it`));
       // The provider write really did happen, which is what makes the count wrong.
       expect(xero.accountingApi.updateContact).toHaveBeenCalledTimes(1);
       expect(mocks.logger.error).toHaveBeenCalledWith(

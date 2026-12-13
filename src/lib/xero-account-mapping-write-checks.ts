@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { Prisma } from "@prisma/client";
 import {
   isAccountMappingKey,
@@ -42,7 +43,7 @@ export const XERO_CHART_UNAVAILABLE_FOR_SAVE =
   "Xero couldn't be checked, so the accounts chosen could not be confirmed. Nothing was saved; try again.";
 
 export const XERO_CHART_UNAVAILABLE_FOR_IMPORT =
-  "The connected Xero organisation's chart of accounts has not been read in the last hour, so the account codes this bundle sets cannot be checked. Open Admin → Xero → Account Mappings and refresh the Xero reference data, then import again.";
+  `The connected Xero organisation's chart of accounts has not been read in the last hour, so the account codes this bundle sets cannot be checked. Open ${adminMenuPath("xero-setup", { within: ["Account Mappings"] })} and refresh the Xero reference data, then import again.`;
 
 /**
  * The configuration import's chart. Its plan runs a second time inside the

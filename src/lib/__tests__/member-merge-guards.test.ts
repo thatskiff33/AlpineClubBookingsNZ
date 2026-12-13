@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { describe, expect, it, vi } from "vitest";
 import { evaluateMemberMergeGuards } from "@/lib/member-merge";
 
@@ -71,7 +72,7 @@ describe("unresolved Xero contact-create recovery blockers", () => {
     // clears it. Without that the operator saw an unexplained 409 while the
     // member's own page reported a clean Xero state.
     expect(label).toContain(contactCreateFailure().id);
-    expect(label).toContain("Admin → Xero → Operations");
+    expect(label).toContain(adminMenuPath("xero", { within: ["Xero Operations"] }));
   });
 
   it("blocks an exact active contact-create reservation", async () => {
