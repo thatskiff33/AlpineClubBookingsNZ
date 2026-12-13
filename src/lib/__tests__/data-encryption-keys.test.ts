@@ -312,7 +312,7 @@ describe("the legacy-read switch, DATA_ENCRYPTION_LEGACY_KEY (#4456 PR 2)", () =
     expect(read).toThrow(/stored under AUTH_SECRET, which DATA_ENCRYPTION_LEGACY_KEY has retired for reads/);
     // The fix it names carries the flag, with its value from Admin → Setup (round 3, S4).
     expect(read).toThrow(
-      new RegExp(`run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>`),
+      `run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>`,
     );
     let message = "";
     try {

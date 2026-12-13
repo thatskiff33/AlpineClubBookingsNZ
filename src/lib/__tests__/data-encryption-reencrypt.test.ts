@@ -557,11 +557,10 @@ describe("the fingerprint binds the run to the app's current key (#4456 review r
     mocks.credentialRows = [{ provider: "stripe", key: "secret_key" }];
     const error = (await run({ expectFingerprint: undefined }).catch((caught: unknown) => caught)) as Error;
     expect(error).toBeInstanceOf(ReencryptRefusedError);
-    expect(error.message).toMatch(
-      new RegExp(
-        `^Refused: a run that writes must be run as pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>, `,
-      ),
+    expect(error.message).toContain(
+      `Refused: a run that writes must be run as pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>, `,
     );
+    expect(error.message.startsWith("Refused: a run that writes")).toBe(true);
     // Nothing to copy (round 3, S2): not this command's own fingerprint.
     expect(error.message).not.toContain(setupFingerprint()!);
     expect(error.message).not.toMatch(/[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}/);

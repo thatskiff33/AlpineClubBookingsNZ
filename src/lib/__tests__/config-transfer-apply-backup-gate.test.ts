@@ -120,9 +120,7 @@ describe("config import pre-apply backup durability gate (ADR-002)", () => {
       ConfigImportBackupError,
     );
     // Operator-actionable: names the missing durable destination.
-    await expect(applyWith(prisma, "overwrite")).rejects.toThrow(
-      new RegExp(`S3 destination in ${adminMenuPath("backups")}`),
-    );
+    await expect(applyWith(prisma, "overwrite")).rejects.toThrow(`S3 destination in ${adminMenuPath("backups")}`);
 
     // The gate fires BEFORE the destructive transaction: nothing was written.
     expect($transaction).not.toHaveBeenCalled();

@@ -9,8 +9,10 @@
  * instruction.
  *
  * Neither half keeps its own list: the expected paths are composed from
- * `ADMIN_HUBS` and `getAdminPage`, and the legacy groups are read from the
- * legacy sidebar itself (kept for rollback), less any name a hub still uses.
+ * `ADMIN_HUBS` and `getAdminPage`, the label-led rule reads its labels from the
+ * registry too, and the legacy groups are read from the legacy sidebar itself
+ * (kept for rollback), less any name a hub still uses. The blind spots are
+ * stated beside the rules, below.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -115,7 +117,20 @@ const LEGACY_GROUPS = (() => {
     .filter((label): label is string => Boolean(label) && !hubLabels.has(label!));
 })();
 
-const STEP = String.raw`\s*(?:→|›|-?>|&rarr;|&rsaquo;|-?&gt;)\s*`;
+/**
+ * The one definition of a step marker, which every rule below is built from.
+ * `GAP` is what may sit between a word and its marker: a space, a line break,
+ * a non-breaking space (typed, or as `&nbsp;`, `&#160;`, `&#xA0;`). `MARKER` is
+ * the glyph in every spelling a string or JSX text takes: `→`, `›`, `->`, and
+ * `&rarr;`, `&rsaquo;`, `&#8594;`, `&#x2192;`, `&#8250;`, `&#x203A;`, `&gt;`,
+ * `-&gt;`. A bare `>` is not in it: it is also the end of a type argument or of
+ * a tag, so a rule takes it only after a space (`BARE`), never straight after
+ * a word.
+ */
+const GAP = String.raw`(?:\s|&nbsp;|&#160;|&#[xX][aA]0;)`;
+const MARKER = String.raw`(?:→|›|->|&rarr;|&rsaquo;|&#8594;|&#[xX]2192;|&#8250;|&#[xX]203[aA];|-?&gt;)`;
+const BARE = ">";
+const STEP = String.raw`${GAP}*(?:${MARKER}|${BARE})${GAP}*`;
 /** A group name as written: `&` or `&amp;`, and any run of whitespace, a line break too, between words. */
 const escape = (text: string) =>
   text
@@ -136,22 +151,41 @@ function legacyDirection(group: string): RegExp {
 
 /**
  * A direction written by hand: the word "Admin" (not the end of another word,
- * so `isFullAdmin>` is not one) then a step marker, in any of the spellings a
- * string or JSX text takes: `→`, `›`, `->`, `>`, and `&rarr;`, `&rsaquo;`,
- * `-&gt;`, `&gt;`. The marker may sit on the next line. A bare `>` or `&gt;`
- * counts only after a space, so a type argument such as `Array<Admin>` is not
- * one. What follows the marker is not read: whether it names a real menu label
- * is `adminMenuPath`'s business, and the point of this rule is that no direction
- * is written by hand at all.
- *
- * What it still cannot see (the known blind spots): a direction split across
- * two literals or built by concatenation (`"Admin" + " → Lodges"`), one that
- * names a page without the word "Admin" ("Settings → Lodges", "Display →
- * Templates") or abbreviates it ("Admin menu"), a marker it does not list, and
- * any file outside `src` (scripts, prisma, docs).
+ * so `isFullAdmin>` is not one) then a step marker, with or without a gap, on
+ * the same line or the next. A bare `>` counts only after a gap, so a type
+ * argument such as `Array<Admin>` is not one. What follows the marker is not
+ * read: whether it names a real menu label is `adminMenuPath`'s business, and
+ * the point of this rule is that no direction is written by hand at all.
  */
-const HAND_WRITTEN_DIRECTION =
-  /(?<![A-Za-z])Admin(?:\s*(?:→|›|->|&rarr;|&rsaquo;|-&gt;)|\s+(?:>|&gt;))/;
+const HAND_WRITTEN_DIRECTION = new RegExp(String.raw`(?<![A-Za-z])Admin(?:${GAP}*${MARKER}|${GAP}+${BARE})`);
+
+/**
+ * A direction that names a page without the word "Admin": a hub's or a page's
+ * label, as the registry holds it, then a step marker ("Fees → Hut Fees"). The
+ * labels are read from `ADMIN_HUBS` and `ADMIN_PAGES`, so this rule keeps no
+ * list of its own and follows a renamed page. A bare `>` is left out: after a
+ * one-word label such as "Members" or "Setup" it is too often not a direction.
+ */
+const LABELLED_DIRECTION = (() => {
+  const labels = new Set<string>([...ADMIN_HUBS.map((hub) => hub.label), ...ADMIN_PAGES.map((page) => page.label)]);
+  const longestFirst = [...labels].sort((a, b) => b.length - a.length).map(escape);
+  return new RegExp(String.raw`(?<![A-Za-z])(?:${longestFirst.join("|")})${GAP}*${MARKER}`);
+})();
+
+/*
+ * What both rules still cannot see (the known blind spots):
+ *  - a direction split across two literals or built by concatenation
+ *    (`"Admin" + " → Lodges"`);
+ *  - one that names a page by part of its name or an old name ("Display →
+ *    Templates", "Feature modules"), or without a registry label before the
+ *    marker, or in lower case ("admin → lodges": the rules are case-sensitive,
+ *    so ordinary words such as "admin" and "fees" stay clear of them);
+ *  - markup between the word and the marker (`<b>Admin</b> →`);
+ *  - a direction hidden by `stripComments`, which reads a `//` inside JSX text
+ *    as the start of a comment, so text after it on that line is not read;
+ *  - a marker spelling not listed above; and
+ *  - any file outside `src` (scripts, prisma, docs, e2e).
+ */
 
 /** Every app source file under `dir`: not a test, and not a `__tests__` folder. No file is exempt from the rules below. */
 function sourceFiles(dir: string): string[] {
@@ -170,7 +204,16 @@ function legacyDirectionsIn(source: string): string[] {
 /** Each hand-written direction in `source`, comments left out: a comment is never shown to anyone. */
 function handWrittenDirectionsIn(source: string): string[] {
   const code = stripComments(source);
-  const found = new RegExp(HAND_WRITTEN_DIRECTION.source, "g");
+  return directionsIn(code, HAND_WRITTEN_DIRECTION);
+}
+
+/** Each label-led direction in `source` ("Fees → Hut Fees"), comments left out. */
+function labelledDirectionsIn(source: string): string[] {
+  return directionsIn(stripComments(source), LABELLED_DIRECTION);
+}
+
+function directionsIn(code: string, rule: RegExp): string[] {
+  const found = new RegExp(rule.source, "g");
   return [...code.matchAll(found)].map((hit) => code.slice(hit.index, hit.index + 40).replace(/\s+/g, " "));
 }
 
@@ -194,8 +237,24 @@ describe("no rendered instruction writes an admin direction by hand", () => {
       `<p>Set it at Admin &gt; Lodges</p>`,
       `<p>Set it at Admin -&gt; Lodges</p>`,
       `<p>Set it at Admin &rsaquo; Lodges</p>`,
+      // The marker numerically: decimal and hex references to → and ›.
+      `<p>Set it at Admin &#8594; Lodges</p>`,
+      `<p>Set it at Admin &#x2192; Lodges</p>`,
+      `<p>Set it at Admin &#8250; Lodges</p>`,
+      `<p>Set it at Admin &#x203A; Lodges</p>`,
+      // No gap before the marker.
+      `<p>Set it at Admin&gt; Lodges</p>`,
+      `<p>Set it at Admin→ Lodges</p>`,
+      // A non-breaking space before the marker: typed, and as a reference.
+      `<p>Set it at Admin\u00A0→ Lodges</p>`,
+      `<p>Set it at Admin&nbsp;→ Lodges</p>`,
+      `<p>Set it at Admin&nbsp;&rarr; Lodges</p>`,
+      `<p>Set it at Admin&#160;&gt; Lodges</p>`,
+      // A line break after the marker, and before it.
       `<p>Set it at Admin →\n          Lodges</p>`,
       `<p>assign it from Admin &gt;\n          Members.</p>`,
+      `<p>Set it at Admin\n          → Lodges</p>`,
+      `<p>Set it at Admin\n          &gt; Lodges</p>`,
       `const a = "Set it at Admin -> " + page;`,
       "const a = `Set it at Admin → ${hub}`;",
     ]) {
@@ -208,13 +267,60 @@ describe("no rendered instruction writes an admin direction by hand", () => {
       `// Admin → Lodges is where it is set`,
       `/* Admin > Lodges */ const a = 1;`,
       `type Rows = Array<Admin>;`,
+      `const el = <Admin>text</Admin>;`,
       `const ok = isFullAdmin> 0;`,
       `const total = canAdmin -> 0;`,
       `const a = Admin => 1;`,
       "const a = `Set it at ${adminMenuPath(\"lodges\")}`;",
       `const a = "Admin dashboard";`,
+      // Lower case is another word ("an admin > 0 ..."): the rule is case-sensitive on purpose.
+      `const a = "the admin → lodges";`,
     ]) {
       expect(handWrittenDirectionsIn(fine), fine).toEqual([]);
+    }
+  });
+
+  it("states its blind spots: what still gets past it", () => {
+    for (const blind of [
+      `const a = "Admin" + " → Lodges";`,
+      `<p><b>Admin</b> → Lodges</p>`,
+      `const a = "admin → lodges";`,
+      `<p>Set it at Admin // → Lodges</p>`,
+    ]) {
+      expect(handWrittenDirectionsIn(blind), blind).toEqual([]);
+    }
+  });
+});
+
+describe("no rendered instruction names an admin page by label and a step", () => {
+  it("finds none in the app's source", () => {
+    const offenders = sourceFiles(path.join(ROOT, "src")).flatMap((file) =>
+      labelledDirectionsIn(fs.readFileSync(file, "utf8")).map((hit) => `${path.relative(ROOT, file)}: ${hit}`),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("reads its labels from the registry, and catches a hub or a page label then a marker", () => {
+    const hub = ADMIN_HUBS[0]!.label;
+    const page = ADMIN_PAGES[0]!.label;
+    for (const direction of [
+      `const a = "Go to ${hub} → somewhere";`,
+      `const a = "Go to ${page} -> somewhere";`,
+      `<p>Go to ${page.replace("&", "&amp;")} &rarr; somewhere</p>`,
+      `<p>Go to ${page}\n  › somewhere</p>`,
+    ]) {
+      expect(labelledDirectionsIn(direction), direction).toHaveLength(1);
+    }
+  });
+
+  it("leaves a label with no marker, a comment, and a longer word alone", () => {
+    const page = ADMIN_PAGES[0]!.label;
+    for (const fine of [
+      `const a = "Open ${page} now";`,
+      `// ${page} → somewhere`,
+      `const a = "x${page} → y";`,
+    ]) {
+      expect(labelledDirectionsIn(fine), fine).toEqual([]);
     }
   });
 });

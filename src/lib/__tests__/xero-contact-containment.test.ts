@@ -725,7 +725,7 @@ describe("Xero contact containment (INV-CONFIG-005)", () => {
           xero,
           tenantId: "tenant-1",
         }),
-      ).rejects.toThrow(new RegExp(`count on ${adminMenuPath("environment")} will not include it`));
+      ).rejects.toThrow(`count on ${adminMenuPath("environment")} will not include it`);
       // The provider write really did happen, which is what makes the count wrong.
       expect(xero.accountingApi.updateContact).toHaveBeenCalledTimes(1);
       expect(mocks.logger.error).toHaveBeenCalledWith(
