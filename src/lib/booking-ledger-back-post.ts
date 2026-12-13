@@ -247,6 +247,11 @@ type BackPostBooking = Prisma.BookingGetPayload<{ select: typeof BOOKING_SELECT 
  * snapshot from before #3611 froze only the retained figure, from which the
  * kept figure is replayed with the booking's credit rows through the one
  * formula (`cancellationKeptCents`). Null where the snapshot holds neither.
+ *
+ * The restore is found by `cancellationCreditRestoreWhere`, the one restore
+ * test as a query: every snapshot this old may sit beside a restore written
+ * before 8 Jul 2026, which carries no marker, and the marker alone would read
+ * its restored credit as credit the club kept.
  */
 async function cancellationKept(
   tx: Tx,
@@ -255,7 +260,7 @@ async function cancellationKept(
   const kept = cancelledSnapshotKept(booking.events[0]?.snapshot);
   if (kept === null || !("retainedAmountCents" in kept)) return kept;
   const restored = await tx.memberCredit.aggregate({
-    where: { restoredFromBookingId: booking.id },
+    where: cancellationCreditRestoreWhere(booking.id),
     _sum: { amountCents: true },
   });
   return {

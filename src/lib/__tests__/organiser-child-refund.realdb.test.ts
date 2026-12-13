@@ -38,13 +38,13 @@
  * fixtures.
  */
 import type Stripe from "stripe";
-import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
-import { refundMoneySnapshot } from "./support/refund-money-snapshot";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { moneyOutsideLedgerSnapshot } from "./support/money-outside-ledger-snapshot";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -531,21 +531,30 @@ let xeroEdit: typeof import("@/lib/xero-booking-edit-settlement");
       ]);
     });
 
-    it("an unmarked restore is not joiner credit backing a child refund", async () => {
+    it("a cancellation's restore is never joiner account credit, written before the marker (8 Jul 2026) or after; credit minted beside it still is", async () => {
       const { child, payment } = B;
-      const data = { memberId: MEMBER_ID, sourceBookingId: child, type: "CANCELLATION_REFUND" as const, amountCents: 1_000, createdAt: new Date() };
+      // The suite's clock is frozen at 1 Jul 2026: a restore dated now is one from before the marker.
+      const restore = { memberId: MEMBER_ID, sourceBookingId: child, type: "CANCELLATION_REFUND" as const, amountCents: 1_000, createdAt: new Date(), description: `${RESTORED_CREDIT_PREFIX} ${child}` };
+      const found = async () => {
+        const before = await moneyOutsideLedgerSnapshot(prisma, MEMBER_ID, child);
+        const finding = (await audit.findUnbackedOrganiserChildRefundMirrors(prisma)).find((row) => row.bookingId === child);
+        // A report: it moved no credit, payment, refund or Xero row.
+        expect(await moneyOutsideLedgerSnapshot(prisma, MEMBER_ID, child)).toEqual(before);
+        return finding;
+      };
       await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 1_000 } });
       try {
-        for (const [description, classification, accountCreditCents] of [
-          [`${RESTORED_CREDIT_PREFIX} ${child}`, "unbacked", 0],
-          ["Cancellation refund to account", "joiner-account-credit", 1_000],
-        ] as const) {
-          await prisma.memberCredit.create({ data: { ...data, description } });
-          const before = await refundMoneySnapshot(prisma, MEMBER_ID, child);
-          const findings = await audit.findUnbackedOrganiserChildRefundMirrors(prisma);
-          expect(findings.find((row) => row.bookingId === child)).toMatchObject({ classification, accountCreditCents, unexplainedCents: 1_000 - accountCreditCents });
-          expect(await refundMoneySnapshot(prisma, MEMBER_ID, child)).toEqual(before);
-        }
+        const unmarked = await prisma.memberCredit.create({ data: restore });
+        expect(unmarked.restoredFromBookingId).toBeNull();
+        expect(await found()).toMatchObject({ classification: "unbacked", accountCreditCents: 0, unexplainedCents: 1_000 });
+
+        await prisma.memberCredit.update({ where: { id: unmarked.id }, data: { restoredFromBookingId: child } });
+        expect(await found()).toMatchObject({ classification: "unbacked", accountCreditCents: 0, unexplainedCents: 1_000 });
+
+        // The same booking, type and marker-less shape, but not a restore: it explains the mirror.
+        await prisma.memberCredit.update({ where: { id: unmarked.id }, data: { restoredFromBookingId: null } });
+        await prisma.memberCredit.create({ data: { ...restore, description: "Cancellation refund to account" } });
+        expect(await found()).toMatchObject({ classification: "joiner-account-credit", accountCreditCents: 1_000, unexplainedCents: 0 });
       } finally {
         await prisma.memberCredit.deleteMany({ where: { sourceBookingId: child } });
         await prisma.payment.update({ where: { id: payment }, data: { refundedAmountCents: 0 } });

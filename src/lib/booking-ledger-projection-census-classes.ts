@@ -191,7 +191,14 @@ export function sumKinds(lines: readonly CensusLedgerLine[], kinds: readonly Led
 
 type Credit = BookingLedgerCensusRow["credits"][number];
 
-export function cancellationRestoreFor(row: BookingLedgerCensusRow) {
+/**
+ * The cancellation's restore of applied credit among the booking's rows, or
+ * undefined: the one restore test (`isCancellationCreditRestoreRow`), so a
+ * restore written before the marker existed (8 Jul 2026) is still found.
+ * Both halves are needed: `restoredBookingIdOf` alone names the source booking
+ * of an ordinary credit too.
+ */
+export function cancellationRestoreFor(row: BookingLedgerCensusRow): Credit | undefined {
   return row.credits.find((credit) => isCancellationCreditRestoreRow(credit) && restoredBookingIdOf(credit) === row.booking.id);
 }
 
@@ -663,12 +670,12 @@ function knownDefectHistory(row: BookingLedgerCensusRow): ResidualComponent[] {
     row.payment?.source === "INTERNET_BANKING" &&
     receipts > 0 &&
     applied > 0 &&
-    !row.credits.some((credit) => credit.restoredFromBookingId === bookingId) &&
+    !cancellationRestoreFor(row) &&
     row.credits.some(
       (credit) =>
         credit.type === "CANCELLATION_REFUND" &&
         credit.sourceBookingId === bookingId &&
-        credit.restoredFromBookingId === null &&
+        !isCancellationCreditRestoreRow(credit) &&
         credit.amountCents === receipts,
     )
   ) {

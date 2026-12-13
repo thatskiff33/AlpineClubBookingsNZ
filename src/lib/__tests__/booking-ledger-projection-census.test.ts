@@ -1413,27 +1413,55 @@ function defect3792(): BookingLedgerCensusRow {
 
 
 // ---------------------------------------------------------------------------
-describe("historical cancellation restores", () => {
-  it.each([null, B])("a restore (%s marker) rules out #3792, unlike cash minted for the same booking", (marker) => {
+// A restore written before 8 Jul 2026 carries no marker, and is still a restore
+// ---------------------------------------------------------------------------
+
+describe("a cancellation's restore is recognised by the one restore test, marked or not", () => {
+  const RESTORE_DESCRIPTION = `${RESTORED_CREDIT_PREFIX} ${B}`;
+  const shapes: Array<[string, string | null]> = [
+    ["marked", B],
+    ["unmarked (written before 8 Jul 2026)", null],
+  ];
+
+  it.each(shapes)("#3792 is not claimed beside a %s restore awaiting its line: that is an unposted credit", (_shape, marker) => {
     const subject = defect3792();
-    const details = (credits: BookingLedgerCensusRow["credits"]) => cancelledOwedComponents({ ...subject, credits }).flat().map((item) => item.detail);
-    expect(details(subject.credits)).toContain("#3792");
-    const restore = credit("restore", "CANCELLATION_REFUND", 8_000, { description: `${RESTORED_CREDIT_PREFIX} ${B}`, restoredFromBookingId: marker });
-    expect(details([...subject.credits, restore])).not.toContain("#3792");
+    const restore = credit("restore", "CANCELLATION_REFUND", 8_000, { description: RESTORE_DESCRIPTION, restoredFromBookingId: marker });
+    const price = identity({ ...subject, credits: [...subject.credits, restore] }, "PRICE");
+    // The same 8000 the defect class would have explained as a real loss.
+    expect(price.deltaCents).toBe(identity(subject, "PRICE").deltaCents);
+    expect(price.status).toBe("COVERAGE");
+    expect(price.explainedBy).toEqual([{ name: "UNPOSTED_CREDIT", cents: 8_000 }]);
   });
 
-  it("a cancellation line needs a restore, not just ordinary credit from the same booking", () => {
+  it("#3792 still stands beside other credit minted from the booking: only a restore rules it out", () => {
+    const subject = defect3792();
+    const lateCash = credit("late-cash", "CANCELLATION_REFUND", 500, { description: `Internet Banking payment credit for booking ${B}` });
+    const defects = cancelledOwedComponents({ ...subject, credits: [...subject.credits, lateCash] })[0]!.filter((component) => component.name === "KNOWN_DEFECT_HISTORY" && component.cents !== 0);
+    expect(defects).toEqual([{ name: "KNOWN_DEFECT_HISTORY", cents: 8_000, detail: "#3792" }]);
+  });
+
+  /** `defect3791`'s restore line, read against its restore row (`c3`) rewritten. */
+  function restoreLineDrift(restoreRow: Partial<BookingLedgerCensusRow["credits"][number]>): string[] {
     const subject = defect3791();
     const line = subject.lines.find((candidate) => candidate.kind === "CREDIT_ISSUED" && candidate.anchorKind === "CANCELLATION")!;
-    const drift = (description: string, marker: string | null) => evaluateBookingLedgerIdentities({
-      ...subject, credits: subject.credits.map((item) => item.id === "c3" ? { ...item, description, restoredFromBookingId: marker } : item),
-    }).integrity.some((finding) => finding.kind === "SOURCE_DRIFT" && finding.lineId === line.id);
-    expect(drift("credit", B)).toBe(false);
-    expect(drift(`${RESTORED_CREDIT_PREFIX} ${B}`, null)).toBe(false);
-    expect(drift("ordinary refund", null)).toBe(true);
+    const credits = subject.credits.map((row) => (row.id === "c3" ? { ...row, ...restoreRow } : row));
+    return evaluateBookingLedgerIdentities({ ...subject, credits })
+      .integrity.filter((finding) => finding.kind === "SOURCE_DRIFT" && finding.lineId === line.id)
+      .map((finding) => finding.detail);
+  }
+
+  it.each(shapes)("a %s restore row backs the cancellation's restore line, to the cent", (_shape, marker) => {
+    const restore = { description: RESTORE_DESCRIPTION, restoredFromBookingId: marker };
+    expect(restoreLineDrift(restore)).toEqual([]);
+    expect(restoreLineDrift({ ...restore, amountCents: 19_999 })).toEqual(["restore row holds 19999, line -20000"]);
+  });
+
+  it("ordinary credit minted from the same booking does not back a restore line", () => {
+    expect(restoreLineDrift({ description: `Internet Banking payment credit for booking ${B}`, restoredFromBookingId: null })).toEqual(["a restore line with no restore row"]);
   });
 });
 
+// ---------------------------------------------------------------------------
 // Every named class: its fixture lands in it; a cent either way, or its
 // evidence taken away, and it does not
 // ---------------------------------------------------------------------------
