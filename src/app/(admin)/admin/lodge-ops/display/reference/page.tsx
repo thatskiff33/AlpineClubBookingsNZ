@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -223,8 +224,7 @@ function TemplateGallery({
           The pre-built boards. Built-in boards are seeded into every install and
           appear on <span className="font-medium">Display → Templates</span> ready
           to assign; the extras ship in the importable bundle{" "}
-          <InlineCode>display-template-pack.bundle.zip</InlineCode> (Admin → Export
-          &amp; Import Setup). Every board also carries the fixed lodge header and
+          <InlineCode>display-template-pack.bundle.zip</InlineCode> ({adminMenuPath("config-transfer")}). Every board also carries the fixed lodge header and
           the info footer. Thumbnails are placeholders — open a live{" "}
           <span className="font-medium">Preview</span> from the Templates page to
           see the real board.

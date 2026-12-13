@@ -1,4 +1,5 @@
 "use client";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -137,7 +138,7 @@ function LodgeUnresolvedNotice() {
         This step will not read or change any screen until it knows which lodge
         it is setting up — a screen at another lodge is not this lodge&apos;s
         screen. Reload the page; if it keeps happening, check that your club has
-        an active lodge on <strong>Admin → Lodges</strong>.
+        an active lodge on <strong>{adminMenuPath("lodges")}</strong>.
       </p>
     </Notice>
   );
@@ -266,7 +267,7 @@ export function ModuleStep({ context, helpers }: StepProps) {
       setBusy(false);
       setMessage(
         "Could not read the current module settings, so nothing was changed. " +
-          "Turn Lobby TV display on under Admin → Feature modules instead.",
+          `Turn Lobby TV display on under ${adminMenuPath("modules")} instead.`,
       );
       return;
     }
@@ -348,7 +349,7 @@ export function ModuleStep({ context, helpers }: StepProps) {
               that needs system-settings (support) edit access. Ask an
               administrator who has it to turn on{" "}
               <strong>Lobby TV display</strong> under{" "}
-              <strong>Admin → Feature modules</strong>, then come back here.
+              <strong>{adminMenuPath("modules")}</strong>, then come back here.
             </p>
           ) : (
             <div className="space-y-2">
@@ -369,7 +370,7 @@ export function ModuleStep({ context, helpers }: StepProps) {
               </ViewOnlyActionButton>
               <p className="text-xs text-muted-foreground">
                 This is the same switch as{" "}
-                <strong>Admin → Feature modules → Lobby TV display</strong>, and
+                <strong>{adminMenuPath("modules", { within: ["Lobby TV display"] })}</strong>, and
                 it is audited the same way.
               </p>
             </div>
