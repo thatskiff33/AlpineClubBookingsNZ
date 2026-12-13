@@ -1,7 +1,28 @@
 schema = 1
 
 [environment]
-packages = ["postgresql", "gh"]
+# `postgresql` and `gh` are what the checks need. The rest is there only so apt
+# can install them on the sandbox image as it stands (ALP-903, 14 Dec 2026): the
+# image arrives with `dbus-x11` one patch behind the dbus packages it depends on,
+# and while any installed package is broken apt installs only the packages named
+# on its command line, never their dependencies ("postgresql : Depends:
+# postgresql-16 but it is not going to be installed"). So `dbus-x11` is named to
+# repair it in the same transaction, and PostgreSQL's dependencies are named one
+# by one. The versioned names are Ubuntu 24.04's. Once the image is repaired, or
+# moves to another Ubuntu release, cut this back to `["postgresql", "gh"]`.
+packages = [
+  "postgresql",
+  "gh",
+  "dbus-x11",
+  "postgresql-16",
+  "postgresql-client-16",
+  "postgresql-common",
+  "postgresql-client-common",
+  "libpq5",
+  "libllvm17t64",
+  "libjson-perl",
+  "ssl-cert",
+]
 
 [setup]
 run = '''
