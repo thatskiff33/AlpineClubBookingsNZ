@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { honourSelect } from "@/lib/__tests__/helpers/prisma-mocks";
+import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
   openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
@@ -340,6 +342,36 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     expect(parts).toEqual({ handBackCents: 1000, lateCashCreditCents: 500, cardRefundOwedCents: 2500 });
     expect(totalRefundAppealHandedBackCents(parts)).toBe(4000);
     await expect(refundAppealHandedBackCents(store as never, payment)).resolves.toBe(4000);
+  });
+
+  /**
+   * Both payment reads answer by their `where` and return only the columns they
+   * select, as the client would; another payment comes first, so a read that
+   * lost its key finds the wrong one.
+   */
+  function selectingStore(payOne: Record<string, unknown>) {
+    const rows = [
+      { id: "pay-0", bookingId: "booking-0", status: "SUCCEEDED", amountCents: 50000, refundedAmountCents: 0, recoveryOperations: [], refunds: [] },
+      { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 10000, recoveryOperations: [], refunds: [], ...payOne },
+    ];
+    return {
+      manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 2000 } })) },
+      memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 500 } })) },
+      payment: {
+        findUnique: vi.fn(honourSelect(async (args) => rows.find((row) => matchesWhere(row, (args as { where: Record<string, unknown> }).where)) ?? null, "Payment")),
+      },
+    };
+  }
+
+  it("server: the ceiling is this payment's refundable cash, after what it already refunded, less what is handed back", async () => {
+    // $100 captured, $10 refunded: $90 refundable, less $20 open and $5 late-cash credit.
+    await expect(refundableCashForRefundAppeal(selectingStore({ refundedAmountCents: 1000 }) as never, payment)).resolves.toBe(6500);
+  });
+
+  it("#4124 server: the card debt is this payment's, capped at what it can still refund", async () => {
+    // $100 captured, $60 refunded: a $50 refused card refund can owe only the $40 left.
+    const store = selectingStore({ refundedAmountCents: 6000, recoveryOperations: [{ ...owingOperation, amountCents: 5000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 5000, stripeKeySuffix: "refused1" }] }] });
+    await expect(refundAppealHandedBackParts(store as never, payment)).resolves.toEqual({ handBackCents: 2000, lateCashCreditCents: 500, cardRefundOwedCents: 4000 });
   });
 
   it("#4124 screen: the same figure from the loaded rows", () => {
