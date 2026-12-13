@@ -197,23 +197,32 @@ export function stripAnsi(text) {
 
 /**
  * Split Turbopack's error report into blocks. Each block starts on a line that
- * is just `./path/to/file.ts:LINE:COL`, which is how Turbopack heads every
- * error it reports. `line` is the LINE from that heading.
+ * is just `./path/to/file.ts:LINE:COL`. Other column-zero paths end the
+ * previous diagnostic but cannot attribute one. Indented paths are evidence
+ * only in a trace's list of entries, never as the heading of another error.
  */
 export function splitErrorBlocks(output) {
   const lines = stripAnsi(output).split(/\r?\n/);
   const blocks = [];
   let current = null;
+  let inTraceList = false;
   for (const line of lines) {
-    const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
-    if (head) {
+    if (line.startsWith("./")) {
+      const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
+      current = head ? { file: head[1], line: Number(head[2]), lines: [] } : null;
       if (current) blocks.push(current);
-      current = { file: head[1], line: Number(head[2]), lines: [] };
+      inTraceList = false;
       continue;
     }
-    if (current) current.lines.push(line);
+    if (!current) continue;
+    if (line.trimStart().startsWith("./")) {
+      if (!inTraceList || /:\d+:\d+$/.test(line)) current = null;
+    } else {
+      if (line.startsWith("Error:") && current.lines.length) current = null;
+      inTraceList = /^  [^\s].*:$/.test(line) || line === "Import trace:";
+    }
+    current?.lines.push(line);
   }
-  if (current) blocks.push(current);
   return blocks;
 }
 

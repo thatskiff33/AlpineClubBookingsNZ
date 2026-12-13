@@ -235,21 +235,14 @@ Import traces:
 /**
  * One block of `REAL_SEEDED_BUILD`, cut out by its heading line.
  *
- * The end-of-block pattern here is NOT the parser's heading pattern, on
- * purpose: it also stops at a bare `./path` line with no `:LINE:COL`, so the
- * `pg` block can be cut out without the fixture page's code-generation error
- * that the parser folds into it. Every slice is still judged through
- * `problemsWithSeededBuild`, so the parser's own pattern is what is tested.
+ * Use the same boundaries as the gate; the whole-report tests exercise them
+ * independently of these slices.
  */
 function blockAt(heading) {
   const start = REAL_SEEDED_BUILD.indexOf(`\n${heading}\n`);
   if (start === -1) throw new Error(`no block headed ${heading}`);
-  const next = REAL_SEEDED_BUILD.slice(start + 1).search(
-    /\n\.\/[^\s:]+(?::\d+:\d+)?\n/,
-  );
-  return next === -1
-    ? REAL_SEEDED_BUILD.slice(start)
-    : REAL_SEEDED_BUILD.slice(start, start + 1 + next);
+  const [block] = splitErrorBlocks(REAL_SEEDED_BUILD.slice(start));
+  return `\n${heading}\n${block.lines.join("\n")}`;
 }
 
 const AUTH_NEXT_HEADERS = blockAt("./src/lib/auth.ts:14:1");
@@ -422,9 +415,9 @@ describe("server-only boundary self-test: output parsing", () => {
   });
 
   it("splits on the file:line:col heading Turbopack uses per error", () => {
-    // The fixture page's code-generation error is headed by a bare path, so it
-    // folds into the block before it rather than starting one.
     const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
+    expect(blocks.at(-1).lines).not.toContain(FIXTURE_PAGE);
+    expect(blocks.at(-1).lines).not.toContain("Error: Code generation for chunk item errored");
     expect(blocks.map((block) => [block.file, block.line])).toEqual([
       ["./src/lib/auth.ts", 14],
       ["./src/lib/auth.ts", 11],
