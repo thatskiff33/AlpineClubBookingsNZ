@@ -39,9 +39,9 @@ const DAY_MS = 24 * HOUR_MS;
  */
 const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
 /** A run is overdue once its age is MORE than this many intervals. */
-export const OVERDUE_INTERVALS = 2;
+const OVERDUE_INTERVALS = 2;
 /** The only workflow state in which GitHub starts scheduled runs. */
-export const ACTIVE_STATE = "active";
+const ACTIVE_STATE = "active";
 
 const MINUTE = /^(?:[0-9]|[1-5][0-9])$/;
 const HOUR = /^(?:[0-9]|1[0-9]|2[0-3])$/;
