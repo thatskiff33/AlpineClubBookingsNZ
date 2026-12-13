@@ -5,6 +5,7 @@ import {
   enrolmentSignInAgainBody,
   isWithinRecentAuthWindow,
   recentAuthRefusalBody,
+  recentAuthRemainingMs,
 } from "@/lib/recent-auth";
 
 /**
@@ -22,12 +23,18 @@ import {
  * `whileReleaseOff` is for the lost-factor reset only: that route stays open
  * under the club-wide two-factor module if the switch is rolled back
  * (`factorResetAvailable`), and it keeps its fresh proof there.
+ *
+ * `minRemainingMs` is for an operation that outlives the request (#5518, the
+ * bounce mailbox sign-in, whose callback must also pass this check): a proof
+ * with less than that left gets the same typed 403, so the dialog asks for a
+ * fresh one before the operation starts. A passing check then also answers
+ * `proofEndsAtMs`, when the proof runs out, for the operation to end by.
  */
 export async function requireRecentAuth(
-  options: { whileReleaseOff?: boolean } = {},
+  options: { whileReleaseOff?: boolean; minRemainingMs?: number } = {},
 ) {
   if (!OFFICER_SIGN_IN_ENFORCED && options.whileReleaseOff !== true) {
-    return { ok: true as const };
+    return { ok: true as const, proofEndsAtMs: null };
   }
 
   const { auth } = await import("@/lib/auth");
@@ -39,14 +46,16 @@ export async function requireRecentAuth(
     };
   }
 
-  if (!isWithinRecentAuthWindow(session.user.lastAuthenticatedAt, Date.now())) {
+  const nowMs = Date.now();
+  const remainingMs = recentAuthRemainingMs(session.user.lastAuthenticatedAt, nowMs);
+  if (remainingMs < 0 || remainingMs < (options.minRemainingMs ?? 0)) {
     return {
       ok: false as const,
       response: NextResponse.json(recentAuthRefusalBody(), { status: 403 }),
     };
   }
 
-  return { ok: true as const, session };
+  return { ok: true as const, session, proofEndsAtMs: nowMs + remainingMs };
 }
 
 /**

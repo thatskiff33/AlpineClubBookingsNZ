@@ -200,6 +200,108 @@ What the site does with the mailbox, and what it does not:
 - Changing the server or user name needs the password again. **Turn off
   bounce reading** removes the password and stops the reading.
 
+### Read bounces from a Google or Microsoft mailbox
+
+Google Workspace or Gmail, and Microsoft 365 or Outlook, do not let an outside
+app read a mailbox with its password. The site signs in to them the way they
+accept instead (OAuth), through an app your club registers with the provider
+itself. No app is shared between clubs. Spam complaints are not covered:
+neither provider reports them to the sender.
+
+**Before you start: register your club's app.** The **Bounce mailbox** card
+shows a redirect URI when you pick Google or Microsoft. Register it exactly as
+shown. If the card says instead that the site's public address is not set,
+whoever runs the site needs to set `NEXTAUTH_URL` first: no sign-in can start
+without it.
+
+- **Google Workspace or Gmail.** In the Google Cloud console, create a
+  project and set up its OAuth consent screen. Choose **Internal** if the
+  mailbox is in your club's Google Workspace. Choose **External** for a
+  personal Gmail account, then publish the app ("In production"): an app left
+  in testing loses its access after 7 days. Google shows an "unverified app"
+  warning when you sign in to an unverified external app; for your own
+  mailbox you can continue past it. Create an OAuth client of type **Web
+  application**, add the redirect URI, and copy its client id and secret. The
+  site asks for Google's full mail scope (`https://mail.google.com/`), the
+  only one that lets an app read a mailbox over IMAP.
+- **Microsoft 365 or Outlook.** In the Microsoft Entra admin centre, register
+  an app with a **Web** redirect URI, add a client secret, and copy the
+  application (client) id and the secret's value. For a Microsoft 365 mailbox,
+  an app for your organisation only is enough: enter your directory (tenant)
+  id or domain in the card. For a personal Outlook.com account, register an
+  app that accepts personal accounts and leave the directory empty. The site
+  asks for `IMAP.AccessAsUser.All` and `offline_access`. IMAP has to be turned
+  on for the mailbox; a Microsoft 365 administrator can turn it off.
+
+**Connect it.**
+
+1. Choose **Set up** (or **Edit**) on the **Bounce mailbox** card, as a Full
+   Admin after a recent sign-in, and pick **Google Workspace or Gmail** or
+   **Microsoft 365 or Outlook**.
+2. Enter the client id and secret (and for Microsoft, the directory if your
+   app needs one), and the folder bounces arrive in (usually `INBOX`).
+3. Choose **Sign in with Google Workspace or Gmail** or **Sign in with
+   Microsoft 365 or Outlook**. If your own sign-in to this site was confirmed
+   more than a minute ago, the site asks you to confirm it's you first, so you
+   have at least four minutes at the provider. Sign in there as the mailbox
+   bounces come back to, usually the address the site sends from, within five
+   minutes of confirming. You come back to this page, which says whether it
+   worked.
+4. The card then shows the provider, the mailbox, the app and whether its
+   access is saved. The mailbox shown is the address the provider gave for the
+   account, and the one the site signs in as; if it is not the mailbox's own
+   address, ask your administrator why. Bounces are read within 30 minutes and handled exactly as
+   in [Read bounces from your mailbox](#read-bounces-from-your-mailbox).
+
+The client secret and the access the provider grants are kept encrypted and
+never shown again. To sign in again with the same app, leave the secret empty.
+A sign-in that comes back without finishing (you cancel at the provider, or
+it refuses) keeps nothing: the site removes the client secret it was holding
+for it, and you start again. One you never come back from, or come back to
+too late, keeps that secret saved until the next sign-in replaces it, a
+password is saved, or bounce reading is turned off. With no mailbox set up
+the card says a sign-in was left unfinished and offers **Cancel the
+unfinished sign-in**, which removes it.
+**Turn off bounce reading** removes them from the site. The provider still
+lists the app as having access until you remove it in the account's security
+settings.
+
+**When the card says it could not sign in,** the access was removed or has
+run out. Choose **Edit** and sign in again. This happens when someone removes
+the app's access, when the client secret expires (Microsoft secrets have an
+end date), when the Gmail account's password changes, after six months
+without use for Google, or when a Google app is still in testing. Microsoft
+gives the site a fresh grant on each check, which the site keeps.
+
+**Sending limits.** These are the provider's figures for sending, not for this
+feature, so check they suit your club's volume before sending through these
+accounts. As published on 1 Dec 2026, and subject to change by the provider:
+
+- Google Workspace: 2,000 messages a day per user (500 on a trial), 10,000
+  recipients a day, 3,000 external recipients a day, and 100 recipients per
+  message over SMTP.
+- Gmail (personal): about 500 emails a day, and 500 recipients per message.
+- Microsoft 365 (Exchange Online): 10,000 recipients a day, 30 messages a
+  minute, and up to 1,000 recipients per message.
+- Outlook.com (personal): Microsoft sets separate limits for personal
+  accounts; check its current figures.
+
+**Sending through Microsoft 365 with a password is ending.** Microsoft has
+announced that sending with a password over SMTP (SMTP AUTH Basic
+authentication) is turned off by default for existing Microsoft 365 tenants
+from the end of December 2026, and that an administrator can turn it back on
+only until a final removal date it has yet to set. This feature reads bounces;
+it does not change how the site sends. Check Microsoft's current timeline
+before relying on a Microsoft 365 account for sending.
+
+Known limits:
+
+- One mailbox, the account that signed in. A Microsoft shared mailbox is not
+  supported.
+- A bounce counts only when it carries the id the site gave the email. Google
+  also names that id in its reports, which the site reads when the copy of
+  your email at the end of the report is missing.
+
 ### Deal with an exhausted email failure
 
 Each row in **Exhausted Email Failures** shows **Open booking** when the email
@@ -324,8 +426,12 @@ service's bounce-report secret
 and the **Bounce mailbox**
 ([Read bounces from your mailbox](#read-bounces-from-your-mailbox)): mail
 server, port, encryption (TLS or STARTTLS, never unencrypted), user name,
-password and folder. With no mailbox named, bounces are not read from a
-mailbox. The figures it shows:
+password and folder; or, for Google Workspace or Gmail and Microsoft 365 or
+Outlook, the club's app (client id, client secret, and for Microsoft the
+directory) and a sign-in
+([Read bounces from a Google or Microsoft mailbox](#read-bounces-from-a-google-or-microsoft-mailbox)).
+With no mailbox named, bounces are not read from a mailbox. The figures it
+shows:
 
 | Section | Key figures | Action available |
 | --- | --- | --- |
@@ -357,6 +463,8 @@ mailbox. The figures it shows:
 | Members' addresses that bounce keep being emailed, and the club does not use Amazon SES | No bounce mailbox is named | Name it in the **Bounce mailbox** card |
 | The **Bounce mailbox** card says the last check could not sign in | The password changed, or was stored under an encryption key the site no longer has | Choose **Edit** and enter the password again |
 | The **Bounce mailbox** card says it could not reach the server | Wrong server name or port, the server is down, or the name points at a private network address, which is refused | Check the details with your mail host |
+| The **Bounce mailbox** card says a Google or Microsoft mailbox could not sign in | The app's access was removed or ran out, or its client secret expired | Choose **Edit** and sign in again; enter a new client secret if it expired |
+| Signing in with Google or Microsoft returns "The provider would not finish the sign-in" | The client id, client secret or redirect URI in the app registration does not match the card | Copy the redirect URI from the card into the app registration exactly, and enter the client id and secret again |
 | A bounce arrived but nothing changed | It was a delay warning, was not a standard delivery-failure report, or was about an email sent more than 30 days ago or to a different address | Nothing to fix; clear or block the address by hand if needed |
 
 ## Related links

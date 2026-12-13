@@ -94,6 +94,60 @@ describe("parseDeliveryStatusNotification on each server's bounce", () => {
   });
 });
 
+/**
+ * #5518: the shapes Google Workspace or Gmail and Microsoft 365 or Outlook.com
+ * write their reports in. Made up in those shapes (the report part order, the
+ * fields each provider adds, the returned part's type), with documentation
+ * addresses and ids: no real message is kept here.
+ */
+describe("parseDeliveryStatusNotification on Google and Microsoft mailbox bounces", () => {
+  it.each([
+    {
+      // Google: the human part is a related/alternative pair, and the
+      // delivery-status part names the original in X-Original-Message-ID too.
+      name: "gmail-permanent.txt",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" },
+      messageId: "<9c41e6b2-gmail-sample@club.example.org>",
+    },
+    {
+      // Outlook.com and Microsoft 365: the Exchange form, returning only the headers.
+      name: "outlook-com-permanent.txt",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: "member@example.com", action: "failed", status: "5.2.2" },
+      messageId: "<4e8d2a10-outlook-sample@club.example.org>",
+    },
+  ])("reads the recipient, the outcome and the Message-ID from $name", ({ name, recipient, messageId }) => {
+    expect(parseDeliveryStatusNotification(sample(name))).toEqual({ recipients: [recipient], originalMessageId: messageId });
+  });
+
+  it("names the original from Google's X-Original-Message-ID when the read stopped before the returned message", () => {
+    expect(parseDeliveryStatusNotification(sample("gmail-returned-message-cut-off.txt"))?.originalMessageId).toBe(
+      "<9c41e6b2-gmail-sample@club.example.org>",
+    );
+  });
+
+  it("prefers the returned message's own Message-ID over the X-Original-Message-ID field", () => {
+    const raw = sample("gmail-permanent.txt").replace(
+      "X-Original-Message-ID: <9c41e6b2-gmail-sample@club.example.org>",
+      "X-Original-Message-ID: <other-id@club.example.org>",
+    );
+    expect(parseDeliveryStatusNotification(raw)?.originalMessageId).toBe("<9c41e6b2-gmail-sample@club.example.org>");
+  });
+
+  it("does not read an X-Original-Message-ID the read cut off part-way", () => {
+    const full = sample("gmail-returned-message-cut-off.txt");
+    const cut = full.slice(0, full.indexOf("X-Original-Message-ID: <9c41e6b2") + "X-Original-Message-ID: <9c41e6b2-gm".length);
+    expect(parseDeliveryStatusNotification(cut)?.originalMessageId ?? null).toBeNull();
+  });
+
+  it("reads X-Original-Message-ID only from the per-message fields, not a recipient's", () => {
+    const raw = sample("no-returned-message.txt").replace(
+      /Final-Recipient:/,
+      "X-Original-Message-ID: <recipient-block-id@club.example.org>\nFinal-Recipient:",
+    );
+    expect(parseDeliveryStatusNotification(raw)?.originalMessageId).toBeNull();
+  });
+});
+
 describe("parseDeliveryStatusNotification on mail that is not a bounce, or is broken", () => {
   it("is null for an auto-reply, whatever bounce-like words its text carries", () => {
     expect(parseDeliveryStatusNotification(sample("auto-reply.txt"))).toBeNull();

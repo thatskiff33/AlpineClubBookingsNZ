@@ -290,7 +290,7 @@ kinds stay as they were either way:
 | `OtherLodge` | Partner lodge booking officer contact | While partner lodge registry / historical booking reference is needed | Keep |
 | `ServerNzSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `MirotalkSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
-| `BounceMailboxSettings` | Club configuration (the bounce mailbox's server and user name), a count of messages there that were not bounce reports (the number only), and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
+| `BounceMailboxSettings` | Club configuration (the bounce mailbox's server and user name, and for a Google or Microsoft mailbox the sign-in method and the club's OAuth app id, #5518), a count of messages there that were not bounce reports (the number only), and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `LodgeSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `EmailMessageSetting` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `PrivacyHostingSettings` | Hosting disclosure and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |

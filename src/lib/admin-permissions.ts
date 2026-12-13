@@ -16,6 +16,7 @@ import {
   type AdminMenuDestination,
 } from "@/lib/admin-hubs";
 import { isHubRootLanding, pageOwnsPath } from "@/lib/admin-hubs/define";
+import { BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
 } from "@/lib/admin-hubs/security-map";
@@ -167,6 +168,8 @@ export const ADMIN_ROUTE_MAP: ReadonlyArray<
 const EDIT_ON_GET_PREFIXES = [
   "/api/admin/xero/callback",
   "/api/admin/xero/connect",
+  // #5518: where Google or Microsoft returns a bounce mailbox sign-in; it stores its secrets.
+  BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
 ] as const;
 
 const SPECIAL_ROUTE_AREA_PATTERNS: Array<{

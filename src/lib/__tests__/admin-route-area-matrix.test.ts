@@ -311,6 +311,8 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/display/templates": "lodge",
   "/api/admin/display/templates/[id]": "lodge",
   "/api/admin/email-bounce-mailbox": "support",
+  "/api/admin/email-bounce-mailbox/sign-in": "support",
+  "/api/admin/email-bounce-mailbox/sign-in/callback": "support",
   "/api/admin/email-failures/[id]/reissue-token": "support",
   "/api/admin/email-failures/[id]/retry": "support",
   "/api/admin/email-failures/[id]/review": "support",
