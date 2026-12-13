@@ -2330,12 +2330,34 @@ export function auditUxFlowMap(files) {
     problems.push(`${mapPath}: ${countWords(source)} words exceeds its ${budgetRow[1]}-word ceiling.`);
   }
   // A route in a list or an unrelated paragraph is not a screen section.
-  const screens = new Set([...visibleText(source).matchAll(
-    /^### [^\n]+\n(?:(?!^###? ).)*?^Screen: `\/admin\/([^`]+)`\./gms,
-  )].map((match) => match[1]));
+  // Since #4813 a screen gives its hub address (`/admin/membership/members`),
+  // so an area is covered by a screen at `/admin/<area>`, or at
+  // `/admin/<prefix>/<area>[/…]` where `/admin/<prefix>` is the landing screen
+  // of the same `## ` group; and when its matrix row names a hub, only inside
+  // that hub's `## Admin: <hub>` group. Any other segment of a longer path
+  // (`/admin/settings/modules` for `settings`) covers nothing;
+  // coverage-matrix-areas.test.ts pins each area's exact hub address.
+  const covered = new Map();
+  for (const group of visibleText(source).split(/^(?=## )/m)) {
+    const heading = /^## (?:Admin: )?([^\n]+)/.exec(group)?.[1]?.trim() ?? "";
+    const paths = [...group.matchAll(
+      /^### [^\n]+\n(?:(?!^###? ).)*?^Screen: `\/admin\/([^`]+)`\./gms,
+    )].map((match) => match[1].split("/"));
+    const landings = new Set(paths.filter((segments) => segments.length === 1).map(([only]) => only));
+    for (const segments of paths) {
+      const area = segments.length === 1 ? segments[0]
+        : landings.has(segments[0]) ? segments[1]
+          : undefined;
+      if (!area) continue;
+      if (!covered.has(area)) covered.set(area, new Set());
+      covered.get(area).add(heading);
+    }
+  }
   for (const match of visibleText(files.get("docs/COVERAGE_MATRIX.md") ?? "")
-    .matchAll(/^\| `([^`]+)` \|/gm)) {
-    if (!screens.has(match[1])) {
+    .matchAll(/^\| `([^`]+)` \|(?:[^|\n]*\|){1}(?: ([^|\n]+?) \|)?/gm)) {
+    const groups = covered.get(match[1]);
+    const hub = match[2]?.trim();
+    if (!groups || (hub && !groups.has(hub))) {
       problems.push(`${mapPath}: /admin/${match[1]} needs a screen section (COVERAGE_MATRIX.md).`);
     }
   }

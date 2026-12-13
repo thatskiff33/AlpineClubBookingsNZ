@@ -143,8 +143,7 @@ DB, which the empty-target guard prevents.
   deliberate — auto-tolerating "seed-looking" rows would require inferring
   seed-ness and risks silently orphaning real data. The abort log enumerates
   the affected entities (e.g. `induction-template "Alpine Club Induction/2"`)
-  and the documented fallback is the interactive import (Admin → Setup &
-  Configuration → Export & Import), where a human resolves the renames.
+  and the documented fallback is the interactive import (Admin → Club settings → Export & Import), where a human resolves the renames.
 - **Concurrency — probe re-run under the apply lock; marker is transactional.**
   The boot probe races concurrent writers (multi-replica blue/green boots, or
   an interactive import at the same instant). The SAME probe is therefore

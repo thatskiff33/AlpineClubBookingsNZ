@@ -8,10 +8,9 @@ The bed inventory for a lodge: the rooms it has, the beds in each room, the
 bed types (single, bunk, double), and the **allocation preferences** that decide
 how guests are fitted into them. This inventory is what the club's bookable
 capacity is summed from, and it is what the Bed Allocation board hands guests to.
-Find it at `/admin/rooms-beds`. It has **no direct sidebar entry** — rooms and
-beds are lodge-scoped (ADR-005), so you reach this page from the **lodge
-configuration hub**'s **Rooms & Beds** card (**Admin → Setup & Configuration →
-Lodges →** a lodge **→ Rooms & Beds**), which opens it already filtered to that
+Find it at **Admin → Lodge → Rooms & Beds** (`/admin/lodge-ops/rooms-beds`). Rooms
+and beds are lodge-scoped (ADR-005): the menu opens it on the club's first
+lodge, and the **lodge configuration hub**'s **Rooms & Beds** card (**Admin → Lodge → Lodges →** a lodge **→ Rooms & Beds**), which opens it already filtered to that
 lodge. There is also a **← Bookings Setup** back-link at the top, because rooms
 and beds are the physical side of booking setup.
 
@@ -34,7 +33,7 @@ sees it read-only. The page appears only when the `bedAllocation` module is on.
 ### Open Rooms & Beds for a lodge
 
 1. From the lodge configuration hub, open a lodge and click its **Rooms & Beds**
-   card (or go to `/admin/rooms-beds`). The header shows three badges — the room
+   card (or go to `/admin/lodge-ops/rooms-beds`). The header shows three badges — the room
    count, a **beds** badge (the sum of the lodge's active beds, its physical
    inventory), and a **Capacity** badge. The two are **distinct quantities**: the
    beds badge is how many beds are installed, while **Capacity** is the *resolved*
@@ -157,9 +156,9 @@ The shipped preference order, and what each one means, is in
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Rooms & Beds in the sidebar | It has no direct sidebar entry (lodge-scoped) | Open **Lodges → [a lodge] → Rooms & Beds**, from **Bookings Setup**, or go to `/admin/rooms-beds` |
+| I can't find Rooms & Beds in the admin menu | It is a page of the **Lodge** hub, listed there only while the `bedAllocation` module is on | Open **Admin → Lodge → Rooms & Beds**, a lodge's **Rooms & Beds** card under **Lodges → [a lodge]**, or **Bookings Setup**; or go to `/admin/lodge-ops/rooms-beds` |
 | The whole page is read-only | Your admin role has bookings view but not edit | Ask a full admin for **bookings edit** access (rooms/beds use the bed-allocation APIs) |
-| The page 404s / is missing | The `bedAllocation` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The page 404s / is missing | The `bedAllocation` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | Capacity looks too low/high | A room or bed is inactive, or a double/bunk is counted differently than expected | Check each room's and bed's **Active** state and bed types against the [capacity model](../CAPACITY_MODEL.md) |
 | Capacity is **lower than the beds badge**, and the page warns "Sleeping capacity capped below the installed beds" | The lodge's configured capacity ceiling is below the active bed count, so Capacity = the ceiling (`capped_beds`). The surplus beds stay allocatable but cannot be booked into | Intended? Leave it. To lift the cap, raise or clear the lodge's capacity on the **lodge configuration page** ([Lodges](lodges.md)) — see [the capacity model](../CAPACITY_MODEL.md#two-distinct-quantities) |
 | Capacity is **lower than the capacity I set on the lodge**, and no cap warning is shown | The configured capacity is **above** the active bed count, so the beds are what bind. This is allowed and deliberate: capacity is the lower of the two | Activate more beds here to raise the effective capacity, up to the configured number. Do **not** lower the lodge's capacity to match the beds to make the figures agree: the surplus is what the lodge's partner-shared double-bed spots are measured against, so that removes them. What the capacity field says as you type, and why, is in [the capacity model](../CAPACITY_MODEL.md#admin-surface) |

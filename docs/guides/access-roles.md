@@ -6,9 +6,8 @@ Audience: Operator
 
 Where you define the **custom admin roles** your club can hand out — each role a
 named bundle of permissions across the admin areas. Assigning a role to a member
-(from **Admin → Members**) is what gives them their admin access; this page
-decides what each role can see and do. Find it at **Admin → Setup &
-Configuration → Access Roles** (`/admin/access-roles`).
+(from **Admin → Members → Members**) is what gives them their admin access; this page
+decides what each role can see and do. Find it at **Admin → Club settings → Access Roles** (`/admin/settings/access-roles`).
 
 Only **Full Admins** see this sidebar entry and can reach the page. Editing a
 role takes effect for every member holding it on their next request. See
@@ -27,7 +26,7 @@ underlying model.
 
 ### Create or edit a role
 
-1. Go to **Admin → Setup & Configuration → Access Roles**. Each custom role
+1. Go to **Admin → Club settings → Access Roles**. Each custom role
    shows its name, description, permission summary, and how many members hold it.
 
    ![Access Roles page listing custom roles with their permission matrix and member counts, plus the protected system roles](../images/admin/admin-access-roles.png)
@@ -37,7 +36,7 @@ underlying model.
    in the permission grid.
 3. Save. To remove a role, use the delete action — a role still assigned to
    members can't be removed until those members are moved off it.
-4. Assign the role to people on **Admin → Members**; this page only defines it.
+4. Assign the role to people on **Admin → Members → Members**; this page only defines it.
 
 ### Preview admin as a role
 
@@ -150,7 +149,7 @@ dashboard's Lodge Kiosk card.
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | No Access Roles entry in the sidebar | You are not a Full Admin | Only Full Admins can manage roles; ask one |
-| A page is missing from the sidebar | It belongs to a menu your roles don't give you | Search with Ctrl K, or pick another menu at the top of the sidebar if you have one |
+| A page is missing from the admin menu | It belongs to a menu your roles don't give you | Search with Ctrl K, or pick another menu at the top of the sidebar if you have one |
 | A role won't delete | Members still hold it | Reassign those members first, then delete |
 | A member still can't reach an area | Their role's level for it is None/View, or the change hasn't taken effect | Adjust the role; changes apply on the member's next request |
 | A system role can't be edited | It is a protected built-in role | Create a custom role instead |

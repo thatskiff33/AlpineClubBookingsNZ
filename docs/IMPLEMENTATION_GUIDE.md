@@ -46,8 +46,8 @@ for installing it).
 
 Club configuration lives in the database, not in a file. After the first
 migrate and seed (section 4), sign in and set the club's identity, beds and age
-tiers at `/admin/setup` and its linked editors. Set nightly rates at
-`/admin/seasons`.
+tiers at `/admin/settings/setup` and its linked editors. Set nightly rates at
+`/admin/rules/seasons`.
 [`CONFIGURATION.md`](../CONFIGURATION.md#club-config) is the reference for what
 each layer controls.
 
@@ -55,7 +55,7 @@ each layer controls.
 such as a host-run seed or `pnpm run dev`. On the Docker path in section 4 the
 app container holds no `config/` folder, so the seed run inside it fills in
 placeholder values ("Example Mountain Club", 20 beds, default rates). Check
-each one from `/admin/setup` (rates are edited at `/admin/seasons`) and correct
+each one from `/admin/settings/setup` (rates are edited at `/admin/rules/seasons`) and correct
 it before opening bookings.
 
 Keep all money values in cents. Keep booking dates as New Zealand date-only
@@ -65,7 +65,7 @@ The seeded starter pages (privacy policy, booking terms, FAQ) are fully generic
 and token-driven — they carry no club-specific name or geography, filling in your
 club and lodge automatically via `{{club-name}}` / `{{lodge-name}}` /
 `{{lodge-capacity}}` (#1945). A guard test keeps club-specific names out of the
-seeded content; edit the rendered pages under Admin > Site Contents after setup.
+seeded content; edit the rendered pages under Admin > Website > Page Content after setup.
 
 For a guided config pass, run:
 
@@ -76,18 +76,17 @@ pnpm run setup:wizard
 Run it against the migrated database from section 4. The wizard writes the same
 settings rows as the admin editors (identity, time zone, capacity and age
 tiers), writes no files and does not set rates. Before the database is migrated
-it writes nothing and points you at `/admin/setup`. Keep provider keys, OAuth
+it writes nothing and points you at `/admin/settings/setup`. Keep provider keys, OAuth
 secrets, SMTP credentials, and deployment secrets in environment variables, your
 deployment secret store, or the in-app integration wizards.
 
 After the first administrator can sign in, the club name, short name, and
-hut-leader label can also be overridden at runtime from Admin > Appearance >
-Club Identity — cross-linked from Admin > Setup > Foundations Setup as "Club
+hut-leader label can also be overridden at runtime from Admin > Website > Club Identity — cross-linked from Admin > Club settings > Foundations Setup as "Club
 Identity". A blank field falls back to the configured default, and the change
 reaches the public site and emails within a few seconds.
 
 Configure public website colours, fonts, and the logo from the admin
-`/admin/site-style` wizard after the first administrator can sign in. The public
+`/admin/website/site-style` wizard after the first administrator can sign in. The public
 website shows a neutral setup holding page until that wizard is finished. The
 logo is stored in the database as a validated image data URL, so it survives
 container rebuilds without a writable upload volume.
@@ -133,14 +132,14 @@ External integrations can stay disabled or use test/demo credentials while you
 bring up the core app.
 
 After migrations and seed data run, admins activate or deactivate optional
-modules at `/admin/modules`. Which modules exist, what each one enables and
+modules at `/admin/settings/modules`. Which modules exist, what each one enables and
 whether it ships on or off is listed once, in
 [`docs/guides/modules.md` → Settings reference](guides/modules.md#settings-reference);
 capability modules that need deploy-time setup (credentials, hardware, bed
 inventory) ship off, general-purpose modules ship on, and each row names what
 a module needs before it is useful.
 
-Internet Banking payment policy is configured at `/admin/internet-banking`.
+Internet Banking payment policy is configured at `/admin/finance/internet-banking`.
 The default policy preserves the historical behavior: Internet Banking bookings
 do not hold beds and there is no minimum lead time before check-in. Admins can
 switch on bed-slot holding, set the hold duration, and set a minimum
@@ -149,7 +148,7 @@ holds after expiry by cancelling the booking, marking the pending payment
 failed, and queueing Xero invoice-clearing credit-note work.
 
 Member-facing booking, payment-link, cancellation/refund appeal, and group
-booking payment copy is configured at `/admin/booking-messages` under
+booking payment copy is configured at `/admin/messages/booking-messages` under
 Notifications & Email. These messages are plain text with audited changes and
 support the documented merge fields; audited email templates stay in the Email
 Messages editor.
@@ -191,7 +190,7 @@ or production databases.
 Do not start a development server in a shared, staging, or production checkout
 unless you own that environment and intend to expose it.
 
-After signing in with the seeded administrator, open `/admin/setup` to finish
+After signing in with the seeded administrator, open `/admin/settings/setup` to finish
 the readiness checklist, run explicit provider tests, connect Xero, and review
 booking, membership cancellation, rate, and mapping settings.
 
@@ -202,9 +201,9 @@ registered there and can be previewed before go-live. Keep transactional member
 emails enabled unless your club has a replacement operational process.
 
 For Xero-backed deployments, complete the operational Xero mappings before
-using membership cancellation in production. In `/admin/xero`, set the
+using membership cancellation in production. In `/admin/finance/xero`, set the
 `membershipCancellationCredit` account/item mapping and configure the cancelled
-member contact groups under `/admin/setup`. The same screen offers a
+member contact groups under `/admin/settings/setup`. The same screen offers a
 **Goodwill & Write-Offs** expense account (#2717): credit an admin granted and a
 member then spent on a booking posts there, so the accounts show what the club
 billed and what it chose not to collect rather than netting the two together.
@@ -237,13 +236,13 @@ remove Xero contacts.
 Member cancellation is a member-initiated workflow from the profile page.
 Login-capable adults included by another member must confirm their own
 inclusion before admin review. Admins review confirmed participants under
-`/admin/membership-cancellations`; approval cancels the local membership while
+`/admin/membership/membership-cancellations`; approval cancels the local membership while
 preserving booking, payment, Xero, and audit history.
 
 Archive and hard delete are separate admin lifecycle policies on the member
 detail page. Archive is for already-cancelled members and keeps the member row
 for historical reporting while hiding it from default operational views. Archive
-requests are reviewed under `/admin/membership-cancellations` alongside the
+requests are reviewed under `/admin/membership/membership-cancellations` alongside the
 cancellation review queue and require a different admin for approval. Hard
 delete is only for records added in error: it requires a clean dependency check,
 a reason, second-admin approval, and a retained request snapshot before the row

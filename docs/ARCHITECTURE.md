@@ -1142,6 +1142,10 @@ captures without re-entering the normal booking-confirmation path.
 
 ### Admin/member layer
 
+Admin pages live under ten hubs, defined once in the hub registry; [Admin and
+Lodge](#admin-and-lodge) says how to register a page, and how the menu-role and
+role-preview cookies change what an officer sees without granting access.
+
 `/admin/stuck-states` is the consolidated operator queue for cross-domain
 recovery visibility. `src/lib/stuck-state-dashboard.ts` aggregates local
 payment recovery, operational Xero, email deliverability, waitlist,
@@ -3073,6 +3077,26 @@ had its own route-map prefix, name that prefix in the parity census's
 area, or a reviewed narrower one; the registry suite fails any code that still
 links the old URL.
 
+Two cookies change what an officer sees in admin, and neither ever grants
+access. Both are inert while `ADMIN_HUBS_LIVE` is off: their routes answer 404
+before authentication.
+
+- **Menu role** (C14 #4811, `src/lib/admin-menu-role.ts`). The
+  `admin-menu-role` cookie holds the one role whose hubs the sidebar lists for
+  an officer who is not a Full Admin; no cookie means all the officer's roles,
+  and a Full Admin's cookie is ignored (`resolveAdminMenu` gives them every
+  hub). HttpOnly, SameSite=Lax, Path=/admin, Secure in production, no Max-Age,
+  and sign-out leaves it. Only `POST /api/admin/menu-role` sets or clears it,
+  for any admin, and only to a role they hold. `src/app/(admin)/layout.tsx`
+  reads it through `resolveAdminMenu`; a value that is not a held role means
+  all roles. It is a menu preference only:
+  `admin-menu-role-guard-census.test.ts` fails if a permission guard's imports
+  reach the module.
+- **Role preview** (C15 #4812, `src/lib/admin-preview.ts`). The
+  `admin-preview-role` cookie lets a Full Admin view admin as one role, view
+  only; see [Role preview](#role-preview-c15-4812) and
+  [`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
+
 When you add a `/api/admin/**` route, update **both** hand-written halves: the
 permission-area map in `src/lib/admin-permissions.ts` (`ROUTE_AREA_PREFIXES`,
 or `SPECIAL_ROUTE_AREA_PATTERNS` when the route needs a different area than its
@@ -4056,7 +4080,7 @@ rule result.
   expected origin data before mutating local state.
 - Google Analytics is optional and privacy-gated (#2573). Three things gate the
   tag, and the club controls the third: the Analytics module must be on, a valid
-  GA4 measurement id must be saved in the database (Admin → Integrations →
+  GA4 measurement id must be saved in the database (Admin → Club settings → Integrations →
   Google Analytics — the environment variable was removed from runtime, with no
   fallback), and the route must be analytics-eligible. With the consent banner
   enabled — the default and the recommended option — the visitor must also have

@@ -6,14 +6,15 @@ Audience: Operator
 
 The admin landing page: a set of **attention cards** for work that needs a
 decision, headline **stat cards** for the club's numbers, a **Recent Bookings**
-list, and **Quick Actions** shortcuts. Find it at **Admin → Admin Dashboard**
+list, and **Quick Actions** shortcuts. Find it at **Admin → Home → Admin Dashboard**
 (`/admin/dashboard`).
 
 Everything on the dashboard is a link into the area that owns the detail — the
-dashboard never edits anything itself. The attention cards and the sidebar's
-**Needs Attention** section are two views of one list of officer work queues
+dashboard never edits anything itself. The attention cards and the count on each
+hub in the admin menu are two views of one list of officer work queues
 (see [`ARCHITECTURE.md`](../ARCHITECTURE.md) → Needs Attention / badges): for
-the same admin they show the same queues with the same numbers. A queue appears
+the same admin they show the same queues with the same numbers, and **Home**'s
+count is the sum of them all. A queue appears
 only while it has something pending and only to an admin who can open its
 page with its module turned on, and it disappears once the queue is clear, so
 it never implies work that isn't there.
@@ -30,7 +31,7 @@ it never implies work that isn't there.
 
 ### Read the dashboard
 
-1. Go to **Admin → Admin Dashboard**.
+1. Go to **Admin → Home → Admin Dashboard**.
 
    ![Admin dashboard showing attention cards, the officer cards, the members and net-collected stat cards, recent bookings, and quick-action shortcuts](../images/admin/admin-dashboard.png)
 
@@ -101,9 +102,9 @@ If a queue's number could not be read, the dashboard says so above the cards
 ("Couldn't load counts for …", naming the queue) instead of hiding the card as
 if the queue were empty. Reload the page to try again.
 
-### How the sidebar keeps its numbers current
+### How the admin menu keeps its numbers current
 
-The sidebar loads its Needs Attention numbers when you open the admin area and
+The admin menu loads its hub counts when you open the admin area and
 again whenever you move to another admin page, come back to the browser window
 or tab, or finish a decision on a queue page (approving a request, closing a
 task and so on). If they cannot be loaded it shows **Couldn't load counts**
