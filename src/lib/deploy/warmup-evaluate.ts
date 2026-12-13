@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { WarmupRouteResult } from "@/lib/deploy/warmup-run";
 
 /**
@@ -339,7 +340,7 @@ export function evaluateWarmup({
       // the cutover proceeds — but the button no longer opens the page the club
       // chose, and only an admin can re-point it.
       warnings.push(
-        `${result.route.path} is this club's configured Book Now target and was unpublished between discovery and warming. The 404 is correct and does not block the cutover, but the Book Now button has fallen back to the member booking flow — re-point or re-publish it in Admin > Page Content.`,
+        `${result.route.path} is this club's configured Book Now target and was unpublished between discovery and warming. The 404 is correct and does not block the cutover, but the Book Now button has fallen back to the member booking flow — re-point or re-publish it in ${adminMenuPath("page-content")}.`,
       );
       continue;
     }

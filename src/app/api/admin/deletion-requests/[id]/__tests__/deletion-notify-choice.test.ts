@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * The environment's zone, PINNED (#3567 review). `TZ` is stubbed to it around
@@ -1428,8 +1429,8 @@ describe("#2623 T1: the Xero fence is asked BEFORE anything irreversible", () =>
     // remedy, instead of leaving the operator to work out which of the member's
     // Xero operations refused and where to clear it.
     expect(body.xeroOperationId).toBe("xero-op-running");
-    expect(body.remedy).toContain("Admin → Xero → Operations");
-    expect(body.error).toContain("Admin → Xero → Operations");
+    expect(body.remedy).toContain(adminMenuPath("xero", { within: ["Xero Operations"] }));
+    expect(body.error).toContain(adminMenuPath("xero", { within: ["Xero Operations"] }));
 
     // The whole point: this used to be discovered inside the anonymisation
     // transaction, AFTER the loop below had cancelled both bookings for a

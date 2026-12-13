@@ -9,6 +9,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
+import { QueueCountBadge } from "@/components/admin/queue-count-badge";
 import { Card, CardContent } from "@/components/ui/card";
 import type { FeatureFlags } from "@/config/schema";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
@@ -130,13 +131,12 @@ export function AdminWorkQueueCards(
                   <p className={`font-medium ${tone.text}`}>{title}</p>
                   <p className={`text-sm ${tone.text} mt-1`}>{description}</p>
                 </div>
-                <span
+                <QueueCountBadge
+                  queueCount={{ count, danger: queue.tone === "danger" }}
+                  variant="plain"
                   className={`text-lg font-semibold ${tone.text}`}
-                  aria-label={`${count} waiting`}
                   data-testid="admin-work-queue-count"
-                >
-                  {count}
-                </span>
+                />
               </CardContent>
             </Card>
           </Link>

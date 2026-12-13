@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 // Route-level gating for the admin member-email choice on member-lifecycle
 // review (#1788): `notifyMember` (absent = notify, false = suppress) is parsed
@@ -18,7 +19,8 @@ vi.mock("@/lib/member-lifecycle-actions", () => ({
   // Real-enough stub for the route's `instanceof` branch (not exercised here).
   MemberLifecycleActionError: class MemberLifecycleActionError extends Error {},
 }));
-vi.mock("@/lib/xero-contact-create-recovery", () => {
+vi.mock("@/lib/xero-contact-create-recovery", async () => {
+  const { adminMenuPath } = await import("@/lib/admin-menu-path");
   class XeroContactCreateBlocksDeletionError extends Error {
     readonly code = "XERO_CONTACT_CREATE_BLOCKS_DELETION";
     readonly statusCode = 409;
@@ -38,7 +40,7 @@ vi.mock("@/lib/xero-contact-create-recovery", () => {
     // #2623 T7: the route names the refusing operation and where its remedy
     // lives, so the response carries this text beside the operation id.
     XERO_CONTACT_OPERATION_RESOLVE_REMEDY:
-      "Open Admin → Xero → Operations, find the member's open CONTACT operation.",
+      `Open ${adminMenuPath("xero", { within: ["Xero Operations"] })}, find the member's open CONTACT operation.`,
     XeroContactCreateBlocksDeletionError,
   };
 });
@@ -127,7 +129,7 @@ describe("PATCH /api/admin/member-lifecycle-action-requests/[requestId] notify c
       error:
         "Member deletion was not completed because a Xero contact change is still in progress or awaiting recovery. Resolve that Xero operation, then retry the remaining deletion cleanup.",
       xeroOperationId: "operation-blocking",
-      remedy: "Open Admin → Xero → Operations, find the member's open CONTACT operation.",
+      remedy: `Open ${adminMenuPath("xero", { within: ["Xero Operations"] })}, find the member's open CONTACT operation.`,
     });
   });
 });

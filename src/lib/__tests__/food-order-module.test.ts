@@ -13,7 +13,10 @@ import {
   MODULE_DEFINITIONS,
   MODULE_KEYS,
   getEffectiveModuleFlags,
+  resolveModuleDependencies,
 } from "@/config/modules";
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   getRequiredFeaturesForPath,
   isFeatureHrefVisible,
@@ -56,10 +59,12 @@ describe("foodOrders module registration", () => {
   it("tells an admin on the card that the food officer email comes first and nothing is charged", () => {
     const text = [
       MODULE_DEFINITIONS.foodOrders.description,
-      ...MODULE_DEFINITIONS.foodOrders.dependencies,
+      ...resolveModuleDependencies(MODULE_DEFINITIONS.foodOrders, CLUB_FORMAT_TEST, adminMenuPath),
     ].join(" ");
     expect(text).toMatch(/email address/i);
     expect(text).toMatch(/never charged|nothing is charged/i);
+    // The bullet points at the Food Orders page by the menu's own wording.
+    expect(text).toContain(adminMenuPath("food-orders"));
   });
 });
 

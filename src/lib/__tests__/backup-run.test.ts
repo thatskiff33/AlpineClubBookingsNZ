@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -141,7 +142,7 @@ describe("runManagedBackup", () => {
     mocks.runDatabaseBackup.mockResolvedValue({
       success: false,
       skipped: true,
-      reason: "Backups are disabled. Enable them on Admin → Backups.",
+      reason: `Backups are disabled. Enable them on ${adminMenuPath("backups")}.`,
     });
 
     const outcome = await runManagedBackup({ trigger: "scheduled" });

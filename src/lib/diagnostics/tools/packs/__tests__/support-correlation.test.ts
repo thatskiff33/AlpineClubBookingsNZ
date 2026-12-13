@@ -16,6 +16,7 @@
  *     interpolation, a closed window enum, deterministic total ordering, and a row
  *     ceiling that fits the rendered evidence block.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -366,7 +367,7 @@ describe("AID-6A correlation category sets (#2375)", () => {
       );
       // And it must say what to do instead, or the model has only a caveat.
       expect(entry.description, `${entry.id} description`).toContain(
-        "Admin > Audit Log",
+        adminMenuPath("audit-log"),
       );
     }
   });

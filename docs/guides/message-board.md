@@ -19,7 +19,7 @@ targets at chosen members, this is written by members and seen by all of them.
 Nobody targets a board post and nobody tracks who has read it.
 
 A post **stays inside your club unless its author shares it**. When your club
-has an Alpine Central Server connection (Admin → Club settings → Integrations), members may
+has an Alpine Central Server connection (set up at Admin → Club settings → Alpine Central Server Setup), members may
 tick **Share with all clubs** in the composer: the post is sent to the central
 server and appears on every other club's board. Without that connection the
 tickbox is disabled and says so, and every post is club-only.

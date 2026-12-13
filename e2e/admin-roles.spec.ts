@@ -34,6 +34,25 @@ async function expectSettled(page: Page, content: Locator) {
   await expect(page).toHaveTitle(/\S/);
 }
 
+// The first Tab on a staff page reaches "Skip to main content" (ALP-897), and
+// activating it puts keyboard focus on the page's one `main#main-content`, so
+// the next Tab starts in the content and not back in the top bar. Call it once
+// the page has settled (`expectSettled`): after a fresh `goto` the active element
+// is the body, so a single Tab goes to the first focusable element in document
+// order, and a regression (something focusable placed before the link) fails
+// this assertion at its normal timeout rather than being retried past. Tab and
+// Enter on a link are native browser behaviour, so neither waits for hydration.
+// Read-only, so a retry has nothing to undo.
+async function expectSkipLinkReachesMain(page: Page) {
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to main content" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main#main-content")).toBeFocused();
+  await expect(page.locator("#main-content")).toHaveCount(1);
+}
+
 const membersTable = (page: Page) => page.getByRole("table", { name: "Members" });
 const heading = (page: Page, name: string | RegExp) =>
   page.getByRole("heading", { level: 1, name });
@@ -47,6 +66,7 @@ test("read-only admin views every area but cannot write", async ({
   await page.goto(adminHref("members"));
   await expect(page).toHaveURL(adminUrl("members"));
   await expectSettled(page, membersTable(page));
+  await expectSkipLinkReachesMain(page);
   await page.goto(adminHref("bookings"));
   await expect(page).toHaveURL(adminUrl("bookings"));
   await expectSettled(page, heading(page, getAdminPage("bookings").label));
@@ -58,6 +78,7 @@ test("read-only admin views every area but cannot write", async ({
   await page.goto("/finance");
   await expect(page).toHaveURL(/\/finance/);
   await expectSettled(page, heading(page, /finance workspace/));
+  await expectSkipLinkReachesMain(page);
   // In-page fetch so the write carries the browser's full request context.
   // The members route deliberately maps forbidden -> 401 "Unauthorized"
   // (adminGuardOptions.forbiddenResponse override in

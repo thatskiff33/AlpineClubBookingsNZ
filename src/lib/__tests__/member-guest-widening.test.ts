@@ -55,6 +55,7 @@ import {
 import { DEFAULT_MEMBER_GUEST_SETTINGS } from "@/config/club-settings-defaults";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
 import { buildClubModuleSettingsPayload } from "@/lib/module-settings";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -1286,6 +1287,7 @@ describe("the module flag now gates the widening, and says so", () => {
     const dependencies = resolveModuleDependencies(
       MODULE_DEFINITIONS.memberGuests,
       CLUB_FORMAT_TEST,
+      adminMenuPath,
     ).join(" ");
     expect(dependencies).not.toMatch(/not ready to turn on yet/i);
     expect(dependencies).not.toMatch(/arrives in the next update/i);

@@ -29,6 +29,7 @@ import { getDefaultLodgeCapacity } from "@/lib/lodge-capacity";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { CardPaymentsRefusedBanner } from "@/components/admin/card-payments-refused-banner";
 import { ClubSeasonProvider } from "@/components/club-season-provider";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { clubFinancialYearEndMonthForLayout } from "@/lib/financial-year-server";
 
 export default async function AdminLayout({
@@ -112,12 +113,7 @@ export default async function AdminLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
-        <a
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring"
-          href="#main-content"
-        >
-          Skip to main content
-        </a>
+        <SkipToMainLink />
         <NavBar user={user} features={effectiveModules} surface="staff" />
         <HelpWidgetProvider>
         <AdminPreviewFrame matrix={preview ? permissionMatrix : null}>

@@ -3,6 +3,7 @@
  * status, and that an error prints no stored value even when its own message
  * holds one (a database error can echo the query it failed on).
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -60,7 +61,7 @@ describe("data-keys:reencrypt arguments (#4456 PR 2)", () => {
       expect(parseReencryptArgs(argv)).toEqual({
         kind: "error",
         message:
-          "--expect-fingerprint needs the fingerprint Admin → Setup shows: four groups of four hex digits. The value given is not repeated here.",
+          `--expect-fingerprint needs the fingerprint ${adminMenuPath("setup")} shows: four groups of four hex digits. The value given is not repeated here.`,
       });
     }
     // Trimmed, and any case.
@@ -76,7 +77,7 @@ describe("data-keys:reencrypt arguments (#4456 PR 2)", () => {
     await expect(runReencryptCommand([`--expect-fingerprint=${pastedEntry}`], deps)).resolves.toBe(1);
     expect(deps.run).not.toHaveBeenCalled();
     const printed = [...out, ...err].join("\n");
-    expect(printed).toMatch(/--expect-fingerprint needs the fingerprint Admin → Setup shows/);
+    expect(printed).toContain(`--expect-fingerprint needs the fingerprint ${adminMenuPath("setup")} shows`);
     expect(printed).not.toContain(pastedEntry);
     expect(printed).not.toContain(pastedEntry.slice(6));
   });

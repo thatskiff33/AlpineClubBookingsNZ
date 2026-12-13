@@ -30,6 +30,7 @@
  */
 
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import type { DiagnosticsReadiness } from "@/lib/ai-diagnostics-config";
 
 /** What every admitted admin may see. Deliberately small. */
@@ -83,7 +84,7 @@ function whoCanResolve(readiness: DiagnosticsReadiness): string {
   // Written this way BEFORE #2803 merges, so the tri-state cannot arrive and quietly
   // find a falsy test waiting for it.
   if (readiness.moduleEnabled === false) {
-    return "AI Diagnostics is switched off for this club. Someone who can manage Feature modules can turn it on.";
+    return `AI Diagnostics is switched off for this club. Someone who can manage the ${adminPageLabelById("modules")} page can turn it on.`;
   }
   return "AI Diagnostics is not ready yet. Someone with support access can see what is still needed and finish the setup.";
 }

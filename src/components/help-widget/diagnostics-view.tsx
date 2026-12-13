@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Stethoscope } from "lucide-react";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
 import {
   DIAGNOSTICS_WIRE_BOUNDS,
   type DiagnosticsAskRequest,
@@ -189,16 +190,16 @@ export function DiagnosticsView({
       <div className="flex flex-col gap-3 text-sm">
         <p className="font-medium">AI Diagnostics is switched off</p>
         <p className="text-muted-foreground">
-          It cannot answer questions until someone who can manage Feature modules
-          turns it on.
+          It cannot answer questions until someone who can manage the{" "}
+          {adminPageLabelById("modules")} page turns it on.
         </p>
-        {/* Feature modules, NOT /admin/ai-diagnostics: this same PR put that page
+        {/* Modules, NOT /admin/ai-diagnostics: this same PR put that page
             behind the aiDiagnostics feature-route rule, so it 404s exactly when
             this panel is on screen. The contract review (13 Aug 2026) caught the
             first cut linking there — the panel's only call to action was a dead
             end. The budget card already links here for the same reason. */}
         <Link className="underline" href={adminHref("modules")}>
-          Open Feature modules
+          Open {adminPageLabelById("modules")}
         </Link>
       </div>
     );

@@ -5,6 +5,7 @@ import { HelpWidgetPublic } from "@/components/help-widget/help-widget-public";
 import { SiteBanners } from "@/components/site-banners";
 import { WebsiteHeader } from "@/components/website-header";
 import { WebsiteFooter } from "@/components/website-footer";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { loadEmailMessageSettings } from "@/lib/email-message-settings";
 import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
@@ -263,12 +264,7 @@ export async function WebsiteChrome({
           className={`${clubThemeFontVariableClassName} website-theme min-h-screen flex flex-col bg-background text-foreground`}
         >
           {themeStyle}
-          <a
-            className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring"
-            href="#main-content"
-          >
-            Skip to main content
-          </a>
+          <SkipToMainLink />
           <SiteBanners banners={siteBanners} />
           <WebsiteHeader logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />
           <main className="flex-1" id="main-content">
