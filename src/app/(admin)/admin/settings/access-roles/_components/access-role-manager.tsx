@@ -1,4 +1,5 @@
 "use client";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useEffect, useState } from "react";
@@ -367,7 +368,7 @@ export function AccessRoleManager({
             <DialogDescription>
               {editingRole
                 ? "Changes apply to every member holding this role on their next request."
-                : "Create a role with its own permission levels, then assign it from Admin > Members."}
+                : `Create a role with its own permission levels, then assign it from ${adminMenuPath("members")}.`}
             </DialogDescription>
           </DialogHeader>
           {formError && (

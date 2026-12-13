@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { AppProviders } from "@/components/app-providers";
 import { Badge } from "@/components/ui/badge";
 import { NavBar } from "@/components/nav-bar";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { ReportIssueWidget } from "@/components/report-issue-widget";
 import { HelpWidgetProvider } from "@/components/help-widget/help-widget-context";
 import { HelpWidgetAdmin } from "@/components/help-widget/help-widget-admin";
@@ -31,6 +32,7 @@ import {
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
 import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
 import { clubTime } from "@/lib/club-time/server";
+import { loadAdminSidebarMenu } from "@/lib/admin-sidebar-menu";
 
 export default async function FinanceLayout({
   children,
@@ -43,9 +45,11 @@ export default async function FinanceLayout({
   const subject = preview ? previewPermissionInput(preview) : null;
   const effective = subject ?? member;
   const isManager = hasFinanceManagerAccess(effective);
-  // The admin sidebar's role panels (#108): menu display only, filtered item by
-  // item exactly as on /admin; every admin page still runs its own guard.
-  // A preview uses the previewed role's panels and does not add hub links.
+  // The admin sidebar draws exactly the menu /admin draws (#108, C18 #4815):
+  // the hub menu while the hubs are on, by the one rule both layouts share,
+  // and the role panels after a rollback, filtered item by item. Menu display
+  // only: every page still runs its own guard. A preview shows the previewed
+  // role's menu.
   const permissionMatrix = preview ? preview.matrix : getAdminPermissionMatrix(member);
   const showingAsFullAdmin = preview ? false : isFullAdmin(member);
   const actorIsFullAdmin = isFullAdmin(member);
@@ -53,6 +57,7 @@ export default async function FinanceLayout({
   const previewOptions =
     ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview ? (await clubTime()).instantTime(preview.endsAt) : null;
+  const sidebarMenu = await loadAdminSidebarMenu(member, preview ? permissionMatrix : null);
   const [effectiveModules, lodgeCapacity, theme, clubIdentity] = await Promise.all([
     loadEffectiveModuleFlags(),
     getDefaultLodgeCapacity(),
@@ -77,6 +82,7 @@ export default async function FinanceLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
+        <SkipToMainLink />
         <NavBar
           features={effectiveModules}
           user={{
@@ -97,6 +103,7 @@ export default async function FinanceLayout({
           isFullAdmin={showingAsFullAdmin}
           panels={adminNavPanels}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
+          {...sidebarMenu}
         />
         <AdminCommandPalette
           features={effectiveModules}
@@ -104,7 +111,11 @@ export default async function FinanceLayout({
           isFullAdmin={showingAsFullAdmin}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
         />
-        <main className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="reports-print-root min-w-0 flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+        >
           {ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? (
             <AdminPreviewBar
               options={previewOptions}

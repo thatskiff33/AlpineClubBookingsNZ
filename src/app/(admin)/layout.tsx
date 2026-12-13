@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppProviders } from "@/components/app-providers";
 import { guardAdminLayout } from "@/lib/admin-layout-guard";
@@ -15,13 +14,8 @@ import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { getAiAssistantAvailability } from "@/lib/ai-assistant-config";
 import { adminHref } from "@/lib/admin-hubs";
-import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
 import { ADMIN_PREVIEW_LIVE } from "@/lib/admin-preview-release";
-import {
-  ADMIN_MENU_ROLE_COOKIE,
-  hubsForRoleMatrix,
-  resolveAdminMenu,
-} from "@/lib/admin-menu-role";
+import { loadAdminSidebarMenu } from "@/lib/admin-sidebar-menu";
 import { hasAdminAreaAccess } from "@/lib/admin-permissions";
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
 import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
@@ -35,6 +29,7 @@ import { getDefaultLodgeCapacity } from "@/lib/lodge-capacity";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { CardPaymentsRefusedBanner } from "@/components/admin/card-payments-refused-banner";
 import { ClubSeasonProvider } from "@/components/club-season-provider";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { clubFinancialYearEndMonthForLayout } from "@/lib/financial-year-server";
 
 export default async function AdminLayout({
@@ -70,16 +65,12 @@ export default async function AdminLayout({
     area: "content",
     level: "edit",
   });
-  // The cookie is a menu preference. It is not read while hubs are off or
-  // while a preview is showing that role's own hubs, and it is never passed
-  // to the palette, the help widget or a guard.
-  const menu =
-    ADMIN_HUBS_LIVE && !preview
-      ? resolveAdminMenu(
-          member,
-          (await cookies()).get(ADMIN_MENU_ROLE_COOKIE)?.value,
-        )
-      : null;
+  // The sidebar's menu, by the rule the finance workspace shares. The
+  // menu-role cookie it may read is a preference, never passed to a guard.
+  const sidebarMenu = await loadAdminSidebarMenu(
+    member,
+    preview ? permissionMatrix : null,
+  );
   const previewOptions =
     ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview
@@ -122,12 +113,7 @@ export default async function AdminLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
-        <a
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring"
-          href="#main-content"
-        >
-          Skip to main content
-        </a>
+        <SkipToMainLink />
         <NavBar user={user} features={effectiveModules} surface="staff" />
         <HelpWidgetProvider>
         <AdminPreviewFrame matrix={preview ? permissionMatrix : null}>
@@ -138,9 +124,7 @@ export default async function AdminLayout({
             isFullAdmin={showingAsFullAdmin}
             panels={adminNavPanels}
             hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
-            menuHubKeys={preview ? hubsForRoleMatrix(permissionMatrix) : menu?.hubKeys}
-            menuRoles={preview ? undefined : menu?.roles}
-            selectedMenuRole={preview ? undefined : menu?.selected}
+            {...sidebarMenu}
           />
           <AdminCommandPalette
             features={effectiveModules}

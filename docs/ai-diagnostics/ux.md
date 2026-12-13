@@ -29,7 +29,7 @@ which points at the page.
 
 ## Switching it on: where your data goes
 
-The AI Diagnostics card on Admin → Modules states, before it can be switched on,
+The AI Diagnostics card on Admin → Club settings → Modules states, before it can be switched on,
 that each question sends excerpts to Anthropic, which may process them outside New Zealand,
 what those excerpts are, and that retention is arranged between the club and
 Anthropic on the club's own account. Ticking the module adds a second tick — "I
@@ -126,7 +126,7 @@ says where the state is produced and what the operator is told to do next.
 
 | # | state | where it comes from | what the operator gets |
 |---|---|---|---|
-| 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to Feature modules. The route's 404 is byte-identical to the feature gate's |
+| 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to the Modules page. The route's 404 is byte-identical to the feature gate's |
 | 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — someone with support access can add the key. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
 | 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed |
 | 4 | detailed readiness permission denied | `readinessForAdmin` | the coarse tier plus "who can resolve this" — never a blocker list with fields blanked |

@@ -174,7 +174,7 @@ because once two members' bookings sit under one organisation nothing records
 which booking belonged to which.
 
 **If you cannot confirm a group, split it.** Open the member row the census names
-— the id in the first column is its `/admin/members/<id>` page — and correct that
+— the id in the first column is its `/admin/membership/members/<id>` page — and correct that
 school's name so the two no longer fold to the same thing: the campus, the town,
 the trust, whatever actually tells them apart. Then run the census again. The two
 rows now fold differently, the group is gone, and the backfill gives each school
@@ -296,9 +296,9 @@ the census output above.
 
 Then start the new release and look at two screens with your own eyes:
 
-- **Admin → Bookings.** A school's booking names the school. There is no
+- **Admin → Bookings → Bookings.** A school's booking names the school. There is no
   surnameless person in the list any more.
-- **Admin → Members.** The old school rows are still there as historical
+- **Admin → Members → Members.** The old school rows are still there as historical
   non-member contacts — they are what the club's audit history refers to — but
   none of them owns a booking and none of them holds a Xero customer.
 
@@ -382,7 +382,7 @@ the club's data — so this table is the only place the identifiers can be decod
 | `school_backfill_rollback_unreconstructable` from `20260928030000/rollback.sql` | A booking owned by a school has no member to give back — the new release has already created one, or two member rows spell one school and the booking request that would say which owned which is gone. | Stop. This is the point at which the reverse scripts are not a release rollback. Restore the verified backup taken immediately before the migration, with the owner leading. |
 | `school_backfill_rollback_xero_unreconstructable` from `20260928030000/rollback.sql` | A school record holds a Xero customer whose original owner cannot be proved from what is left. Returning it to the wrong member would misattribute a provider identity permanently and invisibly. | Stop, and restore from the backup as above. Do not hand the customer back by hand without checking Xero's own history first. |
 | `NOT READY` from the census, and the listed rows are all `CANNOT TELL` | Neither proof holds for those rows — or both do, which counts the same way. | Go and look at the club's records, then record each one with `--classify` (step 4). If a row genuinely cannot be settled, the cutover waits. |
-| The census prints a group under **ROWS THAT WILL BECOME ONE RECORD** that is two different schools | Two schools share a name after folding. | Split it before the window: record the proved rows first (step 3), then correct one school's name on its `/admin/members/<id>` page so the two no longer fold alike, and re-run the census until the group is gone. Nothing refuses the group for you, and merging them is not reversible. |
+| The census prints a group under **ROWS THAT WILL BECOME ONE RECORD** that is two different schools | Two schools share a name after folding. | Split it before the window: record the proved rows first (step 3), then correct one school's name on its `/admin/membership/members/<id>` page so the two no longer fold alike, and re-run the census until the group is gone. Nothing refuses the group for you, and merging them is not reversible. |
 
 The query behind the second row, for whoever is helping:
 

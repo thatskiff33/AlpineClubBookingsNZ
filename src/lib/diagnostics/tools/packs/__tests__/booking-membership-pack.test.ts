@@ -73,6 +73,7 @@
  * suite. What this file owns of `booking-state.ts` is the registry-level half:
  * permissions, argument shapes, bounds, projections and the two code catalogues.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -3343,7 +3344,7 @@ describe("AID-6B booking/membership pack: the code catalogues (#2376)", () => {
     const awaitingMeaning = BOOKING_GUEST_CONSENT_SUB_STATES.awaiting_target;
     expect(awaitingMeaning).not.toContain("consentExpiresAtUtc");
     expect(awaitingMeaning).toContain("does not return the exact deadline");
-    expect(awaitingMeaning).toContain("Admin > Booking detail");
+    expect(awaitingMeaning).toContain(`the booking's own page (opened from ${adminMenuPath("bookings")})`);
     // The raw five columns, including responder and expiry, must reach the
     // canonical TypeScript discriminator. Removing either makes malformed
     // shapes look valid; the projection tests above exercise that mutation.
@@ -3778,7 +3779,7 @@ describe("AID-6B booking/membership pack: the audit subject maps (#2376)", () =>
       expect(scope, id).toContain("Never report that something did not happen");
       expect(scope, id).toContain("the audit category is OPTIONAL");
       expect(scope, id).toContain("matched by no diagnostics tool anywhere");
-      expect(scope, id).toContain("Admin > Audit Log");
+      expect(scope, id).toContain(adminMenuPath("audit-log"));
     }
     const bookingScope =
       entry(DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID).evidenceScope ?? "";

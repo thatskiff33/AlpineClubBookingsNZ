@@ -64,6 +64,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
 
 import AdminLodgesPage from "@/app/(admin)/admin/lodge-ops/lodges/page";
 import { LodgeDetailsPanel } from "@/components/admin/lodge-details-panel";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 afterEach(() => {
   cleanup();
@@ -127,7 +128,7 @@ describe("Lodges page — address field (E3 #1929)", () => {
     // A created lodge routes to its guided setup wizard.
     await waitFor(() =>
       expect(mocks.routerPush).toHaveBeenCalledWith(
-        "/admin/lodges/new-lodge/setup",
+        servedAdminPathname("/admin/lodges/new-lodge/setup"),
       ),
     );
   });

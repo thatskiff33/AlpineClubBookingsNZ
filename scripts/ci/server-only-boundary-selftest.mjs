@@ -16,13 +16,15 @@
  *
  * That distinction is not academic here. Dragging `@/lib/auth` into the browser
  * layer also drags Prisma's `pg` driver, which fails to resolve `node:util` and
- * friends, so the seeded build reports sixteen errors of which most are
+ * friends, so the seeded build reports dozens of errors, of which most are
  * collateral. A check that only asserted "the build failed" would still pass
  * with Next's server-only rule switched off entirely. So this asserts the
  * SPECIFIC error: Next's server-only message, attributed to EACH protected root
- * itself, with an import trace in the browser layer that names the planted
- * fixture. Remove `import "server-only"` from `src/lib/auth.ts` and the build
- * still fails on `pg` — but that error block disappears and this fails.
+ * itself and pointing at that root's own `import "server-only"` line, with an
+ * import trace in the browser layer that names the planted fixture. Remove
+ * `import "server-only"` from `src/lib/auth.ts` and the build still fails, on
+ * `pg` and on `next/headers` inside `auth.ts` itself — but the server-only
+ * block headed at `auth.ts` disappears and this fails.
  *
  * Two roots are planted, not one, and that is the whole point of #2850's second
  * half. `@/lib/prisma` is the module everybody assumes is protected, and until
@@ -157,13 +159,21 @@ export const MARKED_ROOTS = [
 ];
 
 /**
- * Next's own wording. Quoted rather than matched loosely so a version bump that
- * reworded or dropped the rule fails here instead of passing on a fuzzy match.
- * The "Pages Router" clause is Next's, and is wrong — this is the App Router —
- * but it is what the compiler prints, so it is what this looks for.
+ * Next's own wording: the first sentence of the error, exactly as 16.5.0 prints
+ * it. Quoted rather than matched loosely so a version bump that reworded or
+ * dropped the rule fails here instead of passing on a fuzzy match, which is
+ * what happened at 16.5.0 (#5804). Up to 16.4.6 the sentence ended straight
+ * after `"server-only".` and went on about the Pages Router; 16.5.0 builds it
+ * from the module's name, so `"next/headers"` gets the same sentence and only
+ * the quoted name tells the two apart. That is why the name stays inside the
+ * pinned text rather than being matched on its own.
+ *
+ * 16.5.0 also reports each marker a second time, as `'server-only' cannot be
+ * imported from a Client Component module`. One message is enough, and this
+ * one is the sentence the version before also began with.
  */
 export const BOUNDARY_MESSAGE =
-  'You\'re importing a module that depends on "server-only".';
+  'You\'re importing a module that depends on "server-only" into a React Client Component module.';
 
 /** The browser layer's label in a Turbopack import trace. */
 export const BROWSER_LAYER = "[Client Component Browser]";
@@ -188,7 +198,7 @@ export function stripAnsi(text) {
 /**
  * Split Turbopack's error report into blocks. Each block starts on a line that
  * is just `./path/to/file.ts:LINE:COL`, which is how Turbopack heads every
- * error it reports.
+ * error it reports. `line` is the LINE from that heading.
  */
 export function splitErrorBlocks(output) {
   const lines = stripAnsi(output).split(/\r?\n/);
@@ -198,13 +208,36 @@ export function splitErrorBlocks(output) {
     const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
     if (head) {
       if (current) blocks.push(current);
-      current = { file: head[1], lines: [] };
+      current = { file: head[1], line: Number(head[2]), lines: [] };
       continue;
     }
     if (current) current.lines.push(line);
   }
   if (current) blocks.push(current);
   return blocks;
+}
+
+/**
+ * Does the block's code frame point at the marker statement itself, on the
+ * line its heading names? Turbopack marks the offending line of the frame
+ * with a leading `>`, as `> 11 | import "server-only";`.
+ *
+ * This is what ties the error to THIS root's own marker rather than to
+ * something it imports. The heading alone cannot: were Next ever to report the
+ * boundary at the importing statement instead of the marker, a root whose
+ * marker had been removed would still be named in a block carrying the
+ * message, through the marked modules it imports, and the gate would go green
+ * on exactly the regression it exists to catch.
+ */
+export function pointsAtMarker(block) {
+  return block.lines.some((line) => {
+    const frame = /^>\s*(\d+)\s*\|\s?(.*)$/.exec(line);
+    return (
+      frame !== null &&
+      Number(frame[1]) === block.line &&
+      frame[2].trim() === MARKER_STATEMENT
+    );
+  });
 }
 
 /**
@@ -246,7 +279,17 @@ export function problemsWithSeededBuild({ exitCode, output }) {
       continue;
     }
 
-    const attributed = withMessage.some((block) => {
+    const atMarker = withMessage.filter(pointsAtMarker);
+    if (atMarker.length === 0) {
+      problems.push(
+        `${root} was reported with the server-only boundary message, but not ` +
+          `at its own \`${MARKER_STATEMENT}\` line, so the error does not show ` +
+          "that this root still carries the marker.",
+      );
+      continue;
+    }
+
+    const attributed = atMarker.some((block) => {
       const browserTrace = block.lines.some(
         (line) => line.trim() === `${root} ${BROWSER_LAYER}`,
       );

@@ -60,4 +60,26 @@ describe("recent authentication when officer sign-in is enforced (#4619)", () =>
     expect(anonymous.ok).toBe(false);
     if (!anonymous.ok) expect(anonymous.response.status).toBe(401);
   });
+
+  it("asks for a fresh proof when less than the time an operation needs is left, and says when the proof ends (#5518)", async () => {
+    const signedInAt = Date.now();
+    mockAuth.mockResolvedValue({
+      user: { id: "member-1", lastAuthenticatedAt: signedInAt },
+    });
+    const needs = 4 * 60 * 1000;
+
+    vi.setSystemTime(signedInAt + RECENT_AUTH_WINDOW_MS - needs);
+    const enough = await requireRecentAuth({ minRemainingMs: needs });
+    expect(enough).toMatchObject({ ok: true, proofEndsAtMs: signedInAt + RECENT_AUTH_WINDOW_MS });
+
+    vi.setSystemTime(signedInAt + RECENT_AUTH_WINDOW_MS - needs + 1000);
+    const tooLittle = await requireRecentAuth({ minRemainingMs: needs });
+    expect(tooLittle.ok).toBe(false);
+    if (!tooLittle.ok) {
+      expect(tooLittle.response.status).toBe(403);
+      await expect(tooLittle.response.json()).resolves.toEqual(recentAuthRefusalBody());
+    }
+    // Without the option the same proof still passes: only the operation that asks needs more.
+    expect((await requireRecentAuth()).ok).toBe(true);
+  });
 });

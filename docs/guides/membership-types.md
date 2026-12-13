@@ -9,9 +9,8 @@ The editor for your club's **seasonal membership types** — the policy labels
 that decide, per season, how a member is priced when booking and whether they owe
 an annual subscription. It manages each type's identity, booking and subscription
 behaviour, and allowed age tiers, plus a roll-forward tool to copy seasonal
-assignments into the next season. Find it at **Admin → Setup & Configuration →
-Membership & Members → Membership Types** (`/admin/membership-types`); it has no
-direct sidebar entry — reach it through the [Membership & Members setup
+assignments into the next season. Find it at **Admin → Members → Membership Types** (`/admin/membership/membership-types`); you can also
+reach it through the [Membership & Members setup
 hub](membership-setup.md).
 
 Membership types are **policy records, not access roles** — changing a type never
@@ -119,7 +118,7 @@ change.
 | From season / To season | Roll-forward source and target seasons | current / current+1 | Integer year; must differ |
 
 There are **no price fields here** — nightly rates live in
-[Fees → Hut Fees](fees.md), and joining/annual fees in the Joining and Annual
+[Admin → Fees & booking rules → Fees → Hut fees](fees.md), and joining/annual fees in the Joining and Annual
 sections of [Fees](fees.md). Xero contact-group rules are not edited here either;
 they live on the **Xero member grouping** surface.
 

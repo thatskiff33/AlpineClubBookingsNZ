@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_WARMUP_TOLERANCE,
@@ -337,7 +338,7 @@ describe("evaluateWarmup", () => {
     expect(evaluation.warnings.join(" ")).toContain(
       "fallen back to the member booking flow",
     );
-    expect(evaluation.warnings.join(" ")).toContain("Admin > Page Content");
+    expect(evaluation.warnings.join(" ")).toContain(adminMenuPath("page-content"));
   });
 
   it("surfaces a discovery warning prominently without blocking", () => {

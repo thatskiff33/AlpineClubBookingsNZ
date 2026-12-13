@@ -1,4 +1,5 @@
 "use client";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import {
@@ -1613,9 +1614,8 @@ export default function AdminBedAllocationPage() {
       {/*
         #2937: the editor no longer lives on this board. It is configuration an
         operator revisits rarely, and it now sits beside the rooms and beds it
-        orders guests into, in Bookings Setup -> Rooms & Beds. What stays is the
-        signpost, because this board is where an officer is standing when they
-        notice the ordering is wrong.
+        orders guests into, on the Rooms & Beds page. What stays is the signpost, because
+        this board is where an officer is standing when they notice the ordering is wrong.
 
         The link carries the board's own lodge when it has one (ADR-003), so the
         officer lands where they were looking rather than on whatever Rooms &
@@ -1655,7 +1655,7 @@ export default function AdminBedAllocationPage() {
                   : ROOMS_BEDS_PATH
               }
             >
-              Bookings Setup &rarr; Rooms &amp; Beds
+              {adminMenuPath("rooms-beds")}
             </Link>
             . Changes there apply to the next allocation run on this board.
           </p>

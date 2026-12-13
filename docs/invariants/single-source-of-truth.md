@@ -407,7 +407,7 @@ the page's registry definition, never as a second heading. #4968.
 An officer work queue is defined once, in `ADMIN_WORK_QUEUES`
 (`src/lib/admin-work-queues.ts`), and counted once, in `getAdminPendingCounts`
 (`src/lib/admin-pending-counts.ts`). The admin dashboard's attention cards and
-the sidebar's Needs Attention section render that list and nothing else. #4962.
+the admin menu's count badges read that list and nothing else. #4962.
 
 - **Why one list.** Each surface used to count and link its queues by hand,
   and they drifted: the dashboard missed queues the sidebar showed, and the two

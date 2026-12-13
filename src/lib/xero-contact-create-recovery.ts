@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { POSTAL_ADDRESS_FIELDS, STREET_ADDRESS_FIELDS } from "@/lib/member-address";
@@ -84,9 +85,9 @@ export const XERO_CONTACT_LINK_CHANGED_MESSAGE =
 export const XERO_CONTACT_CREATE_BLOCKS_DELETION_CODE =
   "XERO_CONTACT_CREATE_BLOCKS_DELETION";
 export const XERO_CONTACT_CREATE_BLOCKS_DELETION_MESSAGE =
-  "Member deletion was not completed because a Xero contact change is still in progress or awaiting recovery. Resolve that Xero operation under Admin → Xero → Operations, then retry the remaining deletion cleanup.";
+  `Member deletion was not completed because a Xero contact change is still in progress or awaiting recovery. Resolve that Xero operation under ${adminMenuPath("xero", { within: ["Xero Operations"] })}, then retry the remaining deletion cleanup.`;
 export const XERO_CONTACT_OPERATION_RESOLVE_REMEDY =
-  "Open Admin → Xero → Operations, find the member's open CONTACT operation, and either wait for it to finish or use “Resolve (fixed in Xero)” once the contact is correct in Xero.";
+  `Open ${adminMenuPath("xero", { within: ["Xero Operations"] })}, find the member's open CONTACT operation, and either wait for it to finish or use “Resolve (fixed in Xero)” once the contact is correct in Xero.`;
 export class XeroContactCreateInProgressError extends Error {
   readonly code = XERO_CONTACT_CREATE_IN_PROGRESS_CODE;
   readonly statusCode = 409;

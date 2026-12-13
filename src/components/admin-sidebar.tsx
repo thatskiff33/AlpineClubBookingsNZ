@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
-import { pluralHutLeaderLabel } from "@/config/hut-leader-label";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
+import { adminPageLabel } from "@/lib/admin-menu-path";
 import {
   LayoutDashboard,
   Users,
@@ -63,6 +64,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { QueueCountBadge } from "@/components/admin/queue-count-badge";
 import {
   Sheet,
   SheetContent,
@@ -380,7 +382,7 @@ export function getVisibleAdminNavSections(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   return buildAdminNavSections(clubToday)
     .map((section) => ({
@@ -407,18 +409,6 @@ export function getVisibleAdminNavSections(
         }),
     }))
     .filter((section) => section.items.length > 0);
-}
-
-/**
- * The label an admin page is shown under, for the sidebar and the palette
- * alike, keyed by its registry id: the club's plural hut-leader term on Hut
- * Leaders (#3976), the given label everywhere else.
- */
-export function adminPageLabel(
-  page: { readonly id: string; readonly label: string },
-  { hutLeaderLabel }: { readonly hutLeaderLabel: string },
-): string {
-  return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
 /**
@@ -488,7 +478,7 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
  * The admin feature palette's index (#2092), built from the hub registry (S2
  * #4797), in four parts, each grouped under a hub:
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
- *   print, stub, test, landing or retired page), linked at its `adminHref`,
+ *   print, test, landing or retired page), linked at its `adminHref`,
  *   matched on its registry keywords and its old sidebar section name;
  * - while the hubs switch is on, each landing whose root would open,
  *   at the hub root (`visibleLandings`);
@@ -514,7 +504,7 @@ export function getAdminFeatureSearchIndex(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): AdminFeatureSearchEntry[] {
   if (!permissionMatrix) {
     return [];
@@ -602,7 +592,7 @@ export function getPanelAdminNavSections(
   panelKey: AdminNavPanelKey,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   const showFinanceWorkspace =
     ADMIN_NAV_PANELS[panelKey].financeWorkspace === true &&
@@ -635,7 +625,7 @@ export function getRenderedAdminNavSections(
   badges: AdminNavBadgeMap,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey: AdminNavPanelKey = "admin",
   /**
    * Keep the Needs Attention section even with no badge in it, so it can say
@@ -667,11 +657,14 @@ export function getRenderedAdminNavSections(
     );
 }
 
+// A size under the shared pill's `text-xs`; named so its test can assert it.
+export const LEGACY_BADGE_TEXT_SIZE = "text-[11px]";
+
 function SidebarLinks({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey,
   onNavigate,
 }: {
@@ -823,10 +816,6 @@ function SidebarLinks({
               section.items.map(({ href, label, icon: Icon }) => {
                 const active = href === activeHref;
                 const badgeCount = badges[href];
-                const badgeClasses =
-                  queuesByHref.get(href)?.tone === "danger"
-                    ? "bg-danger text-danger-foreground"
-                    : "bg-warning text-warning-foreground";
 
                 return (
                   <Link
@@ -848,14 +837,14 @@ function SidebarLinks({
                     />
                     <span className="flex-1">{label}</span>
                     {badgeCount != null && badgeCount > 0 && (
-                      <span
-                        className={cn(
-                          "ml-auto inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold",
-                          badgeClasses,
-                        )}
-                      >
-                        {badgeCount > 99 ? "99+" : badgeCount}
-                      </span>
+                      <QueueCountBadge
+                        queueCount={{
+                          count: badgeCount,
+                          danger: queuesByHref.get(href)?.tone === "danger",
+                        }}
+                        variant="pill"
+                        className={LEGACY_BADGE_TEXT_SIZE}
+                      />
                     )}
                   </Link>
                 );
@@ -933,7 +922,7 @@ export function AdminSidebar({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panels = ["admin"],
   menuHubKeys,
   menuRoles,

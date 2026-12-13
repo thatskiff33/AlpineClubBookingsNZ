@@ -2,7 +2,7 @@
  * The plural of the club's hut-leader label (#3976) — the ONE place any screen
  * builds it.
  *
- * The label (`ClubIdentity.hutLeaderLabel`, Admin → Appearance → Identity) is
+ * The label (`ClubIdentity.hutLeaderLabel`, set on the Club Identity page) is
  * meant to be singular — "Hut Leader", "Warden", "Custodian" — and screens used
  * to pluralise it by appending "s". A club that saved "Hut Leaders" then read
  * "Hut Leaderss" in the admin sidebar. This adds no "s" to a label that already
@@ -13,6 +13,9 @@
  * (`club-identity-settings.ts`), because the components that render the plural
  * read the label from `useClubIdentity()` in the browser.
  */
+/** The singular term shown to a club that has not named its hut leaders. */
+export const DEFAULT_HUT_LEADER_LABEL = "Hut Leader";
+
 export function pluralHutLeaderLabel(label: string): string {
   const singular = label.trim();
   return /s$/i.test(singular) ? singular : `${singular}s`;

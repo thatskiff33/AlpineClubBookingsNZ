@@ -9,7 +9,7 @@ and the address/door-code/travel-note that feed booking emails and the public
 site. From here you add a lodge, edit its identity, deactivate it, or open its
 **configuration hub** (rooms/beds, lockers, seasons & rates, and chores as cards,
 plus per-lodge display settings as a section when the `lobbyDisplay` module is on).
-Find it at **Admin → Setup & Configuration → Lodges** (`/admin/lodges`).
+Find it at **Admin → Lodge → Lodges** (`/admin/lodge-ops/lodges`).
 
 Lodges are a **lodge** permission area: lodge view to read, lodge **edit** to add,
 edit, or deactivate. Member-facing screens only change once a **second active
@@ -43,7 +43,7 @@ same **lodge edit** permission as the properties above.
 
 ### Review the lodge properties
 
-1. Go to **Admin → Setup & Configuration → Lodges**. Each lodge shows its name, an
+1. Go to **Admin → Lodge → Lodges**. Each lodge shows its name, an
    **Active/Inactive** badge, and its travel note, with **Configure**, **Edit**,
    and **Deactivate/Activate** actions.
 
@@ -54,7 +54,7 @@ same **lodge edit** permission as the properties above.
 1. Click **Add lodge**, enter a name and a **Capacity** (how many guests the
    lodge can sleep), and save. The capacity is required: a lodge without one
    cannot take a booking. A new lodge lands straight in a guided **setup
-   wizard** (`/admin/lodges/[id]/setup`) with identity pre-filled; every
+   wizard** (`/admin/lodge-ops/lodges/[id]/setup`) with identity pre-filled; every
    remaining step can be skipped and completed later. An admin whose role can
    only view lodges can still step through the wizard with **Skip for now**;
    every field and save is disabled for them.
@@ -76,14 +76,14 @@ same **lodge edit** permission as the properties above.
 
 ### Configure a lodge
 
-1. Click **Configure** to open the lodge's hub (`/admin/lodges/[id]`), which cards
+1. Click **Configure** to open the lodge's hub (`/admin/lodge-ops/lodges/[id]`), which cards
    through to [Rooms & Beds](rooms-beds.md), [Lockers](lockers.md), Seasons &
    Rates (in [Fees](fees.md)), and [Chores](chores.md). The **per-lodge display
    settings** are **not** a hub card — they appear as a separate section on this
    page only when the `lobbyDisplay` module is on (it is **off by default**; enable
-   it under **Admin → Setup → Modules**). See [Lobby Display](display.md).
+   it under **Admin → Club settings → Modules**). See [Lobby Display](display.md).
 2. The **Member roster** card on the same hub opens this lodge's roster name
-   setting (`/admin/lodges/[id]/roster`). Unlike the display section it is
+   setting (`/admin/lodge-ops/lodges/[id]/roster`). Unlike the display section it is
    **always** shown, even while the Member lodge roster module is off, because
    you need to be able to choose how much of a name the roster would show
    before you switch it on. See [Modules](modules.md).
@@ -96,7 +96,7 @@ same **lodge edit** permission as the properties above.
    booking at this lodge give its teachers hut-leader assignments and PIN
    emails. See [Hut Leaders](hut-leaders.md#school-groups).
 
-4. The **Central lodge** card opens `/admin/lodges/[id]/central-lodge`, where you
+4. The **Central lodge** card opens `/admin/lodge-ops/lodges/[id]/central-lodge`, where you
    say which lodge in the Alpine Central Server's registry this one is. The
    central server's public lodge search then asks this site how many beds are
    free there (counts only, night by night, never a guest or a booking — see
@@ -156,7 +156,7 @@ same **lodge edit** permission as the properties above.
 
 **Rates and season dates from the Fees page.** The switch with this name in
 the popup is on by default. While it is on, your lodge's non-member rates and
-season dates are filled from **Admin → Fees** and shown read-only here:
+season dates are filled from **Admin → Fees & booking rules → Fees** and shown read-only here:
 
 - The rates are the **Non-Member** membership type's nightly rates. Each age
   group takes the rate of your built-in age tier of that name (Infant, Child,
@@ -193,7 +193,7 @@ labelled NZD, until you replace them.
 **When upgrading:** the switch starts on for your lodge. For a club in NZD, the rates and dates
 you typed are replaced from the Fees page at the next upload after the
 upgrade (the audit log keeps the values replaced). Check the Non-Member rates
-on **Admin → Fees** first, or turn the switch off if you want to keep typing
+on **Admin → Fees & booking rules → Fees** first, or turn the switch off if you want to keep typing
 them.
 
 Other clubs' lodges have no buttons: each club keeps its own entry up to date
@@ -214,8 +214,7 @@ each stored one as its lodge is next downloaded.
 
 - *"Which lodge is yours is set on the central server…"* — the central server
   has not yet told this site which lodge is its own. That is so until the site
-  is connected and has downloaded at least once: open **Integrations → Alpine
-  Central Server Setup**, connect, and press **Download**. (A club that never
+  is connected and has downloaded at least once: open **Admin → Club settings → Alpine Central Server Setup**, connect, and press **Download**. (A club that never
   connects can no longer change its Other lodges list at all.) It is also what
   an older central server, which does not send the list, leaves you with.
 - *"The central server has no lodge assigned to this site…"* — the server has
@@ -263,7 +262,7 @@ answer; the panel is read-only again until the next download.
 | Cancellation period | Free text, e.g. "14 days" | — | Optional; up to 200 characters |
 | Winter season start date / end date, Summer season start date / end date | The first and last day of each season | — | Optional; a real date, stored and shared as a date with no time, so it is never shifted by time zone. Seasons repeat every year (only the day and month count) and may cross New Year, e.g. summer 1 December to 31 March. A season with no end date runs until the other season starts. The two seasons may not share a day, and a season's start and end must be different days: **Save** says what to change. The Alpine Central Server prices each night of a stay at its season's rates, and shows no price for nights outside both seasons |
 | Non-member rates | What a non-member pays per person per night, in the Alpine Central Server's New Zealand dollars (NZD) incl. GST, whatever your club's own currency: a **Winter** and a **Summer** rate for each age group (Infant, Child, Youth, Adult: each club fills a group from its own nearest age tier). Shown on the central server's public lodge search; nothing is charged from them here | blank | Optional; enter a plain number from 0 to 99,999.99, at most two decimal places (blank means not set, which is different from NZD 0.00). Stored as whole cents and sent to the central server as NZ dollars. Added with server API 2.2 |
-| Rates and season dates from the Fees page | Your own lodge only, and only for a club whose currency is NZD. When on, the non-member rates and season dates come from **Admin → Fees** (see below) and cannot be typed here | on | A switch in the edit popup; it stays on this site and is not shared |
+| Rates and season dates from the Fees page | Your own lodge only, and only for a club whose currency is NZD. When on, the non-member rates and season dates come from **Admin → Fees & booking rules → Fees** (see below) and cannot be typed here | on | A switch in the edit popup; it stays on this site and is not shared |
 | Facilities | Requires a lodge custodian, free wifi, quiet room, drying room, shared kitchen, wheelchair accessible, breakfast / lunch / dinner included, ski workshop area, games room | all off | Yes/no each; *off* means **no**, and existing lodges start with every box off |
 | Amenities | Anything else the lodge offers | none | Up to 50 per lodge; each has a name (up to 120 characters, unique within the lodge ignoring case) and an optional description (up to 1000 characters). Saving replaces the whole list |
 
@@ -293,18 +292,18 @@ list can be hidden by hand (see Troubleshooting).
 | Everything is read-only ("… can view the lodge properties but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | Deactivate warns about dependencies | The lodge still has future bookings, waitlist, hut-leader, or kiosk ties | Review the list; confirm to deactivate anyway (they stay in place) or resolve them first |
 | "At least one lodge must stay active" | You tried to deactivate the only active lodge | Keep one active, or activate another first |
-| Your lodge has no **Edit** button | Your lodge is not yet linked to the central server by its id | Press **Download** under Integrations → Alpine Central Server Setup; the button appears once it is linked |
+| Your lodge has no **Edit** button | Your lodge is not yet linked to the central server by its id | Press **Download** under Admin → Club settings → Alpine Central Server Setup; the button appears once it is linked |
 | A lodge shows **Not found on the Alpine Central Server** | The central server did not list it in the last full download: usually a duplicate left by an earlier rename, or a lodge deleted there before it told clubs about deletions | Check the bookings and requests it shows, then **Hide** takes it off this list and every drop-down (after a confirmation). Those bookings and requests keep it |
 | **Hide** says "Only a lodge marked “Not found on the Alpine Central Server” can be hidden here" | A download matched the lodge to the central server since the page loaded | The list reloads: the lodge is listed again, and nothing was hidden |
 | The Download message says a lodge was "Deleted on the central server, so hidden here" | The central server's administrator deleted it | Nothing to do: it is hidden from lists and drop-downs and kept on the bookings and requests that name it |
 | Member screens don't show a lodge picker | The club has only one active lodge | Expected — pickers appear once a second active lodge exists |
 | Door code/travel note isn't in an email | The lodge's field is blank, or the email template omits the token | Fill the field here; check the [Booking Messages](booking-messages.md)/email template |
-| The Other lodges panel has no **Edit my Lodge** button and says which lodge is yours is set on the central server | The site has not yet downloaded from a central server that names its lodge (not connected, never downloaded, or an older server) | Connect on **Integrations → Alpine Central Server Setup** and press **Download**; the button appears for the lodge the server names |
+| The Other lodges panel has no **Edit my Lodge** button and says which lodge is yours is set on the central server | The site has not yet downloaded from a central server that names its lodge (not connected, never downloaded, or an older server) | Connect on **Admin → Club settings → Alpine Central Server Setup** and press **Download**; the button appears for the lodge the server names |
 | The Other lodges panel says no lodge is assigned to this site | The central server's operator has not mapped a lodge to your site's connection | Ask them to assign your lodge |
 | Saving your lodge is refused with "Only this site's own lodge can be changed here" | The central server's list changed since the page loaded, or a download that ran while you were editing recorded a list that no longer names it | Reload the page; only the lodge(s) the server names for your site can be saved |
 | The panel went read-only after a download, although the server names your lodge | Rare: a sync cut off by a restart overlapped the next one more than 15 minutes later, and the one that finished last carried an older list (the nightly job and the buttons otherwise never run at once) | Nothing to fix: the next download records the current list again |
 | Upload or Download says "Another sync with the Alpine Central Server is running" | The nightly sync, or a press in another window, is running now; after a restart mid-sync the claim clears within 15 minutes | Wait a minute and press again; nothing was sent and nothing is lost |
-| The panel says syncing with the Alpine Central Server is paused and the list may be out of date | The central server is on a different software version from this site, so nothing is sent or received until the two match (an edit you save here stays local until then) | Open **Integrations → Alpine Central Server Setup**, which shows both numbers, and upgrade whichever side is behind; syncing resumes on its own |
+| The panel says syncing with the Alpine Central Server is paused and the list may be out of date | The central server is on a different software version from this site, so nothing is sent or received until the two match (an edit you save here stays local until then) | Open **Admin → Club settings → Alpine Central Server Setup**, which shows both numbers, and upgrade whichever side is behind; syncing resumes on its own |
 
 ## Related links
 

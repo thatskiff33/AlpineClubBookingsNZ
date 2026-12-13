@@ -22,7 +22,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: () => mocks.auth() }));
-vi.mock("next/headers", () => ({ headers: () => mocks.headers() }));
+vi.mock("next/headers", () => ({
+  headers: () => mocks.headers(),
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`redirect:${path}`);

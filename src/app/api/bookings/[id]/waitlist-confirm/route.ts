@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { NextRequest, NextResponse } from "next/server";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -484,7 +485,7 @@ export async function POST(
           outcome: "failure",
           summary: "Zero-dollar waitlist confirm stranded in PAYMENT_PENDING",
           details:
-            "The waitlist offer was consumed and the booking committed to PAYMENT_PENDING, then the zero-dollar PAID claim failed and the compensating release back to WAITLISTED could not run. The booking holds no capacity, has no payment path and has no offer to replay: open it from Admin -> Bookings and press Return to waitlist in the Admin tools card (#2649), or cancel it and ask the member to rejoin.",
+            `The waitlist offer was consumed and the booking committed to PAYMENT_PENDING, then the zero-dollar PAID claim failed and the compensating release back to WAITLISTED could not run. The booking holds no capacity, has no payment path and has no offer to replay: open it from ${adminMenuPath("bookings")} and press Return to waitlist in the Admin tools card (#2649), or cancel it and ask the member to rejoin.`,
           metadata: {
             lodgeId: booking.lodgeId,
             checkIn: booking.checkIn.toISOString(),

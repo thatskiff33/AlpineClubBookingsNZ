@@ -36,6 +36,7 @@
  *   codes and statuses for both audiences.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { bookingOwner } from "@/lib/booking-owner";
 import { ApiError } from "@/lib/api-error";
 // hasIssuedPrimaryXeroInvoice is the same derivation applyPaymentAdjustments
@@ -105,7 +106,7 @@ function buildLockDateCheckFailedMessage(
   }
   switch (reason) {
     case "reconnect_required":
-      return "Could not verify the Xero lock dates because the Xero connection needs re-authorising. Reconnect Xero (Admin → Xero → Setup), then try again.";
+      return `Could not verify the Xero lock dates because the Xero connection needs re-authorising. Reconnect Xero (${adminMenuPath("xero-setup")}), then try again.`;
     case "rate_limited": {
       if (retryAfterSec && retryAfterSec > 0) {
         const hours = Math.max(1, Math.round(retryAfterSec / 3600));

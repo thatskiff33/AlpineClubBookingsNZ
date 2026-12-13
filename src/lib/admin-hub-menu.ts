@@ -19,6 +19,7 @@ import {
 } from "@/lib/admin-hubs";
 import { hubRoot, isHubRootLanding, type AdminHubPage } from "@/lib/admin-hubs/define";
 import { ADMIN_HUBS_LIVE } from "@/lib/admin-hubs/release";
+import type { QueueCount } from "@/lib/admin-queue-count";
 import {
   canOpenAdminPathWithMatrix,
   type AdminPermissionMatrix,
@@ -112,16 +113,11 @@ function queuesForHub(
   return queues.filter((queue) => queuePage(queue, clubToday)?.hub === hubKey);
 }
 
-export interface HubMenuBadge {
-  readonly count: number;
-  readonly danger: boolean;
-}
-
 function badgeFor(
   queues: readonly AdminWorkQueue[],
   counts: AdminPendingCounts,
   withhold: boolean,
-): HubMenuBadge | null {
+): QueueCount | null {
   if (withhold || queues.some((queue) => isAdminWorkQueueUnavailable(queue, counts))) {
     return null;
   }
@@ -143,7 +139,7 @@ export interface HubMenuRow {
   readonly key: string;
   readonly label: string;
   readonly href: string;
-  readonly badge: HubMenuBadge | null;
+  readonly badge: QueueCount | null;
 }
 
 export interface HubMenuModel {
@@ -205,7 +201,7 @@ export function pageQueueBadges(
   counts: AdminPendingCounts,
   features: FeatureFlags,
   matrix: AdminPermissionMatrix | undefined,
-): ReadonlyMap<string, HubMenuBadge> {
+): ReadonlyMap<string, QueueCount> {
   const byPage = new Map<string, AdminWorkQueue[]>();
   for (const queue of visibleQueues(clubToday, features, matrix)) {
     const page = queuePage(queue, clubToday);
@@ -214,7 +210,7 @@ export function pageQueueBadges(
     if (group) group.push(queue);
     else byPage.set(page.id, [queue]);
   }
-  const shown = new Map<string, HubMenuBadge>();
+  const shown = new Map<string, QueueCount>();
   for (const [id, queues] of byPage) {
     const badge = badgeFor(queues, counts, false);
     if (badge) shown.set(id, badge);

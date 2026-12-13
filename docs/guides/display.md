@@ -15,12 +15,12 @@ allowed to name (the guest-name granularity rules in
 a booking shown as a family, a group or a whole-lodge blockout carries no time,
 because a time next to a withheld name is still a fact about identifiable people
 on a screen anyone can read. This hub is where you pair screens, author what they show, and look
-up the display vocabulary. Find it at **Admin → Lodge Operations → Lobby Display**
-(`/admin/display`).
+up the display vocabulary. Find it at **Admin → Lodge → Lobby Display**
+(`/admin/lodge-ops/display`).
 
 The whole area is gated by the **`lobbyDisplay`** module, which is **off by
 default**. The **Lobby Display** sidebar entry and every page below it appear only
-once the module is enabled (**Admin → Setup → Modules**); until then the routes
+once the module is enabled (**Admin → Club settings → Modules**); until then the routes
 return 404. This guide documents what ships on `main`: the hub and its five cards
 — **Display Devices**, **Display Builder** (the visual builder), **Display
 Layouts**, **Display Templates**, and **Display Reference** — plus the template
@@ -60,8 +60,8 @@ compose one. The authoring model behind the split is
 ## The quickest path: the guided setup wizard
 
 If you are setting a screen up for the first time — or replacing a TV — use
-**Admin → Lodge Operations → Lobby Display → Guided setup**
-(`/admin/display/setup`) instead of
+**Admin → Lodge → Display Setup**
+(`/admin/lodge-ops/display/setup`) instead of
 working through the cards yourself. It is six steps in the order the job
 actually happens:
 
@@ -140,9 +140,9 @@ change one thing rather than set the whole thing up.
 
 ### 1. Turn on the module and open the hub
 
-1. Enable **Lobby TV display** under **Admin → Setup → Modules** (it is off by
-   default). The **Lobby Display** entry then appears in the sidebar.
-2. Open **Admin → Lodge Operations → Lobby Display**. The hub cards through to
+1. Enable **Lobby TV display** under **Admin → Club settings → Modules** (it is off by
+   default). The **Lobby Display** page then appears on the Lodge hub.
+2. Open **Admin → Lodge → Lobby Display**. The hub cards through to
    **Display Devices**, **Display Builder**, **Display Layouts**, **Display
    Templates**, and **Display Reference**.
    Most operators want the **Display Builder** — it composes a board without HTML
@@ -167,7 +167,7 @@ change one thing rather than set the whole thing up.
    screen returns to the pairing screen and must be paired again at the lodge.
    Per-lodge display values (guest-name granularity, the
    committee notice, and `{{config:key}}` values) are edited on each lodge under
-   **Admin → Lodges → [a lodge] → display**, not here.
+   **Admin → Lodge → Lodges → [a lodge] → display**, not here.
 
 ### 3. Compose a board without HTML (Display Builder)
 
@@ -192,7 +192,7 @@ change one thing rather than set the whole thing up.
    brand tokens the **Display Reference** page lists. A key with no saved value can
    still be inserted — the picker warns that the wall will show a visible
    `⟨config:key?⟩` placeholder until the value is saved under
-   **Admin → Lodges → [a lodge] → display**. The picker follows the **Preview
+   **Admin → Lodge → Lodges → [a lodge] → display**. The picker follows the **Preview
    lodge** selector and is fully keyboard operable (arrow keys, Enter to
    insert, Esc to close).
 
@@ -286,7 +286,7 @@ change one thing rather than set the whole thing up.
 | Display Templates | Fills a layout's areas with content/modules, CSS overrides, and footer | Advanced hand-authoring; Key fixed after creation; layout locked after creation; external URLs/`@import`/scripts stripped on save; the CSS/footer fields carry the **Insert token** picker |
 | Display Reference | Read-only vocabulary: modules, area conditions (live status), CSS tokens | Changes nothing; for authoring reference only |
 | Preview | Renders a template in a sandboxed frame against a chosen lodge | Isolated from the admin session; opened from a template's Preview |
-| Per-lodge display values | Guest-name granularity, committee notice, `{{config:key}}` values | Edited on each lodge (**Admin → Lodges → [a lodge] → display**), not on this hub |
+| Per-lodge display values | Guest-name granularity, committee notice, `{{config:key}}` values | Edited on each lodge (**Admin → Lodge → Lodges → [a lodge] → display**), not on this hub |
 
 > Built-in layouts and templates are **code-managed**: they are written by the
 > database seed, and rewritten from code whenever the seed runs again or an
@@ -301,7 +301,7 @@ change one thing rather than set the whole thing up.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Lobby Display is missing from the sidebar / every display page 404s | The `lobbyDisplay` module is off (the default) | Enable **Lobby TV display** under **Admin → Setup → Modules** — see [Modules](modules.md) and [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| Lobby Display is missing from the admin menu / every display page 404s | The `lobbyDisplay` module is off (the default) | Enable **Lobby TV display** under **Admin → Club settings → Modules** — see [Modules](modules.md) and [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | The TV keeps showing the pairing code | The device wasn't bound, or its token was revoked | Enter the code into a device's **Pair** box; a revoked device returns to the pairing screen and must be re-paired |
 | A screen shows another lodge's board | The device is bound to the wrong lodge | Re-pair/assign the device to the correct lodge on **Display Devices** |
 | An area on the board is blank | Its template leaves the slot empty, or its condition is false | Check the template's areas and the **Display Reference** page's live condition status |
@@ -309,11 +309,11 @@ change one thing rather than set the whole thing up.
 | Editing a built-in warns me | Built-ins are rewritten from code whenever the seed runs again or **Restore built-in boards** is pressed | Duplicate the built-in to a custom template and edit the copy |
 | A key I want is refused as "reserved for a built-in board" | The seven built-in keys (`everyday-board`, `whole-lodge`, `singles-house`, `room-by-room`, `nights-ahead`, `operations-board`, `welcome-kiosk`) are reserved, because **Restore built-in boards** overwrites whatever is saved under them | Choose a different key — e.g. `foyer-board` |
 | The gallery is empty and my club is an older install | The built-in boards are only created by the database seed, which upgrading does not re-run | Press **Restore built-in boards** on the **Display Templates** page |
-| I am new to this and don't know which card to start with | Nothing is wrong — the cards are a menu, not an order | Use **Guided setup** (`/admin/display/setup`), which walks the whole path in the order it happens |
+| I am new to this and don't know which card to start with | Nothing is wrong — the cards are a menu, not an order | Use **Guided setup** (`/admin/lodge-ops/display/setup`), which walks the whole path in the order it happens |
 | The guided wizard opened on a step I didn't leave it on | The resume position is shared by the whole club, not per admin | Expected. Click any earlier step in the stepper; nothing is lost, because each step re-checks real state |
 | Step 1 offers me no way to turn the module on | Changing modules needs system-settings (support) edit access; the rest of the wizard only needs lodge access | Ask an admin with support edit to turn on **Lobby TV display**, then reopen the wizard |
 | The "Done" step won't tick although the screen is paired | The TV has not fetched its board yet — pairing alone is only the admin half | Leave the TV on the display page and leave the wizard open: it re-reads your screens every few seconds and ticks itself over. Use **Check again** to look now. If it never ticks after a couple of minutes, the screen has no route to the server |
-| The wizard says my lodges could not be read | The lodges list did not load, or the club has no active lodge | Steps 3–6 stop rather than guess: a screen at another lodge is not this lodge's screen. Reload the page, and check **Admin → Lodges** has an active lodge |
+| The wizard says my lodges could not be read | The lodges list did not load, or the club has no active lodge | Steps 3–6 stop rather than guess: a screen at another lodge is not this lodge's screen. Reload the page, and check **Admin → Lodge → Lodges** has an active lodge |
 | Step 4 warns that a saved value "is not text" | That `{{config:…}}` value was hand-edited (or imported) into the lodge's JSON settings as a number or a list | Display values are text; the save here can only write text and replaces the whole set, so it would remove them. Copy them somewhere first, or fix them on the lodge's own display settings, and skip step 4 |
 
 ## Related links

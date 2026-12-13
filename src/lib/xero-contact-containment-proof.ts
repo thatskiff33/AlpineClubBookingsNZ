@@ -15,6 +15,7 @@
  * while everything here touches Xero and the database and can refuse a caller.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import type { XeroClient } from "xero-node";
 
 import logger from "@/lib/logger";
@@ -665,7 +666,7 @@ async function recordXeroContactContainment(
           workflow: row.workflow,
           err: { message: errorText(error) },
         },
-        "This installation replaced a deliverable email address on a Xero contact and then could not record it. The contact is contained, but the operator count of overwritten addresses on Admin -> Environment is now one short of what really happened. Note the contact id from this line.",
+        `This installation replaced a deliverable email address on a Xero contact and then could not record it. The contact is contained, but the operator count of overwritten addresses on ${adminMenuPath("environment")} is now one short of what really happened. Note the contact id from this line.`,
       );
     }
     throw new XeroContactContainmentError(
@@ -674,7 +675,7 @@ async function recordXeroContactContainment(
         "be recorded, so this copy cannot show that it is safe to invoice. " +
         (row.rewroteAddress
           ? "A real email address WAS replaced on that contact before this " +
-            "failure, and the count on Admin -> Environment will not include " +
+            `failure, and the count on ${adminMenuPath("environment")} will not include ` +
             "it. "
           : "") +
         `${errorText(error)} (INV-CONFIG-005)`,

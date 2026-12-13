@@ -8,7 +8,7 @@ The calendar for assigning a member to be the **hut leader** (the on-site lead) 
 the nights that need cover. You paint a date range, pick a member, and confirm;
 the page shows which upcoming nights still need a leader and gives each assigned
 leader a kiosk PIN for the lodge device. Find it at
-**Admin → Lodge Operations → Hut Leaders** (`/admin/hut-leaders`). A daily
+**Admin → Lodge → Hut Leaders** (`/admin/lodge-ops/hut-leaders`). A daily
 `hut-leader-auto-assign` cron also suggests leaders in the background
 (`ARCHITECTURE.md`).
 
@@ -35,12 +35,12 @@ lodges clears the previous results while the new lodge loads. If the lodge list
 cannot be loaded, the page explains the failure, offers **Try again**, and sends
 no hut-leader request or assignment write until a real lodge returns.
 
-1. Go to **Admin → Lodge Operations → Hut Leaders**. The amber **Upcoming
+1. Go to **Admin → Lodge → Hut Leaders**. The amber **Upcoming
    nights with no hut leader staying** card lists the coming nights that have
    guests but no leader staying; the calendar paints **Guests, no hut leader
    staying** (red, labelled **No hut leader tonight**) and **Hut Leader
    staying** (violet) nights. Every one of these uses your club's own word for
-   the role, set under **Admin → Club identity**.
+   the role, set under **Admin → Website → Club Identity**.
 
    A night "needs a leader" **at one lodge**: it has a booking with at least one
    guest staying, and no leader **assigned to that night and staying that night**
@@ -369,8 +369,8 @@ away.
 | **Hut Leader assignments could not be loaded**, or the warning says upcoming nights **could not be checked** | The list could not be read: an outage or a dropped connection. The page does not show "No assignments yet" or hide the warning, because neither would be true | Press **Try again**. If it keeps failing, tell your club administrator. Until the assignments load, the Confirm step says its overlap check is unavailable; the server still refuses an overlap when you assign |
 | The dashboard says more uncovered nights than this page lists | Expected on a club with more than one lodge. The dashboard and the sidebar badge count **lodge-nights** across the whole club — one night with two uncovered lodges is two — while this page shows only the lodge in its selector. On a club with more than one lodge the dashboard names the lodge beside every date, so you can see where the extra ones are. A club with one lodge sees the same number in both places, with no lodge names | Switch lodges here to see the rest, or read the dashboard's dates, which name the lodge each belongs to |
 | A night shows red although it is inside an assignment | The assigned leader is not staying that night — they left that morning, their stay was cancelled or moved, or they are staying at a different lodge. A night is covered only when its leader is assigned **and** staying | Assign someone who is staying that night, or correct the leader's booking. If the assignment is an older automatic one ending on its leader's check-out day, nothing needs fixing: the check-out night was never theirs |
-| The dashboard lists an uncovered night at a lodge you have archived, shown as "*Lodge name*, archived" | Archiving a lodge stops new bookings but does not cancel the ones it already had. Those guests still arrive and still need a leader, so the night is still counted and is labelled archived. It will not clear itself: the nightly automatic assignment only ever assigns at active lodges | Decide which of the two you meant. To cover it, make the lodge active again (**Admin → Lodges**), assign a leader here, and archive it again afterwards. To be rid of it, cancel or move the remaining bookings at that lodge — the row goes when the last one does |
-| Hut Leaders is missing from the sidebar / 404s | The `hutLeaders` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| The dashboard lists an uncovered night at a lodge you have archived, shown as "*Lodge name*, archived" | Archiving a lodge stops new bookings but does not cancel the ones it already had. Those guests still arrive and still need a leader, so the night is still counted and is labelled archived. It will not clear itself: the nightly automatic assignment only ever assigns at active lodges | Decide which of the two you meant. To cover it, make the lodge active again (**Admin → Lodge → Lodges**), assign a leader here, and archive it again afterwards. To be rid of it, cancel or move the remaining bookings at that lodge — the row goes when the last one does |
+| Hut Leaders is missing from the admin menu / 404s | The `hutLeaders` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | Everything is read-only ("… can view … but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | "The member is not staying at this lodge on the night of …" | One of the nights is not one they sleep at this lodge: usually the last night is their check-out day, a stay has been cancelled, or they own the booking but are not a guest on it | Press **Change last night to …** to end on their last night stayed, or pick a member who is staying. To assign someone who lives on site, tick **Custodian (lives on site)** (or the row's Custodian button for an existing assignment). Pressing **Release bed** gives this message when the member is not staying: press **Custodian** on the row first |
 | "Counting this custodian puts the lodge over capacity" | A custodian takes a space, and the lodge is already full on those nights | Read the nights listed and confirm if the custodian really is there, or free a night first |
@@ -381,7 +381,7 @@ away.
 | A hut leader sees "You are hut leader at more than one lodge on this date" | Two of their assignments, at different lodges, cover the same day, so the kiosk cannot tell which lodge's guests to show. A changeover is fine: when one assignment ends on the 10th and the next starts on the 11th, the 10th shows the lodge whose assignment actually covers it, and a departure day shows the lodge they are leaving | Trim one assignment so each day belongs to one lodge |
 | The kiosk shows no dietary notes | The field is switched off under **Member Fields**, the kiosk is on the plain lodge screen (not a hut leader's unlock), or no guest has a value for this stay | Unlock with the hut leader's PIN; check the field is on; a booking officer can fill values in on the booking page |
 | A leader's PIN doesn't work on the kiosk | Their PIN was reset (old one revoked), or their kiosk account is ambiguous | Reset the PIN again; check the [Lodge Kiosk](lodge.md) account binding |
-| The **Hold a bed** step is missing | The `bedAllocation` module is off, so the lodge has no rooms or beds to hold | Enable it under **Admin → Setup → Modules**, or leave the assignment role-only |
+| The **Hold a bed** step is missing | The `bedAllocation` module is off, so the lodge has no rooms or beds to hold | Enable it under **Admin → Club settings → Modules**, or leave the assignment role-only |
 | "That bed already has guests allocated on …" | A guest is placed on that bed on one or more of the covered nights | Clear those nights on [Bed Allocation](bed-allocation.md) first, then set the bed here. Nothing is ever displaced automatically |
 | "That bed is already held by another hut-leader assignment on …" | Two assignments want the same bed on the same night | A one-day handover overlap is fine, but only on **different** beds — give the incoming custodian another bed, or trim a date |
 | "Holding that bed puts the lodge over capacity" | The lodge is already full on those nights | This is often correct — the custodian really is sleeping there. The card lists the nights and, separately, any live booking those figures could **not** count (an overridden booking still to settle), so read both before you confirm. Confirm to proceed, or free a night first |

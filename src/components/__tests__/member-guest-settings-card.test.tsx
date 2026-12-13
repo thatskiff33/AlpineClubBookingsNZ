@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import "@testing-library/jest-dom/vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +23,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
 }));
 
 import { MemberGuestSettingsCard } from "@/components/admin/member-guest-settings-card";
+import { adminHref } from "@/lib/admin-hubs";
 
 const PAYLOAD = {
   settings: {
@@ -214,9 +216,9 @@ describe("MemberGuestSettingsCard", () => {
     expect(
       screen.getByText(/turn the module on under/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Admin › Modules" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: adminMenuPath("modules") })).toHaveAttribute(
       "href",
-      "/admin/modules",
+      adminHref("modules"),
     );
     // Still fully configurable: Edit is a live control.
     expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();

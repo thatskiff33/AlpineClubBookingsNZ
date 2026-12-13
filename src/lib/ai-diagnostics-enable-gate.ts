@@ -10,6 +10,7 @@
  * conditional on the `before` value judged here, so the judgement cannot go
  * stale between the read and the write.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { AI_DIAGNOSTICS_DISCLOSURE_VERSION } from "@/lib/ai-diagnostics-disclosure";
 
 interface AiDiagnosticsEnableJudgement {
@@ -20,7 +21,7 @@ interface AiDiagnosticsEnableJudgement {
 }
 
 const AI_DIAGNOSTICS_ACKNOWLEDGEMENT_MISSING =
-  "Read and tick the statement about where AI Diagnostics sends data, on Admin → Modules, before switching it on. Reload the page if you have already ticked it.";
+  `Read and tick the statement about where AI Diagnostics sends data, on ${adminMenuPath("modules")}, before switching it on. Reload the page if you have already ticked it.`;
 
 export function judgeAiDiagnosticsEnable(
   before: { aiDiagnostics: boolean },

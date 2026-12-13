@@ -6,9 +6,8 @@ Audience: Operator
 
 Where you define the **custom admin roles** your club can hand out — each role a
 named bundle of permissions across the admin areas. Assigning a role to a member
-(from **Admin → Members**) is what gives them their admin access; this page
-decides what each role can see and do. Find it at **Admin → Setup &
-Configuration → Access Roles** (`/admin/access-roles`).
+(from **Admin → Members → Members**) is what gives them their admin access; this page
+decides what each role can see and do. Find it at **Admin → Club settings → Access Roles** (`/admin/settings/access-roles`).
 
 Only **Full Admins** see this sidebar entry and can reach the page. Editing a
 role takes effect for every member holding it on their next request. See
@@ -27,7 +26,7 @@ underlying model.
 
 ### Create or edit a role
 
-1. Go to **Admin → Setup & Configuration → Access Roles**. Each custom role
+1. Go to **Admin → Club settings → Access Roles**. Each custom role
    shows its name, description, permission summary, and how many members hold it.
 
    ![Access Roles page listing custom roles with their permission matrix and member counts, plus the protected system roles](../images/admin/admin-access-roles.png)
@@ -37,12 +36,11 @@ underlying model.
    in the permission grid.
 3. Save. To remove a role, use the delete action — a role still assigned to
    members can't be removed until those members are moved off it.
-4. Assign the role to people on **Admin → Members**; this page only defines it.
+4. Assign the role to people on **Admin → Members → Members**; this page only defines it.
 
 ### Preview admin as a role
 
-Once admin hubs are switched on, a Full Admin can check what a role sees
-without changing anyone's roles.
+A Full Admin can check what a role sees without changing anyone's roles.
 
 1. In any admin page, choose a role under **Preview as role**.
 2. Admin now shows only that role's menu and pages. A bar says which role you
@@ -117,27 +115,38 @@ administrator would do next. A role change takes effect on the very next lookup,
 removing an area mid-conversation stops the evidence immediately. Full detail in
 [`docs/ai-diagnostics/tool-pack-support.md`](../ai-diagnostics/tool-pack-support.md).
 
-**Areas also decide which admin menu someone sees.** The admin sidebar shows
-a menu for the work each role does, worked out from that role's areas, never
-from its name (so custom roles follow the same rule):
+**Areas also decide which admin menu someone sees.** The admin sidebar lists
+hubs, worked out from each role's areas, never from its name (so custom roles
+follow the same rule). A role that edits something gets the hubs holding the
+pages it can edit, plus Home if it can view Admin Overview; a role that edits
+nothing gets the hubs holding the pages it can view. A hub is then listed only
+if its own page would open for you and at least one of its pages is switched on
+for you: a switched-off module can leave a hub out (a Membership Officer's only
+Lodge page is Lockers, for example). With every module on, the seeded roles
+get:
 
-| Menu | Which roles get it | What it shows |
-| --- | --- | --- |
-| Admin | A role with Edit on every area (Full Admin); a view-only role that spans several menus (Read-only Admin); a role that edits Support & System, or only views Admin Overview or Support & System | The full admin menu |
-| Bookings | A role that edits Bookings & Beds or Lodge Operations, or views only those (Booking Officer) | Bookings & Beds, Bookings Setup, Rates & Policies, Finance, Lodge Operations, and the booking-request, unpaid-stay and hut-leader alerts |
-| Membership | A role that edits Membership, or views only that (Membership Officer) | The Members section, Membership & Members setup, and the application, family, cancellation and deletion alerts |
-| Content | A role that edits Content, or views only that (Content Manager) | The Site Appearance & Content pages |
-| Finance | A role that views Finance and nothing else, without editing it (Finance Viewer) | Finance Dashboard and the Finance section |
-| Treasurer | A role that edits Finance (Treasurer) | The Finance menu, plus Subscriptions, Integrations, and the refund and unpaid-stay alerts |
+| Role | Hubs in its menu |
+| --- | --- |
+| Full Admin, Read-only Admin | Every hub |
+| Booking Officer | Home, Bookings, Fees & booking rules, Lodge |
+| Membership Officer | Home, Members, Lodge, Messages & email |
+| Content Manager | Home, Website |
+| Treasurer | Home, Fees & booking rules, Finance, Club settings |
+| Finance Viewer | Finance |
 
-Someone with more than one menu sees a selector at the top of the sidebar, one
-button per menu, and opens on the first. Each role a person holds counts on its
-own, so a Full Admin sees only Admin unless they also hold another role. The
-sidebar remembers the last choice in that browser. The Admin Dashboard and the
-Member Dashboard are not in the sidebar: use **Admin** and **Dashboard** in the
-top bar. The menus are display only: a page left out of a menu can still be
-opened from the search (Ctrl K) or a direct link if the role allows it, and a
-page the role cannot open appears in neither. On staff pages (`/admin` and the
+The Finance Viewer can open the fee console and the finance setup pages in
+Club settings, but not the Fees & booking rules or Club settings hub pages, so
+those two hubs are left out of its menu; the search finds those pages.
+
+The finance workspace (`/finance`, opened from the top bar's Finance link)
+shows the same sidebar as the admin pages.
+
+Someone with more than one role (other than a Full Admin) sees **Show menu
+for** at the top of the sidebar. It starts on **All my roles**, every hub any
+of their roles gives; choosing one role shows only that role's hubs in that
+browser until they choose again or close it. The menus are display only: a page left out of a menu can still
+be opened from the search (Ctrl K) or a direct link if the role allows it, and
+a page the role cannot open appears in neither. On staff pages (`/admin` and the
 `/finance` workspace) the top bar also leaves out Book and My Bookings. An
 account whose User Type is **Admin** and that is not also a club member never
 sees My Bookings in the top bar: its holder books from their own member login.
@@ -149,8 +158,8 @@ dashboard's Lodge Kiosk card.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| No Access Roles entry in the sidebar | You are not a Full Admin | Only Full Admins can manage roles; ask one |
-| A page is missing from the sidebar | It belongs to a menu your roles don't give you | Search with Ctrl K, or pick another menu at the top of the sidebar if you have one |
+| No Access Roles page on the Club settings hub | You are not a Full Admin | Only Full Admins can manage roles; ask one |
+| A page is missing from the admin menu | It belongs to a menu your roles don't give you | Search with Ctrl K, or pick another menu at the top of the sidebar if you have one |
 | A role won't delete | Members still hold it | Reassign those members first, then delete |
 | A member still can't reach an area | Their role's level for it is None/View, or the change hasn't taken effect | Adjust the role; changes apply on the member's next request |
 | A system role can't be edited | It is a protected built-in role | Create a custom role instead |

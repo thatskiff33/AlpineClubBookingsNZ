@@ -1355,3 +1355,37 @@ and a club that maps no category writes exactly what it wrote before.
 
 Pinned by `xero-category-groups-sync.test.ts`, `xero-member-grouping.test.ts`
 and `xero-member-grouping-resync.test.ts`.
+
+## Google and Microsoft bounce mailbox sign-in (#5518)
+
+### INV-INT-052
+
+A Google Workspace or Gmail, or Microsoft 365 or Outlook, bounce mailbox
+(#5518) is read by the `INV-INT-048` job, signing in by OAuth through the
+club's own app registration, never a shared one (`INV-CONFIG-001`).
+
+- **Scopes.** Google `https://mail.google.com/`, the only one that opens IMAP;
+  Microsoft `IMAP.AccessAsUser.All` with `offline_access`; both with
+  `openid email`. The account that signed in is the mailbox, its address
+  from the token endpoint's id token.
+- **Sign-in.** Authorization code with PKCE and the client secret. Both
+  halves need a recently signed-in Full Admin; the start needs four minutes
+  of that proof left and stores one encrypted pending sign-in expiring with
+  it. The callback needs the `state` in its cookie and the pending sign-in,
+  from the same admin; after that every unconnected end removes it, by
+  version. One never returned to stays until a newer start, a save or a
+  turn-off; the status says only that one is stored, and with no mailbox
+  the card's cancel is the turn-off. It marks it exchanging, by version, before the one code exchange,
+  then claims it and writes the mailbox, secret and refresh token in one
+  transaction, removing any password.
+- **Server.** The provider's fixed IMAP host, whatever the row says; a run's
+  write is guarded on that mailbox.
+- **Refresh.** Each run turns the refresh token into an access token first.
+  Revoked or expired access records `SIGN_IN_FAILED`; a refresh token
+  Microsoft replaces is stored, claimed on the one spent, or the run stops.
+- **One method.** A password save or turn-off removes every OAuth secret.
+- **Screen.** Never shows a secret; the callback's result is a fixed code.
+
+Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-sign-in.test.ts`,
+`bounce-mailbox-config.test.ts`, `bounce-mailbox-job.test.ts` and the
+sign-in route tests.

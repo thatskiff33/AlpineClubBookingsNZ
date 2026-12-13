@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
@@ -514,7 +515,7 @@ function buildClubConfigCheck(
     ...(capacityUnconfigured ? [capacityWarningDetail] : []),
     ...(lodgesNotSetUp.length > 0
       ? [
-          `Not set up for bookings yet (no capacity): ${lodgesNotSetUp.join(", ")}. Set a capacity on each lodge's configuration page (/admin/lodges).`,
+          `Not set up for bookings yet (no capacity): ${lodgesNotSetUp.join(", ")}. Set a capacity on each lodge's configuration page (${adminHref("lodges")}).`,
         ]
       : []),
   ];
@@ -1068,7 +1069,7 @@ function buildEnvironmentRoleCheck(
             "This installation is declared PRODUCTION — the club's live site — but it ALSO declares a local capture mailbox, so it is sending no member email at all.",
           details: [
             `Held back email: ${captureInProduction} message(s) were refused because this deployment says it is the club's live site AND that its mail goes to a capture mailbox that forwards nothing. Those cannot both be true, so nothing was sent rather than every message being silently swallowed.`,
-            "Set USE_AWS_SES or USE_SMTP_RELAY and remove USE_LOCAL_CAPTURE (or set it to false). Messages whose contents are stored then go out by themselves; ones carrying a sign-in link, a door code or a payment link keep no stored copy and are listed for a manual re-send under Admin -> Email.",
+            `Set USE_AWS_SES or USE_SMTP_RELAY and remove USE_LOCAL_CAPTURE (or set it to false). Messages whose contents are stored then go out by themselves; ones carrying a sign-in link, a door code or a payment link keep no stored copy and are listed for a manual re-send under ${adminMenuPath("email-deliverability")}.`,
             ...sources,
             ENVIRONMENT_ROLE_VERSUS_RUNTIME_ROLE_DETAIL,
           ],
@@ -1325,7 +1326,7 @@ function buildFeatureFlagCheck(
       required: false,
       message: adminChecked
         ? "Admin Modules activation was checked."
-        : "Review optional module activation on the admin Modules page.",
+        : `Review optional module activation at ${adminMenuPath("modules")}.`,
       details: adminDetails,
     },
     progress,
@@ -1561,7 +1562,7 @@ function buildSeasonRateCheck(
         ...(singleColumnSeasons.length > MAX_LISTED_GAPS
           ? [`…and ${singleColumnSeasons.length - MAX_LISTED_GAPS} more`]
           : []),
-        "Flag more membership types as publicly listed under Admin > Membership Types, or add their season rates, so the published table compares at least two rates.",
+        `Flag more membership types as publicly listed under ${adminMenuPath("membership-types")}, or add their season rates, so the published table compares at least two rates.`,
       ]
     : [];
   return applyProgress(
@@ -1690,9 +1691,9 @@ function buildStripeCheck(
         : "complete";
 
   const message = needsReentry
-    ? "Stored Stripe keys can no longer be read (the auth secret changed) — re-enter them in the in-app setup (Admin > Integrations > Stripe)."
+    ? `Stored Stripe keys can no longer be read (the auth secret changed) — re-enter them in the in-app setup (${adminMenuPath("stripe-setup")}).`
     : !keysConfigured
-      ? "Enter your Stripe secret and publishable keys in the in-app setup (Admin > Integrations > Stripe)."
+      ? `Enter your Stripe secret and publishable keys in the in-app setup (${adminMenuPath("stripe-setup")}).`
       : legacyStripeVars.length > 0
         ? "Remove the legacy STRIPE_* env vars — Stripe is configured in-app now."
         : !webhookSet
@@ -1825,7 +1826,7 @@ function buildOperationalXeroCheck(
         : !db
           ? "Operational Xero credentials are captured in-app; connection state was not checked."
           : needsReentry
-            ? "Xero tokens can no longer be read (the auth secret changed) — reconnect Xero from the in-app setup (Admin > Xero > Setup)."
+            ? `Xero tokens can no longer be read (the auth secret changed) — reconnect Xero from the in-app setup (${adminMenuPath("xero-setup")}).`
             : missingScopesSentence // First: until it is fixed, Xero refuses some of the app's writes.
               ? missingScopesSentence
               : currencyMismatchSentence
@@ -1837,7 +1838,7 @@ function buildOperationalXeroCheck(
                 ? "Remove the legacy XERO_* env vars — Xero is configured in-app now."
                 : connected
                   ? "Operational Xero is connected."
-                  : "Connect Xero from the in-app setup (Admin > Xero > Setup).",
+                  : `Connect Xero from the in-app setup (${adminMenuPath("xero-setup")}).`,
       details: [
         formatModuleActivationDetail(db, moduleState.adminEnabled),
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
@@ -1938,7 +1939,7 @@ function buildFinanceDashboardCheck(
           ? "Finance dashboard is enabled; Xero connection state was not checked."
           : operationalConnected
             ? "Finance dashboard is ready and the shared Xero connection is active."
-            : "Finance dashboard is enabled; connect Xero from the admin Xero page so finance sync can run.",
+            : `Finance dashboard is enabled; connect Xero at ${adminMenuPath("xero")} so finance sync can run.`,
       details: [
         formatModuleActivationDetail(db, moduleState.adminEnabled),
         `Effective state: ${enabled ? "enabled" : "disabled"}`,
@@ -1947,7 +1948,7 @@ function buildFinanceDashboardCheck(
           ? "Database connection state not checked."
           : operationalConnected
             ? "Operational Xero is connected; run a finance sync to load reporting data."
-            : "No active Xero token found. Connect Xero from the admin Xero page.",
+            : `No active Xero token found. Connect Xero at ${adminMenuPath("xero")}.`,
       ],
       href: "/finance",
     },

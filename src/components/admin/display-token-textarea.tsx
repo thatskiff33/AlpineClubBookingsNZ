@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   useEffect,
   useMemo,
@@ -13,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -362,7 +362,7 @@ export function DisplayTokenTextarea(props: DisplayTokenTextareaProps) {
                       : "Search tokens, or type a config key…"
                   }
                 />
-                <CommandList>
+                <CommandList empty="No matching token.">
                   {mode === "css" ? (
                     <CssTokenGroups q={q} tokens={cssTokens} onInsert={insertToken} />
                   ) : (
@@ -373,7 +373,6 @@ export function DisplayTokenTextarea(props: DisplayTokenTextareaProps) {
                       onInsert={insertToken}
                     />
                   )}
-                  <CommandEmpty>No matching token.</CommandEmpty>
                 </CommandList>
               </Command>
               <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t bg-muted px-3 py-1.5 text-[11px]">
@@ -508,8 +507,7 @@ function HtmlTokenGroups({
           {source?.status === "ready" && entries.length === 0 && q === "" && (
             <p className={NOTE_INFO_CLASS}>
               Config keys are the lodge&apos;s own values — Wi-Fi code, door
-              PIN, booking link. Add them under <strong>Admin → Lodges → the
-              lodge → Lobby display → Config values</strong>, or type a key
+              PIN, booking link. Add them under <strong>{adminMenuPath("lodges", { within: ["the lodge", "Lobby display", "Config values"] })}</strong>, or type a key
               above to use it now.
             </p>
           )}
@@ -557,8 +555,7 @@ function HtmlTokenGroups({
               <code className="font-mono">
                 {unsetDisplayConfigPlaceholder(typedKey)}
               </code>{" "}
-              until the key is set under <strong>Admin → Lodges → the lodge →
-              Lobby display → Config values</strong>.
+              until the key is set under <strong>{adminMenuPath("lodges", { within: ["the lodge", "Lobby display", "Config values"] })}</strong>.
             </p>
           </CommandGroup>
         ) : (

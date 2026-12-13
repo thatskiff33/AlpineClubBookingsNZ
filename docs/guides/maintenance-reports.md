@@ -7,8 +7,8 @@ Audience: Operator
 The place where reported faults at the lodge — a leaking shower, a broken heater,
 a missing key — arrive, and where you deal with them. Members report from their
 account; anyone at the lodge can report from a printed **QR sign** on the wall
-without signing in, if you switch that on. Find it at `/admin/maintenance-reports`
-(**Admin → Lodge Operations → Lodge Maintenance**).
+without signing in, if you switch that on. Find it at **Admin → Lodge → Lodge Maintenance**
+(`/admin/lodge-ops/maintenance-reports`).
 
 Lodge Maintenance is a **lodge** permission area: lodge view to read the queue and
 the questions, lodge **edit** to triage a report, delete a photo, edit the
@@ -98,7 +98,7 @@ Signs only accept reports while the anonymous-QR switch in **Settings** is on.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The page 404s / the sidebar entry is missing | The `maintenanceReports` module is off | Enable it under **Admin → Setup → Modules** |
+| The page 404s / the menu entry is missing | The `maintenanceReports` module is off | Enable it under **Admin → Club settings → Modules** |
 | Everything is read-only | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | A QR sign shows "This code is not working" | The sign is paused, replaced, or the anonymous switch is off | Check the **Signs** tab and the anonymous switch in **Settings** |
 | I lost the printed sign | The code is only shown once | Click **Replace** to make a new one; the old one stops working |

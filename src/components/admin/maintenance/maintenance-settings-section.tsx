@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 
@@ -157,7 +158,7 @@ export function MaintenanceSettingsSection({
                 href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
-                Admin › Modules
+                {adminMenuPath("modules")}
               </Link>{" "}
               when you are ready.
             </div>

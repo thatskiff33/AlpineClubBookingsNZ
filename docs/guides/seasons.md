@@ -7,11 +7,10 @@ Audience: Operator
 The page that edits an existing **season window** — its name, type (Winter or
 Summer), start and end dates, and whether it is active — for each lodge. Seasons
 decide which nightly rates apply on a given night. Find it at
-`/admin/seasons`. It has **no direct sidebar entry** — seasons are lodge-scoped
-(ADR-005), so you reach this page from **Fees → Hut Fees** (or the lodge hub's
-"Seasons & Rates" card), or go straight to `/admin/seasons`. That placement is
-deliberate — you **add** a season and set its **nightly rates** in **Fees → Hut
-Fees**; this page only adjusts the dates and metadata of a season that already
+**Admin → Fees & booking rules → Seasons** (`/admin/rules/seasons`). Seasons are
+lodge-scoped (ADR-005): you can also reach this page from **Admin → Fees & booking rules → Fees → Hut fees**
+(or the lodge hub's "Seasons & Rates" card). That placement is
+deliberate — you **add** a season and set its **nightly rates** in **Admin → Fees & booking rules → Fees → Hut fees**; this page only adjusts the dates and metadata of a season that already
 exists, and never touches its rates.
 
 Editing seasons needs **bookings edit** access; a view-only bookings role can
@@ -28,7 +27,7 @@ inspect the windows but not change them. Dates are NZ date-only lodge nights.
 
 ### Review the season windows
 
-1. Go to `/admin/seasons` (from **Fees → Hut Fees**). The page lists each
+1. Go to `/admin/rules/seasons` (from **Admin → Fees & booking rules → Fees → Hut fees**). The page lists each
    season as a card with its type badge (WINTER/SUMMER), an Active/Inactive
    badge, and its date range.
 
@@ -67,7 +66,7 @@ Those nights cannot be booked: nothing prices them, so a member's booking that
 includes one is refused. **The page only tells you — it never fills the hole
 in.** Nothing is charged at zero, and neither neighbouring season's rates are
 used instead. To close it, move one of the two windows here, or add a season in
-**Fees → Hut Fees**.
+**Admin → Fees & booking rules → Fees → Hut fees**.
 
 Two things worth knowing:
 
@@ -104,11 +103,11 @@ Two things worth knowing:
 
 ### Add a season or change rates
 
-1. To add a new season or change nightly rates, go to **Fees → Hut Fees** — the
+1. To add a new season or change nightly rates, go to **Admin → Fees & booking rules → Fees → Hut fees** — the
    in-page notice links there. This Seasons page cannot create seasons or edit
    rates.
 2. If the new season should charge what an existing one charges, use **New
-   season from this** on that season in Fees → Hut Fees rather than retyping the
+   season from this** on that season in **Admin → Fees & booking rules → Fees → Hut fees** rather than retyping the
    grid. See [Fees](fees.md).
 3. Activating, deactivating, editing or deleting a season here, like changing
    one in Fees, also refreshes your own lodge's non-member rates and season
@@ -125,17 +124,16 @@ Two things worth knowing:
 | Active | Whether the season is live | on | Inactive seasons are dimmed in the list |
 | Lodge selector | Which lodge's seasons are shown | first/only lodge | Only shown with more than one active lodge |
 
-> Nightly rates are **not** on this page. Add seasons and set rates in **Fees →
-> Hut Fees**; this page edits an existing season's window only.
+> Nightly rates are **not** on this page. Add seasons and set rates in **Admin → Fees & booking rules → Fees → Hut fees**; this page edits an existing season's window only.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| I can't find Seasons in the sidebar | It has no direct sidebar entry | Open **Fees → Hut Fees** and use the Seasons & Rates card, or go to `/admin/seasons` |
-| I can't change the nightly rate here | This page edits windows only, not rates | Change rates in **Fees → Hut Fees** |
+| I can't find Seasons in the admin menu | It is a page of the **Fees & booking rules** hub, which the menu lists only to an admin with bookings access | Open **Admin → Fees & booking rules → Seasons**, or **Admin → Fees & booking rules → Fees → Hut fees** and its Seasons & Rates card; or go to `/admin/rules/seasons` |
+| I can't change the nightly rate here | This page edits windows only, not rates | Change rates in **Admin → Fees & booking rules → Fees → Hut fees** |
 | The Edit form is missing | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
-| "No seasons configured yet" | This lodge has no seasons | Add one in **Fees → Hut Fees** |
+| "No seasons configured yet" | This lodge has no seasons | Add one in **Admin → Fees & booking rules → Fees → Hut fees** |
 | Rates look wrong for a date | The date falls in a different (or inactive) season than expected | Check each season's window and Active state |
 
 ## Related links

@@ -6,8 +6,7 @@ Audience: Operator
 
 A paginated queue of waitlisted bookings — members waiting for a bed on nights
 that were full — where an admin can **force-confirm** an entry, with dialogs
-that handle overbooking and whether to email the member. Find it at **Admin →
-Bookings & Beds → Waitlist** (`/admin/waitlist`).
+that handle overbooking and whether to email the member. Find it at **Admin → Bookings → Waitlist** (`/admin/booking-desk/waitlist`).
 
 The waitlist is gated by the **`waitlist`** module, which also gates the
 force-confirm action. Force-confirm itself sits in the **bookings** permission
@@ -33,7 +32,7 @@ which by definition that booking is not. See
 
 ### Open and read the queue
 
-1. Go to **Admin → Bookings & Beds → Waitlist**. The header shows the total
+1. Go to **Admin → Bookings → Waitlist**. The header shows the total
    count. Each row shows the position, member, stay, guests, price, status, the
    source/offer context, when it was created, and a **Force Confirm** action.
 
@@ -124,10 +123,10 @@ Very rarely, confirming a **free** waitlist offer gets half-way: the offer is
 used up and the booking moves to payment-pending, but the final step cannot
 finish and cannot undo itself. The booking then owes nothing, blocks nobody
 else's nights, and has no offer for the member to retry, so it will not clear on
-its own. The member is told exactly that at the time, and Admin → Audit log
+its own. The member is told exactly that at the time, and Admin → Help & system → Audit Log
 lists it under `waitlist.confirm_offer_release_failed`.
 
-1. Open the booking from **Admin → Bookings**. The waitlist queue will not show
+1. Open the booking from **Admin → Bookings → Bookings**. The waitlist queue will not show
    it — it is no longer waitlisted.
 2. In the **Admin tools** card, press **Return to waitlist** and confirm.
 
@@ -203,13 +202,13 @@ Force-confirming any of these skips the email choice, as described above.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Waitlist is missing from the sidebar | The `waitlist` module is off | Enable it under **Admin → Setup → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
+| Waitlist is missing from the admin menu | The `waitlist` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | **Force Confirm** is disabled | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
-| "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/email-deliverability`) and re-send |
+| "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/system/email-deliverability`) and re-send |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |
-| A member says their free waitlist confirmation "did nothing", and the booking is not on this queue | The confirmation got half-way and could not undo itself | Open the booking from **Admin → Bookings** and press **Return to waitlist** in the Admin tools card — see [above](#return-a-stranded-free-confirm-to-the-waitlist) |
+| A member says their free waitlist confirmation "did nothing", and the booking is not on this queue | The confirmation got half-way and could not undo itself | Open the booking from **Admin → Bookings → Bookings** and press **Return to waitlist** in the Admin tools card — see [above](#return-a-stranded-free-confirm-to-the-waitlist) |
 - **No offer is being issued for some dates, and the log shows
   `INV-MONEY-029`** — the offer-time reprice recorded a promotion build-up that
   did not reconcile to the promotion's stored totals. That check runs after the

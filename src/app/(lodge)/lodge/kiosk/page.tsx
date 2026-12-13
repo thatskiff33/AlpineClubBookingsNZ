@@ -1,5 +1,7 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import Link from "next/link";
 import { useState, useEffect, useCallback } from "react";
 import { CalendarDays, Lock, RefreshCw } from "lucide-react";
 import { KioskLodgeInstructions } from "@/components/kiosk-lodge-instructions";
@@ -819,7 +821,7 @@ export default function KioskPage() {
               "This kiosk account is assigned to more than one lodge, so it cannot show a lodge list."}
           </p>
           <p className="mt-2 text-sm text-kiosk-danger-fg/80">
-            An administrator can fix this under Admin &rarr; Lodge Kiosk by
+            An administrator can fix this under {adminMenuPath("lodge-kiosk")} by
             setting this account to operate a single lodge.
           </p>
         </div>
@@ -924,12 +926,12 @@ export default function KioskPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span>{error}</span>
             {authRequired && (
-              <a
+              <Link
                 href={`/login?callbackUrl=${encodeURIComponent("/lodge/kiosk")}`}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-kiosk-accent px-4 py-2 text-sm font-semibold text-kiosk-accent-fg transition-colors hover:bg-kiosk-accent-hover active:bg-kiosk-accent-active"
               >
                 Sign in
-              </a>
+              </Link>
             )}
           </div>
         </div>

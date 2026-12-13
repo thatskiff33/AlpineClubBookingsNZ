@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -250,7 +251,7 @@ export function MemberGuestSettingsCard({
                 href={adminHref("modules")}
                 className="font-medium text-foreground underline"
               >
-                Admin › Modules
+                {adminMenuPath("modules")}
               </Link>{" "}
               when you are ready.
             </div>
