@@ -5107,7 +5107,11 @@ payment under them, then claims with the refund row's status-guarded refresh
 from counted to failed reverses the mirror, settlement status and ledger line
 and reopens the debt with a status-guarded update, so the webhook and the cron
 racing on one failure take it back out once (proven by
-`organiser-child-refund.realdb.test.ts`). Both read
+`organiser-child-refund.realdb.test.ts`). Before the reopen it reads, under
+both locks, whether the debt has a completed "Paid another way" close record
+(`cardRefundPaidAnotherWayClosesWhere`); the close takes the same two locks
+before it writes that record, so a closed debt is never reopened
+(`INV-PAY-142`). Both read
 the combined headroom - refunds recorded on the intent plus debts still owed -
 and insert in the same transaction, so two reductions cannot both spend the same
 captured cents (proven by `organiser-child-refund.realdb.test.ts`). The recorder

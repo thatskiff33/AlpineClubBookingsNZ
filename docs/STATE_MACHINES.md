@@ -534,7 +534,9 @@ payments cron, or at any status, reported by the refund-failed webhook
 Stripe's 24-hour idempotency window on its key has passed, since a retry inside
 it is answered with the failed refund; alerting on exhaustion), its refund
 row to `failed`, and the settlement back to the status the remaining refunds
-imply (`REFUNDED`/`PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED`/`SUCCEEDED`).
+imply (`REFUNDED`/`PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED`/`SUCCEEDED`). An
+operation closed "Paid another way" stays `SUCCEEDED` (`INV-PAY-142`): the bank
+transfer paid it, so only the refund row and settlement move.
 
 Internet Banking settlement initiation writes `GroupBookingSettlement.PENDING`
 and its Xero invoice outbox operation in the same transaction. The worker checks

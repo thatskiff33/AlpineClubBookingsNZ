@@ -55,34 +55,49 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
     expect(mocks.refundUpdateMany).toHaveBeenCalledWith({ where: { stripeRefundId: "re_a", status: "pending" }, data: { updatedAt: expect.any(Date) } });
   });
 
-  it("records a moved refund through the shared writer: lock(1), then the Payment row, then a re-read that writes nothing for a row no longer the child's (ALP-889)", async () => {
-    const executed: string[] = [];
-    const tx = {
-      $executeRaw: vi.fn(async (sql: TemplateStringsArray) => {
-        executed.push(sql.join("?"));
-        return 1;
-      }),
-      paymentRefund: { findUnique: vi.fn(async () => null), createMany: vi.fn(), updateMany: vi.fn() },
-      payment: {
-        findUniqueOrThrow: vi.fn(async () => ({
-          id: "pay-child",
-          status: "PARTIALLY_REFUNDED",
-          amountCents: 5_000,
-          refundedAmountCents: 2_000,
-          booking: { organiserSettled: true, parentBookingId: "org" },
-        })),
-      },
-    };
-    mocks.transaction.mockImplementationOnce((async (fn: (client: typeof tx) => Promise<number>) => fn(tx)) as never);
-    const retrieveRefund = vi.fn(async (id: string) => (id === "re_a" ? ({ id, status: "failed", amount: 2_000, currency: "nzd", created: 1 } as Stripe.Refund) : unchanged(id)));
+  // ALP-889: the shared writer's re-read under the locks. Each case is a row
+  // that is no longer this child's refund out of the combined payment.
+  const mine = { paymentId: "pay-child", paymentTransactionId: null };
+  it.each([
+    { name: "gone", known: null, organiserSettled: true },
+    { name: "on another payment", known: { ...mine, paymentId: "pay-other" }, organiserSettled: true },
+    { name: "with a transaction of its own", known: { ...mine, paymentTransactionId: "txn" }, organiserSettled: true },
+    { name: "on a booking the organiser no longer settles", known: mine, organiserSettled: false },
+  ])(
+    "records a moved refund through the shared writer: lock(1), then the Payment row, then a re-read that writes nothing for a row $name (ALP-889)",
+    async ({ known, organiserSettled }) => {
+      const executed: string[] = [];
+      const tx = {
+        $executeRaw: vi.fn(async (sql: TemplateStringsArray) => {
+          executed.push(sql.join("?"));
+          return 1;
+        }),
+        paymentRefund: { findUnique: vi.fn(async () => known), createMany: vi.fn(), updateMany: vi.fn() },
+        payment: {
+          findUniqueOrThrow: vi.fn(async () => ({
+            id: "pay-child",
+            status: "PARTIALLY_REFUNDED",
+            amountCents: 5_000,
+            refundedAmountCents: 2_000,
+            booking: { organiserSettled, parentBookingId: "org" },
+          })),
+          update: vi.fn(),
+        },
+      };
+      mocks.transaction.mockImplementationOnce((async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never);
+      const retrieveRefund = vi.fn(async (id: string) => (id === "re_a" ? ({ id, status: "failed", amount: 2_000, currency: "nzd", created: 1 } as Stripe.Refund) : unchanged(id)));
 
-    expect(await reconcilePendingOrganiserChildRefunds({ retrieveRefund: retrieveRefund as never })).toEqual({ checked: 2, reversed: 0 });
-    expect(executed).toEqual(["SELECT pg_advisory_xact_lock(1)", 'SELECT 1 FROM "Payment" WHERE "id" = ? FOR NO KEY UPDATE']);
-    expect(tx.paymentRefund.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { stripeRefundId: "re_a" } }));
-    // A refund row gone or moved is never written afresh from Stripe's copy.
-    expect(tx.paymentRefund.createMany).not.toHaveBeenCalled();
-    expect(tx.paymentRefund.updateMany).not.toHaveBeenCalled();
-  });
+      expect(await reconcilePendingOrganiserChildRefunds({ retrieveRefund: retrieveRefund as never })).toEqual({ checked: 2, reversed: 0 });
+      expect(executed).toEqual(["SELECT pg_advisory_xact_lock(1)", 'SELECT 1 FROM "Payment" WHERE "id" = ? FOR NO KEY UPDATE']);
+      expect(tx.paymentRefund.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { stripeRefundId: "re_a" } }));
+      // Never written afresh from Stripe's copy, and nothing taken back out.
+      expect(tx.paymentRefund.createMany).not.toHaveBeenCalled();
+      expect(tx.paymentRefund.updateMany).not.toHaveBeenCalled();
+      expect(tx.payment.update).not.toHaveBeenCalled();
+      // Not stamped as a failed record step: the writer returned, it did not throw.
+      expect(mocks.refundUpdateMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: { stripeRefundId: "re_a", status: "pending" } }));
+    },
+  );
 
   it("reads nothing once its time budget is spent", async () => {
     const retrieveRefund = vi.fn(async (id: string) => unchanged(id));

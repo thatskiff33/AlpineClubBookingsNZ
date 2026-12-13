@@ -567,8 +567,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   close the held row owes nothing the payment holds, so no close is offered;
   it keeps the health check's payment recovery red until stage 3.
 - Pinned by `card-refund-failed-later.test.ts`,
-  `card-refund-failed-later-after-paid-another-way.realdb.test.ts` and
-  `card-refund-reversal-bank-cash-floor.realdb.test.ts`.
+  `card-refund-failed-later-after-paid-another-way.realdb.test.ts`,
+  `card-refund-reversal-bank-cash-floor.realdb.test.ts` and, for a group
+  joiner's debt, `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-002
 

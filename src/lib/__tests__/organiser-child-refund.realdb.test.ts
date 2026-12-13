@@ -33,7 +33,9 @@
  *    booking event; two approvals racing for the last cents cannot both win;
  *  - a refund Stripe fails after it was recorded `succeeded` is taken back out
  *    and owed again by the refund-failed webhook, once, and that webhook racing
- *    the cron's read-back for a pending one takes it back out once (ALP-889).
+ *    the cron's read-back for a pending one takes it back out once (ALP-889);
+ *  - one that fails beside a "Paid another way" close is taken back out and its
+ *    debt left closed, never sent again (`INV-PAY-142`).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
@@ -46,6 +48,7 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -81,7 +84,9 @@ const H = { organiser: `${P}-h-organiser`, group: `${P}-h-group`, settlement: `$
 // for one recorded `pending` (J).
 const I = { organiser: `${P}-i-organiser`, group: `${P}-i-group`, settlement: `${P}-i-settlement`, child: `${P}-i-child`, payment: `${P}-i-pay`, pi: "pi_race_3653_i" };
 const J = { organiser: `${P}-j-organiser`, group: `${P}-j-group`, settlement: `${P}-j-settlement`, child: `${P}-j-child`, payment: `${P}-j-pay`, pi: "pi_race_3653_j" };
-const EXTRA = [D, E, F, G, H, I, J];
+// ALP-889 review: a refund recorded beside a "Paid another way" close, then failed (K).
+const K = { organiser: `${P}-k-organiser`, group: `${P}-k-group`, settlement: `${P}-k-settlement`, child: `${P}-k-child`, payment: `${P}-k-pay`, pi: "pi_race_3653_k" };
+const EXTRA = [D, E, F, G, H, I, J, K];
 /** An appeal cap's hand-back parts with nothing promised back another way (`RefundAppealHandedBack`). */
 const NOTHING_HANDED_BACK = { handBackCents: 0, lateCashCreditCents: 0, cardRefundOwedCents: 0 };
 
@@ -211,6 +216,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookingIds } } });
       await prisma.auditLog.deleteMany({ where: { targetId: { in: bookingIds } } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: { in: bookingIds } } });
+      await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookingIds } } });
       await prisma.paymentRefund.deleteMany({ where: { paymentId: { in: paymentIds } } });
       await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
       await prisma.groupBookingSettlement.deleteMany({
@@ -369,6 +375,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await createOneChildGroup(H, 10_000, 10_000, booking);
       await createOneChildGroup(I, 5_000, 5_000, booking);
       await createOneChildGroup(J, 5_000, 5_000, booking);
+      await createOneChildGroup(K, 5_000, 5_000, booking);
       // Child 3: a pre-#3653 phantom - a mirror nothing backs.
       await prisma.payment.update({ where: { id: PAYMENTS[2] }, data: { refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" } });
     });
@@ -775,6 +782,38 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
         expect(await moneyState(J, debt!.id)).toEqual(after);
       });
+    });
+
+    it("a refund that fails beside a \"Paid another way\" close is taken back out but its debt stays closed, never sent again (ALP-889 review, INV-PAY-142)", async () => {
+      const target = { settlementId: K.settlement, pi: K.pi, childId: K.child, paymentId: K.payment };
+      const debt = await reserveFor(target, `${P}-k-mod-1`, 2_000);
+      const refundId = await run(debt!.id);
+      // The bank close's record, keyed on the debt as the close keys it: the
+      // close's stated limit is a refund a stale worker records beside it.
+      await prisma.manualRefundTask.create({
+        data: {
+          bookingId: K.child,
+          paymentId: K.payment,
+          kind: "CANCELLED_BOOKING_HAND_BACK",
+          occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(debt!.id, { xeroRefundNote: "none" }),
+          amountCents: 2_000,
+          raisedAmountCents: 2_000,
+          status: "COMPLETED",
+          completedAt: new Date("2026-07-01T00:00:00.000Z"),
+          reason: "Paid back by bank transfer.",
+        },
+      });
+      const closed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
+      expect(closed.status).toBe("SUCCEEDED");
+
+      stripe.setStatus(refundId, "failed");
+      expect(await statusSync.recordRefusedCardRefund(await stripe.retrieveRefund(refundId))).toBe("recorded");
+
+      // The card refund never arrived, so it is no longer counted...
+      expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).toMatchObject({ status: "failed" });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: K.payment } })).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+      // ...and the bank transfer paid the debt, so the runner is not asked again.
+      expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).toEqual(closed);
     });
 
     it("refunds a joiner's own cancel after a reduction: the tiered remainder, to the organiser's card (fix round 2, F1)", async () => {

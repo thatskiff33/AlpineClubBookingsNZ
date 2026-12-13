@@ -56,6 +56,7 @@ import {
   kickQueuedXeroOutboxOperationsIfConnected,
 } from "@/lib/xero-operation-outbox";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { cardRefundPaidAnotherWayClosesWhere } from "@/lib/manual-refund-task-settlement-rules";
 
 /**
  * A refund Stripe already made under this key. Read on every attempt, including
@@ -63,7 +64,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  * the next run attempt 1, and skipping the lookup then would send a second
  * refund once Stripe's key window has closed. One that Stripe later reported
  * failed or cancelled is not it: the debt was reopened for exactly that refund
- * (`reconcilePendingOrganiserChildRefunds`), so a replay past Stripe's 24-hour
+ * (`recordOrganiserChildRefundStatus`), so a replay past Stripe's 24-hour
  * key window asks again rather than re-reading the failure for ever.
  */
 async function findProviderRefundForKey(
@@ -349,6 +350,9 @@ export async function finishRecordedOrganiserChildRefund(input: {
   }
 }
 
+/** `recordOrganiserChildRefundStatus`'s transaction took nothing back out. */
+const NOTHING_TAKEN_BACK = { reversedCents: 0, paidAnotherWay: false };
+
 /**
  * #3653: a new status Stripe reported for one organiser child's refund out of
  * the combined payment (no transaction row of its own), recorded. Reached from
@@ -363,8 +367,9 @@ export async function finishRecordedOrganiserChildRefund(input: {
  * the child's mirror and ledger line, the settlement's status - and, when it
  * carries its debt's key, the debt is reopened, so the money stays owed (and
  * spoken for against the combined capture) and the recovery runner asks again,
- * alerting on exhaustion. One that moved to a counted status just has its row
- * brought up to date. `lock(1)`, then the child's `Payment` row, then a re-read
+ * alerting on exhaustion. A debt closed "Paid another way" is the exception
+ * (`INV-PAY-142`): the bank transfer paid it, so it stays closed. One that
+ * moved to a counted status just has its row brought up to date. `lock(1)`, then the child's `Payment` row, then a re-read
  * under them; the refund row's status-guarded refresh is the claim, so of two
  * callers recording one failure (the webhook and the cron) exactly one takes
  * it back out and the other writes nothing. Returns the cents taken back out;
@@ -375,7 +380,7 @@ export async function recordOrganiserChildRefundStatus(
   refund: Stripe.Refund,
 ): Promise<number> {
   const key = refund.metadata?.organiserChildRefundKey ?? null;
-  const reversedCents = await prisma.$transaction(async (tx) => {
+  const { reversedCents, paidAnotherWay } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, row.paymentId);
     // Re-read under the locks: still this child's refund out of the combined
@@ -384,12 +389,12 @@ export async function recordOrganiserChildRefundStatus(
       where: { stripeRefundId: refund.id },
       select: { paymentId: true, paymentTransactionId: true },
     });
-    if (!known || known.paymentId !== row.paymentId || known.paymentTransactionId) return 0;
+    if (!known || known.paymentId !== row.paymentId || known.paymentTransactionId) return NOTHING_TAKEN_BACK;
     const current = await tx.payment.findUniqueOrThrow({
       where: { id: row.paymentId },
       select: { id: true, status: true, amountCents: true, refundedAmountCents: true, booking: { select: { organiserSettled: true, parentBookingId: true } } },
     });
-    if (!current.booking.organiserSettled) return 0;
+    if (!current.booking.organiserSettled) return NOTHING_TAKEN_BACK;
     const entry = await recordStripeRefundLedgerEntry({
       paymentId: row.paymentId,
       paymentTransactionId: null,
@@ -397,7 +402,7 @@ export async function recordOrganiserChildRefundStatus(
       fallbackPaymentIntentId: row.stripePaymentIntentId,
       store: tx,
     });
-    if (entry.reversedCents <= 0) return 0;
+    if (entry.reversedCents <= 0) return NOTHING_TAKEN_BACK;
     const next = Math.max(0, current.refundedAmountCents - entry.reversedCents);
     await tx.payment.update({
       where: { id: current.id },
@@ -436,8 +441,17 @@ export async function recordOrganiserChildRefundStatus(
       // recovery's audit must still say an earlier refund failed.
       const debt = await tx.paymentRecoveryOperation.findUnique({
         where: { idempotencyKey: key },
-        select: { amountCents: true },
+        select: { id: true, amountCents: true },
       });
+      // `INV-PAY-142`: a debt closed "Paid another way" was paid by bank
+      // transfer, so it is never reopened to be sent again. Only a refund a
+      // stale worker recorded beside that close gets here (the close's
+      // stated limit); it is still taken back out above. Read under
+      // `lock(1)` and the Payment row, which the close takes before it
+      // writes its record.
+      if (debt && (await tx.manualRefundTask.count({ where: cardRefundPaidAnotherWayClosesWhere([debt.id]) })) > 0) {
+        return { reversedCents: entry.reversedCents, paidAnotherWay: true };
+      }
       await tx.paymentRecoveryOperation.updateMany({
         where: { idempotencyKey: key, status: PaymentRecoveryOperationStatus.SUCCEEDED },
         data: {
@@ -454,9 +468,14 @@ export async function recordOrganiserChildRefundStatus(
         },
       });
     }
-    return entry.reversedCents;
+    return { reversedCents: entry.reversedCents, paidAnotherWay: false };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-  if (reversedCents > 0) {
+  if (paidAnotherWay) {
+    logger.error(
+      { stripeRefundId: refund.id, paymentId: row.paymentId, reversedCents, organiserChildRefundKey: key },
+      'An organiser child refund Stripe had accepted then failed; its debt was closed "Paid another way", so it is not sent again (INV-PAY-142)',
+    );
+  } else if (reversedCents > 0) {
     logger.error(
       { stripeRefundId: refund.id, paymentId: row.paymentId, reversedCents, organiserChildRefundKey: key },
       "An organiser child refund Stripe had accepted then failed; the refund is owed again (#3653)",
