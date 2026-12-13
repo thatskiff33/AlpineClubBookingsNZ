@@ -1,1 +1,2 @@
-- Fixed an intermittent booking save failure when correcting guest details or changing a credit election. The guest keeps the same nights and nightly prices regardless of the order the database returns them.
+- **Saving a guest name correction or a credit election no longer occasionally fails.**
+  The save could, now and then, work out a guest's arrival and departure dates from their booked nights in the wrong order and be refused with an error, leaving the booking unchanged. A guest's stay dates now always run from their earliest booked night to the morning after their latest. No prices, payments or booked nights were affected. Nothing to do after upgrading.
