@@ -2734,9 +2734,9 @@ CSVs and the item-code fan-out is skipped (an import that deselects
 `membership-fees` keeps the item-code-amount path, so its joining fees are not
 silently dropped). See [`docs/config-transfer/README.md`](docs/config-transfer/README.md).
 
-The consolidated `/admin/rules/fees` page (#1933, E7) shows Hut Fees (per lodge →
+The consolidated `/admin/rules/fees` page (#1933, E7) shows Hut fees (per lodge →
 season → membership-type × age-tier nightly rates; edits need `bookings:edit`),
-Joining Fees, Annual Membership Fees, and (only when `familyBillingMode` is
+Joining fees, Annual membership fees, and (only when `familyBillingMode` is
 `BILL_FAMILY_VIA_BILLING_MEMBER`) family billing members; Joining/Annual/family
 edits need `finance:edit`, and the page admits any viewer with finance **or**
 bookings access. `/admin/rules/fee-configuration` redirects here and `/admin/rules/seasons`
