@@ -1,25 +1,7 @@
 schema = 1
 
-# `postgresql`'s dependencies are named one by one, with `dbus-x11`, because the
-# sandbox image ships `dbus-x11` one patch behind the `dbus` it depends on. apt
-# then treats the system as broken and installs only the packages it is given,
-# never their dependencies, so `postgresql` alone fails ("postgresql-16 ... is
-# not going to be installed") and setup stops before `pnpm install`. Naming
-# `dbus-x11` upgrades it in the same step. On a healthy image the extra names
-# change nothing. Trim back to `postgresql` and `gh` once the image is rebuilt.
 [environment]
-packages = [
-  "postgresql",
-  "postgresql-16",
-  "postgresql-client-16",
-  "postgresql-client-common",
-  "postgresql-common",
-  "libpq5",
-  "libllvm17t64",
-  "libjson-perl",
-  "dbus-x11",
-  "gh",
-]
+packages = ["postgresql", "gh"]
 
 [setup]
 run = '''
