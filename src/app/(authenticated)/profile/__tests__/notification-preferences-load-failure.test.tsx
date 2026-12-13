@@ -82,6 +82,25 @@ describe("NotificationPreferences when the load is not a set of preferences", ()
     expect(await screen.findByText(LOAD_FAILED)).toBeInTheDocument();
   });
 
+  it("shows the failed-load state when the request itself fails", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("Failed to fetch")));
+
+    render(<NotificationPreferences />);
+
+    expect(await screen.findByText(LOAD_FAILED)).toBeInTheDocument();
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+  });
+
+  it("loads a set that carries a key it does not know", async () => {
+    // A newer server may answer with more than this card draws.
+    stubFetch(jsonResponse(200, { ...preferences, somethingNewer: "ignored" }));
+
+    render(<NotificationPreferences />);
+
+    expect(await screen.findAllByRole("switch")).toHaveLength(5);
+    expect(screen.queryByText(LOAD_FAILED)).not.toBeInTheDocument();
+  });
+
   it("gives every switch a true or false aria-checked from a real set", async () => {
     stubFetch(jsonResponse(200, preferences));
 
@@ -124,9 +143,10 @@ describe("NotificationPreferences when a save is not answered with preferences",
     expect(Object.keys(sent).sort()).toEqual([...MEMBER_NOTIFICATION_PREFERENCE_KEYS].sort());
   });
 
-  it("shows the saved set when the save is answered with one", async () => {
+  it("shows the set the save is answered with, not the member's own edit", async () => {
     const user = userEvent.setup();
-    const saved = { ...preferences, choreRoster: true };
+    // The server's answer differs from the edit in a switch the member left alone.
+    const saved = { ...preferences, choreRoster: true, clubNotices: false };
     stubFetch(jsonResponse(200, preferences), jsonResponse(200, saved));
 
     render(<NotificationPreferences />);
@@ -136,6 +156,7 @@ describe("NotificationPreferences when a save is not answered with preferences",
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument());
     expect(screen.getByLabelText("Chore Roster")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Club notices")).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByText("Failed to save preferences")).not.toBeInTheDocument();
   });
 });

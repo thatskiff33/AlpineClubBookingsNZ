@@ -238,6 +238,8 @@ test("an officer on an emailed code is reminded during grace, then held at set-u
     // The profile stays open so a passkey can be added there, but the
     // preferences route is refused until set-up is done. The card says it
     // could not load; it never draws the refusal as five switches (ALP-901).
+    // Leaving set-up audits it, so it is settled first (flake invariant 9).
+    await expect(page).toHaveTitle(/\S/);
     await page.goto("/profile");
     await expect(page).toHaveURL(/\/profile$/);
     await expect(page.locator("#security")).toBeVisible();
