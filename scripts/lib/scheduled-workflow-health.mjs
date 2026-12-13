@@ -159,7 +159,10 @@ export async function collectScheduledWorkflows(repo, read, base) {
  *
  * - `not-active`: GitHub starts no scheduled run of a workflow in any other state;
  * - `cadence-unknown`: no deadline can be read from its `cron` lines;
- * - `no-run`: GitHub lists no completed scheduled run of it on the base branch;
+ * - `no-run`: GitHub lists no completed scheduled run of it on the base branch.
+ *   That is what the list returned, not proof it never ran: on 13 Dec 2026 the
+ *   `event=schedule` list left out scheduled runs the unfiltered list still
+ *   showed. A run it leaves out can only add a warning, never hide one;
  * - `overdue`: the last one was created strictly more than `OVERDUE_INTERVALS`
  *   intervals ago. Created, not finished or re-run: a re-run keeps the time the
  *   schedule first started it, so it cannot make a quiet schedule look alive.

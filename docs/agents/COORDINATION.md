@@ -32,6 +32,18 @@ state, CI on the exact head with the failing required check names, merge state,
 and the stale claims. It replaces #3905's hand-edited reservation tables, whose
 remaining decisions live in their own issues.
 
+The board opens with the **scheduled workflows** (Sekreton ALP-905): every
+workflow file on the default branch that declares `on.schedule`, read from the
+files. A row carries **WARNING** when the workflow is not `active`
+(`disabled_manually`, for example), when GitHub lists no completed scheduled
+run of it, when the last one started more than twice the schedule's interval
+ago (48 hours for a nightly; times are UTC), or when its `cron` cannot be read.
+A manual run clears nothing. How the run ended is a separate column: a failure
+that arrived on time is no schedule warning. `money-mutation.yml` reads "floor
+met" on a scheduled success and otherwise "floor not confirmed", which is not
+"below the floor". A warning means look: scheduled runs here often start late.
+An old "Generated" time means the board's own schedule has stopped.
+
 `.github/workflows/status-board.yml` overwrites one issue hourly with
 `GITHUB_TOKEN`. Setup: a lane or owner creates and pins an empty issue
 (`gh issue create --title "Status board" --body ""`, or clear a template body).

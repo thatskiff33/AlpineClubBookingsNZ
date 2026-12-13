@@ -489,7 +489,9 @@ stay owned that is not measured.
   `vitest.stryker.config.mts`.
 - **When it runs.** `.github/workflows/money-mutation.yml`: nightly at 14:30 UTC
   and on demand (`workflow_dispatch`), never on a pull request. It takes about
-  eight minutes.
+  eight minutes. Nothing fails when a nightly run never starts, so the
+  [status board](agents/COORDINATION.md#the-status-board) warns when the last
+  scheduled run is more than 48 hours old.
 - **Where the report is.** Runs are listed at
   <https://github.com/thatskiff33/AlpineClubBookingsNZ/actions/workflows/money-mutation.yml>.
   Open a run's `money-mutation-report` artifact (kept 30 days): `index.html` shows every
