@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeEvent, ReactNode } from "react";
-import { adminTabHref } from "@/lib/admin-hubs";
+import { adminTabHref, adminHref } from "@/lib/admin-hubs";
 
 /**
  * #4960 / INV-OPS-020: the cancellation and archive queues are each capped at
@@ -136,7 +136,7 @@ describe("membership cancellation queue paging (#4960)", () => {
     // The archive queue stays where it was.
     expect(screen.getByText("Showing 1–25 of 30")).toBeInTheDocument();
     await waitFor(() =>
-      expect(navigation.replace).toHaveBeenLastCalledWith("/admin/membership-cancellations?page=2", {
+      expect(navigation.replace).toHaveBeenLastCalledWith(`${adminHref("membership-cancellations")}?page=2`, {
         scroll: false,
       }),
     );
@@ -156,7 +156,7 @@ describe("membership cancellation queue paging (#4960)", () => {
     expect(archiveUrls.at(-1)!.searchParams.get("status")).toBe("REQUESTED");
     await waitFor(() =>
       expect(navigation.replace).toHaveBeenLastCalledWith(
-        "/admin/membership-cancellations?archivePage=2",
+        `${adminHref("membership-cancellations")}?archivePage=2`,
         { scroll: false },
       ),
     );

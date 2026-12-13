@@ -49,6 +49,7 @@ import {
 } from "@/lib/config-self-heal";
 import { clubTimeZoneSelfHealStepDefinition } from "@/lib/config-self-heal-steps";
 import { CLUB_CONFIG_LODGE_CAPACITY } from "@/lib/lodge-capacity";
+import { adminHref } from "@/lib/admin-hubs";
 
 // The effective config Facebook link (the test config, club.example.json, sets
 // one). The facebookUrl self-heal step backfills this into the null column.
@@ -2171,7 +2172,7 @@ describe("clubTimeZoneSelfHealStep — the upgrade keeps the zone already in use
       const message = String(mockLogger.warn.mock.calls[0]?.[1]);
       expect(message).toContain(CLUB_TIME_ZONE_FALLBACK);
       expect(message).toMatch(/by default/i);
-      expect(message).toContain("/admin/club-time");
+      expect(message).toContain(adminHref("club-time"));
     },
   );
 

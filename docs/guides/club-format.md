@@ -5,8 +5,8 @@ Audience: Operator
 ## What it is
 
 The currency this club charges in, and the way it writes numbers and dates.
-Find it at `/admin/club-format`
-(**Admin → Setup & Configuration → Club Currency & Locale**).
+Find it at **Admin → Club settings → Club Currency & Locale**
+(`/admin/settings/club-format`).
 
 Two settings sit on one page because they are the same kind of answer:
 
@@ -140,9 +140,9 @@ warning names both currencies and says that Xero books every invoice in its
 base currency. The warning shows in three places:
 
 - on this page, under the currency;
-- on the Xero setup page (**Admin → Xero → Setup**), at the **Connect** step
+- on the Xero setup page (**Admin → Finance → Xero Setup**), at the **Connect** step
   under the name of the connected organisation;
-- in the setup-readiness list (**Admin → Setup**), as a warning on the
+- in the setup-readiness list (**Admin → Club settings → Setup**), as a warning on the
   **Operational Xero** step.
 
 It is a warning only. It blocks nothing and changes no invoice. Because Xero
@@ -216,7 +216,7 @@ this page is the same as them on changing and different on viewing.
 
 ### Check what the club is set to
 
-1. Open **Admin → Setup & Configuration → Club Currency & Locale**.
+1. Open **Admin → Club settings → Club Currency & Locale**.
 2. Read the two values and the line under each. That line says where the answer
    came from:
 
@@ -264,7 +264,7 @@ is older than the currency.
 | Changing `CURRENCY` on the server did not change this page | Expected. The server value seeded the setting once; this page is the authority for it now | Change it here instead |
 | Changing `LOCALE` on the server did not change the dates | Expected. The server value seeded the setting once; this page is the authority for dates as well as money | Change it here instead |
 | An email still shows dates the old way just after a change | It was sent by a second copy of the app (for example during a blue/green switch-over), which refreshes its copy of the setting only when it sends an email more than five minutes after its last check | Nothing to fix. The next email that copy sends uses the new format |
-| The AI settings page says the conversion rate is not set | The club's currency was changed, which clears the rate set for the old one | Enter the rate for the new currency on the AI settings page. **Admin → Audit Log**, action `AI_SPEND_CURRENCY_RATE_CLEARED`, says when and by whom |
+| The AI settings page says the conversion rate is not set | The club's currency was changed, which clears the rate set for the old one | Enter the rate for the new currency on the AI settings page. **Admin → Help & system → Audit Log**, action `AI_SPEND_CURRENCY_RATE_CLEARED`, says when and by whom |
 | Saving an AI spend rate says the club's currency changed | Someone changed the currency while the rate was being saved, so it was not stored | Reload the page and enter the rate for the new currency |
 | "Not usable" appears under a value | Something was written straight into the database, or restored from a backup that held a value this app cannot read | Save the value again on this page. Restarting will not repair it |
 | The currency changed but an old invoice still shows the old one | Nothing already recorded is rewritten or re-converted. An amount of 8450 cents is still 8450 cents, in the currency it was paid in | Nothing to fix. No amount is converted: after a change the same numbers are shown, and new card charges are made, in the new currency |
@@ -278,7 +278,7 @@ is older than the currency.
 | The warning is not shown to one administrator but is to another | The Xero base currency is shown only to administrators with finance access | Nothing to fix. Ask someone with finance access to check it |
 | A card was charged in a currency the club did not expect | Card payments follow this page. Before #3567 they followed the server's `CURRENCY` | Check the currency here. Changing `CURRENCY` on the server no longer affects card payments |
 | A date reads 3/14/2026 when the club writes 14/03/2026 | The language tag names the wrong country — `en-US` rather than `en-NZ` | Set the tag to the club's own country |
-| Someone changed it and nobody knows who | It is audited | **Admin → Audit Log**, action `CLUB_FORMAT_UPDATED`. The entry names the administrator, and the values before and after |
+| Someone changed it and nobody knows who | It is audited | **Admin → Help & system → Audit Log**, action `CLUB_FORMAT_UPDATED`. The entry names the administrator, and the values before and after |
 | The page says "You have view-only access to this area" and **Change currency and format** is greyed out | Your admin account is not a Full Administrator. Every admin can see these values; only a Full Administrator can change them | Ask a Full Administrator to make the change |
 
 ## Related links

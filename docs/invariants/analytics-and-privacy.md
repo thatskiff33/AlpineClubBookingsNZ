@@ -40,7 +40,7 @@ only destination it is true of.
 
 Google Analytics must not load unless ALL of the following hold (#2573):
 
-- the Analytics module is enabled at Admin → Modules (the master switch);
+- the Analytics module is enabled at Admin → Club settings → Modules (the master switch);
 - a valid GA4 measurement id is stored in `AnalyticsSettings` — the database is
   the sole canonical source, `NEXT_PUBLIC_GA_MEASUREMENT_ID` is not read
   anywhere at runtime, and there is no fallback to it;

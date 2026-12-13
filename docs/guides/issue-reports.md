@@ -8,8 +8,8 @@ The triage queue for problems members report from the site's floating
 "Report issue" widget. Each report captures the page, the member's description,
 and (with consent) a screenshot and browser info; you review it, resolve or
 reopen it, and delete a retained screenshot once you're done. Find it at
-**Admin → Monitoring & Support → Issue Reports** (`/admin/issue-reports`) — it also surfaces in the
-sidebar's **Needs Attention** section while reports are open.
+**Admin → Help & system → Issue Reports** (`/admin/system/issue-reports`). While
+reports are open, their count shows on the **Help & system** entry in the admin menu.
 
 Issue reports are handled under the **support** ("Support & System") permission
 area: a support-**edit** admin can resolve, reopen, and delete screenshots; a
@@ -33,7 +33,7 @@ what you see instead and why.
 
 ### Review and resolve a report
 
-1. Go to **Admin → Issue Reports**. Filter by **Open**, **Resolved**, or
+1. Go to **Admin → Help & system → Issue Reports**. Filter by **Open**, **Resolved**, or
    **All**. Each row shows the page title, status, whether a screenshot is
    retained, the description, and who reported it when. **Reset** restores Open
    and page 1 without closing or changing a report selected through the URL.

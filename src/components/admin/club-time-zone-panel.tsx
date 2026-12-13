@@ -11,6 +11,7 @@ import {
   listSelectableClubTimeZones,
 } from "@/lib/club-time-zone";
 import { useClubTime } from "@/components/club-time-provider";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /**
  * The club-timezone maintenance panel (CT-1, #2989; epic #2988).
@@ -385,8 +386,9 @@ export function ClubTimeZonePanel() {
                 Scheduled jobs — reminders, nightly work, cut-offs — keep running
                 on the zone the application started with until it is{" "}
                 <span className="font-semibold">restarted</span>. Saving here
-                does not move a job that is already running. Admin &rarr; Health
-                shows a notice while a restart is outstanding.
+                does not move a job that is already running.{" "}
+                {adminMenuPath("health")} shows a notice while a restart is
+                outstanding.
               </li>
               <li>
                 On the two days a year the clocks change in the zone you choose,

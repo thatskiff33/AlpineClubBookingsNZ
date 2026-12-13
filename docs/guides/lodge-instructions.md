@@ -9,7 +9,7 @@ The three protected documents that tell hut leaders how to run the lodge:
 rich-text documents visible only to admins and assigned hut leaders — never on the
 public website — and they feed the "Lodge rules / arrival information" card on the
 [Lobby Display](display.md) and the kiosk's lodge information. Find it at
-**Admin → Lodge Operations → Lodge Instructions** (`/admin/lodge-instructions`).
+**Admin → Lodge → Lodge Instructions** (`/admin/lodge-ops/lodge-instructions`).
 
 Lodge instructions are a **lodge** area document set: edited by admins with the
 right access and read by assigned hut leaders on the kiosk. Because the content is
@@ -27,7 +27,7 @@ public site.
 
 ### Edit an instruction document
 
-1. Go to **Admin → Lodge Operations → Lodge Instructions**. Each document —
+1. Go to **Admin → Lodge → Lodge Instructions**. Each document —
    **Opening the Lodge**, **Closing the Lodge**, **Day-to-Day Running** — has its
    own rich-text editor and shows when it was last saved.
 

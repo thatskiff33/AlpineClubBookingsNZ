@@ -66,7 +66,7 @@ Choosing a rule later clears the notes for the current season only; a record
 for another season keeps its note.
 Do not choose a liability rule until the old colour has fully drained: an
 old-colour billing run does not know the rule and would bill by the old one.
-Choose it afterwards on Admin → Subscription lockout → **Who owes a
+Choose it afterwards on Admin → Members → Subscription Lockout → **Who owes a
 subscription**: its preview shows who the choice will start or stop charging,
 and which records it resets, before it can be saved. Choosing needs Membership
 edit and Finance edit.
@@ -172,8 +172,8 @@ A backup you have never restored is a hope, not a backup.
    backup job still reported daily SUCCESS — see issue **#1361**
    (`S3-less backups report daily SUCCESS while dumps sit on RAM tmpfs wiped
    every deploy; defaults ship backups OFF`). Before you rely on any backup for
-   this upgrade, open **Admin → Monitoring & Support → Database Backups**
-   (`/admin/backups`, #2095) and verify that the S3 destination is configured
+   this upgrade, open **Admin → Help & system → Database Backups**
+   (`/admin/system/backups`, #2095) and verify that the S3 destination is configured
    ("S3 durable"), that the last successful backup is recent, and that no
    "re-enter credentials" banner is showing — then confirm the latest artifact
    actually landed in durable S3 storage (not a tmpfs path that the deploy will
@@ -231,7 +231,7 @@ Interpretation:
   `kiosk`, `chores`, `financeDashboard`, `waitlist`, `xeroIntegration`,
   `bedAllocation`, and `internetBankingPayments` to `false`. **Write down which
   of these seven are currently `true`** — you will re-enable exactly those in
-  Admin > Modules in [§3](#3-post-upgrade-checklist).
+  Admin → Club settings → Modules in [§3](#3-post-upgrade-checklist).
 - **`updatedByMemberId` IS NOT NULL** → the row was admin-saved; the migration
   leaves it untouched and no module flips. No post-upgrade re-enable is needed
   for this reason (still confirm the toggles in [§3](#3-post-upgrade-checklist)).
@@ -1252,7 +1252,7 @@ and nomination. There is no ordering that keeps both versions working.
     the old images — see the rollback boundary below.
 12. **Smoke-test**, in this order:
     - sign-in;
-    - viewing an existing family group (member side and **Admin → Family
+    - viewing an existing family group (member side and **Admin → Members → Family
       Groups**);
     - creating or updating family-group membership, where safely testable;
     - family requests and approvals (join / invite / removal);
@@ -1781,12 +1781,12 @@ plus owner-led recovery. Never start the old runtime against the migrated schema
 
 Work these after a successful cutover.
 
-### 3.1 Re-enable modules in Admin > Modules
+### 3.1 Re-enable modules
 
 If [§1.2](#12-predict-the-module-flip-clubmodulesettingsupdatedbymemberid)
 predicted a flip (`updatedByMemberId` was NULL), the following seven toggles
 were reset to **off** by `20260627120000_core_module_defaults_off`. Re-enable
-in **Admin > Modules** exactly those that were `true` before the upgrade
+in **Admin → Club settings → Modules** exactly those that were `true` before the upgrade
 (from your [§1.2](#12-predict-the-module-flip-clubmodulesettingsupdatedbymemberid)
 capture), after confirming provider/setup readiness for each:
 
@@ -1803,12 +1803,12 @@ event, not a recurring one.
 
 ### 3.1a Confirm the environment role reads *production* (#3034)
 
-Open **Admin > Setup** and read the **Production Or Non-Production** step. It
+Open **Admin → Club settings → Setup** and read the **Production Or Non-Production** step. It
 must say **production**, with a green tick. A deployment that declares
 *non-production* shows an amber warning there instead (#4980), saying members are
 getting no email and Xero contact addresses are being replaced, until an
-administrator acknowledges it as a real copy. **Admin > Setup & Configuration >
-Environment Safety** (`/admin/environment`) says the same in more detail.
+administrator acknowledges it as a real copy. **Admin → Club settings →
+Environment Safety** (`/admin/settings/environment`) says the same in more detail.
 
 If it says anything else, member email and writes into the club's Xero
 organisation are being held back. Fix `APP_ENVIRONMENT_ROLE` in the production
@@ -1824,8 +1824,8 @@ colour never reads either column, but two things it does still touch the stored
 values — account deletion and member merge, listed below — so a rollback is not
 free of them.
 
-If the club wants it, turn on **Dietary/allergy information** in **Admin >
-Setup & Configuration > Membership & Members > Member Fields** (see
+If the club wants it, turn on **Dietary/allergy information** in **Admin →
+Members → Member Fields** (see
 [`guides/member-fields.md`](guides/member-fields.md)). Before you do, check the
 club's privacy notice covers health information, because the member CSV export
 then carries the column (`INV-PRIV-022`).
@@ -1894,7 +1894,7 @@ to `PrivacyRetentionSettings`, **switched on with a 30-day period** (owner
 decision, 11 Nov 2026). The next data-pruning run at 03:30 club time clears
 every `BookingGuest.dietaryRequirements` value whose stay ended more than 30
 days ago. If the club wants to keep them, untick **Enable after-stay dietary
-clearing** in **Admin → Privacy retention** before that run; nothing already
+clearing** in **Admin → Club settings → Privacy & Retention** before that run; nothing already
 cleared can be restored except from the pre-migrate backup. The previous colour
 never reads the new columns. See
 [its upgrade note](UPGRADING.md#old-stays-dietary-notes-are-cleared-on-the-first-night-after-upgrading-4916)
@@ -1961,7 +1961,7 @@ psql "$DATABASE_URL" \
 Both are idempotent, so this changes nothing anywhere it already ran: each
 `WHERE` clause is the state its statement destroys, and each
 `AUDIT_CATEGORY_BACKFILLED` record is written only when rows actually moved.
-Expect either a second such entry in **Admin → Audit Log** naming the handful of
+Expect either a second such entry in **Admin → Help & system → Audit Log** naming the handful of
 window rows it picked up, or no new entry at all — both are correct outcomes.
 Skipping this step is not a failure either; it leaves those few records where
 they were, which **All** in the Category filter still finds. Afterwards, the
@@ -1994,8 +1994,8 @@ set, and these are the owner's production steps. In order, each in
 set the ring once the previous release has drained; run
 `pnpm run data-keys:reencrypt --dry-run`, then
 `pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint> --retire-legacy-recovery-codes`,
-with the fingerprint Admin → Setup → "Data Encryption Key" shows, until it reports
-`remaining on old keys: 0` for both tables; then, with Admin → Setup → "Data
+with the fingerprint Admin → Club settings → Setup → "Data Encryption Key" shows, until it reports
+`remaining on old keys: 0` for both tables; then, with Admin → Club settings → Setup → "Data
 Encryption Key" green, set `DATA_ENCRYPTION_LEGACY_KEY=retired` and redeploy.
 Only then rotate `AUTH_SECRET`, if that is the goal.
 
@@ -2104,7 +2104,7 @@ rows as an owner-approved data operation (see below).
   restore-tested backup is the **only** recovery path for that data.
 - The `20260627120000` module-flip and the `20260707000100` AgeTier backfill are
   data changes, not schema removals; they are re-doable/idempotent rather than
-  auto-reversed. Re-enable modules via Admin > Modules ([§3.1](#31-re-enable-modules-in-admin--modules)).
+  auto-reversed. Re-enable modules via Admin → Club settings → Modules ([§3.1](#31-re-enable-modules)).
   Treat any need to un-flip AgeTier rows as an owner-approved data operation.
 - **The `FamilyGroupMember.role` values dropped by `20260803030000`** are gone for
   good: PostgreSQL cannot un-drop a column, and `rollback.sql` can only recreate
@@ -2124,7 +2124,7 @@ rows as an owner-approved data operation (see below).
   unreadable (credentials need re-entry, authenticators stop verifying,
   recovery codes stop matching), and makes the recovery codes issued before the
   ring work again there unless `pnpm run data-keys:reencrypt
-  --expect-fingerprint <fingerprint from Admin → Setup> --retire-legacy-recovery-codes`
+  --expect-fingerprint <fingerprint from Admin → Club settings → Setup> --retire-legacy-recovery-codes`
   has retired them. Keep the
   ring set and go forward
   ([`DEPLOYMENT.md` → Adding a data-encryption key](../DEPLOYMENT.md#adding-a-data-encryption-key-4456));

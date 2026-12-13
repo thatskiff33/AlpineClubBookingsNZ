@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref } from "./helpers/admin-url";
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
+import { escapeRegExp } from "@/lib/escape-regexp";
 
 // E3 follow-up #1966 (PR #1957 / issue #1929): renaming the club in
 // Admin > Appearance > Club Identity must reach the public site within the
@@ -31,10 +32,6 @@ const NEW_NAME = "E2E Identity Smoke Club";
 
 test.describe.configure({ mode: "serial" });
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 // Club identity follows the staged settings model (#3976): the fields are
 // read-only until Edit, so each write opens the section first.

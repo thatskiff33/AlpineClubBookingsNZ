@@ -1390,7 +1390,7 @@ is exactly where the bare form outlived every runbook (#2850).
 
 ### Recover a stranded $0 waitlist confirm (#2623)
 
-Admin -> Audit log, filtered to action `waitlist.confirm_offer_release_failed`
+Admin → Help & system → Audit Log, filtered to action `waitlist.confirm_offer_release_failed`
 (category `booking`, severity `critical`), lists free bookings whose waitlist
 confirm got half-way and could not undo itself. It is rare by construction and
 needs no script, but it will not clear on its own — no cron sweeps
@@ -1405,11 +1405,11 @@ member was told exactly this and told **not** to confirm again.
 
 The audit row's metadata carries the lodge, the stay dates, `finalPriceCents`
 and both underlying error codes (`claimErrorCode`, `releaseErrorCode`). Open the
-booking from Admin -> Bookings and pick the outcome:
+booking from Admin → Bookings → Bookings and pick the outcome:
 
 - **Put them back in the queue** — the repair the failed compensation would have
   made, and the one that keeps the promise the member was given. Open the
-  booking from Admin -> Bookings and press **Return to waitlist** in the Admin
+  booking from Admin → Bookings → Bookings and press **Return to waitlist** in the Admin
   tools card (#2649). Correct whenever the bed that prompted the offer has since
   gone. It needs `bookings: edit`, the same access Force Confirm needs.
 
@@ -1449,7 +1449,7 @@ booking from Admin -> Bookings and pick the outcome:
   was changed — wait a moment and press it again.
 
   **Finding them.** There is no dashboard card for this state; it is rare enough
-  that the audit log is the queue. Filter Admin -> Audit log to action
+  that the audit log is the queue. Filter Admin → Help & system → Audit Log to action
   `waitlist.confirm_offer_release_failed`, and treat any entry with no later
   `waitlist.returned_to_waitlist` on the same booking as outstanding. A booking
   stranded before #2648 shipped has no report and so no button — that one still
@@ -1459,7 +1459,7 @@ booking from Admin -> Bookings and pick the outcome:
   "the admin repair button will not appear for this booking".)
 - **Cancel and have them rejoin** — reachable entirely from the admin UI, and the
   right choice when nobody can safely touch the database. Cancel the booking from
-  Admin -> Bookings and ask the member to rejoin the waitlist for those nights.
+  Admin → Bookings → Bookings and ask the member to rejoin the waitlist for those nights.
 
 Do **not** try Record payment: the dialog deliberately refuses a booking with
 nothing owing ("use Force confirm / Confirm pending guests instead"), and do not
@@ -1586,7 +1586,7 @@ payer, combined invoice and displayed history; stale keys match nothing, and
 apply reads the local evidence again before queueing. Re-run the dry run after
 any change. An edit with any earlier invoice link (including an inactive one)
 or invoice operation is skipped. Repair or retry a failed operation through
-**Admin → Xero → Operations**, rather than requesting another invoice. Missing
+**Admin → Finance → Xero Sync → Operations**, rather than requesting another invoice. Missing
 combined invoices are reported for manual review, with no billing action. These
 findings sit beside the place's ordinary repair findings, which still apply.
 The place's missing primary invoice is not one of them: it reports
@@ -3026,7 +3026,7 @@ rehearsal on a restored backup, then for real.
    `chmod 600`), which the database client reads when the URL carries no
    password.
 
-   **Take a backup immediately before `--apply`** (Admin → Backups, or the
+   **Take a backup immediately before `--apply`** (Admin → Help & system → Database Backups, or the
    backup job run by hand), and keep the `--json` output of the run beside it.
 
    ```bash
@@ -4335,7 +4335,7 @@ file). All work happens in a throwaway Postgres 16 container bound to
 
 - Every quarter, as a standing operations task.
 - After any change to the backup pipeline (`src/lib/backup.ts`, the backup cron,
-  the in-app backup configuration at `/admin/backups`, the database schema, or
+  the in-app backup configuration at `/admin/system/backups`, the database schema, or
   the Postgres major version).
 - Any time you need confidence that a specific backup file is restorable.
 
@@ -4349,7 +4349,7 @@ file). All work happens in a throwaway Postgres 16 container bound to
 > overrule it in the unsafe direction. Read
 > [Environment Safety → Restoring a database dump carries the override with it](guides/environment-role.md#restoring-a-database-dump-carries-the-override-with-it)
 > before restoring anything into an installation that matters, and check
-> **Admin → Environment** afterwards.
+> **Admin → Club settings → Environment Safety** afterwards.
 
 ### Local self-contained mode (default)
 
@@ -4374,8 +4374,8 @@ dump file first; the script never touches S3 itself.
 To fetch a backup safely, use read-only S3 credentials from a workstation (never
 the production host) to copy one object out of the backup bucket. The backups
 live under the `tacbookings_s3backup/` prefix of the configured bucket. Read the
-destination **bucket** and **region** from **Admin → Monitoring & Support → Database
-Backups** (`/admin/backups`) — since #2095 the backup configuration lives in the
+destination **bucket** and **region** from **Admin → Help & system → Database
+Backups** (`/admin/system/backups`) — since #2095 the backup configuration lives in the
 encrypted in-app store, not in `BACKUP_S3_*` environment variables. Use your OWN
 read-only S3 credentials (from your operator secret store) rather than the app's
 stored write credentials. Set the values as local shell variables and copy a
@@ -4383,7 +4383,7 @@ single `.sql.gz` object to a local scratch path — do not print or paste
 credential values, and do not run this on a production host:
 
 ```bash
-# BUCKET/REGION are read from Admin -> Backups; the AWS creds are your own
+# BUCKET/REGION are read from Admin → Help & system → Database Backups; the AWS creds are your own
 # read-only workstation credentials from your operator secret store. Never echo.
 aws s3 cp "s3://$BUCKET/tacbookings_s3backup/<backup-file>.sql.gz" \
   /tmp/restore-check.sql.gz --region "$REGION"
