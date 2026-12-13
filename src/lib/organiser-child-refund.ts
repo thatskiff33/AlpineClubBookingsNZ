@@ -310,10 +310,9 @@ export function organiserChildRefundMade(debt: { status: string } | null): boole
  * worker older than #3653 fails the row rather than closing it. The executor
  * reads one thing from it - `reopenedAfterRefundId`, written when a debt whose
  * recorded refund Stripe later failed is reopened
- * (`recordOrganiserChildRefundStatus`). The reopen restarts
- * the retry budget at 0 attempts, so the attempts count alone cannot say an
- * earlier refund failed; this marker survives every claim, which `lastError`
- * does not.
+ * (`recordOrganiserChildRefundStatus`). The reopen restarts the retry budget
+ * at 0 attempts, so the attempts count alone cannot say an earlier refund
+ * failed; this marker survives every claim, which `lastError` does not.
  */
 export function organiserChildRefundAllocationPlan(
   key: string,
