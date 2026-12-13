@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useEffect, useCallback } from "react";
 import { CalendarDays, Lock, RefreshCw } from "lucide-react";
 import { KioskLodgeInstructions } from "@/components/kiosk-lodge-instructions";
@@ -924,12 +925,12 @@ export default function KioskPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span>{error}</span>
             {authRequired && (
-              <a
+              <Link
                 href={`/login?callbackUrl=${encodeURIComponent("/lodge/kiosk")}`}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-kiosk-accent px-4 py-2 text-sm font-semibold text-kiosk-accent-fg transition-colors hover:bg-kiosk-accent-hover active:bg-kiosk-accent-active"
               >
                 Sign in
-              </a>
+              </Link>
             )}
           </div>
         </div>
