@@ -206,7 +206,7 @@ export function splitErrorBlocks(output) {
   const blocks = [];
   let current = null;
   let inTraceList = false;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (line.startsWith("./")) {
       const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
       current = head
@@ -219,7 +219,7 @@ export function splitErrorBlocks(output) {
     if (!current) continue;
     const traceEntry = inTraceList && line.startsWith("    ");
     const unexpectedPath = line.trimStart().startsWith("./") &&
-      (!traceEntry || /:\d+:\d+$/.test(line));
+      (!traceEntry || /:\d+:\d+$/.test(line) || lines[index + 1]?.startsWith("Error:"));
     if (unexpectedPath || (line.startsWith("Error:") && current.lines.length > 0)) {
       current = null;
       continue;
