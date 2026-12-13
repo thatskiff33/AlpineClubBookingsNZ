@@ -4,6 +4,7 @@ import { SiteBanners } from "@/components/site-banners";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { WebsiteHeader } from "@/components/website-header";
 import { WebsiteFooter } from "@/components/website-footer";
+import { SkipToMainLink } from "@/components/skip-to-main-link";
 import { clubThemeFontVariableClassName } from "@/lib/club-theme-fonts";
 import { CSP_NONCE_HEADER } from "@/lib/csp";
 import {
@@ -77,12 +78,7 @@ export default async function PublicLayout({
           dangerouslySetInnerHTML={{ __html: theme.appCss }}
           data-site-style="club-theme"
         />
-        <a
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring"
-          href="#main-content"
-        >
-          Skip to main content
-        </a>
+        <SkipToMainLink />
         <SiteBanners banners={siteBanners} />
         <WebsiteHeader
           logoUrl={theme.logoUrl}
