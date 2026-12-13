@@ -22,7 +22,7 @@ import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
 import type { Prisma } from "@prisma/client";
-import { adoptExistingRefundNote } from "@/lib/xero-refund-note-adoption";
+import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 
 /** #4291: the audit source naming a recount reached only through a voided mirror. */

@@ -280,24 +280,25 @@ let retry: typeof import("@/lib/xero-operation-retry");
 
     it.each(Object.entries(adoptionWriters))("%s commits adoption before a queued void clears it (#5310)", async (_name, run) => {
       await seed({ pointer: null });
-      const first = await holdPaymentRow();
+      const adoption = await import("@/lib/xero-refund-note-adoption");
+      const adopt = adoption.adoptCanonicalRefundNote;
+      const written = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(adoption, "adoptCanonicalRefundNote").mockImplementationOnce(async (...args) => {
+        const adopted = await adopt(...args);
+        written.resolve(adopted);
+        await release.promise;
+        return adopted;
+      });
       const writer = run();
-      let observer: ReturnType<typeof holdPaymentRow> | undefined;
       let voided: Promise<unknown> | undefined;
       try {
-        await until(async () => (await lockWaiters()) === 1, "the adoption to queue");
-        observer = holdPaymentRow();
-        await until(async () => (await lockWaiters()) === 2, "the observer to queue behind adoption");
+        expect(await Promise.race([written.promise, writer.then(() => false)])).toBe(true);
         voided = inboundCancelled("VOIDED");
-        await until(async () => (await lockWaiters()) === 3, "the void to queue last");
-        first.release();
-        await observer;
-        expect((await state()).pointer).toBe(NOTE);
+        await until(async () => (await lockWaiters()) === 1, "the void to wait behind the pointer write");
       } finally {
-        first.release();
-        const held = await observer;
-        held?.release();
-        await Promise.all([first.committed, held?.committed, writer, voided]);
+        release.resolve();
+        await Promise.all([writer, voided]);
       }
       expect(await state()).toEqual({ pointer: null, liveLinks: [] });
     });

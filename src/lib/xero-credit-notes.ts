@@ -18,7 +18,7 @@ import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
-import { adoptExistingRefundNote } from "@/lib/xero-refund-note-adoption";
+import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import {

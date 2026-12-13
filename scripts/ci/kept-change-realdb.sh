@@ -21,6 +21,7 @@ export NODE_OPTIONS=--max-old-space-size=1800
 pnpm run db:generate
 pnpm run db:migrate
 files=(
+  src/lib/__tests__/xero-refund-repair-lost-claim-void.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
   src/lib/__tests__/kept-change-capture-record.realdb.test.ts

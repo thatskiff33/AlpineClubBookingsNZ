@@ -1,6 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
-import { prisma } from "@/lib/prisma";
 import { mayRecordAsCanonicalRefundNote } from "@/lib/xero-refund-note-status";
 
 /**
@@ -19,8 +17,9 @@ export interface CanonicalRefundNoteAdoption {
  * canonical note (`mayRecordAsCanonicalRefundNote`, asked on the caller's
  * transaction). The caller holds the Payment row, so a void naming the note
  * has committed before the check or waits until after this commit, where its
- * own pointer release runs. Answers whether it wrote. Shared by the create's
- * record and a repair's completion: the one pointer-adoption rule.
+ * own pointer release runs. Answers whether it wrote. The create record and
+ * repair completion already hold Payment; standalone writers enter through
+ * `adoptExistingRefundNote`.
  */
 export async function adoptCanonicalRefundNote(
   adoption: CanonicalRefundNoteAdoption,
@@ -29,11 +28,4 @@ export async function adoptCanonicalRefundNote(
   if (!(await mayRecordAsCanonicalRefundNote(adoption.paymentId, adoption.creditNoteId, db))) return false;
   await db.payment.update({ where: { id: adoption.paymentId }, data: { xeroRefundCreditNoteId: adoption.creditNoteId } });
   return true;
-}
-
-export function adoptExistingRefundNote(adoption: CanonicalRefundNoteAdoption): Promise<boolean> {
-  return prisma.$transaction(async (tx) => {
-    await lockPaymentForRefundedTotal(tx, adoption.paymentId);
-    return adoptCanonicalRefundNote(adoption, tx);
-  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }

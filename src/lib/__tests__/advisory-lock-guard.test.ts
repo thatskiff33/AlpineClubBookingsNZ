@@ -2168,7 +2168,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   });
 
   it("locks Payment before adopting an existing refund note, only for the two standalone writers (#5310)", () => {
-    const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-refund-note-adoption.ts");
+    const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
     expect(stripComments(wrapper?.text ?? "")).toMatch(/prisma\.\$transaction\(async \(tx\) => \{\s*await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*return adoptCanonicalRefundNote\(adoption, tx\);\s*\}, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS\)/);
     expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
       "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts",
