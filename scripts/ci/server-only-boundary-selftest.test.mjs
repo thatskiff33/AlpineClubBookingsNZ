@@ -332,6 +332,15 @@ describe("server-only boundary self-test: adjudication", () => {
     expect(problems[0]).toContain("./src/lib/auth.ts");
   });
 
+  it("stops at a new diagnostic when its heading looks like the last trace entry", () => {
+    const output = REAL_SEEDED_BUILD.replace(/\n+\.\/src\/lib\/auth\.ts:11:1/,
+      "\n    ./src/lib/other.ts",
+    ).replace(`> 11 | ${MARKER_STATEMENT}`, `> 14 | ${MARKER_STATEMENT}`);
+    const problems = problemsWithSeededBuild({ exitCode: 1, output });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("./src/lib/auth.ts");
+  });
+
   it("rejects a boundary error reported away from the root's own marker", () => {
     // Were Next to head the error at the statement that IMPORTS a marked
     // module, a root with no marker of its own would still be named in a block
