@@ -44,6 +44,7 @@ import {
   type AdminOtherLodgesResponse,
 } from "@/lib/other-lodges";
 import { OtherLodgesPanel } from "./other-lodges-panel";
+import { adminHref } from "@/lib/admin-hubs";
 
 // triyder/AlpineClubBookingsNZ#52: a site changes only the lodge(s) the central server says it owns. The
 // list has no Add, Edit or Delete; each OWNED lodge gets one "Edit my Lodge"
@@ -270,7 +271,7 @@ describe("Other lodges: only the site's own lodge is editable (triyder/AlpineClu
     expect(note.textContent).toMatch(/paused/i);
     expect(note.textContent).toMatch(/different software version/i);
     const link = within(note).getByRole("link", { name: /setup page/i });
-    expect(link.getAttribute("href")).toBe("/admin/alpine-server/setup");
+    expect(link.getAttribute("href")).toBe(adminHref("alpine-server-setup"));
     // The list is still shown, and the owned lodge is still editable: a pause
     // stops the transfer, not the local edit.
     expect(screen.getByText("Tararua Lodge")).toBeTruthy();
@@ -1016,7 +1017,7 @@ describe("rates and season dates from the Fees page (triyder/AlpineClubBookingsN
     fireEvent.click(editMyLodge());
     const dialog = await screen.findByRole("dialog");
     expect(feesSwitch(dialog).checked).toBe(true);
-    expect(within(dialog).getByRole("link", { name: /Fees/ }).getAttribute("href")).toBe("/admin/fees");
+    expect(within(dialog).getByRole("link", { name: /Fees/ }).getAttribute("href")).toBe(adminHref("fees"));
     const winterAdult = within(dialog).getByLabelText("Winter rate, Adult") as HTMLInputElement;
     expect(winterAdult.value).toBe("45.00");
     expect(winterAdult.readOnly).toBe(true);

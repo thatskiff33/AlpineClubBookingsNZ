@@ -146,11 +146,21 @@ export function isWithinRecentAuthWindow(
   lastAuthenticatedAt: unknown,
   nowMs: number,
 ): boolean {
-  return (
-    typeof lastAuthenticatedAt === "number" &&
-    Number.isFinite(lastAuthenticatedAt) &&
-    nowMs - lastAuthenticatedAt <= RECENT_AUTH_WINDOW_MS
-  );
+  return recentAuthRemainingMs(lastAuthenticatedAt, nowMs) >= 0;
+}
+
+/**
+ * How much of the window a proof stamped at `lastAuthenticatedAt` has left at
+ * `nowMs`: zero at exactly five minutes, negative after. A missing or
+ * non-numeric stamp has none (`-Infinity`), so it fails closed. The one
+ * computation behind `isWithinRecentAuthWindow` and a route that needs the
+ * proof to last a while longer (#5518).
+ */
+export function recentAuthRemainingMs(lastAuthenticatedAt: unknown, nowMs: number): number {
+  if (typeof lastAuthenticatedAt !== "number" || !Number.isFinite(lastAuthenticatedAt)) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  return RECENT_AUTH_WINDOW_MS - (nowMs - lastAuthenticatedAt);
 }
 
 /**

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import MembersPage from "@/app/(admin)/admin/membership/members/page";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 const fetchMock = vi.fn();
 const scrollIntoView = vi.fn();
@@ -84,7 +85,7 @@ const queryState = vi.hoisted(() => ({
     params.set("active", "false");
     return params;
   }),
-  buildMembersListPath: vi.fn(() => "/admin/members?page=4&active=false"),
+  buildMembersListPath: vi.fn(() => `${adminHref("members")}?page=4&active=false`),
   buildExportUrl: vi.fn(() => "/api/admin/members/export"),
 }));
 
@@ -215,7 +216,7 @@ describe("members-list Xero partial-success recovery", () => {
     const action = screen.getByRole("link", { name: "Open affected member" });
     expect(action).toHaveAttribute(
       "href",
-      "/admin/members/member%2Foff-page?returnTo=%2Fadmin%2Fmembers%3Fpage%3D4%26active%3Dfalse",
+      `${servedAdminPathname("/admin/members/member%2Foff-page")}?returnTo=${encodeURIComponent(adminHref("members"))}%3Fpage%3D4%26active%3Dfalse`,
     );
     expect(screen.getByText(/No affected member in this filtered page/i)).toBeInTheDocument();
   });
@@ -245,7 +246,7 @@ describe("members-list Xero partial-success recovery", () => {
     });
     expect(screen.getByRole("link", { name: "Open affected member" })).toHaveAttribute(
       "href",
-      "/admin/members/member%2Foff-page?returnTo=%2Fadmin%2Fmembers%3Fpage%3D4%26active%3Dfalse",
+      `${servedAdminPathname("/admin/members/member%2Foff-page")}?returnTo=${encodeURIComponent(adminHref("members"))}%3Fpage%3D4%26active%3Dfalse`,
     );
   });
 });

@@ -8,7 +8,7 @@ During the upgrade, until the previous application version has stopped serving r
 
 After the old version has drained, run `pnpm run booking-ledger:census` on the server. It only reads, and it is the dependable check: it compares what each refund still owes with what the money records hold, whoever acted on it.
 
-To see which refunds were involved, open **Admin → Monitoring & Support → Audit Log** (`/admin/audit-log`), set the date range to the upgrade window and put `booking-payment.manual-refund-task.reopen` in **Search**. Each entry is a refund put back on the queue; its row names the refund and the booking. For any refund dismissed with either answer during the upgrade, put back, and since marked paid back or given as account credit, ask the treasurer to check the booking's money records and correct them by hand.
+To see which refunds were involved, open **Admin → Help & system → Audit Log** (`/admin/system/audit-log`), set the date range to the upgrade window and put `booking-payment.manual-refund-task.reopen` in **Search**. Each entry is a refund put back on the queue; its row names the refund and the booking. For any refund dismissed with either answer during the upgrade, put back, and since marked paid back or given as account credit, ask the treasurer to check the booking's money records and correct them by hand.
 
 ## How to check it worked
 

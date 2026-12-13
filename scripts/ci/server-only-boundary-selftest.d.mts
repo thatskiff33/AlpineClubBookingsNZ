@@ -15,7 +15,13 @@ export declare const BOUNDARY_MESSAGE: string;
 export declare const BROWSER_LAYER: string;
 export declare const SUCCESS_PREFIX: string;
 export declare function stripAnsi(text: string): string;
-export declare function splitErrorBlocks(output: string): string[];
+export interface ErrorBlock {
+  file: string;
+  line: number;
+  lines: string[];
+}
+export declare function splitErrorBlocks(output: string): ErrorBlock[];
+export declare function pointsAtMarker(block: ErrorBlock): boolean;
 export declare function problemsWithSeededBuild(result: {
   exitCode: number | null;
   output: string;

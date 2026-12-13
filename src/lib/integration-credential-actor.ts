@@ -80,6 +80,12 @@ export const CREDENTIAL_SYSTEM_ACTORS = [
    * administrator behind it and names them.
    */
   "xero-token-refresh",
+  /**
+   * #5518: the bounce mailbox job refreshed a Microsoft mailbox's access, and
+   * Microsoft replaced the refresh token, so the job stored the new one. A
+   * sign-in and a turn-off have an administrator behind them and name them.
+   */
+  "bounce-mailbox-token-refresh",
   /** The E2E staging stack seeding Stripe test-mode keys. Never a real deployment. */
   "e2e-stripe-seed",
   /**

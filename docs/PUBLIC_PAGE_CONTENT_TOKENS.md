@@ -93,7 +93,7 @@ Each active season of each active lodge renders as **one table**:
   membership type whose *Age groups apply* setting is off contributes a single
   **All ages** row instead.
 - **Columns** are the nightly-rate columns. A membership type earns a column
-  only when it is **active**, **publicly listed** (Admin > Membership Types),
+  only when it is **active**, **publicly listed** (Admin > Members > Membership Types),
   and actually carries rates for that season. No membership type is
   special-cased — the public-listing flag is the only lever an operator has.
 - **Identically-priced types share one column.** If several types have exactly
@@ -159,7 +159,7 @@ not assume a fee block sits last on the page.
 Inline **text** tokens are also available in page bodies, lodge instructions,
 and the site footer (they render an escaped string in place, not a block):
 
-- `{{club-name}}` — the DB-first club name (Admin > Club Identity).
+- `{{club-name}}` — the DB-first club name (Admin > Website > Club Identity).
 - `{{hut-leader}}` / `{{hut-leader-lower}}` — the configured hut-leader role
   label (never a person's name).
 - `{{lodge-capacity}}` or `{{lodge-capacity:lodge-slug}}` — a lodge's capacity.
@@ -175,7 +175,7 @@ and the site footer (they render an escaped string in place, not a block):
 - `{{currency}}`, and `{{facebook-url}}` (footer only).
 - `{{data-hosting}}` (page bodies only) — one plain-text sentence saying who
   hosts the club's system and where members' information is held, built from
-  Admin > Club Identity > **Where members' data is held** (#4918). It publishes
+  Admin > Website > Club Identity > **Where members' data is held** (#4918). It publishes
   only the two values the club typed, escaped, or fixed fallback wording; it
   never reads server configuration, credentials or the backup region
   (`INV-PUB-004`). The four states:
@@ -195,19 +195,19 @@ and the site footer (they render an escaped string in place, not a block):
 
 For the lodge text tokens the bare form resolves the **default lodge**; a
 `:lodge-slug` parameter targets a named lodge, and an unknown slug falls back to
-the default lodge. Edit lodge name/address under Admin > Club Identity > Lodge
-details (single-lodge) or Admin > Setup > Lodges (multi-lodge).
+the default lodge. Edit lodge name/address under Admin > Website > Club Identity > Lodge
+details (single-lodge) or Admin > Lodge > Lodges (multi-lodge).
 
 ## Publishing workflow
 
-1. In Admin > Page Content, enable only the data families the club intends to
+1. In Admin > Website > Page Content, enable only the data families the club intends to
    publish. Every family defaults off, and inserting a token does not enable it.
    Joining fees use the **Joining fees** toggle; annual membership fees have
    their **own** dedicated **Annual membership fees** toggle (a double-opt-in,
    default off, that also governs the `{{membership-types}}` alias); hut fees use
    the **Hut fees** toggle.
 2. For annual fees, also mark each membership type for public listing in Admin >
-   Membership Types (only publicly-listed types appear).
+   Members > Membership Types (only publicly-listed types appear).
 3. Insert the token with the editor token picker and publish the page.
 4. Check the signed-out page. Missing current schedules and empty policies show
    a safe no-information state. An unknown or inactive lodge slug never falls

@@ -29,7 +29,10 @@ import {
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
 
-/** Cookie name. HttpOnly, SameSite=Lax, Path=/admin, Secure in production. */
+/**
+ * Cookie name. HttpOnly, SameSite=Lax, Path=/ (the `/admin` pages and the
+ * `/finance` workspace draw the same menu, C18 #4815), Secure in production.
+ */
 export const ADMIN_MENU_ROLE_COOKIE = "admin-menu-role";
 
 /** Attributes for setting or clearing the cookie. No Max-Age. */
@@ -37,7 +40,7 @@ export function adminMenuRoleCookieOptions(secure: boolean) {
   return {
     httpOnly: true as const,
     sameSite: "lax" as const,
-    path: "/admin",
+    path: "/",
     secure,
   };
 }

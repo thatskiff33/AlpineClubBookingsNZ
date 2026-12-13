@@ -45,12 +45,8 @@
   "minimumScannedFiles": 4000,
   "files": [
     {
-      "file": "src/app/(admin)/admin/finance/xero/_components/__tests__/contact-sync-panel-hosting-retry.test.tsx",
-      "reason": "A bare `&` inside a STRING literal, not JSX text: the prop value `currentXeroPath=\"/admin/xero?section=contactSync&view=failed\"`. `&amp;` is the remedy for JSX text only - writing it here would change the value the component receives, and the query string is the point of the case."
-    },
-    {
       "file": "src/app/(finance)/finance/_components/__tests__/finance-dashboard-client.test.tsx",
-      "reason": "The same fault, in a long URL query built as a string constant and passed as `currentSearch`. Every `&` in it separates two parameters the dashboard has to read back, so escaping any of them would change what is under test."
+      "reason": "A bare `&` inside a STRING literal, not JSX text, where `&amp;` is no remedy: a long URL query built as a string constant and passed as `currentSearch`. Every `&` in it separates two parameters the dashboard has to read back, so escaping any of them would change what is under test."
     },
     {
       "file": "src/components/admin/__tests__/sort-header.test.tsx",

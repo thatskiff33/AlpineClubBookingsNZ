@@ -1,0 +1,69 @@
+Received: from DM6PR00MB0000.namprd00.prod.outlook.com
+ by DM6PR00MB0000.namprd00.prod.outlook.com; Fri, 27 Nov 2026 20:41:12 +0000
+MIME-Version: 1.0
+From: <postmaster@outlook.com>
+To: <exampleclub@outlook.com>
+Date: Fri, 27 Nov 2026 20:41:12 +0000
+Content-Type: multipart/report; report-type="delivery-status";
+	boundary="5d1e0b7a-0000-4c3d-8e2f-outlookcom0001"
+X-MS-Exchange-Message-Is-Ndr:
+Content-Language: en-US
+Message-ID:
+	<e7b0c1d2-ndr-0002@DM6PR00MB0000.namprd00.prod.outlook.com>
+In-Reply-To: <4e8d2a10-outlook-sample@club.example.org>
+References: <4e8d2a10-outlook-sample@club.example.org>
+Subject: Undeliverable: Hut fees reminder
+Auto-Submitted: auto-replied
+
+--5d1e0b7a-0000-4c3d-8e2f-outlookcom0001
+Content-Type: multipart/alternative; differences=Content-Type;
+	boundary="7f6a5b4c-0000-4d3e-9f8a-outlookcom0002"
+
+--7f6a5b4c-0000-4d3e-9f8a-outlookcom0002
+Content-Type: text/plain; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+Your message to member@example.com couldn't be delivered.
+The mailbox is full.
+
+--7f6a5b4c-0000-4d3e-9f8a-outlookcom0002
+Content-Type: text/html; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Your message to member@example.com couldn't be delivere=
+d. The mailbox is full.</p></body></html>
+
+--7f6a5b4c-0000-4d3e-9f8a-outlookcom0002--
+
+--5d1e0b7a-0000-4c3d-8e2f-outlookcom0001
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns;DM6PR00MB0000.namprd00.prod.outlook.com
+Received-From-MTA: dns;app.club.example.org
+Arrival-Date: Fri, 27 Nov 2026 20:41:10 +0000
+
+Original-Recipient: rfc822;member@example.com
+Final-Recipient: rfc822;member@example.com
+Action: failed
+Status: 5.2.2
+Diagnostic-Code: smtp;552 5.2.2 mailbox full
+Remote-MTA: dns;mx.example.com
+X-Supplementary-Info: <mx.example.com #5.2.2 smtp;552 5.2.2 mailbox full>
+X-Display-Name: member@example.com
+
+
+--5d1e0b7a-0000-4c3d-8e2f-outlookcom0001
+Content-Type: text/rfc822-headers
+
+Received: from app.club.example.org (192.0.2.10) by
+ DM6PR00MB0000.namprd00.prod.outlook.com with Microsoft SMTP Server
+ (version=TLS1_2) id 15.20.0000.000; Fri, 27 Nov 2026 20:41:10 +0000
+From: Example Alpine Club <exampleclub@outlook.com>
+To: member@example.com
+Subject: Hut fees reminder
+Message-ID: <4e8d2a10-outlook-sample@club.example.org>
+Date: Fri, 27 Nov 2026 20:41:09 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+--5d1e0b7a-0000-4c3d-8e2f-outlookcom0001--

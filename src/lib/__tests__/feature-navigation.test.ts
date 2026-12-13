@@ -7,7 +7,7 @@ import {
 } from "@/components/admin-sidebar";
 import { getNavBarLinks } from "@/components/nav-bar";
 import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
-import { ADMIN_PAGES, adminPageRoutePath, getAdminPage } from "@/lib/admin-hubs";
+import { ADMIN_PAGES, adminPageRoutePath, getAdminPage, adminHref } from "@/lib/admin-hubs";
 import { MODULE_KEYS } from "@/config/modules";
 import type { FeatureFlags } from "@/config/schema";
 import { requireCalendarDate } from "@/lib/club-time";
@@ -169,7 +169,7 @@ describe("feature-aware navigation", () => {
       .flatMap((section) => section.items)
       .find((navItem) => navItem.label === "Booking Requests");
 
-    expect(item?.href).toBe("/admin/booking-requests");
+    expect(item?.href).toBe(adminHref("booking-requests"));
   });
 
   it("only renders Needs Attention links for queues with pending counts", () => {
@@ -180,20 +180,20 @@ describe("feature-aware navigation", () => {
     );
 
     const withPending = getRenderedAdminNavSections(CLUB_DAY, allOn, {
-      "/admin/booking-requests": 2,
-      "/admin/family-groups": 3,
-      "/admin/issue-reports": 1,
-      "/admin/hut-leaders": 4,
+      [adminHref("booking-requests")]: 2,
+      [adminHref("family-groups")]: 3,
+      [adminHref("issue-reports")]: 1,
+      [adminHref("hut-leaders")]: 4,
     });
     const needsAttention = withPending.find(
       (section) => section.label === "Needs Attention",
     );
 
     expect(needsAttention?.items.map((item) => item.href)).toEqual([
-      "/admin/booking-requests",
-      "/admin/family-groups",
-      "/admin/issue-reports",
-      "/admin/hut-leaders",
+      adminHref("booking-requests"),
+      adminHref("family-groups"),
+      adminHref("issue-reports"),
+      adminHref("hut-leaders"),
     ]);
   });
 
@@ -219,6 +219,6 @@ describe("feature-aware navigation", () => {
         requestId: "request-1",
         tab: "approvals",
       })
-    ).toBe("/admin/booking-requests?tab=changes&requestId=request-1");
+    ).toBe(`${adminHref("booking-requests")}?tab=changes&requestId=request-1`);
   });
 });

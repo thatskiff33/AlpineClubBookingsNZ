@@ -601,7 +601,7 @@ is nothing for a version gate to refuse.
 ### INV-LOCKOUT-036
 
 **Reversal:** set the mode back to `HARD_BLOCK` (or `NO_BLOCK`) in Admin →
-Subscription lockout. No migration, no code change, and no already-taken booking is
+Members → Subscription Lockout. No migration, no code change, and no already-taken booking is
 re-priced — the rate is snapshotted per guest row as it always was, and a guest who
 keeps a locked night keeps their snapshot too. Two stored-money exceptions, both
 pre-existing behaviours the mode inherits rather than introduces: the waitlist offer

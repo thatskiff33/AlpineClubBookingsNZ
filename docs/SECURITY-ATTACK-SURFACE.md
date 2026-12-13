@@ -489,6 +489,30 @@ Admin route subfamilies are:
 - The club's tax category mapping to Xero tax rates:
   `admin/xero/tax-categories` (#5209) — `GET` is `finance:view`; `PUT`/`DELETE`
   are Full Admin only, stricter than the map, the `club-tax` shape
+- What an officer sees in admin, never what they may do (epic #4468). Both
+  would answer 404 before authentication were `ADMIN_HUBS_LIVE` set back to
+  `false` (it is on since C18 #4815). Any other
+  method runs the route's own admin check first, so it answers 405 only to an
+  admin who passes it, and the guard's refusal to anyone else:
+  - `admin/menu-role` (C14 #4811): `POST` only, any admin. It sets the
+    `admin-menu-role` cookie to a role the caller holds, or clears it; any
+    other role is 400. The cookie picks the sidebar's hubs and nothing else,
+    and is ignored for a Full Admin, who always sees every hub: a forged or
+    stale value only falls back to all the caller's roles, and
+    `admin-menu-role-guard-census.test.ts` fails if a permission guard's
+    imports reach the module that reads it.
+  - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
+    view-only preview as one access role, Full Admin only. `POST` is audited
+    before the cookie changes; `DELETE` writes its audit row first only when
+    a preview is honoured, and otherwise just clears the cookie. The `admin-preview-role` cookie is signed for the
+    member who set it; a forged, altered, expired or other member's cookie is
+    ignored, and so is any cookie once its holder is no longer a Full Admin on
+    a fresh read. A preview only narrows: the role's levels are intersected
+    with the holder's. While it is on, `requireAdmin` and the finance API guard
+    refuse every write before the handler, and handlers that decide standing
+    themselves call `refuseWhilePreviewing`; this route is the one exemption,
+    so Exit still works. The cookie and its limits are in
+    [`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
 
 ### Finance Routes
 
@@ -555,10 +579,30 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Full Admin can remove any of them there.
 - `bounce-mailbox` — the password of the mailbox the bounce job reads (#5517).
   Stranding it stops bounce reading until a Full Admin re-enters it under
-  Admin → System → Email deliverability. The server, user name and folder
+  Admin → Help & system → Email Deliverability. The server, user name and folder
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
-  a server it was not entered for.
+  a server it was not entered for. For a Google or Microsoft mailbox (#5518,
+  `INV-INT-052`) it holds instead the club's OAuth client secret, the refresh
+  token, and while a sign-in is under way a pending sign-in (the app, its
+  secret, the `state` and PKCE verifier, the admin and an expiry at the end
+  of the admin's recent-auth proof). Stranding them stops bounce reading
+  until a Full Admin signs in again. The sign-in's two routes,
+  `POST /api/admin/email-bounce-mailbox/sign-in` and the provider's return to
+  `GET .../sign-in/callback`, both need a recently signed-in Full Admin; the
+  start needs four minutes of that proof left, and a site with no configured
+  public address (`NEXTAUTH_URL`) refuses it. The callback also needs the
+  `state` cookie its start set, scoped to that path and lasting as long as
+  the pending sign-in, and the pending sign-in of the same admin; once those
+  match, a sign-in that ends unconnected is removed with its client secret,
+  and a mismatch removes nothing. One never returned to (or returned to after
+  the proof ended, which only asks for a fresh confirmation) stays until a
+  newer start, a save or a turn-off; the status route says only that one is
+  stored, and with no mailbox named the card offers the turn-off, under the
+  same Full Admin and recent-auth gate, as a cancel. The code is exchanged
+  once: a second callback for it loses a version claim first and is told the
+  sign-in is already finishing. The token is only ever
+  sent to the provider's fixed IMAP server.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).
@@ -569,7 +613,7 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   **separate** namespace so the two are never shared or confused (#2371).
 - `servernz` — the Alpine Central Server API key, issued by the central server
   to this club. Stranding it stops the nightly Other Clubs sync (upload and
-  download) until an admin re-enters it under Admin → Integrations → Alpine
+  download) until an admin re-enters it under Admin → Club settings → Integrations → Alpine
   Central Server Setup. The same namespace holds `push_secret`, the secret the
   central server issued when this install registered for pushes; it verifies
   the posts and free-beds webhooks, and `push_registered_url`, the callback
@@ -668,6 +712,10 @@ this page already learnt about once, from the rotation runbook two sections up.
   client spent the refresh token under the shared refresh lease and stored the
   rotated pair (#3454). Connecting, disconnecting and the verify-reset each have
   an administrator behind them and name that person instead.
+- `bounce-mailbox-token-refresh` — the bounce mailbox job refreshed a Microsoft
+  mailbox's access and Microsoft replaced the refresh token, so the job stored
+  the new one, claimed on the version it spent (#5518). A sign-in and a
+  turn-off have an administrator behind them and name that person instead.
 - `e2e-stripe-seed` — the E2E staging stack seeding Stripe test-mode keys.
   Never a real deployment.
 - `data-key-reencrypt` — an operator ran `pnpm run data-keys:reencrypt`
@@ -4301,7 +4349,7 @@ calendar managers and audited per mint, which is why this stays low severity.
 
 **What #2940 changed, and what it deliberately did not.** The key, the host
 username and the host password are now club-editable: a Full Admin sets them on
-**Admin → Integrations → Video Meetings Setup**, where they are stored in the encrypted
+**Admin → Club settings → Integrations → Video Meetings Setup**, where they are stored in the encrypted
 `IntegrationCredential` store under provider `mirotalk`, and the environment
 variables become a per-field fallback. Four properties are worth stating because
 they are what makes that safe rather than merely convenient.

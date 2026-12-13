@@ -1,8 +1,9 @@
 /**
  * A member's own email preferences: which ones there are, their defaults, and
  * the request body that changes them. Shared by
- * `/api/notifications/preferences` and the AI app action catalogue (ALP-718),
- * so the two cannot describe a different set (`INV-SSOT`).
+ * `/api/notifications/preferences`, the AI app action catalogue (ALP-718) and
+ * the profile card that reads the route's answer (ALP-901), so none of them
+ * can describe a different set (`INV-SSOT`).
  */
 import { z } from "zod";
 
@@ -33,6 +34,21 @@ export const memberNotificationPreferencesUpdateSchema = z.object(
     MEMBER_NOTIFICATION_PREFERENCE_KEYS.map((key) => [key, z.boolean().optional()]),
   ) as Record<MemberNotificationPreferenceKey, z.ZodOptional<z.ZodBoolean>>,
 );
+
+/**
+ * A whole set of preferences, as `/api/notifications/preferences` answers it.
+ * A reader that holds a body which is not this (a refusal, an error) holds no
+ * preferences, so it cannot show or send one back as if it were (ALP-901).
+ */
+const memberNotificationPreferencesSchema = memberNotificationPreferencesUpdateSchema.required();
+
+/** The preferences in `body`, or null when it is not a whole set of them. */
+export function parseMemberNotificationPreferences(
+  body: unknown,
+): MemberNotificationPreferences | null {
+  const parsed = memberNotificationPreferencesSchema.safeParse(body);
+  return parsed.success ? parsed.data : null;
+}
 
 /**
  * The same body as an AI app connection may send it (ALP-718): marketing
