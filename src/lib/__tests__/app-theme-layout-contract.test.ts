@@ -194,6 +194,23 @@ describe("database theme app-shell contract", () => {
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
 
+  // Those same files are the only ones that draw a `<main>` at all, so a page
+  // or component rendered inside one of those layouts cannot nest a second
+  // main landmark in the layout's (ALP-912: the guest chores page did). Text
+  // in a string, such as the display template example, is not a drawn tag. A
+  // surface outside those layouts that wants a `<main>` with no skip link gets
+  // its own reviewed list here, not an entry in the table above.
+  it("lets only the skip-link layouts draw a main landmark", () => {
+    const drawing = listSourceFiles("src").filter(
+      (file) =>
+        /\.tsx$/.test(file) &&
+        !file.includes("__tests__") &&
+        /<main\b/.test(blankLiterals(stripComments(readRepoFile(file)))),
+    );
+
+    expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
+  }, CENSUS_TIMEOUT_MS);
+
   it("keeps the skip link's markup in one component, not copied into a layout", () => {
     const drawn = listSourceFiles("src").filter(
       (file) =>

@@ -112,7 +112,8 @@ export default function GuestChorePage() {
         </div>
       </header>
 
-      <main className="max-w-lg mx-auto px-4 py-6 space-y-4">
+      {/* The public layout draws the page's one <main>; a second here nests two landmarks (ALP-912). */}
+      <div className="max-w-lg mx-auto px-4 py-6 space-y-4">
         <div>
           <h1 className="text-xl font-bold text-foreground">
             {data.guest.firstName} {data.guest.lastName}
@@ -172,7 +173,7 @@ export default function GuestChorePage() {
         <p className="text-xs text-muted-foreground text-center mt-8">
           This link expires after 48 hours.
         </p>
-      </main>
+      </div>
     </div>
   );
 }
