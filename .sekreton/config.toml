@@ -1,7 +1,25 @@
 schema = 1
 
+# `postgresql` and `gh` are what the checks use. The rest is the sandbox image's
+# repair (Sekreton ALP-905, 13 Dec 2026): it ships `dbus-x11` one revision
+# behind the `dbus` packages beside it, and while a package is in that state
+# apt installs nothing unless every package it needs is named. So `dbus-x11`
+# is named to be brought level, and `postgresql`'s own dependencies are named
+# with it. On a repaired image these names change nothing; drop them then. They
+# are Ubuntu 24.04's, so an image on another release needs this list redone.
 [environment]
-packages = ["postgresql", "gh"]
+packages = [
+  "postgresql",
+  "gh",
+  "dbus-x11",
+  "postgresql-16",
+  "postgresql-client-16",
+  "postgresql-common",
+  "postgresql-client-common",
+  "libpq5",
+  "libllvm17t64",
+  "libjson-perl",
+]
 
 [setup]
 run = '''
