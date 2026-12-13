@@ -681,6 +681,7 @@ describe("processStoredXeroInboundEvents", () => {
           updateMany: mocks.memberCreditUpdateMany,
           aggregate: mocks.memberCreditAggregate,
         },
+        memberMoneyEvent: { findMany: async () => [] },
         memberCreditNoteAllocation: {
           aggregate: mocks.memberCreditNoteAllocationAggregate,
         },
@@ -744,7 +745,7 @@ describe("processStoredXeroInboundEvents", () => {
         amountCents: 0,
       },
     });
-    mocks.memberCreditCreate.mockResolvedValue({ id: "credit_1" });
+    mocks.memberCreditCreate.mockImplementation(async ({ data }) => ({ ...data, id: "credit_1" }));
     mocks.memberCreditFindMany.mockResolvedValue([]);
     mocks.memberCreditCreateMany.mockResolvedValue({ count: 1 });
     mocks.memberCreditFindUnique.mockResolvedValue(null);
@@ -7144,7 +7145,6 @@ describe("processStoredXeroInboundEvents", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } }) // current ledger
       .mockResolvedValue({ _sum: { amountCents: 0 } }); // post-offset total
     mocks.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 3000 });
-    mocks.memberCreditCreate.mockResolvedValue({});
     mocks.repairLegacyAppliedCreditNoteAllocationsForBooking.mockResolvedValue(0);
 
     const accountingApi = {
