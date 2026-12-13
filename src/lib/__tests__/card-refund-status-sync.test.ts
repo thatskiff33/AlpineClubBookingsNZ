@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   findTransaction: vi.fn(),
   record: vi.fn(async () => ({})),
   recordOrganiserChild: vi.fn(async () => 0),
+  recordFirstSeenRefusal: vi.fn(async () => true),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -23,7 +24,10 @@ vi.mock("@/lib/payment-transactions", () => ({
   recordStripeRefundsAgainstTransaction: mocks.record,
 }));
 vi.mock("@/lib/stripe", () => ({ retrieveRefund: vi.fn() }));
-vi.mock("@/lib/organiser-child-refund-executor", () => ({ recordOrganiserChildRefundStatus: mocks.recordOrganiserChild }));
+vi.mock("@/lib/organiser-child-refund-executor", () => ({
+  recordOrganiserChildRefundStatus: mocks.recordOrganiserChild,
+  recordFirstSeenOrganiserChildRefusal: mocks.recordFirstSeenRefusal,
+}));
 
 import type Stripe from "stripe";
 
@@ -104,6 +108,40 @@ describe("the refund-failed webhook's recorder", () => {
     mocks.refundFindUnique.mockResolvedValue(organiserChildRow(true));
     expect(await recordRefusedCardRefund(refund("succeeded"))).toBe("not-refused");
     expect(mocks.recordOrganiserChild).not.toHaveBeenCalled();
+  });
+
+  // ALP-889: refused before the executor has written the refund's own row.
+  const keyed = (status: string, key = "organiser_child_refund_mod_1") =>
+    refund(status, { metadata: { organiserChildRefundKey: key }, payment_intent: "pi_combined" });
+
+  it.each(["failed", "canceled"])("hands a %s refund it has not seen, whose key names an organiser child's debt, to that debt's writer", async (status) => {
+    expect(await recordRefusedCardRefund(keyed(status))).toBe("recorded");
+    expect(mocks.recordFirstSeenRefusal).toHaveBeenCalledWith(keyed(status));
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.findTransaction).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the charge its intent names when that key matches no debt on the payment", async () => {
+    mocks.recordFirstSeenRefusal.mockResolvedValueOnce(false);
+    mocks.findTransaction.mockResolvedValue(null);
+    expect(await recordRefusedCardRefund(keyed("failed"))).toBe("not-a-card-payment");
+    expect(mocks.findTransaction).toHaveBeenCalledWith({ paymentIntentId: "pi_combined" });
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("asks the organiser child's writer nothing about a first-seen refund with no such key, or one it already holds", async () => {
+    expect(await recordRefusedCardRefund(refund("failed", { metadata: { organiserChildRefundKey: "booking_refund_1" } }))).toBe("recorded");
+    expect(await recordRefusedCardRefund(refund("failed"))).toBe("recorded");
+    mocks.refundFindUnique.mockResolvedValue({ paymentId: "pay-1", paymentTransactionId: "txn-1", stripePaymentIntentId: "pi_1" });
+    expect(await recordRefusedCardRefund(keyed("failed"))).toBe("recorded");
+    expect(mocks.recordFirstSeenRefusal).not.toHaveBeenCalled();
+    expect(mocks.record).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets a first-seen refusal's write failure through, so Stripe sends the event again", async () => {
+    mocks.recordFirstSeenRefusal.mockRejectedValueOnce(new Error("lock timeout"));
+    await expect(recordRefusedCardRefund(keyed("failed"))).rejects.toThrow("lock timeout");
+    expect(mocks.record).not.toHaveBeenCalled();
   });
 
   it("lets a write failure through, so the webhook answers 500 and Stripe sends it again", async () => {

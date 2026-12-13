@@ -529,17 +529,30 @@ request) use the same operation, so a live group's settlement can now read
 organiser is not asked to pay again. A
 refund Stripe failed after it was recorded - `pending`, read back by the
 payments cron, or at any status, reported by the refund-failed webhook
-(ALP-889) - moves its operation
-`SUCCEEDED -> PENDING` (owed again with a fresh retry budget, first due once
-Stripe's 24-hour idempotency window on its key has passed, since a retry inside
-it is answered with the failed refund; alerting on exhaustion), its refund
-row to `failed`, and the settlement back to the status the remaining refunds
-imply (`REFUNDED`/`PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED`/`SUCCEEDED`). An
-operation closed "Paid another way" stays `SUCCEEDED` (`INV-PAY-142`): the bank
-transfer paid it, so only the refund row and settlement move. Stated limit: a
-retry Stripe accepts and later fails reopens the operation again with a fresh
-budget, so a card that keeps failing refunds late never exhausts it and raises
-no alert.
+(ALP-889) - moves its refund row to `failed` and the settlement back to the
+status the remaining refunds imply
+(`REFUNDED`/`PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED`/`SUCCEEDED`). Its
+operation moves only when the refund carries that operation's key and the
+operation is recorded as made; a failed refund that names no debt moves none:
+
+- **The first late failure** moves it `SUCCEEDED -> PENDING`: owed again with a
+  fresh retry budget, first due once Stripe's 24-hour idempotency window on its
+  key has passed (a retry inside it is answered with the failed refund),
+  alerting on exhaustion. Its allocation is marked as reopened.
+- **A late failure of an operation already reopened** moves it
+  `SUCCEEDED -> FAILED`, dead at once with the finance alert
+  (`markPaymentRecoveryOperationFailed`, `INV-PAY-056`), and is never reopened
+  again: a card that keeps failing refunds late reaches the Stuck states page,
+  where an officer uses "Try the card again" or "Paid another way". "Try the
+  card again" keeps the mark, so its next late failure is dead at once too.
+- **An operation closed "Paid another way"** stays `SUCCEEDED`
+  (`INV-PAY-142`): the bank transfer paid it, so only the refund row and
+  settlement move.
+
+A refusal the webhook reports before the refund's own row is written is
+recorded `failed` against the operation's payment and moves nothing else; the
+executor's record of Stripe's replayed first answer then finds the row refused
+and leaves the operation owed, spending that attempt.
 
 Internet Banking settlement initiation writes `GroupBookingSettlement.PENDING`
 and its Xero invoice outbox operation in the same transaction. The worker checks
@@ -1994,7 +2007,8 @@ while it or such a refund is on its way or dead; closed as paid another way,
 with what the close left unpaid; and, where only a refund that failed later
 was closed that way, that part by its amount (#4285 review).
 An organiser-card child's is its debt to the group organiser's card
-(`readOrganiserChildCancelledCardRefund`; a refund failed later reopens it),
+(`readOrganiserChildCancelledCardRefund`; a refund failed later reopens it
+once, and a second leaves it dead),
 and is said so. A card refund shortfall's bank and check parts are said as
 their hand-back tasks stand: owed, paid, or closed. Another payment holding money is told
 as `new-capture-later-payment`. Every alert shows what the card still holds: its

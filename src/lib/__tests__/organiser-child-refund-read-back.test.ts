@@ -14,10 +14,13 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { paymentRefund: { findMany: mocks.refundFindMany, updateMany: mocks.refundUpdateMany }, $transaction: mocks.transaction },
 }));
 
+// Only the writer's dead route reads the club's format; resolved before its transaction.
+vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({})) }));
+
 import type Stripe from "stripe";
 
 import { READ_BACK_TIMEOUT_MS } from "@/lib/card-refund-status-sync";
-import { reconcilePendingOrganiserChildRefunds } from "@/lib/organiser-child-refund-executor";
+import { reconcilePendingOrganiserChildRefunds } from "@/lib/organiser-child-refund-read-back";
 
 const row = (stripeRefundId: string) => ({ stripeRefundId, paymentId: "pay-child", status: "pending", stripePaymentIntentId: "pi_org" });
 const unchanged = (id: string) => ({ id, status: "pending" }) as Stripe.Refund;
@@ -33,6 +36,15 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
     expect(await reconcilePendingOrganiserChildRefunds({ retrieveRefund: retrieveRefund as never })).toEqual({ checked: 2, reversed: 0 });
     expect(retrieveRefund).toHaveBeenNthCalledWith(1, "re_a", { timeoutMs: READ_BACK_TIMEOUT_MS });
     expect(retrieveRefund).toHaveBeenNthCalledWith(2, "re_b", { timeoutMs: READ_BACK_TIMEOUT_MS });
+  });
+
+  it("asks only for organiser children's refund rows: no transaction of their own, on an organiser-settled booking (INV-SSOT, ALP-889)", async () => {
+    await reconcilePendingOrganiserChildRefunds({ retrieveRefund: vi.fn(async (id: string) => unchanged(id)) as never });
+    expect(mocks.refundFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ paymentTransactionId: null, payment: { booking: { organiserSettled: true } } }),
+      }),
+    );
   });
 
   it("reads the least recently read first, and stamps each one it read unchanged or could not read", async () => {
@@ -56,7 +68,9 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
   });
 
   // ALP-889: the shared writer's re-read under the locks. Each case is a row
-  // that is no longer this child's refund out of the combined payment.
+  // that is no longer this child's refund out of the combined payment. The
+  // refund names a debt on this payment throughout, so only the re-read stops
+  // the row being written (a first-seen refusal alone may insert one).
   const mine = { paymentId: "pay-child", paymentTransactionId: null };
   it.each([
     { name: "gone", known: null, organiserSettled: true },
@@ -73,6 +87,7 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
           return 1;
         }),
         paymentRefund: { findUnique: vi.fn(async () => known), createMany: vi.fn(), updateMany: vi.fn() },
+        paymentRecoveryOperation: { count: vi.fn(async () => 1), findUnique: vi.fn(), updateMany: vi.fn() },
         payment: {
           findUniqueOrThrow: vi.fn(async () => ({
             id: "pay-child",
@@ -85,7 +100,7 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
         },
       };
       mocks.transaction.mockImplementationOnce((async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never);
-      const retrieveRefund = vi.fn(async (id: string) => (id === "re_a" ? ({ id, status: "failed", amount: 2_000, currency: "nzd", created: 1 } as Stripe.Refund) : unchanged(id)));
+      const retrieveRefund = vi.fn(async (id: string) => (id === "re_a" ? ({ id, status: "failed", amount: 2_000, currency: "nzd", created: 1, metadata: { organiserChildRefundKey: "organiser_child_refund_mod_1" } } as unknown as Stripe.Refund) : unchanged(id)));
 
       expect(await reconcilePendingOrganiserChildRefunds({ retrieveRefund: retrieveRefund as never })).toEqual({ checked: 2, reversed: 0 });
       expect(executed).toEqual(["SELECT pg_advisory_xact_lock(1)", 'SELECT 1 FROM "Payment" WHERE "id" = ? FOR NO KEY UPDATE']);
@@ -94,6 +109,7 @@ describe("reconcilePendingOrganiserChildRefunds (#4130)", () => {
       expect(tx.paymentRefund.createMany).not.toHaveBeenCalled();
       expect(tx.paymentRefund.updateMany).not.toHaveBeenCalled();
       expect(tx.payment.update).not.toHaveBeenCalled();
+      expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
       // Not stamped as a failed record step: the writer returned, it did not throw.
       expect(mocks.refundUpdateMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: { stripeRefundId: "re_a", status: "pending" } }));
     },

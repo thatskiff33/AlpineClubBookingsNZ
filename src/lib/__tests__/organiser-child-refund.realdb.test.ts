@@ -32,8 +32,15 @@
  *    request, and once Stripe answers is recorded with its own Xero note and no
  *    booking event; two approvals racing for the last cents cannot both win;
  *  - a refund Stripe fails after it was recorded `succeeded` is taken back out
- *    and owed again by the refund-failed webhook, once, and that webhook racing
- *    the cron's read-back for a pending one takes it back out once (ALP-889);
+ *    and owed again by the refund-failed webhook, once, its ledger line
+ *    reversed, and that webhook racing the cron's read-back for a pending one
+ *    takes it back out once (ALP-889);
+ *  - a reopened debt whose retried refund fails late too is raised dead, once,
+ *    with one finance alert, and listed as a dead per-joiner row;
+ *  - a refusal that arrives before the refund's own row is written refused, so
+ *    Stripe's replayed first answer records nothing as paid;
+ *  - a failed refund that names no debt is taken back out once and nothing is
+ *    owed again;
  *  - one that fails beside a "Paid another way" close is taken back out and its
  *    debt left closed, never sent again (`INV-PAY-142`).
  *
@@ -43,7 +50,7 @@
  * fixtures.
  */
 import type Stripe from "stripe";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
@@ -86,7 +93,13 @@ const I = { organiser: `${P}-i-organiser`, group: `${P}-i-group`, settlement: `$
 const J = { organiser: `${P}-j-organiser`, group: `${P}-j-group`, settlement: `${P}-j-settlement`, child: `${P}-j-child`, payment: `${P}-j-pay`, pi: "pi_race_3653_j" };
 // ALP-889 review: a refund recorded beside a "Paid another way" close, then failed (K).
 const K = { organiser: `${P}-k-organiser`, group: `${P}-k-group`, settlement: `${P}-k-settlement`, child: `${P}-k-child`, payment: `${P}-k-pay`, pi: "pi_race_3653_k" };
-const EXTRA = [D, E, F, G, H, I, J, K];
+// ALP-889 fix round: a reopened debt whose retried refund fails late too (L),
+// a refusal that arrives before the refund's own row (M), and a failed refund
+// that names no debt (N).
+const L = { organiser: `${P}-l-organiser`, group: `${P}-l-group`, settlement: `${P}-l-settlement`, child: `${P}-l-child`, payment: `${P}-l-pay`, pi: "pi_race_3653_l" };
+const M = { organiser: `${P}-m-organiser`, group: `${P}-m-group`, settlement: `${P}-m-settlement`, child: `${P}-m-child`, payment: `${P}-m-pay`, pi: "pi_race_3653_m" };
+const N = { organiser: `${P}-n-organiser`, group: `${P}-n-group`, settlement: `${P}-n-settlement`, child: `${P}-n-child`, payment: `${P}-n-pay`, pi: "pi_race_3653_n" };
+const EXTRA = [D, E, F, G, H, I, J, K, L, M, N];
 /** An appeal cap's hand-back parts with nothing promised back another way (`RefundAppealHandedBack`). */
 const NOTHING_HANDED_BACK = { handBackCents: 0, lateCashCreditCents: 0, cardRefundOwedCents: 0 };
 
@@ -192,6 +205,7 @@ function fakeStripe() {
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let core: typeof import("@/lib/organiser-child-refund");
 let executor: typeof import("@/lib/organiser-child-refund-executor");
+let readBack: typeof import("@/lib/organiser-child-refund-read-back");
 let audit: typeof import("@/lib/organiser-child-refund-audit");
 let xeroEdit: typeof import("@/lib/xero-booking-edit-settlement");
 let statusSync: typeof import("@/lib/card-refund-status-sync");
@@ -338,6 +352,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       ({ prisma } = await import("@/lib/prisma"));
       core = await import("@/lib/organiser-child-refund");
       executor = await import("@/lib/organiser-child-refund-executor");
+      readBack = await import("@/lib/organiser-child-refund-read-back");
       audit = await import("@/lib/organiser-child-refund-audit");
       xeroEdit = await import("@/lib/xero-booking-edit-settlement");
       statusSync = await import("@/lib/card-refund-status-sync");
@@ -376,6 +391,9 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await createOneChildGroup(I, 5_000, 5_000, booking);
       await createOneChildGroup(J, 5_000, 5_000, booking);
       await createOneChildGroup(K, 5_000, 5_000, booking);
+      await createOneChildGroup(L, 5_000, 5_000, booking);
+      await createOneChildGroup(M, 5_000, 5_000, booking);
+      await createOneChildGroup(N, 5_000, 5_000, booking);
       // Child 3: a pre-#3653 phantom - a mirror nothing backs.
       await prisma.payment.update({ where: { id: PAYMENTS[2] }, data: { refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" } });
     });
@@ -593,11 +611,11 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: C.settlement } })).status).toBe("PARTIALLY_REFUNDED");
 
       // Nothing has changed at Stripe yet: the sweep leaves it alone.
-      await executor.reconcilePendingOrganiserChildRefunds(stripe);
+      await readBack.reconcilePendingOrganiserChildRefunds(stripe);
       expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).status).toBe("SUCCEEDED");
 
       stripe.setStatus(refundId, "failed");
-      const swept = await executor.reconcilePendingOrganiserChildRefunds(stripe);
+      const swept = await readBack.reconcilePendingOrganiserChildRefunds(stripe);
       expect(swept.reversed).toBe(1);
 
       expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).toMatchObject({ status: "failed" });
@@ -622,7 +640,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       // to take back.
       await expect(run(debt!.id)).rejects.toThrow("is recorded as failed");
       expect(await prisma.paymentRefund.count({ where: { paymentId: C.payment } })).toBe(1);
-      expect((await executor.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(0);
+      expect((await readBack.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(0);
     });
 
     it("audits a reopened refund as recovered when a later attempt makes it, though the reopen restarted its attempts (final fix round)", async () => {
@@ -631,7 +649,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       const debt = await reserveFor(target, `${P}-g-mod-1`, 2_000);
       const failedRefundId = await run(debt!.id);
       stripe.setStatus(failedRefundId, "failed");
-      expect((await executor.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(1);
+      expect((await readBack.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(1);
 
       // The reopen restarts the retry budget, and says durably that it reopened.
       const reopened = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
@@ -670,6 +688,13 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         };
       }
 
+      /** The amounts of the ledger lines anchored on one refund's row, lowest first. */
+      async function refundLedgerAmounts(stripeRefundId: string) {
+        const refundRow = await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId }, select: { id: true } });
+        const lines = await prisma.bookingLedgerLine.findMany({ where: { anchorId: refundRow.id }, select: { amountCents: true } });
+        return lines.map((line) => line.amountCents).sort((a, b) => a - b);
+      }
+
       /** Until `count` sessions wait on a lock `pid` holds. */
       async function untilQueuedBehind(pid: number, count: number) {
         const started = process.hrtime.bigint();
@@ -689,11 +714,15 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         const refundId = await run(debt!.id);
         expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).toMatchObject({ status: "succeeded" });
         expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).status).toBe("SUCCEEDED");
+        // The refund's own ledger line, posted with its row.
+        const posted = await refundLedgerAmounts(refundId);
+        expect(posted).toHaveLength(1);
+        expect(Math.abs(posted[0]!)).toBe(2_000);
 
         // Stripe fails it later. The cron reads back only a pending refund, so
         // it is the webhook's alone.
         stripe.setStatus(refundId, "failed");
-        await executor.reconcilePendingOrganiserChildRefunds(stripe);
+        await readBack.reconcilePendingOrganiserChildRefunds(stripe);
         expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).status).toBe("SUCCEEDED");
         const event = await stripe.retrieveRefund(refundId);
         expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
@@ -701,6 +730,9 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).toMatchObject({ status: "failed" });
         expect(await prisma.payment.findUniqueOrThrow({ where: { id: I.payment } })).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
         expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: I.settlement } })).status).toBe("SUCCEEDED");
+        // The ledger line is reversed with the row, not only the mirror: the
+        // posted line and its equal and opposite reversal.
+        expect(await refundLedgerAmounts(refundId)).toEqual([-2_000, 2_000]);
         const reopened = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
         expect(reopened).toMatchObject({ status: "PENDING", attempts: 0, succeededAt: null });
         expect(core.organiserChildRefundWasReopened(reopened.allocationPlan)).toBe(true);
@@ -715,7 +747,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         expect(await moneyState(I, debt!.id)).toEqual(before);
       });
 
-      it("the webhook and the cron's read-back at once take a failed refund back out once: the holder commits, the waiter re-reads and claims nothing", async () => {
+      it("the webhook and the cron's read-back at once take a failed refund back out once: the first through the lock wins the claim, the other's claim loses and writes nothing", async () => {
         const target = { settlementId: J.settlement, pi: J.pi, childId: J.child, paymentId: J.payment };
         // 1000 made, then 2000 answered pending: a mirror of 3000, so a second
         // reversal of the 2000 would show as 0 rather than 1000.
@@ -758,7 +790,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           { timeout: 20_000 },
         );
         await locked;
-        const both = Promise.all([executor.reconcilePendingOrganiserChildRefunds(stripe), statusSync.recordRefusedCardRefund(event)]);
+        const both = Promise.all([readBack.reconcilePendingOrganiserChildRefunds(stripe), statusSync.recordRefusedCardRefund(event)]);
         try {
           await untilQueuedBehind(holderPid, 2);
         } finally {
@@ -778,10 +810,200 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
 
         // Nothing is left for either to take back out.
         const after = await moneyState(J, debt!.id);
-        expect((await executor.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(0);
+        expect((await readBack.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(0);
         expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
         expect(await moneyState(J, debt!.id)).toEqual(after);
       });
+    });
+
+    it("a reopened debt whose retried refund Stripe also fails late is raised dead, once, with one finance alert, and listed as a dead per-joiner row (ALP-889, INV-PAY-114)", async () => {
+      const target = { settlementId: L.settlement, pi: L.pi, childId: L.child, paymentId: L.payment };
+      const debt = await reserveFor(target, `${P}-l-mod-1`, 2_000);
+      const firstRefundId = await run(debt!.id);
+      // The first late failure reopens the debt, with a fresh budget.
+      stripe.setStatus(firstRefundId, "failed");
+      expect(await statusSync.recordRefusedCardRefund(await stripe.retrieveRefund(firstRefundId))).toBe("recorded");
+      const reopened = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
+      expect(reopened).toMatchObject({ status: "PENDING", attempts: 0 });
+      expect(core.organiserChildRefundWasReopened(reopened.allocationPlan)).toBe(true);
+
+      // Past Stripe's key window the retry is accepted: the debt reads as made.
+      forgetKey(reopened.idempotencyKey);
+      const secondRefundId = await run(debt!.id);
+      expect(secondRefundId).not.toBe(firstRefundId);
+      expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).toMatchObject({ status: "SUCCEEDED", attempts: 1 });
+      expect((await prisma.payment.findUniqueOrThrow({ where: { id: L.payment } })).refundedAmountCents).toBe(2_000);
+
+      // Stripe fails that one late too. Not reopened again: dead, for an officer.
+      const paymentRecovery = await import("@/lib/payment-recovery");
+      const alert = vi.spyOn(paymentRecovery, "alertExhaustedPaymentRecoveryOperation").mockResolvedValue(undefined);
+      try {
+        stripe.setStatus(secondRefundId, "failed");
+        const event = await stripe.retrieveRefund(secondRefundId);
+        expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+
+        // Taken back out, as any failed refund is.
+        expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: secondRefundId } })).toMatchObject({ status: "failed" });
+        expect(await prisma.payment.findUniqueOrThrow({ where: { id: L.payment } })).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+        expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: L.settlement } })).status).toBe("SUCCEEDED");
+
+        // Dead by the one route to FAILED: at the ceiling, never claimable again.
+        const dead = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
+        const { MAX_PAYMENT_RECOVERY_ATTEMPTS } = await import("@/lib/payment-recovery-constants");
+        expect(dead).toMatchObject({ status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, succeededAt: null, processingStartedAt: null });
+        expect(dead.lastError).toContain(`Stripe accepted retried refund ${secondRefundId}`);
+        expect(dead.lastError).toContain("later reported it failed too");
+        // The reopen's marker still names the FIRST failed refund.
+        expect(dead.allocationPlan).toEqual(reopened.allocationPlan);
+        // The finance alert the route gives, once, for the debt as it was read.
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(alert.mock.calls[0]![0]).toMatchObject({ id: debt!.id });
+        expect(alert.mock.calls[0]![1]).toBe(dead.lastError);
+
+        // Listed on Stuck States as a dead per-joiner row, for its full amount.
+        const { listDeadCardRefunds } = await import("@/lib/card-refund-paid-another-way");
+        const listed = (await listDeadCardRefunds()).filter((entry) => entry.operationId === debt!.id);
+        expect(listed).toHaveLength(1);
+        expect(listed[0]).toMatchObject({ settleKind: "organiser-child", bookingId: L.child });
+        // Still owed, so still spoken for: 5000 captured, 2000 dead, 4000 cannot fit.
+        await expect(reserveFor(target, `${P}-l-mod-2`, 4_000)).rejects.toBeInstanceOf(core.OrganiserChildRefundRefusedError);
+
+        // Once: the event again, and the cron's read-back, change nothing and alert nobody.
+        const before = {
+          debt: dead,
+          payment: await prisma.payment.findUniqueOrThrow({ where: { id: L.payment } }),
+          refunds: await prisma.paymentRefund.findMany({ where: { paymentId: L.payment }, orderBy: { stripeRefundId: "asc" } }),
+          ledgerLines: await prisma.bookingLedgerLine.count({ where: { bookingId: L.child } }),
+        };
+        expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+        expect((await readBack.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(0);
+        expect({
+          debt: await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } }),
+          payment: await prisma.payment.findUniqueOrThrow({ where: { id: L.payment } }),
+          refunds: await prisma.paymentRefund.findMany({ where: { paymentId: L.payment }, orderBy: { stripeRefundId: "asc" } }),
+          ledgerLines: await prisma.bookingLedgerLine.count({ where: { bookingId: L.child } }),
+        }).toEqual(before);
+        expect(alert).toHaveBeenCalledTimes(1);
+      } finally {
+        alert.mockRestore();
+      }
+    });
+
+    it("a refusal that arrives before the refund's own row is written refused against its debt's payment, so Stripe's replayed first answer records nothing as paid (ALP-889)", async () => {
+      const target = { settlementId: M.settlement, pi: M.pi, childId: M.child, paymentId: M.payment };
+      const debt = await reserveFor(target, `${P}-m-mod-1`, 2_000);
+      // Stripe makes the refund and answers `succeeded`; the worker dies
+      // before recording it. Stripe then fails it, and says so first.
+      stripe.loseNextResponse();
+      await expect(run(debt!.id)).rejects.toThrow("timed out");
+      const refundId = stripe.byKey.get(debt!.idempotencyKey)!.id;
+      expect(await prisma.paymentRefund.count({ where: { paymentId: M.payment } })).toBe(0);
+      stripe.setStatus(refundId, "failed");
+      const event = await stripe.retrieveRefund(refundId);
+      expect(event.metadata?.organiserChildRefundKey).toBe(debt!.idempotencyKey);
+      const owedBefore = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } });
+
+      // One whose key names a debt on a different card payment is not written.
+      const elsewhere = { ...event, id: "re_race_3653_elsewhere", payment_intent: "pi_race_3653_not_this_one" } as Stripe.Refund;
+      expect(await statusSync.recordRefusedCardRefund(elsewhere)).toBe("not-a-card-payment");
+      expect(await prisma.paymentRefund.count({ where: { stripeRefundId: elsewhere.id } })).toBe(0);
+
+      // The writer's own re-read under the locks: a key with no debt on this
+      // payment writes nothing, whoever handed it the refund.
+      const nobodys = { ...event, id: "re_race_3653_nobodys", metadata: { organiserChildRefundKey: `organiser_child_refund_mod_${P}-m-nobody` } } as Stripe.Refund;
+      expect(await executor.recordOrganiserChildRefundStatus({ paymentId: M.payment, stripePaymentIntentId: M.pi }, nobodys, { refusedBeforeItsRow: true })).toBe(0);
+      expect(await prisma.paymentRefund.count({ where: { paymentId: M.payment } })).toBe(0);
+
+      expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+      // Written refused, against the debt's payment and the combined intent.
+      expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).toMatchObject({
+        status: "failed",
+        paymentId: M.payment,
+        paymentTransactionId: null,
+        stripePaymentIntentId: M.pi,
+        amountCents: 2_000,
+      });
+      // Nothing was counted, so nothing is taken back out, and the debt is untouched.
+      const untouched = async () => ({
+        payment: await prisma.payment.findUniqueOrThrow({ where: { id: M.payment } }),
+        settlement: await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: M.settlement } }),
+        ledgerLines: await prisma.bookingLedgerLine.count({ where: { bookingId: M.child } }),
+        notes: await prisma.xeroSyncOperation.count({ where: { localModel: "Payment", localId: M.payment } }),
+        refundedEvents: await prisma.bookingEvent.count({ where: { bookingId: M.child, type: "REFUNDED" } }),
+      });
+      const nothingPaid = await untouched();
+      expect(nothingPaid).toMatchObject({
+        payment: { refundedAmountCents: 0, status: "SUCCEEDED" },
+        settlement: { status: "SUCCEEDED" },
+        ledgerLines: 0,
+        notes: 0,
+        refundedEvents: 0,
+      });
+      expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).toEqual(owedBefore);
+
+      // The retry inside Stripe's key window is answered with the ORIGINAL
+      // `succeeded` response. The row already says refused: nothing is recorded
+      // as paid, the debt stays owed, and the attempt is spent.
+      const refundsAtStripe = stripe.byKey.size;
+      await expect(run(debt!.id)).rejects.toThrow("is recorded as failed");
+      expect(stripe.byKey.size).toBe(refundsAtStripe);
+      expect(await untouched()).toEqual(nothingPaid);
+      expect(await prisma.paymentRefund.findMany({ where: { paymentId: M.payment }, select: { stripeRefundId: true, status: true } })).toEqual([
+        { stripeRefundId: refundId, status: "failed" },
+      ]);
+      expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).toMatchObject({ status: "PROCESSING", attempts: 2, succeededAt: null });
+      // Stripe sends the event again: the row already holds the refusal.
+      expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+      expect(await untouched()).toEqual(nothingPaid);
+
+      // Past the key window the debt asks again, and that refund is the one recorded.
+      forgetKey(debt!.idempotencyKey);
+      const madeRefundId = await run(debt!.id);
+      expect(madeRefundId).not.toBe(refundId);
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: M.payment } })).toMatchObject({ refundedAmountCents: 2_000, status: "PARTIALLY_REFUNDED" });
+      expect((await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).status).toBe("SUCCEEDED");
+      expect((await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: refundId } })).status).toBe("failed");
+    });
+
+    it("a failed refund that names no debt is taken back out once by the webhook, and nothing is owed again (ALP-889)", async () => {
+      const target = { settlementId: N.settlement, pi: N.pi, childId: N.child, paymentId: N.payment };
+      // A keyed refund of 1000, made: the debt that must not move.
+      const made = await reserveFor(target, `${P}-n-mod-1`, 1_000);
+      await run(made!.id);
+      // A refund of 1500 out of the combined payment that carries no debt's
+      // key (the old whole-group refund's shape), recorded succeeded.
+      const unkeyedId = "re_race_3653_unkeyed";
+      await prisma.paymentRefund.create({
+        data: { paymentId: N.payment, stripeRefundId: unkeyedId, stripePaymentIntentId: N.pi, stripeChargeId: "ch_race_3653", amountCents: 1_500, currency: "nzd", status: "succeeded" },
+      });
+      await prisma.payment.update({ where: { id: N.payment }, data: { refundedAmountCents: 2_500 } });
+      const debtsBefore = await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: N.child } });
+      expect(debtsBefore).toHaveLength(1);
+
+      const event = {
+        id: unkeyedId,
+        amount: 1_500,
+        currency: "nzd",
+        status: "failed",
+        reason: null,
+        created: 1_782_864_000,
+        charge: "ch_race_3653",
+        payment_intent: N.pi,
+        metadata: {},
+      } as unknown as Stripe.Refund;
+      expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+
+      // Reversed: the row, the mirror, and the settlement still part refunded by the 1000.
+      expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: unkeyedId } })).toMatchObject({ status: "failed" });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: N.payment } })).toMatchObject({ refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" });
+      expect((await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: N.settlement } })).status).toBe("PARTIALLY_REFUNDED");
+      // Not owed again: no debt moved, and none was written.
+      expect(await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: N.child } })).toEqual(debtsBefore);
+
+      // Once: the event again takes nothing more back out.
+      expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
+      expect((await prisma.payment.findUniqueOrThrow({ where: { id: N.payment } })).refundedAmountCents).toBe(1_000);
+      expect(await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: N.child } })).toEqual(debtsBefore);
     });
 
     it("a refund that fails beside a \"Paid another way\" close is taken back out but its debt stays closed, never sent again (ALP-889 review, INV-PAY-142)", async () => {
@@ -814,6 +1036,43 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: K.payment } })).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
       // ...and the bank transfer paid the debt, so the runner is not asked again.
       expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt!.id } })).toEqual(closed);
+
+      // The same for a debt reopened once already: the close is read ahead of
+      // the dead route as well, so it is not raised dead and nobody is alerted.
+      const marked = await reserveFor(target, `${P}-k-mod-2`, 1_000);
+      const markedRefundId = await run(marked!.id);
+      await prisma.paymentRecoveryOperation.update({
+        where: { id: marked!.id },
+        data: { allocationPlan: core.organiserChildRefundAllocationPlan(marked!.idempotencyKey, 1_000, "re_race_3653_failed_earlier") },
+      });
+      await prisma.manualRefundTask.create({
+        data: {
+          bookingId: K.child,
+          paymentId: K.payment,
+          kind: "CANCELLED_BOOKING_HAND_BACK",
+          occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(marked!.id, { xeroRefundNote: "none" }),
+          amountCents: 1_000,
+          raisedAmountCents: 1_000,
+          status: "COMPLETED",
+          completedAt: new Date("2026-07-01T00:00:00.000Z"),
+          reason: "Paid back by bank transfer.",
+        },
+      });
+      const markedClosed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: marked!.id } });
+      expect(markedClosed.status).toBe("SUCCEEDED");
+      expect(core.organiserChildRefundWasReopened(markedClosed.allocationPlan)).toBe(true);
+      const paymentRecovery = await import("@/lib/payment-recovery");
+      const alert = vi.spyOn(paymentRecovery, "alertExhaustedPaymentRecoveryOperation").mockResolvedValue(undefined);
+      try {
+        stripe.setStatus(markedRefundId, "failed");
+        expect(await statusSync.recordRefusedCardRefund(await stripe.retrieveRefund(markedRefundId))).toBe("recorded");
+        expect(await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: markedRefundId } })).toMatchObject({ status: "failed" });
+        expect((await prisma.payment.findUniqueOrThrow({ where: { id: K.payment } })).refundedAmountCents).toBe(0);
+        expect(await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: marked!.id } })).toEqual(markedClosed);
+        expect(alert).not.toHaveBeenCalled();
+      } finally {
+        alert.mockRestore();
+      }
     });
 
     it("refunds a joiner's own cancel after a reduction: the tiered remainder, to the organiser's card (fix round 2, F1)", async () => {

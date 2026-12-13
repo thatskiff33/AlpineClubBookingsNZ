@@ -3503,7 +3503,7 @@ export async function processPaymentRecoveryOperations(options?: {
   // records it too). Isolated: a failure here never fails the run above.
   if (options?.reconcilePendingChildRefunds) {
     try {
-      const { reconcilePendingOrganiserChildRefunds } = await import("@/lib/organiser-child-refund-executor");
+      const { reconcilePendingOrganiserChildRefunds } = await import("@/lib/organiser-child-refund-read-back");
       await reconcilePendingOrganiserChildRefunds();
     } catch (err) {
       logger.error({ err }, "Could not re-read pending organiser child refunds (#3653)");
