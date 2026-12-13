@@ -38,7 +38,18 @@ const DAY_MS = 24 * HOUR_MS;
  * is used so a short month can never produce a false warning.
  */
 const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
-/** A run is overdue once its age is MORE than this many intervals. */
+/**
+ * A run is overdue once its age is MORE than this many intervals: 48 hours for
+ * a nightly. The second interval is the allowance for a late start, and a
+ * nightly needs it. GitHub starts this repository's scheduled runs hours after
+ * their `cron` time: the run lists read on 13 Dec 2026 show the nightly clock
+ * canary (`0 14 * * *`) starting between 00:31 and 06:55 UTC from 8 to 13 Dec,
+ * and at most 32.5 hours between two of its starts since 1 Nov.
+ *
+ * The allowance is one interval, so a shorter schedule gets a shorter one. The
+ * hourly board's own scheduled starts were 14 to 16 hours apart from 11 to
+ * 13 Dec: on those terms it reads overdue, which is what this rule says of it.
+ */
 const OVERDUE_INTERVALS = 2;
 /** The only workflow state in which GitHub starts scheduled runs. */
 const ACTIVE_STATE = "active";
