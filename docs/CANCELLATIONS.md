@@ -244,7 +244,7 @@ The reviewer is told which situation it is, because they need different actions
 only advice is "wait" is exactly the held-hostage cancellation this feature
 exists to prevent:
 
-- **Xero is not connected** — reconnect it from the admin Xero page. This one
+- **Xero is not connected** — reconnect it at **Admin → Finance → Xero Sync**. This one
   needs an admin to do something; it will not clear on its own.
 - **Xero could not be reached** — try again in a few minutes.
 - **Xero's API limit is in force** — try again once it resets. Xero's daily

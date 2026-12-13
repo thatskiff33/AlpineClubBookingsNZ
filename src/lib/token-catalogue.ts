@@ -5,13 +5,27 @@
 // from it. Deliberately no "server-only" import and no server dependencies —
 // client components import this directly.
 
-import { adminMenuPath } from "@/lib/admin-menu-path"; // wording only: reads the hub registry, no server code
+import type { adminMenuPath } from "@/lib/admin-menu-path"; // a type only: this module never reads the hub registry itself
 
 /** Editor surfaces a token can be used in. */
 export type TokenContextId =
   | "page-content-body"
   | "lodge-instructions"
   | "site-footer";
+
+/**
+ * The admin menu's wording, given by whoever shows a description: the real
+ * `adminMenuPath`, or that function with the club's hut-leader term already
+ * applied. This module loads before any club setting is known, so a help
+ * sentence that names an admin page cannot write the path itself (ALP-909).
+ */
+export type TokenMenuPath = typeof adminMenuPath;
+
+/**
+ * Help copy: a plain string, or a function of the menu wording for a sentence
+ * that points at an admin page. Read it only through `resolveTokenDescription`.
+ */
+export type TokenDescription = string | ((menu: TokenMenuPath) => string);
 
 export type HtmlTokenDefinition = {
   /** Canonical lower-case token name, without braces. */
@@ -22,7 +36,7 @@ export type HtmlTokenDefinition = {
    */
   kind: "embed" | "text";
   /** Help copy shown to admins. */
-  description: string;
+  description: TokenDescription;
   /** Canonical usage example, braces included. */
   example: string;
   /** Extra walkthrough help (for example the skifield data-hash steps). */
@@ -335,11 +349,11 @@ export const HTML_TOKEN_CATALOGUE: readonly HtmlTokenDefinition[] = [
   {
     token: "hut-leader",
     kind: "text",
-    description:
+    description: (menu) =>
       "Inserts the club's configured hut-leader role label (default " +
       '"Hut Leader"; some clubs set e.g. "Lodge Leader") when the content ' +
       "renders. It is the role name only, never a specific person's name. " +
-      `Manage who currently holds the role under ${adminMenuPath("hut-leaders")}. Use it ` +
+      `Manage who currently holds the role under ${menu("hut-leaders")}. Use it ` +
       "for headings or standalone references.",
     example: "{{hut-leader}}",
     allowsLegacySingleBrace: false,
@@ -377,6 +391,16 @@ export const HTML_TOKEN_CATALOGUE: readonly HtmlTokenDefinition[] = [
     contexts: ["site-footer"],
   },
 ];
+
+/** A token's help copy as text, every admin direction in the menu's wording. */
+export function resolveTokenDescription(
+  definition: HtmlTokenDefinition,
+  menu: TokenMenuPath,
+): string {
+  return typeof definition.description === "function"
+    ? definition.description(menu)
+    : definition.description;
+}
 
 /** All tokens available in the given editor context, in catalogue order. */
 export function tokensForContext(
