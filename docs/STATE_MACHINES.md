@@ -536,7 +536,10 @@ it is answered with the failed refund; alerting on exhaustion), its refund
 row to `failed`, and the settlement back to the status the remaining refunds
 imply (`REFUNDED`/`PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED`/`SUCCEEDED`). An
 operation closed "Paid another way" stays `SUCCEEDED` (`INV-PAY-142`): the bank
-transfer paid it, so only the refund row and settlement move.
+transfer paid it, so only the refund row and settlement move. Stated limit: a
+retry Stripe accepts and later fails reopens the operation again with a fresh
+budget, so a card that keeps failing refunds late never exhausts it and raises
+no alert.
 
 Internet Banking settlement initiation writes `GroupBookingSettlement.PENDING`
 and its Xero invoice outbox operation in the same transaction. The worker checks
