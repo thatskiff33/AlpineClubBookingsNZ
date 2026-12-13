@@ -422,11 +422,11 @@ export async function findXeroBankTransactionsByReference(
  * or a listed document with no id, is a `XeroBankTransactionReadError`, never
  * an empty result.
  */
-async function listBankTransactionsByReference<Record>(
+async function listBankTransactionsByReference<Decoded>(
   reference: string,
   read: XeroBankReadContext,
-  decode: (raw: BankTransaction) => Record | null,
-): Promise<Record[]> {
+  decode: (raw: BankTransaction) => Decoded | null,
+): Promise<Decoded[]> {
   const where = xeroWhereEquals("Reference", reference);
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(

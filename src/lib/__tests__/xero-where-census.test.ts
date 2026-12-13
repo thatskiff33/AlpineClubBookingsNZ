@@ -12,8 +12,10 @@
  *
  * The scan reads string and template nodes from the TypeScript syntax tree,
  * so a comment, a JavaScript `===` comparison and a date bound (`Date >=
- * DateTime(…)`) are never clauses; and a clause must start the text or follow
- * a connector, so a sentence that merely quotes one is not flagged.
+ * DateTime(…)`) are never clauses. It flags the shape wherever it sits in the
+ * text, after a bracket or a connector in either case included: a string that
+ * only quotes a clause in a sentence is flagged too, and is listed in the
+ * inventory with its reason rather than taught to the scan.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -35,8 +37,8 @@ const INVENTORY: ReadonlyArray<readonly [path: string, clause: string]> = [
   ["src/lib/xero-sync-now.ts", 'Contact.ContactID==Guid("${contactId}")'],
 ];
 
-/** `Field=="` or `Field==Guid("`, at the start of the text or after `AND`, `OR`, `&&` or `||`. */
-const QUOTED_EQUALITY = /(?:^|&&|\|\||\bAND\b|\bOR\b)\s*(?:[\w.]+|\$\{[^}]+\})\s*==\s*(?:"|Guid\(")/;
+/** `Field=="` or `Field==Guid("`, where the field is a name or an interpolation, anywhere in the text. */
+const QUOTED_EQUALITY = /(?:[\w.]+|\$\{[^}]+\})\s*==\s*(?:"|Guid\(")/;
 
 interface Clause { clause: string; line: number }
 
@@ -78,16 +80,18 @@ it("reads a hand-built clause out of a string, a template and a concatenation, a
     'const template = `Reference==\\"${sample}\\"`;',
     `const joined = 'CreditNoteNumber' + '==' + '"' + sample + '"';`,
     'const compound = `Date >= DateTime(2026,7,1) AND Reference=="${sample}"`;',
+    'const bracketed = `(Status=="AUTHORISED" or Reference == "${sample}")`;',
     '// Reference=="a comment"',
     'const compared = reference === "value" || reference == "value";',
     "const bound = `Date >= DateTime(${year},${month},1)`;",
-    `const prose = 'a sentence that quotes Reference=="not a filter"';`,
+    "const unequal = `Status!=\"DELETED\"`;",
   ].join("\n");
   expect(quotedEqualityClauses(source, "probe.ts")).toEqual([
     { clause: control, line: 1 },
     { clause: 'Reference=="${sample}"', line: 2 },
     { clause: 'CreditNoteNumber=="${sample}"', line: 3 },
     { clause: 'Date >= DateTime(2026,7,1) AND Reference=="${sample}"', line: 4 },
+    { clause: '(Status=="AUTHORISED" or Reference == "${sample}")', line: 5 },
   ]);
 });
 

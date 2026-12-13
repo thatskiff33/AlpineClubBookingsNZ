@@ -16,7 +16,10 @@ function refusal(run: () => unknown): unknown {
   return null;
 }
 
-describe.each(["Reference", "CreditNoteNumber"] as const)("xeroWhereEquals(%s)", (field) => {
+describe.each([
+  ["Reference", "reference"],
+  ["CreditNoteNumber", "credit note number"],
+] as const)("xeroWhereEquals(%s)", (field, named) => {
   it.each([
     ["a plain value", "po_1"],
     ["spaces inside the value", "po_1 2026-11-05"],
@@ -45,7 +48,7 @@ describe.each(["Reference", "CreditNoteNumber"] as const)("xeroWhereEquals(%s)",
     expect(error).toBeInstanceOf(XeroWhereValueError);
     expect(error).toMatchObject({
       code,
-      message: `A Xero ${field.toLowerCase()} cannot be searched for exactly: ${problem}.`,
+      message: `A Xero ${named} cannot be searched for exactly: ${problem}.`,
     });
   });
 });

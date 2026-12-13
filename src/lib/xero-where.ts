@@ -37,8 +37,12 @@ export function xeroWhereValueProblem(value: string): string | null {
   return code && PROBLEMS[code];
 }
 
-/** The fields the app searches for exactly: a document's reference, and a credit note's number. */
-type XeroWhereField = "Reference" | "CreditNoteNumber";
+/** The fields the app searches for exactly, each with the name a refusal gives it. */
+const FIELD_NAMES = {
+  Reference: "reference",
+  CreditNoteNumber: "credit note number",
+} as const;
+type XeroWhereField = keyof typeof FIELD_NAMES;
 
 /**
  * A value `xeroWhereEquals` refused. `code` names which part of the rule it
@@ -48,7 +52,7 @@ type XeroWhereField = "Reference" | "CreditNoteNumber";
 export class XeroWhereValueError extends Error {
   override readonly name = "XeroWhereValueError";
   constructor(field: XeroWhereField, readonly code: XeroWhereValueProblemCode) {
-    super(`A Xero ${field.toLowerCase()} cannot be searched for exactly: ${PROBLEMS[code]}.`);
+    super(`A Xero ${FIELD_NAMES[field]} cannot be searched for exactly: ${PROBLEMS[code]}.`);
   }
 }
 
