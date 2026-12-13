@@ -60,6 +60,7 @@
  * about them.
  */
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   FIXED_NONCE_WEBSITE_ROUTES,
   isFixedNonceWebsitePath,
@@ -625,7 +626,7 @@ export function buildWarmupPlan({
           "configured Book Now page target is not an address this release stores; the button falls back to the default booking flow",
       });
       notes.push(
-        `The configured Book Now target ${bookNowPagePath} was not warmed because this release cannot serve it as a stored page. The button falls back to the member booking flow, so no visitor sees a dead link — but the target is worth correcting in Admin > Page Content.`,
+        `The configured Book Now target ${bookNowPagePath} was not warmed because this release cannot serve it as a stored page. The button falls back to the member booking flow, so no visitor sees a dead link — but the target is worth correcting in ${adminMenuPath("page-content")}.`,
       );
     } else {
       add({

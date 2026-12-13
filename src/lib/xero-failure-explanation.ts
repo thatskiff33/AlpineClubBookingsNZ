@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import {
@@ -257,7 +258,7 @@ function matchStatus(status: number | null, noun: string, sentence: string | nul
       "NOT_CONNECTED",
       "Xero refused the app's login.",
       "The connection between the app and Xero has expired or been revoked.",
-      "Reconnect Xero in Admin > Xero, then press Retry in background.",
+      `Reconnect Xero in ${adminMenuPath("xero")}, then press Retry in background.`,
     );
   }
   if (status === 404) {

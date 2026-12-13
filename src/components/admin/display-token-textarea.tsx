@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
   useEffect,
   useMemo,
@@ -506,8 +507,7 @@ function HtmlTokenGroups({
           {source?.status === "ready" && entries.length === 0 && q === "" && (
             <p className={NOTE_INFO_CLASS}>
               Config keys are the lodge&apos;s own values — Wi-Fi code, door
-              PIN, booking link. Add them under <strong>Admin → Lodges → the
-              lodge → Lobby display → Config values</strong>, or type a key
+              PIN, booking link. Add them under <strong>{adminMenuPath("lodges", { within: ["the lodge", "Lobby display", "Config values"] })}</strong>, or type a key
               above to use it now.
             </p>
           )}
@@ -555,8 +555,7 @@ function HtmlTokenGroups({
               <code className="font-mono">
                 {unsetDisplayConfigPlaceholder(typedKey)}
               </code>{" "}
-              until the key is set under <strong>Admin → Lodges → the lodge →
-              Lobby display → Config values</strong>.
+              until the key is set under <strong>{adminMenuPath("lodges", { within: ["the lodge", "Lobby display", "Config values"] })}</strong>.
             </p>
           </CommandGroup>
         ) : (

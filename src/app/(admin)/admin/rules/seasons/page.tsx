@@ -1,5 +1,6 @@
 "use client"
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from "react"
 import Link from "next/link"
 import { adminHref } from "@/lib/admin-hubs"
@@ -373,13 +374,13 @@ export default function SeasonsPage() {
       <div className="space-y-6">
       <AdminPageHeader
         title="Seasons"
-        description="Season windows (name, type, dates, and active state) per lodge. Set nightly rates and add new seasons in Fees → Hut Fees."
+        description={`Season windows (name, type, dates, and active state) per lodge. Set nightly rates and add new seasons in ${adminMenuPath("fees", { within: ["Hut fees"] })}.`}
       />
 
       <Alert>
         <span>
           To add a season or change its nightly rates, use{" "}
-          <Link href={adminHref("fees")} className="underline font-medium">Fees → Hut Fees</Link>.
+          <Link href={adminHref("fees")} className="underline font-medium">{adminMenuPath("fees", { within: ["Hut fees"] })}</Link>.
           This page edits an existing season&apos;s window (dates, name, type, active) and leaves its rates untouched.
         </span>
       </Alert>
@@ -472,7 +473,7 @@ export default function SeasonsPage() {
       ) : seasons.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-muted-foreground">
-            No seasons configured yet. Add one in Fees → Hut Fees.
+            No seasons configured yet. Add one in {adminMenuPath("fees", { within: ["Hut fees"] })}.
           </CardContent>
         </Card>
       ) : (

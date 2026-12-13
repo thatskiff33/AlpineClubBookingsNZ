@@ -1,4 +1,5 @@
 import "server-only";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -270,8 +271,8 @@ export async function applyConfigImport(
     if (backup.success && !backup.uploadedToS3) {
       throw new ConfigImportBackupError(
         "the backup was written only to this server's local disk, which does " +
-          "not survive a redeploy; configure an S3 destination in Admin -> " +
-          "Backups so a durable pre-import backup exists, or disable backups " +
+          `not survive a redeploy; configure an S3 destination in ${adminMenuPath("backups")} ` +
+          "so a durable pre-import backup exists, or disable backups " +
           "there to explicitly opt out of the safety backup",
       );
     }

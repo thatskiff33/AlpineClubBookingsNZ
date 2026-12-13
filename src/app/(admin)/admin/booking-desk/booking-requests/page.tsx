@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { adminHref } from "@/lib/admin-hubs";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -292,7 +293,7 @@ export default function BookingRequestsPage() {
                 label="Guest request form link"
                 value={publicRequestUrl}
                 emptyHint="Loading the site address…"
-                description="Share this link directly with guests the club is willing to host. By default nothing on the public site links to the form and search engines are told to ignore it, so this is how a guest gets to it (the only other way in is the rebook button on a payment link the club emails a past requester). To put the form in your site menu instead, give its page a menu title under Site Appearance &amp; Content → Page Content — that also lets search engines list it."
+                description={`Share this link directly with guests the club is willing to host. By default nothing on the public site links to the form and search engines are told to ignore it, so this is how a guest gets to it (the only other way in is the rebook button on a payment link the club emails a past requester). To put the form in your site menu instead, give its page a menu title under ${adminMenuPath("page-content")} — that also lets search engines list it.`}
               />
               <p className="rounded-md border border-border bg-muted p-3 text-sm text-muted-foreground">
                 How a non-member request flows: the requester submits it and

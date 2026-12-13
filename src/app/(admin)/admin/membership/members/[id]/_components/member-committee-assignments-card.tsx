@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff, Pencil, Plus, Save, Trash2, UsersRound, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -510,7 +511,7 @@ export function MemberCommitteeAssignmentsCard({
                 </Select>
                 {!selectedRoleEmail ? (
                   <p className="text-xs text-muted-foreground">
-                    This role has no email — set one under Admin → Committee, or
+                    This role has no email — set one under {adminMenuPath("committee")}, or
                     choose another option.
                   </p>
                 ) : null}

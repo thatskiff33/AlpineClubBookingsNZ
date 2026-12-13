@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -127,7 +128,7 @@ export async function PUT(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Verify Google sign-in in the setup wizard (Admin → Integrations → Google Sign-in Setup) before enabling it.",
+            `Verify Google sign-in in the setup wizard (${adminMenuPath("google-setup")}) before enabling it.`,
         },
         { status: 409 },
       );

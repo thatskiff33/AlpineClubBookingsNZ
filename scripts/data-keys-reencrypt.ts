@@ -16,6 +16,7 @@
  */
 import process from "node:process";
 
+import { adminMenuPath } from "../src/lib/admin-menu-path";
 import { DataKeyRingError } from "../src/lib/data-encryption-key-material";
 import {
   FINGERPRINT_PATTERN,
@@ -40,7 +41,7 @@ export const USAGE = `Usage:
 
   --dry-run                       Count what would move; write nothing.
   --expect-fingerprint <fp>       Required unless --dry-run: the fingerprint
-                                  Admin → Setup → "Data Encryption Key" shows
+                                  ${adminMenuPath("setup", { within: ["Data Encryption Key"] })} shows
                                   for the app's current key. Refuses unless
                                   this command's key has it.
   --retire-legacy-recovery-codes  Also retire the unused recovery codes hashed
@@ -86,7 +87,7 @@ export function parseReencryptArgs(argv: readonly string[]): ParsedArgs {
         return {
           kind: "error",
           message:
-            "--expect-fingerprint needs the fingerprint Admin → Setup shows: four groups of four hex digits. The value given is not repeated here.",
+            `--expect-fingerprint needs the fingerprint ${adminMenuPath("setup")} shows: four groups of four hex digits. The value given is not repeated here.`,
         };
       }
       expectFingerprint = value;

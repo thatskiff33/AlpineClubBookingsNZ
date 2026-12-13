@@ -8,6 +8,7 @@
  * PostgreSQL by `data-encryption-key-ring.realdb.test.ts`, which also races a
  * real Xero refresh against this command.
  */
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -556,9 +557,10 @@ describe("the fingerprint binds the run to the app's current key (#4456 review r
     mocks.credentialRows = [{ provider: "stripe", key: "secret_key" }];
     const error = (await run({ expectFingerprint: undefined }).catch((caught: unknown) => caught)) as Error;
     expect(error).toBeInstanceOf(ReencryptRefusedError);
-    expect(error.message).toMatch(
-      /^Refused: a run that writes must be run as pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>, /,
+    expect(error.message).toContain(
+      `Refused: a run that writes must be run as pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>, `,
     );
+    expect(error.message.startsWith("Refused: a run that writes")).toBe(true);
     // Nothing to copy (round 3, S2): not this command's own fingerprint.
     expect(error.message).not.toContain(setupFingerprint()!);
     expect(error.message).not.toMatch(/[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}/);
@@ -589,10 +591,10 @@ describe("the fingerprint binds the run to the app's current key (#4456 review r
     expect(report.fingerprintConfirmed).toBe(false);
     const lines = formatReencryptReport(report);
     expect(lines[1]).toBe(
-      `This command's key "k_2" has the fingerprint ${setupFingerprint()}: compare with Admin → Setup, do not copy into the command.`,
+      `This command's key "k_2" has the fingerprint ${setupFingerprint()}: compare with ${adminMenuPath("setup")}, do not copy into the command.`,
     );
     expect(lines[2]).toBe(
-      'If Admin → Setup → "Data Encryption Key" shows that same fingerprint for the app\'s current key, run: pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup> --retire-legacy-recovery-codes',
+      `If ${adminMenuPath("setup", { within: ["Data Encryption Key"] })} shows that same fingerprint for the app's current key, run: pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}> --retire-legacy-recovery-codes`,
     );
     // The only line carrying the job's fingerprint is the labelled one.
     expect(lines.filter((line) => line.includes(setupFingerprint()!))).toEqual([lines[1]]);

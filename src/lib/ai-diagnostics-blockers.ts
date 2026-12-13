@@ -4,7 +4,8 @@
  * `getDiagnosticsReadiness` (`ai-diagnostics-config.ts`) emits these codes, and the
  * `diagnostics.readiness` tool (`diagnostics/tools/packs/support-system.ts`) hands
  * the model both the codes and the sentences below. They live here, in a module with
- * NO imports, for two reasons:
+ * NO application imports but the admin menu's wording (`admin-menu-path.ts`, which
+ * reads only the hub registry), for two reasons:
  *
  *  - `ai-diagnostics-config.ts` reaches Prisma, the encrypted credential store and
  *    the diagnostics role's own `pg` pool. A catalogue is data; nothing that wants
@@ -22,6 +23,8 @@
  * because it is never emitted beside another code — it means the aggregate could not
  * establish any of them.
  */
+
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /**
  * Every readiness blocker code, in the PRIORITY ORDER an operator should act on
@@ -74,7 +77,7 @@ export const DIAGNOSTICS_BLOCKER_DESCRIPTIONS: Record<
   module_flags_unreadable:
     "the club's module settings could not be read, so whether AI Diagnostics is switched on is UNKNOWN. This is NOT evidence that the module is off and must never be reported as though it were: do not tell anyone to switch the module on, because it may already be on. moduleEnabled is null on this row for the same reason. Report it as a fault to investigate — a transient database timeout on that one query, or a deployment window where the running code expects a settings column the database does not have yet.",
   module_off:
-    "the club's module settings were read successfully and AI Diagnostics is switched OFF in Admin > Modules. This is a genuine setting, not a failure to read one.",
+    `the club's module settings were read successfully and AI Diagnostics is switched OFF in ${adminMenuPath("modules")}. This is a genuine setting, not a failure to read one.`,
   credential_not_configured:
     "no dedicated Anthropic API key is stored for diagnostics. A page-help key does not count and is never used.",
   credential_needs_reentry:

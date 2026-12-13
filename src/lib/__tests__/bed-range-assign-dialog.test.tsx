@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
@@ -744,7 +745,7 @@ describe("BedRangeAssignDialog refusal categories (#2286)", () => {
     const custodian = screen.getByTestId("refusal-category-CUSTODIAN_HOLD");
     expect(custodian).toHaveTextContent("Held for a warden");
     expect(custodian).toHaveTextContent("Warden Assignments page");
-    expect(custodian).toHaveTextContent("(Admin → Wardens)");
+    expect(custodian).toHaveTextContent(`(${adminMenuPath("hut-leaders", { hutLeaderLabel: "Warden" })})`);
     expect(custodian).not.toHaveTextContent(/custodian/i);
   });
 
@@ -756,7 +757,7 @@ describe("BedRangeAssignDialog refusal categories (#2286)", () => {
     await screen.findByTestId("range-refusal-report");
 
     const custodian = screen.getByTestId("refusal-category-CUSTODIAN_HOLD");
-    expect(custodian).toHaveTextContent("(Admin → Hut Leaders)");
+    expect(custodian).toHaveTextContent(`(${adminMenuPath("hut-leaders", { hutLeaderLabel: "Hut Leaders" })})`);
     expect(custodian).not.toHaveTextContent("Hut Leaderss");
   });
 

@@ -119,6 +119,7 @@ vi.mock("@/components/admin/bed-range-assign-dialog", () => ({
 
 import AdminBedAllocationPage from "@/app/(admin)/admin/booking-desk/bed-allocation/page";
 import { adminHref } from "@/lib/admin-hubs";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 const LODGES = [
   { id: "lodge-1", name: "Alpine Lodge", active: true },
@@ -413,7 +414,7 @@ describe("bed-allocation board — a direct visit settles on a real lodge (#2701
 describe("bed-allocation board — the allocation preferences signpost (#2937)", () => {
   function preferencesLink(): HTMLAnchorElement {
     return screen.getByRole("link", {
-      name: /Bookings Setup . Rooms & Beds/,
+      name: adminMenuPath("rooms-beds"),
     }) as HTMLAnchorElement;
   }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useClubTime } from "@/components/club-time-provider";
 import type { BoundClubTime } from "@/lib/club-time";
 import { formatPayloadInstantDateTimeOrRaw } from "@/lib/payload-instant";
@@ -120,13 +121,13 @@ export function describeXeroContainment(
       return {
         headline: "Nothing is being written to Xero",
         detail:
-          "This deployment DOES declare itself the club's live site, so the repair is not to declare it again. The safer override could not be read from the database, and until it can be, this application cannot rule out that an administrator has already forced this instance to behave as a copy — so it will not write to Xero on a guess. Reading from Xero still works. Apply the pending database migrations (prisma migrate deploy) or restore database access, then reload this page: Xero writing resumes on its own, and anything that was refused can be re-driven from Admin → Xero.",
+          `This deployment DOES declare itself the club's live site, so the repair is not to declare it again. The safer override could not be read from the database, and until it can be, this application cannot rule out that an administrator has already forced this instance to behave as a copy — so it will not write to Xero on a guess. Reading from Xero still works. Apply the pending database migrations (prisma migrate deploy) or restore database access, then reload this page: Xero writing resumes on its own, and anything that was refused can be re-driven from ${adminMenuPath("xero")}.`,
       };
     }
     return {
       headline: "Nothing is being written to Xero",
       detail:
-        "Until this installation says whether it is the club's live site or a copy, no invoice, credit note, payment, allocation or contact is written to Xero at all. Reading from Xero still works, so the Xero screens here will still load. The reason writing stops is that the answer decides what email address may sit on a Xero contact: the member's real one on the live site, a replaced one on a copy — because Xero emails invoice reminders from its own servers to whatever the contact holds. Guessing either way is wrong, so nothing is attempted. Set APP_ENVIRONMENT_ROLE and Xero writing resumes; anything that was refused can be re-driven from Admin → Xero.",
+        `Until this installation says whether it is the club's live site or a copy, no invoice, credit note, payment, allocation or contact is written to Xero at all. Reading from Xero still works, so the Xero screens here will still load. The reason writing stops is that the answer decides what email address may sit on a Xero contact: the member's real one on the live site, a replaced one on a copy — because Xero emails invoice reminders from its own servers to whatever the contact holds. Guessing either way is wrong, so nothing is attempted. Set APP_ENVIRONMENT_ROLE and Xero writing resumes; anything that was refused can be re-driven from ${adminMenuPath("xero")}.`,
     };
   }
   if (!containment.available) {
