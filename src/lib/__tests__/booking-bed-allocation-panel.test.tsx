@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClubIdentityProvider } from "@/components/club-identity-provider";
 import { clubIdentity } from "@/config/club-identity";
 import { BookingBedAllocationPanel } from "@/components/admin/booking-bed-allocation-panel";
+import { adminHref } from "@/lib/admin-hubs";
 
 /*
  * The in-booking Bed allocation panel (#2252).
@@ -581,7 +582,7 @@ describe("BookingBedAllocationPanel", () => {
     const link = (await screen.findByRole("link", {
       name: "Open on the board",
     })) as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toContain("/admin/bed-allocation");
+    expect(link.getAttribute("href")).toContain(adminHref("bed-allocation"));
     expect(link.getAttribute("href")).toContain("bookingId=booking-1");
   });
 
@@ -959,7 +960,7 @@ describe("BookingBedAllocationPanel", () => {
       screen.getByRole("link", {
         name: `${clubIdentity.hutLeaderLabel} Assignments`,
       }),
-    ).toHaveAttribute("href", "/admin/hut-leaders");
+    ).toHaveAttribute("href", adminHref("hut-leaders"));
     expect(screen.getByText("Custodian Chris")).toBeInTheDocument();
 
     // …and the Assign dialog's bed list says so up front, before any round

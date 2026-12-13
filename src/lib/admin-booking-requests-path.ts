@@ -4,10 +4,13 @@ import type { BookingRequestPendingCounts } from "@/lib/admin-booking-request-pe
  * The runtime list exists so consumers that need the tokens as VALUES — the
  * diagnostics page-context registry's tab allowlist (#2812, owner decision
  * 13 Aug 2026: every tab), and the page's own query-param parser — share ONE
- * authority with the type instead of hand-copying a union that drifts. NOTE
- * the flip side of that sharing: adding a token here simultaneously widens
- * what the page parses AND what Diagnostics may be told about, so a new tab
- * is a registry-review moment, not just a UI edit.
+ * authority with the type instead of hand-copying a union that drifts. That
+ * authority is the hub registry's `tabs` for the page (C18 #4815), which is
+ * also where the retired Booking Approvals and Booking Change Requests
+ * addresses take their tab from. NOTE the flip side of that sharing: adding a
+ * token there simultaneously widens what the page parses, where an old link
+ * can land, AND what Diagnostics may be told about, so a new tab is a
+ * registry-review moment, not just a UI edit.
  *
  * `exceptions` (#2526) is the Booking Officer's booking-policy exception
  * queue — a distinct tab from `changes` because the two decide different
@@ -16,22 +19,19 @@ import type { BookingRequestPendingCounts } from "@/lib/admin-booking-request-pe
  * proposal.
  */
 import type { BookingRequestStatus } from "@prisma/client";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminHref, getAdminPage, type AdminPageTab } from "@/lib/admin-hubs";
 import {
   DEFAULT_EXCEPTION_QUEUE_STATUS_FILTER,
   EXCEPTION_QUEUE_STATUS_FILTERS,
   type ExceptionQueueStatusFilter,
 } from "@/lib/booking-exception-request-shared";
 
-export const BOOKING_REQUESTS_TABS = [
-  "approvals",
-  "changes",
-  "exceptions",
-  "public",
-] as const;
-
 /** One of the booking-requests page's tabs — see BOOKING_REQUESTS_TABS. */
-export type BookingRequestsTab = (typeof BOOKING_REQUESTS_TABS)[number];
+export type BookingRequestsTab = AdminPageTab<"booking-requests">;
+
+/** The page's tabs in the order it shows them, read from the hub registry. */
+export const BOOKING_REQUESTS_TABS = getAdminPage("booking-requests")
+  .tabs as readonly BookingRequestsTab[];
 
 /**
  * Where the Booking Requests page reads its four queue counts. A bookings-area

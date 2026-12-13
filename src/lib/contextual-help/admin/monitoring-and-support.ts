@@ -1,9 +1,10 @@
 /**
- * Help for the "Monitoring & Support" admin section: issue reports, stuck
- * states, system health, deliverability, background jobs, the audit log and
- * deletion requests.
+ * Help for the pages of the legacy sidebar's "Monitoring & Support" section:
+ * issue reports, stuck states, system health, deliverability, background jobs,
+ * the audit log and deletion requests.
  *
- * Section per the sidebar's `buildAdminNavSections`.
+ * The corpus is split by the legacy sidebar's sections (`buildAdminNavSections`),
+ * kept for rollback; officers reach these pages from the Help & system hub.
  *
  * The Help & system pages live under `/admin/system` (C7 #4804), and their keys
  * are their registry old paths: see the note on `admin/finance.ts`.

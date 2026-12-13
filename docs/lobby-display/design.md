@@ -791,7 +791,7 @@ client-safe `css-tokens.ts` before they ship in the payload:
 > keys/values → 400), and token resolution at serve time are unchanged. The old
 > `/admin/display/settings` path redirects to Devices
 > (`/admin/display/devices`), whose header carries a
-> muted pointer to the new per-lodge home (Admin → Lodges). The hub itself
+> muted pointer to the new per-lodge home (Admin → Lodge → Lodges). The hub itself
 > (`/admin/lodges/[id]`) is **unconditional** — it is gated only on the
 > `lobbyDisplay` module, the same gate the old `/admin/display/settings` page
 > used, not on `multiLodge` — so `LodgeDisplaySettingsCard` remains reachable

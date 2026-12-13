@@ -1,50 +1,82 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { adminHref } from "@/lib/admin-hubs";
+import {
+  ADMIN_RETIRED_PAGES,
+  adminHref,
+  getAdminPage,
+  resolveAdminHref,
+  retiredAdminPageSources,
+} from "@/lib/admin-hubs";
 import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
+import { loadNextConfig, resolveThroughNextConfig } from "./support/next-config-routes";
 
-const redirect = vi.hoisted(() =>
-  vi.fn((url: string) => {
-    throw new Error(`NEXT_REDIRECT ${url}`);
-  }),
-);
-vi.mock("next/navigation", () => ({ redirect }));
+// Booking Approvals and Booking Change Requests were pages that only forwarded
+// to a tab of Booking Requests (C10 #4807). C18 (#4815) retired them into
+// exact redirects in `next.config.ts`, from each old URL and from the hub URL
+// each had, so a bookmark or an already-sent link lands on its tab in one hop
+// in either switch state. In-app links open Booking Requests directly
+// (`buildBookingRequestsHref`).
+const RETIRED = [
+  { tab: "approvals", sources: ["/admin/booking-approvals", "/admin/booking-desk/booking-approvals"] },
+  {
+    tab: "changes",
+    sources: ["/admin/booking-change-requests", "/admin/booking-desk/booking-change-requests"],
+  },
+] as const;
 
-// The two Bookings stubs stay pages (C10 #4807). Each forwards to Booking
-// Requests at the registry address, with its tab and the request's other
-// parameters. In-app links already open Booking Requests directly. Retiring
-// the second hop, once the switch is on, is C18 (#4815).
-describe("the Booking Approvals and Booking Change Requests stubs", () => {
-  it("sends Booking Approvals to Booking Requests' approvals tab", async () => {
-    redirect.mockClear();
-    const { default: Page } = await import(
-      "@/app/(admin)/admin/booking-desk/booking-approvals/page"
-    );
-    const params = { status: "PENDING", bookingId: "bk_1" };
-    await expect(Page({ searchParams: Promise.resolve(params) })).rejects.toThrow("NEXT_REDIRECT");
-    expect(redirect).toHaveBeenCalledTimes(1);
-    expect(redirect).toHaveBeenCalledWith(buildBookingRequestsHref("approvals", params));
-    expect(buildBookingRequestsHref("approvals", params)).toBe(
-      `${adminHref("booking-requests")}?tab=approvals&status=PENDING&bookingId=bk_1`,
-    );
-    expect(buildBookingRequestsHref("approvals", params)).not.toContain("booking-approvals");
+describe("the retired Booking Approvals and Booking Change Requests addresses", () => {
+  it("are two retired pages, each merged into its Booking Requests tab", () => {
+    for (const { tab, sources } of RETIRED) {
+      const retired = ADMIN_RETIRED_PAGES.find((entry) => entry.oldPath === sources[0]);
+      expect(retired?.mergedInto, sources[0]).toBe("booking-requests");
+      expect(retired?.tab, sources[0]).toBe(tab);
+      expect(retiredAdminPageSources(retired!)).toEqual(sources);
+    }
   });
 
-  it("sends Booking Change Requests to Booking Requests' changes tab", async () => {
-    redirect.mockClear();
-    const { default: Page } = await import(
-      "@/app/(admin)/admin/booking-desk/booking-change-requests/page"
-    );
-    const params = { requestId: "request-1", tab: "approvals" };
-    await expect(Page({ searchParams: Promise.resolve(params) })).rejects.toThrow("NEXT_REDIRECT");
-    expect(redirect).toHaveBeenCalledWith(buildBookingRequestsHref("changes", params));
-    expect(buildBookingRequestsHref("changes", params)).toBe(
-      `${adminHref("booking-requests")}?tab=changes&requestId=request-1`,
-    );
-  });
+  it.each([false, true])(
+    "each answer 307 to its tab, the tab winning over the link's, other query kept, with no second redirect (live=%s)",
+    async (live) => {
+      const config = await loadNextConfig({ live });
+      const served = resolveAdminHref(getAdminPage("booking-requests"), live);
+      expect(served).toBe(live ? "/admin/booking-desk/booking-requests" : "/admin/booking-requests");
+      for (const { tab, sources } of RETIRED) {
+        for (const source of sources) {
+          // A conflicting `tab` gives way; the record and filter survive.
+          await expect(
+            resolveThroughNextConfig(config, `${source}?tab=public&status=PENDING&bookingId=bk_1`),
+            source,
+          ).resolves.toEqual({
+            kind: "redirect",
+            status: 307,
+            url: `${served}?tab=${tab}&status=PENDING&bookingId=bk_1`,
+          });
+          // A bare old link still names its tab, so the page does not pick
+          // the first tab with work instead (#4969).
+          await expect(resolveThroughNextConfig(config, source), source).resolves.toEqual({
+            kind: "redirect",
+            status: 307,
+            url: `${served}?tab=${tab}`,
+          });
+        }
+        const landed = await resolveThroughNextConfig(config, `${served}?tab=${tab}`);
+        expect(landed.kind).toBe(live ? "none" : "rewrite");
+      }
+    },
+  );
 });
 
 describe("buildBookingRequestsHref", () => {
+  it("names the tab and keeps the request's other parameters", () => {
+    const params = { status: "PENDING", bookingId: "bk_1" };
+    expect(buildBookingRequestsHref("approvals", params)).toBe(
+      `${adminHref("booking-requests")}?tab=approvals&status=PENDING&bookingId=bk_1`,
+    );
+    expect(buildBookingRequestsHref("changes", { requestId: "request-1", tab: "approvals" })).toBe(
+      `${adminHref("booking-requests")}?tab=changes&requestId=request-1`,
+    );
+  });
+
   it.each([false, true])(
     "starts from the registry address in both switch states (live=%s)",
     async (live) => {
@@ -64,6 +96,7 @@ describe("buildBookingRequestsHref", () => {
       expect(href("booking-requests")).toBe(
         live ? "/admin/booking-desk/booking-requests" : "/admin/booking-requests",
       );
+      vi.doUnmock("@/lib/admin-hubs/release");
     },
   );
 });

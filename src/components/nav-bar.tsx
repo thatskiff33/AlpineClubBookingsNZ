@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/sheet";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { isFeatureHrefVisible } from "@/config/feature-routes";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 import type { FeatureFlags } from "@/config/schema";
 import { FINANCE_WORKSPACE_PATH } from "@/lib/admin-permissions";
 import { servedAdminPathname } from "@/lib/admin-hubs";
@@ -127,7 +128,7 @@ export function getAuthenticatedBrandHref() {
 export function getNavBarLinks(
   user: NavBarUser,
   features: FeatureFlags,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   surface: NavBarSurface = "member",
 ): NavBarLink[] {
   const hutLeaderLink = { href: "/lodge/kiosk", label: hutLeaderLabel };

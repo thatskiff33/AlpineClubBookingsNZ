@@ -10,7 +10,7 @@ and inbound webhook events, audit contact-group and link mismatches, and watch t
 daily API budget. Day-one **account/item mappings and one-time import** live on a
 separate **Xero Setup** page, and auto-grouping rules on the **Xero member
 grouping** page. Find the dashboard at **Admin → Finance → Xero Sync**
-(`/admin/xero`).
+(`/admin/finance/xero`).
 
 Xero is a **finance** permission area: finance view to read, finance **edit** to
 run syncs, retry operations, replay events, or change mappings and rules. Most
@@ -65,7 +65,7 @@ does not record a refund (#4315).
    > re-fetches both kinds from Xero. Stuck States counts both kinds and its
    > link opens the panel.
 
-   > The whole Xero area (`/admin/xero`, `/admin/xero/*`, `/admin/internet-banking`)
+   > The whole Xero area (`/admin/finance/xero`, `/admin/finance/xero/*`, `/admin/finance/internet-banking`)
    > is gated by the **Xero integration** module (`src/config/feature-routes.ts`)
    > and returns *Not Found* when it is off. The demo seed leaves Xero disabled,
    > so no screenshots are captured for these pages; enable the module to see them.
@@ -288,7 +288,7 @@ one button that reaches Xero at all only asks it a question.
 
 ### Set up mappings and import (Xero Setup)
 
-1. Open **Xero Setup** (`/admin/xero/setup`, back-linked from **Integrations**) to
+1. Open **Xero Setup** (`/admin/finance/xero/setup`, back-linked from **Integrations**) to
    configure account and item **mappings** and run one-time import/link tools.
    The **Xero Mappings** shortcuts in Finance Setup and the setup checklist open
    its **Account mapping** step (`?step=mapping`); if an earlier step is still
@@ -501,7 +501,7 @@ says what it would have done.
 Sometimes a member pays more than they owe, or pays before any invoice exists.
 Xero records that money as an **overpayment** or a **prepayment** on the
 member's contact. **Finance → Xero Unallocated Payments**
-(`/admin/xero/unallocated-payments`) lists every one that still has a balance:
+(`/admin/finance/xero/unallocated-payments`) lists every one that still has a balance:
 
 - its type, date and balance left (and the original amount when some has been
   used), shown with its currency's code (for example AUD 50.00) when that is
@@ -785,7 +785,7 @@ Xero records".
 
 ### Manage auto-grouping (Xero member grouping)
 
-1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the
+1. **Xero member grouping** (`/admin/finance/xero/member-grouping`, also linked from the
    sidebar) chooses the grouping **mode** (None / Membership Type / Membership Type
    + Age) and the **rules**. Each rule can target a **set of age tiers** — tick
    any subset, or tick none for **"All age tiers"** (the wildcard). When rules

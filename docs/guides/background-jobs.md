@@ -8,7 +8,7 @@ The health view for the scheduled **cron jobs** that keep the club running in
 the background — subscription billing, hut-leader auto-assignment, Xero sync,
 email retries, school-attendee confirmations, and the rest. It shows each job's
 schedule, when it last ran, and its recent run history and failures. Find it at
-**Admin → Monitoring & Support → Background Jobs** (`/admin/background-jobs`).
+**Admin → Help & system → Background Jobs** (`/admin/system/background-jobs`).
 
 The page is read-only (it also carries a back-link to [System Health](health.md),
 which it shares data with) and refreshes on demand. Every cron job is designed to
@@ -27,7 +27,7 @@ be **idempotent** — a re-run does not double-charge, double-send, or double-bo
 
 ### Check a job's runs
 
-1. Go to **Admin → Background Jobs**.
+1. Go to **Admin → Help & system → Background Jobs**.
 
    ![Background Jobs listing each cron job with its schedule, expected time, latest run/success/failure, and per-run history](../images/admin/admin-background-jobs.png)
 

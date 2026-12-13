@@ -6,6 +6,7 @@ import {
   type AdminPermissionLevel,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
+import { adminHref } from "@/lib/admin-hubs";
 
 function matrix(
   overrides: Partial<AdminPermissionMatrix> = {},
@@ -58,7 +59,7 @@ describe("resolvePostLoginLandingPath — role default (no preference)", () => {
         landingPreference: null,
         permissionInput: BOOKINGS_ONLY_ADMIN,
       }),
-    ).toBe("/admin/bookings");
+    ).toBe(adminHref("bookings"));
   });
 
   it("keeps a non-admin on /dashboard", () => {
@@ -87,7 +88,7 @@ describe("resolvePostLoginLandingPath — explicit preference", () => {
         landingPreference: "ADMIN_DASHBOARD",
         permissionInput: BOOKINGS_ONLY_ADMIN,
       }),
-    ).toBe("/admin/bookings");
+    ).toBe(adminHref("bookings"));
   });
 
   it("a demoted admin holding a stale ADMIN_DASHBOARD preference lands safely on /dashboard", () => {
@@ -310,8 +311,10 @@ describe("resolvePostLoginLandingPath — private family-invite return address (
     // The narrower half, and why a planted cookie is not a "land anywhere" lever:
     // an attacker who can write this cookie cannot steer a member's post-login
     // landing to an admin page, a payment page or anywhere else.
+    // Attacker-written values stay literal: the old address and the hub one.
     for (const attempt of [
       "/admin/members",
+      "/admin/membership/members",
       "/dashboard",
       `/pay/${TOKEN}`,
       "/family-invite",

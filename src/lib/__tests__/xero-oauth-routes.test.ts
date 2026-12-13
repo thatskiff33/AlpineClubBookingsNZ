@@ -48,6 +48,7 @@ import {
   XERO_OAUTH_CALLBACK_INVALID_STATE_MESSAGE,
   XERO_OAUTH_CALLBACK_NO_TENANT_MESSAGE,
 } from "@/lib/xero-oauth-callback-messages";
+import { adminHref } from "@/lib/admin-hubs";
 
 const adminSession = { user: { id: "admin-1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } } as const;
 
@@ -103,7 +104,7 @@ describe("Xero OAuth admin routes", () => {
     const response = await handleXeroConnectCallback(request);
 
     expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe("https://example.org/admin/xero?connected=true");
+    expect(response.headers.get("location")).toBe(`https://example.org${adminHref("xero")}?connected=true`);
     expect(mockHandleXeroCallback).toHaveBeenCalledWith(
       `https://example.org/api/admin/xero/callback?code=test-code&state=${state}`,
       state,
@@ -140,7 +141,7 @@ describe("Xero OAuth admin routes", () => {
 
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe(
-      "https://example.org/admin/xero?error=Invalid%20Xero%20OAuth%20state.%20Please%20reconnect%20from%20the%20admin%20page."
+      `https://example.org${adminHref("xero")}?error=Invalid%20Xero%20OAuth%20state.%20Please%20reconnect%20from%20the%20admin%20page.`
     );
     expect(mockHandleXeroCallback).not.toHaveBeenCalled();
 
@@ -172,7 +173,7 @@ describe("Xero OAuth admin routes", () => {
     const location = response.headers.get("location");
     expect(response.status).toBe(307);
     expect(location).toBe(
-      "https://example.org/admin/xero?error=Xero%20connection%20failed.%20Please%20reconnect%20from%20the%20admin%20page."
+      `https://example.org${adminHref("xero")}?error=Xero%20connection%20failed.%20Please%20reconnect%20from%20the%20admin%20page.`
     );
     expect(location).not.toContain("secret-code");
     expect(location).not.toContain("secret-state");

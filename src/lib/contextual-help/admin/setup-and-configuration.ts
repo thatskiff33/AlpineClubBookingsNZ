@@ -1,8 +1,9 @@
 /**
- * Help for the "Setup & Configuration" admin section: the guided setup hubs and
- * every settings page they lead to.
+ * Help for the pages of the legacy sidebar's "Setup & Configuration" section:
+ * the guided setup hubs and every settings page they lead to.
  *
- * Section per the sidebar's `buildAdminNavSections`. The pages with no menu entry of
+ * The corpus is split by the legacy sidebar's sections (`buildAdminNavSections`),
+ * kept for rollback; officers reach these pages from the hub menu (C18 #4815). The pages with no menu entry of
  * their own are placed by the hub that links them — membership types, member
  * fields and the subscription lockout under Membership setup; rooms and beds
  * and the booking messages under Bookings setup.
@@ -14,6 +15,7 @@
  * moved page's hub URL as its old path, in either switch state.
  */
 import { entry, help, type HelpEntry } from "../types";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { getAdminPage } from "@/lib/admin-hubs";
 import {
   CLUB_FORMAT_AI_RATE_CLEARED,
@@ -465,7 +467,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     getAdminPage("club-time").oldPath,
     help(
       "Club Time Zone",
-      "Club Time Zone is the single time zone this club runs on — the place whose clocks and daylight-saving rules the site keeps. Every time the site and its emails show is worked out in it, and so are the dates on invoices and credit notes sent to Xero. Scheduled jobs are the one exception: they keep running on the zone the application started with until it is restarted, and Admin → Health says so while that is outstanding.",
+      `Club Time Zone is the single time zone this club runs on — the place whose clocks and daylight-saving rules the site keeps. Every time the site and its emails show is worked out in it, and so are the dates on invoices and credit notes sent to Xero. Scheduled jobs are the one exception: they keep running on the zone the application started with until it is restarted, and ${adminMenuPath("health")} says so while that is outstanding.`,
       [
         "Check the time zone here before launch, and again if the club ever moves.",
         "Restart the application after changing it, so the scheduled jobs move onto the new zone as well.",

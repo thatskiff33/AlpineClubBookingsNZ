@@ -78,6 +78,7 @@ import {
   netCollectedCaptureEvidenceSelect,
   netCollectedCardRefundSelect,
 } from "@/lib/additional-ledger-gap";
+import { adminHref } from "@/lib/admin-hubs";
 
 function mockDashboardCounts({
   pendingBookingReviews,
@@ -172,7 +173,7 @@ describe("admin dashboard deep links", () => {
 
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
-    expect(html).toContain('href="/admin/booking-requests?tab=changes"');
+    expect(html).toContain(`href="${adminHref("booking-requests")}?tab=changes"`);
   });
 
   it("links booking request alerts to the approvals tab when booking reviews are pending", async () => {
@@ -183,7 +184,7 @@ describe("admin dashboard deep links", () => {
 
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
-    expect(html).toContain('href="/admin/booking-requests?tab=approvals"');
+    expect(html).toContain(`href="${adminHref("booking-requests")}?tab=approvals"`);
   });
 
   // #4969: the card opens the tab the Booking Requests page itself would land
@@ -249,7 +250,7 @@ describe("admin dashboard deep links", () => {
 
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
-    expect(html).not.toContain("/admin/booking-requests");
+    expect(html).not.toContain(adminHref("booking-requests"));
   });
 
   it("links pending account deletion request alerts to the deletion request queue", async () => {
@@ -262,7 +263,7 @@ describe("admin dashboard deep links", () => {
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
     // #4962: the page lists both deletion flows, so the card opens it unfiltered.
-    expect(html).toContain('href="/admin/deletion-requests"');
+    expect(html).toContain(`href="${adminHref("deletion-requests")}"`);
     expect(html).toContain("Account Deletion Requests");
     expect(html).toContain(
       "2 account deletion requests waiting for admin review",
@@ -281,7 +282,7 @@ describe("admin dashboard deep links", () => {
 
     expect(html).toContain("Unpaid Finished Stays");
     expect(html).toContain(
-      `href="/admin/bookings?unpaid=finished&amp;checkOutTo=${todayKey}"`,
+      `href="${adminHref("bookings")}?unpaid=finished&amp;checkOutTo=${todayKey}"`,
     );
     expect(html).toContain("3 bookings still payment pending after check-out");
 
@@ -317,7 +318,7 @@ describe("admin dashboard deep links", () => {
     expect(html).toContain("Bookings With Unpaid Additions");
     // #2350: one link covering BOTH halves — the bookings list has no
     // upcoming-only filter, and the split is stated in the label instead.
-    expect(html).toContain(`href="/admin/bookings?additionalOwed=owed"`);
+    expect(html).toContain(`href="${adminHref("bookings")}?additionalOwed=owed"`);
     expect(html).toContain("5 confirmed bookings");
     expect(html).toContain("2 upcoming");
     expect(html).toContain("3 finished");

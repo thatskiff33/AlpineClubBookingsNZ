@@ -1,2 +1,2 @@
-- **The blocked-address signal on Admin → Stuck States is now called "Active email suppressions" (#5558).**
+- **The blocked-address signal on Admin → Help & system → Stuck States is now called "Active email suppressions" (#5558).**
   It was titled "Active SES suppressions", but it counts addresses blocked after a bounce or complaint report from any mail service, not only Amazon SES. Its line now reads "… are actively suppressed after a bounce or complaint report." The block record's stored message id is renamed in code to match (`lastProviderMessageId`). The database column keeps its name, so no migration runs and nothing changes for clubs.

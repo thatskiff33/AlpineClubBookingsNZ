@@ -9,8 +9,7 @@ the applicant's contact and address details, up to two nominators who must
 confirm the nomination, and any dependents on a family application. From here you
 chase or replace nominators, then approve or reject the application — and on
 approval you can map the applicant and dependents onto existing member records
-and raise their joining-fee invoice. Find it at **Admin → Members →
-Applications** (`/admin/member-applications`). It also appears under **Needs
+and raise their joining-fee invoice. Find it at **Admin → Members → Applications** (`/admin/membership/member-applications`). It also appears under **Needs
 Attention** while applications are waiting for committee review.
 
 Applications are a **membership** permission area: you need membership view to
