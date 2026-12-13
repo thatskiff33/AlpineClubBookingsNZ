@@ -2,10 +2,11 @@ schema = 1
 
 [environment]
 # The Noble runner can start with dbus-x11 behind its installed dbus libraries.
-# In that state apt requires the PostgreSQL dependency set in the same request.
+# Request D-Bus repair alongside PostgreSQL; let apt choose the server, client
+# and LLVM versions that belong to the runner's distribution.
 packages = [
-  "dbus-x11", "gh", "postgresql", "postgresql-16", "postgresql-client-16",
-  "postgresql-common", "postgresql-client-common", "libjson-perl", "libllvm17t64", "libpq5",
+  "dbus-x11", "gh", "postgresql", "postgresql-client",
+  "postgresql-common", "postgresql-client-common", "libjson-perl", "libpq5",
 ]
 
 [setup]
