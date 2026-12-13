@@ -112,7 +112,10 @@ export default function GuestChorePage() {
         </div>
       </header>
 
-      <main className="max-w-lg mx-auto px-4 py-6 space-y-4">
+      {/* The public layout draws the page's one <main>; a second here nests two
+          landmarks (ALP-912). The print classes keep what the print rule for
+          `main` in globals.css gave this element on paper. */}
+      <div className="max-w-lg mx-auto px-4 py-6 space-y-4 print:m-0 print:w-full print:p-0">
         <div>
           <h1 className="text-xl font-bold text-foreground">
             {data.guest.firstName} {data.guest.lastName}
@@ -172,7 +175,7 @@ export default function GuestChorePage() {
         <p className="text-xs text-muted-foreground text-center mt-8">
           This link expires after 48 hours.
         </p>
-      </main>
+      </div>
     </div>
   );
 }
