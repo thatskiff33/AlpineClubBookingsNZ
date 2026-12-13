@@ -71,6 +71,17 @@ const clubIdentity = {
   publicUrl: "https://club.example.org",
 };
 
+/**
+ * Each branch draws the page's one main landmark, around its heading
+ * (Sekreton ALP-914): nothing above this boundary draws a `<main>`.
+ */
+function expectOneMainAroundTheHeading() {
+  const mains = document.querySelectorAll("main");
+  expect(mains).toHaveLength(1);
+  expect(mains[0].querySelector("h1")).not.toBeNull();
+  expect(document.querySelectorAll("h1")).toHaveLength(1);
+}
+
 /** The hardcoded fallback branch, which needs no database at all. */
 async function expectHardcodedFallback() {
   render(await NotFoundPage());
@@ -78,6 +89,7 @@ async function expectHardcodedFallback() {
   expect(screen.getByText("Page Not Found")).toBeTruthy();
   // ...and specifically NOT the database-backed branch.
   expect(screen.queryByText("We could not find that page")).toBeNull();
+  expectOneMainAroundTheHeading();
 }
 
 describe("global 404 degrades instead of throwing", () => {
@@ -96,6 +108,7 @@ describe("global 404 degrades instead of throwing", () => {
     render(await NotFoundPage());
     expect(screen.getByText("We could not find that page")).toBeTruthy();
     expect(screen.queryByText("Page Not Found")).toBeNull();
+    expectOneMainAroundTheHeading();
   });
 
   it("falls back when the /404 page lookup throws", async () => {

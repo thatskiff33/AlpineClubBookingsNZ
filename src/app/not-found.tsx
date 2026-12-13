@@ -79,6 +79,14 @@ async function loadNotFoundContent() {
   }
 }
 
+/**
+ * Both branches draw the page's one `<main>` themselves (Sekreton ALP-914).
+ * This boundary replaces everything under the root layout, the route groups'
+ * layouts included, and the root layout draws no `<main>`, so without it the
+ * page had no main landmark. The route groups that have their own
+ * `not-found.tsx` render that one inside their layout instead, never this.
+ * No skip link: nothing comes before the content to skip.
+ */
 export default async function NotFound() {
   const content = await loadNotFoundContent();
 
@@ -88,7 +96,7 @@ export default async function NotFound() {
     const pageSlug = pageSlugFromPath(page.path);
 
     return (
-      <>
+      <main>
         <section
           className="dynamic-header bg-gradient-to-br from-brand-charcoal to-brand-deep py-16 text-brand-snow sm:py-20"
           data-page-slug={pageSlug}
@@ -145,13 +153,13 @@ export default async function NotFound() {
             </div>
           </div>
         </section>
-      </>
+      </main>
     );
   }
 
   // Fallback when the /404 page content record doesn't exist yet.
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
+    <main className="flex min-h-screen items-center justify-center bg-gray-50">
       <div className="mx-auto max-w-md px-4 text-center">
         <h1 className="mb-4 text-6xl font-bold text-gray-900">404</h1>
         <h2 className="mb-4 text-2xl font-semibold text-gray-700">
@@ -175,6 +183,6 @@ export default async function NotFound() {
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

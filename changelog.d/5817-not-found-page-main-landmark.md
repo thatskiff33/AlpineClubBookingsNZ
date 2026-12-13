@@ -1,0 +1,2 @@
+- **The "page not found" page now has a main content area.**
+  The page shown for a missing address marked none of its content as the main content area, so a screen-reader user had no landmark to jump to. Both versions of the page, the club's own `/404` website page and the built-in fallback, now mark their content as the page's one main content area. Nothing looks different on screen or on paper, and there is nothing to do after upgrading.
