@@ -838,38 +838,46 @@ describe("#3031 no magic zero reaches a night row", () => {
     };
   }
 
-  it("bounds a remaining guest by date without reordering the priced nights", async () => {
+  it("bounds a remaining guest by date and keeps each night's own price", async () => {
     const { applyGuestChanges } = await import("@/lib/booking-modify-plan");
     const { tx, created, update } = writeDouble();
-    const earlier = D("2026-08-10");
-    const later = D("2026-08-11");
+    // Three gapped nights in the order a database may return them: neither end
+    // first, so reading either end of the list as the stay's start is wrong.
+    const middle = D("2026-08-11");
+    const latest = D("2026-08-14");
+    const earliest = D("2026-08-10");
 
     await applyGuestChanges(tx, {
       guestDietarySeeding: bookingGuestDietarySeeding(false),
       bookingId: "bk-parity",
       newCheckIn: D("2026-08-09"),
-      newCheckOut: D("2026-08-13"),
+      newCheckOut: D("2026-08-16"),
       removedGuests: [],
       remainingGuests: [{ id: "g1" } as never],
       proposedRemainingGuests: [],
       normalizedAddGuests: undefined,
       inProgressPlan: null,
       priceBreakdown: { guests: [{
-        priceCents: 9000,
-        nightDates: [later, earlier],
-        perNightCents: [4000, 5000],
-        perNightPriceSources: ["SOLD", "OFFICER_PRICED"],
+        priceCents: 15000,
+        nightDates: [middle, latest, earliest],
+        perNightCents: [4000, 6000, 5000],
+        perNightPriceSources: ["SOLD", "SOLD", "OFFICER_PRICED"],
       }] },
     });
 
-    expect(created).toEqual([[
-      { bookingGuestId: "g1", stayDate: later, priceCents: 4000, priceSource: "SOLD" },
-      { bookingGuestId: "g1", stayDate: earlier, priceCents: 5000, priceSource: "OFFICER_PRICED" },
-    ]]);
     expect(update).toHaveBeenCalledWith({
       where: { id: "g1" },
-      data: expect.objectContaining({ stayStart: earlier, stayEnd: D("2026-08-12") }),
+      data: expect.objectContaining({ stayStart: earliest, stayEnd: D("2026-08-15") }),
     });
+    // Each night keeps the price and source it arrived with; row order is free.
+    expect(created).toHaveLength(1);
+    const rows = created[0] as unknown[];
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(expect.arrayContaining([
+      { bookingGuestId: "g1", stayDate: middle, priceCents: 4000, priceSource: "SOLD" },
+      { bookingGuestId: "g1", stayDate: latest, priceCents: 6000, priceSource: "SOLD" },
+      { bookingGuestId: "g1", stayDate: earliest, priceCents: 5000, priceSource: "OFFICER_PRICED" },
+    ]));
   });
 
   const PLAN_ENTRY = {

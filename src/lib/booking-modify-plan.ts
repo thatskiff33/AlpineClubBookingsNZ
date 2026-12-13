@@ -146,10 +146,8 @@ import {
   type MemberGuestAddActor,
   type MemberGuestConsentColumns,
 } from "@/lib/member-guest-consent";
-import {
-  addDaysDateOnly,
-  formatDateOnly,
-} from "@/lib/date-only";
+import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-envelope";
+import { formatDateOnly } from "@/lib/date-only";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
@@ -2648,19 +2646,9 @@ export async function applyGuestChanges(
   ): Promise<{ stayStart: Date; stayEnd: Date }> => {
     await tx.bookingGuestNight.deleteMany({ where: { bookingGuestId } });
     const nightDates = bg?.nightDates ?? [];
-    // The envelope written below is half-open over exactly these nights
-    // (INV-DATE), bounded by date and not by position: an echoed breakdown
-    // carries the nights in the order the database returned them, which nothing
-    // promises is chronological (INV-MOD-004). A guest with no nights keeps the
-    // caller's fallback envelope as before (#2800).
-    const seedNight = nightDates[0];
-    if (seedNight !== undefined) {
-      let firstNight = seedNight;
-      let lastNight = seedNight;
-      for (const night of nightDates) {
-        if (night < firstNight) firstNight = night;
-        if (night > lastNight) lastNight = night;
-      }
+    // A guest with no nights keeps the caller's fallback envelope (#2800).
+    const envelope = deriveStayEnvelopeFromNights(nightDates);
+    if (envelope !== null) {
       await tx.bookingGuestNight.createMany({
         data: nightDates.map((stayDate, k) => ({
           bookingGuestId,
@@ -2682,7 +2670,7 @@ export async function applyGuestChanges(
           priceSource: nightPriceSourceToWrite(bg, k, stayDate),
         })),
       });
-      return { stayStart: firstNight, stayEnd: addDaysDateOnly(lastNight, 1) };
+      return envelope;
     }
     return { stayStart: fallbackStart, stayEnd: fallbackEnd };
   };
