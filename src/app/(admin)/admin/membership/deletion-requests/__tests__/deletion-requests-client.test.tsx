@@ -59,6 +59,7 @@ import {
   DELETION_REJECT_AFTER_RELEASE_CONFIRM_MESSAGE,
 } from "@/lib/deletion-request-decision";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import { adminHref } from "@/lib/admin-hubs";
 
 /**
  * #2627: the release/reject disclosure is asserted as the shared CONSTANT rather
@@ -476,7 +477,7 @@ describe("self-service deletion partial recovery (#2597)", () => {
     ).toBe(true);
     const openBooking = screen.getByRole("link", { name: "Open pending booking" });
     expect(openBooking.getAttribute("href")).toBe(
-      "/bookings/booking%2Fpending?returnTo=%2Fadmin%2Fdeletion-requests",
+      `/bookings/booking%2Fpending?returnTo=${encodeURIComponent(adminHref("deletion-requests"))}`,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Retry remaining cleanup" }));
@@ -531,7 +532,7 @@ describe("self-service deletion partial recovery (#2597)", () => {
         .getByRole("link", { name: "Open booking for review" })
         .getAttribute("href"),
     ).toBe(
-      "/bookings/booking%2Fcommitted?returnTo=%2Fadmin%2Fdeletion-requests",
+      `/bookings/booking%2Fcommitted?returnTo=${encodeURIComponent(adminHref("deletion-requests"))}`,
     );
   });
 

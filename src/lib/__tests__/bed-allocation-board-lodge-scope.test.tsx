@@ -118,6 +118,7 @@ vi.mock("@/components/admin/bed-range-assign-dialog", () => ({
 }));
 
 import AdminBedAllocationPage from "@/app/(admin)/admin/booking-desk/bed-allocation/page";
+import { adminHref } from "@/lib/admin-hubs";
 
 const LODGES = [
   { id: "lodge-1", name: "Alpine Lodge", active: true },
@@ -424,7 +425,7 @@ describe("bed-allocation board — the allocation preferences signpost (#2937)",
     await screen.findByTestId("room-table");
 
     expect(preferencesLink().getAttribute("href")).toBe(
-      "/admin/rooms-beds?lodgeId=lodge-2",
+      `${adminHref("rooms-beds")}?lodgeId=lodge-2`,
     );
     // The board no longer edits preferences itself.
     expect(
@@ -439,7 +440,7 @@ describe("bed-allocation board — the allocation preferences signpost (#2937)",
     render(<AdminBedAllocationPage />);
     await screen.findByText("No active lodge");
 
-    expect(preferencesLink().getAttribute("href")).toBe("/admin/rooms-beds");
+    expect(preferencesLink().getAttribute("href")).toBe(adminHref("rooms-beds"));
   });
 
   it("drops a DEACTIVATED lodge from the link rather than sending the officer to a different one", async () => {
@@ -467,7 +468,7 @@ describe("bed-allocation board — the allocation preferences signpost (#2937)",
 
     // MUTATION PROBE: replace `preferencesLodgeId` with `lodgeId` in the
     // signpost and this reads `/admin/rooms-beds?lodgeId=lodge-2`.
-    expect(preferencesLink().getAttribute("href")).toBe("/admin/rooms-beds");
+    expect(preferencesLink().getAttribute("href")).toBe(adminHref("rooms-beds"));
   });
 });
 
@@ -697,7 +698,7 @@ describe("bed-allocation board — a club with no active lodge (#2701)", () => {
 
     render(<AdminBedAllocationPage />);
     await screen.findByText("No active lodge");
-    expect(screen.getByRole("link", { name: "Lodges" })).toHaveAttribute("href", "/admin/lodges");
+    expect(screen.getByRole("link", { name: "Lodges" })).toHaveAttribute("href", adminHref("lodges"));
     await settle();
 
     // It is a terminal state, not a stuck one: no endless spinner, and no

@@ -100,7 +100,7 @@ older sends. After a send it returns to the first page, where the new send is.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| No **Communications** entry in the sidebar | The Communications module is off | Turn it on in [Modules](modules.md) |
+| No **Communications** page on the Messages & email hub | The Communications module is off | Turn it on in [Modules](modules.md) |
 | **Send to Members** is disabled | Your role has membership view, not edit, or the subject, body or kind of message is missing | Fill all three; ask a full admin for membership edit access |
 | Far fewer recipients than expected | You chose **Club newsletter**, which reaches only members who turned Club newsletters on | If it is club business, send it as a **Club notice** instead; the count shows how many never opted in |
 | A member still got a club notice after turning off newsletters | Club notices and Club newsletters are separate preferences | Expected — they turn off **Club notices** to stop club notices |

@@ -21,6 +21,7 @@ import {
   WIZARD_WAIT_POLL_BUDGET,
   WIZARD_WAIT_POLL_MS,
 } from "../display-wizard-steps";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 // Behaviour these renders pin down, all of it load-bearing:
 //  • the module step is honest about the SUPPORT area it needs, rather than
@@ -227,7 +228,7 @@ describe("step 4 — lodge details quick-set", () => {
       screen
         .getByRole("link", { name: /full display settings/i })
         .getAttribute("href"),
-    ).toBe("/admin/lodges/lodge-1/display");
+    ).toBe(servedAdminPathname("/admin/lodges/lodge-1/display"));
   });
 
   it("disables the fields for a view-only admin", () => {

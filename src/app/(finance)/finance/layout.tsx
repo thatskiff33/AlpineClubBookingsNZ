@@ -31,6 +31,7 @@ import {
 import { AdminPreviewBar } from "@/components/admin/admin-preview-bar";
 import { AdminPreviewFrame } from "@/components/admin/admin-preview-provider";
 import { clubTime } from "@/lib/club-time/server";
+import { loadAdminSidebarMenu } from "@/lib/admin-sidebar-menu";
 
 export default async function FinanceLayout({
   children,
@@ -43,9 +44,11 @@ export default async function FinanceLayout({
   const subject = preview ? previewPermissionInput(preview) : null;
   const effective = subject ?? member;
   const isManager = hasFinanceManagerAccess(effective);
-  // The admin sidebar's role panels (#108): menu display only, filtered item by
-  // item exactly as on /admin; every admin page still runs its own guard.
-  // A preview uses the previewed role's panels and does not add hub links.
+  // The admin sidebar draws exactly the menu /admin draws (#108, C18 #4815):
+  // the hub menu while the hubs are on, by the one rule both layouts share,
+  // and the role panels after a rollback, filtered item by item. Menu display
+  // only: every page still runs its own guard. A preview shows the previewed
+  // role's menu.
   const permissionMatrix = preview ? preview.matrix : getAdminPermissionMatrix(member);
   const showingAsFullAdmin = preview ? false : isFullAdmin(member);
   const actorIsFullAdmin = isFullAdmin(member);
@@ -53,6 +56,7 @@ export default async function FinanceLayout({
   const previewOptions =
     ADMIN_PREVIEW_LIVE && actorIsFullAdmin ? await loadAdminPreviewOptions() : [];
   const endsAtLabel = preview ? (await clubTime()).instantTime(preview.endsAt) : null;
+  const sidebarMenu = await loadAdminSidebarMenu(member, preview ? permissionMatrix : null);
   const [effectiveModules, lodgeCapacity, theme, clubIdentity] = await Promise.all([
     loadEffectiveModuleFlags(),
     getDefaultLodgeCapacity(),
@@ -97,6 +101,7 @@ export default async function FinanceLayout({
           isFullAdmin={showingAsFullAdmin}
           panels={adminNavPanels}
           hutLeaderLabel={liveClubIdentity.hutLeaderLabel}
+          {...sidebarMenu}
         />
         <AdminCommandPalette
           features={effectiveModules}

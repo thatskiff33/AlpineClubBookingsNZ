@@ -46,6 +46,7 @@ import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { sendAdminIssueReportAlert } from "@/lib/email";
 import { POST } from "@/app/api/issue-reports/route";
+import { adminHref } from "@/lib/admin-hubs";
 
 const mockedAuth = vi.mocked(auth);
 const mockedLogAudit = vi.mocked(logAudit);
@@ -127,7 +128,7 @@ describe("issue reports API", () => {
         memberName: "Casey Member",
         memberEmail: "casey@example.com",
         pageUrl: "http://localhost:3000/book",
-        issueReportUrl: "http://localhost:3000/admin/issue-reports?report=issue-1",
+        issueReportUrl: `http://localhost:3000${adminHref("issue-reports")}?report=issue-1`,
         hasScreenshot: false,
       })
     );
@@ -166,7 +167,7 @@ describe("issue reports API", () => {
       expect(mockedSendAdminIssueReportAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           pageUrl: "https://club.example/book?step=review",
-          issueReportUrl: "https://club.example/admin/issue-reports?report=issue-1",
+          issueReportUrl: `https://club.example${adminHref("issue-reports")}?report=issue-1`,
         })
       );
     });
@@ -197,7 +198,7 @@ describe("issue reports API", () => {
       expect(mockedSendAdminIssueReportAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           pageUrl: "http://localhost:3000/book?step=review",
-          issueReportUrl: "http://localhost:3000/admin/issue-reports?report=issue-1",
+          issueReportUrl: `http://localhost:3000${adminHref("issue-reports")}?report=issue-1`,
         })
       );
     });
@@ -291,7 +292,7 @@ describe("issue reports API", () => {
           expect.objectContaining({
             pageUrl: expected,
             issueReportUrl:
-              "https://club.example/admin/issue-reports?report=issue-1",
+              `https://club.example${adminHref("issue-reports")}?report=issue-1`,
           })
         );
 

@@ -23,9 +23,9 @@ This map does not redefine booking, payment or membership rules.
 
 Every admin area in the [coverage matrix](COVERAGE_MATRIX.md) has a screen
 section below. Admin screens are grouped by hub, in menu order, and each
-`Screen:` gives the hub address; the old address (`/admin/members`) still
-opens the page. A hub landing lists the hub's pages the officer can already
-open, each with its queue count; it is Not Found while the hubs switch is off.
+`Screen:` gives the hub address; the old address (`/admin/members`) answers a
+temporary redirect to it. A hub landing lists the hub's pages the officer can
+already open, each with its queue count.
 
 The admin [command palette](guides/dashboard.md#find-any-page-fast-command-palette)
 (Ctrl or Cmd + K) offers every screen below that is a page in its own right,
@@ -174,7 +174,7 @@ Journey: When enabled, open Order food from the dashboard, choose the lodge (onl
 
 Screen: `/admin/dashboard`.
 
-Shows: Attention cards for the officer work queues the sidebar's Needs Attention section lists, with the same numbers; headline statistics; recent bookings and quick-action links. A count that failed to load is named above the cards.
+Shows: Attention cards for the officer work queues the admin menu counts in its badges, with the same numbers; headline statistics; recent bookings and quick-action links. A count that failed to load is named above the cards.
 
 Journey: Scan attention cards, follow a queue, or use a quick action to open its screen. The sidebar's counts refresh on each admin page change, on returning to the tab and after a queue decision, and offer Retry when they fail.
 
@@ -208,25 +208,7 @@ Shows: Four request queue tabs, each with its pending count across every page, a
 
 Journey: Open on the first tab with pending work (Approvals when none), open a request, inspect the proposed stay, and use its available actions.
 
-[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Booking Requests — booking-approvals
-
-Screen: `/admin/booking-desk/booking-approvals`.
-
-Shows: A redirect into the shared request queue’s Approvals tab.
-
-Journey: Follow the redirect into the Approvals tab of Booking Requests.
-
-[Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Booking Requests — booking-change-requests
-
-Screen: `/admin/booking-desk/booking-change-requests`.
-
-Shows: A redirect into the shared request queue’s Changes tab.
-
-Journey: Follow the redirect into the Changes tab of Booking Requests.
+Old Booking Approvals and Booking Change Requests links redirect straight to the Approvals and Changes tabs (C18 #4815).
 
 [Guide](guides/booking-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -287,16 +269,6 @@ Screen: `/admin/rules/fees`.
 Shows: Consolidated fee sections with their own permission requirements.
 
 Journey: Review the relevant fee section; stage changes using its permission controls.
-
-[Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
-
-### Fees — fee-configuration
-
-Screen: `/admin/rules/fee-configuration`.
-
-Shows: A redirect to the shared fee editor.
-
-Journey: Follow the redirect to the consolidated Fees screen.
 
 [Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -1179,18 +1151,21 @@ Journey: Open the linked calendar event and join or manage its video meeting.
 
 Screen: every `/admin` page and the `/finance` workspace.
 
-Shows: a sidebar panel for each role held — Admin (the full menu), Bookings,
-Membership, Content, Finance or Treasurer — chosen from each role's permission
-matrix, never its name. Staff pages drop Book and My Bookings from the top
-bar, an Admin account that is not also a club member never sees My Bookings
-there, and the sidebar leaves
-both dashboards to the top bar. Who's at the lodge is a Lodge Kiosk card button
+Shows: the same sidebar on both: the hub menu, a link per hub the officer's
+roles give (worked out from each role's permission matrix, never its name),
+with a count badge where work is waiting, and **Show menu for** when the
+officer holds two or more roles and is not a Full Admin. After a rollback
+(`ADMIN_HUBS_LIVE` false) it is the legacy per-role panel switcher instead.
+Staff pages drop Book and My Bookings from the top bar, an Admin account that
+is not also a club member never sees My Bookings there, and the top bar's
+Finance link opens `/finance`. Who's at the lodge is a Lodge Kiosk card button
 on `/dashboard`, not a top-bar link.
 
-Journey: open a staff page on the first panel, or use the switcher's buttons
-when more than one role gives a panel; the choice is remembered per browser. A
-panel only narrows the per-item permission filter, so it never shows a link the
-full menu would hide; other pages stay reachable through Ctrl K.
+Journey: open a staff page on **All my roles**, or choose one role under
+**Show menu for**; the choice holds in that browser until it is changed or the
+browser closes, on `/admin` and `/finance` alike. The menu only narrows what
+is listed, so it never shows a link the officer could not open; other pages
+stay reachable through Ctrl K.
 
 [Guide](guides/access-roles.md)
 

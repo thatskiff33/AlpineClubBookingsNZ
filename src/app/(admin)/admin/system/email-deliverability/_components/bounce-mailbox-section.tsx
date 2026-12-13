@@ -195,7 +195,7 @@ function BounceMailboxPasswordFields({ draft, setDraft, status, editing }: Draft
 }
 
 /**
- * Admin → System → Email deliverability: the club's bounce mailbox (#5517,
+ * Admin → Help & system → Email deliverability: the club's bounce mailbox (#5517,
  * INV-INT-048). A club whose mail server sends "delivery failed" messages back
  * to a mailbox names it here, and the bounce job reads it every 30 minutes.
  *

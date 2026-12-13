@@ -9,6 +9,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+
+import { relative, walk } from "./support/provider-mount-census";
 import { stripComments } from "./support/strip-comments";
 
 const ROOT = process.cwd();
@@ -96,30 +99,62 @@ describe("permission guards do not import the menu-role switcher", () => {
   });
 });
 
-describe("the admin layout reads the menu only while hubs are on", () => {
-  const source = stripComments(
-    readFileSync(path.join(ROOT, "src/app/(admin)/layout.tsx"), "utf8"),
+describe("the staff layouts read the menu only through the shared rule", () => {
+  // `loadAdminSidebarMenu` (C18 #4815) is the one place the menu cookie is
+  // read; `admin-sidebar-menu.test.ts` proves it is not read while hubs are
+  // off or during a preview. Each layout only calls it and hands the result to
+  // the sidebar.
+  const helper = stripComments(
+    readFileSync(path.join(ROOT, "src/lib/admin-sidebar-menu.ts"), "utf8"),
   );
+  // Every file under src/app that renders the sidebar, found on disk so a new
+  // staff layout cannot draw the menu without being checked here.
+  const LAYOUTS = walk(path.join(SRC, "app"), (name) => /\.(?:tsx|jsx)$/.test(name))
+    .filter((file) => stripComments(readFileSync(file, "utf8")).includes("<AdminSidebar"))
+    .map(relative)
+    .sort();
 
-  it("calls resolveAdminMenu only in the hubs-live branch, and reads the cookie once there", () => {
-    expect(source).toMatch(
-      /const menu =\s*ADMIN_HUBS_LIVE && !preview\s*\?\s*resolveAdminMenu\(/,
+  it("finds every layout that renders the sidebar, the admin and finance ones among them", () => {
+    expect(LAYOUTS.length).toBeGreaterThan(0);
+    expect(LAYOUTS).toEqual(
+      expect.arrayContaining([
+        "src/app/(admin)/layout.tsx",
+        "src/app/(finance)/finance/layout.tsx",
+      ]),
     );
-    expect(source.match(/resolveAdminMenu\(/g)).toEqual(["resolveAdminMenu("]);
-    expect(source.match(/cookies\(\)/g)).toEqual(["cookies()"]);
-    const menuAt = source.indexOf("const menu = ADMIN_HUBS_LIVE");
-    const cookieAt = source.indexOf("cookies()");
-    expect(cookieAt).toBeGreaterThan(menuAt);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("reads the cookie once, after the hubs-off and preview returns", () => {
+    expect(helper.match(/resolveAdminMenu\(/g)).toEqual(["resolveAdminMenu("]);
+    expect(helper.match(/cookies\(\)/g)).toEqual(["cookies()"]);
+    const offAt = helper.indexOf("if (!ADMIN_HUBS_LIVE) return {};");
+    const previewAt = helper.indexOf("if (previewMatrix) return");
+    const cookieAt = helper.indexOf("cookies()");
+    expect(offAt).toBeGreaterThan(-1);
+    expect(previewAt).toBeGreaterThan(offAt);
+    expect(cookieAt).toBeGreaterThan(previewAt);
   });
 
-  it("passes the menu to the sidebar and not to the command palette", () => {
-    const paletteAt = source.indexOf("<AdminCommandPalette");
-    const palette = source.slice(paletteAt, source.indexOf("/>", paletteAt));
-    expect(palette).not.toContain("menuHubKeys");
-    expect(palette).not.toContain("menuRoles");
-    expect(palette).not.toContain("selectedMenuRole");
-    expect(source).toContain(
-      "menuHubKeys={preview ? hubsForRoleMatrix(permissionMatrix) : menu?.hubKeys}",
-    );
-  });
+  for (const layout of LAYOUTS) {
+    const source = stripComments(readFileSync(path.join(ROOT, layout), "utf8"));
+
+    it(`${layout} takes the menu from the shared rule and never reads the cookie itself`, () => {
+      expect(source.match(/loadAdminSidebarMenu\(/g)).toEqual(["loadAdminSidebarMenu("]);
+      expect(source).not.toContain("resolveAdminMenu(");
+      expect(source).not.toContain("ADMIN_MENU_ROLE_COOKIE");
+    });
+
+    it(`${layout} passes the menu to the sidebar and not to the command palette`, () => {
+      const sidebarAt = source.indexOf("<AdminSidebar");
+      expect(source.slice(sidebarAt, source.indexOf("/>", sidebarAt))).toContain(
+        "{...sidebarMenu}",
+      );
+      const paletteAt = source.indexOf("<AdminCommandPalette");
+      const palette = source.slice(paletteAt, source.indexOf("/>", paletteAt));
+      expect(palette).not.toContain("sidebarMenu");
+      expect(palette).not.toContain("menuHubKeys");
+      expect(palette).not.toContain("menuRoles");
+      expect(palette).not.toContain("selectedMenuRole");
+    });
+  }
 });

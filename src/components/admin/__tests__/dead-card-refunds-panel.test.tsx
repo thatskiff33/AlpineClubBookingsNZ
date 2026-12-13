@@ -31,6 +31,7 @@ import { xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
+import { servedAdminPathname } from "@/lib/admin-hubs";
 
 /**
  * #3372 (owner, 7 Oct 2026: "Count + add close action"; #3924 round 4, U6):
@@ -533,7 +534,7 @@ describe("the closes Stripe paid as well", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("link", { name: "Booking BK-0002" })).toHaveAttribute("href", "/admin/bookings/b-2");
+    expect(screen.getByRole("link", { name: "Booking BK-0002" })).toHaveAttribute("href", servedAdminPathname("/admin/bookings/b-2"));
     expect(screen.getByText(/\$90\.00 refunded to the card after \$90\.00 was paid back another way/)).toBeInTheDocument();
     expect(screen.getByText(/so the member was paid back twice/)).toBeInTheDocument();
   });

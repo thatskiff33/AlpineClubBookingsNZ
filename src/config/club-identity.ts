@@ -34,6 +34,7 @@ import { clubConfig, SAFE_DEFAULT_CONFIG } from "@/config/club";
 import type { ClubIdentity } from "@/config/club-identity-types";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { configuredAppOrigin } from "@/config/app-origin";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
 
 /**
  * Bootstrap app origin for the identity layer: the `NEXTAUTH_URL` env var when
@@ -59,7 +60,7 @@ export const CLUB_EMAIL_FROM_NAME = SAFE_DEFAULT_CONFIG.emailFromName;
 const CLUB_SOCIAL_LINKS = SAFE_DEFAULT_CONFIG.socialLinks ?? {};
 export const CLUB_LODGE_TRAVEL_NOTE =
   clubConfig.lodgeTravelNote ?? "Please allow adequate travel time.";
-export const CLUB_HUT_LEADER_LABEL = clubConfig.hutLeaderLabel ?? "Hut Leader";
+export const CLUB_HUT_LEADER_LABEL = clubConfig.hutLeaderLabel ?? DEFAULT_HUT_LEADER_LABEL;
 export const CLUB_BOOKINGS_NAME = `${clubConfig.name} - Bookings`;
 // CLUB_LODGE_NAME was retired here (E3 #1929): the lodge display name is now
 // DB-first (the default Lodge.name, resolved via club-identity-settings.ts).

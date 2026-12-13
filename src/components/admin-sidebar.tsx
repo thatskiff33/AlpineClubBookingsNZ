@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
-import { pluralHutLeaderLabel } from "@/config/hut-leader-label";
+import { DEFAULT_HUT_LEADER_LABEL } from "@/config/hut-leader-label";
+import { adminPageLabel } from "@/lib/admin-menu-path";
 import {
   LayoutDashboard,
   Users,
@@ -380,7 +381,7 @@ export function getVisibleAdminNavSections(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   return buildAdminNavSections(clubToday)
     .map((section) => ({
@@ -407,18 +408,6 @@ export function getVisibleAdminNavSections(
         }),
     }))
     .filter((section) => section.items.length > 0);
-}
-
-/**
- * The label an admin page is shown under, for the sidebar and the palette
- * alike, keyed by its registry id: the club's plural hut-leader term on Hut
- * Leaders (#3976), the given label everywhere else.
- */
-export function adminPageLabel(
-  page: { readonly id: string; readonly label: string },
-  { hutLeaderLabel }: { readonly hutLeaderLabel: string },
-): string {
-  return page.id === "hut-leaders" ? pluralHutLeaderLabel(hutLeaderLabel) : page.label;
 }
 
 /**
@@ -488,7 +477,7 @@ function distinctWords(words: ReadonlyArray<string | undefined>): string[] {
  * The admin feature palette's index (#2092), built from the hub registry (S2
  * #4797), in four parts, each grouped under a hub:
  * - every menu destination (`ADMIN_MENU_DESTINATIONS`, so never a detail,
- *   print, stub, test, landing or retired page), linked at its `adminHref`,
+ *   print, test, landing or retired page), linked at its `adminHref`,
  *   matched on its registry keywords and its old sidebar section name;
  * - while the hubs switch is on, each landing whose root would open,
  *   at the hub root (`visibleLandings`);
@@ -514,7 +503,7 @@ export function getAdminFeatureSearchIndex(
   features: FeatureFlags,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): AdminFeatureSearchEntry[] {
   if (!permissionMatrix) {
     return [];
@@ -602,7 +591,7 @@ export function getPanelAdminNavSections(
   panelKey: AdminNavPanelKey,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
 ): NavSection[] {
   const showFinanceWorkspace =
     ADMIN_NAV_PANELS[panelKey].financeWorkspace === true &&
@@ -635,7 +624,7 @@ export function getRenderedAdminNavSections(
   badges: AdminNavBadgeMap,
   permissionMatrix?: AdminPermissionMatrix,
   isFullAdmin?: boolean,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey: AdminNavPanelKey = "admin",
   /**
    * Keep the Needs Attention section even with no badge in it, so it can say
@@ -671,7 +660,7 @@ function SidebarLinks({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panelKey,
   onNavigate,
 }: {
@@ -933,7 +922,7 @@ export function AdminSidebar({
   features,
   permissionMatrix,
   isFullAdmin,
-  hutLeaderLabel = "Hut Leader",
+  hutLeaderLabel = DEFAULT_HUT_LEADER_LABEL,
   panels = ["admin"],
   menuHubKeys,
   menuRoles,

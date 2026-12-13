@@ -66,6 +66,7 @@ function stubFetchRoutes(routes: Record<string, unknown>) {
 
 import FamilyGroupsPage from "@/app/(admin)/admin/membership/family-groups/page";
 import MembershipCancellationsPage from "@/app/(admin)/admin/membership/membership-cancellations/page";
+import { adminHref } from "@/lib/admin-hubs";
 
 const SUGGESTIONS_VIEW_ONLY = /can view family group suggestions but cannot create, hide, or reset/i;
 const SETTINGS_VIEW_ONLY = /can view membership cancellation settings but cannot change/i;
@@ -142,7 +143,7 @@ describe("Family Groups' Suggestions tab", () => {
 
     const tab = await screen.findByRole("tab", { name: "Suggestions" });
     fireEvent.mouseDown(tab);
-    expect(routerReplace).toHaveBeenCalledWith("/admin/family-groups?q=smith&tab=suggestions", {
+    expect(routerReplace).toHaveBeenCalledWith(`${adminHref("family-groups")}?q=smith&tab=suggestions`, {
       scroll: false,
     });
   });
@@ -213,7 +214,7 @@ describe("Cancellation Requests' Settings tab", () => {
     await screen.findByRole("button", { name: /Save Cancellation Settings/i });
     expect(screen.getByRole("link", { name: "Email Messages" })).toHaveAttribute(
       "href",
-      "/admin/email-messages",
+      adminHref("email-messages"),
     );
   });
 
@@ -223,7 +224,7 @@ describe("Cancellation Requests' Settings tab", () => {
     render(<MembershipCancellationsPage />);
 
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Requests" }));
-    expect(routerReplace).toHaveBeenCalledWith("/admin/membership-cancellations?x=1", {
+    expect(routerReplace).toHaveBeenCalledWith(`${adminHref("membership-cancellations")}?x=1`, {
       scroll: false,
     });
   });

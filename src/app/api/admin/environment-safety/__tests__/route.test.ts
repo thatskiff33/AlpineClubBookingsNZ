@@ -133,6 +133,8 @@ vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/logger", () => ({ default: h.logger }));
 vi.mock("next/headers", () => ({
+  // No Full Admin preview cookie (C15 #4812), read once the hubs are live (C18 #4815).
+  cookies: async () => ({ get: () => undefined }),
   headers: async () =>
     new Headers({
       "x-pathname": "/api/admin/environment-safety",
