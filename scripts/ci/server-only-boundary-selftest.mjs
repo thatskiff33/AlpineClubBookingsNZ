@@ -196,38 +196,85 @@ export function stripAnsi(text) {
 }
 
 /**
- * Split Turbopack's error report into blocks. Each block starts on a line that
- * is just `./path/to/file.ts:LINE:COL`. Other column-zero paths end the
- * previous diagnostic but cannot attribute one. Indented paths are evidence
- * only in a trace's list of entries, never as the heading of another error.
+ * The one heading that can attribute a diagnostic to a file:
+ * `./path/to/file.ts:LINE:COL`, alone on its line at column zero.
+ */
+const ATTRIBUTABLE_HEADING = /^(\.\/[^\s:]+):(\d+):(\d+)$/;
+
+/** A path placed at a `:LINE:COL`, however far it is indented. */
+const INDENTED_PLACED_PATH = /^\s+\.\/.*:\d+:\d+\s*$/;
+
+/**
+ * A diagnostic's title: its severity and message, at column zero on the line
+ * directly under its heading. Turbopack reports its warnings in the same shape
+ * as its errors, ahead of them.
+ */
+const TITLE_LINE = /^(?:Error|Warning):/;
+
+/**
+ * Could this line be the heading of a diagnostic, whether or not
+ * `ATTRIBUTABLE_HEADING` accepts it?
+ *
+ * - Any column-zero line starting `./`. Next 16.5.0 really prints one the
+ *   pattern rejects: the fixture page's "Code generation for chunk item
+ *   errored" is headed by the bare path, with no `:LINE:COL`.
+ * - An indented path placed at a `:LINE:COL`. An import-trace entry is an
+ *   indented path too, but it never carries a position.
+ * - Whatever sits directly above a title line, since a title is always the
+ *   first line of its diagnostic. This is the rule that does not depend on
+ *   what the heading looks like.
+ */
+function couldHeadADiagnostic(line, nextLine) {
+  return (
+    line.startsWith("./") ||
+    INDENTED_PLACED_PATH.test(line) ||
+    (nextLine !== undefined && TITLE_LINE.test(nextLine))
+  );
+}
+
+/**
+ * Split Turbopack's report into the diagnostics it attributes to a file. Each
+ * block is the lines under one `ATTRIBUTABLE_HEADING`: `file` and `line` come
+ * from the heading, and `lines[0]` is where the diagnostic's title sits.
+ *
+ * A block ends at the first line that could head ANOTHER diagnostic, not only
+ * at the next heading the pattern accepts. Until that was so, a diagnostic
+ * whose heading the pattern rejected was read as more of the block above it.
+ * The gate credits a root with what its blocks contain, so a root that had
+ * lost its marker could in principle have borrowed the server-only message and
+ * a matching code frame from the error printed after one of its remaining
+ * blocks. Nothing known printed that, but the parser no longer allows it: a
+ * line it cannot place ends the block, and everything up to the next heading
+ * it can place is attributed to nobody.
  */
 export function splitErrorBlocks(output) {
   const lines = stripAnsi(output).split(/\r?\n/);
   const blocks = [];
+  // The block being read, or null while skipping a diagnostic that no file
+  // can be credited with.
   let current = null;
-  let inTraceList = false;
   for (const [index, line] of lines.entries()) {
-    if (line.startsWith("./")) {
-      const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
-      current = head
-        ? { file: head[1], line: Number(head[2]), lines: [] }
-        : null;
-      if (current) blocks.push(current);
-      inTraceList = false;
+    if (!couldHeadADiagnostic(line, lines[index + 1])) {
+      current?.lines.push(line);
       continue;
     }
-    if (!current) continue;
-    const traceEntry = inTraceList && line.startsWith("    ");
-    const unexpectedPath = line.trimStart().startsWith("./") &&
-      (!traceEntry || /:\d+:\d+$/.test(line) || lines[index + 1]?.startsWith("Error:"));
-    if (unexpectedPath || (line.startsWith("Error:") && current.lines.length > 0)) {
-      current = null;
-      continue;
-    }
-    current.lines.push(line);
-    inTraceList = traceEntry || /^  \S.*:$/.test(line) || line === "Import trace:";
+    const heading = ATTRIBUTABLE_HEADING.exec(line);
+    current = heading
+      ? { file: heading[1], line: Number(heading[2]), lines: [] }
+      : null;
+    if (current) blocks.push(current);
   }
   return blocks;
+}
+
+/**
+ * Is the block Next's server-only boundary error? Read from the title alone,
+ * and with its `Error:` label: the title is the one line that is certainly
+ * about the heading's own file and line, so a sentence quoted further down a
+ * block can never count as the reason that block was reported.
+ */
+export function carriesBoundaryMessage(block) {
+  return block.lines[0]?.startsWith(`Error: ${BOUNDARY_MESSAGE}`) ?? false;
 }
 
 /**
@@ -281,13 +328,11 @@ export function problemsWithSeededBuild({ exitCode, output }) {
       continue;
     }
 
-    const withMessage = rootBlocks.filter((block) =>
-      block.lines.some((line) => line.includes(BOUNDARY_MESSAGE)),
-    );
+    const withMessage = rootBlocks.filter(carriesBoundaryMessage);
     if (withMessage.length === 0) {
       problems.push(
         `${root} was reported, but not with the server-only boundary message. ` +
-          `Expected a line containing: ${BOUNDARY_MESSAGE}`,
+          `Expected an error whose title begins: Error: ${BOUNDARY_MESSAGE}`,
       );
       continue;
     }

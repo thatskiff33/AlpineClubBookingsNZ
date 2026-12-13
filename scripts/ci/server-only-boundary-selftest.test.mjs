@@ -11,6 +11,7 @@ import {
   MARKER_STATEMENT,
   PROTECTED_ROOTS,
   SUCCESS_PREFIX,
+  carriesBoundaryMessage,
   pointsAtMarker,
   problemsWithSeededBuild,
   splitErrorBlocks,
@@ -235,8 +236,12 @@ Import traces:
 /**
  * One block of `REAL_SEEDED_BUILD`, cut out by its heading line.
  *
- * Use the same boundaries as the gate; the whole-report tests exercise them
- * independently of these slices.
+ * Cut by `splitErrorBlocks` itself, so there is one definition of where a
+ * block ends (`INV-SSOT`). This used to carry an end-of-block pattern of its
+ * own, because the parser folded the fixture page's code-generation error into
+ * the `pg` block and a slice had to stop short of it; the parser now stops
+ * there too. Where it stops is pinned separately, by the tests under "output
+ * parsing" that spell the expected lines out.
  */
 function blockAt(heading) {
   const start = REAL_SEEDED_BUILD.indexOf(`\n${heading}\n`);
@@ -318,30 +323,104 @@ describe("server-only boundary self-test: adjudication", () => {
     expect(problems[0]).toContain("not with the server-only boundary message");
   });
 
+  // The gap this closes. `auth.ts` has lost its marker, so the one block still
+  // headed at it is the `next/headers` error on line 14. Straight after it the
+  // build prints a real server-only error for some OTHER module, whose marker
+  // also sits on line 14 and whose heading the parser's pattern rejects. Read
+  // as more of the block above, that error hands `auth.ts` the message, a
+  // marker frame at its own line and a browser trace naming the fixture, and
+  // the gate goes green on a root with no marker.
+  function authBoundaryBorrowedFrom(heading) {
+    return REAL_SEEDED_BUILD.replace("./src/lib/auth.ts:11:1", heading).replace(
+      `> 11 | ${MARKER_STATEMENT}`,
+      `> 14 | ${MARKER_STATEMENT}`,
+    );
+  }
+
   it.each([
-    "./src/lib/other.ts",
-    "./src/lib/other file.ts:14:1",
-    "./src/lib/other:file.ts:14:1",
-    "    ./src/lib/other.ts:14:1",
-    "    ./src/lib/other.ts",
-  ])("does not credit auth with the boundary error headed %s", (heading) => {
-    const output = REAL_SEEDED_BUILD.replace("./src/lib/auth.ts:11:1", heading)
-      .replace(`> 11 | ${MARKER_STATEMENT}`, `> 14 | ${MARKER_STATEMENT}`);
+    ["a bare path", "./src/lib/other.ts"],
+    ["a path holding a space", "./src/lib/other file.ts:14:1"],
+    ["a path holding a colon", "./src/lib/other:file.ts:14:1"],
+    ["an indented heading", "    ./src/lib/other.ts:14:1"],
+    ["an indented bare path", "    ./src/lib/other.ts"],
+    ["a path with no leading ./", "src/lib/other.ts:14:1"],
+  ])(
+    "does not credit a root with the error after it, headed by %s",
+    (_form, heading) => {
+      const output = authBoundaryBorrowedFrom(heading);
+      const problems = problemsWithSeededBuild({ exitCode: 1, output });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("./src/lib/auth.ts");
+      expect(problems[0]).toContain("not with the server-only boundary message");
+      // The borrowed error is nobody's: it is not the tail of the block above.
+      const blocks = splitErrorBlocks(output);
+      expect(blocks.map((block) => block.file)).toEqual([
+        "./src/lib/auth.ts",
+        "./src/lib/prisma.ts",
+        "./node_modules/.pnpm/pg@8.23.1/node_modules/pg/lib/utils.js",
+      ]);
+      expect(blocks[0].lines).not.toContain(heading);
+      expect(blocks[0].lines.join("\n")).not.toContain(BOUNDARY_MESSAGE);
+    },
+  );
+
+  it("does not take an unplaced heading for the last entry of the trace above it", () => {
+    // No blank line between the two errors, so the indented bare path sits
+    // exactly where one more import-trace entry would. The title under it is
+    // what gives it away.
+    const heading = "    ./src/lib/other.ts";
+    const output = authBoundaryBorrowedFrom("./src/lib/auth.ts:11:1").replace(
+      /\n+\.\/src\/lib\/auth\.ts:11:1\n/,
+      `\n${heading}\n`,
+    );
+    expect(output).toContain(`[Server Component]\n${heading}\nError: `);
+    expect(splitErrorBlocks(output)[0].lines).not.toContain(heading);
     const problems = problemsWithSeededBuild({ exitCode: 1, output });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("./src/lib/auth.ts");
+    expect(problems[0]).toContain("not with the server-only boundary message");
   });
 
-  it("stops at a new diagnostic when its heading looks like the last trace entry", () => {
-    const output = REAL_SEEDED_BUILD.replace(
-      /\n+\.\/src\/lib\/auth\.ts:11:1/,
-      "\n    ./src/lib/other.ts",
-    ).replace(`> 11 | ${MARKER_STATEMENT}`, `> 14 | ${MARKER_STATEMENT}`);
-    expect(splitErrorBlocks(output)[0].lines).not.toContain("    ./src/lib/other.ts");
+  it("reads the boundary message from the error's title, not from further down", () => {
+    // With no `Error:` title under it, an indented bare path cannot be told
+    // from a trace entry, and the lines after it do stay in the block above.
+    // The sentence is then just text inside the `next/headers` error.
+    const output = authBoundaryBorrowedFrom("./src/lib/auth.ts:11:1").replace(
+      "./src/lib/auth.ts:11:1\nError: ",
+      "    ./src/lib/other.ts\n",
+    );
+    const [headersBlock] = splitErrorBlocks(output);
+    expect(headersBlock.lines.join("\n")).toContain(BOUNDARY_MESSAGE);
+    expect(pointsAtMarker(headersBlock)).toBe(true);
     const problems = problemsWithSeededBuild({ exitCode: 1, output });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("./src/lib/auth.ts");
+    expect(problems[0]).toContain("not with the server-only boundary message");
   });
+
+  it.each([
+    ["a bare path", "./src/lib/other.ts"],
+    ["an indented heading", "    ./src/lib/other.ts:11:1"],
+  ])(
+    "does not borrow a marker frame from an untitled diagnostic headed by %s",
+    (_form, heading) => {
+      // The other half of the same gap. Next reports the boundary at
+      // `auth.ts`, but at a line that is not its marker, and a diagnostic with
+      // no title follows whose frame shows a marker on that same line.
+      const importerFrame = AUTH_BOUNDARY.replace(
+        `> 11 | ${MARKER_STATEMENT}`,
+        '> 11 | import { cache } from "react";',
+      );
+      const output = REAL_SEEDED_BUILD.replace(
+        AUTH_BOUNDARY,
+        `${importerFrame}\n${heading}\n> 11 | ${MARKER_STATEMENT}\n`,
+      );
+      const problems = problemsWithSeededBuild({ exitCode: 1, output });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("./src/lib/auth.ts");
+      expect(problems[0]).toContain("not at its own");
+    },
+  );
 
   it("rejects a boundary error reported away from the root's own marker", () => {
     // Were Next to head the error at the statement that IMPORTS a marked
@@ -427,19 +506,45 @@ describe("server-only boundary self-test: output parsing", () => {
 
   it("splits on the file:line:col heading Turbopack uses per error", () => {
     const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
-    const collateral = blocks.at(-1).lines;
-    expect(collateral).toContain("https://nextjs.org/docs/messages/module-not-found");
-    expect(collateral).not.toContain(FIXTURE_PAGE);
-    expect(collateral).not.toContain("Error: Code generation for chunk item errored");
     expect(blocks.map((block) => [block.file, block.line])).toEqual([
       ["./src/lib/auth.ts", 14],
       ["./src/lib/auth.ts", 11],
       ["./src/lib/prisma.ts", 9],
       ["./node_modules/.pnpm/pg@8.23.1/node_modules/pg/lib/utils.js", 6],
     ]);
-    expect(blocks.map((block) =>
-      block.lines.some((line) => line.includes(BOUNDARY_MESSAGE)),
-    )).toEqual([false, true, true, false]);
+    expect(blocks.map(carriesBoundaryMessage)).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("attributes the fixture page's code-generation error to no file", () => {
+    // The one heading in the real 16.5.0 report with no `:LINE:COL`. It ends
+    // the `pg` block above it and starts none of its own.
+    const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
+    expect(blocks.at(-1).lines.filter((line) => line !== "").at(-1)).toBe(
+      "https://nextjs.org/docs/messages/module-not-found",
+    );
+    const attributed = blocks.flatMap((block) => block.lines);
+    expect(attributed).not.toContain(FIXTURE_PAGE);
+    expect(attributed).not.toContain(
+      "Error: Code generation for chunk item errored",
+    );
+    expect(attributed).not.toContain("Debug info:");
+  });
+
+  it("ends a block above a title, whatever its severity and heading", () => {
+    // Turbopack prints its warnings in the same shape as its errors, and the
+    // heading over this one is nothing the parser knows.
+    const [block] = splitErrorBlocks(
+      `${AUTH_NEXT_HEADERS}\n[project]/src/lib/other.ts\nWarning: odd\n> 14 | ${MARKER_STATEMENT}\n`,
+    );
+    expect(block.lines.at(0)).toContain('depends on "next/headers"');
+    expect(block.lines).not.toContain("[project]/src/lib/other.ts");
+    expect(block.lines).not.toContain("Warning: odd");
+    expect(pointsAtMarker(block)).toBe(false);
   });
 
   it("finds the marker in the code frame only where the frame points at it", () => {
