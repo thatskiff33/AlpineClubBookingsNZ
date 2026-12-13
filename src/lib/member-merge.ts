@@ -8,10 +8,7 @@ import {
   type Prisma,
 } from "@prisma/client";
 import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inheritance";
-import {
-  actorIsFullAdmin,
-  wouldRemoveLastFullAdmin,
-} from "@/lib/admin-account-guards";
+import { actorIsFullAdmin, wouldRemoveLastFullAdmin } from "@/lib/admin-account-guards";
 import { memberHoldsFullAdminRole } from "@/lib/access-roles";
 import { buildStructuredAuditLogCreateArgs, getAuditRequestContext } from "@/lib/audit";
 import {
