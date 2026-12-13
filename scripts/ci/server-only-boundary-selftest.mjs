@@ -209,19 +209,23 @@ export function splitErrorBlocks(output) {
   for (const line of lines) {
     if (line.startsWith("./")) {
       const head = /^(\.\/[^\s:]+):(\d+):(\d+)$/.exec(line);
-      current = head ? { file: head[1], line: Number(head[2]), lines: [] } : null;
+      current = head
+        ? { file: head[1], line: Number(head[2]), lines: [] }
+        : null;
       if (current) blocks.push(current);
       inTraceList = false;
       continue;
     }
     if (!current) continue;
-    if (line.trimStart().startsWith("./")) {
-      if (!inTraceList || /:\d+:\d+$/.test(line)) current = null;
-    } else {
-      if (line.startsWith("Error:") && current.lines.length) current = null;
-      inTraceList = /^  [^\s].*:$/.test(line) || line === "Import trace:";
+    const traceEntry = inTraceList && line.startsWith("    ");
+    const unexpectedPath = line.trimStart().startsWith("./") &&
+      (!traceEntry || /:\d+:\d+$/.test(line));
+    if (unexpectedPath || (line.startsWith("Error:") && current.lines.length > 0)) {
+      current = null;
+      continue;
     }
-    current?.lines.push(line);
+    current.lines.push(line);
+    inTraceList = traceEntry || /^  \S.*:$/.test(line) || line === "Import trace:";
   }
   return blocks;
 }

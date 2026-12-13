@@ -416,8 +416,10 @@ describe("server-only boundary self-test: output parsing", () => {
 
   it("splits on the file:line:col heading Turbopack uses per error", () => {
     const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
-    expect(blocks.at(-1).lines).not.toContain(FIXTURE_PAGE);
-    expect(blocks.at(-1).lines).not.toContain("Error: Code generation for chunk item errored");
+    const collateral = blocks.at(-1).lines;
+    expect(collateral).toContain("https://nextjs.org/docs/messages/module-not-found");
+    expect(collateral).not.toContain(FIXTURE_PAGE);
+    expect(collateral).not.toContain("Error: Code generation for chunk item errored");
     expect(blocks.map((block) => [block.file, block.line])).toEqual([
       ["./src/lib/auth.ts", 14],
       ["./src/lib/auth.ts", 11],
