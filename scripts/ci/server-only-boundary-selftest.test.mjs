@@ -405,8 +405,9 @@ describe("server-only boundary self-test: adjudication", () => {
     ["a bare path", "./src/lib/other.ts"],
     ["an indented heading", "    ./src/lib/other.ts:11:1"],
     // No title follows these three, so nothing marks them as headings and
-    // their lines do stay in the block above. Its own code frame is then what
-    // keeps the borrowed one from counting.
+    // their lines do stay in the block above. The borrowed frame is then kept
+    // from counting by where it sits: below the block's first empty line,
+    // which is as far as `pointsAtMarker` reads.
     ["an indented bare path", "    ./src/lib/other.ts"],
     ["a path with no leading ./", "src/lib/other.ts:11:1"],
     ["a line the parser has never seen", "[project]/src/lib/other.ts"],

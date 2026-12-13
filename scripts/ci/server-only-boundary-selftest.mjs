@@ -233,6 +233,14 @@ const TITLE_LINE = /^(?:Error|Warning|Info):/;
  * The gate then fails for want of a trace rather than passing on a borrowed
  * one, and the server-only errors in the 16.5.0 report have no additional
  * source.
+ *
+ * A diagnostic's own description can do the same, since Next prints it at
+ * column zero between the code frame and the traces: a description line
+ * starting `./`, or one sitting directly above a line starting `Error:`, ends
+ * the block before its traces. If this gate ever reports a root as "not
+ * attributable" while the build output shows its trace, look there first. The
+ * server-only errors' description is the one line `Ecmascript file had an
+ * error`.
  */
 function couldHeadADiagnostic(line, nextLine) {
   return (
