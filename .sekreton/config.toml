@@ -6,8 +6,13 @@ packages = ["dbus-x11", "gh"]
 
 [setup]
 run = '''
-{ [ "$(dpkg-query -W -f='${db:Status-Status}' postgresql 2>/dev/null)" = installed ] ||
-  if [ "$(id -u)" = 0 ]; then apt-get install -y postgresql; else sudo apt-get install -y postgresql; fi; } &&
+{ [ "$(dpkg-query -W -f='${db:Status-Status}' postgresql 2>/dev/null)" = installed ] || {
+  # The sandbox starts with no apt package lists, so refresh them first:
+  # without that, apt cannot locate `postgresql` at all.
+  as_root=$([ "$(id -u)" = 0 ] || echo sudo) &&
+  $as_root apt-get update &&
+  $as_root apt-get install -y postgresql
+}; } &&
 git config --global user.name "thatskiff33-agents" &&
 git config --global user.email "318094810+thatskiff33-agents@users.noreply.github.com" &&
 git config --global pull.rebase true &&
