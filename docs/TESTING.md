@@ -496,7 +496,7 @@ stay owned that is not measured.
   run's `money-mutation-report` artifact (kept 30 days): `index.html` shows every
   mutant in the source with its status, and `mutation.json` is the same data. The
   job summary lists the score and each survivor by file and line. The recorded
-  score below is from a local run before the workflow existed.
+  score below is from a local run.
 - **Locally.** `pnpm run mutation` runs the whole set;
   `pnpm exec stryker run --mutate src/lib/booking-ledger-balance.ts` runs one
   module (under a minute) and the report lands in `reports/mutation/`
@@ -508,15 +508,16 @@ stay owned that is not measured.
   Raise both with
   `node scripts/ci/money-test-ratchet.mjs mutation --update` after a run that
   improved the score.
-- **Recorded score** (5 Nov 2026, 938 mutants): **78.04%**. 731 killed, 1 timed
-  out, 122 survived, 84 not covered by any test. By module: `booking-ledger-balance`,
-  `cancel-refund-method` 100%; `booking-ledger-cancellation-posting` 98.3%;
-  `-confirmation-posting` 92.5%; `-modification-posting` 92.4%;
-  `-settlement-posting` 86.6%; `-credit-posting` 86.8%; `-write` 85.5%;
-  `-posting-keys` 83.8%; `paid-cancellation-money` 76.7%;
-  `booking-ledger-charge-line` 55.2% (the survivors are narration strings and
-  the promotion line, which only the edit and cancellation suites reach);
-  `edit-refund-hand-back` 27.3%, 75 of its mutants reached by no test.
+- **Recorded score** (13 Dec 2026, 997 mutants): **92.98%**, so the floor is
+  91%. 923 killed, 4 timed out, 68 survived, 2 not covered by any test. By
+  module: `booking-ledger-balance`, `-posting-keys`, `cancel-refund-method` and
+  `edit-refund-hand-back` 100%; `booking-ledger-cancellation-posting` 98.3%;
+  `-charge-line` 95.5%; `-confirmation-posting` 92.5%; `-modification-posting`
+  92.4%; `-settlement-posting` 87.6%; `-credit-posting` 86.8%; `-write` 85.5%;
+  `paid-cancellation-money` 80.0%. The 5 Nov figure was 78.04% over 938; by
+  December `edit-refund-hand-back` had grown to 195 mutants, 98 of them reached
+  by no suite in `MUTATION_TEST_FILES`, and the run fell to 75.23%. Its appeal
+  and netting suites, and a suite of the charge-line builders' own, now run.
 
 ### A model-based test of the ledger
 
