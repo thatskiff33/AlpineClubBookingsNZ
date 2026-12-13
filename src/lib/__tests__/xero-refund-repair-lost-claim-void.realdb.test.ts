@@ -16,6 +16,10 @@
  * statement at step 3, queued behind the void, so it landed after the void had
  * cleared it, and nothing undid it once the completion was refused.
  *
+ * #5310 adds the two writers that find the note already recorded and hold no
+ * lock of their own (the create builder's existing-note branch, the inbound
+ * credit-note sync): each is raced against an inbound void in both orders.
+ *
  * Xero is faked (no provider call). Ordinary Vitest runs skip the whole file.
  * It reuses the guarded, disposable loopback PostgreSQL
  * `concurrency-lock-races.realdb.test.ts` provisions, which imports this file
@@ -248,61 +252,6 @@ let retry: typeof import("@/lib/xero-operation-retry");
 
     const readRow = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } });
 
-    const adoptionWriters = {
-      "already-covered create": async () => (await import("@/lib/xero-credit-notes")).createXeroCreditNote(PAYMENT_ID, 20_000),
-      "inbound sync": async () => (await import("@/lib/xero-inbound/credit-note")).reconcileXeroCreditNote(NOTE),
-    };
-
-    it.each(Object.entries(adoptionWriters))("%s does not restore the pointer after a queued void (#5310)", async (_name, run) => {
-      await seed({ pointer: null });
-      const first = await holdPaymentRow();
-      const voided = inboundCancelled("VOIDED");
-      let writer: Promise<unknown> | undefined;
-      let busy: ReturnType<typeof holdPaymentRow> | undefined;
-      try {
-        await until(async () => (await lockWaiters()) === 1, "the void to queue");
-        writer = run();
-        await until(async () => (await lockWaiters()) === 2, "the adoption to queue behind the void");
-        busy = holdPaymentRow();
-        await until(async () => (await lockWaiters()) === 3, "a busy Payment row after adoption");
-        first.release();
-        await busy;
-        await voided;
-        expect(await state()).toEqual({ pointer: null, liveLinks: [] });
-      } finally {
-        first.release();
-        const last = await busy;
-        last?.release();
-        await Promise.all([first.committed, voided, writer, last?.committed]);
-      }
-      expect(await state()).toEqual({ pointer: null, liveLinks: [] });
-    });
-
-    it.each(Object.entries(adoptionWriters))("%s commits adoption before a queued void clears it (#5310)", async (_name, run) => {
-      await seed({ pointer: null });
-      const adoption = await import("@/lib/xero-refund-note-adoption");
-      const adopt = adoption.adoptCanonicalRefundNote;
-      const written = Promise.withResolvers<boolean>();
-      const release = Promise.withResolvers<void>();
-      vi.spyOn(adoption, "adoptCanonicalRefundNote").mockImplementationOnce(async (...args) => {
-        const adopted = await adopt(...args);
-        written.resolve(adopted);
-        await release.promise;
-        return adopted;
-      });
-      const writer = run();
-      let voided: Promise<unknown> | undefined;
-      try {
-        expect(await Promise.race([written.promise, writer.then(() => false)])).toBe(true);
-        voided = inboundCancelled("VOIDED");
-        await until(async () => (await lockWaiters()) === 1, "the void to wait behind the pointer write");
-      } finally {
-        release.resolve();
-        await Promise.all([writer, voided]);
-      }
-      expect(await state()).toEqual({ pointer: null, liveLinks: [] });
-    });
-
     async function state() {
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } });
       const liveLinks = await prisma.xeroObjectLink.findMany({
@@ -494,6 +443,83 @@ let retry: typeof import("@/lib/xero-operation-retry");
       const after = await state();
       expect(after.pointer).toBeNull();
       expect(after.liveLinks).toContainEqual({ xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "REFUND_REQUEST_CREDIT_NOTE" });
+    });
+
+    /**
+     * #5310: the two writers that find the note already recorded and hold no
+     * lock of their own. Each adopts under the Payment row (`adoptExistingRefundNote`),
+     * so a void is either seen by the adoption or waits and releases it afterwards.
+     */
+    describe("a writer adopting a note already recorded never leaves the payment naming a voided note (#5310)", () => {
+      const adoptionWriters = {
+        // The create builder finds the payment's refund already covered by the recorded note.
+        "already-covered create": async () => (await import("@/lib/xero-credit-notes")).createXeroCreditNote(PAYMENT_ID, 20_000),
+        // The inbound sync reads the note from Xero as live (`xeroShowsNote("AUTHORISED")`).
+        "inbound sync": async () => (await import("@/lib/xero-inbound/credit-note")).reconcileXeroCreditNote(NOTE),
+      };
+
+      // The void wins the row. Before #5310 the writer had already asked, on the
+      // shared client, whether the note may be adopted, and its pointer write only
+      // queued behind the void, so it put the voided note back. The second holder
+      // keeps the row busy while the writer's link write runs: that write releases
+      // a voided note's pointer only from a free row (`SKIP LOCKED`), so nothing
+      // else in the run tidies the pointer up.
+      it.each(Object.entries(adoptionWriters))("%s queued behind an inbound void adopts nothing (race)", async (_name, run) => {
+        await seed({ pointer: null });
+        const first = await holdPaymentRow();
+        const voided = inboundCancelled("VOIDED");
+        let writer: Promise<unknown> | undefined;
+        let writerSettled = false;
+        let busy: ReturnType<typeof holdPaymentRow> | undefined;
+        try {
+          await until(async () => (await lockWaiters()) === 1, "the void to queue");
+          writer = run();
+          const settle = () => (writerSettled = true);
+          void writer.then(settle, settle);
+          await until(async () => (await lockWaiters()) === 2, "the writer to queue behind the void");
+          busy = holdPaymentRow();
+          await until(async () => (await lockWaiters()) === 3, "a second holder to queue behind the writer");
+          first.release();
+          await busy;
+          await voided;
+          await until(async () => writerSettled, "the writer to finish while the Payment row is busy");
+          expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+        } finally {
+          first.release();
+          const last = await busy;
+          last?.release();
+          await Promise.all([first.committed, voided, writer, last?.committed]);
+        }
+        expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+      });
+
+      // The writer wins the row. Its check and its pointer write share one
+      // transaction, held open here after the write: the void waits for it, then
+      // releases the pointer it finds.
+      it.each(Object.entries(adoptionWriters))("%s adopting first makes an inbound void wait, then release the pointer (race)", async (_name, run) => {
+        await seed({ pointer: null });
+        const adoption = await import("@/lib/xero-refund-note-adoption");
+        const adopt = adoption.adoptCanonicalRefundNote;
+        const written = Promise.withResolvers<boolean>();
+        const release = Promise.withResolvers<void>();
+        vi.spyOn(adoption, "adoptCanonicalRefundNote").mockImplementationOnce(async (...args) => {
+          const adopted = await adopt(...args);
+          written.resolve(adopted);
+          await release.promise;
+          return adopted;
+        });
+        const writer = run();
+        let voided: Promise<unknown> | undefined;
+        try {
+          expect(await Promise.race([written.promise, writer.then(() => false)])).toBe(true);
+          voided = inboundCancelled("VOIDED");
+          await until(async () => (await lockWaiters()) === 1, "the void to wait behind the adoption");
+        } finally {
+          release.resolve();
+          await Promise.all([writer, voided]);
+        }
+        expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+      });
     });
   },
 );
