@@ -482,6 +482,20 @@ describe("server-only boundary self-test: adjudication", () => {
       expect(problem).toContain("server-only boundary");
   });
 
+  it("rejects the boundary sentence demoted to a warning", () => {
+    // The seeded build stays red on its collateral errors whatever Next does
+    // with the boundary, so a rule that only warned would otherwise still look
+    // like a refusal.
+    const output = REAL_SEEDED_BUILD.replaceAll(
+      `Error: ${BOUNDARY_MESSAGE}`,
+      `Warning: ${BOUNDARY_MESSAGE}`,
+    );
+    const problems = problemsWithSeededBuild({ exitCode: 1, output });
+    expect(problems).toHaveLength(PROTECTED_ROOTS.length);
+    for (const problem of problems)
+      expect(problem).toContain("not with the server-only boundary message");
+  });
+
   it("names the protected roots and the fixture it expects", () => {
     // Constants, not incidental strings: if the fixture is renamed and these
     // are not, the gate silently stops matching its own output. `@/lib/prisma`
