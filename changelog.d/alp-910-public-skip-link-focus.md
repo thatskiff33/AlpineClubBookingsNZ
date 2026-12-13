@@ -1,0 +1,2 @@
+- **"Skip to main content" now moves keyboard focus into the page on the public website and the sign-in pages.**
+  On the public website and on the pages a visitor sees before signing in (sign in, register, reset password and the like), activating "Skip to main content" scrolled to the content but, in some browsers, left keyboard focus on the link, so the next press of Tab went back into the header. Focus now moves into the content, as it already did on the member, admin and finance pages. Nothing looks different to a mouse user, and there is nothing to do after upgrading.

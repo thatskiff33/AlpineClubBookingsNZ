@@ -3,6 +3,7 @@ import { getAdminPage } from "@/lib/admin-hubs";
 import { adminHref, adminUrl } from "./helpers/admin-url";
 import { loginPersona } from "./helpers/auth";
 import { relDateOnly, ROLE_PERSONAS } from "./helpers/fixtures";
+import { expectSkipLinkReachesMain } from "./helpers/skip-link";
 
 // High row (docs/END_TO_END_TEST_MATRIX.md): "Role boundaries for full admin,
 // read-only admin, booking officer, membership officer, Treasurer, content
@@ -32,25 +33,6 @@ async function expectSettled(page: Page, content: Locator) {
   await expect(page.locator("[data-route-loading]")).toHaveCount(0);
   await expect(content).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
-}
-
-// The first Tab on a staff page reaches "Skip to main content" (ALP-897), and
-// activating it puts keyboard focus on the page's one `main#main-content`, so
-// the next Tab starts in the content and not back in the top bar. Call it once
-// the page has settled (`expectSettled`): after a fresh `goto` the active element
-// is the body, so a single Tab goes to the first focusable element in document
-// order, and a regression (something focusable placed before the link) fails
-// this assertion at its normal timeout rather than being retried past. Tab and
-// Enter on a link are native browser behaviour, so neither waits for hydration.
-// Read-only, so a retry has nothing to undo.
-async function expectSkipLinkReachesMain(page: Page) {
-  await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("link", { name: "Skip to main content" }),
-  ).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.locator("main#main-content")).toBeFocused();
-  await expect(page.locator("#main-content")).toHaveCount(1);
 }
 
 const membersTable = (page: Page) => page.getByRole("table", { name: "Members" });

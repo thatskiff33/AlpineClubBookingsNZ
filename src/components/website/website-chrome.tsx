@@ -267,7 +267,7 @@ export async function WebsiteChrome({
           <SkipToMainLink />
           <SiteBanners banners={siteBanners} />
           <WebsiteHeader logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />
-          <main className="flex-1" id="main-content">
+          <main className="flex-1" id="main-content" tabIndex={-1}>
             {children}
           </main>
           <WebsiteFooter logoUrl={theme.logoUrl} logoDataUrl={theme.logoDataUrl} />

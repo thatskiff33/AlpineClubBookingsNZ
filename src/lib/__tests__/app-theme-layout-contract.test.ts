@@ -126,15 +126,15 @@ describe("database theme app-shell contract", () => {
     );
   });
 
-  // Every staff and member layout draws the one skip link and moves keyboard
-  // focus into its `<main>` (ALP-897: /finance had neither). Read from the code
-  // with comments removed, so a comment cannot satisfy it.
+  // Every layout with a skip link draws the one shared link first and moves
+  // keyboard focus into its `<main>` (ALP-897: /finance had neither; ALP-910:
+  // the public layout and website chrome had the id but no `tabIndex`). Read
+  // from the code with comments removed, so a comment cannot satisfy it.
   function skipLinkLayout(path: string) {
     const code = stripComments(readRepoFile(path));
     // The link is the first thing a keyboard user reaches: before the top bar,
     // any banner or notice the layout draws, the site header and the skip
-    // target. (The website chrome also has a `<main>` in its pre-setup holding
-    // screen, which draws no link; only the one carrying the id is the target.)
+    // target.
     const chrome = [
       "<SiteBanners",
       "<AdminPreviewNotice",
@@ -143,48 +143,37 @@ describe("database theme app-shell contract", () => {
       "<WebsiteHeader",
     ].filter((token) => code.includes(token));
     // The tag's own attributes, not any `id` or `tabIndex` elsewhere in the file.
-    const targets = (code.match(/<main\b[^>]*>/g) ?? []).filter((tag) =>
-      tag.includes('id="main-content"'),
-    );
+    const mains = code.match(/<main\b[^>]*>/g) ?? [];
+    const targets = mains.filter((tag) => tag.includes('id="main-content"'));
     const earlier = [...chrome, ...targets].map((token) => ({
       token,
       index: code.indexOf(token),
     }));
-    return { code, link: code.indexOf("<SkipToMainLink />"), chrome, targets, earlier };
+    return { link: code.indexOf("<SkipToMainLink />"), chrome, mains, targets, earlier };
   }
 
+  // `mains` is every `<main>` the file draws. The website chrome has a second
+  // one, in its pre-setup holding screen, which draws no link and is not a
+  // skip target.
   it.each([
-    "src/app/(authenticated)/layout.tsx",
-    "src/app/(admin)/layout.tsx",
-    "src/app/(finance)/finance/layout.tsx",
-  ])("moves keyboard focus to the skip-link target in %s", (path) => {
-    const { code, link, chrome, targets, earlier } = skipLinkLayout(path);
+    { path: "src/app/(authenticated)/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(admin)/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(finance)/finance/layout.tsx", topBar: "<NavBar", mains: 1 },
+    { path: "src/app/(public)/layout.tsx", topBar: "<WebsiteHeader", mains: 1 },
+    { path: "src/components/website/website-chrome.tsx", topBar: "<WebsiteHeader", mains: 2 },
+  ])("moves keyboard focus to the skip-link target in $path", ({ path, topBar, mains }) => {
+    const layout = skipLinkLayout(path);
 
-    expect(link).toBeGreaterThanOrEqual(0);
-    expect(chrome).toContain("<NavBar");
-    for (const { token, index } of earlier) {
-      expect(link, `the link must come before ${token}`).toBeLessThan(index);
+    expect(layout.link).toBeGreaterThanOrEqual(0);
+    expect(layout.chrome).toContain(topBar);
+    for (const { token, index } of layout.earlier) {
+      expect(layout.link, `the link must come before ${token}`).toBeLessThan(index);
     }
-    // One landmark, with the id and the focusable `tabIndex` on that very tag.
-    expect(code.match(/<main\b/g)).toHaveLength(1);
-    expect(targets).toHaveLength(1);
-    expect(targets[0]).toContain("tabIndex={-1}");
+    // One skip target, with the id and the focusable `tabIndex` on that very tag.
+    expect(layout.mains).toHaveLength(mains);
+    expect(layout.targets).toHaveLength(1);
+    expect(layout.targets[0]).toContain("tabIndex={-1}");
   });
-
-  // The public pair has the target id but no `tabIndex` yet (Sekreton ALP-910).
-  it.each(["src/app/(public)/layout.tsx", "src/components/website/website-chrome.tsx"])(
-    "draws the skip link before the chrome, and its target, in %s",
-    (path) => {
-      const { link, chrome, targets, earlier } = skipLinkLayout(path);
-
-      expect(link).toBeGreaterThanOrEqual(0);
-      expect(chrome).toContain("<WebsiteHeader");
-      for (const { token, index } of earlier) {
-        expect(link, `the link must come before ${token}`).toBeLessThan(index);
-      }
-      expect(targets).toHaveLength(1);
-    },
-  );
 
   it("keeps the skip link's markup in one component, not copied into a layout", () => {
     const drawn = listSourceFiles("src").filter(
