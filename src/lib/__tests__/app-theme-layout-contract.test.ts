@@ -207,17 +207,18 @@ describe("database theme app-shell contract", () => {
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
 
-  // Those same files are the only `.tsx` source files that draw a `<main>`
-  // element, or give another element `role="main"`, so a page or component
-  // rendered inside one of those layouts does not nest a second main landmark
-  // in the layout's (ALP-912: the guest chores page did). Not read here: the
+  // Those files, plus the reviewed list below, are the only `.tsx` source files
+  // that draw a `<main>` element, or give another element `role="main"`, so a
+  // page or component rendered inside one of those layouts does not nest a
+  // second main landmark in the layout's (ALP-912: the guest chores page did).
+  // Not read here: the
   // two standalone HTML documents built as strings in `.ts` files, which have
   // no layout around them, and HTML an officer writes, which is data: the
   // sanitiser turns an authored `<main>` into a `<div>` everywhere but a
   // lobby display layout's body (ALP-913, `page-content-html.test.ts`). A
-  // surface outside those layouts that wants a `<main>` with no skip link is in
-  // the reviewed list below, with the reason no layout's `<main>` can be around
-  // it; it does not join the table above.
+  // surface outside those layouts that wants a `<main>` with no skip link goes
+  // in the reviewed list below, with the reason no layout's `<main>` can be
+  // around it; it does not join the table above.
   const MAIN_WITHOUT_SKIP_LINK = [
     // ALP-914. The root not-found boundary replaces everything under the root
     // layout, which draws no `<main>`, and nothing comes before its content.

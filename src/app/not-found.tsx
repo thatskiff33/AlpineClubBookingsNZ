@@ -83,9 +83,10 @@ async function loadNotFoundContent() {
  * Both branches draw the page's one `<main>` themselves (Sekreton ALP-914).
  * This boundary replaces everything under the root layout, the route groups'
  * layouts included, and the root layout draws no `<main>`, so without it the
- * page had no main landmark. The route groups that have their own
- * `not-found.tsx` render that one inside their layout instead, never this.
- * No skip link: nothing comes before the content to skip.
+ * page had no main landmark. A `notFound()` raised in a page under a group
+ * that has its own `not-found.tsx` is caught by that one first, so this file
+ * does not render there. No skip link: nothing comes before the content to
+ * skip.
  */
 export default async function NotFound() {
   const content = await loadNotFoundContent();
