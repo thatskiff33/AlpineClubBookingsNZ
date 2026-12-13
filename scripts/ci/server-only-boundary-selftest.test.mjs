@@ -391,7 +391,6 @@ describe("server-only boundary self-test: adjudication", () => {
     );
     const [headersBlock] = splitErrorBlocks(output);
     expect(headersBlock.lines.join("\n")).toContain(BOUNDARY_MESSAGE);
-    expect(pointsAtMarker(headersBlock)).toBe(true);
     const problems = problemsWithSeededBuild({ exitCode: 1, output });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("./src/lib/auth.ts");
@@ -401,6 +400,12 @@ describe("server-only boundary self-test: adjudication", () => {
   it.each([
     ["a bare path", "./src/lib/other.ts"],
     ["an indented heading", "    ./src/lib/other.ts:11:1"],
+    // No title follows these three, so nothing marks them as headings and
+    // their lines do stay in the block above. Its own code frame is then what
+    // keeps the borrowed one from counting.
+    ["an indented bare path", "    ./src/lib/other.ts"],
+    ["a path with no leading ./", "src/lib/other.ts:11:1"],
+    ["a line the parser has never seen", "[project]/src/lib/other.ts"],
   ])(
     "does not borrow a marker frame from an untitled diagnostic headed by %s",
     (_form, heading) => {
@@ -564,6 +569,19 @@ describe("server-only boundary self-test: output parsing", () => {
   it("finds the marker in the code frame only where the frame points at it", () => {
     const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
     expect(blocks.map(pointsAtMarker)).toEqual([false, true, true, false]);
+  });
+
+  it("reads only the code frame printed with the title", () => {
+    // The same pointer line, moved from under the title to the end of the
+    // block: where the frame of an unrecognised diagnostic would land. It
+    // must not count even when the block has no frame of its own to
+    // contradict it.
+    const pointer = `> 11 | ${MARKER_STATEMENT}`;
+    const [moved] = splitErrorBlocks(
+      `${AUTH_BOUNDARY.replace(`${pointer}\n`, "")}${pointer}\n`,
+    );
+    expect(moved.lines).toContain(pointer);
+    expect(pointsAtMarker(moved)).toBe(false);
   });
 
   it("does not treat a bare path mention as an error heading", () => {

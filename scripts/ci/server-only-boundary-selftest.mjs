@@ -288,9 +288,18 @@ export function carriesBoundaryMessage(block) {
  * marker had been removed would still be named in a block carrying the
  * message, through the marked modules it imports, and the gate would go green
  * on exactly the regression it exists to catch.
+ *
+ * Only the frame printed with the title counts: the one above the block's
+ * first blank line. `splitErrorBlocks` ends a block at every heading it can
+ * recognise, but a diagnostic with neither a path-shaped heading nor a title
+ * gives it nothing to recognise, and its lines stay in the block above. A
+ * frame down there is not evidence about this block's own file and line.
  */
 export function pointsAtMarker(block) {
-  return block.lines.some((line) => {
+  const firstBlank = block.lines.findIndex((line) => line.trim() === "");
+  const titleParagraph =
+    firstBlank === -1 ? block.lines : block.lines.slice(0, firstBlank);
+  return titleParagraph.some((line) => {
     const frame = /^>\s*(\d+)\s*\|\s?(.*)$/.exec(line);
     return (
       frame !== null &&
