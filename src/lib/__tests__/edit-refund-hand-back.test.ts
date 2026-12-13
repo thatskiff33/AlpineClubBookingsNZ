@@ -498,12 +498,18 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
     await expect(assertByHandReviewRefundWithinUnpromisedCash(capStore(pending) as never, "pay-1", 1)).rejects.toMatchObject({ status: 400 });
   });
 
-  it("a group mirror's hand-back nets every OTHER open hand-back on the child's payment, not its own", async () => {
+  it("a group mirror's hand-back nets every OTHER open edit or appeal hand-back on the child's payment, never its own or the cancellation's", async () => {
     // Completing the $60 appeal hand-back: $250 less the other open one ($100) leaves $150 for it.
     await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15000 })).resolves.toBeUndefined();
     const refused = assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-appeal", amountCents: 15001 });
     await expect(refused).rejects.toBeInstanceOf(ManualBookingPaymentError);
     await expect(refused).rejects.toMatchObject({ status: 400, message: GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE });
+    // Completing the $100 edit hand-back: the other open one is the $60 appeal, so $190 is left for it.
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-edit", amountCents: 19000 })).resolves.toBeUndefined();
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-edit", amountCents: 19001 })).rejects.toMatchObject({ status: 400 });
+    // Completing the cancellation's own hand-back: both the edit and the appeal are netted, so $90 is left for it.
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9000 })).resolves.toBeUndefined();
+    await expect(assertGroupMirrorHandBackWithinUnpromisedCash(capStore() as never, { paymentId: "pay-1", taskId: "task-cancel", amountCents: 9001 })).rejects.toMatchObject({ status: 400 });
   });
 
   it("the advisory figure reads no hand-backs when nothing is left to refund", async () => {
