@@ -119,19 +119,19 @@ export type CreditRestoreEvidence = {
  *
  * Readers: `cancelledBookingKeptCreditCents` below, the booking ledger's credit
  * line shape (`booking-ledger-credit-posting.ts`), the cancellation settlement
- * breakdown (`payment-status-display.ts`), and - as a query, through
+ * breakdown (`payment-status-display.ts`), the booking-ledger census's restore
+ * lookup (`cancellationRestoreFor` in
+ * `booking-ledger-projection-census-classes.ts`), the organiser child-refund
+ * audit (`organiser-child-refund-audit.ts`), and - as a query, through
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
- * against the restore (`edit-financial-review-account-credit.ts`), and the
+ * against the restore (`edit-financial-review-account-credit.ts`), the
+ * back-post's replay of a kept figure (`booking-ledger-back-post.ts`), and the
  * member-money census of unrecorded credit rows (`classOf` in
  * `member-money/internal/credit-posting.ts`, #3879).
  *
- * Readers that still ask the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
+ * A reader that still asks the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
  * (`stripe-cash-refund-evidence.ts`), deliberately - see the stated limit there
- * for why moving it would move money; the booking-ledger back-post
- * (`booking-ledger-back-post.ts`); the organiser child-refund audit
- * (`organiser-child-refund-audit.ts`); and the booking-ledger projection
- * census classes (`booking-ledger-projection-census-classes.ts`). Each is its
- * own change, not made here (#3879).
+ * for why moving it would move money.
  */
 export function isCancellationCreditRestoreRow(row: CreditRestoreEvidence): boolean {
   // Present-or-absent, not `!== null`: a row read without the column selected
