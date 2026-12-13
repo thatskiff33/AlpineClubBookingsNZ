@@ -178,13 +178,18 @@ describe("database theme app-shell contract", () => {
   });
 
   // The table above is every file that draws the link: a new layout that adds
-  // it must be added there, and so held to the same rule.
+  // it must be added there, and so held to the same rule. Found by the import
+  // as well as the tag, so a file that imports the component under another
+  // name, re-exports it or wraps it is found too.
   it("holds every file that draws the skip link to the rule above", () => {
-    const drawing = listSourceFiles("src").filter(
-      (file) =>
-        !file.includes("__tests__") &&
-        stripComments(readRepoFile(file)).includes("<SkipToMainLink"),
-    );
+    const drawing = listSourceFiles("src").filter((file) => {
+      if (file.includes("__tests__")) return false;
+      const code = stripComments(readRepoFile(file));
+      return (
+        code.includes("<SkipToMainLink") ||
+        /from\s+["'][^"']*\/skip-to-main-link["']/.test(code)
+      );
+    });
 
     expect(drawing.sort()).toEqual(SKIP_LINK_LAYOUTS.map(({ path }) => path).sort());
   }, CENSUS_TIMEOUT_MS);
