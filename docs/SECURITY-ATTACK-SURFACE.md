@@ -489,6 +489,30 @@ Admin route subfamilies are:
 - The club's tax category mapping to Xero tax rates:
   `admin/xero/tax-categories` (#5209) — `GET` is `finance:view`; `PUT`/`DELETE`
   are Full Admin only, stricter than the map, the `club-tax` shape
+- What an officer sees in admin, never what they may do (epic #4468). Both
+  would answer 404 before authentication were `ADMIN_HUBS_LIVE` set back to
+  `false` (it is on since C18 #4815). Any other
+  method runs the route's own admin check first, so it answers 405 only to an
+  admin who passes it, and the guard's refusal to anyone else:
+  - `admin/menu-role` (C14 #4811): `POST` only, any admin. It sets the
+    `admin-menu-role` cookie to a role the caller holds, or clears it; any
+    other role is 400. The cookie picks the sidebar's hubs and nothing else,
+    and is ignored for a Full Admin, who always sees every hub: a forged or
+    stale value only falls back to all the caller's roles, and
+    `admin-menu-role-guard-census.test.ts` fails if a permission guard's
+    imports reach the module that reads it.
+  - `admin/preview-role` (C15 #4812): `POST` starts and `DELETE` ends a
+    view-only preview as one access role, Full Admin only. `POST` is audited
+    before the cookie changes; `DELETE` writes its audit row first only when
+    a preview is honoured, and otherwise just clears the cookie. The `admin-preview-role` cookie is signed for the
+    member who set it; a forged, altered, expired or other member's cookie is
+    ignored, and so is any cookie once its holder is no longer a Full Admin on
+    a fresh read. A preview only narrows: the role's levels are intersected
+    with the holder's. While it is on, `requireAdmin` and the finance API guard
+    refuse every write before the handler, and handlers that decide standing
+    themselves call `refuseWhilePreviewing`; this route is the one exemption,
+    so Exit still works. The cookie and its limits are in
+    [`SECURITY.md`](SECURITY.md#admin-role-preview-4812).
 
 ### Finance Routes
 
@@ -555,7 +579,7 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Full Admin can remove any of them there.
 - `bounce-mailbox` — the password of the mailbox the bounce job reads (#5517).
   Stranding it stops bounce reading until a Full Admin re-enters it under
-  Admin → System → Email deliverability. The server, user name and folder
+  Admin → Help & system → Email Deliverability. The server, user name and folder
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
   a server it was not entered for. For a Google or Microsoft mailbox (#5518,
@@ -589,7 +613,7 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   **separate** namespace so the two are never shared or confused (#2371).
 - `servernz` — the Alpine Central Server API key, issued by the central server
   to this club. Stranding it stops the nightly Other Clubs sync (upload and
-  download) until an admin re-enters it under Admin → Integrations → Alpine
+  download) until an admin re-enters it under Admin → Club settings → Integrations → Alpine
   Central Server Setup. The same namespace holds `push_secret`, the secret the
   central server issued when this install registered for pushes; it verifies
   the posts and free-beds webhooks, and `push_registered_url`, the callback
@@ -4325,7 +4349,7 @@ calendar managers and audited per mint, which is why this stays low severity.
 
 **What #2940 changed, and what it deliberately did not.** The key, the host
 username and the host password are now club-editable: a Full Admin sets them on
-**Admin → Integrations → Video Meetings Setup**, where they are stored in the encrypted
+**Admin → Club settings → Integrations → Video Meetings Setup**, where they are stored in the encrypted
 `IntegrationCredential` store under provider `mirotalk`, and the environment
 variables become a per-field fallback. Four properties are worth stating because
 they are what makes that safe rather than merely convenient.

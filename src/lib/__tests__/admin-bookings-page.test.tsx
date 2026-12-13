@@ -93,6 +93,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { ADMIN_VIEW_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
 import { installAdminBookingsDbMock } from "./admin-bookings-db-mock";
+import { adminHref } from "@/lib/admin-hubs";
 
 const effectiveModulesOn = {
   kiosk: true,
@@ -279,10 +280,10 @@ describe("AdminBookingsPage", () => {
     const html = renderToStaticMarkup(element);
 
     expect(html).toContain(
-      "returnTo=%2Fadmin%2Fbookings%3FlodgeId%3Dlodge-b%23hosting-coverage-incidents",
+      `returnTo=${encodeURIComponent(adminHref("bookings"))}%3FlodgeId%3Dlodge-b%23hosting-coverage-incidents`,
     );
     expect(html).not.toContain(
-      "returnTo=%2Fadmin%2Fbookings%23hosting-coverage-incidents",
+      `returnTo=${encodeURIComponent(adminHref("bookings"))}%23hosting-coverage-incidents`,
     );
   });
 
@@ -701,7 +702,7 @@ describe("AdminBookingsPage", () => {
     // The redesigned table (#1810) keeps a Payment column; the operational
     // Beds/Xero/Changes columns moved to the booking detail view.
     expect(html).toContain("Payment");
-    expect(html).not.toContain("/admin/bed-allocation");
+    expect(html).not.toContain(adminHref("bed-allocation"));
     expect(html).not.toContain("bedState=unallocated");
     expect(html).not.toContain(">Beds<");
     expect(html).not.toContain("Unallocated");
@@ -723,7 +724,7 @@ describe("AdminBookingsPage", () => {
     expect(html).toContain("+ Create Booking");
     expect(html).toContain("disabled");
     expect(html).toContain(ADMIN_VIEW_ONLY_ACTION_REASON);
-    expect(html).not.toContain('href="/admin/book"');
+    expect(html).not.toContain(`href="${adminHref("book")}"`);
   });
 
   it("does not render pagination controls when everything fits on one page", async () => {

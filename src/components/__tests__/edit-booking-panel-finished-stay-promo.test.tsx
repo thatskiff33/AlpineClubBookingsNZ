@@ -16,6 +16,7 @@ import {
   FINISHED_STAY_SAVE_LOCKED_MESSAGE,
   FinishedStayPromoCorrectionCard,
 } from "@/components/edit-booking/finished-stay-promo-correction-card";
+import { adminHref } from "@/lib/admin-hubs";
 
 const routerPush = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -133,7 +134,7 @@ describe("EditBookingPanel on a finished stay (#4533)", () => {
     await waitFor(() => expect(requestBodies).toHaveLength(1));
     expect(requestBodies[0]).toEqual({ promoChange: { promoCode: "FREENIGHT" } });
     await waitFor(() =>
-      expect(routerPush).toHaveBeenCalledWith("/admin/booking-requests?tab=changes&requestId=request-4533"),
+      expect(routerPush).toHaveBeenCalledWith(`${adminHref("booking-requests")}?tab=changes&requestId=request-4533`),
     );
   });
 

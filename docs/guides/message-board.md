@@ -6,10 +6,10 @@ Audience: Operator
 
 A message board members write to themselves. Any member can post; you can hide a
 post from members, correct its text, or remove it. Find the admin surface at
-**Admin → Members → Message Board** (`/admin/message-board`), and the member's
+**Admin → Messages & email → Message Board** (`/admin/messages/message-board`), and the member's
 own view at `/message-board`.
 
-The board is gated by the **Message board** module (Admin → Modules), which is
+The board is gated by the **Message board** module (Admin → Club settings → Modules), which is
 **off by default** — if the entry is missing, that module is off. Hiding,
 editing and removing are **membership**-area edit actions: a view-only
 membership admin reads the board but cannot change anything.
@@ -19,7 +19,7 @@ targets at chosen members, this is written by members and seen by all of them.
 Nobody targets a board post and nobody tracks who has read it.
 
 A post **stays inside your club unless its author shares it**. When your club
-has an Alpine Central Server connection (Admin → Integrations), members may
+has an Alpine Central Server connection (Admin → Club settings → Integrations), members may
 tick **Share with all clubs** in the composer: the post is sent to the central
 server and appears on every other club's board. Without that connection the
 tickbox is disabled and says so, and every post is club-only.
@@ -41,7 +41,7 @@ anyone else and the board keeps working when the central server is down.
 
 ### Find a post
 
-1. Go to **Admin → Members → Message Board**.
+1. Go to **Admin → Messages & email → Message Board**.
 2. **All posts** lists everything on the board, newest first. **Hidden** lists
    only what is currently hidden from members.
 3. Search by any words in the post, or by the author's name.
@@ -168,7 +168,7 @@ nothing rather than deleting twice.
 Sharing is push-with-a-polling-backstop. The central server notifies your
 installation the moment something changes, and a scheduled pull reconciles the
 board a few times a day regardless — so a missed notification delays a post,
-never loses one. Two rows on **Admin → Background jobs** watch this: **Club
+never loses one. Two rows on **Admin → Help & system → Background Jobs** watch this: **Club
 message board mirror sync** (the pull) and **Club message board share retry**
 (your own outbound shares). The push registration happens automatically the
 first time the sync runs; installations without a public https address simply
@@ -204,7 +204,7 @@ on each such pull.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The Message Board entry is missing | The **Message board** module is off | Turn it on at **Admin → Setup & Configuration → Modules** |
+| The Message Board entry is missing | The **Message board** module is off | Turn it on at **Admin → Club settings → Modules** |
 | The buttons are greyed out | Your role has membership **view**, not **edit** | Ask a full admin for membership edit access |
 | A hidden post still shows for a member | They are looking at a cached page | Ask them to reload; hiding takes effect immediately on the server |
 | A member says their post vanished | It was hidden or removed by an admin | Check **Hidden**, and the audit log for a removal |

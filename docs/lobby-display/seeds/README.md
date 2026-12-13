@@ -1,7 +1,7 @@
 # Lobby display seed bundles
 
 Importable config-transfer bundles for the lobby display. Upload through
-**Admin → Export & Import Setup → Import** (select the *Lodge configuration*
+**Admin → Club settings → Export & Import → Import** (select the *Lodge configuration*
 category), review the plan, and apply. The v2 Layout/Template library travels in
 the `lodge-config` category (LTV-037), so the display setup imports as one unit
 alongside a club's lodge configuration.
@@ -12,7 +12,7 @@ alongside a club's lodge configuration.
 > `welcome-kiosk` — are code-defined in
 > `src/lib/lodge-display/built-in-seeds.ts` and seeded by `prisma/seed.ts`
 > (`ensureBuiltInDisplays`), so a fresh install already has them as ordinary v2
-> Layout + Template rows on **Admin → Display Layouts / Templates** — no bundle
+> Layout + Template rows on **Admin → Lodge → Display Layouts / Templates** — no bundle
 > import needed. The bundles below are *additional* starter sets. A re-seed
 > **refreshes** each built-in from code (owner decision A, issue hoppers99/AlpineClubBookingsNZ#111): shipped
 > design improvements reach existing installs, and an in-place admin edit to a
@@ -48,9 +48,9 @@ bundle is portable. On import, layouts apply before templates, and each
 `layoutKey` is resolved to the real layout — a template whose `layoutKey` is in
 neither the bundle nor the target database is a plan-blocking error.
 
-After importing, the layouts appear on **Admin → Display Layouts** and the
-templates on **Admin → Display Templates**; assign a template to a device on
-**Admin → Lobby Display**.
+After importing, the layouts appear on **Admin → Lodge → Display Layouts** and the
+templates on **Admin → Lodge → Display Templates**; assign a template to a device on
+**Admin → Lodge → Lobby Display**.
 
 Every Layout and Template is validated on import against the shared save
 contract (`validateLayoutForSave` / `validateTemplateForSave`) — the exact same
@@ -64,7 +64,7 @@ The **extras** half of the issue #2047 template pack (`docs/lobby-display/README
 → "Template gallery"). The pack's four broadly-useful boards ship as **built-in
 seeds** (every install gets them); the two **situational** boards below travel
 here instead, so the built-in set stays focused on the everyday boards. Import
-exactly like the bundle above (Admin → Export & Import Setup → Import, *Lodge
+exactly like the bundle above (Admin → Club settings → Export & Import → Import, *Lodge
 configuration* category). New rows only — the keys (`busy-weekend`,
 `arrivals-strip`) do not collide with any built-in, so importing adds them
 without touching the seeded designs.

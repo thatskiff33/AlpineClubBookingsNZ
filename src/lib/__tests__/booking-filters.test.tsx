@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingFilters } from "@/components/admin/booking-filters";
+import { adminHref } from "@/lib/admin-hubs";
 
 /*
  * Fixed date fixtures, NOT "today" (#3123). These values are only ever written
@@ -37,7 +38,7 @@ function setLocation(search: string) {
   window.history.replaceState(
     {},
     "",
-    search ? `/admin/bookings?${search}` : "/admin/bookings",
+    search ? `${adminHref("bookings")}?${search}` : adminHref("bookings"),
   );
 }
 
@@ -71,7 +72,7 @@ describe("BookingFilters", () => {
     await waitFor(() => expect(mocks.routerPush).toHaveBeenCalled());
 
     const url = pushedBookingsUrl();
-    expect(url.pathname).toBe("/admin/bookings");
+    expect(url.pathname).toBe(adminHref("bookings"));
     expect(url.searchParams.get("status")).toBe("PAID");
     expect(url.searchParams.get("search")).toBe("Aroha");
     expect(url.searchParams.has("bedState")).toBe(false);

@@ -501,8 +501,8 @@ compliant indefinitely.
   reservation, no create that made a *different* contact. Merge, deletion and
   member detail read the blocker (whose predicates never consult
   `Member.xeroContactId`) through one predicate, so a refused member never
-  renders reconciled; each refusal names the blocking operation and the Admin →
-  Xero → Operations screen. Only an explicit `repairExistingLink` may reserve a
+  renders reconciled; each refusal names the blocking operation and Admin →
+  Finance → Xero Sync → Operations. Only an explicit `repairExistingLink` may reserve a
   CREATE for a linked member, re-resolving by exact non-archived name first so a
   live same-named contact is re-linked, not duplicated.
 

@@ -32,15 +32,6 @@ export const RULES_HUB = defineHub({
       moved: true,
     },
     {
-      // Redirect stub into the fee console (#1933).
-      id: "fee-configuration",
-      label: "Fee Configuration",
-      oldPath: "/admin/fee-configuration",
-      area: "finance",
-      kind: "stub",
-      moved: true,
-    },
-    {
       id: "seasons",
       label: "Seasons",
       oldPath: "/admin/seasons",

@@ -29,7 +29,7 @@ appear or disappear together. Kiosk, chores and roster, waitlist, Xero, bed
 allocation, lobby displays, group bookings, lockers, two-factor, and the two AI
 assistants are all modules.
 
-- **Where:** Admin → Setup & Configuration → Modules (`/admin/modules`).
+- **Where:** Admin → Club settings → Modules (`/admin/settings/modules`).
 - **The live list:** [Modules](../guides/modules.md) names every module, what it
   enables, and its out-of-the-box default. Capability modules that need
   deploy-time setup default off; general-purpose ones default on.

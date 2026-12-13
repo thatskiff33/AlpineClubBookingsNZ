@@ -21,7 +21,16 @@ import {
   getRequiredFeaturesForPath,
 } from "@/config/feature-routes";
 import type { FeatureFlagKey } from "@/config/schema";
-import { ADMIN_HUBS, ADMIN_PAGES, ADMIN_RETIRED_PAGES } from "@/lib/admin-hubs";
+import {
+  ADMIN_HUBS,
+  ADMIN_PAGES,
+  ADMIN_RETIRED_PAGES,
+  buildAdminUrlRules,
+  getAdminPage,
+  retiredAdminPageHref,
+  retiredAdminPageSources,
+  servedAdminPathname,
+} from "@/lib/admin-hubs";
 import { hubRoot, isHubRootLanding, pathCovers, type AdminHubPage } from "@/lib/admin-hubs/define";
 import {
   ADMIN_PAGE_ADMISSION_PATHS,
@@ -206,19 +215,24 @@ const ORACLE_ROUTE_AREAS: ReadonlyArray<{
 ];
 
 /**
- * The oracle's prefixes whose pages S1 (#4796) retired, merging each into
- * another page (`ADMIN_RETIRED_PAGES`). The oracle above stays `main`'s,
- * verbatim; these three are left out only where the generated map is compared
- * with it entry for entry, because a retired page has no entry. Nothing is
- * served at a retired URL: its permanent redirect in `next.config.ts` runs
- * before the proxy (`next-config-admin-hub-urls.test.ts`). The other two
- * retired pages, `/admin/setup/cancellation` and `/admin/setup/integrations`,
- * never had a prefix of their own (they were `/admin/setup`'s `support`).
+ * The oracle's prefixes whose pages were retired (`ADMIN_RETIRED_PAGES`): the
+ * three S1 (#4796) merged into another page, then the three redirect-only
+ * pages C18 (#4815) retired. The oracle above stays `main`'s, verbatim; these
+ * are left out only where the generated map is compared with it entry for
+ * entry, because a retired page has no entry. Nothing is served at a retired
+ * URL: its redirect in `next.config.ts` runs before the proxy
+ * (`next-config-admin-hub-urls.test.ts`). The other retired pages never had a
+ * prefix of their own: `/admin/setup/cancellation` and
+ * `/admin/setup/integrations` were `/admin/setup`'s `support`, and
+ * `/admin/display/settings` was `/admin/display`'s `lodge`.
  */
 const ORACLE_RETIRED_PREFIXES: readonly string[] = [
   "/admin/setup/booking-rules",
   "/admin/membership-cancellation",
   "/admin/family-suggestions",
+  "/admin/fee-configuration",
+  "/admin/booking-approvals",
+  "/admin/booking-change-requests",
 ];
 
 /** `main`'s `ANY_ADMIN_ADMISSION_PATHS`, `CONSOLIDATED_FEES_PATH` and `ROOMS_BEDS_PATH`. */
@@ -559,7 +573,11 @@ describe("every page's OLD path answers exactly as main's hand-written map did",
       })),
     ].flatMap((subject) => {
       const actual = getFirstAccessibleAdminHref(subject.input);
-      const expected = oracleFirstAccessible(getAdminPermissionMatrix(subject.input));
+      // The oracle answers in old paths; the landing is linked where the page
+      // is served under the switch (its hub URL since C18 #4815), so no
+      // officer lands through a redirect.
+      const oracle = oracleFirstAccessible(getAdminPermissionMatrix(subject.input));
+      const expected = oracle === null ? oracle : servedAdminPathname(oracle);
       return actual === expected ? [] : [`${subject.label}: ${actual}, oracle ${expected}`];
     });
     expect(drift).toEqual([]);
@@ -602,6 +620,81 @@ describe("no registered page falls through to the overview catch-all", () => {
       "/api/admin",
     ]);
   });
+});
+
+/**
+ * Retired addresses (S1 #4796, C18 #4815) have no entry: nothing is served at
+ * one, because `next.config.ts` redirects it before the proxy runs. So who may
+ * open the content is decided at the page it was merged into, whose answer the
+ * censuses above already hold to `main`'s. This proves the premise for every
+ * retired source URL, old and alias, in both switch states, and that nobody
+ * the oracle admitted at a retired address is turned away from its content.
+ */
+describe("retired addresses are redirected first, to content no fewer officers may open", () => {
+  /**
+   * The one reviewed narrowing (S1, `admin-route-area-matrix.test.ts`): the
+   * Cancellation setup page was `support`, a page of links to `membership`
+   * pages; its content is now a `membership` tab.
+   */
+  const REVIEWED_NARROWING = ["/admin/setup/cancellation"];
+
+  const sources = ADMIN_RETIRED_PAGES.flatMap((retired) =>
+    retiredAdminPageSources(retired).map((source) => ({ source, retired })),
+  );
+
+  it("covers every retired source, the four C18 retired with their hub URLs", () => {
+    expect(sources).toHaveLength(13);
+    expect(sources.map(({ source }) => source)).toEqual(
+      expect.arrayContaining([
+        "/admin/fee-configuration",
+        "/admin/rules/fee-configuration",
+        "/admin/booking-approvals",
+        "/admin/booking-desk/booking-approvals",
+        "/admin/booking-change-requests",
+        "/admin/booking-desk/booking-change-requests",
+        "/admin/display/settings",
+        "/admin/lodge-ops/display/settings",
+      ]),
+    );
+  });
+
+  it.each([false, true])("redirects each ahead of every moved page's rule (live=%s)", (live) => {
+    const { redirects } = buildAdminUrlRules(live);
+    const firstMoved = redirects.findIndex(
+      (rule) => !sources.some(({ source }) => source === rule.source),
+    );
+    expect(firstMoved).toBeGreaterThan(0);
+    const late = sources.filter(({ source }) => {
+      const index = redirects.findIndex((rule) => rule.source === source);
+      return index === -1 || index > firstMoved;
+    });
+    expect(late.map(({ source }) => source)).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "sends each to its page, which admits everyone the oracle admitted at the old address (live=%s)",
+    (live) => {
+      const drift = sources.flatMap(({ source, retired }) => {
+        const target = getAdminPage(retired.mergedInto);
+        const destination = retiredAdminPageHref(retired, live).split(/[?#]/)[0]!;
+        const problems = differences(
+          `${source} -> ${destination}`,
+          actualAnswer(destination),
+          oracleAnswer(concrete(target.oldPath)),
+        );
+        if (!REVIEWED_NARROWING.includes(source)) {
+          const before = oracleAnswer(retired.oldPath).open;
+          const after = actualAnswer(destination).open;
+          const lost = SUBJECTS.filter((_, index) => before[index] && !after[index]);
+          if (lost.length > 0) {
+            problems.push(`${source}: ${lost.map((subject) => subject.label).join(", ")} lose the content`);
+          }
+        }
+        return problems;
+      });
+      expect(drift).toEqual([]);
+    },
+  );
 });
 
 /**
@@ -988,13 +1081,6 @@ describe("the Bookings hub keeps each page's own admission (C10 #4807)", () => {
   const BOOKINGS: readonly Row[] = [
     ["bookings", "/admin/bookings", "/admin/booking-desk/bookings", []],
     ["booking-requests", "/admin/booking-requests", "/admin/booking-desk/booking-requests", []],
-    ["booking-approvals", "/admin/booking-approvals", "/admin/booking-desk/booking-approvals", []],
-    [
-      "booking-change-requests",
-      "/admin/booking-change-requests",
-      "/admin/booking-desk/booking-change-requests",
-      [],
-    ],
     ["book", "/admin/book", "/admin/booking-desk/book", []],
     ["booking-import", "/admin/booking-import", "/admin/booking-desk/booking-import", []],
     ["booking-import-batch", "/admin/booking-import/[id]", "/admin/booking-desk/booking-import/[id]", []],
@@ -1176,14 +1262,6 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
       "display-reference",
       "/admin/display/reference",
       "/admin/lodge-ops/display/reference",
-      "lodge",
-      "area",
-      ["lobbyDisplay"],
-    ],
-    [
-      "display-settings",
-      "/admin/display/settings",
-      "/admin/lodge-ops/display/settings",
       "lodge",
       "area",
       ["lobbyDisplay"],

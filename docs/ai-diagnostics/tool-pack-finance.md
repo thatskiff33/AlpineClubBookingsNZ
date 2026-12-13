@@ -31,7 +31,7 @@ reconcile, refund, retry, capture, cancel, replay, void or configure anything, a
 
 ## Permissions, and why they are shaped this way
 
-`finance:view` is the area that already governs Admin > Payments, Refund Appeals &
+`finance:view` is the area that already governs Admin > Finance > Payments, Refund Appeals &
 Credits, Internet Banking and Xero Sync. Eight of the ten entries require it and
 **nothing else**.
 
@@ -149,7 +149,7 @@ the operator opens next.
 
 **And the agreement is asserted, not asserted-in-prose.**
 `finance-authoritative-consistency.test.ts` drives the real `listAdminPayments` —
-Admin > Payments' own service — and `readBookingFinanceStateEvidence` over the same
+Admin > Finance > Payments' own service — and `readBookingFinanceStateEvidence` over the same
 fixture rows through one Prisma mock, and requires the two to return the same
 `xeroState` and `settlementKind`. Neither expected value is written down in the
 test; the assertion is equality between two independent pieces of production code.
@@ -588,7 +588,7 @@ site** and no *new* finance audit row is born invisible to this tool. Rows
 written before that runtime deployed still carry no category, and back-filling them
 is a separate data change that has not run — so for historical events an empty
 result is still never evidence that nothing happened; the honest answer is that no
-categorised finance audit event matched, and Admin > Audit Log lists the
+categorised finance audit event matched, and Admin > Help & system > Audit Log lists the
 uncategorised rows too.
 
 The `subject` argument is a **normalised domain word**, not a column value: `bind`

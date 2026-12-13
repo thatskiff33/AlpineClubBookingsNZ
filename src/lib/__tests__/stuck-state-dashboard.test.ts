@@ -20,7 +20,7 @@ import {
 import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
 import type { BookingMoneyCensusSummary } from "@/lib/booking-money-census-summary";
 import { STUCK_STATE_DETAIL_ROW_CAP } from "@/lib/stuck-state-payment-signals";
-import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 
 const modulesOn: FeatureFlags = {
   kiosk: true,
@@ -144,7 +144,7 @@ function buildDeps(overrides?: Partial<StuckStateDashboardDependencies>) {
     },
     loadEffectiveModuleFlags: vi.fn().mockResolvedValue(modulesOn),
     getXeroAdminHealthSnapshot: vi.fn().mockResolvedValue({
-      unlinkedMembers: { count: 0, href: "/admin/members" },
+      unlinkedMembers: { count: 0, href: adminHref("members") },
       failedOperations: { count: 0, legacyCount: 0 },
       pendingOperations: { count: 0 },
       staleRunningOperations: { count: 0, thresholdMinutes: 30 },
@@ -286,7 +286,7 @@ describe("getStuckStateDashboard", () => {
         },
       },
       getXeroAdminHealthSnapshot: vi.fn().mockResolvedValue({
-        unlinkedMembers: { count: 0, href: "/admin/members" },
+        unlinkedMembers: { count: 0, href: adminHref("members") },
         failedOperations: { count: 6, legacyCount: 0 },
         pendingOperations: { count: 0 },
         staleRunningOperations: { count: 7, thresholdMinutes: 30 },
@@ -841,7 +841,7 @@ describe("getStuckStateDashboard", () => {
       severity: "critical",
       owner: "Booking Officer",
       count: 1,
-      href: "/admin/bookings#hosting-coverage-incidents",
+      href: `${adminHref("bookings")}#hosting-coverage-incidents`,
       details: [
         expect.objectContaining({
           id: "incident-1",
@@ -896,15 +896,15 @@ describe("getStuckStateDashboard", () => {
       severity: "warning",
       owner: "Admin",
       count: 3,
-      href: "/admin/members?contactability=unreachable",
+      href: `${adminHref("members")}?contactability=unreachable`,
     });
     // The count splits by reason, because "waiting on a parent's address" and
     // "we never had an address" are different jobs and an admin who cannot tell
     // them apart works the wrong one first.
     expect(item?.summary).toMatch(/2 of them waiting on a parent's address/);
     expect(item?.details).toEqual([
-      expect.objectContaining({ id: "m-1", href: "/admin/members/m-1" }),
-      expect.objectContaining({ id: "m-2", href: "/admin/members/m-2" }),
+      expect.objectContaining({ id: "m-1", href: servedAdminPathname("/admin/members/m-1") }),
+      expect.objectContaining({ id: "m-2", href: servedAdminPathname("/admin/members/m-2") }),
     ]);
   });
 
@@ -953,7 +953,7 @@ describe("getStuckStateDashboard", () => {
     // The signal itself is untouched: count and card-level link both remain.
     expect(item).toMatchObject({
       count: 3,
-      href: "/admin/members?contactability=unreachable",
+      href: `${adminHref("members")}?contactability=unreachable`,
     });
     // But no member name, id, or deep link is surfaced.
     expect(item?.details).toBeUndefined();
@@ -994,7 +994,7 @@ describe("getStuckStateDashboard", () => {
     );
     expect(item).toMatchObject({
       count: 1,
-      href: "/admin/bookings#hosting-coverage-incidents",
+      href: `${adminHref("bookings")}#hosting-coverage-incidents`,
     });
     expect(item?.details).toBeUndefined();
   });
@@ -1061,7 +1061,7 @@ describe("voided bank refund notes to answer (#4162)", () => {
       summary: expect.stringContaining("2 bank refunds had their Xero credit note voided"),
     });
     const support = await getStuckStateDashboard({ deps, now: new Date("2026-06-22T00:00:00.000Z") });
-    expect(support.items.find((item) => item.id === "xero-bank-refund-voids-to-answer")?.href).toBe("/admin/xero");
+    expect(support.items.find((item) => item.id === "xero-bank-refund-voids-to-answer")?.href).toBe(adminHref("xero"));
   });
 });
 
@@ -1108,7 +1108,7 @@ it("keeps exhausted settlement figure alerts visible for finance", async () => {
   const deps = buildDeps({ countExhaustedCashSettlementAlerts: vi.fn().mockResolvedValue(1) });
   const result = await getStuckStateDashboard({ deps });
   expect(result.items).toContainEqual(expect.objectContaining({
-    id: "payment-settlement-alert-undelivered", count: 1, severity: "critical", href: "/admin/payments",
+    id: "payment-settlement-alert-undelivered", count: 1, severity: "critical", href: adminHref("payments"),
   }));
 });
 

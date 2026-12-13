@@ -3,9 +3,10 @@
  * of the corpus behind it.
  *
  * #2689 split a 2,695-line file into one module per admin section, using the
- * sections the product already shows operators (`buildAdminNavSections` in
- * `admin-sidebar.tsx`) — with ONE addition: `admin/appearance-and-website.ts`.
- * `/admin/appearance` is an item inside Setup & Configuration, not a section of
+ * sections the legacy sidebar shows (`buildAdminNavSections` in
+ * `admin-sidebar.tsx`, the menu while `ADMIN_HUBS_LIVE` is off and kept for
+ * rollback) — with ONE addition: `admin/appearance-and-website.ts`.
+ * `/admin/appearance` was an item inside Setup & Configuration, not a section of
  * its own, but folding its seven website pages back in would take
  * `setup-and-configuration.ts` to roughly 810 lines, over the 700-line budget.
  * That module says so in its own header. This module is NOT a barrel over that

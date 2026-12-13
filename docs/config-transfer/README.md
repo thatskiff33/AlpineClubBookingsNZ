@@ -7,8 +7,8 @@ setup as a single portable zip bundle, and imports such a bundle into another
 (or the same) instance through a plan → resolve → apply flow.
 
 Feature issue: hoppers99/AlpineClubBookingsNZ#22 (fork). Available to full
-admins at **Admin → Setup & Configuration → Export & Import**
-(`/admin/config-transfer`).
+admins at **Admin → Club settings → Export & Import**
+(`/admin/settings/config-transfer`).
 
 For the task-focused operator walkthrough (export categories, the
 plan → resolve → apply import flow, write modes, and reseal), see the
@@ -744,7 +744,7 @@ validated pipeline (`src/lib/config-transfer/bootstrap-import.ts`).
   template, example chore templates); a bundle whose source renamed them
   produces rename candidates that need a human, so the bootstrap aborts
   (`refused-invalid`, nothing written) and enumerates the entities in the log.
-  Fallback: import the bundle interactively via Admin → Setup & Configuration →
+  Fallback: import the bundle interactively via Admin → Club settings →
   Export & Import and resolve the renames there.
 - **Not gated on config provenance.** The bundle is the config source in a DR
   restore where `config/club.json` may be absent, so — unlike the self-heal —
