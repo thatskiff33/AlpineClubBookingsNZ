@@ -1,8 +1,12 @@
 /**
- * How the app names an admin page in words (C18 #4815, `INV-SSOT`): the menu
- * path an instruction gives is built from the hub registry, and no rendered
- * instruction names a group of the legacy sidebar, which officers no longer see
- * once `ADMIN_HUBS_LIVE` is on.
+ * How the app names an admin page in words (C18 #4815, ALP-896; `INV-SSOT`): the
+ * menu path an instruction gives is built from the hub registry, and no rendered
+ * source writes an "Admin → …" direction by hand. A hand-written direction names
+ * a page loosely, without its hub, and nothing ties it to the registry, so a
+ * page that is renamed or moved leaves it stale and no test notices; one built
+ * by `adminMenuPath` cannot go stale. The same guard keeps a group of the legacy
+ * sidebar, which officers no longer see once `ADMIN_HUBS_LIVE` is on, out of any
+ * instruction.
  *
  * Neither half keeps its own list: the expected paths are composed from
  * `ADMIN_HUBS` and `getAdminPage`, and the legacy groups are read from the
@@ -98,7 +102,7 @@ describe("adminMenuPath — a menu path from the hub registry", () => {
   });
 });
 
-// --- the guard: no rendered instruction names a legacy sidebar group ---------
+// --- the guard: no rendered instruction writes a direction by hand ----------
 
 const CLUB_DAY = requireCalendarDate("2026-07-01");
 const allOn = Object.fromEntries(MODULE_KEYS.map((key) => [key, true])) as FeatureFlags;
@@ -131,10 +135,25 @@ function legacyDirection(group: string): RegExp {
 }
 
 /**
- * The legacy sidebar itself (kept for rollback) and the palette keywords that
- * let an officer find a page by the group name learned there are inputs, not
- * instructions, and never write a direction.
+ * A direction written by hand: the word "Admin" (not the end of another word,
+ * so `isFullAdmin>` is not one) then a step marker, in any of the spellings a
+ * string or JSX text takes: `→`, `›`, `->`, `>`, and `&rarr;`, `&rsaquo;`,
+ * `-&gt;`, `&gt;`. The marker may sit on the next line. A bare `>` or `&gt;`
+ * counts only after a space, so a type argument such as `Array<Admin>` is not
+ * one. What follows the marker is not read: whether it names a real menu label
+ * is `adminMenuPath`'s business, and the point of this rule is that no direction
+ * is written by hand at all.
+ *
+ * What it still cannot see (the known blind spots): a direction split across
+ * two literals or built by concatenation (`"Admin" + " → Lodges"`), one that
+ * names a page without the word "Admin" ("Settings → Lodges", "Display →
+ * Templates") or abbreviates it ("Admin menu"), a marker it does not list, and
+ * any file outside `src` (scripts, prisma, docs).
  */
+const HAND_WRITTEN_DIRECTION =
+  /(?<![A-Za-z])Admin(?:\s*(?:→|›|->|&rarr;|&rsaquo;|-&gt;)|\s+(?:>|&gt;))/;
+
+/** Every app source file under `dir`: not a test, and not a `__tests__` folder. No file is exempt from the rules below. */
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -147,6 +166,58 @@ function legacyDirectionsIn(source: string): string[] {
   const code = stripComments(source);
   return LEGACY_GROUPS.flatMap((group) => code.match(legacyDirection(group))?.[0] ?? []);
 }
+
+/** Each hand-written direction in `source`, comments left out: a comment is never shown to anyone. */
+function handWrittenDirectionsIn(source: string): string[] {
+  const code = stripComments(source);
+  const found = new RegExp(HAND_WRITTEN_DIRECTION.source, "g");
+  return [...code.matchAll(found)].map((hit) => code.slice(hit.index, hit.index + 40).replace(/\s+/g, " "));
+}
+
+describe("no rendered instruction writes an admin direction by hand", () => {
+  it("finds none in the app's source", () => {
+    const offenders = sourceFiles(path.join(ROOT, "src")).flatMap((file) =>
+      handWrittenDirectionsIn(fs.readFileSync(file, "utf8")).map(
+        (hit) => `${path.relative(ROOT, file)}: ${hit}`,
+      ),
+    );
+    expect(offenders).toEqual([]);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("catches one in every spelling, on one line or across two", () => {
+    for (const direction of [
+      `const a = "Set it at Admin → Lodges";`,
+      `const a = "Set it at Admin > Lodges";`,
+      `const a = "Set it at Admin -> Lodges";`,
+      `const a = "Set it at Admin › Lodges";`,
+      `<p>Set it at Admin &rarr; Lodges</p>`,
+      `<p>Set it at Admin &gt; Lodges</p>`,
+      `<p>Set it at Admin -&gt; Lodges</p>`,
+      `<p>Set it at Admin &rsaquo; Lodges</p>`,
+      `<p>Set it at Admin →\n          Lodges</p>`,
+      `<p>assign it from Admin &gt;\n          Members.</p>`,
+      `const a = "Set it at Admin -> " + page;`,
+      "const a = `Set it at Admin → ${hub}`;",
+    ]) {
+      expect(handWrittenDirectionsIn(direction), direction).toHaveLength(1);
+    }
+  });
+
+  it("leaves what is not a direction alone: a comment, a type argument, a longer word, a built path", () => {
+    for (const fine of [
+      `// Admin → Lodges is where it is set`,
+      `/* Admin > Lodges */ const a = 1;`,
+      `type Rows = Array<Admin>;`,
+      `const ok = isFullAdmin> 0;`,
+      `const total = canAdmin -> 0;`,
+      `const a = Admin => 1;`,
+      "const a = `Set it at ${adminMenuPath(\"lodges\")}`;",
+      `const a = "Admin dashboard";`,
+    ]) {
+      expect(handWrittenDirectionsIn(fine), fine).toEqual([]);
+    }
+  });
+});
 
 describe("no rendered instruction names a legacy sidebar group", () => {
   it("reads the legacy groups from the legacy sidebar", () => {
