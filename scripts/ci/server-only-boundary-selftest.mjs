@@ -206,29 +206,39 @@ const INDENTED_PLACED_PATH = /^\s+\.\/.*:\d+:\d+\s*$/;
 
 /**
  * A diagnostic's title: its severity and message, at column zero on the line
- * directly under its heading. Turbopack reports its warnings in the same shape
- * as its errors, ahead of them.
+ * directly under its heading. The three labels are the ones Next's printer
+ * writes (`formatIssue` in `next/dist/shared/lib/turbopack/utils.js`), and it
+ * prints warnings in the same shape as errors, ahead of them.
  */
-const TITLE_LINE = /^(?:Error|Warning):/;
+const TITLE_LINE = /^(?:Error|Warning|Info):/;
 
 /**
  * Could this line be the heading of a diagnostic, whether or not
  * `ATTRIBUTABLE_HEADING` accepts it?
  *
- * - Any column-zero line starting `./`. Next 16.5.0 really prints one the
+ * - Whatever sits directly above a title line. Next's printer puts a title
+ *   straight under every heading, so this is the rule that does not depend on
+ *   what the heading looks like. Next 16.5.0 really prints a heading the
  *   pattern rejects: the fixture page's "Code generation for chunk item
  *   errored" is headed by the bare path, with no `:LINE:COL`.
+ * - Any column-zero line starting `./`, titled or not. The printer writes one
+ *   with no title: an "additional source" inside a diagnostic is a path, with
+ *   or without a position, and a code frame under it.
  * - An indented path placed at a `:LINE:COL`. An import-trace entry is an
  *   indented path too, but it never carries a position.
- * - Whatever sits directly above a title line, since a title is always the
- *   first line of its diagnostic. This is the rule that does not depend on
- *   what the heading looks like.
+ *
+ * The last two end a block on a line that may still belong to the diagnostic
+ * above: the import traces of one that has an additional source are printed
+ * after it, and are credited to nobody. That is the safe side to be wrong on.
+ * The gate then fails for want of a trace rather than passing on a borrowed
+ * one, and the server-only errors in the 16.5.0 report have no additional
+ * source.
  */
 function couldHeadADiagnostic(line, nextLine) {
   return (
+    (nextLine !== undefined && TITLE_LINE.test(nextLine)) ||
     line.startsWith("./") ||
-    INDENTED_PLACED_PATH.test(line) ||
-    (nextLine !== undefined && TITLE_LINE.test(nextLine))
+    INDENTED_PLACED_PATH.test(line)
   );
 }
 
@@ -290,13 +300,18 @@ export function carriesBoundaryMessage(block) {
  * on exactly the regression it exists to catch.
  *
  * Only the frame printed with the title counts: the one above the block's
- * first blank line. `splitErrorBlocks` ends a block at every heading it can
- * recognise, but a diagnostic with neither a path-shaped heading nor a title
- * gives it nothing to recognise, and its lines stay in the block above. A
- * frame down there is not evidence about this block's own file and line.
+ * first empty line, which is where Next's printer ends it. `splitErrorBlocks`
+ * ends a block at every heading it can recognise, but text with neither a
+ * path-shaped heading nor a title gives it nothing to recognise, and those
+ * lines stay in the block above. A frame down there is not evidence about
+ * this block's own file and line.
+ *
+ * Empty means empty. The printer indents every line of a title after its
+ * first, so an empty line inside a title arrives as four spaces and the frame
+ * is still below it.
  */
 export function pointsAtMarker(block) {
-  const firstBlank = block.lines.findIndex((line) => line.trim() === "");
+  const firstBlank = block.lines.indexOf("");
   const titleParagraph =
     firstBlank === -1 ? block.lines : block.lines.slice(0, firstBlank);
   return titleParagraph.some((line) => {

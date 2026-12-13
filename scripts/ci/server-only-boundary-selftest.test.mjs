@@ -247,6 +247,10 @@ function blockAt(heading) {
   const start = REAL_SEEDED_BUILD.indexOf(`\n${heading}\n`);
   if (start === -1) throw new Error(`no block headed ${heading}`);
   const [block] = splitErrorBlocks(REAL_SEEDED_BUILD.slice(start));
+  // A heading the parser rejects would hand back the block AFTER it.
+  if (!heading.startsWith(`${block?.file}:${block?.line}:`)) {
+    throw new Error(`the parser read no block headed ${heading}`);
+  }
   return `\n${heading}\n${block.lines.join("\n")}`;
 }
 
@@ -427,6 +431,41 @@ describe("server-only boundary self-test: adjudication", () => {
     },
   );
 
+  it.each([
+    ["a bare path", "./src/lib/other.ts"],
+    ["a placed path", "./src/lib/other.ts:3:1"],
+    ["an indented heading", "    ./src/lib/other.ts:3:1"],
+  ])(
+    "does not borrow a browser trace from an untitled diagnostic headed by %s",
+    (_form, heading) => {
+      // The trace is read from the whole block, so it is the block's end that
+      // has to keep this one out. `auth.ts` is refused at its marker, but its
+      // own traces reach it through the SSR layer only; the browser trace that
+      // names the fixture is printed under a heading with no title.
+      const ssrOnly = AUTH_BOUNDARY.replaceAll(
+        BROWSER_LAYER,
+        "[Client Component SSR]",
+      );
+      const borrowedTrace = [
+        heading,
+        "Import traces:",
+        "  Client Component Browser:",
+        `    ./src/lib/auth.ts ${BROWSER_LAYER}`,
+        `    ${FIXTURE_PAGE} ${BROWSER_LAYER}`,
+        "",
+        "",
+      ].join("\n");
+      const output = REAL_SEEDED_BUILD.replace(
+        AUTH_BOUNDARY,
+        `${ssrOnly}\n${borrowedTrace}`,
+      );
+      const problems = problemsWithSeededBuild({ exitCode: 1, output });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("./src/lib/auth.ts");
+      expect(problems[0]).toContain("not attributable");
+    },
+  );
+
   it("rejects a boundary error reported away from the root's own marker", () => {
     // Were Next to head the error at the statement that IMPORTS a marked
     // module, a root with no marker of its own would still be named in a block
@@ -554,17 +593,20 @@ describe("server-only boundary self-test: output parsing", () => {
     expect(attributed).not.toContain("Debug info:");
   });
 
-  it("ends a block above a title, whatever its severity and heading", () => {
-    // Turbopack prints its warnings in the same shape as its errors, and the
-    // heading over this one is nothing the parser knows.
-    const [block] = splitErrorBlocks(
-      `${AUTH_NEXT_HEADERS}\n[project]/src/lib/other.ts\nWarning: odd\n> 14 | ${MARKER_STATEMENT}\n`,
-    );
-    expect(block.lines.at(0)).toContain('depends on "next/headers"');
-    expect(block.lines).not.toContain("[project]/src/lib/other.ts");
-    expect(block.lines).not.toContain("Warning: odd");
-    expect(pointsAtMarker(block)).toBe(false);
-  });
+  it.each(["Warning", "Info"])(
+    "ends a block above a title of severity %s, whatever its heading",
+    (severity) => {
+      // Next prints every severity in the same shape as an error, and the
+      // heading over this one is nothing the parser knows.
+      const [block] = splitErrorBlocks(
+        `${AUTH_NEXT_HEADERS}\n[project]/src/lib/other.ts\n${severity}: odd\n> 14 | ${MARKER_STATEMENT}\n`,
+      );
+      expect(block.lines.at(0)).toContain('depends on "next/headers"');
+      expect(block.lines).not.toContain("[project]/src/lib/other.ts");
+      expect(block.lines).not.toContain(`${severity}: odd`);
+      expect(block.lines).not.toContain(`> 14 | ${MARKER_STATEMENT}`);
+    },
+  );
 
   it("finds the marker in the code frame only where the frame points at it", () => {
     const blocks = splitErrorBlocks(REAL_SEEDED_BUILD);
@@ -582,6 +624,16 @@ describe("server-only boundary self-test: output parsing", () => {
     );
     expect(moved.lines).toContain(pointer);
     expect(pointsAtMarker(moved)).toBe(false);
+  });
+
+  it("still reads the frame under a title that holds an empty line", () => {
+    // Next indents every line of a title after its first, so an empty one
+    // arrives as four spaces. It is not the end of the title's paragraph.
+    const [block] = splitErrorBlocks(
+      AUTH_BOUNDARY.replace("\n    Learn more:", "\n    \n    Learn more:"),
+    );
+    expect(block.lines[1]).toBe("    ");
+    expect(pointsAtMarker(block)).toBe(true);
   });
 
   it("does not treat a bare path mention as an error heading", () => {
