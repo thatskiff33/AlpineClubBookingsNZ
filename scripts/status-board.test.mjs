@@ -362,16 +362,27 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
     }
   });
 
-  it("is healthy inside twice the interval, and exactly on it", () => {
+  it("is healthy inside a nightly's 48 hours, and exactly on them", () => {
     expect(scheduleHealth(nightly({ lastRun: ranAt(now - 22 * HOUR) }), now)).toEqual({ lastRunAt: now - 22 * HOUR, ageMs: 22 * HOUR, limitMs: 48 * HOUR, warnings: [] });
     expect(scheduleHealth(nightly({ lastRun: ranAt(now - 48 * HOUR) }), now).warnings).toEqual([]);
   });
 
-  it("is overdue one millisecond past twice the interval", () => {
+  it("is overdue one millisecond past a nightly's 48 hours", () => {
     expect(scheduleHealth(nightly({ lastRun: ranAt(now - 48 * HOUR - 1) }), now).warnings).toEqual(["overdue"]);
-    // The interval is the workflow's own: an hourly one is overdue after two hours, a weekly one after fourteen days.
-    expect(scheduleHealth(nightly({ crons: ["17 * * * *"], lastRun: ranAt(now - 2 * HOUR - 1) }), now).warnings).toEqual(["overdue"]);
-    expect(scheduleHealth(nightly({ crons: ["23 16 * * 0"], lastRun: ranAt(now - 14 * DAY) }), now).warnings).toEqual([]);
+  });
+
+  // The limit is the workflow's own interval plus the late-start allowance: a day, or a second interval when that is longer.
+  // An hourly schedule that starts 16 hours apart, as this repository's did in December 2026, is late and not overdue.
+  it.each([
+    ["an hourly", "17 * * * *", 25 * HOUR], ["a six-hourly", "20 */6 * * *", 30 * HOUR], ["a nightly", "30 14 * * *", 48 * HOUR],
+    ["a weekly", "23 16 * * 0", 14 * DAY], ["a day-of-month", "20 15 27 * *", 62 * DAY],
+  ])("gives %s schedule its interval plus the late-start allowance, to the millisecond", (_what, cron, limit) => {
+    expect(scheduleHealth(nightly({ crons: [cron], lastRun: ranAt(now - limit) }), now)).toMatchObject({ limitMs: limit, warnings: [] });
+    expect(scheduleHealth(nightly({ crons: [cron], lastRun: ranAt(now - limit - 1) }), now).warnings).toEqual(["overdue"]);
+  });
+
+  it("does not read an hourly schedule as overdue for starting 16 hours late", () => {
+    expect(scheduleHealth(nightly({ crons: ["17 * * * *"], lastRun: ranAt(now - 16 * HOUR) }), now).warnings).toEqual([]);
   });
 
   it("warns on a workflow that is not active even when its last run is fresh, and gives every reason that applies", () => {
@@ -429,7 +440,7 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
     const text = renderBoard(built, now);
     expect(text).toContain("5 scheduled workflows (3 with a schedule warning), 5 active claims");
     expect(text.indexOf("## Scheduled workflows")).toBeLessThan(text.indexOf("## Lanes"));
-    expect(text).toContain("**WARNING** workflow is disabled_manually, not active; last run 5h ago, limit 12h");
+    expect(text).toContain("**WARNING** workflow is disabled_manually, not active; last run 5h ago, limit 30h");
     expect(text).toContain("**WARNING** no completed scheduled run found");
     expect(text).toContain("**WARNING** overdue: 16d ago, limit 14d");
   });

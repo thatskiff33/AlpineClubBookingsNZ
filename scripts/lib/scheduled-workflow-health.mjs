@@ -39,18 +39,23 @@ const DAY_MS = 24 * HOUR_MS;
  */
 const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
 /**
- * A run is overdue once its age is MORE than this many intervals: 48 hours for
- * a nightly. The second interval is the allowance for a late start, and a
- * nightly needs it. GitHub starts this repository's scheduled runs hours after
- * their `cron` time: the run lists read on 13 Dec 2026 show the nightly clock
- * canary (`0 14 * * *`) starting between 00:31 and 06:55 UTC from 8 to 13 Dec,
- * and at most 32.5 hours between two of its starts since 1 Nov.
+ * How late a scheduled run may start before its schedule reads overdue: one
+ * day, or one whole interval where the interval is longer than a day. A run is
+ * overdue once it started MORE than its interval plus this allowance ago: 48
+ * hours for a nightly, 25 for an hourly, 14 days for a weekly.
  *
- * The allowance is one interval, so a shorter schedule gets a shorter one. The
- * hourly board's own scheduled starts were 14 to 16 hours apart from 11 to
- * 13 Dec: on those terms it reads overdue, which is what this rule says of it.
+ * The allowance has a floor because GitHub starts this repository's scheduled
+ * runs hours after their `cron` time, and by no less on a short interval. The
+ * run lists read on 13 Dec 2026 show the nightly clock canary (`0 14 * * *`)
+ * starting 10.5 to 17 hours late from 8 to 13 Dec, and never more than 32.5
+ * hours between two of its starts since 1 Nov; the hourly board's own
+ * scheduled starts 14 to 16 hours apart from 11 to 13 Dec; and the six-hourly
+ * branch sync's 17 to 19 hours apart on 12 and 13 Dec. An allowance of one
+ * interval alone would have the last two read overdue every day, and a warning
+ * that is always on is one nobody reads. A day covers every figure above and
+ * still catches a schedule that has stopped within about a day of its limit.
  */
-const OVERDUE_INTERVALS = 2;
+const LATE_START_ALLOWANCE_MS = DAY_MS;
 /** The only workflow state in which GitHub starts scheduled runs. */
 const ACTIVE_STATE = "active";
 
@@ -174,9 +179,10 @@ export async function collectScheduledWorkflows(repo, read, base) {
  *   That is what the list returned, not proof it never ran: on 13 Dec 2026 the
  *   `event=schedule` list left out scheduled runs the unfiltered list still
  *   showed. A run it leaves out can only add a warning, never hide one;
- * - `overdue`: the last one was created strictly more than `OVERDUE_INTERVALS`
- *   intervals ago. Created, not finished or re-run: a re-run keeps the time the
- *   schedule first started it, so it cannot make a quiet schedule look alive.
+ * - `overdue`: the last one was created strictly more than the interval plus
+ *   the late-start allowance ago. Created, not finished or re-run: a re-run
+ *   keeps the time the schedule first started it, so it cannot make a quiet
+ *   schedule look alive.
  *
  * `now` is required. There is no default, so no caller can reach the real
  * calendar through here.
@@ -184,7 +190,7 @@ export async function collectScheduledWorkflows(repo, read, base) {
 export function scheduleHealth(workflow, now) {
   if (!Number.isFinite(now)) throw new Error("scheduleHealth needs an explicit `now` in milliseconds");
   const intervalMs = scheduleIntervalMs(workflow.crons);
-  const limitMs = intervalMs === null ? null : intervalMs * OVERDUE_INTERVALS;
+  const limitMs = intervalMs === null ? null : intervalMs + Math.max(intervalMs, LATE_START_ALLOWANCE_MS);
   const lastRunAt = workflow.lastRun ? Date.parse(workflow.lastRun.createdAt) : null;
   if (Number.isNaN(lastRunAt)) throw new Error(`${workflow.file}: the last run's created_at is not a time`);
   const ageMs = lastRunAt === null ? null : now - lastRunAt;

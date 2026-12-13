@@ -34,15 +34,16 @@ remaining decisions live in their own issues.
 
 The board opens with the **scheduled workflows** (Sekreton ALP-905): every
 workflow file on the default branch that declares `on.schedule`, read from the
-files. A row carries **WARNING** when the workflow is not `active`
-(`disabled_manually`, for example), when GitHub lists no completed scheduled
-run of it, when the last one started more than twice the schedule's interval
-ago (48 hours for a nightly; times are UTC), or when its `cron` cannot be read.
-A manual run clears nothing. How the run ended is a separate column: a failure
-that arrived on time is no schedule warning. `money-mutation.yml` reads "floor
-met" on a scheduled success and otherwise "floor not confirmed", which is not
-"below the floor". A warning means look: scheduled runs here often start late.
-An old "Generated" time means the board's own schedule has stopped.
+files. A row carries **WARNING** when the workflow is not `active`, when GitHub
+lists no completed scheduled run of it, when its `cron` cannot be read, or when
+the last run started longer ago than the schedule's interval plus a late-start
+allowance (a day, or a second interval when that is longer: 48 hours for a
+nightly, 25 for an hourly; UTC). A manual run clears nothing. How the run ended
+is a separate column: an on-time failure is no schedule warning.
+`money-mutation.yml` reads "floor met" on a scheduled success, otherwise "floor
+not confirmed", which is not "below the floor". The hosted board cannot warn
+while its own schedule is stopped: an old "Generated" time says so, and
+`pnpm run status` prints the same rows.
 
 `.github/workflows/status-board.yml` overwrites one issue hourly with
 `GITHUB_TOKEN`. Setup: a lane or owner creates and pins an empty issue

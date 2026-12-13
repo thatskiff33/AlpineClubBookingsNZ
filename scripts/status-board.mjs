@@ -297,7 +297,8 @@ export function renderBoard(board, now) {
   else {
     lines.push(
       "A schedule gets a warning when its workflow is not active, when GitHub lists no completed scheduled run of it on the default branch, "
-      + "or when the last one started more than twice its interval ago (times and schedules are UTC). A manual run does not clear a warning. "
+      + "or when the last one started longer ago than its limit: the schedule's interval plus an allowance for a late start, which is a day, "
+      + "or a second interval when the interval is longer than a day (48 hours for a nightly; times and schedules are UTC). A manual run does not clear a warning. "
       + "This board is itself a scheduled workflow: if the time above is old, its own schedule has stopped.", "",
       ...table(["Workflow", "Schedule", "State", "Last scheduled run", "Schedule health", "Result"],
         board.schedules.map((row) => [
