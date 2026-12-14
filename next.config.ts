@@ -129,7 +129,7 @@ const nextConfig: NextConfig = {
    * `FileSystemCache.get()` runs on the entry whichever store it came from.
    */
   experimental: {
-    isrFlushToDisk: false, cpus: 1,
+    isrFlushToDisk: false,
   },
   /**
    * The ceiling on the in-memory cache the line above makes authoritative,

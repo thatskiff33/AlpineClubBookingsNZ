@@ -67,7 +67,8 @@ async function settleTitle(page: Page) {
 // one is invisible at once, which axe skips. Sonner unmounts a toast on a
 // timer, not on `transitionend`, so its lifetime is unchanged; that is why
 // this is safe for toasts and is not applied to the rest of the page. A
-// constructed sheet adds no element to the page and needs no style CSP nonce.
+// constructed sheet adds no element, so nothing a journey selects or counts
+// can see it.
 const TOASTS_HOLD_STILL =
   `${TOAST_SELECTOR}, ${TOAST_SELECTOR} > * { transition: none !important; animation: none !important; }`;
 async function holdToastsStill(page: Page) {
