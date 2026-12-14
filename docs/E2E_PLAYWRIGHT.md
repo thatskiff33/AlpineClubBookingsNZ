@@ -1186,12 +1186,13 @@ report now names the hook's line and `page close`.
 ALP-903, Next 16.5.0, a production build of commit `ae49b43410`). It
 watches the title with a MutationObserver from before the first script, opens
 Booking Requests bare and holds the pending counts until the page has written
-`?tab=approvals`, so the two moves stay apart. It failed five runs of five on
-the title assertion, with both moves made each time: the title was empty after
+`?tab=approvals`, so the two moves stay apart. Asserting no blank, it failed
+five runs of five, with both moves made each time: the title was empty after
 the `tab=approvals` move in all five and after the `tab=changes` move in four,
-for between 0.8 ms and 299 ms, usually under 12 ms. The test is marked
-`test.fail` until the product keeps the title. Open such a page on a named
-tab, or wait for the address it settles on, before the three assertions below.
+for between 0.8 ms and 299 ms, usually under 12 ms. Until the product keeps
+the title, the spec's last assertion requires the blank, so the fix has to
+flip it. Open such a page on a named tab, or wait for the address it settles
+on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a

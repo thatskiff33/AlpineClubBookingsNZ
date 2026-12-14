@@ -133,14 +133,14 @@ const COUNTS_WITH_WORK_ON_CHANGES_ONLY = {
   publicBookingRequests: 0,
 };
 
-test("Booking Requests keeps its page title continuously when a bare link selects a tab", async ({
+test("Booking Requests blanks its page title when a bare link selects a tab (ALP-903, until fixed)", async ({
   page,
 }, testInfo) => {
   // Reproduced on Next 16.5.0: five runs of five, every run blank after the
   // `tab=approvals` move, four of five after the `tab=changes` move too
-  // (docs/E2E_PLAYWRIGHT.md, flake invariant 9). The fix that keeps the title
-  // removes this line; until then an unexpected pass fails the suite.
-  test.fail(true, "ALP-903: a soft navigation that rewrites the page's own address blanks its title");
+  // (docs/E2E_PLAYWRIGHT.md, flake invariant 9). The last assertion states
+  // that defect rather than `test.fail` marking the test, so any other failure
+  // (the page, a step, the teardown audit) still fails the suite.
   await recordTitle(page);
 
   await test.step("the recorder reports a title that is gone for less than a frame", async () => {
@@ -250,9 +250,11 @@ test("Booking Requests keeps its page title continuously when a bare link select
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
 
-  // The claim under test.
+  // The defect under test, as the product behaves today. The fix that keeps the
+  // title makes this fail: then assert `expect(record.blanks).toEqual([])`,
+  // rename the test and update flake invariant 9.
   expect(
-    record.blanks,
-    "the page title went blank while the page rewrote its own address",
-  ).toEqual([]);
+    record.blanks.length,
+    "ALP-903: the page title is expected to go blank while the page rewrites its own address; if it no longer does, flip this assertion",
+  ).toBeGreaterThan(0);
 });

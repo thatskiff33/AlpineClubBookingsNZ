@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved Sekreton ALP-903 plan: the probe reproduced the title blank, so the spec ships as an expected failure, flake invariant 9 records the result, and the accessibility report names where each audit was raised. No product file changes; the shared address writer waits for the lane.
+- None — built to the approved Sekreton ALP-903 plan: the probe reproduced the title blank, so the spec ships as an expected failure, flake invariant 9 records the result, and the accessibility report names where each audit was raised. No product file changes; the shared address writer waits for the lane. Two engineering details, not material: the spec states today's blank in its last assertion instead of a `test.fail` marker, so an unrelated failure cannot pass as the expected one, and `.sekreton/config.toml` names PostgreSQL's dependencies so the sandbox could install the database the probe ran against.
 
 ## Concurrency And Lock Impact
 
