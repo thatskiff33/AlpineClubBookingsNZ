@@ -210,9 +210,26 @@ export interface SanitizePageContentHtmlOptions {
    *   at Heading 2 skips no level, and a gap the author wrote stays one gap.
    */
   headingPlacement?: HeadingPlacement;
+  /**
+   * A lobby-display layout's BODY only. Everywhere else the HTML is rendered
+   * inside or beside something that already draws, or should draw, the page's
+   * one `<main>`, so an author's `<main>` comes out as a `<div>` with its class
+   * and children kept (`INV-PUB-006`): a second one gives a screen reader two
+   * main landmarks. A display layout's body IS its whole page, with no layout
+   * around it, and its `<main class="board">` is that page's only one. Demoting
+   * is the default so a new caller cannot forget it.
+   */
+  keepMainLandmark?: boolean;
 }
 
 type HeadingPlacement = "underPageTitle" | "underSectionTitle";
+
+/**
+ * An author's `<main>` inside a page that has its own: the tag name only, so
+ * the class and children stay. `role` is not an allowed attribute, so no other
+ * authored tag can claim the main landmark either.
+ */
+const AUTHORED_MAIN_TRANSFORM = { main: "div" } as const;
 
 /** The level the shallowest author heading takes under a section's h2. */
 const SECTION_FIRST_HEADING_LEVEL = 3;
@@ -265,7 +282,7 @@ export function sanitizePageContentHtml(
   contentHtml: string,
   options: SanitizePageContentHtmlOptions = {},
 ): string {
-  const base: sanitizeHtml.IOptions = options.restrictImgSrc
+  const imageRules: sanitizeHtml.IOptions = options.restrictImgSrc
     ? {
         ...SANITIZE_OPTIONS,
         // Replaces (not extends) SANITIZE_OPTIONS.allowedSchemesByTag — img is
@@ -277,6 +294,17 @@ export function sanitizePageContentHtml(
         allowedSchemesByTag: { img: ["data"] },
       }
     : SANITIZE_OPTIONS;
+  // Every path below sanitises with `base`, the heading placements included
+  // (they spread `base.transformTags`), so the rename cannot be missed by one.
+  const base: sanitizeHtml.IOptions = options.keepMainLandmark
+    ? imageRules
+    : {
+        ...imageRules,
+        transformTags: {
+          ...imageRules.transformTags,
+          ...AUTHORED_MAIN_TRANSFORM,
+        },
+      };
   if (options.headingPlacement === "underSectionTitle") {
     // Two passes through the same allow-list: the first gives clean HTML to
     // read the shallowest heading from, the second renames headings only.
