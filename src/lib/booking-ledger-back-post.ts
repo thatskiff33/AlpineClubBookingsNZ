@@ -244,14 +244,9 @@ type BackPostBooking = Prisma.BookingGetPayload<{ select: typeof BOOKING_SELECT 
 /**
  * What the club kept on a cancellation, from the paid path's CANCELLED snapshot
  * (`cancelledSnapshotKept`, the reading the census plans a group child by). A
- * snapshot from before #3611 froze only the retained figure, from which the
- * kept figure is replayed with the booking's credit rows through the one
- * formula (`cancellationKeptCents`). Null where the snapshot holds neither.
- *
- * The restore is found by `cancellationCreditRestoreWhere`, the one restore
- * test as a query: every snapshot this old may sit beside a restore written
- * before 8 Jul 2026, which carries no marker, and the marker alone would read
- * its restored credit as credit the club kept.
+ * pre-#3611 snapshot froze only the retained figure: kept is replayed through
+ * `cancellationKeptCents`, the restore found by the one restore test (a restore
+ * before 8 Jul 2026 has no marker). Null where the snapshot holds neither.
  */
 async function cancellationKept(
   tx: Tx,
