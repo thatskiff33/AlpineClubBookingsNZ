@@ -605,8 +605,8 @@ describe("admin dashboard hut-leader coverage card", () => {
     const html = renderToStaticMarkup(await AdminDashboardPage());
 
     expect(html).toContain("3 upcoming nights with guests but no hut leader who counts");
-    expect(html).toContain('aria-label="3 waiting"');
-    expect(html).not.toContain('aria-label="99 waiting"');
+    expect(html).toContain('<span class="sr-only">3 waiting</span>');
+    expect(html).not.toContain("99 waiting");
     // The Hut Leader Assignment officer card beside it: the same 3.
     expect(html).toMatch(
       />3<\/div><p[^>]*>upcoming nights with guests but no hut leader staying/,

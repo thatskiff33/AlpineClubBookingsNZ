@@ -1,5 +1,6 @@
 "use client";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -144,7 +145,7 @@ export function ClubContactPanel() {
           </select>
           {roles.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              No committee roles are set up yet. Add them under Admin → Committee.
+              No committee roles are set up yet. Add them under {adminMenuPath("committee")}.
             </p>
           )}
         </div>

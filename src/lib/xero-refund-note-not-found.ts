@@ -1,4 +1,5 @@
 import "server-only";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { CreditNote } from "xero-node";
 import { prisma } from "@/lib/prisma";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -80,7 +81,7 @@ async function readNote(creditNoteId: string, tenantId: string) {
     if (error instanceof RevivedReportStop) {
       throw error.reason === "daily-limit"
         ? new XeroSyncNowError("The app's share of today's Xero calls is used up. Retire the link tomorrow.", 429)
-        : new XeroSyncNowError("Xero needs reconnecting (Admin → Finance → Xero Sync) before a link can be retired.", 409);
+        : new XeroSyncNowError(`Xero needs reconnecting (${adminMenuPath("xero")}) before a link can be retired.`, 409);
     }
     throw error;
   }

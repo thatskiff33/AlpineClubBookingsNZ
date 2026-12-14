@@ -16,6 +16,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { adminHref } from "@/lib/admin-hubs";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { getAdminPermissionMatrix } from "@/lib/admin-permissions";
 import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
 import {
@@ -81,7 +82,7 @@ async function main() {
   const canEditDelete = canView && viaAdmin;
 
   console.log("\n--- gate legs ---");
-  console.log("eventsCalendar module (Admin > Modules):", moduleOn);
+  console.log(`eventsCalendar module (${adminMenuPath("modules")}):`, moduleOn);
   console.log("canViewCalendarEvents (not an org)     :", canView);
   console.log("hasCalendarManageViaAdmin (lodge:edit) :", viaAdmin);
   console.log("isActiveCommitteeMember                :", committee);
@@ -108,7 +109,7 @@ async function main() {
     !moduleOn
       ? "\nReason: the Events calendar module is OFF for this club, so /calendar,\n" +
         `${adminHref("calendar")} and the calendar API return Not Found for EVERYONE and\n` +
-        "the dashboard Events card is hidden. Turn it on at Admin > Modules.\n" +
+        `the dashboard Events card is hidden. Turn it on at ${adminMenuPath("modules")}.\n` +
         "The per-member legs printed above are what would apply once it is back\n" +
         "on."
       : !canView
@@ -117,7 +118,7 @@ async function main() {
           "card, Not Found on both calendar pages and the events list, and no\n" +
           "create/edit/delete even with a committee assignment or lodge:edit.\n" +
           "Working as designed; if they should be a member, change their user\n" +
-          "type on Admin > Members > [member] (see docs/guides/calendar.md)."
+          `type on ${adminMenuPath("members", { within: ["[member]"] })} (see docs/guides/calendar.md).`
         : viaAdmin
           ? "\nReason: an access role grants lodge:edit (Full Admin / Booking Officer)\n" +
             "— full create, edit, and delete."

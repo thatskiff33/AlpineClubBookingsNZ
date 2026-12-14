@@ -6,6 +6,7 @@
  * module: the registry imports it without loading the email layout.
  */
 import type { StripeDisputeStatus } from "@prisma/client";
+import { adminMenuPath } from "@/lib/admin-menu-path";
 
 /** How a dispute's status reads in the alert and on the admin payments list. */
 export const STRIPE_DISPUTE_STATUS_LABEL: Record<StripeDisputeStatus, string> = {
@@ -124,7 +125,7 @@ export function stripeDisputeWonAfterLossNextStep(report: LateWinHandBackReport,
   if (report.notReopened.length > 0) {
     const named = report.notReopened.map((item) => `${task(item)}: ${item.reason}`);
     parts.push(`These refund tasks were dismissed while the dispute read lost, and the app could not reopen them: ${named.join(" ")} ` +
-      "Check each one by hand: reopen it under Finance → Payments where the app allows, or take it to the treasurer.");
+      `Check each one by hand: reopen it under ${adminMenuPath("payments")} where the app allows, or take it to the treasurer.`);
   }
   if (report.countedByCancellation.length > 0) {
     parts.push(`Not reopened, because the booking was cancelled after they were dismissed and its cancellation counted that money in its own refund: ${report.countedByCancellation.map(task).join("; ")}.`);

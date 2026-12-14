@@ -2,7 +2,7 @@
 
 Annual membership fees and joining fees are persisted, effective-dated club
 configuration. Hut fees are the lodge-scoped `Season` records; their per-night
-rates are edited in the **Hut Fees** section of the consolidated **Admin > Fees & booking rules > Fees**
+rates are edited in the **Hut fees** section of the consolidated **Admin > Fees & booking rules > Fees**
 page (`/admin/fees`, #1933 E7 — **Admin > Fees & booking rules > Seasons** now holds only the season
 windows), keyed by **membership type** in `MembershipTypeSeasonRate` (#1930, E4). Each `MEMBER_RATE` membership
 type carries its own rate rows; non-members price via the built-in
@@ -46,7 +46,7 @@ including the flat-row fallback, and which seasons are in scope — active, or n
 yet ended against the CLUB's today (`INV-DATE-019`), which a database query
 encodes as the UTC midnight a `@db.Date` column round-trips through rather than
 comparing against the current instant. Two surfaces render that one result: the
-Hut Fees section of **Admin > Fees & booking rules > Fees** flags each affected season while the officer
+Hut fees section of **Admin > Fees & booking rules > Fees** flags each affected season while the officer
 is setting rates, and setup readiness lists them on the Seasons And Rates step.
 Both are early warnings and neither is a price — no zero is assumed, no other
 type's rate is inherited, no write surface saves a zero-cent row for a rate
@@ -173,8 +173,8 @@ invalidate public routes.
 1. A Membership editor opens **Admin > Members > Membership Types**, writes a distinct
    public description, and explicitly enables public listing only after review.
    Every migrated and newly created type is hidden by default.
-2. A Finance editor opens **Admin > Fees & booking rules > Fees** (Joining Fees and Annual Membership
-   Fees sections) and adds an
+2. A Finance editor opens **Admin > Fees & booking rules > Fees** (Joining fees and Annual membership
+   fees sections) and adds an
    inclusive effective-date range. Annual-fee and joining-fee ranges for the same
    type × age tier cannot overlap (different tiers may share a window). NZD
    amounts are stored as GST-inclusive integer cents. Both joining fees and

@@ -1,3 +1,4 @@
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { describe, expect, it } from "vitest";
 
 import { buildSetupReadiness } from "@/lib/setup-readiness";
@@ -100,7 +101,7 @@ describe("setup readiness: the Data Encryption Key step (#4456)", () => {
     expect(check.message).toMatch(/rotating it now would make that data unreadable/);
     // The re-encrypt command (#4456 PR 2), dry run first.
     expect(check.details.join(" ")).toContain(
-      "run pnpm run data-keys:reencrypt --dry-run, then pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>.",
+      `run pnpm run data-keys:reencrypt --dry-run, then pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>.`,
     );
   });
 
@@ -123,7 +124,7 @@ describe("setup readiness: the Data Encryption Key step (#4456)", () => {
     expect(check.message).toMatch(/still under an older key in the ring\. Remove that key only once nothing is under it/);
     expect(check.details).toContain(line);
     expect(check.details).toContain(
-      "Move them with pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup>.",
+      `Move them with pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}>.`,
     );
   });
 
@@ -281,7 +282,7 @@ describe("setup readiness: the legacy-read switch, DATA_ENCRYPTION_LEGACY_KEY (#
     expect(check.message).toMatch(/DATA_ENCRYPTION_LEGACY_KEY=retired stops reading anything under AUTH_SECRET/);
     expect(check.details).toContain("3 provider credentials encrypted under AUTH_SECRET.");
     expect(check.details.join(" ")).toContain(
-      "Unset DATA_ENCRYPTION_LEGACY_KEY and restart, run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from Admin → Setup> until it reports nothing on AUTH_SECRET",
+      `Unset DATA_ENCRYPTION_LEGACY_KEY and restart, run pnpm run data-keys:reencrypt --expect-fingerprint <fingerprint from ${adminMenuPath("setup")}> until it reports nothing on AUTH_SECRET`,
     );
   });
 
@@ -338,14 +339,14 @@ describe("setup readiness: whose ring it is (#4456 review round 3, S1)", () => {
       const check = buildDataEncryptionKeyCheck(`k1:${K1}`, stored, undefined, undefined, "shell");
       const text = [check.message, ...check.details].join(" ");
       expect(text).toContain(`This shell's ring lists "k1" first: this shell's key, not necessarily the running app's.`);
-      expect(text).toContain("Take the fingerprint for pnpm run data-keys:reencrypt --expect-fingerprint only from Admin → Setup in the browser.");
+      expect(text).toContain(`Take the fingerprint for pnpm run data-keys:reencrypt --expect-fingerprint only from ${adminMenuPath("setup")} in the browser.`);
       expect(text).not.toContain(fingerprint);
       expect(text).not.toMatch(/The current key|--expect-fingerprint [0-9a-f]{4}-/);
       expect(text).not.toMatch(/New data is encrypted under the data key|Data is encrypted under the data key/);
     }
   });
 
-  it("from the running app (Admin → Setup), names the current key and the exact fingerprint to pass", async () => {
+  it("from the running app (the Setup page), names the current key and the exact fingerprint to pass", async () => {
     const { dataKeyFingerprint, parseDataEncryptionKeys } = await import("@/lib/data-encryption-key-material");
     const ring = parseDataEncryptionKeys(`k1:${K1}`);
     if (ring.status !== "configured") throw new Error("expected a ring");

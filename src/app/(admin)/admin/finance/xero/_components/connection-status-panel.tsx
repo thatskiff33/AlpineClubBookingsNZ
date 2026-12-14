@@ -1,5 +1,6 @@
 "use client"
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { useState } from "react"
 import { AlertTriangle, CheckCircle2, Circle, Loader2, XCircle } from "lucide-react"
 import { useConfirm } from "@/components/confirm-dialog"
@@ -41,11 +42,11 @@ const REENTRY_ADVICE: Record<XeroReentryCause, string> = {
   "tokens-unreadable":
     "Stored Xero tokens can no longer be read because the key they were encrypted under changed or is no longer on this server. Reconnect Xero to re-authorise — no data inside Xero is affected.",
   "data-key-ring-missing":
-    "Xero tokens cannot be used or saved: stored data is encrypted under a data-encryption key, but DATA_ENCRYPTION_KEYS is not set on this server. Ask whoever runs the server to restore the key (Admin → Setup has the details). Reconnecting will not help until then.",
+    `Xero tokens cannot be used or saved: stored data is encrypted under a data-encryption key, but DATA_ENCRYPTION_KEYS is not set on this server. Ask whoever runs the server to restore the key (${adminMenuPath("setup")} has the details). Reconnecting will not help until then.`,
   "data-key-ring-invalid":
-    "Xero tokens cannot be read or saved because DATA_ENCRYPTION_KEYS on this server is invalid. Ask whoever runs the server to correct it (Admin → Setup names the problem). Reconnecting will not help until then.",
+    `Xero tokens cannot be read or saved because DATA_ENCRYPTION_KEYS on this server is invalid. Ask whoever runs the server to correct it (${adminMenuPath("setup")} names the problem). Reconnecting will not help until then.`,
   "auth-secret-weak":
-    "Refreshed Xero tokens cannot be saved because the server's auth secret fails the strength check and no data-encryption key is set. Ask whoever runs the server to fix it (Admin → Setup has the details). Reconnecting will not help until then.",
+    `Refreshed Xero tokens cannot be saved because the server's auth secret fails the strength check and no data-encryption key is set. Ask whoever runs the server to fix it (${adminMenuPath("setup")} has the details). Reconnecting will not help until then.`,
 }
 
 export function ConnectionStatusPanel({
@@ -116,7 +117,7 @@ export function ConnectionStatusPanel({
         </CardTitle>
         <CardDescription>
           {status?.connected
-            ? "Xero is connected for operational syncs. Finance report scope readiness is verified by finance sync diagnostics, and the Operational Xero step on Admin > Setup names any scope this connection was not granted; reconnect Xero if either asks you to."
+            ? `Xero is connected for operational syncs. Finance report scope readiness is verified by finance sync diagnostics, and the Operational Xero step on ${adminMenuPath("setup")} names any scope this connection was not granted; reconnect Xero if either asks you to.`
             : "Connect your Xero organisation to enable accounting integration."}
         </CardDescription>
       </CardHeader>
