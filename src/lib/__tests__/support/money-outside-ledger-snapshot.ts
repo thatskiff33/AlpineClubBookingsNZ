@@ -11,9 +11,12 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
-import { getMemberCreditBalance } from "@/lib/member-credit";
-
 export async function moneyOutsideLedgerSnapshot(db: PrismaClient, memberId: string, bookingId: string) {
+  // Imported here, never at the top: `@/lib/member-credit` builds the app's
+  // Prisma client from DATABASE_URL when first loaded, and a real-PostgreSQL
+  // suite points DATABASE_URL at its race database only in its own setup, after
+  // every static import has run.
+  const { getMemberCreditBalance } = await import("@/lib/member-credit");
   const orderBy = { id: "asc" } as const;
   const payment = await db.payment.findUniqueOrThrow({ where: { bookingId } });
   const paymentId = payment.id;
