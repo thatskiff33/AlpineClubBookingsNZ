@@ -163,8 +163,11 @@ test("Booking Requests keeps its page title continuously when a bare link select
     });
     expect(control.first).toEqual({ title: "Recorder control", href: CONTROL_URL });
     expect(control.blanks).toHaveLength(1);
-    expect(control.blanks[0]).toMatchObject({ href: CONTROL_URL });
-    expect(control.blanks[0].restoredAfterMs).not.toBeNull();
+    expect(control.blanks[0]).toEqual({
+      href: CONTROL_URL,
+      atMs: expect.any(Number),
+      restoredAfterMs: expect.any(Number),
+    });
     await expect(page).toHaveTitle("Recorder control");
   });
 
