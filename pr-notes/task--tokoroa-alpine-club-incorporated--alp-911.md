@@ -13,5 +13,5 @@
 - Writer class(es), canonical lock key(s), and acquisition order: None.
 - Immutable pre-lock key source and mutable under-lock re-read: None.
 - Status-guarded claim and proof that a lost claim runs no side effect: None.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: None. Docs wording, four screenshots, and one shell comment only.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: None. Docs wording, four screenshots and one shell comment only.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
