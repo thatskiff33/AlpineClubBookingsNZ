@@ -1,10 +1,11 @@
 schema = 1
 
 [environment]
-# The Noble image can carry dbus-x11 one revision behind libdbus, which leaves
-# apt with unmet dependencies and refuses PostgreSQL. Upgrading dbus-x11 in
-# the same apt transaction repairs that before PostgreSQL's dependency set.
-packages = ["dbus-x11", "postgresql", "postgresql-16", "postgresql-client-16", "gh"]
+# The Noble image can carry dbus-x11 one revision behind libdbus, so apt
+# starts with unmet dependencies. In that state apt pulls in no new
+# dependency, so dbus-x11's upgrade and PostgreSQL's whole dependency set are
+# named here, in one transaction (checked against that broken state).
+packages = ["dbus-x11", "postgresql", "postgresql-16", "postgresql-client-16", "postgresql-common", "postgresql-client-common", "libjson-perl", "libllvm17t64", "libpq5", "gh"]
 
 [setup]
 run = '''
