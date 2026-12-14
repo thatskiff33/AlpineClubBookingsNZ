@@ -1,7 +1,10 @@
 schema = 1
 
+# `dbus-x11` is named so apt upgrades it with the rest: the sandbox image ships it
+# one patch behind the `dbus` packages it depends on, and apt then refuses to
+# pull in `postgresql`'s dependencies. On a healthy image it changes nothing.
 [environment]
-packages = ["postgresql", "gh"]
+packages = ["postgresql", "gh", "dbus-x11"]
 
 [setup]
 run = '''
