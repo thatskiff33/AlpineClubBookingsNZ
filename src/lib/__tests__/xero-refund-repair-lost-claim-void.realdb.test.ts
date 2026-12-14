@@ -503,22 +503,24 @@ let retry: typeof import("@/lib/xero-operation-retry");
         await seed({ pointer: null });
         const adoption = await import("@/lib/xero-refund-note-adoption");
         const adopt = adoption.adoptCanonicalRefundNote;
-        const written = Promise.withResolvers<boolean>();
-        const release = Promise.withResolvers<void>();
+        let wrote!: (adopted: boolean) => void;
+        let release!: () => void;
+        const written = new Promise<boolean>((resolve) => (wrote = resolve));
+        const released = new Promise<void>((resolve) => (release = resolve));
         vi.spyOn(adoption, "adoptCanonicalRefundNote").mockImplementationOnce(async (...args) => {
           const adopted = await adopt(...args);
-          written.resolve(adopted);
-          await release.promise;
+          wrote(adopted);
+          await released;
           return adopted;
         });
         const writer = run();
         let voided: Promise<unknown> | undefined;
         try {
-          expect(await Promise.race([written.promise, writer.then(() => false)])).toBe(true);
+          expect(await Promise.race([written, writer.then(() => false)])).toBe(true);
           voided = inboundCancelled("VOIDED");
           await until(async () => (await lockWaiters()) === 1, "the void to wait behind the adoption");
         } finally {
-          release.resolve();
+          release();
           await Promise.all([writer, voided]);
         }
         expect(await state()).toEqual({ pointer: null, liveLinks: [] });
