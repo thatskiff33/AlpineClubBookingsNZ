@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved Sekreton plan for ALP-891. Two lane choices inside it, under the owner's 7 Dec 2026 instruction, not owner decisions: the organiser child-refund audit reads the child's credit rows and filters them with `isCancellationCreditRestoreRow` instead of negating `cancellationCreditRestoreWhere` in SQL, because under SQL `NOT` a null `restoredFromBookingId` compares as unknown and would drop every unmarked row, genuine account credit included; and the sandbox setup again repairs the image before installing PostgreSQL and gh (`scripts/ci/sekreton-system-packages.sh`), because this run's setup failed on the inconsistent image and the real-database tests need PostgreSQL.
+- None — built to the approved Sekreton plan for ALP-891. Two lane choices inside it, under the owner's 7 Dec 2026 instruction, not owner decisions: the organiser child-refund audit reads the child's credit rows and filters them with `isCancellationCreditRestoreRow` instead of negating `cancellationCreditRestoreWhere` in SQL, because under SQL `NOT` a null `restoredFromBookingId` compares as unknown and would drop every unmarked row, genuine account credit included; and the sandbox setup again repairs the image before installing PostgreSQL and gh (`scripts/ci/sekreton-system-packages.sh`), because this run's setup failed on the inconsistent image and the real-database tests need PostgreSQL. Also: the restore test's reader-list comment in `member-credit-booking-rows.ts` is updated although the plan left that block to ALP-890, because leaving it would name the fixed readers as marker-only; ALP-890 may need to reconcile that hunk.
 
 ## Concurrency And Lock Impact
 
