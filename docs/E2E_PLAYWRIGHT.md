@@ -1157,12 +1157,14 @@ only the URL can leave while the page is still changing, and the audit then
 reports a state the settled page does not have. In CI run 43464799024 it
 reported `document-title` on the Members page in every attempt, although the
 fixture already waits up to 2 seconds for a title (`settleTitle`) before it
-scans. That is the observed symptom. The likely cause, inferred and not
-reproduced in a browser, is that the page replaced its URL with the URL it was
-already on at mount, and that soft navigation dropped the `<title>`. No admin
-list makes that no-op replace any more: Members and the other lists that keep
-their filters in the address share `useAdminListUrlSync`, which replaces only
-when the address shown differs (#5295).
+scans. That is the observed symptom. The cause, read from the code, is that the
+page replaced its URL with the URL it was already on at mount, and that soft
+navigation dropped the `<title>`. That a `router.replace` blanks the title is
+now shown in a browser (below); that this no-op replace was the one in that run
+is still inferred. No admin list makes that no-op replace any more: Members
+and the other lists that keep their filters in the address share
+`useAdminListUrlSync`, which replaces only when the address shown differs
+(#5295).
 
 A page can still move itself for a real reason, and that move drops the title
 the same way. Booking Requests opened from a bare link writes `?tab=approvals`
@@ -1172,10 +1174,18 @@ counts load (#4969). `e2e/whole-lodge-request.spec.ts` opened it bare in a
 runs 48558800821, 48596410481, 49060210283 and 49066491172 the file's first
 test, which opens no page, failed `document-title` on that page and passed on
 its retry. The fixture keeps reports until the next test's teardown, so an
-audit that fails as a `beforeAll` page closes lands on the first test. This
-cause is also inferred from the code and not reproduced in a browser. Open
-such a page on a named tab, or wait for the address it settles on, before the
-three assertions below.
+audit that fails as a `beforeAll` page closes lands on the first test.
+
+`e2e/admin-search-address-title.spec.ts` reproduces the blank (Sekreton
+ALP-903, Next 16.5.0, a production build of commit `ae49b43410`). It
+watches the title with a MutationObserver from before the first script, opens
+Booking Requests bare and holds the pending counts until the page has written
+`?tab=approvals`, so the two moves stay apart. It failed five runs of five on
+the title assertion, with both moves made each time: the title was empty after
+the `tab=approvals` move in all five and after the `tab=changes` move in four,
+for between 0.8 ms and 299 ms, usually under 12 ms. The test is marked
+`test.fail` until the product keeps the title. Open such a page on a named
+tab, or wait for the address it settles on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
