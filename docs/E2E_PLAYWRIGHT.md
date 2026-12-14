@@ -112,6 +112,11 @@ outcome and then `toHaveTitle`, as `membership-application.spec.ts` does after
 does not interrupt the journey's cleanup. Serious and critical violations tagged
 `wcag2a`, `wcag2aa` or `wcag22aa` fail the test. The `axe-report` JSON attachment
 contains the full axe result for each failing page, or an audit execution error.
+Each entry, and the failure message, says where its audit was raised
+(`raisedBy`): the action it ran before (a locator action, a navigation,
+`page close`, `context close` or `teardown`) and the first spec or helper line
+under `e2e/` or `scripts/e2e-contracts/` that took it, so a report raised in a
+`beforeAll` names that hook's line rather than only the test it fails.
 This is automated page coverage, not proof of complete WCAG conformance.
 
 The sole exception list is
@@ -1174,7 +1179,8 @@ counts load (#4969). `e2e/whole-lodge-request.spec.ts` opened it bare in a
 runs 48558800821, 48596410481, 49060210283 and 49066491172 the file's first
 test, which opens no page, failed `document-title` on that page and passed on
 its retry. The fixture keeps reports until the next test's teardown, so an
-audit that fails as a `beforeAll` page closes lands on the first test.
+audit that fails as a `beforeAll` page closes lands on the first test; its
+report now names the hook's line and `page close`.
 
 `e2e/admin-search-address-title.spec.ts` reproduces the blank (Sekreton
 ALP-903, Next 16.5.0, a production build of commit `ae49b43410`). It

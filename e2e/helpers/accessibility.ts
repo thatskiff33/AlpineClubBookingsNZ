@@ -1,3 +1,4 @@
+import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { accessibilityAllowlist } from "./accessibility-allowlist";
@@ -10,14 +11,46 @@ export type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, 
 // Instrument browser.newContext as well as the default page: many journeys
 // create their own contexts in beforeAll (and keep them between tests).
 const pages = new Set<Page>();
-const reports: Array<{ url: string; result?: Awaited<ReturnType<AxeBuilder["analyze"]>>; error?: string }> = [];
+const reports: Array<{
+  url: string;
+  raisedBy: AuditOrigin;
+  result?: Awaited<ReturnType<AxeBuilder["analyze"]>>;
+  error?: string;
+}> = [];
 const pendingScans = new WeakMap<Page, Promise<void>>();
 
-async function scan(page: Page) {
+// Where an audit was raised. Reports wait for the next test's teardown, so an
+// audit raised as a `beforeAll` page closes fails the file's first test, which
+// may open no page at all (ALP-903). `trigger` is the action the audit ran
+// before; `at` is the spec or helper line that took it (null at teardown).
+type AuditOrigin = { trigger: string; at: string | null };
+
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const CALLER_DIRS = ["e2e", "scripts/e2e-contracts"].map((dir) => path.join(REPO_ROOT, dir) + path.sep);
+const STACK_FRAME = /\(?((?:\/|[A-Za-z]:\\)[^()]+?):(\d+):\d+\)?$/;
+
+// Read synchronously, before the wrapper's first await: after it the stack
+// no longer reaches the caller.
+function auditOrigin(trigger: string): AuditOrigin {
+  for (const line of (new Error().stack ?? "").split("\n").slice(1)) {
+    const [, file, lineNumber] = STACK_FRAME.exec(line.trim()) ?? [];
+    if (!file || file === __filename) continue;
+    if (CALLER_DIRS.some((dir) => file.startsWith(dir))) {
+      return { trigger, at: `${path.relative(REPO_ROOT, file).split(path.sep).join("/")}:${lineNumber}` };
+    }
+  }
+  return { trigger, at: null };
+}
+
+function describeOrigin({ url, raisedBy }: (typeof reports)[number]) {
+  return `${url} (audited before ${raisedBy.trigger}${raisedBy.at ? ` at ${raisedBy.at}` : ""})`;
+}
+
+async function scan(page: Page, origin: AuditOrigin) {
   if (page.isClosed() || !/^https?:/.test(page.url())) return;
   const pending = pendingScans.get(page);
   if (pending) return pending;
-  const audit = scanPage(page);
+  const audit = scanPage(page, origin);
   pendingScans.set(page, audit);
   try {
     await audit;
@@ -56,7 +89,7 @@ async function settleTitle(page: Page) {
     .catch(() => undefined);
 }
 
-async function scanPage(page: Page) {
+async function scanPage(page: Page, origin: AuditOrigin) {
   const url = page.url();
   try {
     await page.waitForLoadState("domcontentloaded");
@@ -70,12 +103,12 @@ async function scanPage(page: Page) {
       (violation.impact === "serious" || violation.impact === "critical") &&
       !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
     );
-    if (violations.length) reports.push({ url, result });
+    if (violations.length) reports.push({ url, raisedBy: origin, result });
   } catch (error) {
     // A concurrent navigation invalidates axe's execution context. The next
     // settled interaction/teardown audits the destination again.
     if (page.isClosed() || page.url() !== url) return;
-    reports.push({ url, error: String(error) });
+    reports.push({ url, raisedBy: origin, error: String(error) });
   }
 }
 
@@ -93,7 +126,7 @@ function instrumentLocator(locator: Locator, page: Page): Locator {
         };
         // Scan BEFORE the next action, after the preceding assertions have
         // settled streaming content. Do not introduce sleeps or networkidle.
-        return locatorActions.has(String(key)) ? scan(page).then(invoke) : invoke();
+        return locatorActions.has(String(key)) ? scan(page, auditOrigin(String(key))).then(invoke) : invoke();
       };
     },
   });
@@ -108,7 +141,7 @@ function instrumentPage(page: Page) {
     Object.defineProperty(page, key, {
       configurable: true,
       value: async (...args: unknown[]) => {
-        await scan(page);
+        await scan(page, auditOrigin(key));
         const result = await Reflect.apply(navigate, page, args);
         // The next action or teardown checks the destination once the journey's
         // assertions have settled it, rather than auditing a Suspense placeholder.
@@ -118,7 +151,7 @@ function instrumentPage(page: Page) {
   }
   const close = page.close.bind(page);
   page.close = async (...args) => {
-    await scan(page);
+    await scan(page, auditOrigin("page close"));
     await close(...args);
     pages.delete(page);
   };
@@ -137,7 +170,8 @@ function instrumentContext(context: BrowserContext) {
   context.on("page", instrumentPage); // Includes popups and manually created pages.
   const close = context.close.bind(context);
   context.close = async (...args) => {
-    for (const page of context.pages()) await scan(page);
+    const origin = auditOrigin("context close");
+    for (const page of context.pages()) await scan(page, origin);
     await close(...args);
   };
 }
@@ -155,14 +189,17 @@ export const test = base.extend<{ accessibilityAudit: void }, { browser: Browser
   }, { scope: "worker" }],
   accessibilityAudit: [async ({}, use, testInfo) => {
     await use();
-    for (const page of pages) await scan(page);
+    for (const page of pages) await scan(page, { trigger: "teardown", at: null });
     const failures = reports.splice(0);
     if (failures.length) {
       await testInfo.attach("axe-report", {
         body: JSON.stringify(failures, null, 2),
         contentType: "application/json",
       });
-      expect(failures, "Serious/critical WCAG violations or axe errors; see axe-report attachment").toEqual([]);
+      expect(
+        failures,
+        `Serious/critical WCAG violations or axe errors; see axe-report attachment. Raised on: ${failures.map(describeOrigin).join("; ")}`,
+      ).toEqual([]);
     }
   }, { auto: true }],
 });

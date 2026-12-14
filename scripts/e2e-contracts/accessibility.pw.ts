@@ -85,3 +85,23 @@ test("axe audits a changed wizard step at the same URL", async ({ page }) => {
   await page.getByRole("link").click();
   await expect(page).toHaveURL("https://fixture.test/next");
 });
+
+// An audit raised as a `beforeAll` page closes is reported at the next test's
+// teardown, here a test that opens no page. The report must say where it was
+// raised, or it reads as a failure of that test (ALP-903). The reporter finds
+// the marked line below and requires the report to name it.
+test.describe("an audit raised in beforeAll", () => {
+  test.beforeAll(async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
+    await page.goto("https://fixture.test/bad");
+    await expect(page.getByRole("heading")).toHaveText("Ready");
+    await page.close(); // a11y-contract: beforeAll page close
+    await context.close();
+  });
+
+  test("names where it was raised when the first test opens no page", () => {
+    test.fail(true, "The beforeAll audit must be reported here, naming its page close");
+  });
+});
