@@ -9,7 +9,7 @@ import {
 
 // Does an admin page that rewrites its own address lose its page title while it
 // does (Sekreton ALP-903)? Flake invariant 9 in docs/E2E_PLAYWRIGHT.md said so,
-// from reading the code. This spec asks a browser.
+// from reading the code. This spec asks a browser, and the browser says yes.
 //
 // Booking Requests is the page with two such moves: opened from a link that
 // names no tab, its Approvals panel writes `?tab=approvals`, and once the
@@ -91,9 +91,14 @@ async function recordTitle(page: Page) {
     });
 
     // The Navigation API reports `history.replaceState` and `pushState` without
-    // this spec patching either, so the router runs unmodified.
+    // this spec patching either, so the router runs unmodified. The router also
+    // replaces the entry in place at hydration to store its own state; only a
+    // change of address is a move.
+    let lastHref = location.href;
     const navigation = (window as unknown as { navigation?: EventTarget }).navigation;
     navigation?.addEventListener("currententrychange", () => {
+      if (location.href === lastHref) return;
+      lastHref = location.href;
       record.addresses.push({ href: location.href, title: document.title.trim() });
     });
 
@@ -131,6 +136,11 @@ const COUNTS_WITH_WORK_ON_CHANGES_ONLY = {
 test("Booking Requests keeps its page title continuously when a bare link selects a tab", async ({
   page,
 }, testInfo) => {
+  // Reproduced on Next 16.5.0: five runs of five, every run blank after the
+  // `tab=approvals` move, four of five after the `tab=changes` move too
+  // (docs/E2E_PLAYWRIGHT.md, flake invariant 9). The fix that keeps the title
+  // removes this line; until then an unexpected pass fails the suite.
+  test.fail(true, "ALP-903: a soft navigation that rewrites the page's own address blanks its title");
   await recordTitle(page);
 
   await test.step("the recorder reports a title that is gone for less than a frame", async () => {
@@ -228,17 +238,18 @@ test("Booking Requests keeps its page title continuously when a bare link select
     `${origin}${changesHref}`,
   ]);
 
-  // The claim under test.
-  expect(
-    record.blanks,
-    "the page title went blank while the page rewrote its own address",
-  ).toEqual([]);
-
-  // Leave a settled page for the fixture's teardown audit (flake invariant 9).
+  // Leave a settled page for the fixture's teardown audit (flake invariant 9),
+  // before the claim, so the one assertion that fails is the claim itself.
   await expect(page).toHaveURL(adminUrlPattern(changesHref));
   await expect(page.locator("[data-route-loading]")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { level: 1, name: "Booking Requests" }),
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
+
+  // The claim under test.
+  expect(
+    record.blanks,
+    "the page title went blank while the page rewrote its own address",
+  ).toEqual([]);
 });
