@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved Sekreton ALP-903 plan: the probe reproduced the title blank, so the spec ships as an expected failure, flake invariant 9 records the result, and the accessibility report names where each audit was raised. No product file changes; the shared address writer waits for the lane. Two engineering details, not material: the spec states today's blank in its last assertion instead of a `test.fail` marker, so an unrelated failure cannot pass as the expected one, and `.sekreton/config.toml` names PostgreSQL's dependencies so the sandbox could install the database the probe ran against.
+- None — built to the approved Sekreton ALP-903 plan: the probe reproduced the title blank, so the spec asserts today's blank in its last assertion (the product fix flips it), flake invariant 9 records the result, and the accessibility report names where each audit was raised. No product file changes; the shared address writer waits for the lane. One fix the branch's CI needed, not material: adding the spec re-dealt the E2E shards and exposed an order dependence in `e2e/config-transfer.spec.ts`, which now proves recent sign-in before waiting for its export download (flake invariant 11).
 
 ## Concurrency And Lock Impact
 
