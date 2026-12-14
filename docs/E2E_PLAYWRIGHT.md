@@ -1377,7 +1377,12 @@ a synthetic toast straight after the fixture's look for movement, and keeps a
 control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
 does the same to the app's real toaster: without the hold 48 of 50 runs failed
 with the `color-contrast` report above, and with it 50 of 50 passed (14 Dec
-2026). @@STACK@@
+2026); a rerun on 15 Dec gave 50 of 50 failed and 50 of 50 passed. On a local
+stack the journey itself did not reproduce the CI failure: with the member's
+details reset before each run, so that every run raised "Details confirmed",
+`booking.spec.ts:59` (chromium, no retries) passed 36 of 36 without the hold
+and 36 of 36 with it. The race is real but rare on a quiet machine, which is
+why the contract suite forces it instead.
 
 ### What is deliberately NOT the fix
 
