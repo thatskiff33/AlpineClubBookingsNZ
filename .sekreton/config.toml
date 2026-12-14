@@ -1,7 +1,11 @@
 schema = 1
 
 [environment]
-# Align the image's dbus-x11 with its dbus libraries before apt resolves PostgreSQL.
+# `dbus-x11` is not here for itself: nothing in this repository uses it. The
+# base image carries an older libdbus than the package archive, and installing
+# `dbus-x11` upgrades it together with the rest of the dbus set. Declaring
+# `postgresql` here failed on that mismatch, so PostgreSQL is installed by
+# [setup] below instead, after this has put the dbus packages in line.
 packages = ["dbus-x11", "gh"]
 
 [setup]
