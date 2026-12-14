@@ -1,5 +1,5 @@
 import { expect, test } from "./helpers/accessibility";
-import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { getAdminPage } from "../src/lib/admin-hubs";
 
@@ -35,6 +35,12 @@ test("export → re-upload → dry-run → apply round trip", async ({ page }) =
   if (!(await siteContent.isChecked())) await siteContent.click();
   await expect(siteContent).toBeChecked();
 
+  // The export is a step-up route too, but waiting for a download is not an
+  // action, so the dialog handler above never runs while it waits: a stored
+  // sign-in older than five minutes left "Confirm it's you" open and the
+  // download never came (flake invariant 11). Prove first, as for a direct
+  // request.
+  await proveRecentAuth(page, E2E_ADMIN.email);
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /export bundle/i }).click();
   const download = await downloadPromise;
