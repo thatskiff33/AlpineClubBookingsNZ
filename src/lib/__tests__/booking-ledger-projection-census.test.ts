@@ -1456,6 +1456,21 @@ describe("a cancellation's restore is recognised by the one restore test, marked
     expect(restoreLineDrift({ ...restore, amountCents: 19_999 })).toEqual(["restore row holds 19999, line -20000"]);
   });
 
+  // Only the marker is unique, so a booking restored twice before 8 Jul 2026
+  // can hold two unmarked rows: each line is read against the row it posts.
+  it("two unmarked restores of one booking each back their own line", () => {
+    const subject = defect3791(8_000);
+    const unmarked = { description: RESTORE_DESCRIPTION, restoredFromBookingId: null };
+    const all = [...subject.credits.map((row) => (row.id === "c3" ? { ...row, ...unmarked } : row)), credit("c4", "CANCELLATION_REFUND", 3_000, unmarked)];
+    const ledger = new Ledger();
+    ledger.lines = [...(subject.lines as Line[])];
+    credits(ledger, all);
+    const restoreLines = ledger.lines.filter((line) => line.kind === "CREDIT_ISSUED" && line.anchorKind === "CANCELLATION");
+    expect(restoreLines.map((line) => line.amountCents).sort()).toEqual([-3_000, -8_000]);
+    const drift = evaluateBookingLedgerIdentities({ ...subject, lines: ledger.lines, credits: all }).integrity.filter((finding) => finding.kind === "SOURCE_DRIFT");
+    expect(drift).toEqual([]);
+  });
+
   it("ordinary credit minted from the same booking does not back a restore line", () => {
     expect(restoreLineDrift({ description: `Internet Banking payment credit for booking ${B}`, restoredFromBookingId: null })).toEqual(["a restore line with no restore row"]);
   });

@@ -120,7 +120,7 @@ export type CreditRestoreEvidence = {
  * Readers: `cancelledBookingKeptCreditCents` below, the booking ledger's credit
  * line shape (`booking-ledger-credit-posting.ts`), the cancellation settlement
  * breakdown (`payment-status-display.ts`), the booking-ledger census's restore
- * lookup (`cancellationRestoreFor` in
+ * lookup (`isCancellationRestoreFor` in
  * `booking-ledger-projection-census-classes.ts`), the organiser child-refund
  * audit (`organiser-child-refund-audit.ts`), and - as a query, through
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
@@ -129,9 +129,12 @@ export type CreditRestoreEvidence = {
  * member-money census of unrecorded credit rows (`classOf` in
  * `member-money/internal/credit-posting.ts`, #3879).
  *
- * A reader that still asks the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
+ * Readers that still ask the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
  * (`stripe-cash-refund-evidence.ts`), deliberately - see the stated limit there
- * for why moving it would move money.
+ * for why moving it would move money; and the Xero applied-credit guards
+ * (`xero-inbound/credit-note-repairs.ts`, `xero-applied-credit-ledger-state.ts`,
+ * `xero-cash-credit-slices.ts`, `xero-applied-credit-spent-outside-app.ts`),
+ * not yet checked against an unmarked restore (Sekreton ALP-916).
  */
 export function isCancellationCreditRestoreRow(row: CreditRestoreEvidence): boolean {
   // Present-or-absent, not `!== null`: a row read without the column selected

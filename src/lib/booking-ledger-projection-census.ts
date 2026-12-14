@@ -57,12 +57,12 @@ import {
   CAPTURE_KINDS,
   additionalComponents,
   cancelledOwedComponents,
-  cancellationRestoreFor,
   capturedComponents,
   changeFeeComponents,
   creditAppliedComponents,
   explainResidual,
   ibSettlementEvidence,
+  isCancellationRestoreFor,
   isCoverageName,
   isGroupSettlementOffLedger,
   liveOwedComponents,
@@ -639,7 +639,9 @@ function sourceDrift(row: BookingLedgerCensusRow, line: CensusLedgerLine, review
         return line.amountCents === keptCents - stayingFees ? null : `the CANCELLED event froze ${keptCents} kept, the fee line carries ${line.amountCents}`;
       }
       if (line.kind !== "CREDIT_ISSUED") return null;
-      const restore = cancellationRestoreFor(row);
+      // The row this line posts (`credit:<id>`): only the marker is unique, so
+      // a booking restored twice before 8 Jul 2026 can hold two unmarked rows.
+      const restore = row.credits.find((credit) => line.postingKey === creditKey(credit.id) && isCancellationRestoreFor(row, credit));
       if (!restore) return "a restore line with no restore row";
       return line.amountCents === -restore.amountCents ? null : `restore row holds ${restore.amountCents}, line ${line.amountCents}`;
     }
