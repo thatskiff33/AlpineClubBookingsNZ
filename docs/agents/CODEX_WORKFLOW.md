@@ -264,7 +264,8 @@ its claim to the merge, is in
 
 The PostgreSQL checks use setup's install and a fresh, loopback-only cluster
 that `scripts/ci/disposable-postgres.sh` starts and stops (its header covers
-root and tool discovery). A missing binary fails explicitly; unit-shard success is not database evidence. `kept-change-realdb` runs
+root and tool discovery). A missing binary fails explicitly; unit-shard
+success is not database evidence. `kept-change-realdb` runs
 `bash scripts/ci/kept-change-realdb.sh`: the kept-change, superseded-invoice
 carry, change-receipt, primary-invoice race and unpaid-edit change-fee (#4661)
 suites, serially, then `unexercisedRealdbFiles` on the Vitest report: every
