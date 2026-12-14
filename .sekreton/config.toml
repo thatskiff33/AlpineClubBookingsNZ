@@ -1,10 +1,26 @@
 schema = 1
 
-# `dbus-x11` is named so apt upgrades it with the rest: the sandbox image ships it
-# one patch behind the `dbus` packages it depends on, and apt then refuses to
-# pull in `postgresql`'s dependencies. On a healthy image it changes nothing.
+# PostgreSQL's dependencies are named one by one, with `dbus-x11`, because the
+# sandbox image ships `dbus-x11` one patch behind the `dbus` packages it depends
+# on. apt then treats the system as broken and installs only the packages it is
+# given, never their dependencies, so `postgresql` alone fails ("postgresql-16
+# ... is not going to be installed") and setup stops. Naming `dbus-x11` upgrades
+# it in the same step; naming `dbus-x11` alone is not enough once the image's
+# `dbus` packages are already upgraded. On a healthy image the extra names change
+# nothing. Trim back to `postgresql` and `gh` once the image is rebuilt.
 [environment]
-packages = ["postgresql", "gh", "dbus-x11"]
+packages = [
+  "postgresql",
+  "postgresql-16",
+  "postgresql-client-16",
+  "postgresql-client-common",
+  "postgresql-common",
+  "libpq5",
+  "libllvm17t64",
+  "libjson-perl",
+  "dbus-x11",
+  "gh",
+]
 
 [setup]
 run = '''
