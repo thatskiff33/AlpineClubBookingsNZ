@@ -103,8 +103,10 @@ the journey's assertions settle streaming content first; no fixed sleeps or
 finite CSS transitions and animations finish (capped at two seconds; infinite
 ones such as spinners are ignored), so a toast fading in or an overlay fading
 out is measured at its settled colours, and waits (with the same cap) for the
-`<title>` Next streams in after an in-app navigation. A toast can also *start*
-leaving during the scan; see [the toast exit rule](#13-a-toast-can-start-leaving-during-an-audit).
+`<title>` Next streams in after an in-app navigation. A toast can also start
+to fade after that wait, while axe is measuring, so for the length of each
+audit the fixture switches toast fades off
+([invariant 13](#13-a-toast-fades-on-its-own-clock-so-the-audit-holds-it-still-sekreton-alp-904)).
 The title wait cannot see a
 `router.refresh()` still on its way: if the title is present when the audit
 starts and the refresh then replaces it, axe reports `document-title`. A step
@@ -137,6 +139,13 @@ expected axe failures with attached reports.
 this contract test. CI does not run it, so run it locally before pushing any
 change to `e2e/helpers/accessibility.ts`, its allowlist or the Playwright
 config: without it, broken instrumentation would leave the journeys green.
+
+`toast-audit.pw.ts` in the same suite mounts the app's real toaster on a local
+Vite page and raises or dismisses a toast at the moment the audit has finished
+waiting for movement. Run the suite before changing how the fixture handles
+toasts, `src/components/ui/sonner.tsx` or the `sonner` version. CI does not
+run it; `src/components/ui/__tests__/e2e-toast-selector.test.tsx` is the CI
+guard for the two facts about the library the fixture relies on.
 
 The dialog-viewport spec (#4967) is different. It starts a local Vite server on
 127.0.0.1 and mounts the real shared dialog, confirmation, `Select` and command
@@ -1313,15 +1322,62 @@ is the refresh overlapping the scan.
   page retries the wait, and still asserts that confirming with the passkey
   is what lets the officer through.
 
-### 13. A toast can start leaving during an audit
+### 13. A toast fades on its own clock, so the audit holds it still (Sekreton ALP-904)
 
-Do not wait for a success message to disappear before the next action. On
-`/book`, axe reported 3.96:1 for “Details confirmed” while Sonner was removing
-it. The settled light-theme text (`#166534` on `#dcfce7`) measures 6.49:1.
-Checking for a leaving toast before axe starts still races its dismissal timer.
-During each audit the shared fixture makes a removed Sonner toast jump to the
-end of its exit instead of fading through intermediate colours. Its dismissal
-time is unchanged, and visible toasts are still audited for contrast.
+A toast does not wait for the spec. It fades in when the response it reports
+lands, fades out four seconds later, and fades when a newer toast covers it.
+In CI run 49077925161 (chromium, 13 Dec 2026) `e2e/booking.spec.ts` "member
+books a bed through /book and the booking owes payment" failed its audit of
+`/book` and passed on its retry: axe reported `color-contrast` on the "Details
+confirmed" toast at 3.96:1, `#43865c` on `#e1fae9`, and the toast carried
+`data-removed="true"`.
+
+Those are not the toast's colours. The settled success toast is `#166534` on
+`#dcfce7`, 6.49:1, and every rich-colour toast clears 4.5:1 in both themes
+(measured in Chromium on the app's toaster with `globals.css`, 14 Dec 2026):
+
+| Toast | Light theme | Dark theme |
+| --- | --- | --- |
+| Success | 6.49:1 | 7.59:1 |
+| Error | 6.80:1 | 7.09:1 |
+| Warning | 6.38:1 | 7.48:1 |
+| Info | 7.15:1 | 7.37:1 |
+
+`#43865c` is what axe reports for the success title when the toast is at about
+0.78 opacity: axe read it part-way through its exit fade. The fixture's wait
+for running animations (`settleAnimations`) cannot prevent that. It waits for
+what is moving when it looks, and this fade began after it looked. A check for
+leaving toasts before the scan has the same gap, and a helper that waits for
+its own toast to go covers only that helper and adds four seconds to each call.
+
+So the fixture holds toasts still while it audits. `analyzeSettledPage` in
+`e2e/helpers/accessibility.ts` adds a stylesheet for the length of the audit
+that sets `transition: none` and `animation: none` on each toast
+(`TOAST_SELECTOR`, `[data-sonner-toast]`) and its direct children, the rule
+the toast library itself applies under `prefers-reduced-motion`. A toast that
+arrives during the audit shows its settled colours at once and is audited; one
+that leaves or is covered is invisible at once, and axe skips it. The library
+unmounts a toast on a timer, not when its fade ends, so the toast stays on the
+page exactly as long as before. A settled toast with unreadable text still
+fails the audit.
+
+For a spec this means:
+
+- Do not wait for a toast to leave before the next action, and do not add a
+  wait or a retry for a contrast failure on a toast. With the hold in place
+  such a report is the toast's own colours: fix the pair it uses, in
+  `src/components/ui/sonner.tsx`.
+- Only toasts are held. Any other element that starts to fade on a timer of
+  its own, after the fixture has looked for movement, can still be measured
+  mid-fade.
+
+The proof is in the fixture's contract suite (`pnpm run test:e2e:a11y-fixture`,
+which CI does not run). `accessibility.pw.ts` starts each of the three fades on
+a synthetic toast straight after the fixture's look for movement, and keeps a
+control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
+does the same to the app's real toaster: without the hold 48 of 50 runs failed
+with the `color-contrast` report above, and with it 50 of 50 passed (14 Dec
+2026). @@STACK@@
 
 ### What is deliberately NOT the fix
 
