@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None — built to the approved plan for Sekreton ALP-905: no table, column, money path, provider call or invariant is added or changed, and nothing goes beyond reading workflow state and runs for the status board. Differences of detail (test responses built in the test file, the "no completed scheduled run found" wording, and the coordination guide's word ceiling) are listed in the description.
+- None — built to the approved plan for Sekreton ALP-905: no table, column, money path, provider call or invariant is added or changed, and nothing goes beyond reading workflow state and runs for the status board. Differences of detail are listed in the description: the overdue limit is the interval plus a late-start allowance of at least a day, where the plan said twice the interval (the same 48 hours for a nightly and 14 days for a weekly; 25 and 30 hours for the hourly and six-hourly schedules, where the plan's 2 and 12 would warn every day); test responses are built in the test file; the wording is "no completed scheduled run found"; the coordination guide's word ceiling rises; and the Sekreton sandbox's package list names the packages apt needs.
 
 ## Concurrency And Lock Impact
 
