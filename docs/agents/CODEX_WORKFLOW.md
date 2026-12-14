@@ -250,15 +250,11 @@ contracts, and records the relevant PR numbers in the PR lock-impact section.
 ## Sekreton sandbox checks
 
 The isolated Sekreton sandbox uses [`.sekreton/config.toml`](../../.sekreton/config.toml)
-for setup and its pre-ship checks. Setup sets the git identity and commit
-hook first, so no later failure leaves a sandbox committing under another
-identity. It then installs PostgreSQL with `apt-get` when the image lacks it
-(lists refreshed first, no prompts); a failed install stops setup with a
-message. It reads the Node version from `.nvmrc` and pnpm spec from
-`package.json`, installs frozen dependencies, and generates Prisma with a
-placeholder database URL. A failed Node download stops setup before
-extraction. The provider must put `SETUP_TOOL_DIR/bin` on `PATH`; the fallback
-archive targets Linux x86-64.
+for setup and its pre-ship checks. Setup installs PostgreSQL if absent, reads
+Node's version from `.nvmrc` and pnpm's from `package.json`, installs frozen
+dependencies, and generates Prisma with a placeholder database URL. A failed
+Node download stops setup before extraction. The provider must put
+`SETUP_TOOL_DIR/bin` on `PATH`; the fallback archive targets Linux x86-64.
 
 The orchestrator remains responsible for local validation in `AGENTS.md`;
 PR CI owns the full unit suite, build,
@@ -266,11 +262,9 @@ migration and E2E gates before merge. What a Sekreton lane owns on GitHub, from
 its claim to the merge, is in
 [`COORDINATION.md`](COORDINATION.md#lanes-and-assignments) (#4392).
 
-The PostgreSQL checks use the PostgreSQL that setup installs (not a declared
-package; `dbus-x11` is declared so apt can resolve it) and a fresh,
-loopback-only cluster that `scripts/ci/disposable-postgres.sh` starts and stops
-(its header covers root and tool discovery). A missing binary fails explicitly;
-unit-shard success is not database evidence. `kept-change-realdb` runs
+The PostgreSQL checks use setup's install and a fresh, loopback-only cluster
+that `scripts/ci/disposable-postgres.sh` starts and stops (its header covers
+root and tool discovery). A missing binary fails explicitly; unit-shard success is not database evidence. `kept-change-realdb` runs
 `bash scripts/ci/kept-change-realdb.sh`: the kept-change, superseded-invoice
 carry, change-receipt, primary-invoice race and unpaid-edit change-fee (#4661)
 suites, serially, then `unexercisedRealdbFiles` on the Vitest report: every
