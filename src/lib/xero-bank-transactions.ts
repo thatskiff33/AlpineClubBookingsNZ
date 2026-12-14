@@ -1,6 +1,6 @@
 /**
  * THE ONE XERO WRAPPER FOR SPEND MONEY, RECEIVE MONEY AND BANK TRANSFERS, AND
- * THE ONE READER OF ANY BANK TRANSACTION (#4997, PR 1 of 2; `INV-SSOT-001`).
+ * THE BANK-TRANSACTION READER (#4997, PR 1 of 2; `INV-SSOT-001`).
  *
  * A Spend Money or Receive Money bank transaction coded to an account, and a
  * transfer between two of the organisation's bank accounts. The Stripe fee
@@ -10,6 +10,11 @@
  * transaction, is created and checked in `xero-own-money-overpayment.ts`, but
  * reads Xero through this module too (`findXeroBankTransactionsByReference`,
  * `readXeroBankTransactionById`), so one module decodes a bank transaction.
+ * One older read remains outside: the cash-credit refresh's reconciliation
+ * check (`readBankTransactionReconciled` in `xero-cash-credits.ts`) reads only
+ * status and `isReconciled`, without the transient breaker, and treats a 404
+ * as an error; moving it here would change those answers, so it is left for
+ * its own change.
  *
  * Every call goes through `callXeroApi`, so the environment write gate, the
  * metered usage row and `withXeroRetry` apply. Nothing here runs inside a

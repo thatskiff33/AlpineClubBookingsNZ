@@ -71,6 +71,15 @@ export interface VerifiedHandMadeRefundNote {
 }
 
 /**
+ * The credit note number an officer offered, kept as typed, or undefined when
+ * the box was left blank or holds nothing but spaces. The one rule for "no
+ * number" on both doors that take one (the refund list's answer and Resolve).
+ */
+export function offeredHandMadeNoteNumber(raw: string | undefined): string | undefined {
+  return raw?.trim() ? raw : undefined;
+}
+
+/**
  * The answer as the completion route receives it: raise a fresh credit note,
  * or the number of the note the treasurer already made in Xero (checked
  * against Xero before anything is written, `prepareBankRefundVoidAnswer`).
@@ -82,7 +91,7 @@ export const bankRefundVoidAnswerBodySchema = z.discriminatedUnion("answer", [
   z.object({ answer: z.literal("fresh-note") }).strict(),
   z.object({
     answer: z.literal("recorded-in-xero"),
-    creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).refine((number) => number.trim().length > 0),
+    creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).refine((number) => offeredHandMadeNoteNumber(number) !== undefined),
   }).strict(),
 ]);
 
@@ -112,6 +121,21 @@ function handMadeNoteNumberWhere(number: string): string {
       error.code === "edge-space" ? "The credit note number starts or ends with a space. Remove it and try again." : invalid,
       400,
     );
+  }
+}
+
+/**
+ * The 400 wording for a typed number Xero cannot be asked for exactly, or null
+ * when it can: the same refusal `verifyHandMadeRefundNote` gives, for a door
+ * that must answer before it reaches Xero (an already-resolved row).
+ */
+export function handMadeNoteNumberRefusal(number: string): string | null {
+  try {
+    handMadeNoteNumberWhere(number);
+    return null;
+  } catch (error) {
+    if (error instanceof ManualBookingPaymentError) return error.message;
+    throw error;
   }
 }
 

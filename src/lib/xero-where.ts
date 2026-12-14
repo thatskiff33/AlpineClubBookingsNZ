@@ -12,7 +12,7 @@
  * is told why, and says so in its own words.
  *
  * Every exact-reference and credit-note-number lookup builds its clause here;
- * `xero-where-census.test.ts` fails on one written by hand.
+ * `xero-where-census.test.ts` fails on one written by hand under `src/lib`.
  */
 const UNSAFE = /["\\\u0000-\u001f\u007f]/;
 

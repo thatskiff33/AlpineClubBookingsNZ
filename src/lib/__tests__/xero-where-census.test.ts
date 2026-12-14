@@ -37,8 +37,13 @@ const INVENTORY: ReadonlyArray<readonly [path: string, clause: string]> = [
   ["src/lib/xero-sync-now.ts", 'Contact.ContactID==Guid("${contactId}")'],
 ];
 
-/** `Field=="` or `Field==Guid("`, where the field is a name or an interpolation, anywhere in the text. */
-const QUOTED_EQUALITY = /(?:[\w.]+|\$\{[^}]+\})\s*==\s*(?:"|Guid\(")/;
+/**
+ * `Field=="`, `Field==Guid("` or `Field==${…}`, where the field is a name or
+ * an interpolation, anywhere in the text. An interpolated right side is a
+ * clause whose quotes come from elsewhere (`JSON.stringify`, a quote held in a
+ * variable), so it is flagged as well.
+ */
+const QUOTED_EQUALITY = /(?:[\w.]+|\$\{[^}]+\})\s*==\s*(?:"|Guid\("|\$\{)/;
 
 interface Clause { clause: string; line: number }
 
@@ -81,6 +86,8 @@ it("reads a hand-built clause out of a string, a template and a concatenation, a
     `const joined = 'CreditNoteNumber' + '==' + '"' + sample + '"';`,
     'const compound = `Date >= DateTime(2026,7,1) AND Reference=="${sample}"`;',
     'const bracketed = `(Status=="AUTHORISED" or Reference == "${sample}")`;',
+    "const stringified = `Reference==${JSON.stringify(sample)}`;",
+    "const quoted = 'Reference==' + quote + sample + quote;",
     '// Reference=="a comment"',
     'const compared = reference === "value" || reference == "value";',
     "const bound = `Date >= DateTime(${year},${month},1)`;",
@@ -92,6 +99,8 @@ it("reads a hand-built clause out of a string, a template and a concatenation, a
     { clause: 'CreditNoteNumber=="${sample}"', line: 3 },
     { clause: 'Date >= DateTime(2026,7,1) AND Reference=="${sample}"', line: 4 },
     { clause: '(Status=="AUTHORISED" or Reference == "${sample}")', line: 5 },
+    { clause: "Reference==${JSON.stringify(sample)}", line: 6 },
+    { clause: "Reference==${quote}${sample}${quote}", line: 7 },
   ]);
 });
 
