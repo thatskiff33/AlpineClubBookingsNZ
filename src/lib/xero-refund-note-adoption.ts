@@ -1,13 +1,17 @@
-// #4279, #5310: a refund note becomes the payment's one canonical refund note
-// (`Payment.xeroRefundCreditNoteId`) only under the Payment row, in the
-// transaction that asks whether it still may (`adoptCanonicalRefundNote`).
+// #4279, #5310: `adoptCanonicalRefundNote` makes a refund note the payment's
+// one canonical refund note (`Payment.xeroRefundCreditNoteId`) under the
+// Payment row, in the transaction that asks whether it still may.
 // Two writers already hold that row for a claim of their own: the create's
 // record (`recordCreatedRefundNote`) and a refund-note repair's completion
 // (`completeXeroSyncOperation` carrying `canonicalRefundNote`, in the
 // Payment-first transaction `completeUnderPaymentRows`). The two that find a
 // note already recorded and hold nothing (the create builder's existing-note
 // branch, the inbound credit-note sync) take the row through
-// `adoptExistingRefundNote` (`xero-existing-refund-note.ts`).
+// `adoptExistingRefundNote` (`xero-existing-refund-note.ts`). Not yet all
+// writers: the enqueue's already-linked repoint (`xero-operation-outbox.ts`)
+// and the booking repair's local field repair
+// (`applyLocalRefundCreditNoteFieldRepair`, `xero-booking-repair-passes.ts`)
+// still write the pointer outside this; queued as Sekreton ALP-917.
 // The eligibility rule itself stays in `xero-refund-note-status.ts`.
 import type { Prisma } from "@prisma/client";
 import { mayRecordAsCanonicalRefundNote } from "@/lib/xero-refund-note-status";
