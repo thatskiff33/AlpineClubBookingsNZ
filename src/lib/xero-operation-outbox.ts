@@ -8,11 +8,7 @@ import logger from "@/lib/logger";
 import { createXeroMembershipCancellationCreditNote, syncXeroMembershipCancellationContact } from "@/lib/membership-cancellation-xero";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
-import {
-  cardRefundNoteRowsWhere,
-  paidAnotherWayCloseNoteRowsWhere,
-  readPaidAnotherWayCloseShare,
-} from "@/lib/card-refund-paid-another-way-cash";
+import { cardRefundNoteRowsWhere, paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
@@ -75,7 +71,8 @@ import { createXeroSupplementaryInvoice } from "@/lib/xero-supplementary-invoice
 import { createXeroKeptLateCaptureInvoice } from "@/lib/xero-kept-late-capture-invoice";
 import { createXeroCardRefundReversalInvoice } from "@/lib/xero-card-refund-reversal-invoice";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
-import { isStripeXeroPostingPayload, runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
+import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
+import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
 import { outboxScanSpacesWaitingReceipts } from "@/lib/additional-capture-receipt-gate";
 import { scanSpacesRefundNotesAwaitingResolve } from "@/lib/xero-refund-note-in-flight";
