@@ -1,0 +1,349 @@
+/**
+ * Real-PostgreSQL proof of the interim Stripe fee and payout poster (#4997
+ * PR 2): Stripe evidence stored by M8's real sweep (served by `StripeFake`),
+ * queued by the real enqueue pass, and sent by the real Xero outbox to
+ * `XeroFake` through the app's own client. No live Stripe or Xero call is made;
+ * the behaviour is proven on these stand-ins only, until the owner's sandbox
+ * capture (docs/TESTING.md) pins Xero's own shapes.
+ *
+ *  1. Each fee (a member's, one on a payment the app did not create, a
+ *     stand-alone Stripe fee) posts one Spend Money and the payout one transfer,
+ *     each referenced by Stripe's id and date; a dispute's fee and evidence
+ *     before the start date post nothing; a second pass or worker adds nothing.
+ *  2. Two enqueue passes racing queue each fact once.
+ *  3. A locked period: the fee is re-dated to the first open day with the
+ *     Stripe date in its reference; the payout is held with no Xero call, Retry
+ *     while locked sends nothing, and Retry after unlocking sends it once on its
+ *     own date.
+ *  4. The lock moved after the cached check: one refusal, a forced re-read, one
+ *     re-dated fee.
+ *  5. A reply lost after Xero applied the write, past Xero's key window: Retry
+ *     adopts the document by its exact reference and sends nothing more.
+ *  6. A payout failed before its transfer is cancelled with no return; one
+ *     failed after its transfer gets exactly one return.
+ *  7. Input GST from Stripe's tax component when the club chose it.
+ *  8. Switching off cancels a queued posting before it sends.
+ *
+ * Ordinary Vitest runs skip the file. Sekreton's `kept-change-realdb` check
+ * runs it against a disposable loopback PostgreSQL; it cleans its own rows.
+ */
+import type { PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { XeroClient } from "xero-node";
+import { StripeFake } from "@/test/providers/stripe-fake";
+import { stripeTransport } from "@/test/providers/stripe-transport";
+import { XeroFake } from "@/test/providers/xero-fake";
+import { xeroTransport } from "@/test/providers/xero-transport";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
+  xeroDailyBudgetAllowsDeferrableCall: async () => true,
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const P = "race-4997-";
+const NOW = new Date("2026-07-01T00:00:00.000Z");
+// The frozen instant is noon on 1 July in New Zealand; the fake's payouts arrive two UTC days after they are made.
+const TODAY = "2026-07-01";
+const ARRIVAL = "2026-07-03";
+const STRIPE_BANK = "606";
+const PAYOUT_BANK = "090";
+const FEES = "404";
+const TENANT = "test-tenant";
+
+let prisma: PrismaClient;
+let sweep: typeof import("@/lib/stripe-balance-evidence-sync");
+let poster: typeof import("@/lib/xero-stripe-provider-postings");
+let outbox: typeof import("@/lib/xero-operation-outbox");
+let retry: typeof import("@/lib/xero-operation-retry");
+let organisation: typeof import("@/lib/xero-organisation");
+let taxRates: typeof import("@/lib/xero-tax-rates");
+let bank: typeof import("@/lib/xero-bank-transactions");
+let stripeOverride: typeof import("@/lib/stripe-test-client-override");
+let xeroOverride: typeof import("@/lib/xero-test-client-override");
+let resetRateLimits: () => void;
+let role: SuiteEnvironmentRoleDeclaration | undefined;
+
+(RUN ? describe : describe.skip)("the Stripe fee and payout poster, against PostgreSQL and the Xero fake (#4997)", { timeout: 60_000 }, () => {
+  let stripe: StripeFake;
+  let xero: XeroFake;
+  let session: ReturnType<typeof xeroTransport>;
+  let contactId: string;
+
+  const ours = { id: { startsWith: P } };
+  const postingOperations = { localModel: "StripeXeroPosting" };
+
+  async function clean(): Promise<void> {
+    await prisma.xeroObjectLink.deleteMany({ where: postingOperations });
+    await prisma.xeroSyncOperation.deleteMany({ where: postingOperations });
+    await prisma.stripeXeroPosting.deleteMany({ where: { stripeId: { startsWith: P } } });
+    await prisma.stripeXeroPostingSettings.deleteMany({});
+    await prisma.stripeProviderPostingSettings.deleteMany({});
+    await prisma.stripeBalanceTransactionEvidence.deleteMany({ where: ours });
+    await prisma.stripePayout.deleteMany({ where: ours });
+    await prisma.unrecognisedStripePayment.deleteMany({ where: { stripePaymentIntentId: { startsWith: P } } });
+    await prisma.xeroAccountMapping.deleteMany({ where: { key: { in: ["stripeFees", "memberReceiptsBankAccount"] } } });
+    await prisma.xeroTaxCategoryMapping.deleteMany({});
+    await prisma.xeroConnection.deleteMany({});
+  }
+
+  async function seed(postFrom = TODAY): Promise<void> {
+    await clean();
+    contactId = xero.createContact(`${P}contact`, "Stripe").contactID;
+    await prisma.xeroAccountMapping.createMany({ data: [{ key: "stripeFees", code: FEES }, { key: "memberReceiptsBankAccount", code: PAYOUT_BANK }] });
+    await prisma.xeroConnection.create({ data: { id: "default", tenantId: TENANT, expiresAt: new Date(NOW.getTime() + 86_400_000) } });
+    await prisma.xeroTaxCategoryMapping.createMany({ data: [
+      { category: "EXEMPT", taxType: "NONE", xeroTenantId: TENANT },
+      { category: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", xeroTenantId: TENANT },
+    ] });
+    await prisma.stripeXeroPostingSettings.create({ data: { id: "default", enabled: true, postFrom: new Date(`${postFrom}T00:00:00.000Z`), stripeContactId: contactId } });
+  }
+
+  const evidence = () => sweep.syncStripeBalanceEvidence({ now: NOW, since: new Date(NOW.getTime() - 2 * 86_400_000) });
+  /** One pass of the real outbox, as the cron's kick runs it. */
+  const send = () => outbox.processQueuedXeroOutboxOperations({ limit: 50 });
+  const operationOf = async (stripeId: string) => {
+    const posting = await prisma.stripeXeroPosting.findFirstOrThrow({ where: { stripeId } });
+    return prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: posting.operationId } });
+  };
+  const spends = () => xero.snapshot().spendReceiveTransactions;
+  const transfers = () => xero.snapshot().bankTransfers;
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "Stripe fee and payout poster");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    ({ prisma } = (await import("@/lib/prisma")) as unknown as { prisma: PrismaClient });
+    const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    sweep = await import("@/lib/stripe-balance-evidence-sync");
+    poster = await import("@/lib/xero-stripe-provider-postings");
+    outbox = await import("@/lib/xero-operation-outbox");
+    retry = await import("@/lib/xero-operation-retry");
+    organisation = await import("@/lib/xero-organisation");
+    taxRates = await import("@/lib/xero-tax-rates");
+    bank = await import("@/lib/xero-bank-transactions");
+    stripeOverride = await import("@/lib/stripe-test-client-override");
+    xeroOverride = await import("@/lib/xero-test-client-override");
+    ({ resetXeroRateLimitStateForTests: resetRateLimits } = await import("@/lib/xero-api-client"));
+  }, 60_000);
+
+  beforeEach(async () => {
+    stripe = new StripeFake(P);
+    stripeOverride.setStripeClientForTests(stripeTransport(stripe).client);
+    xero = new XeroFake(P);
+    session = xeroTransport(xero);
+    xeroOverride.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
+    organisation.resetXeroLockDatesCacheForTests();
+    taxRates.resetXeroTaxRatesCacheForTests();
+    await seed();
+  }, 60_000);
+
+  afterEach(() => {
+    stripeOverride.resetStripeClientForTests();
+    xeroOverride.resetXeroClientForTests();
+    resetRateLimits();
+  });
+
+  afterAll(async () => {
+    try {
+      if (prisma) await clean();
+    } finally {
+      role?.restore();
+    }
+  }, 60_000);
+
+  it("posts each fee and the payout once, referenced by Stripe's id and date; a dispute and a second pass add nothing", async () => {
+    const member = stripe.createIntent("member", "member-a", 20_000);
+    stripe.capture("member-capture", member.id, 20_000);
+    const stranger = stripe.createIntent("stranger", "nobody", 3_000);
+    stripe.capture("stranger-capture", stranger.id, 3_000);
+    const standAlone = stripe.stripeFee(500);
+    stripe.dispute(member.id, 2_000);
+    const payout = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(payout.id, "paid");
+    await evidence();
+    await prisma.unrecognisedStripePayment.create({ data: { stripePaymentIntentId: stranger.id, amountCents: 3_000, currency: "nzd", stripeCreatedAt: NOW, stripeEventId: `${P}event` } });
+
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ outcome: "queued", queued: { fees: 3, payouts: 1, payoutReturns: 0 } });
+    await send();
+
+    const memberTxn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge", paymentIntentId: member.id } });
+    const strangerTxn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge", paymentIntentId: stranger.id } });
+    expect(spends().map((t) => [t.type, t.reference, t.totalCents, t.date, t.bankAccountCode, t.contactID]).sort()).toEqual([
+      ["SPEND", `${memberTxn.id} ${TODAY}`, 656, TODAY, STRIPE_BANK, contactId],
+      ["SPEND", `${standAlone.id} ${TODAY}`, 500, TODAY, STRIPE_BANK, contactId],
+      ["SPEND", `${strangerTxn.id} ${TODAY}`, strangerTxn.feeCents, TODAY, STRIPE_BANK, contactId],
+    ].sort());
+    // The whole payout, from the Stripe account to the bank, on Stripe's arrival date.
+    expect(transfers()).toEqual([expect.objectContaining({
+      fromBankAccountCode: STRIPE_BANK, toBankAccountCode: PAYOUT_BANK, amountCents: payout.amount, date: ARRIVAL, reference: `${payout.id} ${ARRIVAL}`,
+    })]);
+    const link = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localModel: "StripeXeroPosting", role: "STRIPE_PAYOUT_TRANSFER" } });
+    expect(link.metadata).toMatchObject({ stripeId: payout.id, stripeDate: ARRIVAL, documentDate: ARRIVAL, amountCents: payout.amount });
+
+    // A second pass and a second worker create nothing.
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 0 } });
+    await send();
+    expect(spends()).toHaveLength(3);
+    expect(transfers()).toHaveLength(1);
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(4);
+  });
+
+  it("queues each fact once when two enqueue passes race", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 8_000);
+    stripe.capture("capture", intent.id, 8_000);
+    const payout = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(payout.id, "paid");
+    await evidence();
+    const [first, second] = await Promise.all([poster.enqueueStripeXeroPostings(), poster.enqueueStripeXeroPostings()]);
+    const queued = (run: typeof first) => (run.outcome === "queued" ? run.queued.fees + run.queued.payouts : 0);
+    expect(queued(first) + queued(second)).toBe(2);
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(2);
+    expect(await prisma.xeroSyncOperation.count({ where: postingOperations })).toBe(2);
+  });
+
+  it("re-dates a locked fee to the first open day and holds a locked payout until Retry finds the period open", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 20_000);
+    stripe.capture("capture", intent.id, 20_000);
+    const payout = stripe.payout("payout", { automatic: true });
+    stripe.settlePayout(payout.id, "paid");
+    await evidence();
+    xero.setLockDate("2026-07-04");
+    const transferCalls = vi.spyOn(session.xero.accountingApi, "createBankTransfer");
+
+    await poster.enqueueStripeXeroPostings();
+    await send();
+
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(spends()).toEqual([expect.objectContaining({ date: "2026-07-05", reference: `${txn.id} ${TODAY}`, totalCents: 656 })]);
+    const feeLink = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localModel: "StripeXeroPosting", role: "STRIPE_FEE_SPEND_MONEY" } });
+    expect(feeLink.metadata).toMatchObject({ stripeDate: TODAY, documentDate: "2026-07-05", redated: true, lockDay: "2026-07-04" });
+    const [fromXero] = await bank.findXeroSpendReceiveByReference(`${txn.id} ${TODAY}`, { workflow: "test" });
+    expect(fromXero).toMatchObject({ date: "2026-07-05" });
+
+    // The payout reached Xero not at all: no transfer was even asked for.
+    expect(transferCalls).not.toHaveBeenCalled();
+    expect(transfers()).toEqual([]);
+    const held = await operationOf(payout.id);
+    expect(held).toMatchObject({ status: "FAILED", lastErrorCode: "XERO_PERIOD_LOCKED" });
+    expect(held.lastErrorMessage).toContain("Period locked");
+
+    // Retry while still locked: held again, still no call that creates anything.
+    await retry.retryXeroSyncOperation(held.id, CLUB_FORMAT_TEST);
+    await send();
+    expect(await operationOf(payout.id)).toMatchObject({ status: "FAILED", lastErrorCode: "XERO_PERIOD_LOCKED" });
+    expect(transferCalls).not.toHaveBeenCalled();
+
+    // Unlocked in Xero (the five-minute cache is still warm): Retry sends it once, on its own date.
+    xero.setLockDate("2026-06-30");
+    await retry.retryXeroSyncOperation(held.id, CLUB_FORMAT_TEST);
+    await send();
+    expect(await operationOf(payout.id)).toMatchObject({ status: "SUCCEEDED" });
+    expect(transfers()).toEqual([expect.objectContaining({ date: ARRIVAL, reference: `${payout.id} ${ARRIVAL}` })]);
+  });
+
+  it("re-dates a fee once after Xero refuses a lock its cached read did not see", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    await organisation.getXeroLockDates(); // cached: no lock
+    xero.setLockDate(TODAY);
+
+    await poster.enqueueStripeXeroPostings();
+    await send();
+
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(spends()).toEqual([expect.objectContaining({ date: "2026-07-02", reference: `${txn.id} ${TODAY}` })]);
+    expect(await operationOf(txn.id)).toMatchObject({ status: "SUCCEEDED", requestPayload: { queueType: "STRIPE_FEE_POSTING", sentDocumentDate: "2026-07-02" } });
+  });
+
+  it("adopts a fee Xero created when its reply was lost past the key window, and sends nothing more", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    session.failAfterApply("createBankTransactions", { transportError: "ECONNRESET" });
+    await send();
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(await operationOf(txn.id)).toMatchObject({ status: "FAILED" });
+    expect(spends()).toHaveLength(1);
+
+    xero.expireIdempotencyKeys();
+    await retry.retryXeroSyncOperation((await operationOf(txn.id)).id, CLUB_FORMAT_TEST);
+    await send();
+
+    expect(spends()).toHaveLength(1);
+    const operation = await operationOf(txn.id);
+    expect(operation).toMatchObject({ status: "SUCCEEDED", xeroObjectId: spends()[0]!.bankTransactionID });
+    expect(operation.responsePayload).toMatchObject({ adopted: true });
+  });
+
+  it("cancels a payout Stripe failed before its transfer, and returns one failed after it exactly once", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    const early = stripe.payout("early", { automatic: false, amount: 1_000 });
+    const sent = stripe.payout("sent", { automatic: true });
+    stripe.settlePayout(early.id, "paid");
+    stripe.settlePayout(sent.id, "paid");
+    await evidence();
+    // A manual payout is never posted, so mark the early one automatic in the stored head to reach the failure path.
+    await prisma.stripePayout.update({ where: { id: early.id }, data: { automatic: true } });
+    await poster.enqueueStripeXeroPostings();
+    stripe.failPayout(early.id);
+    await evidence();
+    await send();
+    expect(await operationOf(early.id)).toMatchObject({ status: "CANCELLED", lastErrorCode: "PAYOUT_FAILED_BEFORE_SEND" });
+    expect(transfers().map((t) => t.reference)).toEqual([`${sent.id} ${ARRIVAL}`]);
+
+    const returned = stripe.failPayout(sent.id);
+    await evidence();
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { payoutReturns: 1 } });
+    await send();
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { payoutReturns: 0 } });
+    await send();
+    expect(transfers()).toHaveLength(2);
+    expect(transfers()[1]).toMatchObject({ fromBankAccountCode: PAYOUT_BANK, toBankAccountCode: STRIPE_BANK, amountCents: sent.amount, reference: `${returned.id} ${TODAY}` });
+    // The early payout's transfer was never made, so it gets no return.
+    expect(await prisma.stripeXeroPosting.count({ where: { kind: "PAYOUT_RETURN", payoutId: early.id } })).toBe(0);
+  });
+
+  it("claims Stripe's tax component as input GST when the club chose it", async () => {
+    await prisma.stripeProviderPostingSettings.create({ data: { id: "default", enabled: false, feeTaxTreatment: "INPUT_GST" } });
+    const intent = stripe.createIntent("intent", "member-a", 20_000);
+    stripe.capture("capture", intent.id, 20_000);
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    await send();
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    const [document] = await bank.findXeroSpendReceiveByReference(`${txn.id} ${TODAY}`, { workflow: "test" });
+    expect(document).toMatchObject({ totalCents: 656, totalTaxCents: 86 });
+    const link = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localModel: "StripeXeroPosting" } });
+    expect(link.metadata).toMatchObject({ taxCategory: "SALES_TAX_ON_EXPENSES", taxType: "INPUT2", taxAmountCents: 86, claimsInputGst: true });
+  });
+
+  it("cancels a queued posting when the poster is switched off, and never posts evidence before the start date", async () => {
+    const intent = stripe.createIntent("intent", "member-a", 10_000);
+    stripe.capture("capture", intent.id, 10_000);
+    await evidence();
+    await poster.enqueueStripeXeroPostings();
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: false } });
+    await send();
+    const txn = await prisma.stripeBalanceTransactionEvidence.findFirstOrThrow({ where: { ...ours, type: "charge" } });
+    expect(await operationOf(txn.id)).toMatchObject({ status: "CANCELLED", lastErrorCode: "POSTING_SWITCHED_OFF" });
+    expect(spends()).toEqual([]);
+    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "disabled" });
+
+    // Switched on again from the next day: the earlier fee is history, and nothing new posts.
+    await prisma.stripeXeroPostingSettings.update({ where: { id: "default" }, data: { enabled: true, postFrom: new Date("2026-07-02T00:00:00.000Z") } });
+    const second = stripe.createIntent("second", "member-a", 5_000);
+    stripe.capture("second-capture", second.id, 5_000);
+    await evidence();
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ queued: { fees: 0, payouts: 0, payoutReturns: 0 } });
+    expect(await prisma.stripeXeroPosting.count({ where: { stripeId: { startsWith: P } } })).toBe(1);
+  });
+});
