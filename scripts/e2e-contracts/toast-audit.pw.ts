@@ -57,3 +57,21 @@ test("a success toast raised while axe measures is not reported mid-fade", async
   // The teardown audit reads it settled; this wait is what settles it.
   await expect(settledToast(page)).toHaveCSS("opacity", "1");
 });
+
+// A newer toast covers the older one by fading the older one's parts, not the
+// toast itself; the hold's `> *` clause rests on that, and on sonner's real
+// markup this proves it still holds. It cannot prove the clause itself: here
+// the newer toast overlaps the older one, so axe files the older one's text
+// as "incomplete" (background obscured) rather than measuring it mid-fade,
+// and this passes with or without the clause. The synthetic, unobscured toast
+// in accessibility.pw.ts is what fails without it.
+test("a success toast covered by a newer one while axe measures fades its parts, not itself", async ({ page }) => {
+  await page.goto(url);
+  await page.evaluate(() => window.toast.success("Payment recorded", { duration: Infinity }));
+  await expect(settledToast(page)).toHaveCSS("opacity", "1");
+  await duringTheNextAudit(page, "raise");
+  const covered = page.locator(`${TOAST_SELECTOR}[data-front="false"]`);
+  await expect(covered).toContainText("Payment recorded");
+  await expect(covered).toHaveCSS("opacity", "1");
+  await expect(covered.locator("> *").first()).toHaveCSS("opacity", "0");
+});
