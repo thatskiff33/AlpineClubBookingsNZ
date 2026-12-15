@@ -55,6 +55,15 @@ const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
  * still catches a schedule that has stopped within about a day of its limit.
  */
 const LATE_START_ALLOWANCE_MS = DAY_MS;
+/**
+ * How many of a workflow's newest completed runs on the base branch are read
+ * to find its last scheduled one: GitHub's largest page. Push and manual runs
+ * share the list, so one run is not enough; past 100 of them without a
+ * scheduled run the board warns, which is the safe side.
+ */
+const RUN_PAGE_SIZE = 100;
+/** The `event` GitHub gives a run the schedule started. */
+const SCHEDULE_EVENT = "schedule";
 /** The only workflow state in which GitHub starts scheduled runs. */
 const ACTIVE_STATE = "active";
 
@@ -127,7 +136,7 @@ function mustBe(condition, endpoint, expected) {
  * Every scheduled workflow on `base`, with what GitHub says of it: its state
  * and its last COMPLETED run that the SCHEDULE started on `base`. A manual run
  * (`workflow_dispatch`) or a run on another branch is not evidence that the
- * schedule is alive, so neither is asked for.
+ * schedule is alive, so neither is counted.
  *
  * `read` is the GET-only reader the board already uses
  * (`readGithub` in `lane-reservations.mjs`); the run reads need `actions: read`.
@@ -149,10 +158,13 @@ export async function collectScheduledWorkflows(repo, read, base) {
     const record = `repos/${repo}/actions/workflows/${file}`;
     const workflow = await read(record);
     mustBe(typeof workflow?.state === "string" && workflow.state !== "", record, "a workflow with a state");
-    const runList = `${record}/runs?event=schedule&status=completed&branch=${ref}&per_page=1`;
+    // Not `event=schedule`: on 13 Dec 2026 that filter left out scheduled runs
+    // the unfiltered list still showed. The newest completed runs on `base` are
+    // read instead and the first one the schedule started is picked here.
+    const runList = `${record}/runs?status=completed&branch=${ref}&per_page=${RUN_PAGE_SIZE}`;
     const runs = await read(runList);
     mustBe(Array.isArray(runs?.workflow_runs), runList, "a workflow_runs list");
-    const [run] = runs.workflow_runs;
+    const run = runs.workflow_runs.find((candidate) => candidate?.event === SCHEDULE_EVENT);
     mustBe(!run || (typeof run.created_at === "string" && !Number.isNaN(Date.parse(run.created_at))), runList, "a run with a created_at time");
     workflows.push({
       file: name,
@@ -174,10 +186,9 @@ export async function collectScheduledWorkflows(repo, read, base) {
  *
  * - `not-active`: GitHub starts no scheduled run of a workflow in any other state;
  * - `cadence-unknown`: no deadline can be read from its `cron` lines;
- * - `no-run`: GitHub lists no completed scheduled run of it on the base branch.
- *   That is what the list returned, not proof it never ran: on 13 Dec 2026 the
- *   `event=schedule` list left out scheduled runs the unfiltered list still
- *   showed. A run it leaves out can only add a warning, never hide one;
+ * - `no-run`: none of its newest completed runs on the base branch was
+ *   started by the schedule. That is what the list returned, not proof it
+ *   never ran; a run it leaves out can only add a warning, never hide one;
  * - `overdue`: the last one was created strictly more than the interval plus
  *   the late-start allowance ago. Created, not finished or re-run: a re-run
  *   keeps the time the schedule first started it, so it cannot make a quiet

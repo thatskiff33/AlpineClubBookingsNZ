@@ -35,7 +35,7 @@ const DAY = 24 * HOUR;
 // workflows are made up, except the one file name the floor wording belongs to.
 const workflowDir = `repos/${repo}/contents/.github/workflows`;
 const workflowRecord = (file) => `repos/${repo}/actions/workflows/${file}`;
-const workflowRuns = (file, branch = "main") => `${workflowRecord(file)}/runs?event=schedule&status=completed&branch=${branch}&per_page=1`;
+const workflowRuns = (file, branch = "main") => `${workflowRecord(file)}/runs?status=completed&branch=${branch}&per_page=100`;
 const workflowSource = (name, crons) => [
   `name: ${name}`, "on:",
   ...(crons ? ["  schedule:", ...crons.map((cron) => `    - cron: "${cron}"`)] : ["  pull_request:"]),
@@ -410,7 +410,7 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
     const paths = read.mock.calls.map(([path]) => path);
     expect(workflows.map((workflow) => workflow.file)).toEqual(["branch-sync.yml", "clock-proof.yml", "load-probe.yml", "money-mutation.yml", "rollover-proof.yml"]);
     for (const { file } of workflows) {
-      expect(paths).toContain(`repos/${repo}/actions/workflows/${file}/runs?event=schedule&status=completed&branch=main&per_page=1`);
+      expect(paths).toContain(`repos/${repo}/actions/workflows/${file}/runs?status=completed&branch=main&per_page=100`);
     }
     expect(paths.filter((path) => /unit-checks|README|archive/.test(path))).toEqual([`${workflowDir}/unit-checks.yml?ref=main`]);
     expect(workflows.find((workflow) => workflow.file === "money-mutation.yml")).toEqual({
@@ -425,6 +425,22 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
     expect(await collectScheduledWorkflows(repo, read, "release/1.x")).toHaveLength(1);
     expect(read.mock.calls.map(([path]) => path)).toEqual([
       `${workflowDir}?ref=release%2F1.x`, `${workflowDir}/nightly.yml?ref=release%2F1.x`, workflowRecord("nightly.yml"), workflowRuns("nightly.yml", "release%2F1.x")]);
+  });
+
+  it("skips newer push and manual runs to find the last one the schedule started", async () => {
+    const otherRun = (id, event, createdAt) => ({ ...scheduledRun(id, createdAt), event });
+    const responses = scheduleResponses([scheduled("nightly.yml", "Nightly", ["30 14 * * *"])]);
+    responses[workflowRuns("nightly.yml")] = { total_count: 3, workflow_runs: [
+      otherRun(9203, "push", "2026-06-30T22:00:00Z"), otherRun(9202, "workflow_dispatch", "2026-06-30T20:00:00Z"),
+      scheduledRun(9201, "2026-06-29T14:31:00Z")] };
+    const [workflow] = await collectScheduledWorkflows(repo, replay(responses), "main");
+    expect(workflow.lastRun).toMatchObject({ createdAt: "2026-06-29T14:31:00Z", url: `https://github.com/${repo}/actions/runs/9201` });
+    expect(scheduleHealth(workflow, now).warnings).toEqual([]);
+
+    // Only manual runs in the list: a manual run clears nothing.
+    responses[workflowRuns("nightly.yml")] = { total_count: 1, workflow_runs: [otherRun(9204, "workflow_dispatch", "2026-06-30T20:00:00Z")] };
+    const [manualOnly] = await collectScheduledWorkflows(repo, replay(responses), "main");
+    expect(manualOnly.lastRun).toBeNull();
   });
 
   it("covers a scheduled workflow nobody told it about", async () => {
@@ -502,7 +518,7 @@ describe("scheduled workflows (Sekreton ALP-905)", () => {
       ["a workflow has no state", workflowRecord("money-mutation.yml"), { name: "Money mutation" }, /a workflow with a state/],
       // Not "has never run": an error body has no run list at all.
       ["the run list is missing", workflowRuns("money-mutation.yml"), { message: "Not Found" }, /a workflow_runs list/],
-      ["a run has no creation time", workflowRuns("money-mutation.yml"), { total_count: 1, workflow_runs: [{ id: 1, conclusion: "success" }] }, /a created_at time/],
+      ["a run has no creation time", workflowRuns("money-mutation.yml"), { total_count: 1, workflow_runs: [{ id: 1, event: "schedule", conclusion: "success" }] }, /a created_at time/],
     ])("rejects the whole board when %s", async (_what, path, answer, message) => {
       await expect(collect(undefined, failing(path, answer))).rejects.toThrow(message);
     });
