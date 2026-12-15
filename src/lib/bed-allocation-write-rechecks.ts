@@ -37,11 +37,8 @@
  * module as its evidence that these re-filters are still wired in, so moving a
  * definition here does not weaken that contract; moving a call would.
  */
-import {
-  addDaysDateOnly,
-  eachDateOnlyInRange,
-  formatDateOnly,
-} from "@/lib/date-only";
+import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import {
   custodianHeldBedNightKeys,
@@ -168,12 +165,10 @@ export async function dropRowsOnCustodianHeldBedNights<
   rows: TRow[],
   context: { lodgeId?: string; bookingId: string },
 ): Promise<TRow[]> {
-  if (rows.length === 0) return rows;
-
-  const stayDates = rows.map((row) => row.stayDate);
-  const from = stayDates.reduce((a, b) => (a < b ? a : b));
-  const latest = stayDates.reduce((a, b) => (a > b ? a : b));
-  const toExclusive = addDaysDateOnly(latest, 1);
+  // The rows' half-open window; no row is nothing to re-check.
+  const window = deriveStayEnvelopeFromNights(rows.map((row) => row.stayDate));
+  if (window === null) return rows;
+  const { stayStart: from, stayEnd: toExclusive } = window;
 
   const heldKeys = custodianHeldBedNightKeys(
     await findCustodianBedHolds({
@@ -231,12 +226,10 @@ export async function dropRowsOnWholeLodgeHeldNights<
     roomLodgeIdById: ReadonlyMap<string, string>;
   },
 ): Promise<TRow[]> {
-  if (rows.length === 0) return rows;
-
-  const stayDates = rows.map((row) => row.stayDate);
-  const from = stayDates.reduce((a, b) => (a < b ? a : b));
-  const latest = stayDates.reduce((a, b) => (a > b ? a : b));
-  const toExclusive = addDaysDateOnly(latest, 1);
+  // The rows' half-open window; no row is nothing to re-check.
+  const window = deriveStayEnvelopeFromNights(rows.map((row) => row.stayDate));
+  if (window === null) return rows;
+  const { stayStart: from, stayEnd: toExclusive } = window;
 
   const isWholeLodgeHeld = buildWholeLodgeHeldNightPredicate(
     await findBlockingWholeLodgeHolds({

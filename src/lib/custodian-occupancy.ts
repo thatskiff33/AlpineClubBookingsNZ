@@ -3,6 +3,7 @@ import { isEffectiveModuleEnabled } from "./admin-modules";
 import { isMinorAgeTier } from "./display-name-granularity";
 import { prisma } from "./prisma";
 import { formatDateOnly, parseDateOnly } from "./date-only";
+import { deriveStayEnvelopeFromNights } from "./stay-envelope-from-nights";
 import { lodgeNullTolerantScope } from "./lodges";
 
 /**
@@ -503,10 +504,9 @@ export async function custodianHeldNightsForBed(input: {
   // list — which the bulk and range paths legitimately do (#713) — would
   // otherwise get a window starting AFTER some of the nights it asked about, and
   // a hold covering those earlier nights would be read as absent.
-  const normalized = input.stayDates.map(truncateToDateOnly);
-  const from = normalized.reduce((a, b) => (a < b ? a : b));
-  const latest = normalized.reduce((a, b) => (a > b ? a : b));
-  const toExclusive = new Date(latest.getTime() + 24 * 60 * 60 * 1000);
+  const window = deriveStayEnvelopeFromNights(input.stayDates.map(truncateToDateOnly));
+  if (window === null) return [];
+  const { stayStart: from, stayEnd: toExclusive } = window;
 
   const holds = await findCustodianBedHolds({
     bedIds: [input.bedId],

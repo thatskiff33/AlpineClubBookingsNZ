@@ -1,10 +1,7 @@
 import type { AgeTier } from "@prisma/client";
-import {
-  addDaysDateOnly,
-  formatDateOnly,
-  parseDateOnly,
-} from "@/lib/date-only";
+import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { expandStayEnvelopeToNightKeys } from "@/lib/booking-guest-stay-ranges";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import {
   BED_ALLOCATION_PRIORITY_VOCABULARY,
   parseBedAllocationPriorityOrder,
@@ -2786,17 +2783,8 @@ function relocateOrUnallocateBooking(
     // state and nothing to relocate, so it contributes no synthetic guest
     // rather than a fabricated range (#2800).
     guests: demand.guests.flatMap((guest) => {
-      const firstNight = guest.nights[0];
-      const lastNight = guest.nights.at(-1);
-      if (firstNight === undefined || lastNight === undefined) return [];
-      return [
-        {
-          ...guest,
-          bookingId,
-          stayStart: parseDateOnly(firstNight),
-          stayEnd: addDaysDateOnly(parseDateOnly(lastNight), 1),
-        },
-      ];
+      const envelope = deriveStayEnvelopeFromNightKeys(guest.nights);
+      return envelope === null ? [] : [{ ...guest, bookingId, ...envelope }];
     }),
   };
   const ordered = orderedCandidateRooms(

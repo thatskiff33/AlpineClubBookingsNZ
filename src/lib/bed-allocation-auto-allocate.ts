@@ -6,11 +6,11 @@
  * the pure first-fit planner in `bed-allocation.ts`.
  */
 import {
-  addDaysDateOnly,
   eachDateOnlyInRange,
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { dropAllocationRowsForUnallocatableBookings } from "@/lib/bed-allocation-lifecycle";
 import logger from "@/lib/logger";
 import { resolveOptionalActiveLodgeId } from "@/lib/lodges";
@@ -104,10 +104,9 @@ export async function runAutoBedAllocation(input: {
 
     // Custodian re-filter (#2286), defence in depth. Re-read the holds HERE,
     // under the same locked transaction, and drop any suggestion targeting one.
-    const stayDates = rows.map((row) => row.stayDate);
-    const from = stayDates.reduce((a, b) => (a < b ? a : b));
-    const latest = stayDates.reduce((a, b) => (a > b ? a : b));
-    const toExclusive = addDaysDateOnly(latest, 1);
+    const window = deriveStayEnvelopeFromNights(rows.map((row) => row.stayDate));
+    if (window === null) return { count: 0 };
+    const { stayStart: from, stayEnd: toExclusive } = window;
     const heldKeys = custodianHeldBedNightKeys(
       await findCustodianBedHolds({
         lodgeId,
