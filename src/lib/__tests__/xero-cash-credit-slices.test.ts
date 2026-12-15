@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CreditType, type Prisma } from "@prisma/client";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { cancellationRestoreRow, memberCreditReads } from "./support/cancellation-restore-rows";
 import type { AppliedCreditLot, AppliedCreditPlan } from "@/lib/xero-applied-credit-plan";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -188,7 +189,7 @@ describe("a draw while cents are on their way back (#5204)", () => {
 describe("planning after a cancel restored credit on a captured booking (#5204)", () => {
   const tx = (slices: Row[], restore: { id: string } | null, restoredCents = 0) => ({
     memberCreditCashAllocation: { findMany: vi.fn(async () => slices) },
-    memberCredit: { findUnique: vi.fn(async () => restore) },
+    memberCredit: { findFirst: vi.fn(async () => restore) },
     memberCreditCashReturn: { aggregate: vi.fn(async () => ({ _sum: { amountCents: restoredCents } })) },
   }) as unknown as Prisma.TransactionClient;
 
@@ -219,6 +220,17 @@ describe("planning after a cancel restored credit on a captured booking (#5204)"
     expect(planAppliedCreditAllocation([lot(8_000), noteLot], 1_500, CLUB_FORMAT_TEST).cashSlices).toHaveLength(1);
   });
 
+  // ALP-916: a restore written before 8 Jul 2026 carries no marker; it is the booking's restore all the same.
+  it("treats a restore written before the marker existed as the booking's restore", async () => {
+    const db = {
+      memberCreditCashAllocation: { findMany: vi.fn(async () => [row({ heldCents: 2_000 })]) },
+      memberCredit: memberCreditReads([cancellationRestoreRow({ bookingId: "b1", marked: false, id: "restore_1" })]),
+      memberCreditCashReturn: { aggregate: vi.fn(async () => ({ _sum: { amountCents: 4_000 } })) },
+    } as unknown as Prisma.TransactionClient;
+
+    await expect(leftToPlanAfterCapturedRestore(db, "b1", 7_500)).resolves.toMatchObject({ appliedCents: 1_500, unbackedOnly: true });
+  });
+
   it("waits for a return only when the unbacked lots cannot cover what is left", async () => {
     const returning = { memberCreditCashAllocation: { findMany: vi.fn(async () => [{ appliedToBookingId: "b2", returningCents: 4_000 }]) }, booking: { findMany: vi.fn(async () => []) }, xeroSyncOperation: { findMany: vi.fn(async () => []) } };
     // The overpayment lot would cover 15.00, but it is not offered: the draw waits for the return.
@@ -233,10 +245,10 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     noteAllocations: [], cashSlices: [{ memberCreditId: "lot_1", xeroCashCreditId: "doc_1", amountCents: 6_000 }], mintSlices: [], mintTotalCents: 0, coveredCents: 6_000, ...overrides,
   });
   /** The rows the hand-back reads, its slice held at 60.00, and the return operation it queues. */
-  const ledger = (restore: { id: string } | null) => {
+  const ledger = (restore: { id: string } | null, memberCredit: Record<string, unknown> = { findFirst: vi.fn(async () => restore) }) => {
     const slices = [row({ heldCents: 6_000, xeroAllocationId: null })];
     const db = {
-      memberCredit: { findUnique: vi.fn(async () => restore) },
+      memberCredit,
       memberCreditCashAllocation: {
         findMany: vi.fn(async () => slices.filter((slice) => slice.heldCents > 0).map((slice) => ({ ...slice }))),
         updateMany: vi.fn(async ({ data }: { data: Pick<Row, "heldCents" | "returningCents"> }) => {
@@ -259,6 +271,33 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
   });
 
+  // ALP-916: the same hand-back for a restore written before 8 Jul 2026, which carries no marker.
+  it("hands back from a restore written before the marker existed too", async () => {
+    const { db, tx, slices } = ledger(null, memberCreditReads([cancellationRestoreRow({ bookingId: "b1", marked: false, id: "restore_1" })]));
+
+    await expect(handBackRestoreAheadOfFirstPlan(tx, "b1", false, [lot(10_000), restoreLot], plan())).resolves.toBe(4_000);
+
+    expect(slices[0]).toMatchObject({ heldCents: 2_000, returningCents: 4_000 });
+    expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
+  });
+
+  // ALP-916: a booking carrying a pre-marker restore and a marked one needs a second cancel, which
+  // CANCELLED being terminal rules out. Were it to happen, the marked row is the latest cancel's,
+  // whichever row is older, so the hand-back returns to it and not to the earlier one.
+  for (const [name, unmarkedAt] of [["older", "2026-06-01T00:00:00.000Z"], ["newer", "2026-07-01T00:00:00.000Z"]] as const) {
+    it(`hands back to the marked restore when an unmarked one, ${name}, sits beside it`, async () => {
+      const rows = [
+        cancellationRestoreRow({ bookingId: "b1", marked: false, id: "restore_old", createdAt: new Date(unmarkedAt) }),
+        cancellationRestoreRow({ bookingId: "b1", marked: true, id: "restore_1", createdAt: new Date("2026-06-15T00:00:00.000Z") }),
+      ];
+      const { db, tx } = ledger(null, memberCreditReads(rows));
+      const pastRestoreLot: AppliedCreditLot = { ...restoreLot, memberCreditId: "restore_old", remainingCents: 1_000 };
+
+      await expect(handBackRestoreAheadOfFirstPlan(tx, "b1", false, [lot(10_000), pastRestoreLot, restoreLot], plan())).resolves.toBe(4_000);
+      expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
+    });
+  }
+
   it("never hands back cents this plan itself draws from the restore, so the row is not drawn twice", async () => {
     const { tx, slices } = ledger({ id: "restore_1" });
     const drawsRestore = plan({ mintSlices: [{ memberCreditId: "restore_1", creditType: CreditType.CANCELLATION_REFUND, openingCredit: false, amountCents: 1_500 }] });
@@ -273,7 +312,7 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [restoreLot], plan({ cashSlices: [] }))).resolves.toBe(0);
     // A restore whose credit another booking has used since has nothing free to hand back.
     await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [], plan())).resolves.toBe(0);
-    expect(restored.db.memberCredit.findUnique).toHaveBeenCalledTimes(1);
+    expect(restored.db.memberCredit.findFirst).toHaveBeenCalledTimes(1);
     const none = ledger(null);
     await expect(handBackRestoreAheadOfFirstPlan(none.tx, "b1", false, [restoreLot], plan())).resolves.toBe(0);
     expect(restored.slices[0]!.returningCents + none.slices[0]!.returningCents).toBe(0);
