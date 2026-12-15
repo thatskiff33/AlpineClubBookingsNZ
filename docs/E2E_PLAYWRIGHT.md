@@ -152,12 +152,13 @@ expected axe failures with attached reports.
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` may select a preinstalled browser for
 this contract test.
 
-The required `Playwright E2E` check runs this suite on every push and on every
-pull request that `scripts/ci/e2e-scope.mjs` marks as needing the browser
-suite, as its own step before shard 1, in about 40 seconds; a failure there
-fails the check. A local run is still worth doing before pushing any change to
-`e2e/helpers/accessibility.ts`, its allowlist or the Playwright config, for
-faster feedback: broken instrumentation would leave the journeys green.
+The required `Playwright E2E` check runs this suite on every push to `main` or
+an `epic/**` branch and on every pull request that `scripts/ci/e2e-scope.mjs`
+marks as needing the browser suite, as its own step before shard 1, in about
+40 seconds; a failure there fails the check. A local run is still worth doing
+before pushing any change to `e2e/helpers/accessibility.ts`, its allowlist or
+the Playwright config, for faster feedback: broken instrumentation would leave
+the journeys green.
 
 `toast-audit.pw.ts` in the same suite mounts the app's real toaster on a local
 Vite page and raises or dismisses a toast at the moment the audit has finished
@@ -1422,11 +1423,12 @@ The proof is in the fixture's contract suite (`pnpm run test:e2e:a11y-fixture`,
 which `Playwright E2E` runs before shard 1; see
 [Accessibility and mobile checks](#accessibility-and-mobile-checks-4466)).
 `accessibility.pw.ts` starts each of the three fades on a synthetic toast
-straight after the fixture's look for movement, and keeps a control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
-does the same to the app's real toaster for a toast arriving and leaving:
-without the hold 48 of 50 runs failed with the `color-contrast` report above,
-and with it 50 of 50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50
-failed and 50 of 50 passed. Its covered-toast test proves only that the
+straight after the fixture's look for movement, and keeps a control that an
+unreadable settled toast is still reported. `toast-audit.pw.ts` does the same
+to the app's real toaster for a toast arriving and leaving: without the hold
+48 of 50 runs failed with the `color-contrast` report above, and with it 50 of
+50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50 failed and 50 of 50
+passed. Its covered-toast test proves only that the
 library still fades a covered toast's parts, not the toast: on the real
 toaster the newer toast overlaps the older one, so axe files the older text as
 "incomplete" rather than measuring it, and only the synthetic toast fails
