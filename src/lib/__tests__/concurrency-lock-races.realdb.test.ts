@@ -479,6 +479,11 @@ import "./ib-group-child-hand-back.realdb.test";
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-5355-` fixtures.
 import "./hand-back-dismiss-reasons.realdb.test";
+// ALP-907 reuses it to prove a dismissed cancellation hand-back is refused a
+// reopen once a refund appeal approved since has promised its cash, and still
+// reopens when nothing has. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns
+// and cleans its own `race-alp907-` fixtures.
+import "./cancel-hand-back-reopen-cap.realdb.test";
 // #3971 reuses it to prove the membership subscription invoice retry: a row
 // stored before the fix comes back PENDING as its bare queue type, two retries
 // requeue it once, and the real active-correlation-key index refuses it while
