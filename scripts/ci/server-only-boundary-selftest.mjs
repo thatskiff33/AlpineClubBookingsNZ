@@ -364,7 +364,8 @@ const IMPORT_TRACE_HEADING = /^Import traces?:$/;
  * further down the block are not this diagnostic's traces. They are text the
  * parser found no heading for, and a browser-layer entry there says nothing
  * about how THIS error was reached: a root Next reported through the SSR
- * layer alone must not borrow one. A block with no such line has no traces.
+ * layer alone must not borrow one. A block with no such line has no traces,
+ * so a boundary error printed without one fails the gate as unattributed.
  */
 function importTraces(block) {
   const heading = block.lines.findIndex((line) =>
