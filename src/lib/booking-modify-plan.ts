@@ -146,10 +146,8 @@ import {
   type MemberGuestAddActor,
   type MemberGuestConsentColumns,
 } from "@/lib/member-guest-consent";
-import {
-  addDaysDateOnly,
-  formatDateOnly,
-} from "@/lib/date-only";
+import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-ranges";
+import { formatDateOnly } from "@/lib/date-only";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
@@ -2648,12 +2646,9 @@ export async function applyGuestChanges(
   ): Promise<{ stayStart: Date; stayEnd: Date }> => {
     await tx.bookingGuestNight.deleteMany({ where: { bookingGuestId } });
     const nightDates = bg?.nightDates ?? [];
-    // Reading both ends is what says the guest has nights at all; the envelope
-    // written below is half-open over exactly those nights (INV-DATE), and a
-    // guest with none keeps the caller's fallback envelope as before (#2800).
-    const firstNight = nightDates[0];
-    const lastNight = nightDates.at(-1);
-    if (firstNight !== undefined && lastNight !== undefined) {
+    // A guest with no nights keeps the caller's fallback envelope (#2800).
+    const envelope = deriveStayEnvelopeFromNights(nightDates);
+    if (envelope !== null) {
       await tx.bookingGuestNight.createMany({
         data: nightDates.map((stayDate, k) => ({
           bookingGuestId,
@@ -2675,10 +2670,7 @@ export async function applyGuestChanges(
           priceSource: nightPriceSourceToWrite(bg, k, stayDate),
         })),
       });
-      return {
-        stayStart: firstNight,
-        stayEnd: addDaysDateOnly(lastNight, 1),
-      };
+      return envelope;
     }
     return { stayStart: fallbackStart, stayEnd: fallbackEnd };
   };

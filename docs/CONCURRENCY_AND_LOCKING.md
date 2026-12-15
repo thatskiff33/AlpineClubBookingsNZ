@@ -5139,11 +5139,28 @@ paid-cancel claim, after that claim's `lock(1)`, per-lodge key, the joiner's
 member credit-ledger key (#3792) and `Payment` row lock - global, lodge, member,
 row, the claim's existing order, adding no key of its own; and the organiser cancel
 freezes one debt per child plus the settlement's plan in a `lock(1)` transaction
-of its own (`planOrganiserCancelChildRefunds`). The payments cron's
-`reconcilePendingOrganiserChildRefunds` reads a pending refund back from Stripe
-with no transaction open, then takes `lock(1)` and the `Payment` row, in that
-order, to take a failed refund back out and reopen its debt with a
-status-guarded update. Both read
+of its own (`planOrganiserCancelChildRefunds`). A failed refund is taken back
+out by `recordOrganiserChildRefundStatus`, reached from the payments cron's
+`reconcilePendingOrganiserChildRefunds` (`organiser-child-refund-read-back.ts`;
+a pending refund read back from Stripe with no transaction open) and, since ALP-889, the refund-failed webhook (a
+refund recorded at any status; it reads nothing from Stripe). It reads the
+club's format before the transaction (#3565), then takes `lock(1)` and the
+`Payment` row, in that order, re-reads the refund row and payment under them
+(`isOrganiserChildRefundRow`), then claims with the refund row's status-guarded
+refresh (`recordStripeRefundLedgerEntry`): only the writer whose refresh moves
+the row from counted to failed reverses the mirror, settlement status and
+ledger line and moves the debt, so the webhook and the cron racing on one
+failure take it back out once (proven by
+`organiser-child-refund.realdb.test.ts`). The debt moves by a status-guarded
+write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its
+allocation already carries the reopen's marker, marked dead in the same
+transaction through `markPaymentRecoveryOperationFailed` (`INV-PAY-056`, its
+alert sent after the commit, by the claim's winner alone). Before either it
+reads, under both locks, whether the debt has a completed "Paid another way"
+close record (`cardRefundPaidAnotherWayClosesWhere`); the close takes the same
+two locks before it writes that record, so a closed debt is never reopened or
+marked dead
+(`INV-PAY-142`). Both read
 the combined headroom - refunds recorded on the intent plus debts still owed -
 and insert in the same transaction, so two reductions cannot both spend the same
 captured cents (proven by `organiser-child-refund.realdb.test.ts`). The recorder
@@ -5153,6 +5170,18 @@ transaction open, then takes `lock(1)` and the child's `Payment` row
 mirror, Xero note, settlement status and the debt's close together, so a
 concurrent headroom read sees the debt either owed or recorded. The status-
 guarded recovery claim is the guarded claim before the provider effect.
+
+A refusal the webhook reports before that record has written the refund's row
+(`recordFirstSeenOrganiserChildRefusal`, ALP-889) joins the same writer and
+adds no key: it finds the debt by the refund's `organiserChildRefundKey` with
+no transaction open, then, under `lock(1)` and the debt's `Payment` row,
+re-reads the refund row and the debt and inserts the row refused, at the
+status Stripe reported (such as `failed` or `canceled`). The record
+takes the same two locks, so it either wrote its row first (the refusal then
+takes the ordinary path above) or finds the row refused and leaves the debt
+owed. Both orders are proven on real PostgreSQL in
+`organiser-child-refund.realdb.test.ts`, the first with the webhook queued on
+`lock(1)` behind the record.
 
 **#3956 adds a fourth writer of a child refund debt, and no key: a refund
 appeal's approval (`INV-PAY-123`).** `PUT /api/admin/refund-requests/[id]#1`
