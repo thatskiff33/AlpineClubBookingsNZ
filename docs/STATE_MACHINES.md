@@ -552,7 +552,13 @@ operation is recorded as made; a failed refund that names no debt moves none:
 A refusal the webhook reports before the refund's own row is written is
 recorded `failed` against the operation's payment and moves nothing else; the
 executor's record of Stripe's replayed first answer then finds the row refused
-and leaves the operation owed, spending that attempt.
+and leaves the operation owed, spending that attempt. It always ends dead:
+every retry inside Stripe's 24-hour key window is answered with the same cached
+first answer, finds the row refused and fails, so the retry delays (5, 15, 60
+and 240 minutes, five attempts) run out about 5 hours 20 minutes after the
+first, with the finance alert. Money stays right throughout. The officer's "Try
+the card again" then waits out the key window before its next attempt
+(`organiserChildRearmAt`).
 
 Internet Banking settlement initiation writes `GroupBookingSettlement.PENDING`
 and its Xero invoice outbox operation in the same transaction. The worker checks
