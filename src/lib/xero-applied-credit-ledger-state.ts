@@ -7,6 +7,7 @@
 import { BookingStatus, CreditType, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { paymentHasCaptureEvidence } from "@/lib/payment-capture-evidence";
+import { cancellationCreditRestoreWhere, cancellationCreditRestoresWhere, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
 
 /**
  * The stamp-free marker of an applied-credit row the engine has not settled
@@ -74,7 +75,7 @@ export async function appliedCreditSettledByCancel(
       where: { id: bookingId },
       select: SETTLED_BY_CANCEL_BOOKING_SELECT,
     }),
-    db.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } }),
+    db.memberCredit.findFirst({ where: cancellationCreditRestoreWhere(bookingId), select: { id: true } }),
   ]);
   return settledByCancel(booking, restore !== null);
 }
@@ -107,9 +108,9 @@ export async function bookingsAppliedCreditSettledByCancel(
   if (bookingIds.length === 0) return new Set();
   const [bookings, restores] = await Promise.all([
     db.booking.findMany({ where: { id: { in: [...bookingIds] } }, select: { id: true, ...SETTLED_BY_CANCEL_BOOKING_SELECT } }),
-    db.memberCredit.findMany({ where: { restoredFromBookingId: { in: [...bookingIds] } }, select: { restoredFromBookingId: true } }),
+    db.memberCredit.findMany({ where: cancellationCreditRestoresWhere(bookingIds), select: { restoredFromBookingId: true, sourceBookingId: true } }),
   ]);
   const byId = new Map(bookings.map((booking) => [booking.id, booking]));
-  const restored = new Set(restores.map((row) => row.restoredFromBookingId));
+  const restored = new Set(restores.map(restoredBookingIdOf));
   return new Set(bookingIds.filter((id) => settledByCancel(byId.get(id) ?? null, restored.has(id))));
 }

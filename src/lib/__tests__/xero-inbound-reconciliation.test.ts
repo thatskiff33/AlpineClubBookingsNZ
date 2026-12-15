@@ -7905,12 +7905,15 @@ describe("processStoredXeroInboundEvents", () => {
         creditAppliedCents: 2500,
         booking: { memberId: "mem_credit_1" },
       }]);
-    mocks.memberCreditFindMany.mockResolvedValue([{
-      id: "historical_applied_1",
-      amountCents: -2500,
-      description: "Applied to booking bk234567",
-      xeroCreditNoteId: "cn_credit_delete_alloc",
-    }]);
+    // The live booking has no cancellation restore (`cancellationCreditRestoreWhere`,
+    // ALP-916): only the applied-credit read finds the historical row.
+    mocks.memberCreditFindMany.mockImplementation(async ({ where }: { where?: { OR?: Array<Record<string, unknown>> } }) =>
+      where?.OR?.some((branch) => "restoredFromBookingId" in branch) ? [] : [{
+        id: "historical_applied_1",
+        amountCents: -2500,
+        description: "Applied to booking bk234567",
+        xeroCreditNoteId: "cn_credit_delete_alloc",
+      }]);
     mocks.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 2500 });
     mocks.memberCreditNoteAllocationAggregate.mockResolvedValue({
       _sum: { amountCents: 0 },

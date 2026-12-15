@@ -126,14 +126,19 @@ export type CreditRestoreEvidence = {
  * against the restore (`edit-financial-review-account-credit.ts`), the
  * back-post's replay of a kept figure (`booking-ledger-back-post.ts`), and the
  * member-money census of unrecorded credit rows (`creditRowClass` in
- * `member-money/internal/credit-row-class.ts`, #3879).
+ * `member-money/internal/credit-row-class.ts`, #3879), and the Xero
+ * applied-credit guards (Sekreton ALP-916, `INV-PAY-019`): the allocation
+ * repair's #3792 refusal (`xero-inbound/credit-note-repairs.ts`), the
+ * settled-by-cancel rule (`xero-applied-credit-ledger-state.ts`, its batch
+ * form through `cancellationCreditRestoresWhere`), the overpayment-slice
+ * planning (`xero-cash-credit-slices.ts`) and the spent-outside-app
+ * convergence (`xero-applied-credit-spent-outside-app.ts`).
  *
- * Readers that still ask the marker alone: `ACCOUNT_CREDIT_DISPOSITION_WHERE`
- * (`stripe-cash-refund-evidence.ts`), deliberately - see the stated limit there
- * for why moving it would move money; and the Xero applied-credit guards
- * (`xero-inbound/credit-note-repairs.ts`, `xero-applied-credit-ledger-state.ts`,
- * `xero-cash-credit-slices.ts`, `xero-applied-credit-spent-outside-app.ts`),
- * not yet checked against an unmarked restore (Sekreton ALP-916).
+ * Readers that still ask the marker alone, deliberately:
+ * `ACCOUNT_CREDIT_DISPOSITION_WHERE` (`stripe-cash-refund-evidence.ts`) - see
+ * the stated limit there for why moving it would move money; and
+ * `handBackRestoredCashCredit` (`xero-cash-credit-slices.ts`), which follows
+ * the restore its caller has just written, always marked.
  */
 export function isCancellationCreditRestoreRow(row: CreditRestoreEvidence): boolean {
   // Present-or-absent, not `!== null`: a row read without the column selected
@@ -176,24 +181,36 @@ export function isCancellationCreditRestoreOf(
 }
 
 /**
- * `isCancellationCreditRestoreRow` as a query, for ONE booking's restore rows:
- * the marker naming the booking, or - for a restore written before the marker
- * existed, so carrying none - type `CANCELLATION_REFUND`, the booking as source
- * and the restore description. Built from the same constants, and asking the
- * same as `isCancellationCreditRestoreOf` above, so the two cannot drift.
+ * `isCancellationCreditRestoreRow` as a query, for a list of bookings' restore
+ * rows: the marker naming one of them, or - for a restore written before the
+ * marker existed, so carrying none - type `CANCELLATION_REFUND`, one of them as
+ * source and the restore description. Built from the same constants, and asking
+ * the same as `isCancellationCreditRestoreOf` above, so the two cannot drift.
+ * Map a row back to its booking with `restoredBookingIdOf`, which a row of the
+ * first branch answers by its marker and a row of the second by its source, as
+ * here. Reader: the settled-by-cancel rule's batch form
+ * (`xero-applied-credit-ledger-state.ts`).
  */
-export function cancellationCreditRestoreWhere(bookingId: string) {
+export function cancellationCreditRestoresWhere(bookingIds: readonly string[]) {
   return {
     OR: [
-      { restoredFromBookingId: bookingId },
+      { restoredFromBookingId: { in: [...bookingIds] } },
       {
         restoredFromBookingId: null,
-        sourceBookingId: bookingId,
+        sourceBookingId: { in: [...bookingIds] },
         type: CANCELLATION_REFUND_CREDIT_TYPE,
         description: { startsWith: RESTORED_CREDIT_PREFIX },
       },
     ],
   } satisfies Prisma.MemberCreditWhereInput;
+}
+
+/**
+ * `cancellationCreditRestoresWhere` for ONE booking: the same query over a
+ * one-item list, so there is a single definition of the rule (`INV-SSOT`).
+ */
+export function cancellationCreditRestoreWhere(bookingId: string) {
+  return cancellationCreditRestoresWhere([bookingId]);
 }
 
 /**
