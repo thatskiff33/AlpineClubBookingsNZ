@@ -96,12 +96,14 @@ async function applyLocalRefundCreditNoteFieldRepair(
   const paymentId = String(action.payload.paymentId);
   const xeroRefundCreditNoteId = String(action.payload.xeroRefundCreditNoteId);
 
-  await deps.prisma.payment.update({
-    where: { id: paymentId },
-    data: {
-      xeroRefundCreditNoteId,
-    },
-  });
+  // ALP-917 (`INV-ADDPAY-041`): planned only for an empty pointer
+  // (`classifyBookingContext`), so it is adopted under the Payment row on
+  // that pointer: a void or another note recorded since the plan writes nothing.
+  if (!(await deps.adoptExistingRefundNote({ paymentId, creditNoteId: xeroRefundCreditNoteId }, null))) {
+    action.status = "skipped";
+    action.resultMessage = `Not written: the refund credit note was not adopted as payment ${paymentId}'s refund note. Nothing was changed.`;
+    return;
+  }
 
   action.status = "applied";
   action.resultMessage = `Updated payment ${paymentId} with refund credit note ${xeroRefundCreditNoteId}.`;

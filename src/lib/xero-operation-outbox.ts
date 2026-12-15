@@ -127,6 +127,7 @@ import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-en
 import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { adoptExistingRefundNote, adoptExistingRefundNoteUnderRow } from "@/lib/xero-existing-refund-note";
 
 /**
  * Was this operation REFUSED by a process-global Xero cooldown BEFORE any HTTP
@@ -1004,13 +1005,14 @@ export async function enqueueXeroRefundCreditNoteOperation(
     // Non-Stripe callers that name no record of their own (internet-banking cron,
     // group-cancel) re-enqueue on reruns; the single-note skip absorbs those replays
     // by repointing. #4287: a later hand-back names its own (`paidAnotherWayTaskId`).
+    // ALP-917 (`INV-ADDPAY-041`): adopted under the Payment row, on the pointer
+    // read above, so a void committed since is seen and nothing is put back.
+    // With a `store` the caller's transaction takes the row, as the plain
+    // update did; the link write below still follows it (#4200).
     if (payment.xeroRefundCreditNoteId !== canonicalLink.xeroObjectId) {
-      await db.payment.update({
-        where: { id: paymentId },
-        data: {
-          xeroRefundCreditNoteId: canonicalLink.xeroObjectId,
-        },
-      });
+      const adoption = { paymentId, creditNoteId: canonicalLink.xeroObjectId };
+      if (options?.store) await adoptExistingRefundNoteUnderRow(adoption, payment.xeroRefundCreditNoteId, options.store);
+      else await adoptExistingRefundNote(adoption, payment.xeroRefundCreditNoteId);
     }
     await upsertXeroObjectLink(
       {
