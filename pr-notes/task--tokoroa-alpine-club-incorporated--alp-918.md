@@ -20,8 +20,8 @@ Review round (independent Opus review at 87eb28e4b2, dates and INV-SSOT; lane's 
 4. FIXED (1070aa834a): the key form parses with `requireCalendarDate`, and the Date form throws on an invalid `Date`; a unit case each (`"2026-02-30"` among unordered keys).
 5. FIXED (a5f6c81449): page size is an option (default 500, positive integer); a real-database case pages by 2 and asserts the exact drifted guests and no repeated guest. Probe: dropping `skip: 1` fails it.
 6. FIXED (a5f6c81449): a real-database case wraps the client so the audit's own guest reads report `transaction_read_only = on` and `repeatable read`. Probe: opening a plain `$transaction` instead fails it.
-7. REJECTED (double count, harmless: it can only over-report, and only in a test-only helper); the allow-list key's limit (file and spelling, not line) is now stated in the census header (9c77a28187).
-8. FIXED (this round's last commit): the changelog fragment is `alp-918-guest-stay-range-drift-report.feature.md`.
+7. REJECTED (the double count: it can only over-count, which fails the census loudly rather than hiding a copy); the allow-list key's limit (file and spelling, not line) is now stated in the census header (9c77a28187).
+8. FIXED (ffa2b5f04c): the changelog fragment is `alp-918-guest-stay-range-drift-report.feature.md`.
 
 - None — no material deviation; the choices above are the lane's.
 
