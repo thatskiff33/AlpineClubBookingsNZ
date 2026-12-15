@@ -3,11 +3,16 @@ import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 
 const BEFORE_ALL_MARKER = "// a11y-contract: beforeAll page close";
 
-// The line of the spec that closes the beforeAll page, found from its marker so
-// that this check does not share the fixture's own way of finding it.
-function markedLine(file: string) {
-  const index = readFileSync(file, "utf8").split("\n").findIndex((line) => line.includes(BEFORE_ALL_MARKER));
+// The line of the spec that took the action, found from its marker so that
+// this check does not share the fixture's own way of finding it.
+function markedLine(file: string, marker: string) {
+  const index = readFileSync(file, "utf8").split("\n").findIndex((line) => line.includes(marker));
   return index < 0 ? null : `scripts/e2e-contracts/accessibility.pw.ts:${index + 1}`;
+}
+
+function namesOrigin(report: string | undefined, file: string, marker: string, trigger: string) {
+  const at = markedLine(file, marker);
+  return Boolean(at && report?.includes(`"at": "${at}"`) && report.includes(`"trigger": "${trigger}"`));
 }
 
 // Expected failures must come from axe, rather than an unrelated test error.
@@ -22,11 +27,14 @@ export default class AccessibilityReporter implements Reporter {
     }
     // The beforeAll case: the report must name the line and the action that
     // raised it, not only the test it landed on.
-    if (test.parent.title === "an audit raised in beforeAll") {
-      const at = markedLine(test.location.file);
-      if (!at || !report?.includes(`"at": "${at}"`) || !report.includes('"trigger": "page close"')) {
-        this.invalidEvidence = true;
-      }
+    if (test.parent.title === "an audit raised in beforeAll" &&
+        !namesOrigin(report, test.location.file, BEFORE_ALL_MARKER, "page close")) {
+      this.invalidEvidence = true;
+    }
+    // The goto and locator-action cases: the test's title is the action.
+    if (test.parent.title === "an audit names the action that raised it" &&
+        !namesOrigin(report, test.location.file, `// a11y-contract: ${test.title}`, test.title)) {
+      this.invalidEvidence = true;
     }
   }
   async onEnd() {

@@ -97,11 +97,43 @@ test.describe("an audit raised in beforeAll", () => {
     await page.route("https://fixture.test/**", (route) => route.fulfill({ contentType: "text/html", body: bad }));
     await page.goto("https://fixture.test/bad");
     await expect(page.getByRole("heading")).toHaveText("Ready");
-    await page.close(); // a11y-contract: beforeAll page close
+    const closing = page.close(); // a11y-contract: beforeAll page close
+    await closing;
     await context.close();
   });
 
   test("names where it was raised when the first test opens no page", () => {
     test.fail(true, "The beforeAll audit must be reported here, naming its page close");
+  });
+});
+
+// The navigation and locator-action wrappers read their caller's line the same
+// way, before their first await. Each case leaves a failing page through one
+// wrapper; the reporter requires the report to name the marked line and the
+// action. Every marked action is started on one line and awaited on the next:
+// a capture moved after the wrapper's first await still reaches the spec, but
+// only through V8's async stack frames, which name the awaiting line instead,
+// so the move fails here.
+test.describe("an audit names the action that raised it", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route("https://fixture.test/**", (route) => route.fulfill({
+      contentType: "text/html", body: route.request().url().endsWith("/bad") ? bad : good,
+    }));
+    await page.goto("https://fixture.test/bad");
+    await expect(page.getByRole("heading")).toHaveText("Ready");
+  });
+
+  test("goto", async ({ page }) => {
+    test.fail(true, "The audit must name the goto that left the page");
+    const leaving = page.goto("https://fixture.test/good"); // a11y-contract: goto
+    await leaving;
+    await expect(page).toHaveURL("https://fixture.test/good");
+  });
+
+  test("click", async ({ page }) => {
+    test.fail(true, "The audit must name the click that left the page");
+    const leaving = page.getByRole("link").click(); // a11y-contract: click
+    await leaving;
+    await expect(page).toHaveURL("https://fixture.test/next");
   });
 });

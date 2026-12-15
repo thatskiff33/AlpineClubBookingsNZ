@@ -29,8 +29,9 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CALLER_DIRS = ["e2e", "scripts/e2e-contracts"].map((dir) => path.join(REPO_ROOT, dir) + path.sep);
 const STACK_FRAME = /\(?((?:\/|[A-Za-z]:\\)[^()]+?):(\d+):\d+\)?$/;
 
-// Read synchronously, before the wrapper's first await: after it the stack
-// no longer reaches the caller.
+// Read synchronously, before the wrapper's first await. After it the stack
+// reaches the caller only through V8's async frames, which name the line that
+// awaits the action rather than the line that took it.
 function auditOrigin(trigger: string): AuditOrigin {
   for (const line of (new Error().stack ?? "").split("\n").slice(1)) {
     const [, file, lineNumber] = STACK_FRAME.exec(line.trim()) ?? [];
