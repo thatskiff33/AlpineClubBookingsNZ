@@ -2167,6 +2167,14 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     ).toEqual(ROW_LOCK_SITE_INVENTORY);
   });
 
+  it("locks Payment before adopting an existing refund note, only for the two standalone writers (#5310)", () => {
+    const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
+    expect(stripComments(wrapper?.text ?? "")).toMatch(/prisma\.\$transaction\(async \(tx\) => \{\s*await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*return adoptCanonicalRefundNote\(adoption, tx\);\s*\}, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS\)/);
+    expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
+      "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts",
+    ]);
+  });
+
   // #4279 (INV-LOCK-002, INV-LOCK-003): a completion that adopts a refund note
   // as the payment's pointer takes the Payment row before the operation row's
   // claim, adopts only after the claim wins, and writes its links after that.

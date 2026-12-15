@@ -92,7 +92,7 @@ denial argument: a row no entry can reach is not a way around a denial.
 One qualification, because the stronger claim would be untrue. `support:view` alone
 does reach **administrator-initiated** events in every domain, because that is what
 the `admin` audit category is — see the mapping table below. That is not an
-escalation: `support` is already the area that governs Admin > Help & system > Audit Log, where the
+escalation: `support` is already the area that governs Admin → Help & system → Audit Log, where the
 same administrator reads those same rows in full, with the summary, the metadata and
 the IP address this projection withholds. What the domain permission buys is the
 domain's **own** events: the payment, the booking, the member's own account change.
@@ -354,7 +354,7 @@ After all five, an authoritative absence for an event the platform did record.
 What ships instead is the same remedy the mismatch class gets, one step further out: every
 entry's `scope:` line says *"a row recorded with NO category is matched by no correlation
 tool at all, so an empty result does not rule that out either"*, and every description says
-the same and points at **Admin > Help & system > Audit Log**, which does list those rows (its own category
+the same and points at **Admin → Help & system → Audit Log**, which does list those rows (its own category
 filter matches uncategorised rows against a table of legacy action patterns, and it infers
 a category from the action for display). Contract tests pin the wording in all five scope
 lines and descriptions, pin that the statement really cannot match a null row, and read
@@ -401,7 +401,7 @@ SELECT-only database, and each has a specific reason:
   admin panel's own numbers including the live reservation total the budget gate
   sums. Re-deriving spend in SQL would be a third definition of the money.
 - **Background-job health** uses `buildCronHealthReport`, the authoritative
-  overdue/failed/skipped classification, over the same rows the Admin > Help & system > System Health screen
+  overdue/failed/skipped classification, over the same rows the Admin → Help & system → System Health screen
   reads. The model is never handed raw timestamps and asked to infer whether a
   nightly job is late.
 
@@ -443,7 +443,7 @@ slow read without cancelling it:
   would make the classifier report a healthy job as `missing`, which is a fabricated
   answer rather than an absent one. The operator sees `evidence_unavailable`.
 
-One honest difference is reported rather than hidden: the Admin > Help & system > System Health screen asks
+One honest difference is reported rather than hidden: the Admin → Help & system → System Health screen asks
 the cron-leader container whether scheduling is enabled, over HTTP. A diagnostics
 tool must not make an outbound call, so `cronSchedulingEnabled` reflects **this
 container's** configuration. It is its own field, so it cannot silently change a
@@ -645,7 +645,7 @@ instruction to obey.
 | A correlation tool returns nothing for a request id you can see in the admin audit log | The event is older than the window | Re-ask with a wider window, up to `7d` |
 | `evidence_unavailable` from a system tool | The application's own database or the deployed bundle could not be read | Check application health; this is not the diagnostics credential |
 | `knowledgeBundleState` is not `verified` | The deployed knowledge bundle is missing or failed verification | See [the bundle guide](../diagnostics/KNOWLEDGE_BUNDLE.md); code answers stay unavailable until it verifies |
-| Background-job health disagrees with Admin > Help & system > System Health about whether cron is enabled | This container's configuration differs from the cron leader's | Trust the screen for scheduling; the per-job classification is identical |
+| Background-job health disagrees with Admin → Help & system → System Health about whether cron is enabled | This container's configuration differs from the cron leader's | Trust the screen for scheduling; the per-job classification is identical |
 
 Incident response: the audit trail for tool use is
 `ai_diagnostics.tool_invocation` in `AuditLog`, retention class
