@@ -6,7 +6,10 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../helpers/accessibility";
 import { setSiteSetupComplete } from "../helpers/setup-state";
 
-test.describe.configure({ mode: "serial" });
+// Not "serial": the shared fixture's teardown axe scan can fail test 1 on a
+// non-HTML miss (e.g. /_next/data), and serial would then skip the pre-setup
+// test. workers: 1 keeps file order either way (playwright.config.ts).
+test.describe.configure({ mode: "default" });
 const MARK_404 = "The page you are looking for does not exist.";
 const log = (o: object) => console.log("ALP915 " + JSON.stringify(o));
 
