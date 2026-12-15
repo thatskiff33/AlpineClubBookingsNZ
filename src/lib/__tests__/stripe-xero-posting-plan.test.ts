@@ -152,6 +152,9 @@ describe("a fee's GST", () => {
   it("takes the journal's R16 input GST over Stripe's breakdown, so Xero and the journal agree", () => {
     expect(planStripeFeeTax({ ...fee, treatment: "STRIPE_FEES", journalInputGstCents: 86 })).toMatchObject({ category: "SALES_TAX_ON_EXPENSES", taxAmountCents: 86 });
     expect(planStripeFeeTax({ ...fee, treatment: "INPUT_GST", journalInputGstCents: 0 })).toMatchObject({ category: "EXEMPT", taxAmountCents: 0 });
+    // A refunded fee's R16 credits input GST back: the journal's sign is Stripe's, and the line carries its size.
+    expect(planStripeFeeTax({ feeCents: -115, registered: true, treatment: "INPUT_GST", taxComponentCents: -15, journalInputGstCents: -15 })).toMatchObject({ taxAmountCents: 15 });
+    expect(planStripeFeeTax({ ...fee, treatment: "INPUT_GST", journalInputGstCents: -86 })).toMatchObject({ ok: false });
   });
 
   it("claims a refunded fee's tax back by its size, and never works GST out from a rate", () => {

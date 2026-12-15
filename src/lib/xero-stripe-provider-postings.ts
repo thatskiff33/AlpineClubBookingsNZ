@@ -534,7 +534,8 @@ async function postTransfer(claim: XeroOperationClaim, payload: StripeXeroPostin
   const facts = {
     stripeId: posting.stripeId, payoutId, stripeDate, documentDate: stripeDate, amountCents: transfer.amountCents,
     fromBankAccountCode: transfer.fromBankAccountCode, toBankAccountCode: transfer.toBankAccountCode,
-    payloadHash: buildXeroPayloadHash(xeroBankTransferBody(transfer)), adopted: existing !== null,
+    // As for a fee: an adopted transfer's body is Xero's, so no hash is claimed for it.
+    payloadHash: existing === null ? buildXeroPayloadHash(xeroBankTransferBody(transfer)) : null, adopted: existing !== null,
   };
   await completeXeroSyncOperation(claim, {
     status: "SUCCEEDED",

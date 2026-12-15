@@ -134,22 +134,24 @@ export function planStripeFeeTax(input: {
   registered: boolean;
   /** Stripe's `tax` components, in Stripe's sign; null when they cannot be read. */
   taxComponentCents: number | null;
-  /** The input-GST cents the fee's R16 posted, or null when the journal holds no R16 for it. */
+  /** The input-GST cents the fee's R16 posted, in Stripe's sign, or null when the journal holds no R16 for it. */
   journalInputGstCents: number | null;
 }): StripeFeeTaxPlan {
   const fee = Math.abs(input.feeCents);
-  let claimed: number;
+  let signed: number;
   if (input.journalInputGstCents !== null) {
-    claimed = input.journalInputGstCents;
+    signed = input.journalInputGstCents;
   } else if (input.treatment === "INPUT_GST") {
     if (input.taxComponentCents === null) return { ok: false, problem: "its stored fee_details cannot be read, so its GST is unknown" };
-    if (input.taxComponentCents !== 0 && Math.sign(input.taxComponentCents) !== Math.sign(input.feeCents)) {
-      return { ok: false, problem: "Stripe's tax component runs the other way from its fee" };
-    }
-    claimed = Math.abs(input.taxComponentCents);
+    signed = input.taxComponentCents;
   } else {
-    claimed = 0;
+    signed = 0;
   }
+  // One line carries the tax, so it must run the same way as the fee, whether it came from Stripe or the journal.
+  if (signed !== 0 && Math.sign(signed) !== Math.sign(input.feeCents)) {
+    return { ok: false, problem: "its input GST runs the other way from its fee" };
+  }
+  const claimed = Math.abs(signed);
   if (!Number.isSafeInteger(claimed) || claimed < 0 || claimed > fee) return { ok: false, problem: `its input GST of ${formatCentsPlain(claimed)} does not fit inside the fee of ${formatCentsPlain(fee)}` };
   if (claimed > 0 && !input.registered) return { ok: false, problem: "the journal claims input GST on a fee dated in a period the club is not GST-registered for" };
   return claimed > 0

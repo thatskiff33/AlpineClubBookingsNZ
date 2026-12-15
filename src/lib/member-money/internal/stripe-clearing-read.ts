@@ -82,9 +82,11 @@ export async function countStripeFeeInputGstDatedBetween(
 }
 
 /**
- * #4997: the input-GST cents a Stripe fee's R16 posted, or null when the journal
- * holds no R16 for that balance transaction. The Xero fee poster claims exactly
- * this, so Xero and the journal never disagree about a fee's GST.
+ * #4997: the input-GST cents a Stripe fee's R16 posted, in Stripe's sign (a
+ * debit, GST claimed on a fee Stripe kept, is positive; a credit, GST given back
+ * with a fee Stripe returned, negative), or null when the journal holds no R16
+ * for that balance transaction. The Xero fee poster claims exactly this, so
+ * Xero and the journal never disagree about a fee's GST.
  */
 export async function readStripeFeeInputGstCents(
   db: Pick<Prisma.TransactionClient, "memberMoneyEvent">,
@@ -92,10 +94,10 @@ export async function readStripeFeeInputGstCents(
 ): Promise<number | null> {
   const event = await db.memberMoneyEvent.findUnique({
     where: { eventKey: memberMoneyEventKeys.stripeFee(balanceTransactionId) },
-    select: { journal: { select: { lines: { where: { account: "INPUT_GST" }, select: { amountCents: true } } } } },
+    select: { journal: { select: { lines: { where: { account: "INPUT_GST" }, select: { side: true, amountCents: true } } } } },
   });
   if (!event?.journal) return null;
-  return event.journal.lines.reduce((sum, line) => sum + line.amountCents, 0);
+  return event.journal.lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
 }
 
 export async function readStripeClearingLegs(db: Pick<Prisma.TransactionClient, "memberMoneyLine">): Promise<StripeClearingLeg[]> {
