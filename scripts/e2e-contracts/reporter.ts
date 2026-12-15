@@ -1,15 +1,45 @@
+import { readFileSync } from "node:fs";
 import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
+import { A11Y_CONTRACT_SPEC, A11Y_ORIGIN_SUITES, a11yContractMarker } from "./accessibility-contract";
+
+// The line of the spec that took the action, found from its marker so that
+// this check does not share the fixture's own way of finding it.
+function markedLine(file: string, marker: string) {
+  const index = readFileSync(file, "utf8").split("\n").findIndex((line) => line.includes(marker));
+  return index < 0 ? null : `${A11Y_CONTRACT_SPEC}:${index + 1}`;
+}
+
+function namesOrigin(report: string | undefined, file: string, trigger: string) {
+  const at = markedLine(file, a11yContractMarker(trigger));
+  return Boolean(at && report?.includes(`"at": "${at}"`) && report.includes(`"trigger": "${trigger}"`));
+}
 
 // Expected failures must come from axe, rather than an unrelated test error.
 export default class AccessibilityReporter implements Reporter {
   private invalidEvidence = false;
   onTestEnd(test: TestCase, result: TestResult) {
     if (test.expectedStatus !== "failed") return;
-    const report = result.attachments.find((attachment) => attachment.name === "axe-report");
+    const report = result.attachments.find((attachment) => attachment.name === "axe-report")?.body?.toString();
     const rule = test.annotations.find((entry) => entry.type === "expected-axe-rule")?.description ?? "image-alt";
-    const scans: Array<{ result?: { violations: Array<{ id: string }> } }> = JSON.parse(report?.body?.toString() ?? "[]");
+    const scans: Array<{ result?: { violations: Array<{ id: string }> } }> = JSON.parse(report ?? "[]");
     if (!scans.some((scan) => scan.result?.violations.some(({ id }) => id === rule)) ||
         !result.errors.some((error) => error.message?.includes("Serious/critical WCAG"))) {
+      this.invalidEvidence = true;
+    }
+    // The beforeAll case: the report must name the line and the action that
+    // raised it, not only the test it landed on.
+    if (test.parent.title === A11Y_ORIGIN_SUITES.beforeAll &&
+        !namesOrigin(report, test.location.file, "page close")) {
+      this.invalidEvidence = true;
+    }
+    // The wrapped-action cases: the test's title is the action.
+    if (test.parent.title === A11Y_ORIGIN_SUITES.action &&
+        !namesOrigin(report, test.location.file, test.title)) {
+      this.invalidEvidence = true;
+    }
+    // The teardown case: named as teardown, with no line to borrow.
+    if (test.parent.title === A11Y_ORIGIN_SUITES.teardown &&
+        !(report?.includes('"trigger": "teardown"') && report.includes('"at": null'))) {
       this.invalidEvidence = true;
     }
   }
