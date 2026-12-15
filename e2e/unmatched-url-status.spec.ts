@@ -57,6 +57,22 @@ test("unmatched website URLs answer 404, and still show the page-not-found scree
     await expect(
       page.getByText("The page you are looking for does not exist."),
     ).toBeVisible();
+
+    // One main landmark, with the 404 screen inside it (Sekreton ALP-914).
+    // src/app/not-found.tsx draws no `<main>` itself: the screen is drawn
+    // inside the website layout's, so a `<main>` added around it would nest two
+    // landmarks, and a 404 that escaped the layout would have none. Counted in
+    // the browser because the served HTML is an empty shell the browser fills.
+    await expect(
+      page.locator("main"),
+      `${url} must have exactly one main landmark`,
+    ).toHaveCount(1);
+    await expect(
+      page
+        .locator("main#main-content")
+        .getByRole("heading", { level: 1, name: "Page Not Found" }),
+      `${url} must show its 404 screen inside the page's main landmark`,
+    ).toBeVisible();
   }
 });
 
