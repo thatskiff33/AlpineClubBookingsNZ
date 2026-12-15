@@ -5021,8 +5021,9 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   claim writes nothing. "Not now" takes no lock.
 - **Reopen**, within the cash still free (`INV-PAY-118`), reverses a
   close-out or restores a withdrawn debt, clearing the outcome and set-aside;
-  every closure claim clears the set-aside, a completion the outcome. An older server's reopen (OPEN, outcome set) is
-  finished by the next closure door before its claim.
+  every closure claim clears the set-aside, a completion the outcome. An
+  older server's reopen (OPEN, outcome set) is finished by the next closure
+  door before its claim.
 - **Netting** reads OPEN tasks: "not now" still counts.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and
