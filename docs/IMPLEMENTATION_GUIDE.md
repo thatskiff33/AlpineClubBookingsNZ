@@ -65,7 +65,7 @@ The seeded starter pages (privacy policy, booking terms, FAQ) are fully generic
 and token-driven — they carry no club-specific name or geography, filling in your
 club and lodge automatically via `{{club-name}}` / `{{lodge-name}}` /
 `{{lodge-capacity}}` (#1945). A guard test keeps club-specific names out of the
-seeded content; edit the rendered pages under Admin > Website > Page Content after setup.
+seeded content; edit the rendered pages under Admin → Website → Page Content after setup.
 
 For a guided config pass, run:
 
@@ -81,7 +81,7 @@ secrets, SMTP credentials, and deployment secrets in environment variables, your
 deployment secret store, or the in-app integration wizards.
 
 After the first administrator can sign in, the club name, short name, and
-hut-leader label can also be overridden at runtime from Admin > Website > Club Identity — cross-linked from Admin > Club settings > Foundations Setup as "Club
+hut-leader label can also be overridden at runtime from Admin → Website → Club Identity — cross-linked from Admin → Club settings → Foundations Setup as "Club
 Identity". A blank field falls back to the configured default, and the change
 reaches the public site and emails within a few seconds.
 

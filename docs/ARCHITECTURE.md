@@ -3408,7 +3408,7 @@ current subscription state, and recent subscription history, then require an
 admin reason before the audited save. The membership-type settings page can roll
 assignments forward from one season to another idempotently, skipping existing
 target-season assignments and reporting missing or inactive-type exceptions.
-The Admin > Members list shows the current seasonal Membership Type beside the
+The Admin → Members → Members list shows the current seasonal Membership Type beside the
 Access column so operators can scan access and membership policy separately.
 When Xero is connected, the Xero contact-group badges and filters on that page
 are served from a local cache; a "Refresh Xero Groups" action repopulates it and
