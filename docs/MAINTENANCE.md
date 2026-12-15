@@ -4029,6 +4029,36 @@ adjusted without that decision.
 Do not run it while a migration runs: it reads in ONE read-only
 `RepeatableRead` snapshot held for up to 120 seconds.
 
+### Audit guest stay ranges that disagree with their nights (INV-DATE-012)
+
+A guest's stored stay range (`BookingGuest.stayStart`/`stayEnd`) should run
+from its earliest booked night to the morning after its latest. Before #5821 a
+booking edit took the first and last night in the order the database returned
+them, so a three-night stay could be saved with a range that left its last
+night outside it. Nothing refused that, and whether any install holds such a
+row is not known. `scripts/audit-guest-stay-range-drift.ts` lists every guest
+whose stored range differs from the range its nights imply, with the booking
+reference, the status (cancelled and deleted bookings included) and both
+ranges. A guest with no night rows is counted and not judged. It is READ-ONLY
+and repairs nothing: it has no write path and no `--apply`. If it lists rows,
+a repair is a separate owner decision.
+
+Running it on production is an owner step. Agents run it against a local or
+test database only and never connect to production.
+
+```bash
+pnpm run --silent bookings:audit-stay-range-drift --summary
+pnpm run --silent bookings:audit-stay-range-drift > ~/stay-range-drift.txt
+pnpm run --silent bookings:audit-stay-range-drift --json > ~/stay-range-drift.json
+```
+
+The first line gives the counts and the last line is always "Nothing was
+changed." Zero drifted means there is nothing to do. The full list holds
+booking references and ids: write it outside the checkout, keep it off the
+public repository and issues, and delete it once the decision is made. It
+reads in ONE read-only `RepeatableRead` snapshot held for up to 120 seconds, so
+do not run it while a migration runs.
+
 ### Audit IB hold-expiry invoice under-clears (#1597)
 
 `scripts/audit-ib-hold-clearing.ts` is a READ-ONLY audit — it never writes and

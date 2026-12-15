@@ -391,6 +391,12 @@ owner decisions on #3820):
 
 - `BookingGuest.stayStart` and `BookingGuest.stayEnd` represent each guest's
   date-only occupancy inside the booking envelope.
+  Where a guest has night rows the pair is derived from them, earliest night
+  to the morning after the latest, in any order, only through
+  `deriveStayEnvelopeFromNights` / `deriveStayEnvelopeFromNightKeys`
+  (`src/lib/booking-guest-stay-ranges.ts`);
+  `stay-envelope-derivation-census.test.ts` fails an inline copy (#5821).
+  `pnpm run bookings:audit-stay-range-drift` lists stored pairs that disagree.
 
 ### INV-DATE-013
 
