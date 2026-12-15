@@ -1,4 +1,4 @@
-import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-envelope";
+import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-ranges";
 import {
   formatDateOnly,
   isDateOnlyString,

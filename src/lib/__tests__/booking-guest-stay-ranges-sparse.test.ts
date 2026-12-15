@@ -15,8 +15,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDateOnly } from "@/lib/date-only";
-import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-envelope";
 import {
+  deriveStayEnvelopeFromNights,
   expandStayEnvelopeToNightKeys,
   getEarliestCurrentBedNightDate,
   getExplicitGuestBedNightKeys,
