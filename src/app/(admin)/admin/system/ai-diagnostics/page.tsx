@@ -24,10 +24,11 @@
  * had to be kept in step.
  *
  * WHAT IS HERE AND WHAT IS NOT. This page owns SETUP AND STATUS — readiness, the
- * dedicated Anthropic API key (ALP-908) and the monthly budget. It owns no ask box, and that is owner decision D8 rather than an
- * omission: all asking happens in the Help bubble, on whichever admin screen the
- * operator is looking at, so the consent ticks, the evidence display and the
- * transcript hardening are built and reviewed in one place instead of two that drift.
+ * dedicated Anthropic API key (ALP-908) and the monthly budget. It owns no ask box,
+ * and that is owner decision D8 rather than an omission: all asking happens in the
+ * Help bubble, on whichever admin screen the operator is looking at, so the consent
+ * ticks, the evidence display and the transcript hardening are built and reviewed in
+ * one place instead of two that drift.
  * The "Asking a question" section below says where to go, in prose, because an empty
  * input that does nothing reads as a fault.
  *
