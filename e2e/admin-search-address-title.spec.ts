@@ -10,7 +10,9 @@ import {
 
 // Does an admin page that rewrites its own address lose its page title while it
 // does (Sekreton ALP-903)? Flake invariant 9 in docs/E2E_PLAYWRIGHT.md said so,
-// from reading the code. This spec asks a browser, and the browser says yes.
+// from reading the code. This spec asks a browser, and the browser says yes:
+// the router takes the `<title>` element out of the document when it commits
+// the move and puts one back when the page's metadata arrives.
 //
 // Booking Requests is the page with two such moves: opened from a link that
 // names no tab, its Approvals panel writes `?tab=approvals`, and once the
@@ -30,8 +32,12 @@ type TitleRecord = {
   blanks: Array<{ href: string; atMs: number; restoredAfterMs: number | null }>;
   /** Every address the document moved to without loading a new document. */
   addresses: Array<{ href: string; title: string }>;
-  /** Times a `<title>` element left the document, blank or not: context for a reader. */
-  titleElementsRemoved: number;
+  /**
+   * Every time a `<title>` element left the document after the first title,
+   * with the address at that moment, whether or not one came back in the same
+   * task. Recorded on every run, however fast the page restores it.
+   */
+  titleRemovals: Array<{ href: string }>;
 };
 
 type RecorderWindow = Window & {
@@ -46,9 +52,10 @@ type RecorderWindow = Window & {
  *
  * A blank counts when the title is empty at the moment the observer is told,
  * the earliest moment any other code (axe, a screen reader's event) could run.
- * A title swapped for another inside one synchronous commit is never empty to
- * anyone and is not a blank; `titleElementsRemoved` still counts it. A document
- * that has not had a title yet (the initial parse) is not a blank either.
+ * A title taken out and put back inside one task is never empty to anyone and
+ * is not a blank, so whether a move shows one depends on how fast the page's
+ * metadata arrives. `titleRemovals` does not: every removal is recorded. A
+ * document that has not had a title yet (the initial parse) records neither.
  */
 async function recordTitle(page: Page) {
   await page.addInitScript(() => {
@@ -56,7 +63,7 @@ async function recordTitle(page: Page) {
       first: null,
       blanks: [],
       addresses: [],
-      titleElementsRemoved: 0,
+      titleRemovals: [],
     };
     let open: TitleRecord["blanks"][number] | null = null;
 
@@ -65,9 +72,11 @@ async function recordTitle(page: Page) {
       (node.localName === "title" || node.querySelector("title") !== null);
 
     const read = (mutations: MutationRecord[]) => {
-      for (const mutation of mutations) {
-        for (const node of mutation.removedNodes) {
-          if (hasTitleElement(node)) record.titleElementsRemoved += 1;
+      if (record.first !== null) {
+        for (const mutation of mutations) {
+          for (const node of mutation.removedNodes) {
+            if (hasTitleElement(node)) record.titleRemovals.push({ href: location.href });
+          }
         }
       }
       const title = document.title.trim();
@@ -140,7 +149,7 @@ function pathAndSearch(href: string) {
   return `${url.pathname}${url.search}`;
 }
 
-test("Booking Requests blanks its page title when a bare link selects a tab (ALP-903, until fixed)", async ({
+test("Booking Requests removes its page title when a bare link selects a tab (ALP-903, until fixed)", async ({
   page,
 }, testInfo) => {
   // What the probe has shown, and on which runs, is recorded once, in flake
@@ -155,7 +164,9 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
     );
     await page.goto(CONTROL_URL);
     await expect(page).toHaveTitle("Recorder control");
-    expect((await titleRecord(page)).blanks).toEqual([]);
+    const loaded = await titleRecord(page);
+    expect(loaded.blanks).toEqual([]);
+    expect(loaded.titleRemovals).toEqual([]);
 
     // Removed and restored inside one task, with only a microtask between: no
     // frame is drawn and no timer runs while the title is missing.
@@ -168,6 +179,7 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
       return (window as RecorderWindow).__titleRecorder!.drain();
     });
     expect(control.first).toEqual({ title: "Recorder control", href: CONTROL_URL });
+    expect(control.titleRemovals).toEqual([{ href: CONTROL_URL }]);
     expect(control.blanks).toHaveLength(1);
     expect(control.blanks[0]).toEqual({
       href: CONTROL_URL,
@@ -268,17 +280,19 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
 
-  // The defect under test, as the product behaves today: the title is blank at
-  // the address the first move wrote. Only a blank there counts, so a blank at
-  // the bare address (hydration, streamed metadata) cannot keep this green once
-  // the router's blank is gone. The second move's blank is in the attachment;
-  // it is not asserted because it does not happen on every run.
+  // The defect under test, as the product behaves today: the router takes the
+  // title out of the document when it commits the first move. Only a removal at
+  // that move's address counts, so one elsewhere (hydration, the bare address)
+  // cannot keep this green once the router's removal is gone. Whether the title
+  // is also seen blank depends on how fast the metadata comes back, so the
+  // blanks are in the attachment and not asserted.
   //
   // The fix that keeps the title makes this fail. Then replace it with the
-  // exact check `expect(record.blanks).toEqual([])` (no blank anywhere, the
-  // bare address included), rename the test and update flake invariant 9.
+  // exact checks `expect(record.titleRemovals).toEqual([])` and
+  // `expect(record.blanks).toEqual([])` (nothing anywhere, the bare address
+  // included), rename the test and update flake invariant 9.
   expect(
-    record.blanks.filter((blank) => pathAndSearch(blank.href) === approvalsHref),
-    "ALP-903: the page title is expected to go blank at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
+    record.titleRemovals.filter((removal) => pathAndSearch(removal.href) === approvalsHref),
+    "ALP-903: the router is expected to take the page title out at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
   ).not.toEqual([]);
 });
