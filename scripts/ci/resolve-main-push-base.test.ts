@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { type WorkflowRun, MainPushBaseError, main, parseArgs, resolveMainPushBase } from "./resolve-main-push-base.mjs";
 
 /*

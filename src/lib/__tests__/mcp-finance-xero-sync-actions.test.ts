@@ -161,7 +161,10 @@ vi.mock("@/lib/xero-resolve-refund-note", () => ({
   resolveRecordingRefundNote: vi.fn(),
   withdrawRecordedNoteOrAlert: vi.fn(),
 }));
-vi.mock("@/lib/bank-refund-void-answer", () => ({ reconcileHandMadeNoteAfterRecording: vi.fn() }));
+vi.mock("@/lib/bank-refund-void-answer", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/bank-refund-void-answer")),
+  reconcileHandMadeNoteAfterRecording: vi.fn(),
+}));
 vi.mock("@/lib/xero-inbound-reconciliation", () => ({
   replayStoredXeroInboundEvent: h.replayStoredXeroInboundEvent,
   XeroInboundReplayError: h.XeroInboundReplayError,

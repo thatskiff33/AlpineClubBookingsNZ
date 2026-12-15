@@ -4,7 +4,7 @@
  * What PostgreSQL then stores is `member-money-credit-writers.realdb.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { applicationCollectionSkip, chargeDebtorSkip, releasesForGiveBack, slicesFromLots } from "@/lib/member-money/internal/credit-posting";
+import { applicationCollectionSkip, chargeDebtorSkip, releasesForGiveBack, slicesFromLots } from "@/lib/member-money/internal/credit-skip-rules";
 
 const lot = (id: string, posted: boolean, remaining: number) => ({ id, posted, remaining });
 const open = (id: string, cents: number) => ({

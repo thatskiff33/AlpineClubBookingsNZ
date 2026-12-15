@@ -236,3 +236,16 @@ export function alreadyResolvedWithNoteMessage(recordedNumber: string | null): s
     ? `This refund credit note was already resolved, recording credit note ${recordedNumber}. Check Xero: if that is not the note for this refund, ask the treasurer.`
     : "This refund credit note was already resolved, with no credit note number recorded. Check Xero and ask the treasurer before making any other note for it.";
 }
+
+/**
+ * The credit note number an officer offered, kept as typed, or undefined when
+ * the box was left blank or holds nothing but spaces. The one rule for "no
+ * number" on every door that takes one: the refund list's answer, Resolve, and
+ * the booking repair script's `--credit-note-number` (`INV-SSOT-001`).
+ */
+export function offeredHandMadeNoteNumber(raw: string | undefined): string | undefined {
+  return raw?.trim() ? raw : undefined;
+}
+
+/** The refusal of a typed note number with a space at either end: a pasted number often carries one the officer cannot see. */
+export const HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE = "The credit note number starts or ends with a space. Remove it and try again.";

@@ -408,6 +408,8 @@ const PRE_TRANSACTION_RESOLVER_HOMES: Readonly<
   // on the context — the same arrangement, predating #3232, and its own comment
   // says so at the call.
   "src/lib/booking-exception-approval.ts": ["resolveNewBookingExecutionParams"],
+  // #4517 (M5c): an adjustment review opens its own transaction; its journal context is read here, before it.
+  "src/lib/member-credit.ts": ["resolveAdjustmentReviewJournal"],
 };
 
 /**

@@ -57,7 +57,9 @@ import {
   type GroupHistory,
   type GroupHistoryName,
 } from "@/lib/__tests__/support/booking-ledger-group-history";
+import { moneyOutsideLedgerSnapshot } from "@/lib/__tests__/support/money-outside-ledger-snapshot";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -300,6 +302,88 @@ async function lines(bookingId: string) {
     // The half credited to account raised the refunded column: named, as live.
     expect(about(await census(), id)).toEqual({ ...NOTHING, classes: ["REFUND_MIRROR_CREDIT_ALLOCATION:REFUNDED"] });
     expect((await lines(id)).filter((line) => line.kind === "CANCELLATION_FEE").map((line) => line.amountCents)).toEqual([10_000]);
+  }, 120_000);
+
+  /**
+   * A cancellation from before #3611 of a booking paid part by credit: 20,000
+   * of stay, 15,000 by card and 5,000 of credit, cancelled to account credit
+   * under the 50% policy. The club keeps 7,500 of the card money and 2,500 of
+   * the credit, so 2,500 of the credit is restored and the fee is 10,000
+   * (7,500 + 5,000 - 2,500). The real cancel writes the restore; `restoreRow`
+   * then says what the row holds: its marker, no marker as before 8 Jul 2026,
+   * or neither marker nor a restore's description.
+   */
+  async function partCreditCancelFromBefore3611(id: string, restoreRow: "marked" | "unmarked" | "not-a-restore"): Promise<void> {
+    const { cancelBooking } = await import("@/lib/booking-cancel");
+    const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
+    const { applyCreditToBooking } = await import("@/lib/member-credit");
+    await createHistoryBooking(prisma, NAMES, id, { payment: { amountCents: 15_000, source: "STRIPE", intent: `pi_${id}` } });
+    await prisma.payment.update({ where: { bookingId: id }, data: { creditAppliedCents: 5_000 } });
+    await prisma.memberCredit.create({ data: { memberId: NAMES.memberId, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: `Opening credit for ${id}` } });
+    await prisma.$transaction((tx) => applyCreditToBooking(NAMES.memberId, 5_000, id, tx, CLUB_FORMAT_TEST));
+    await settleHistoryByCard(id, 15_000);
+    expect((await cancelBooking(id, NAMES.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit")).status).toBe(200);
+    const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: id, type: "CANCELLED" }, select: { id: true, snapshot: true } });
+    const before3611 = { ...(event.snapshot as Record<string, unknown>) };
+    delete before3611.ledger;
+    await prisma.bookingEvent.update({ where: { id: event.id }, data: { snapshot: before3611 as never } });
+    const restore = await prisma.memberCredit.findUniqueOrThrow({ where: { restoredFromBookingId: id } });
+    expect([restore.amountCents, restore.type, restore.sourceBookingId]).toEqual([2_500, "CANCELLATION_REFUND", id]);
+    expect(restore.description).toMatch(new RegExp(`^${RESTORED_CREDIT_PREFIX}`));
+    await prisma.memberCredit.update({
+      where: { id: restore.id },
+      data: {
+        // The suite's frozen today (1 Jul 2026), which is before the marker; the column's default is the real clock.
+        createdAt: new Date(),
+        restoredFromBookingId: restoreRow === "marked" ? id : null,
+        ...(restoreRow === "not-a-restore" ? { description: "Cancellation refund to account" } : {}),
+      },
+    });
+    await stripAllLines(prisma, id);
+  }
+
+  it("a restore written before 8 Jul 2026 (no marker) posts the kept fee and lines its marked twin posts, and moves no other money", async () => {
+    const posted: Record<string, string[]> = {};
+    for (const restoreRow of ["marked", "unmarked"] as const) {
+      const id = `${PREFIX}part-credit-${restoreRow}`;
+      await partCreditCancelFromBefore3611(id, restoreRow);
+      const before = await moneyOutsideLedgerSnapshot(prisma, NAMES.memberId, id);
+      expect(before.credits.find((credit) => credit.sourceBookingId === id && credit.amountCents === 2_500)?.restoredFromBookingId).toBe(restoreRow === "marked" ? id : null);
+
+      const outcome = await runOne(id, true);
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: "POSTED" });
+      const stored = await lines(id);
+      expect(stored.filter((line) => line.kind === "CANCELLATION_FEE").map((line) => line.amountCents), restoreRow).toEqual([10_000]);
+      // The restore's own line, beside the 7,500 of card money credited to account.
+      expect(stored.filter((line) => line.kind === "CREDIT_ISSUED").map((line) => line.amountCents).sort((a, b) => a - b), restoreRow).toEqual([-7_500, -2_500]);
+      expect(about(await census(), id), restoreRow).toEqual({ ...NOTHING, classes: ["REFUND_MIRROR_CREDIT_ALLOCATION:REFUNDED"] });
+      posted[restoreRow] = stored.map((line) => `${line.kind}:${line.anchorKind}:${line.quantity}:${line.amountCents}`).sort();
+
+      // A second run posts nothing and leaves every stored line as it was.
+      expect(await runOne(id, true), restoreRow).toMatchObject({ kind: "NOTHING_TO_POST" });
+      expect(await lines(id), restoreRow).toEqual(stored);
+      // Ledger lines only: no credit row, balance, payment, refund, hand-back or Xero row moved.
+      expect(await moneyOutsideLedgerSnapshot(prisma, NAMES.memberId, id), restoreRow).toEqual(before);
+    }
+    expect(posted.unmarked).toEqual(posted.marked);
+    // Charged: the stay posted and reversed, leaving the fee. Held: 15,000 of
+    // card and 5,000 of credit in, 7,500 and 2,500 back out as credit.
+    const total = (kinds: string[]) => posted.unmarked!.filter((line) => kinds.includes(line.split(":")[0]!)).reduce((sum, line) => sum + Number(line.split(":")[3]), 0);
+    expect(total(["GUEST_NIGHT", "CANCELLATION_FEE"])).toBe(10_000);
+    expect(total(["CARD_CAPTURE", "CREDIT_APPLIED", "CREDIT_ISSUED"])).toBe(10_000);
+    expect(posted.unmarked).toHaveLength(13);
+  }, 120_000);
+
+  it("credit minted from the booking that is not a restore is not read as one: the back-post refuses and posts nothing", async () => {
+    const id = `${PREFIX}part-credit-not-a-restore`;
+    await partCreditCancelFromBefore3611(id, "not-a-restore");
+    const before = await moneyOutsideLedgerSnapshot(prisma, NAMES.memberId, id);
+    for (const apply of [false, true]) {
+      // Nothing restored, so 12,500 kept against 10,000 the money shows: refused, never posted.
+      expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({ kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS" });
+    }
+    expect(await lines(id)).toEqual([]);
+    expect(await moneyOutsideLedgerSnapshot(prisma, NAMES.memberId, id)).toEqual(before);
   }, 120_000);
 
   it("a booking it cannot post is listed with its reason, and nothing is posted for it — not even its settlement", async () => {

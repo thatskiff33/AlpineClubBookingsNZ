@@ -5,7 +5,7 @@ import { BaseSequencer } from "vitest/node";
 
 // One home for the race-protocol job's id (INV-SSOT), shared with the TypeScript guards.
 import { RACE_PROTOCOL_JOB_ID } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { escapeRegex } from "./escape-regex.mjs";
 import { parseArtifactWaitArgs } from "./wait-for-run-artifacts.mjs";
 import {

@@ -2,8 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseWorkflowYaml, tokenizeShellCommands } from "./check-workflow-suite-checkout-depth.mjs";
+import { tokenizeShellCommands } from "./check-workflow-suite-checkout-depth.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 const mapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const variable = /^(?:\$\{[A-Za-z_][A-Za-z_0-9]*\}|\$[A-Za-z_][A-Za-z_0-9]*)$/;

@@ -10,7 +10,7 @@
  * that write their rows and the payment's columns themselves instead: the
  * manual mark-paid settle, its reversal (`INV-PAY-047`), the Xero
  * payment-received path's Internet Banking receipt, and (#3854) the #3653
- * organiser-child refund recorder and its pending-refund sweep. One function,
+ * organiser-child refund recorder and its failed-refund writer. One function,
  * six named call sites; not six definitions. The first cut claimed every
  * writer ended at the chokepoint; review of #3604 traced every writer and
  * found the receipt path did not.

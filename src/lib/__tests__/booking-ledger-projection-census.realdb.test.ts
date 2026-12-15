@@ -43,6 +43,8 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 
 import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-census-report";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
+import { RESTORED_CREDIT_PREFIX } from "@/lib/member-credit-booking-rows";
 
 // #3791's review closures, proved on the same database; imported so CI reaches it.
 import "./booking-ledger-projection-census-reviews.realdb.test";
@@ -60,7 +62,8 @@ const CASH = "race-3583-cash";
 const LEGACY = "race-3583-legacy";
 const APPEAL = "race-3583-appeal";
 const BANK_APPEAL = "race-3583-bank-appeal";
-const BOOKINGS = [CARD, CREDIT, CASH, LEGACY, APPEAL, BANK_APPEAL];
+const UNMARKED_RESTORE = "race-3583-unmarked-restore";
+const BOOKINGS = [CARD, CREDIT, CASH, LEGACY, APPEAL, BANK_APPEAL, UNMARKED_RESTORE];
 const BANK_APPEAL_INVOICE = "race-3583-bank-appeal-invoice";
 // A stay well after today, in the policy's one tier.
 const D1 = new Date("2027-08-01T00:00:00.000Z");
@@ -359,6 +362,53 @@ const NOTHING = { disagreements: [], coverage: [], integrity: [], classes: [] };
     await prisma.payment.update({ where: { bookingId: LEGACY }, data: { refundedAmountCents: 10_001 } });
     const corrupted = about(await census(), LEGACY);
     expect(corrupted.disagreements.map((row) => [row.identity, row.deltaCents])).toEqual([["REFUNDED", 10_001]]);
+  }, 120_000);
+
+  it("a restore written before 8 Jul 2026 carries no marker, and the census still reads it as the cancellation's restore", async () => {
+    // #3792's history as it was persisted: $80 of credit applied by the real
+    // writer, a $120 bank transfer that landed after capacity had gone, and the
+    // late cancel that minted the cash as credit and never restored the $80.
+    // The rows are written as that cancel left them; every line is the real syncs'.
+    const { syncBookingLedgerSettlements } = await import("@/lib/booking-ledger-settlement-sync");
+    const { syncBookingLedgerCredits } = await import("@/lib/booking-ledger-credit-sync");
+    const { applyCreditToBooking } = await import("@/lib/member-credit");
+    await createBooking(UNMARKED_RESTORE, { amountCents: 12_000, source: "INTERNET_BANKING" });
+    await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 8_000, type: "ADMIN_ADJUSTMENT", description: "race 3583 opening balance, unmarked restore" } });
+    await prisma.$transaction((tx) => applyCreditToBooking(MEMBER_ID, 8_000, UNMARKED_RESTORE, tx, CLUB_FORMAT_TEST));
+    const paymentId = `${UNMARKED_RESTORE}-payment`;
+    await prisma.payment.update({ where: { id: paymentId }, data: { status: "SUCCEEDED", creditAppliedCents: 8_000 } });
+    await prisma.paymentTransaction.create({ data: { paymentId, kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: 12_000 } });
+    await syncBookingLedgerSettlements({ paymentId, store: prisma });
+    await prisma.booking.update({ where: { id: UNMARKED_RESTORE }, data: { status: "CANCELLED" } });
+    // The suite's frozen today is 1 Jul 2026, before the marker; the column's default is the real clock.
+    const minted = { memberId: MEMBER_ID, sourceBookingId: UNMARKED_RESTORE, type: "CANCELLATION_REFUND" as const, createdAt: new Date() };
+    await prisma.memberCredit.create({
+      data: { ...minted, amountCents: 12_000, description: internetBankingLateCashCreditDescription(UNMARKED_RESTORE, { bookingCancelled: false }) },
+    });
+    await syncBookingLedgerCredits({ bookingId: UNMARKED_RESTORE, store: prisma });
+
+    // Never restored: the defect, named, and nothing else.
+    expect(about(await census(), UNMARKED_RESTORE)).toEqual({ ...NOTHING, classes: ["KNOWN_DEFECT_HISTORY:PRICE"] });
+
+    // The restore as a cancel before 8 Jul 2026 wrote it, its line not yet
+    // posted: the $80 is an unposted credit, not the defect's real loss.
+    const restore = await prisma.memberCredit.create({ data: { ...minted, amountCents: 8_000, description: `${RESTORED_CREDIT_PREFIX} ${UNMARKED_RESTORE}` } });
+    expect(restore.restoredFromBookingId).toBeNull();
+    expect(about(await census(), UNMARKED_RESTORE)).toEqual({ ...NOTHING, coverage: ["UNPOSTED_CREDIT"] });
+
+    // Its line, posted by the real sync on the cancellation's anchor, is backed by that row.
+    await syncBookingLedgerCredits({ bookingId: UNMARKED_RESTORE, store: prisma });
+    const restoreLines = await prisma.bookingLedgerLine.findMany({ where: { bookingId: UNMARKED_RESTORE, anchorKind: "CANCELLATION" }, select: { kind: true, amountCents: true } });
+    expect(restoreLines).toEqual([{ kind: "CREDIT_ISSUED", amountCents: -8_000 }]);
+    expect(about(await census(), UNMARKED_RESTORE)).toEqual(NOTHING);
+
+    // The marker changes nothing the census says.
+    await prisma.memberCredit.update({ where: { id: restore.id }, data: { restoredFromBookingId: UNMARKED_RESTORE } });
+    expect(about(await census(), UNMARKED_RESTORE)).toEqual(NOTHING);
+
+    // Credit minted from the booking that is no restore does not back the restore line.
+    await prisma.memberCredit.update({ where: { id: restore.id }, data: { restoredFromBookingId: null, description: "Cancellation refund to account" } });
+    expect(about(await census(), UNMARKED_RESTORE).integrity).toContain("SOURCE_DRIFT");
   }, 120_000);
 
   it("#4120: a refund appeal refunded to the card after a credit cancel is REFUND_APPEAL_PAID, read through its outcome", async () => {

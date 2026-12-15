@@ -22,7 +22,7 @@ import {
   ReleaseCutError,
 } from "./cut-release.mjs";
 import { releaseSection } from "./compile-changelog.mjs";
-import { parseWorkflowYaml } from "../ci/check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { CI_WORKFLOW_FILE } from "../lib/ci-workflow.mjs";
 import {
   NO_UPGRADE_STEPS,
