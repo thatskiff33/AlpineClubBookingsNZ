@@ -6129,6 +6129,9 @@ describe("processStoredXeroInboundEvents", () => {
   });
 
   it("reconciles credit note events into canonical links, allocations, and refund payments", async () => {
+    // ALP-917: the adoption re-reads the payment's pointer under its row, and finds it still empty.
+    mocks.paymentFindUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
+      args?.select?.xeroRefundCreditNoteId && Object.keys(args.select).length === 1 ? { xeroRefundCreditNoteId: null } : null);
     mocks.inboundFindMany.mockResolvedValue([
       {
         id: "evt_4",

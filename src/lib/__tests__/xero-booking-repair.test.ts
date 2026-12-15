@@ -809,6 +809,8 @@ function createDependencies(state: {
       });
       return link;
     }),
+    // ALP-917: the field backfill's adoption under the Payment row; adopts by default.
+    adoptExistingRefundNote: vi.fn().mockResolvedValue("adopted"),
     isXeroConnected: vi.fn().mockResolvedValue(false),
     cancelPaymentIntentIfCancellable: vi.fn().mockResolvedValue(null),
     getPaymentIntent: vi.fn().mockResolvedValue({ status: "canceled" }),
@@ -961,6 +963,34 @@ describe("runBookingXeroRepair", () => {
     expect(await backfills({ amountCents: 2000 })).toEqual([
       expect.objectContaining({ payload: { paymentId: "payment_1", xeroRefundCreditNoteId: "cn_voided" } }),
     ]);
+  });
+
+  it("ALP-917 (INV-ADDPAY-041): the field backfill adopts under the Payment row on the empty pointer it was planned for, reports a refusal as skipped, and says so when the payment already names the note", async () => {
+    const noteRow = makeOperation({
+      id: "op_live", entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_live",
+      requestPayload: { allocation: { invoiceId: "inv_primary", amount: 20 }, refundMethod: "internet-banking" },
+    });
+    const backfill = async (adopted: "adopted" | "alreadySet" | "refused") => {
+      const links = [paymentLink({ id: "link_live", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_live", role: "REFUND_CREDIT_NOTE", metadata: { amountCents: 2000 } })];
+      const deps = createDependencies({ bookings: [makeBooking()], links, operations: [noteRow] });
+      vi.mocked(deps.adoptExistingRefundNote).mockResolvedValue(adopted);
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true }, apply: true });
+      const [action] = report.passes[0].bookings[0].actions.filter((candidate) => candidate.type === "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD");
+      expect(deps.adoptExistingRefundNote).toHaveBeenCalledWith({ paymentId: "payment_1", creditNoteId: "cn_live" }, null);
+      // Never the plain update the adoption replaced.
+      expect(vi.mocked(deps.prisma.payment.update).mock.calls.filter(([args]: any) => "xeroRefundCreditNoteId" in (args?.data ?? {}))).toEqual([]);
+      return { status: action.status, resultMessage: action.resultMessage };
+    };
+
+    expect(await backfill("adopted")).toEqual({ status: "applied", resultMessage: "Updated payment payment_1 with refund credit note cn_live." });
+    expect(await backfill("alreadySet")).toEqual({
+      status: "skipped",
+      resultMessage: "Already set: payment payment_1 already names refund credit note cn_live. Nothing was changed.",
+    });
+    expect(await backfill("refused")).toEqual({
+      status: "skipped",
+      resultMessage: "Not written: the refund credit note was not adopted as payment payment_1's refund note. Nothing was changed.",
+    });
   });
 
   it("MUTATION (INV-ADDPAY-041): a voided note's create beside the reissued note's is no conflict", async () => {
