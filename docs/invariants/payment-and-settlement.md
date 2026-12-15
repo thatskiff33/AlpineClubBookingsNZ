@@ -2798,7 +2798,8 @@ _Legacy: settles tasks raised before #4317._
   - **Dismissal asks why** (`INV-PAY-175`), never "the club keeps it" (a
     lane decision, #5740; Q3 covers an edit's).
   - **A cash-settled payment is still refused**: a dismissed cancellation
-    hand-back reads refundable again, so an appeal could re-promise it.
+    hand-back reads refundable again. Reopening it is capped at this ceiling
+    less `#4872`'s hold-back, if captured.
   - **The member is told the club WILL refund by bank transfer**
     (`refundRequestApprovedRefundSentence`); card wording is unchanged.
 
@@ -5019,7 +5020,7 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 - **Order**: `lock(1)`, booking row, Payment row, claim, then post; a lost
   claim writes nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out or restores a withdrawn debt, clearing the
-  outcome and set-aside; every closure claim clears the set-aside, a
+  outcome and set-aside, never past `INV-PAY-118`'s cash; every closure claim clears the set-aside, a
   completion the outcome. An older server's reopen (OPEN, outcome set) is
   finished by the next closure door before its claim.
 - **Netting** reads OPEN tasks: "not now" still counts.

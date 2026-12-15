@@ -356,6 +356,14 @@ a dismissed one cannot be reopened. If the club decides not to pay an open one
 after all, that changes the cancellation's own figures: take it to the
 treasurer rather than dismissing it.
 
+**A dismissed cancellation task is reopened only while its money is free.**
+Dismissing a cancellation's own refund task frees its amount, so a refund
+appeal approved afterwards may promise that same money. Once it has, putting
+the dismissed task back on the queue is refused with the same message as
+above, because the payment cannot pay both. The amount still free is what an
+appeal could still be approved for (on a payment that took money). Check the
+booking's payments and take it to the treasurer.
+
 **The same task for an approved refund appeal (#3827).** Approving a refund
 appeal on a booking paid by internet banking raises one of these tasks for the
 approved amount (on a booking paid partly by card, for the part the card
