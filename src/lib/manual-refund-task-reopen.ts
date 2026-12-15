@@ -149,7 +149,7 @@ export const REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE =
   "This refund can no longer be put back on the queue: since it was dismissed, the money it would return to the group organiser has been refunded or promised back another way. Check the group booking's payments before raising anything further.";
 
 /** The reopen's cash refusal, naming the organiser where the refund would go to them (`bankTransferRefundPayee`). */
-export function reopenExceedsCashMessage(booking: Parameters<typeof bankTransferRefundPayee>[0]): string {
+function reopenExceedsCashMessage(booking: Parameters<typeof bankTransferRefundPayee>[0]): string {
   return bankTransferRefundPayee(booking) === "organiser" ? REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE : REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE;
 }
 
