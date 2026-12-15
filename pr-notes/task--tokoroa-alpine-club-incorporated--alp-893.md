@@ -8,12 +8,18 @@ None. Built to Sekreton ALP-893's approved plan, the single-source-of-truth foll
 
 Review round (independent Opus high money and provider review of `6fa1e941cc`, READY with five findings; the lane added F6):
 
-- F1 (Low), FIXED in `aa54fb48b4`: the own-money receipt and the entrance fee invoice now check their reference with `assertXeroWhereValue` (the shared rule in `xero-where.ts`, which `xeroWhereEquals` now calls) before finding or creating a Xero contact, writing an operation row or deactivating a link; the entrance fee checks its legacy reference too. Unit cases in `xero-own-money-overpayment.test.ts` and `entrance-fee-dedup.test.ts` prove no contact call, no Xero read and no link change; removing either check fails them. Retry: `failXeroSyncOperation` records a `XeroWhereValueError` as FAILED with no error code (it has no HTTP status and is not a named error). Nothing retries a FAILED row on its own: it waits for an officer's Retry, which fails the same way, and the repeated-failure alert counts it as any other failure. Retry policy is unchanged.
-- F2 (Low, `INV-SSOT-001`), FIXED in `71c6917896`: `offeredHandMadeNoteNumber` and `HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE` live in the client-safe `bank-refund-void-follow-up-copy.ts`, used by the refund answer schema, the resolve route, both screens and both repair-script checks.
-- F3 (Low), FIXED in `7ac3eca375`: the changelog no longer states what Xero does with an unsafe filter (marked to be confirmed), and the fragment is `changelog.d/5822-xero-exact-lookups.md`.
-- F4 (Nit), FIXED in `f9caaea272`: the hand-made note's number is matched exactly as Xero returns it, without trimming; a test proves a padded number from Xero does not match, and putting the trim back fails it.
-- F5 (Nit), FIXED in `7ac3eca375` (helper comment in `71c6917896`): the booking repair script's `--credit-note-number` is named as the third place a padded number is refused, in the changelog, `docs/guides/xero.md` and the helper's comment.
-- F6, FIXED in `6f1ae2456f`: `.sekreton/config.toml` restored to main's copy.
+
+F1 (Low), FIXED in `aa54fb48b4`: the own-money receipt and the entrance fee invoice now check their reference with `assertXeroWhereValue` (the shared rule in `xero-where.ts`, which `xeroWhereEquals` now calls) before finding or creating a Xero contact, writing an operation row or deactivating a link; the entrance fee checks its legacy reference too. Unit cases in `xero-own-money-overpayment.test.ts` and `entrance-fee-dedup.test.ts` prove no contact call, no Xero read and no link change; removing either check fails them. Retry: `failXeroSyncOperation` records a `XeroWhereValueError` as FAILED with no error code (it has no HTTP status and is not a named error). Nothing retries a FAILED row on its own: it waits for an officer's Retry, which fails the same way, and the repeated-failure alert counts it as any other failure. Retry policy is unchanged.
+
+F2 (Low, `INV-SSOT-001`), FIXED in `71c6917896`: `offeredHandMadeNoteNumber` and `HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE` live in the client-safe `bank-refund-void-follow-up-copy.ts`, used by the refund answer schema, the resolve route, both screens and both repair-script checks.
+
+F3 (Low), FIXED in `7ac3eca375`: the changelog no longer states what Xero does with an unsafe filter (marked to be confirmed), and the fragment is `changelog.d/5822-xero-exact-lookups.md`.
+
+F4 (Nit), FIXED in `f9caaea272`: the hand-made note's number is matched exactly as Xero returns it, without trimming; a test proves a padded number from Xero does not match, and putting the trim back fails it.
+
+F5 (Nit), FIXED in `7ac3eca375` (helper comment in `71c6917896`): the booking repair script's `--credit-note-number` is named as the third place a padded number is refused, in the changelog, `docs/guides/xero.md` and the helper's comment.
+
+F6, FIXED in `6f1ae2456f`: `.sekreton/config.toml` restored to main's copy.
 
 ## Concurrency And Lock Impact
 
