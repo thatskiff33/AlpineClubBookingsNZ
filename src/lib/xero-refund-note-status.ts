@@ -75,14 +75,15 @@ export function isPerDeltaRefundNoteLink(metadata: unknown): boolean {
  * links, and its create rows, which `createXeroCreditNote` stamps `perDelta` as
  * it stamps the link. The booking-repair pass resolves the field from this, so
  * a per-refund note is neither offered as the field nor read as a conflict.
+ * ALP-922 (`INV-SSOT-002`): `perDeltaIds` is required and comes from the links
+ * active or not (`refundNoteSetsForPayments().perDelta`), the set the adoption's
+ * `mayRecordAsCanonicalRefundNote` judges by - never from `links`, which may
+ * hold active links only and so miss a deactivated per-refund note.
  */
 export function canonicalRefundNoteCandidates<
-  L extends { role: string; xeroObjectId: string; metadata: unknown },
+  L extends { xeroObjectId: string },
   O extends { requestPayload: unknown; xeroObjectId: string | null },
->(fieldNoteId: string | null | undefined, links: L[], operations: O[]) {
-  const perDeltaIds = new Set(
-    links.filter((link) => link.role === "REFUND_CREDIT_NOTE" && isPerDeltaRefundNoteLink(link.metadata)).map((link) => link.xeroObjectId),
-  );
+>(fieldNoteId: string | null | undefined, links: L[], operations: O[], perDeltaIds: ReadonlySet<string>) {
   return {
     fieldObjectId: canonicalRefundNoteFromField(fieldNoteId, perDeltaIds),
     links: links.filter((link) => !perDeltaIds.has(link.xeroObjectId)),
@@ -157,7 +158,11 @@ export async function refundNoteIdSets(
   paymentId: string,
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
 ): Promise<{ perDelta: Set<string>; cancelled: Set<string>; active: Set<string> }> {
-  const links = await readRefundNoteLinks(paymentId, db);
+  return refundNoteIdSetsOf(await readRefundNoteLinks(paymentId, db));
+}
+
+/** ALP-922 (`INV-SSOT-002`): the one place the three sets are built from a refund-note link read. */
+function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>) {
   const idsWhere = (keep: (link: (typeof links)[number]) => boolean) =>
     new Set(links.filter(keep).map((link) => link.xeroObjectId));
   return {
@@ -169,18 +174,20 @@ export async function refundNoteIdSets(
 
 /**
  * For several payments at once (the booking repair's loader), from one read:
- * `refundNoteIdSets(...).cancelled`, and (#4231) the payments with any refund
+ * `refundNoteIdSets(...).perDelta` (ALP-922) and `.cancelled`, and (#4231) the payments with any refund
  * note linked, active or not - a deactivated link is still a note Xero may
  * hold, so a refund request's own note is never offered beside it.
  */
 export async function refundNoteSetsForPayments(
   paymentIds: readonly string[],
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
-): Promise<{ cancelled: Set<string>; notedPaymentIds: Set<string> }> {
-  if (paymentIds.length === 0) return { cancelled: new Set(), notedPaymentIds: new Set() };
+): Promise<{ perDelta: Set<string>; cancelled: Set<string>; notedPaymentIds: Set<string> }> {
+  if (paymentIds.length === 0) return { perDelta: new Set(), cancelled: new Set(), notedPaymentIds: new Set() };
   const links = await readRefundNoteLinks({ in: [...paymentIds] }, db);
+  const { perDelta, cancelled } = refundNoteIdSetsOf(links);
   return {
-    cancelled: new Set(links.filter((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId)),
+    perDelta,
+    cancelled,
     notedPaymentIds: new Set(links.map((link) => link.localId)),
   };
 }

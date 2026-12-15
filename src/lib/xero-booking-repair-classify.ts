@@ -1438,8 +1438,9 @@ export function classifyBookingContext(
 
   const refundCreditNote = payment
     ? resolveObjectFromCandidates({
-        // #3880 F1: never a per-refund note, as the field or as a conflict with it.
-        ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations),
+        // #3880 F1: never a per-refund note, as the field or as a conflict with it;
+        // ALP-922: judged from its links active or not, as the adoption judges.
+        ...canonicalRefundNoteCandidates(payment.xeroRefundCreditNoteId, paymentLinks, paymentOperations, context.perRefundNoteIds),
         xeroObjectType: "CREDIT_NOTE",
         role: "REFUND_CREDIT_NOTE",
         entityType: "CREDIT_NOTE",

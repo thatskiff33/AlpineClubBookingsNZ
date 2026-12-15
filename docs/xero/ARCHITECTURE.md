@@ -1231,7 +1231,8 @@ the row's payload, and the note's link is stamped `perDelta`, stays active
 beside its siblings and is never the payment's one canonical note: no writer
 records it in `Payment.xeroRefundCreditNoteId`, every reader of that field takes
 it through `canonicalRefundNoteFromField` (a field naming one counts as none),
-and the booking-repair pass ignores it. The row of a per-refund note records its
+and the booking-repair pass ignores it whether its link is active or not, the
+set the pointer adoption judges by (ALP-922). The row of a per-refund note records its
 watermark and `perDelta` mark too, so a retry of an inline row the operator's
 retry created is still a per-refund run. A `CANCELLED_BOOKING_HAND_BACK`'s own
 note is queued inside its completion transaction, as the review's hand-back is.
@@ -2074,7 +2075,8 @@ officer checks Xero for one first and then confirms the action by its key
 (`--apply-action`). And it is offered **only where the payment has no
 cancellation refund note of any kind** - no `xeroRefundCreditNoteId`, no
 `REFUND_CREDIT_NOTE` link active or not (`refundNoteSetsForPayments`,
-its `notedPaymentIds`, read with `REFUND_CREDIT_NOTE_LINK_WHERE`), and
+its `notedPaymentIds`, read with `REFUND_CREDIT_NOTE_LINK_WHERE`; the same
+read gives the per-refund notes the field backfill skips, ALP-922), and
 no refund-note create row that is no request's, whatever its status. Before
 #4231 the tool, or an officer, could size the cancellation's note with the
 request's cash folded in, and only Xero can say whether it did: an amount the
