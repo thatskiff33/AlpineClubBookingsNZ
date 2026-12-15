@@ -817,15 +817,25 @@ async function clean(): Promise<void> {
       await tx.memberCredit.update({ where: { id: lot }, data: { description: "Opening balance (checked)" } });
     }, { timeout: 20_000 });
     await held;
+    // The keeper's key sorts first, so each attempt takes it before it finds the loser's key busy.
+    const { compareOrdinal } = await import("@/lib/ordinal-order");
+    const { tryLockMemberCreditLedgers, MemberCreditLedgerBusyError } = await import("@/lib/member-credit-ledger-lock");
+    expect(compareOrdinal(keeper, loser)).toBeLessThan(0);
     const merging = runMerge();
     let advisoryWaits = 0;
+    let keeperKeyFree = 0;
     for (let sample = 0; sample < 25; sample += 1) {
       await new Promise((resolve) => setTimeout(resolve, 60));
       const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
         SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
       advisoryWaits += row?.waiting ?? 0;
+      // A third session tries the keeper's key and lets it go at once: a rolled-back attempt released it.
+      keeperKeyFree += await prisma.$transaction(async (tx) => {
+        try { await tryLockMemberCreditLedgers([keeper], tx); return 1; } catch (error) { if (error instanceof MemberCreditLedgerBusyError) return 0; throw error; }
+      });
     }
     expect(advisoryWaits, "the merge tries the credit key and never queues on it").toBe(0);
+    expect(keeperKeyFree, "the first sorted key is released between attempts, not kept across retries").toBeGreaterThan(0);
     expect(await prisma.member.findUnique({ where: { id: loser }, select: { id: true } })).not.toBeNull();
     release();
     await holder;
