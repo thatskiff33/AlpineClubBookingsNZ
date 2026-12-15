@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { stripComments } from "./support/strip-comments";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -25,15 +26,20 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *  - `set-utc-date-plus-one`: `d.setUTCDate(d.getUTCDate() + 1)`;
  *  - `shift-last-element`: a day shift (`addDaysDateOnly`, `addCalendarDays`,
  *    `addDays`, or a local wrapper: `shiftDateKey`, `shiftDateOnly`,
- *    `shiftDateOnlyKey`, `nightAfter`) applied to a last element (`.at(-1)`, `[xs.length - 1]`), to a variable
- *    assigned or destructured from one or from a min/max `reduce`, or to
+ *    `shiftDateOnlyKey`, `nightAfter`) applied to a last element (`.at(-1)`,
+ *    `[xs.length - 1]`, `.pop()`, `.slice(-1)[0]`), to a variable assigned
+ *    (optionally through a property read, `.at(-1)!.stayDate`) or
+ *    destructured from one or from a min/max `reduce`, or to
  *    `parseDateOnly` of such a variable through one more variable; or such a
  *    variable's `getTime()` plus one day in milliseconds.
  *
  * The last spelling is a heuristic: it sees the shapes the tree has used, not
  * every possible one, and review stays the backstop. A hit that is NOT a
  * night-set envelope goes in {@link ALLOWED} with the reason; an entry that no
- * longer matches fails, so the list cannot go stale.
+ * longer matches fails, so the list cannot go stale. An entry is keyed by file
+ * and spelling, not by line: it allows that many hits of that spelling
+ * anywhere in the file, so a new copy in an allowed file passes only if it
+ * also replaces an allowed hit.
  */
 
 const SRC_ROOT = path.resolve(process.cwd(), "src");
@@ -81,7 +87,9 @@ const ALLOWED: readonly AllowedHit[] = [
 
 /** The shared day shifts plus the local wrappers around them. */
 const ADD_DAYS = String.raw`(?:addDaysDateOnly|addCalendarDays|addDays|shiftDateKey|shiftDateOnlyKey|shiftDateOnly|nightAfter)\(\s*(?:parseDateOnly\(\s*)?`;
-const LAST_ELEMENT = String.raw`(?:\.at\(\s*-1\s*\)|\[\s*[\w$.]+\.length\s*-\s*1\s*\])`;
+const LAST_ELEMENT = String.raw`(?:\.at\(\s*-1\s*\)|\[\s*[\w$.]+\.length\s*-\s*1\s*\]|\.pop\(\s*\)|\.slice\(\s*-1\s*\)\[\s*0\s*\])`;
+/** A property read off the last element: `.at(-1)!.stayDate`, `.at(-1)?.stayDate`. */
+const PROPERTY_CHAIN = String.raw`(?:!?\??\.[\w$]+)*`;
 /** `xs.reduce((a, b) => (a > b ? a : b))`, the min or max of a list. */
 const PICKING_REDUCE = String.raw`\.reduce\(\s*\(\s*[\w$]+\s*,\s*[\w$]+\s*\)\s*=>\s*\(?\s*[\w$]+\s*[<>]=?\s*[\w$]+\s*\?\s*[\w$]+\s*:\s*[\w$]+\s*\)?\s*\)`;
 /** One day in milliseconds, as a product, a literal or a named constant. */
@@ -90,9 +98,9 @@ const DAY_MS = String.raw`(?:24\s*\*\s*60\s*\*\s*60\s*\*\s*1000|86_?400_?000|[A-
 const PARSE_PLUS_ONE = /addDaysDateOnly\(\s*parseDateOnly\(\s*[^()]*\)\s*,\s*1\s*\)/g;
 const SET_UTC_DATE_PLUS_ONE = /\.setUTCDate\(\s*[\w$.]+\.getUTCDate\(\)\s*\+\s*1\s*\)/g;
 const SHIFT_LAST_ELEMENT_DIRECT = new RegExp(ADD_DAYS + String.raw`[^(),]*` + LAST_ELEMENT, "g");
-/** `const last = xs.at(-1);`, with an optional `!` or `?? fallback`, or a picking reduce. */
+/** `const last = xs.at(-1);`, with an optional property read, `!` or `?? fallback`, or a picking reduce. */
 const LAST_ELEMENT_ASSIGNMENT = new RegExp(
-  String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*[^;=]*?(?:${LAST_ELEMENT}|${PICKING_REDUCE})\s*!?\s*(?:\?\?[^;]*)?;`,
+  String.raw`(?:const|let|var)\s+([\w$]+)\s*=\s*[^;=]*?(?:${LAST_ELEMENT}${PROPERTY_CHAIN}|${PICKING_REDUCE})\s*!?\s*(?:\?\?[^;]*)?;`,
   "g",
 );
 /** `const [first, last] = [xs[0], xs.at(-1)];`: the last name bound to the last element. */
@@ -100,10 +108,6 @@ const LAST_ELEMENT_DESTRUCTURING = new RegExp(
   String.raw`(?:const|let|var)\s*\[[^\]=]*?([\w$]+)\s*\]\s*=\s*\[[^;]*?${LAST_ELEMENT}\s*!?\s*\]`,
   "g",
 );
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[$]/g, "\\$");
-}
 
 /** Variables holding a last element, plus those holding `parseDateOnly` of one. */
 function lastElementVariables(code: string): Set<string> {
@@ -212,6 +216,14 @@ describe("stay-envelope derivation census", () => {
       // A local wrapper around the day shift (#5821 review, ALP-918).
       "const lastNight = allNights.reduce((a, b) => (b > a ? b : a));\nreturn shiftDateKey(lastNight, 1);",
       "const last = stayDates[stayDates.length - 1];\nconst to = nightAfter(last);",
+      // A property read off the last element, and the other last-element
+      // spellings (ALP-918 review).
+      "const lastNight = rows.at(-1)!.stayDate;\nconst end = addDaysDateOnly(lastNight, 1);",
+      "const lastNight = rows[rows.length - 1].stayDate;\nconst end = addDaysDateOnly(lastNight, 1);",
+      "const lastNight = rows.at(-1)?.stayDate ?? today;\nconst end = addDaysDateOnly(lastNight, 1);",
+      "const last = [...stayDates].pop()!;\nconst end = addDaysDateOnly(last, 1);",
+      "const last = stayDates.slice(-1)[0];\nconst end = addDaysDateOnly(last, 1);",
+      "const end = addDaysDateOnly(stayDates.slice(-1)[0]!, 1);",
     ]) {
       expect(findEnvelopeSpellings(source), source).toEqual(["shift-last-element"]);
     }
