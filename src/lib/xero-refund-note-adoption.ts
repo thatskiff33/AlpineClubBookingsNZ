@@ -15,9 +15,8 @@
 // The eligibility rule itself stays in `xero-refund-note-status.ts`.
 import type { Prisma } from "@prisma/client";
 import {
-  isPerDeltaRefundNoteLink,
-  isRefundCreditNoteLinkCancelledInXero,
   mayRecordAsCanonicalRefundNote,
+  neverCanonicalRefundNoteIds,
   REFUND_CREDIT_NOTE_LINK_WHERE,
 } from "@/lib/xero-refund-note-status";
 
@@ -58,6 +57,9 @@ export async function adoptCanonicalRefundNote(
  * (never a per-refund note, #3880, nor a voided one, `INV-ADDPAY-041`), or
  * null. The one choice for the funnel's release after a void and the #2901
  * link repair's repoint, read on the caller's transaction under its Payment row.
+ * Which notes may never be it is `neverCanonicalRefundNoteIds`, the same set
+ * `mayRecordAsCanonicalRefundNote` asks, judged per note across all its links
+ * (INV-SSOT), so the choice never offers a note the adoption would refuse.
  */
 export async function newestLiveCanonicalRefundNoteId(
   paymentId: string,
@@ -71,10 +73,11 @@ export async function newestLiveCanonicalRefundNoteId(
       active: true,
       ...(excludingCreditNoteId !== undefined ? { xeroObjectId: { not: excludingCreditNoteId } } : {}),
     },
-    select: { id: true, xeroObjectId: true, metadata: true, createdAt: true },
+    select: { id: true, xeroObjectId: true, createdAt: true },
   });
+  const neverCanonical = await neverCanonicalRefundNoteIds(paymentId, db);
   const newest = [...links]
     .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))
-    .find((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata) && !isPerDeltaRefundNoteLink(link.metadata));
+    .find((link) => !neverCanonical.has(link.xeroObjectId));
   return newest?.xeroObjectId ?? null;
 }
