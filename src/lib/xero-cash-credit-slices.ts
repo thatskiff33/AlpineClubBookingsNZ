@@ -26,6 +26,7 @@ import type { Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { formatCents } from "@/lib/utils";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
@@ -191,9 +192,28 @@ export async function handBackRestoredCashCredit(
   clearing: CashReturnClearing = { callerClearsInvoice: false },
 ): Promise<number> {
   if (!tx || cents <= 0) return 0;
+  // Marker-only on purpose: the restore this call follows was just written by
+  // `restoreCreditFromBooking`, which always sets the marker. A pre-marker row
+  // on the same booking is an earlier cancel's, not this one's.
   const row = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
   if (!row) return 0;
   return markCashSlicesReturning(tx, { bookingId, cents, creditRowId: row.id, cause: "restore", ...clearing });
+}
+
+/**
+ * The booking's cancellation restore row, marked or written before the marker
+ * (`cancellationCreditRestoreWhere`, `INV-SSOT`; Sekreton ALP-916). One booking
+ * carries both only if it were cancelled twice, which cannot happen while
+ * `CANCELLED` is terminal (`booking-ledger-posting-keys.ts`). Were it to, the
+ * marked row is the latest cancel's (`restoreCreditFromBooking` always sets the
+ * marker), so it is read first, then the newest.
+ */
+function latestCancellationRestore(tx: Prisma.TransactionClient, bookingId: string) {
+  return tx.memberCredit.findFirst({
+    where: cancellationCreditRestoreWhere(bookingId),
+    select: { id: true },
+    orderBy: [{ restoredFromBookingId: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }, { id: "desc" }],
+  });
 }
 
 /**
@@ -284,7 +304,7 @@ export async function leftToPlanAfterCapturedRestore(
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (slices.length === 0) return { appliedCents, unbackedOnly: false, answeredFor: null, hasSlices: false };
-  const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+  const restore = await latestCancellationRestore(tx, bookingId);
   if (!restore) return { appliedCents, unbackedOnly: false, answeredFor: null, hasSlices: true };
   return {
     appliedCents: Math.max(0, appliedCents - (await loadCashCoveredAppliedCents(tx, bookingId))),
@@ -316,7 +336,7 @@ export async function handBackRestoreAheadOfFirstPlan(
   planned: AppliedCreditPlan,
 ): Promise<number> {
   if (hasSlices || planned.cashSlices.length === 0) return 0;
-  const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+  const restore = await latestCancellationRestore(tx, bookingId);
   if (!restore) return 0;
   const plannedFromRestore = [...planned.noteAllocations, ...planned.cashSlices, ...planned.mintSlices]
     .filter((slice) => slice.memberCreditId === restore.id)
