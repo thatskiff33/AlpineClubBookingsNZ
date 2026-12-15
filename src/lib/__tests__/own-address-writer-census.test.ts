@@ -17,7 +17,8 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * kind, with the reason it is not that case: `router.replace`, a
  * `history.replaceState` or `pushState`, a `location.search` assignment, a
  * `router.push` whose target carries a query, and, in a file that reads or
- * builds a query, a `router.push` to a computed address. A new one fails
+ * builds a query, a `router.push` to a computed address (anything but a fixed
+ * string; a template literal that interpolates a value counts as computed). A new one fails
  * until someone decides: move it onto `replaceOwnSearch`, or list it with its
  * reason. The reason is required, so a listing is a decision, not a
  * silencing. One entry per line (docs/TESTING.md, "Census tests and the merge
@@ -46,6 +47,7 @@ const GOES_TO_ANOTHER_PAGE = "goes to another page, not a query change on this o
 const OTHER_ADDRESS_WRITERS: Record<string, string> = {
   "src/app/(admin)/admin/finance/xero/setup/use-xero-wizard-context.ts history.replaceState":
     "removes a one-time return marker without telling the router, read once on mount",
+  "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx router.push to a computed address": GOES_TO_ANOTHER_PAGE,
   "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx router.push with a query": GOES_TO_ANOTHER_PAGE,
   "src/app/(admin)/admin/system/email-deliverability/_components/bounce-mailbox-sign-in-fields.tsx history.replaceState":
     "removes the mailbox sign-in result without telling the router, read once on mount",
@@ -55,6 +57,7 @@ const OTHER_ADDRESS_WRITERS: Record<string, string> = {
   "src/app/(admin)/admin/settings/privacy-retention/privacy-retention-client.tsx router.push to a computed address":
     "Privacy & Retention pages its preview: the server page renders from its page and memberCursor keys, and each page is a Back step",
   "src/app/(admin)/admin/membership/members/[id]/page.tsx router.push to a computed address": GOES_TO_ANOTHER_PAGE,
+  "src/app/(website-dynamic)/join/[code]/member-group-join-panel.tsx router.push to a computed address": GOES_TO_ANOTHER_PAGE,
   "src/app/display/display-header-clock.tsx location.search assignment":
     "the display's preview-date testing tool reloads on purpose, so the fetch and render path matches a fresh preview open",
   "src/app/(public)/change-password/page.tsx router.push with a query": GOES_TO_ANOTHER_PAGE,
@@ -129,6 +132,25 @@ function hasQueryInLiteral(code: string): boolean {
   return false;
 }
 
+/**
+ * Whether a call's first argument is a fixed string: a quoted literal, or a
+ * template literal with nothing interpolated. A template that interpolates a
+ * value (`${pathname}${suffix}`, or `/x/${id}`) is computed: its address can be
+ * this page's own with a new query, so it is no more decidable than a variable.
+ */
+function startsWithFixedLiteral(args: string): boolean {
+  const match = /^\s*(["'`])/.exec(args);
+  if (!match) return false;
+  const quote = match[1];
+  for (let index = match[0].length; index < args.length; index++) {
+    const char = args[index];
+    if (char === "\\") index++;
+    else if (char === quote) return true;
+    else if (quote === "`" && char === "$" && args[index + 1] === "{") return false;
+  }
+  return false;
+}
+
 /** The kinds of address writer `source` holds, each once. */
 function addressWritersIn(source: string): Writer[] {
   const found = new Set<Writer>();
@@ -142,7 +164,7 @@ function addressWritersIn(source: string): Writer[] {
   for (const push of source.matchAll(/\brouter\.push\s*\(/g)) {
     const args = callArguments(source, push.index + push[0].length);
     if (hasQueryInLiteral(args)) found.add("router.push with a query");
-    else if (readsQuery && !/^\s*["'`]/.test(args)) found.add("router.push to a computed address");
+    else if (readsQuery && !startsWithFixedLiteral(args)) found.add("router.push to a computed address");
   }
   return [...found];
 }
@@ -188,7 +210,10 @@ describe("ALP-924: a page writes its own query only through replaceOwnSearch", (
     ["router.push(paying ? `/bookings/${id}#payment` : `/bookings/${id}`)", []],
     ["router.push(`${base}?${new URLSearchParams({ a: x ? \"1\" : \"2\" })}`)", ["router.push with a query"]],
     ["const q = useSearchParams(); router.push(pageUrl(true))", ["router.push to a computed address"]],
-    ["const q = new URLSearchParams(); router.push(`/x/${id}`)", []],
+    ["const q = new URLSearchParams(); router.push(`/x/${id}`)", ["router.push to a computed address"]],
+    ["const q = usePathname(); router.push(`${pathname}${suffix}`)", ["router.push to a computed address"]],
+    ["const q = usePathname(); router.push(`/members`)", []],
+    ["const q = usePathname(); router.push(\"/members\")", []],
     ["router.push(backHref)", []],
     ['window.location.search = params.toString()', ["location.search assignment"]],
     ['if (window.location.search === "") go()', []],

@@ -35,19 +35,25 @@ test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
 
 const LOADS_KEY = "alp924-document-loads";
 
-type StandInWindow = Window & { __foreignHistoryWrites?: number };
+type StandInWindow = Window & { __foreignHistoryUrls?: string[] };
 
-/** Wraps `history.replaceState` and `pushState` before hydration, as Sentry's history breadcrumbs do, and counts document loads. */
+/**
+ * Wraps `history.replaceState` and `pushState` before hydration, as Sentry's
+ * history breadcrumbs do, records the address each call writes, and counts
+ * document loads.
+ */
 async function standInForSentry(page: Page) {
   await page.addInitScript((loadsKey) => {
     if (window !== window.top) return;
     sessionStorage.setItem(loadsKey, String(Number(sessionStorage.getItem(loadsKey) ?? "0") + 1));
     const target = window as StandInWindow;
-    target.__foreignHistoryWrites = 0;
+    const urls: string[] = [];
+    target.__foreignHistoryUrls = urls;
     for (const method of ["replaceState", "pushState"] as const) {
       const wrapped = history[method];
       history[method] = function foreignHistoryWrapper(this: History, ...args: Parameters<History["replaceState"]>) {
-        target.__foreignHistoryWrites = (target.__foreignHistoryWrites ?? 0) + 1;
+        const url = args[2];
+        urls.push(url == null ? "" : new URL(String(url), location.href).href);
         return wrapped.apply(this, args);
       };
     }
@@ -79,26 +85,26 @@ async function expectSettled(page: Page, url: RegExp | string, heading: string) 
   await expect(page).toHaveTitle(/\S/);
 }
 
+// Where each test goes and comes back from: the Admin Dashboard. It is Home's
+// own root, linked from the sidebar at the same address whether or not the hubs
+// are live, it writes no query of its own, and its link is drawn on first
+// render (unlike "Needs Attention" items, which wait for badge counts).
+const AWAY_HEADING = "Admin Dashboard";
+
 /**
- * Leaves for another admin page by its sidebar link, a client-side navigation
- * inside the same document, and returns the address it settled on.
+ * Leaves for the Admin Dashboard by its sidebar link, a client-side navigation
+ * inside the same document, and returns its exact address once it has settled.
  */
 async function leaveBySidebar(page: Page): Promise<string> {
-  const here = new URL(page.url()).pathname;
-  const links = page.getByRole("navigation", { name: "Admin sections" }).getByRole("link");
-  await expect(links.first()).toBeVisible();
-  const hrefs = await links.evaluateAll((anchors) =>
-    anchors.map((anchor) => (anchor as HTMLAnchorElement).getAttribute("href") ?? ""),
-  );
-  const index = hrefs.findIndex((href) => href.startsWith("/") && new URL(href, page.url()).pathname !== here);
-  expect(index, "the sidebar links another admin page").toBeGreaterThanOrEqual(0);
-  await links.nth(index).click();
-  await expect(page).not.toHaveURL((url) => url.pathname === here);
-  await expect(page.locator("[data-route-loading]")).toHaveCount(0);
-  await expect(page).toHaveTitle(/\S/);
-  // A page reached this way may write its own query too: wait until it has.
-  await expect.poll(() => entryIsNexts(page)).toBe(true);
-  return page.url();
+  const awayUrl = new URL(adminHref("dashboard"), page.url()).href;
+  const link = page
+    .getByRole("navigation", { name: "Admin sections" })
+    .locator(`a[href="${adminHref("dashboard")}"]`);
+  await expect(link).toHaveCount(1);
+  await link.click();
+  await expectSettled(page, awayUrl, AWAY_HEADING);
+  expect(await entryIsNexts(page)).toBe(true);
+  return awayUrl;
 }
 
 /** Back to `ownUrl` and Forward to `awayUrl`, inside one document, each entry restored by Next. */
@@ -111,9 +117,7 @@ async function expectBackAndForward(page: Page, ownUrl: string, awayUrl: string,
   expect(await documentLoads(page), "Back reloaded the page").toBe(loads);
 
   await page.goForward();
-  await expect(page).toHaveURL(awayUrl);
-  await expect(page.locator("[data-route-loading]")).toHaveCount(0);
-  await expect(page).toHaveTitle(/\S/);
+  await expectSettled(page, awayUrl, AWAY_HEADING);
   expect(await documentLoads(page), "Forward reloaded the page").toBe(loads);
 
   // Leave the page this test owns settled for the fixture's teardown audit.
@@ -133,12 +137,17 @@ test("Payments opened by a full load writes its date range where Back and Forwar
   await expect(page).toHaveURL(/[?&]lastUpdatedTo=/);
   expect(await documentLoads(page)).toBe(1);
 
-  // The first write went out under the stand-in wrapper and the entry kept Next's marker.
+  // The page's own write went out under the stand-in wrapper and the entry kept
+  // Next's marker. Next's hydration write passes the wrapper on every load, but
+  // only for the bare address the test opened: a write carrying the page's own
+  // key reaches the wrapper only if the page's write went through it (directly,
+  // or through Next's patch, which then echoes it).
   await expect.poll(() => entryIsNexts(page)).toBe(true);
+  const wrappedUrls = await page.evaluate(() => (window as StandInWindow).__foreignHistoryUrls ?? []);
   expect(
-    await page.evaluate(() => (window as StandInWindow).__foreignHistoryWrites ?? 0),
-    "the stand-in wrapper sat under the page's writes",
-  ).toBeGreaterThan(0);
+    wrappedUrls.some((url) => url !== "" && new URL(url).searchParams.has("lastUpdatedFrom")),
+    `the page's write of lastUpdatedFrom passed the stand-in wrapper (it saw: ${wrappedUrls.join(", ")})`,
+  ).toBe(true);
   expect(await routeAnnouncement(page), "the page's own write was announced as a new page").toBe("");
 
   const ownUrl = page.url();

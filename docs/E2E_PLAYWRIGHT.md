@@ -1232,7 +1232,8 @@ request that is not a prefetch), no blank title and no removal across both
 moves. `e2e/admin-own-address-history.spec.ts` wraps `history.replaceState`
 and `pushState` before hydration, as Sentry's history breadcrumbs do in
 production, opens Payments and Booking Requests by a full load, and requires
-each written entry to keep Next's `__NA` marker, Back and Forward to restore it
+the page's own write to pass that wrapper, each written entry to keep Next's
+`__NA` marker, Back and Forward (via the Admin Dashboard) to restore it
 in the same document with its address and selected tab, Next's route
 announcer to stay silent through the page's own moves, and focus to stay on
 the tab it was on. A page that moves itself still settles after the first
