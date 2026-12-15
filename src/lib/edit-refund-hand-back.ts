@@ -376,7 +376,8 @@ export async function openHandBackCentsForRefundAppeal(
  * The parts are kept apart because the organiser-card cap (`INV-PAY-123`)
  * already nets this child's card refund debts in its own headroom
  * (`organiserCardAppealCap`), so it takes only the first two; every other cap
- * takes all three (`refundAppealHandedBackCents`).
+ * takes all three (`totalRefundAppealHandedBackCents`, through
+ * `refundAppealApprovalCeiling`).
  *
  * LOCKED READERS - the approval, and the reopen of a dismissed appeal task
  * or (ALP-907) of a cancellation's own on a captured payment - take
@@ -412,14 +413,6 @@ export async function refundAppealHandedBackParts(
 /** Every part a refund appeal's cap nets: hand-backs, late-cash credit and owed card refunds. */
 export function totalRefundAppealHandedBackCents(parts: RefundAppealHandedBack): number {
   return parts.handBackCents + parts.lateCashCreditCents + parts.cardRefundOwedCents;
-}
-
-/** `totalRefundAppealHandedBackCents` of a fresh read (`refundAppealHandedBackParts`). */
-export async function refundAppealHandedBackCents(
-  db: RefundAppealCapDb,
-  payment: { id: string; bookingId: string },
-): Promise<number> {
-  return totalRefundAppealHandedBackCents(await refundAppealHandedBackParts(db, payment));
 }
 
 /**

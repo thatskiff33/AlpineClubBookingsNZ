@@ -5021,10 +5021,12 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   claim writes nothing. "Not now" takes no lock.
 - **Reopen** reverses a close-out or restores a withdrawn debt, clearing the
   outcome and set-aside; every closure claim clears the set-aside, a
-  completion the outcome. An edit's, an appeal's or a cancellation's own
-  hand-back reopens only within the cash still free (`INV-PAY-118`); a card
-  shortfall's bank and check parts are not capped. An older server's reopen
-  (OPEN, outcome set) is finished by the next closure door before its claim.
+  completion the outcome. An edit's (`INV-PAY-117`), an appeal's or a
+  cancellation's own (`INV-PAY-118`) hand-back reopens only within the cash
+  still free. Uncapped by design: a cancellation's own on a payment with no
+  capture (nothing can have promised its cash) and a card shortfall's bank and
+  check parts. An older server's reopen (OPEN, outcome set) is finished by the
+  next closure door before its claim.
 - **Netting** reads OPEN tasks: "not now" still counts.
 - Pinned by `hand-back-dismiss-reasons.test.ts`,
   `manual-refund-task-set-aside.test.ts` and

@@ -12,7 +12,6 @@ import {
   openNonCancellationHandBackCents,
   raiseRefundRequestHandBack,
   refundAppealApprovalCeiling,
-  refundAppealHandedBackCents,
   refundAppealHandedBackParts,
   totalRefundAppealHandedBackCents,
 } from "@/lib/edit-refund-hand-back";
@@ -369,7 +368,7 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     const parts = await refundAppealHandedBackParts(store as never, payment);
     expect(parts).toEqual({ handBackCents: 1000, lateCashCreditCents: 500, cardRefundOwedCents: 2500 });
     expect(totalRefundAppealHandedBackCents(parts)).toBe(4000);
-    await expect(refundAppealHandedBackCents(store as never, payment)).resolves.toBe(4000);
+    expect(totalRefundAppealHandedBackCents(await refundAppealHandedBackParts(store as never, payment))).toBe(4000);
   });
 
   /**
