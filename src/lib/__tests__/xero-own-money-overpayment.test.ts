@@ -313,15 +313,20 @@ describe("a match the app cannot prove is left for finance", () => {
 });
 
 describe("refusals before anything is sent", () => {
-  it.each(['lot"', 'lot\\', 'lot '])("fails the receipt lookup for unsafe lot id %j without posting or stamping", async (memberCreditId) => {
-    install({ memberCredit: [lotRow({ id: memberCreditId })] });
+  it.each(['lot"', 'lot\\', 'lot '])("fails the receipt lookup for unsafe lot id %j before the contact step, without posting or stamping", async (memberCreditId) => {
+    // A recorded receipt Xero no longer holds: a safe reference would deactivate these links before searching.
+    const recorded = { ...link(OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, "bank-gone"), localId: memberCreditId };
+    install({ memberCredit: [lotRow({ id: memberCreditId })], xeroObjectLink: [recorded] });
+    const read = vi.spyOn(session.xero.accountingApi, "getBankTransaction");
     const search = vi.spyOn(session.xero.accountingApi, "getBankTransactions");
     const create = vi.spyOn(session.xero.accountingApi, "createBankTransactions");
     await expect(run({ ...payload, memberCreditId })).rejects.toThrow("cannot be searched for exactly");
     expect(mocks.fail).toHaveBeenCalledOnce();
+    expect(mocks.contact).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
     expect(search).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
-    expect(store.tables.xeroObjectLink).toHaveLength(0);
+    expect(store.tables.xeroObjectLink.map((row) => row.active)).toEqual([true]);
     expect(store.tables.memberCredit[0].xeroCashCreditId).toBeNull();
   });
 

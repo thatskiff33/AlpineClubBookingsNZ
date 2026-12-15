@@ -56,9 +56,19 @@ export class XeroWhereValueError extends Error {
   }
 }
 
-/** The `where` clause matching `field` to exactly `value`; throws `XeroWhereValueError` when the value is not safe to match. */
-export function xeroWhereEquals(field: XeroWhereField, value: string): string {
+/**
+ * Throws `XeroWhereValueError` when `value` cannot be matched exactly. A writer
+ * calls this before its first step with a lasting effect (a Xero contact, an
+ * operation row, a link change), so a reference it can never search for is
+ * refused before anything is found, created or changed.
+ */
+export function assertXeroWhereValue(field: XeroWhereField, value: string): void {
   const code = problemCode(value);
   if (code) throw new XeroWhereValueError(field, code);
+}
+
+/** The `where` clause matching `field` to exactly `value`; throws `XeroWhereValueError` when the value is not safe to match. */
+export function xeroWhereEquals(field: XeroWhereField, value: string): string {
+  assertXeroWhereValue(field, value);
   return `${field}=="${value}"`;
 }

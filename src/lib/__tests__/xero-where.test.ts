@@ -5,7 +5,7 @@
  * searched text.
  */
 import { describe, expect, it } from "vitest";
-import { xeroWhereEquals, xeroWhereValueProblem, XeroWhereValueError } from "@/lib/xero-where";
+import { assertXeroWhereValue, xeroWhereEquals, xeroWhereValueProblem, XeroWhereValueError } from "@/lib/xero-where";
 
 function refusal(run: () => unknown): unknown {
   try {
@@ -50,5 +50,15 @@ describe.each([
       code,
       message: `A Xero ${named} cannot be searched for exactly: ${problem}.`,
     });
+  });
+});
+
+describe("assertXeroWhereValue", () => {
+  it("refuses exactly what the builder refuses, with the same error, and passes a safe value", () => {
+    for (const value of ['a"b', "a\\b", " a", "a\n", ""]) {
+      expect(refusal(() => assertXeroWhereValue("Reference", value))).toEqual(refusal(() => xeroWhereEquals("Reference", value)));
+      expect(refusal(() => assertXeroWhereValue("Reference", value))).toBeInstanceOf(XeroWhereValueError);
+    }
+    expect(() => assertXeroWhereValue("Reference", "App credit lot v2")).not.toThrow();
   });
 });

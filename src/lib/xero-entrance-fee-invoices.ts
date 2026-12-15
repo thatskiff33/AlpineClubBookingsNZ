@@ -56,7 +56,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { xeroWhereEquals } from "@/lib/xero-where";
+import { assertXeroWhereValue, xeroWhereEquals } from "@/lib/xero-where";
 
 export interface CreateXeroEntranceFeeInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -343,6 +343,20 @@ export async function createXeroEntranceFeeInvoice(
   let operationClaim = queuedOperation;
 
   try {
+    // #1931 (E5): the reference the OLD classifier would have produced when its
+    // label differs (label-flipped cohorts), read below as well.
+    const legacyCategoryLabel =
+      await deriveLegacyEntranceFeeCategoryLabel(memberId);
+    const legacyReference =
+      legacyCategoryLabel !== categoryLabel
+        ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}`
+        : null;
+    // Refused before the contact step or an operation row: a reference Xero
+    // cannot be searched for exactly fails here, with nothing found or created
+    // (`xero-where.ts`).
+    assertXeroWhereValue("Reference", reference);
+    if (legacyReference) assertXeroWhereValue("Reference", legacyReference);
+
     if (!xero || !tenantId) {
       ({ xero, tenantId } = await getAuthenticatedXeroClient());
     }
@@ -437,17 +451,10 @@ export async function createXeroEntranceFeeInvoice(
       authenticatedTenantId,
       reference,
     );
-    // #1931 (E5) dual-read: also look up the reference the OLD classifier
-    // would have produced when its label differs (label-flipped cohorts), so a
+    // #1931 (E5) dual-read: also look up the legacy reference (above), so a
     // pre-rename mint with a missing/inactive link is ADOPTED, not re-minted.
     // An invoice carries exactly one Reference, so the two lookups can never
     // return the same invoice twice.
-    const legacyCategoryLabel =
-      await deriveLegacyEntranceFeeCategoryLabel(memberId);
-    const legacyReference =
-      legacyCategoryLabel !== categoryLabel
-        ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}`
-        : null;
     const existingByLegacyReference = legacyReference
       ? await findEntranceFeeInvoicesByReference(
           authenticatedXero,

@@ -122,7 +122,7 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     ["quote", 'member-"1'],
     ["backslash", "member-\\1"],
     ["trailing space", "member-1 "],
-  ])("propagates an unsafe reference refusal (%s) without lookup or mint", async (_label, memberId) => {
+  ])("propagates an unsafe reference refusal (%s) before the contact step, without lookup or mint", async (_label, memberId) => {
     vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue(null);
     mockFindOrCreateXeroContact.mockResolvedValue("contact-1");
     const getInvoices = vi.fn().mockResolvedValue({ body: { invoices: [] } });
@@ -141,7 +141,11 @@ describe("createXeroEntranceFeeInvoice double-mint guard (F21)", () => {
     expect(createInvoices).not.toHaveBeenCalled();
     expect(mockRetryXeroWriteWithContactRepair).not.toHaveBeenCalled();
     expect(mockCompleteXeroSyncOperation).not.toHaveBeenCalled();
-    expect(prisma.familyGroupMember.findMany).not.toHaveBeenCalled();
+    // Refused before Xero, the contact step or the operation row is touched.
+    expect(mockGetAuthenticatedXeroClient).not.toHaveBeenCalled();
+    expect(mockFindOrCreateXeroContact).not.toHaveBeenCalled();
+    expect(prisma.xeroSyncOperation.update).not.toHaveBeenCalled();
+    expect(mockStartXeroSyncOperation).not.toHaveBeenCalled();
   });
 
   it("adopts the already-linked invoice instead of minting a second (durable-link re-check)", async () => {

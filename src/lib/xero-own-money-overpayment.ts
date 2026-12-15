@@ -62,6 +62,7 @@ import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
 import { asRecord } from "@/lib/xero-json";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { xeroOwnMoneyReceiptTax } from "@/lib/xero-tax-rendering";
+import { assertXeroWhereValue } from "@/lib/xero-where";
 
 const WORKFLOW = "createOwnMoneyOverpayment";
 
@@ -367,13 +368,18 @@ export async function createOwnMoneyOverpayment(input: {
       return;
     }
 
+    const generation = payload.receiptGeneration ?? 1;
+    const reference = ownMoneyOverpaymentReference(payload.memberCreditId, generation);
+    // Refused before the contact step or any link change: a reference Xero cannot be searched for exactly fails
+    // the operation with nothing found, created or deactivated (`xero-where.ts`). Earlier generations' references
+    // differ only by their " vN" suffix, so this one check covers them too.
+    assertXeroWhereValue("Reference", reference);
+
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: claim.id }, select: { idempotencyKey: true, createdByMemberId: true } });
     if (!operation?.idempotencyKey) throw new Error("This receipt operation has no idempotency key.");
     // The contact of the member who holds the lot now: a merge before anything is posted moves the receipt with
     // the credit, so it can be spent on that member's invoices. A receipt already posted is never moved (below).
     const contactId = await findOrCreateXeroContact(lot.memberId, { createdByMemberId: operation.createdByMemberId ?? undefined });
-    const generation = payload.receiptGeneration ?? 1;
-    const reference = ownMoneyOverpaymentReference(payload.memberCreditId, generation);
     const clubCurrency = (await getClubFormat()).currencyCode;
     const expected = { contactId, cents: payload.amountCents, bankAccountCode: payload.bankAccountCode, reference, currencyCode: clubCurrency };
     if (!(await holdsXeroOperationClaim(claim))) return;
