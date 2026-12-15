@@ -119,9 +119,9 @@ holds, for each failing page, only the violations that failed it, or an audit
 execution error; the failure message lists each failing node as
 `<rule> (<impact>): <selector>`. A second attachment, `axe-full-result`, holds
 everything axe returned for those pages. Its "needs review" (`incomplete`)
-entries never fail a test, so read `axe-report` first: a node there that axe
-could only flag for review (an "overlapped" background, say) is not the cause
-(ALP-920). Each entry, and the failure message, says where its audit was raised
+entries never fail a test, so read `axe-report` first: a node listed only under
+`incomplete`, such as one whose background axe found "overlapped", is not the
+cause (ALP-920). Each entry, and the failure message, says where its audit was raised
 (`raisedBy`): the action it ran before (a locator action, a navigation,
 `page close`, `context close` or `teardown`) and the first spec or helper line
 under `e2e/` or `scripts/e2e-contracts/` that took it, so a report raised in a
