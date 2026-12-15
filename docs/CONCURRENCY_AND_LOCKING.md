@@ -9474,18 +9474,24 @@ same two rows Payment first, inside their own transactions:
   the pointer, then the link write, whose single-canonical rule updates the
   payment's other active links;
 - the outbox enqueue's existing-note branch
-  (`enqueueXeroRefundCreditNoteOperation`, "already linked"): the pointer,
-  then the link write, inside the caller's transaction (a group cancel or an
-  edit review's refund leg);
+  (`enqueueXeroRefundCreditNoteOperation`, "already linked"), given the
+  caller's transaction (a group cancel or an edit review's refund leg): the
+  Payment row through the shared adoption
+  (`adoptExistingRefundNoteUnderRow`, ALP-917), the pointer, then the link
+  write. Without a transaction it is one of the four writers below;
 - a refund-note repair's completion that adopts its note (#4279,
   `completeUnderPaymentRows`): the Payment row, its claim of its own
   operation row, the pointer, then the link writes.
 
-Two other writers take Payment for the pointer alone (#5310): the create
-builder finding an existing note and the inbound sync finding one eligible
-payment. `adoptExistingRefundNote` locks Payment with the usual row wait
-budget, then calls `adoptCanonicalRefundNote` in that transaction. Neither
-holds a link lock while waiting; their link writes keep their own transactions.
+Four other writers take Payment for the pointer alone (#5310, ALP-917): the
+create builder finding an existing note, the inbound sync finding one eligible
+payment, the outbox enqueue's "already linked" branch with no caller
+transaction, and the booking repair's field backfill
+(`applyLocalRefundCreditNoteFieldRepair`). `adoptExistingRefundNote` locks
+Payment with the usual row wait budget, re-reads the pointer the writer decided
+on, then calls `adoptCanonicalRefundNote` in that transaction; a pointer that
+already names the note writes nothing and answers `alreadySet`. None holds a
+link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
 Payment row into SQLSTATE 55P03 at once (`isPostgresLockNotAvailable`), the
@@ -9950,11 +9956,27 @@ the advisory-lock guard's row-lock inventory. Where a caller holds an advisory
 key (an enqueue inside a group cancel), the row lock comes after it, as the
 protocol requires.
 
-For existing-note adoption (#5310), the Payment row serialises the eligibility
-check and pointer write with an explicit void. If the void commits first,
-adoption sees the stored void and writes nothing. If adoption commits first,
-the void clears the pointer. Neither order relies on a later statusless link
-write acquiring Payment with `SKIP LOCKED`.
+For existing-note adoption (#5310, ALP-917), the Payment row serialises the
+eligibility check and pointer write with an explicit void. Four writers adopt
+this way: the create builder's existing-note branch, the inbound sync, the
+outbox enqueue's "already linked" branch and the booking repair's field
+backfill (`adoptExistingRefundNote`; the enqueue given a caller's transaction
+uses `adoptExistingRefundNoteUnderRow` on it, the same row and strength its
+plain update took). If the void commits first, adoption sees the stored void
+and writes nothing. If adoption commits first, the void clears the pointer.
+Neither order relies on a later statusless link write acquiring Payment with
+`SKIP LOCKED`. Under the row each writer also re-reads the pointer it decided
+on (`expectedPointer`): if another writer recorded a different note meanwhile
+(`recordCreatedRefundNote`), nothing is written, so an older live note never
+overwrites a newer one. A pointer released to null meanwhile does not stop the
+adoption; the eligibility check under the row still judges the note. No
+advisory key is added (`INV-LOCK-001`), the Payment then link order is kept
+(`INV-LOCK-002`), and the Tier-2 registry and row-lock inventory are unchanged
+(`INV-LOCK-003`). `xero-refund-repair-lost-claim-void.realdb.test.ts` races
+all four, and the enqueue in a caller's transaction, against a void in
+both orders and against a newer note recorded while each waits. The lock
+guard's census pins every literal write that can set the pointer to a note
+(not a value built in a variable or spread in) to a reviewed list.
 
 **Lock order.** Inside the link write, for every write except an explicit
 void: the link's own row, then any active sibling note the single-canonical
