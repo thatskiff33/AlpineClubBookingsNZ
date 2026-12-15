@@ -8919,7 +8919,8 @@ then reads the payment. Two readers hold the money decision and take the
 Payment row (`lockPaymentForRefundedTotal`) after `lock(1)` and BEFORE those
 reads: the approval (`PUT /api/admin/refund-requests/[id]#1`) and the reopen
 of a dismissed appeal task or (ALP-907) a cancellation's own hand-back
-(`reopenInTransaction#1`).
+(`reopenInTransaction#1`), both through one reader,
+`refundAppealApprovalCeiling` (#4872's hold-back included).
 `lock(1)`, then the Payment row, is the order every holder of both already
 takes (`INV-LOCK-002`; the paid cancel, "Paid another way", the organiser
 child refund recorder), and no holder of the Payment row takes `lock(1)` after

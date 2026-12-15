@@ -285,7 +285,10 @@ member is told the club will arrange their refund.
    treasurer.
    A task dismissed before these dismissal rules (#4516) can still be
    reopened, except the older booking change's refund above, which is
-   refused as above.
+   refused as above. A cancellation's own refund task is not reopened once a
+   refund appeal approved since has promised its money (see "A dismissed
+   cancellation task is reopened only while its money is free" below): the
+   alert names it as not reopened, with that reason.
 
 **The same task for a booking change (#3827).** When a member or an officer
 changes a booking that was paid by internet banking or in cash, and the change
@@ -359,8 +362,11 @@ treasurer rather than dismissing it.
 **A dismissed cancellation task is reopened only while its money is free.**
 Dismissing a cancellation's own refund task frees its amount, so a refund
 appeal approved afterwards may promise that same money. Once it has, putting
-the dismissed task back on the queue is refused with the same message as
-above, because the payment cannot pay both. The amount still free is what an
+the dismissed task back on the queue is refused, because the payment cannot
+pay both. The app says: "This refund can no longer be put back on the queue:
+since it was dismissed, the money it would return has been refunded or
+promised back another way." On a joiner's booking the group organiser paid
+for, it names the organiser. The amount still free is what an
 appeal could still be approved for. Check the booking's payments and take it
 to the treasurer.
 

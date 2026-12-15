@@ -4,8 +4,10 @@ owner
 
 ## What to do
 
-Run this read-only query once against the live database after this release. It
-writes nothing. It lists each payment whose open bank-transfer refund tasks add
+Run this read-only query once against the live database after this release,
+once the old colour has stopped serving: during the blue-green overlap the old
+code can still reopen a cancellation task without the new check. It writes
+nothing. It lists each payment whose open bank-transfer refund tasks add
 up to more than the payment still holds, which is the state a reopened
 cancellation task could leave before this release:
 
