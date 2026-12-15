@@ -2177,12 +2177,23 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const wrapper = sources.find(({ rel }) => rel === "src/lib/xero-existing-refund-note.ts");
     const body = stripComments(wrapper?.text ?? "");
     expect(body).toMatch(
-      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current\) return false;\s*const pointer = current\.xeroRefundCreditNoteId;\s*if \(pointer !== null && pointer !== expectedPointer\) return false;\s*return adoptCanonicalRefundNote\(adoption, tx\);/,
+      /await lockPaymentForRefundedTotal\(tx, adoption\.paymentId\);\s*const current = await tx\.payment\.findUnique\(\{ where: \{ id: adoption\.paymentId \}, select: \{ xeroRefundCreditNoteId: true \} \}\);\s*if \(!current\) return "refused";\s*const pointer = current\.xeroRefundCreditNoteId;\s*if \(pointer === adoption\.creditNoteId\) return "alreadySet";\s*if \(pointer !== null && pointer !== expectedPointer\) return "refused";\s*return \(await adoptCanonicalRefundNote\(adoption, tx\)\) \? "adopted" : "refused";/,
     );
     expect(body).toMatch(/prisma\.\$transaction\(\s*\(tx\) => adoptExistingRefundNoteUnderRow\(adoption, expectedPointer, tx\),\s*PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,\s*\)/);
     expect(sources.filter(({ rel, text }) => rel !== wrapper?.rel && /\badoptExistingRefundNote(?:UnderRow)?\(/.test(stripComments(text))).map(({ rel }) => rel).sort()).toEqual([
       "src/lib/xero-booking-repair-passes.ts", "src/lib/xero-credit-notes.ts", "src/lib/xero-inbound/credit-note.ts", "src/lib/xero-operation-outbox.ts",
     ]);
+    // The enqueue given a `store` already holds, or may hold, the Payment row in
+    // that transaction: it adopts there. Its own transaction would wait on the
+    // caller's row lock until the row timeout and roll back.
+    const outbox = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-operation-outbox.ts")?.text ?? "");
+    expect(
+      outbox.match(/\badoptExistingRefundNote(?:UnderRow)?\([^;]*/g),
+      "enqueueXeroRefundCreditNoteOperation adopts in the caller's transaction when given a store",
+    ).toEqual([
+      "adoptExistingRefundNoteUnderRow(adoption, payment.xeroRefundCreditNoteId, options.store) : adoptExistingRefundNote(adoption, payment.xeroRefundCreditNoteId))",
+    ]);
+    expect(outbox).toMatch(/options\?\.store \? adoptExistingRefundNoteUnderRow\(/);
   });
 
   // ALP-917 (INV-SSOT, INV-ADDPAY-041): every write that can set

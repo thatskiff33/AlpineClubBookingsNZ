@@ -622,6 +622,21 @@ let retry: typeof import("@/lib/xero-operation-retry");
         }
         expect((await state()).pointer).toBe(NOTE);
       });
+
+      // ALP-917 review: a caller already holding the Payment row in the
+      // transaction it hands the enqueue. The enqueue adopts in that transaction
+      // (`adoptExistingRefundNoteUnderRow`); one of its own would wait on the
+      // caller's row lock until the row timeout and roll the caller back.
+      it("already-linked enqueue adopts inside a caller that already holds the Payment row", async () => {
+        await seed({ pointer: null });
+        const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+        const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+        await prisma.$transaction(async (store) => {
+          await lockPaymentForRefundedTotal(store, PAYMENT_ID);
+          await enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, 20_000, { store });
+        }, { timeout: 30_000 });
+        expect((await state()).pointer).toBe(NOTE);
+      });
     });
   },
 );

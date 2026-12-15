@@ -145,7 +145,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       !payment.xeroRefundCreditNoteId &&
       isIncludedRefundCreditNoteStatus(creditNote.status) &&
       canApplyCanonicalRefundLink &&
-      (await adoptExistingRefundNote({ paymentId: payment.id, creditNoteId: creditNote.creditNoteID }, null))
+      (await adoptExistingRefundNote({ paymentId: payment.id, creditNoteId: creditNote.creditNoteID }, null)) === "adopted"
     ) {
       updatedPayments += 1;
     }

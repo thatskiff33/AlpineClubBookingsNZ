@@ -100,7 +100,13 @@ async function applyLocalRefundCreditNoteFieldRepair(
   // ALP-917 (`INV-ADDPAY-041`): planned only for an empty pointer
   // (`classifyBookingContext`), so it is adopted under the Payment row on
   // that pointer: a void or another note recorded since the plan writes nothing.
-  if (!(await deps.adoptExistingRefundNote({ paymentId, creditNoteId: xeroRefundCreditNoteId }, null))) {
+  const adopted = await deps.adoptExistingRefundNote({ paymentId, creditNoteId: xeroRefundCreditNoteId }, null);
+  if (adopted === "alreadySet") {
+    action.status = "skipped";
+    action.resultMessage = `Already set: payment ${paymentId} already names refund credit note ${xeroRefundCreditNoteId}. Nothing was changed.`;
+    return;
+  }
+  if (adopted === "refused") {
     action.status = "skipped";
     action.resultMessage = `Not written: the refund credit note was not adopted as payment ${paymentId}'s refund note. Nothing was changed.`;
     return;

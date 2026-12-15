@@ -9489,7 +9489,8 @@ payment, the outbox enqueue's "already linked" branch with no caller
 transaction, and the booking repair's field backfill
 (`applyLocalRefundCreditNoteFieldRepair`). `adoptExistingRefundNote` locks
 Payment with the usual row wait budget, re-reads the pointer the writer decided
-on, then calls `adoptCanonicalRefundNote` in that transaction. None holds a
+on, then calls `adoptCanonicalRefundNote` in that transaction; a pointer that
+already names the note writes nothing and answers `alreadySet`. None holds a
 link lock while waiting; their link writes keep their own transactions.
 
 The heal never waits on Payment while it holds the link: `NOWAIT` turns a held
