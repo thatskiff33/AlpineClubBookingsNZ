@@ -12,10 +12,15 @@ export type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, 
 // Instrument browser.newContext as well as the default page: many journeys
 // create their own contexts in beforeAll (and keep them between tests).
 const pages = new Set<Page>();
+type AxeResult = Awaited<ReturnType<AxeBuilder["analyze"]>>;
+// `violations` is only what fails the test; `fullResult` is everything axe
+// returned, kept for the separate `axe-full-result` attachment so the failing
+// node is not buried among axe's "needs review" (`incomplete`) entries.
 const reports: Array<{
   url: string;
   raisedBy: AuditOrigin;
-  result?: Awaited<ReturnType<AxeBuilder["analyze"]>>;
+  violations?: AxeResult["violations"];
+  fullResult?: AxeResult;
   error?: string;
 }> = [];
 const pendingScans = new WeakMap<Page, Promise<void>>();
@@ -44,8 +49,17 @@ function auditOrigin(trigger: string): AuditOrigin {
   return { trigger, at: null };
 }
 
-function describeOrigin({ url, raisedBy }: (typeof reports)[number]) {
+function describeOrigin({ url, raisedBy }: Pick<(typeof reports)[number], "url" | "raisedBy">) {
   return `${url} (audited before ${raisedBy.trigger}${raisedBy.at ? ` at ${raisedBy.at}` : ""})`;
+}
+
+// One line per failing node or audit error, so the failure message alone names
+// the rule and the element without opening an attachment.
+function describeFailure(report: (typeof reports)[number]) {
+  const origin = describeOrigin(report);
+  if (report.error !== undefined) return [`${origin} axe error: ${report.error}`];
+  return (report.violations ?? []).flatMap(({ id, impact, nodes }) =>
+    nodes.map((node) => `${origin} ${id} (${impact}): ${node.target.join(" ")}`));
 }
 
 async function scan(page: Page, origin: AuditOrigin) {
@@ -144,7 +158,7 @@ async function scanPage(page: Page, origin: AuditOrigin) {
       (violation.impact === "serious" || violation.impact === "critical") &&
       !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
     );
-    if (violations.length) reports.push({ url, raisedBy: origin, result });
+    if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: result });
   } catch (error) {
     // A concurrent navigation invalidates axe's execution context. The next
     // settled interaction/teardown audits the destination again.
@@ -233,13 +247,24 @@ export const test = base.extend<{ accessibilityAudit: void }, { browser: Browser
     for (const page of pages) await scan(page, { trigger: "teardown", at: null });
     const failures = reports.splice(0);
     if (failures.length) {
+      // `axe-report` holds only what failed; read it first. axe's full result,
+      // "needs review" entries included, goes in a second attachment.
+      const trimmed = failures.map(({ url, raisedBy, violations, error }) => ({ url, raisedBy, violations, error }));
       await testInfo.attach("axe-report", {
-        body: JSON.stringify(failures, null, 2),
+        body: JSON.stringify(trimmed, null, 2),
         contentType: "application/json",
       });
+      const fullResults = failures.flatMap(({ url, raisedBy, fullResult }) =>
+        fullResult ? [{ url, raisedBy, result: fullResult }] : []);
+      if (fullResults.length) {
+        await testInfo.attach("axe-full-result", {
+          body: JSON.stringify(fullResults, null, 2),
+          contentType: "application/json",
+        });
+      }
       expect(
-        failures,
-        `Serious/critical WCAG violations or axe errors; see axe-report attachment. Raised on: ${failures.map(describeOrigin).join("; ")}`,
+        trimmed,
+        ["Serious/critical WCAG violations or axe errors; see axe-report attachment.", ...failures.flatMap(describeFailure)].join("\n"),
       ).toEqual([]);
     }
   }, { auto: true }],
