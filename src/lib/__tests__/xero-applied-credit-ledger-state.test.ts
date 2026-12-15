@@ -4,6 +4,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { appliedCreditSettledByCancel, bookingsAppliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
 import { writtenDownCentsByCreditNote, writtenDownCentsByMemberAndNote } from "@/lib/xero-credit-note-write-down";
+import { cancellationRestoreRow, memberCreditReads } from "./support/cancellation-restore-rows";
 
 /**
  * #4220: the batched forms the early warning reads give exactly what the engine's
@@ -29,19 +30,24 @@ describe("bookingsAppliedCreditSettledByCancel agrees with appliedCreditSettledB
     cancelledNoPayment: { status: "CANCELLED", payment: null },
     restoredLive: { status: "CONFIRMED", payment: payment(false) },
     restoredCaptured: { status: "CONFIRMED", payment: payment(true) },
+    // ALP-916: its only evidence is a restore written before 8 Jul 2026, with no marker.
+    unmarkedRestoredLive: { status: "CONFIRMED", payment: payment(false) },
+    unmarkedRestoredCaptured: { status: "CONFIRMED", payment: payment(true) },
+    // Money the booking held, converted to credit: a CANCELLATION_REFUND that restores nothing.
+    cashConvertedLive: { status: "CONFIRMED", payment: payment(false) },
   };
-  const restored = new Set(["restoredLive", "restoredCaptured", "missing"]);
+  const restores = [
+    ...["restoredLive", "restoredCaptured", "missing"].map((bookingId) => cancellationRestoreRow({ bookingId, marked: true })),
+    ...["unmarkedRestoredLive", "unmarkedRestoredCaptured"].map((bookingId) => cancellationRestoreRow({ bookingId, marked: false })),
+    { ...cancellationRestoreRow({ bookingId: "cashConvertedLive", marked: false }), description: "Cancellation refund to account credit" },
+  ];
   const db = {
     booking: {
       findUnique: async ({ where }: { where: { id: string } }) => bookings[where.id] ?? null,
       findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
         where.id.in.flatMap((id) => (bookings[id] ? [{ id, ...bookings[id] }] : [])),
     },
-    memberCredit: {
-      findUnique: async ({ where }: { where: { restoredFromBookingId: string } }) => (restored.has(where.restoredFromBookingId) ? { id: "r" } : null),
-      findMany: async ({ where }: { where: { restoredFromBookingId: { in: string[] } } }) =>
-        where.restoredFromBookingId.in.filter((id) => restored.has(id)).map((id) => ({ restoredFromBookingId: id })),
-    },
+    memberCredit: memberCreditReads(restores),
   } as never;
 
   it("for every shape of booking, and a booking that no longer exists", async () => {
@@ -49,7 +55,7 @@ describe("bookingsAppliedCreditSettledByCancel agrees with appliedCreditSettledB
     const single = new Set<string>();
     for (const id of ids) if (await appliedCreditSettledByCancel(id, db)) single.add(id);
     expect(await bookingsAppliedCreditSettledByCancel(ids, db)).toEqual(single);
-    expect([...single].sort()).toEqual(["cancelledNoPayment", "cancelledUncaptured", "missing", "restoredLive"]);
+    expect([...single].sort()).toEqual(["cancelledNoPayment", "cancelledUncaptured", "missing", "restoredLive", "unmarkedRestoredLive"]);
     expect(await bookingsAppliedCreditSettledByCancel([], db)).toEqual(new Set());
   });
 });

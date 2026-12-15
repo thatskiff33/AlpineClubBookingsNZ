@@ -88,8 +88,10 @@ const h = vi.hoisted(() => {
           const rows = state.appliedRows.filter((r) => matchesApplied(r, { appliedToBookingId, type: where.type, xeroCreditNoteId: null }));
           return rows.length ? [{ appliedToBookingId, _sum: { amountCents: rows.reduce((s, r) => s + r.amountCents, 0) } }] : [];
         }),
-      // No restore row: the booking is live (#3836).
+      // No restore row: the booking is live (#3836). The restore reads ask
+      // `cancellationCreditRestoreWhere` through findFirst (ALP-916).
       findUnique: async () => null,
+      findFirst: async () => null,
       aggregate: async ({
         where,
       }: {
