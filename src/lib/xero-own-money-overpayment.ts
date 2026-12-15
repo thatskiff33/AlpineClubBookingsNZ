@@ -371,8 +371,11 @@ export async function createOwnMoneyOverpayment(input: {
     const generation = payload.receiptGeneration ?? 1;
     const reference = ownMoneyOverpaymentReference(payload.memberCreditId, generation);
     // Refused before the contact step or any link change: a reference Xero cannot be searched for exactly fails
-    // the operation with nothing found, created or deactivated (`xero-where.ts`). Earlier generations' references
-    // differ only by their " vN" suffix, so this one check covers them too.
+    // the operation with nothing found, created or deactivated (`xero-where.ts`). Every generation is checked, as
+    // the earlier ones are searched too: a lot id ending in a space passes inside " v2" but not as generation 1.
+    for (let earlier = 1; earlier < generation; earlier += 1) {
+      assertXeroWhereValue("Reference", ownMoneyOverpaymentReference(payload.memberCreditId, earlier));
+    }
     assertXeroWhereValue("Reference", reference);
 
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: claim.id }, select: { idempotencyKey: true, createdByMemberId: true } });

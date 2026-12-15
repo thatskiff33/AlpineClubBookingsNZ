@@ -330,6 +330,16 @@ describe("refusals before anything is sent", () => {
     expect(store.tables.memberCredit[0].xeroCashCreditId).toBeNull();
   });
 
+  it("refuses generation 2 of a lot id ending in a space before the contact step, though its own reference is safe", async () => {
+    // "App credit lot  v2" passes on its own; generation 1's "App credit lot " is searched too, so it refuses first.
+    install({ memberCredit: [lotRow({ id: "lot " })] });
+    const search = vi.spyOn(session.xero.accountingApi, "getBankTransactions");
+    await expect(run({ ...payloadOf(2), memberCreditId: "lot " })).rejects.toThrow("cannot be searched for exactly");
+    expect(mocks.fail).toHaveBeenCalledOnce();
+    expect(mocks.contact).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+  });
+
   it.each<[string, Partial<OwnMoneyReceiptTables>]>([
     ["no lot", { memberCredit: [] }],
     ["a withdrawn lot", { memberCredit: [lotRow({ outsideSpendConvergedAt: CLAIMED_AT })] }],
