@@ -19,6 +19,9 @@
  * #5310 adds the two writers that find the note already recorded and hold no
  * lock of their own (the create builder's existing-note branch, the inbound
  * credit-note sync): each is raced against an inbound void in both orders.
+ * ALP-917 adds the enqueue's already-linked repoint (with and without the
+ * caller's transaction) and the booking repair's field backfill, and races
+ * every one of them against a newer note recorded while it waits.
  *
  * Xero is faked (no provider call). Ordinary Vitest runs skip the whole file.
  * It reuses the guarded, disposable loopback PostgreSQL
@@ -445,9 +448,28 @@ let retry: typeof import("@/lib/xero-operation-retry");
       expect(after.liveLinks).toContainEqual({ xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE, role: "REFUND_REQUEST_CREDIT_NOTE" });
     });
 
+    /** The booking repair's planned backfill of the payment's pointer, applied (`applyActionsForPass`). */
+    async function runFieldRepair() {
+      const [{ applyActionsForPass }, { getDependencies }] = await Promise.all([
+        import("@/lib/xero-booking-repair-passes"),
+        import("@/lib/xero-booking-repair-deps"),
+      ]);
+      const action = {
+        key: `payment-field:refund-credit-note:${PAYMENT_ID}:${NOTE}`, bookingId: BOOKING_ID, type: "SYNC_PAYMENT_REFUND_CREDIT_NOTE_FIELD" as const,
+        description: "Backfill", safeToAutoApply: true, payload: { paymentId: PAYMENT_ID, xeroRefundCreditNoteId: NOTE },
+        status: "planned" as const, resultMessage: null,
+      };
+      const booking = {
+        bookingId: BOOKING_ID, bookingStatus: "CANCELLED", paymentId: PAYMENT_ID, paymentStatus: "REFUNDED", memberId: MEMBER_ID,
+        memberName: "Repair Proof", memberEmail: `${MEMBER_ID}@example.invalid`, checkIn: "2026-08-01", checkOut: "2026-08-03",
+        findings: [], actions: [action],
+      };
+      await applyActionsForPass([booking], getDependencies(), false, CLUB_FORMAT_TEST);
+      return action;
+    }
+
     /**
-     * #5310: the two writers that find the note already recorded and hold no
-     * lock of their own. Each adopts under the Payment row (`adoptExistingRefundNote`),
+     * #5310, ALP-917: the writers that find the note already recorded. Each adopts under the Payment row (`adoptExistingRefundNote`),
      * so a void is either seen by the adoption or waits and releases it afterwards.
      */
     describe("a writer adopting a note already recorded never leaves the payment naming a voided note (#5310)", () => {
@@ -456,6 +478,17 @@ let retry: typeof import("@/lib/xero-operation-retry");
         "already-covered create": async () => (await import("@/lib/xero-credit-notes")).createXeroCreditNote(PAYMENT_ID, 20_000),
         // The inbound sync reads the note from Xero as live (`xeroShowsNote("AUTHORISED")`).
         "inbound sync": async () => (await import("@/lib/xero-inbound/credit-note")).reconcileXeroCreditNote(NOTE),
+        // ALP-917: a bank-transfer payment's enqueue finds its note already linked and
+        // repoints the payment at it, holding no transaction of its own.
+        "already-linked enqueue, no store": async () =>
+          (await import("@/lib/xero-operation-outbox")).enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, 20_000),
+        // ALP-917: the same, in the caller's transaction, which takes the Payment row before the link.
+        "already-linked enqueue, in the caller's transaction": async () => {
+          const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+          return prisma.$transaction((store) => enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, 20_000, { store }), { timeout: 30_000 });
+        },
+        // ALP-917: the booking repair's field backfill, planned from a read that saw the note live.
+        "booking repair field repair": runFieldRepair,
       };
 
       // The void wins the row. Before #5310 the writer had already asked, on the
@@ -524,6 +557,85 @@ let retry: typeof import("@/lib/xero-operation-retry");
           await Promise.all([writer, voided]);
         }
         expect(await state()).toEqual({ pointer: null, liveLinks: [] });
+      });
+
+      // ALP-917: a newer note recorded while the writer waits for the row
+      // (`recordCreatedRefundNote` under its own claim) is never overwritten:
+      // the writer re-reads the pointer it decided on and finds it moved.
+      it.each(Object.entries(adoptionWriters))("%s leaves a note recorded meanwhile in place (race)", async (_name, run) => {
+        await seed({ pointer: null });
+        const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        let locked!: () => void;
+        const holding = new Promise<void>((resolve) => (locked = resolve));
+        const recorder = prisma.$transaction(async (tx) => {
+          await lockPaymentForRefundedTotal(tx, PAYMENT_ID);
+          await tx.payment.update({ where: { id: PAYMENT_ID }, data: { xeroRefundCreditNoteId: "cn-race-4279-newer" } });
+          locked();
+          await released;
+        }, { timeout: 30_000 });
+        await holding;
+        let writer: Promise<unknown> | undefined;
+        try {
+          writer = run();
+          await until(async () => (await lockWaiters()) === 1, "the writer to queue behind the recorder");
+        } finally {
+          release();
+          await Promise.all([recorder, writer]);
+        }
+        expect((await state()).pointer).toBe("cn-race-4279-newer");
+      });
+
+      // ALP-917 review: a pointer released to null while the writer waits (the
+      // #4161 heal clearing a voided note) is no reason to refuse; the writer
+      // decided on that voided note and adopts the live one under the row.
+      const repointers = Object.entries(adoptionWriters).filter(([name]) => name.startsWith("already-linked enqueue"));
+      it.each(repointers)("%s still adopts the live note when a voided pointer is released meanwhile (race)", async (_name, run) => {
+        const GONE = "cn-race-4279-gone";
+        await seed({ pointer: GONE });
+        await prisma.xeroObjectLink.create({
+          data: {
+            localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: GONE, xeroObjectNumber: "CN-GONE",
+            role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 20_000, status: "VOIDED" },
+          },
+        });
+        const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        let locked!: () => void;
+        const holding = new Promise<void>((resolve) => (locked = resolve));
+        const heal = prisma.$transaction(async (tx) => {
+          await lockPaymentForRefundedTotal(tx, PAYMENT_ID);
+          await tx.payment.update({ where: { id: PAYMENT_ID }, data: { xeroRefundCreditNoteId: null } });
+          locked();
+          await released;
+        }, { timeout: 30_000 });
+        await holding;
+        let writer: Promise<unknown> | undefined;
+        try {
+          writer = run();
+          await until(async () => (await lockWaiters()) === 1, "the writer to queue behind the heal");
+        } finally {
+          release();
+          await Promise.all([heal, writer]);
+        }
+        expect((await state()).pointer).toBe(NOTE);
+      });
+
+      // ALP-917 review: a caller already holding the Payment row in the
+      // transaction it hands the enqueue. The enqueue adopts in that transaction
+      // (`adoptExistingRefundNoteUnderRow`); one of its own would wait on the
+      // caller's row lock until the row timeout and roll the caller back.
+      it("already-linked enqueue adopts inside a caller that already holds the Payment row", async () => {
+        await seed({ pointer: null });
+        const { lockPaymentForRefundedTotal } = await import("@/lib/payment-transactions");
+        const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+        await prisma.$transaction(async (store) => {
+          await lockPaymentForRefundedTotal(store, PAYMENT_ID);
+          await enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, 20_000, { store });
+        }, { timeout: 30_000 });
+        expect((await state()).pointer).toBe(NOTE);
       });
     });
   },

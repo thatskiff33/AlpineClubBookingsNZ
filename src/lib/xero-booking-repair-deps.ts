@@ -36,6 +36,7 @@ import { readLateCaptureCardRefundsByHand } from "@/lib/late-capture-card-refund
 import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
+import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { finishRefundCreditNoteSettlement } from "@/lib/xero-refund-note-settlement";
 import { isXeroConnected } from "@/lib/xero-token-store";
 import {
@@ -81,6 +82,8 @@ export type RepairDependencies = {
   processQueuedXeroOutboxOperations: typeof processQueuedXeroOutboxOperations;
   processQueuedXeroOperationRetries: typeof processQueuedXeroOperationRetries;
   upsertXeroObjectLink: typeof upsertXeroObjectLink;
+  // ALP-917: the refund-note field backfill adopts under the Payment row.
+  adoptExistingRefundNote: typeof adoptExistingRefundNote;
   isXeroConnected: typeof isXeroConnected;
   cancelPaymentIntentIfCancellable: typeof cancelPaymentIntentIfCancellable;
   getPaymentIntent: typeof getPaymentIntent;
@@ -122,6 +125,7 @@ const defaultDependencies: RepairDependencies = {
   processQueuedXeroOutboxOperations,
   processQueuedXeroOperationRetries,
   upsertXeroObjectLink,
+  adoptExistingRefundNote,
   isXeroConnected,
   cancelPaymentIntentIfCancellable,
   getPaymentIntent,
