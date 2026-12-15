@@ -209,10 +209,8 @@ export function SetupPageClient({
     void loadSetup();
   }, []);
 
-  // The admin's own Refresh retires the last action's error (it described the
-  // old data); the attention key is untouched, so clearing never takes focus.
-  // Refresh is disabled while it reloads, and a browser drops focus from a
-  // disabled control; hand it back once the reload settles (#5442).
+  // Refresh retires the last action's (now stale) error without taking focus; it
+  // is disabled while it reloads, so return the focus a browser drops (#5442).
   function refreshSetup() {
     refreshFocusReturn.capture();
     setErrorMessage("");
