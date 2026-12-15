@@ -45,6 +45,11 @@ type AllowedHit = { file: string; spelling: Spelling; why: string };
 
 const ALLOWED: readonly AllowedHit[] = [
   {
+    file: "src/app/api/admin/hut-leaders/eligible-members/route.ts",
+    spelling: "shift-last-element",
+    why: "the suggested range grows one adjacent night at a time and ends ON a night; it builds no envelope",
+  },
+  {
     file: "src/lib/admin-family-group-requests-service.ts",
     spelling: "set-utc-date-plus-one",
     why: "the UTC day after an instant, to bound a same-day timestamp query; no nights involved",
