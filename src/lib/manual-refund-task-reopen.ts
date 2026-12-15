@@ -3,6 +3,7 @@ import "server-only";
 import { BookingEventType, BookingStatus, ManualRefundTaskKind, ManualRefundTaskStatus, Prisma } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
+import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import {
   refundableCashForRefundAppeal,
   refundableCashNetOfOpenHandBacks,
@@ -13,7 +14,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
-import { isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
+import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
@@ -21,6 +22,7 @@ import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
+import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
@@ -413,25 +415,9 @@ async function reopenInTransaction(
     if (dismissal === "status-unrecorded") throw new ManualBookingPaymentError(REOPEN_DISMISSAL_STATUS_UNRECORDED_MESSAGE, 409);
     if (dismissal === "counted") throw new ReopenCountedByCancellationError(editRefundHandBackReopenAfterCancelMessage(task.booking)); // #3949
   }
-  // #3827 (`INV-PAY-117`): never promise back more cash than was taken - for
-  // an edit's refund and (D-3813-7) an approved appeal's alike, an appeal's
-  // measured by the appeal's own ceiling (`INV-PAY-118`: every open
-  // hand-back, the late-cash credit and, #4124, the card refunds still owed).
-  // Read under lock(1), which every edit, acceptance, paid cancel and
-  // approval holds - and, for an appeal's task, the Payment row too (#4124
-  // review F2; `lock(1)` then the Payment row, `INV-LOCK-002`), which the
-  // refunded-total writers, a cancellation hand-back's completion and the
-  // failed-later card refund debt hold without `lock(1)`.
-  if (isNonCancellationHandBackTask(task) && isRefundRequestHandBackTask(task) && task.payment) {
-    await lockPaymentForRefundedTotal(tx, task.payment.id);
-  }
-  if (
-    isNonCancellationHandBackTask(task) &&
-    (task.amountCents ?? 0) >
-      (isRefundRequestHandBackTask(task)
-        ? await refundableCashForRefundAppeal(tx, task.payment)
-        : await refundableCashNetOfOpenHandBacks(tx, task.payment))
-  ) {
+  // #3827 (`INV-PAY-117`, `INV-PAY-118`): never promise back more cash than the payment still has free.
+  const ceiling = await reopenCashCeiling(tx, task);
+  if (ceiling !== null && (task.amountCents ?? 0) > ceiling) {
     throw new ManualBookingPaymentError(REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE, 409);
   }
 
@@ -488,6 +474,38 @@ async function reopenInTransaction(
     store: tx,
   });
   return task;
+}
+
+/**
+ * #3827 (`INV-PAY-117`, `INV-PAY-118`): the most a dismissed hand-back may promise back when it is reopened, or null
+ * for a task no cash cap applies to. Read under `lock(1)`, which every edit, acceptance, paid cancel, approval and
+ * hand-back dismissal holds, and the Payment row (`lock(1)` then the Payment row, `INV-LOCK-002`), which the
+ * refunded-total writers, a hand-back's completion and the failed-later card refund debt hold without `lock(1)`. The
+ * task is DISMISSED here, so every OPEN sum below leaves it out.
+ * - An edit's: the refundable cash net of the other open non-cancellation hand-backs.
+ * - An approved appeal's (D-3813-7): the appeal's own ceiling, every open hand-back of any kind, the late-cash credit
+ *   and (#4124) the card refunds still owed.
+ * - A cancellation's own (ALP-907): the same ceiling less a live superseded capture's hold-back, exactly as an appeal's
+ *   approval reads it (#4872). Its dismissal freed its amount for an appeal, so an appeal approved since may have
+ *   promised that cash; reopening it then would promise the same money twice. Its Payment row was taken above with
+ *   every dispute-loss hand-back's.
+ */
+async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
+  if (isEditRefundHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
+  if (isRefundRequestHandBackTask(task)) {
+    if (task.payment) await lockPaymentForRefundedTotal(tx, task.payment.id);
+    return refundableCashForRefundAppeal(tx, task.payment);
+  }
+  if (isNonCancellationHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
+  if (isCancellationOwnHandBack(task) && task.payment) {
+    // A payment that shows no capture (an organisation's late cash, #3369) has no cash an appeal or edit could
+    // promise, so there is nothing to protect: left uncapped, as before.
+    const fresh = await tx.payment.findUnique({ where: { id: task.payment.id }, select: { status: true, amountCents: true } });
+    if (!hasCapturedPayment(fresh)) return null;
+    const appealCeiling = await refundableCashForRefundAppeal(tx, task.payment);
+    return Math.max(0, appealCeiling - (await readSupersededCaptureHeldBack(tx, task.payment.id)).totalCents);
+  }
+  return null;
 }
 
 /** #5197: a late win's reopen names its dispute, which must read won on the task's own payment. */

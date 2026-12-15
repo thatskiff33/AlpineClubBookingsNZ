@@ -74,6 +74,9 @@ const mocks = vi.hoisted(() => ({
   latestCancellation: null as { occurredAt: Date; type?: string; reason?: string | null } | null,
   dismissalAudit: null as { metadata: Record<string, unknown> } | null,
   alertCooldownUpsert: vi.fn(),
+  /** ALP-907: a live superseded capture's hold-back on the payment (none unless a test says). */
+  heldBackCents: 0,
+  heldBackRead: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -87,6 +90,12 @@ vi.mock("@/lib/payment-transactions", () => ({
   lockPaymentForRefundedTotal: (...a: unknown[]) => {
     calls.push("paymentRow");
     return mocks.lockPaymentForRefundedTotal(...a);
+  },
+}));
+vi.mock("@/lib/superseded-capture-hold-back", () => ({
+  readSupersededCaptureHeldBack: async (...a: unknown[]) => {
+    mocks.heldBackRead(...a);
+    return { byTransaction: new Map(), totalCents: mocks.heldBackCents };
   },
 }));
 vi.mock("@/lib/booking-row-lock", () => ({
@@ -206,6 +215,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   calls.length = 0;
   mocks.cardRefundOperations = [];
+  mocks.heldBackCents = 0;
   mocks.disputes = [];
   mocks.latestCancellation = null;
   mocks.dismissalAudit = null;
@@ -493,6 +503,86 @@ describe("reopening a dismissed EDIT refund hand-back (#3827, INV-PAY-117)", () 
     });
 
     await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+  });
+});
+
+/**
+ * ALP-907 (`INV-PAY-118`, `INV-PAY-175`): a cancellation's own hand-back's dismissal frees its amount for a refund
+ * appeal, whose ceiling nets only OPEN hand-backs. Reopened after an appeal promised that cash, it would promise the
+ * same money twice, so it is capped at the appeal's own ceiling less a live superseded capture's hold-back, as the
+ * approval reads it. MUTATION: removing the cancellation branch of `reopenCashCeiling` fails the first case; removing
+ * its hold-back term fails the third.
+ */
+describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-118)", () => {
+  /** C: the cancel's $22.50 hand-back on a $45.00 payment nothing has refunded, dismissed. */
+  function dismissedCancellationHandBack(payment: { status?: string } = {}) {
+    return {
+      ...DISMISSED_BY_OFFICER,
+      paymentId: "pay-1",
+      occurrenceKey: null,
+      amountCents: 2250,
+      raisedAmountCents: 2250,
+      dismissalOutcome: "RAISED_IN_ERROR",
+      payment: { id: "pay-1", bookingId: "booking-1", status: "SUCCEEDED", amountCents: 4500, refundedAmountCents: 0, ...payment },
+      booking: { memberId: "member-1", status: "CANCELLED", organisation: null },
+    };
+  }
+
+  it("refuses once an appeal approved since the dismissal has promised that cash, and writes nothing", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } }); // the appeal's open hand-back
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: reopens with nothing promised since, and when what is promised leaves exactly its amount free", async () => {
+    for (const promisedCents of [null, 2250]) {
+      mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: promisedCents } });
+
+      await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+    }
+  });
+
+  it("refuses when a live superseded capture holds back the cash, as the appeal's approval nets it (#4872)", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+    mocks.heldBackCents = 2500;
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.heldBackRead).toHaveBeenCalledWith(tx, "pay-1");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: on a payment that shows no capture (an organisation's late cash, #3369) it is not capped", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack({ status: "PENDING" }));
+
+    await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
+    expect(mocks.aggregate).not.toHaveBeenCalled();
+  });
+
+  // `INV-LOCK-002`: lock(1), the booking row, then the Payment row, then every read the cap makes, then the claim.
+  it("reads its cap under lock(1), the booking row and the Payment row, before the claim", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+
+    await reopen();
+
+    expect(calls.filter((call) => !call.startsWith("lock:"))).toEqual(["findUnique", "bookingRow", "findUniqueOrThrow", "paymentRow", "updateMany"]);
+    const paymentRowAt = mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!;
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
+    const reads = [
+      ...mocks.aggregate.mock.invocationCallOrder,
+      ...mocks.creditAggregate.mock.invocationCallOrder,
+      ...mocks.paymentRead.mock.invocationCallOrder,
+      ...mocks.heldBackRead.mock.invocationCallOrder,
+    ];
+    expect(reads.length).toBeGreaterThanOrEqual(5);
+    for (const readAt of reads) {
+      expect(paymentRowAt).toBeLessThan(readAt);
+      expect(readAt).toBeLessThan(mocks.updateMany.mock.invocationCallOrder[0]!);
+    }
   });
 });
 
