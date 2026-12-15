@@ -31,8 +31,8 @@ import { formatDateOnly } from "@/lib/date-only";
 import { prisma } from "@/lib/prisma";
 import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 
-/** Guests read per page: bounded memory however large the install. */
-export const GUEST_STAY_RANGE_DRIFT_PAGE_SIZE = 500;
+/** Guests read per page by default: bounded memory however large the install. */
+const DEFAULT_PAGE_SIZE = 500;
 
 /** A half-open stay range as `yyyy-mm-dd` dates: first night, morning after the last. */
 export interface StayRangeDates {
@@ -72,6 +72,7 @@ const guestSelect = {
 
 async function auditInSnapshot(
   tx: Prisma.TransactionClient,
+  pageSize: number,
 ): Promise<GuestStayRangeDriftAuditResult> {
   const result: GuestStayRangeDriftAuditResult = {
     guestsChecked: 0,
@@ -83,7 +84,7 @@ async function auditInSnapshot(
     const page = await tx.bookingGuest.findMany({
       select: guestSelect,
       orderBy: { id: "asc" },
-      take: GUEST_STAY_RANGE_DRIFT_PAGE_SIZE,
+      take: pageSize,
       ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
     });
     for (const guest of page) {
@@ -119,7 +120,7 @@ async function auditInSnapshot(
       });
     }
     const last = page.at(-1);
-    if (page.length < GUEST_STAY_RANGE_DRIFT_PAGE_SIZE || last === undefined) break;
+    if (page.length < pageSize || last === undefined) break;
     cursor = last.id;
   }
   return result;
@@ -127,9 +128,17 @@ async function auditInSnapshot(
 
 /** List every guest whose stored stay range disagrees with its nights. Never writes. */
 export async function auditGuestStayRangeDrift(
-  options: { db?: typeof prisma } = {},
+  options: {
+    db?: typeof prisma;
+    /** Guests per page (default 500); the real-database test pages by 2. */
+    pageSize?: number;
+  } = {},
 ): Promise<GuestStayRangeDriftAuditResult> {
-  return withReadOnlySnapshot(options.db ?? prisma, auditInSnapshot, {
+  const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
+  if (!Number.isInteger(pageSize) || pageSize < 1) {
+    throw new Error(`auditGuestStayRangeDrift: pageSize must be a positive integer, got ${pageSize}.`);
+  }
+  return withReadOnlySnapshot(options.db ?? prisma, (tx) => auditInSnapshot(tx, pageSize), {
     maxWait: 10_000,
     timeout: 120_000,
   });

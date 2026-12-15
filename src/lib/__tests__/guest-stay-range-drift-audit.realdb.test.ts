@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -125,7 +125,55 @@ const GUESTS: Record<
     expect(drifted.stayEnd).toEqual(day("2026-07-12"));
   });
 
-  it("reads in a snapshot the server refuses a write in (SQLSTATE 25006)", async () => {
+  it("pages by two without losing or repeating a guest across a page boundary", async () => {
+    // Without `skip: 1` each page re-reads the previous page's last guest, so
+    // every guest after the first in the table would be counted twice; two
+    // drifted guests guarantee at least one of them is not first.
+    const byTwo = await audit({ db, pageSize: 2 });
+    const ours = byTwo.drifted.filter((row) => row.bookingId.startsWith(PREFIX));
+    expect(ours.map((row) => row.guestId)).toEqual([
+      `${PREFIX}guest-cancelled`,
+      `${PREFIX}guest-drifted`,
+    ]);
+    const guestIds = byTwo.drifted.map((row) => row.guestId);
+    expect(new Set(guestIds).size).toBe(guestIds.length);
+  });
+
+  it("runs the audit's own reads in a read-only repeatable-read snapshot", async () => {
+    // Wrap the client so the audit's first guest read reports the state of the
+    // transaction it actually runs in, rather than testing the opener alone.
+    const seen: Array<{ readOnly: string; isolation: string }> = [];
+    const watched = {
+      $transaction: (run: (tx: Prisma.TransactionClient) => Promise<unknown>, bounds: object) =>
+        db.$transaction(
+          (tx) =>
+            run(
+              new Proxy(tx, {
+                get(target, property, receiver) {
+                  if (property !== "bookingGuest") return Reflect.get(target, property, receiver);
+                  return {
+                    findMany: async (args: Prisma.BookingGuestFindManyArgs) => {
+                      const [ro] = await tx.$queryRaw<Array<{ transaction_read_only: string }>>`SHOW transaction_read_only`;
+                      const [iso] = await tx.$queryRaw<Array<{ transaction_isolation: string }>>`SHOW transaction_isolation`;
+                      seen.push({ readOnly: ro!.transaction_read_only, isolation: iso!.transaction_isolation });
+                      return tx.bookingGuest.findMany(args);
+                    },
+                  };
+                },
+              }),
+            ),
+          bounds,
+        ),
+    } as unknown as PrismaClient;
+
+    await audit({ db: watched });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen.map((state) => JSON.stringify(state)))).toEqual(
+      new Set([JSON.stringify({ readOnly: "on", isolation: "repeatable read" })]),
+    );
+  });
+
+  it("refuses a write inside the snapshot (SQLSTATE 25006)", async () => {
     const refusal = await readOnly(db, (tx) =>
       tx.bookingGuest.update({
         where: { id: `${PREFIX}guest-drifted` },
