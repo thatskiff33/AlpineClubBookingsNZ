@@ -94,15 +94,18 @@ export default async function DiagnosticsPage() {
     await getDiagnosticsReadiness({ aiDiagnostics: moduleFlag }),
     guard.permissionMatrix,
   );
-  // When the dedicated key was last written: metadata only, and read only for the
-  // detailed tier, the one that is shown the key's state at all. A failed read
-  // shows no date rather than failing the page; readiness above already fails
-  // closed on the same fault.
-  const keySetAt =
+  // The key card's state and "last set" date come from ONE read of the stored
+  // key's metadata, so they always agree. Readiness fails closed to
+  // "not_configured" on any fault (the budget, the database role, the module),
+  // so taking the card's state from it could show "Not configured" beside a real
+  // save date. Read only for the detailed tier, the one shown the key's state at
+  // all. If this read itself fails, the card falls back to readiness's state with
+  // no date rather than failing the page.
+  const keyCard =
     readiness.tier === "detailed"
       ? await getDiagnosticsSetupState().then(
-          (setup) => setup.keySetAt,
-          () => null,
+          (setup) => ({ state: setup.state, keySetAt: setup.keySetAt }),
+          () => ({ state: readiness.keyState, keySetAt: null }),
         )
       : null;
 
@@ -208,11 +211,11 @@ export default async function DiagnosticsPage() {
           detail (owner decision Q6), so a coarse reader gets neither the state nor
           the card. The card itself shows the field to a Full Admin only, the
           permission the credentials route enforces, and never receives the key. */}
-      {readiness.tier === "detailed" && (
+      {keyCard && (
         <AnthropicApiKeyCard
           slot="diagnostics"
-          initialState={readiness.keyState}
-          keySetAt={keySetAt}
+          initialState={keyCard.state}
+          keySetAt={keyCard.keySetAt}
         />
       )}
 

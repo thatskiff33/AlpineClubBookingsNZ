@@ -16,6 +16,7 @@ import type { DiagnosticsReadiness } from "@/lib/ai-diagnostics-config";
 const mocks = vi.hoisted(() => ({
   support: "view" as "view" | "none",
   setupFails: false,
+  readinessFaulted: false,
   cardProps: [] as Array<Record<string, unknown>>,
   readKey: vi.fn(),
 }));
@@ -29,14 +30,26 @@ vi.mock("@/lib/admin-layout-guard", () => ({
 
 vi.mock("@/lib/ai-diagnostics-config", () => ({
   readDiagnosticsModuleFlag: async () => true,
-  getDiagnosticsReadiness: async (): Promise<DiagnosticsReadiness> => ({
-    ready: false,
-    moduleEnabled: true,
-    keyState: "saved",
-    monthlyBudgetCents: 0,
-    databaseState: "verified",
-    blockers: ["budget_not_set"],
-  }),
+  // A faulted readiness is what its own catch returns: fail closed, and say
+  // "not_configured" whatever the key's real state.
+  getDiagnosticsReadiness: async (): Promise<DiagnosticsReadiness> =>
+    mocks.readinessFaulted
+      ? {
+          ready: false,
+          moduleEnabled: true,
+          keyState: "not_configured",
+          monthlyBudgetCents: 0,
+          databaseState: "unverified",
+          blockers: ["resolve_error"],
+        }
+      : {
+          ready: false,
+          moduleEnabled: true,
+          keyState: "saved",
+          monthlyBudgetCents: 0,
+          databaseState: "verified",
+          blockers: ["budget_not_set"],
+        },
   getDiagnosticsSetupState: async () => {
     if (mocks.setupFails) throw new Error("db down");
     return { state: "saved", keySetAt: "2026-06-30T22:00:00.000Z" };
@@ -60,9 +73,13 @@ vi.mock("../_components/diagnostics-budget-card", () => ({
 
 import DiagnosticsPage from "../page";
 
-async function renderPage(support: "view" | "none", { setupFails = false } = {}) {
+async function renderPage(
+  support: "view" | "none",
+  { setupFails = false, readinessFaulted = false } = {},
+) {
   mocks.support = support;
   mocks.setupFails = setupFails;
+  mocks.readinessFaulted = readinessFaulted;
   mocks.cardProps = [];
   render(await DiagnosticsPage());
 }
@@ -92,6 +109,24 @@ describe("AI Diagnostics page — the dedicated key card", () => {
     await renderPage("view", { setupFails: true });
     expect(mocks.cardProps).toEqual([
       { slot: "diagnostics", initialState: "saved", keySetAt: null },
+    ]);
+  });
+
+  it("takes the state and the date from one read, so a readiness fault never shows \"Not configured\" beside a save date", async () => {
+    await renderPage("view", { readinessFaulted: true });
+    expect(mocks.cardProps).toEqual([
+      {
+        slot: "diagnostics",
+        initialState: "saved",
+        keySetAt: "2026-06-30T22:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("falls back to readiness's state, with no date, when both reads fault", async () => {
+    await renderPage("view", { setupFails: true, readinessFaulted: true });
+    expect(mocks.cardProps).toEqual([
+      { slot: "diagnostics", initialState: "not_configured", keySetAt: null },
     ]);
   });
 
