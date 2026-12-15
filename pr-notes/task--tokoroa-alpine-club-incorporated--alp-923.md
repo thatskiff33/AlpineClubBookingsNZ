@@ -8,7 +8,6 @@
   - The repoint's choice of note is one shared helper, `newestLiveCanonicalRefundNoteId` (`xero-refund-note-adoption.ts`), which the funnel's pointer release after a void now calls too, instead of the repair filtering `neverCanonicalRefundNoteIds` itself (Opus review finding 1, INV-SSOT). Same population, order and exclusions as the release had.
   - The new race file is also listed in `scripts/ci/kept-change-realdb.sh`, so Sekreton's own realdb gate runs it, as #5310's proof is.
   - The operator runbook (`docs/xero/ARCHITECTURE.md`, "Repairing Stripe refund-note links (#2901)") gains one sentence on the lock.
-- Review (Opus high payment-and-locks lens at 926c2832f7, no blocking findings): finding 1 (SSOT, Low) FIXED in 479393a739; finding 2 (heal census comment read as a full list, Low) FIXED in 479393a739; finding 3 (race test left writers running after a timeout, Low) FIXED in 479393a739.
 
 ## Concurrency And Lock Impact
 
