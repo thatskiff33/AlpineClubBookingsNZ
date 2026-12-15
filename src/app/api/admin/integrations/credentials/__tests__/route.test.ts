@@ -440,13 +440,11 @@ describe("POST /api/admin/integrations/credentials", () => {
     const FAKE_KEY = "sk-ant-FAKE-diagnostics-test-only";
     const body = { provider: "anthropic-diagnostics", key: "api_key", value: FAKE_KEY };
 
+    // The response and the route's own log calls. The audit row is written
+    // inside the (mocked) store writer, so it is proved at the store level in
+    // `src/lib/__tests__/integration-credentials.test.ts`.
     function everythingTheRouteSaid(json: unknown) {
-      return JSON.stringify([
-        json,
-        mocks.loggerError.mock.calls,
-        mocks.loggerWarn.mock.calls,
-        mocks.createAuditLog.mock.calls,
-      ]);
+      return JSON.stringify([json, mocks.loggerError.mock.calls, mocks.loggerWarn.mock.calls]);
     }
 
     it("stores it under exactly that provider, and says only metadata back", async () => {
