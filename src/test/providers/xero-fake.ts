@@ -87,13 +87,16 @@ export class XeroFake {
   /** #5204: while set, Xero refuses to change an allocation, as after a lock date or a closed period. */
   private periodLocked = false;
   /**
-   * #4997: the organisation's effective lock date (YYYY-MM-DD), or null. A
-   * Spend Money, Receive Money or bank transfer dated on or before it is
-   * refused and nothing is written. A test moves it with `setLockDate`.
-   * It is separate from `periodLocked`, which models only the allocation
-   * refusals #5204 needs, with no date.
+   * #4997: the organisation's period lock date and end-of-year lock date
+   * (YYYY-MM-DD), each or both null. A Spend Money, Receive Money or bank
+   * transfer dated on or before the later of the two is refused and nothing is
+   * written. A test moves them with `setLockDate` and `setEndOfYearLockDate`,
+   * and the organisation read (`lockDates`) reports them. They are separate from
+   * `periodLocked`, which models only the allocation refusals #5204 needs, with
+   * no date.
    */
-  private lockDate: string | null = null;
+  private periodLockDate: string | null = null;
+  private endOfYearLockDate: string | null = null;
   private write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
 
   /** #5527: Xero forgets every idempotency key, as it does after its window: a resent key is a new request. */
@@ -341,16 +344,29 @@ export class XeroFake {
     this.periodLocked = locked;
   }
 
-  /** #4997: set (or clear, with null) the organisation's lock date, as the treasurer does in Xero's settings. */
+  /** #4997: set (or clear, with null) the organisation's period lock date, as the treasurer does in Xero's settings. */
   setLockDate(date: string | null) {
     if (date !== null && !isCalendarDate(date)) throw new Error("A lock date is YYYY-MM-DD");
-    this.lockDate = date;
+    this.periodLockDate = date;
+  }
+
+  /** #4997: set (or clear) the end-of-year lock date, which an adviser sets in Xero. */
+  setEndOfYearLockDate(date: string | null) {
+    if (date !== null && !isCalendarDate(date)) throw new Error("A lock date is YYYY-MM-DD");
+    this.endOfYearLockDate = date;
+  }
+
+  /** #4997: both lock dates, as the organisation record carries them. */
+  lockDates() {
+    return { periodLockDate: this.periodLockDate, endOfYearLockDate: this.endOfYearLockDate };
   }
 
   private assertOpen(date: string) {
     if (!isCalendarDate(date)) throw new XeroValidationError("A valid date must be specified");
+    const locks = [this.periodLockDate, this.endOfYearLockDate].filter((lock): lock is string => lock !== null).sort();
+    const lock = locks.at(-1);
     // Synthetic wording; the owner's sandbox capture (docs/TESTING.md) pins Xero's own.
-    if (this.lockDate !== null && date <= this.lockDate) throw new XeroValidationError(`The document date cannot be on or before the lock date (${this.lockDate})`);
+    if (lock !== undefined && date <= lock) throw new XeroValidationError(`The document date cannot be on or before the lock date (${lock})`);
   }
 
   /**
