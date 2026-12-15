@@ -1162,11 +1162,11 @@ only the URL can leave while the page is still changing, and the audit then
 reports a state the settled page does not have. In CI run 43464799024 it
 reported `document-title` on the Members page in every attempt, although the
 fixture already waits up to 2 seconds for a title (`settleTitle`) before it
-scans. That is the observed symptom. The cause, read from the code, is that the
-page replaced its URL with the URL it was already on at mount, and that soft
-navigation dropped the `<title>`. That a `router.replace` blanks the title is
-now shown in a browser (below); that this no-op replace was the one in that run
-is still inferred. No admin list makes that no-op replace any more: Members
+scans. That is the observed symptom. The likely cause, inferred from the code,
+is that the page replaced its URL with the URL it was already on at mount, and
+that soft navigation dropped the `<title>`. A browser probe (below) shows the
+title going blank on two real address moves; it has not been run against that
+same-URL replace. No admin list makes that no-op replace any more: Members
 and the other lists that keep their filters in the address share
 `useAdminListUrlSync`, which replaces only when the address shown differs
 (#5295).
@@ -1183,15 +1183,23 @@ audit that fails as a `beforeAll` page closes lands on the first test; its
 report now names the hook's line and `page close`.
 
 `e2e/admin-search-address-title.spec.ts` reproduces the blank (Sekreton
-ALP-903, Next 16.5.0, a production build of commit `ae49b43410`). It
-watches the title with a MutationObserver from before the first script, opens
-Booking Requests bare and holds the pending counts until the page has written
-`?tab=approvals`, so the two moves stay apart. Asserting no blank, it failed
-five runs of five, with both moves made each time: the title was empty after
-the `tab=approvals` move in all five and after the `tab=changes` move in four,
-for between 0.8 ms and 299 ms, usually under 12 ms. Until the product keeps
-the title, the spec's last assertion requires the blank, so the fix has to
-flip it. Open such a page on a named tab, or wait for the address it settles
+ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
+the first script, opens Booking Requests bare and holds the pending counts until
+the page has written `?tab=approvals`, so the two moves stay apart. On each move
+the router takes the `<title>` element out when it commits and puts one back
+when the page's metadata arrives; whether the title is seen empty in between
+depends on how fast that happens. In runs the ALP-903 implementer made in its
+sandbox, on production builds with retries off, the title was seen empty after
+the `tab=approvals` move in 5 of 5 runs on a build of commit `ae49b43410`, and
+in 86 of 90 (three batches of 30) on a build whose application code is main's
+at `b6937f8ff5`; after the `tab=changes` move, in 4 of 5 and 88 of 90. At least
+one move showed it in every run. The removal at `tab=approvals` happened in
+all 60 runs that recorded it. So the spec asserts the removal at that address,
+which does not depend on timing, and attaches the blanks. Writing the second
+address with `history.replaceState` instead removed nothing and blanked
+nothing at that move in 3 hand runs. Until the product keeps the title,
+the spec's last assertion requires the removal, so the fix has to flip it.
+Open such a page on a named tab, or wait for the address it settles
 on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
