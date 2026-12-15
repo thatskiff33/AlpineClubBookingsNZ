@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { CHANGE_SCOPES, decideScope, pullRequestChangedFiles, touchesAny } from "./change-scope.mjs";
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const workflow = parseWorkflowYaml(readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8"));

@@ -14,6 +14,7 @@ import {
   planCreditApplication,
   planCreditGiveBack,
   planCreditGrant,
+  planCreditMergeTransfer,
   planCreditOutsideSpend,
   planCreditRestore,
 } from "@/lib/member-money/internal/credit-plan";
@@ -89,7 +90,7 @@ async function problems(plan: MemberMoneyPlan, journal: Journal = {}): Promise<r
 }
 
 const UNBOOKED = "every member-credit line of a credit application, a restore or a batch reversing an application names its booking";
-const RAISING = "only a credit grant, a credit application's give-back, a restore or a reversal puts credit on a lot";
+const RAISING = "only a credit grant, a credit application's give-back, a restore, a reversal or a member merge's transfer puts credit on a lot";
 
 const goodwill = (lot: string, cents = 500) => planCreditGrant({ ...common, origin: "OFFICER", rule: "R11", memberCreditId: lot, cents,
   approval: { requestId: "r", requesterId: "officer", approverId: "treasurer", reason: "goodwill" }, funding: { kind: "GOODWILL" } });
@@ -202,6 +203,21 @@ describe("checkMemberCreditBatch: every credit leg that a booking's cap counts n
 describe("checkMemberCreditBatch: kind rules for every batch that moves credit", () => {
   const lots = { lineLots: { "line-1": "lot-a" } };
 
+  it("takes a merge transfer that moves exactly what the merged-away member's lot holds, and refuses one that moves more", async () => {
+    const transfer = planCreditMergeTransfer({ fromMemberId: "m1", toMemberId: "m2", actorMemberId: "officer", lots: [{ creditLotId: "lot-a", cents: 400 }] });
+    if (!transfer) throw new Error("expected a transfer");
+    expect(await problems(transfer, { posted: { "lot-a": 400 } })).toEqual([]);
+    expect(await problems(transfer, { posted: { "lot-a": 399 } })).toEqual(["C5_credit_lot_cap: lot lot-a of member m1"]);
+  });
+
+  it("refuses any TRANSFER that adds credit to a lot instead of moving it between members", async () => {
+    const transfer = planCreditMergeTransfer({ fromMemberId: "m1", toMemberId: "m2", actorMemberId: "officer", lots: [{ creditLotId: "lot-a", cents: 400 }] });
+    if (!transfer || transfer.kind === "ZERO") throw new Error("expected a transfer");
+    const minted: MemberMoneyPlan = { ...transfer, legs: transfer.legs.map((leg) => (leg.side === "DEBIT" && leg.type === "amount"
+      ? { ...leg, account: "EXTERNAL_CONTROL", debtor: undefined, creditLotId: undefined } : leg)) };
+    expect(await problems(minted)).toEqual(["a member merge's credit transfer moves each lot's credit between members and adds none to it"]);
+  });
+
   it("refuses an ADJUSTMENT that tops up an existing lot from goodwill", async () => {
     const plan = goodwill("lot-a");
     if (plan.kind === "ZERO") throw new Error("unexpected");
@@ -237,11 +253,16 @@ describe("checkMemberCreditBatch: kind rules for every batch that moves credit",
 
 describe("creditBatchShapeProblems", () => {
   const shape: CreditBatchShape = { kind: "REVERSAL", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
-    creditBookings: 0, applicationReversals: 0, restoreLinks: 0 };
+    creditBookings: 0, applicationReversals: 0, restoreLinks: 0, unbalancedLots: 0 };
 
   it("lets a REVERSAL put credit back on a lot (an undone outside spend), but not while it reverses an application unbooked", () => {
     expect(creditBatchShapeProblems(shape)).toEqual([]);
     expect(creditBatchShapeProblems({ ...shape, applicationReversals: 1 }).map((p) => p.message)).toEqual([UNBOOKED]);
+  });
+
+  it("lets a member merge's TRANSFER put the merged-away member's lot on the survivor, and no other unlisted kind (#4517, M5c)", () => {
+    expect(creditBatchShapeProblems({ ...shape, kind: "TRANSFER", creditLines: 2, creditMembers: 2 })).toEqual([]);
+    expect(creditBatchShapeProblems({ ...shape, kind: "FEE" }).map((p) => p.message)).toEqual([RAISING]);
   });
 
   it("tags each problem with the finding the verifier reports", () => {
@@ -263,7 +284,7 @@ describe("memberCreditFindings", () => {
       }
       if (sql.includes('AS "creditLines"')) {
         return { rows: [{ journalId: "j-adj", kind: "ADJUSTMENT", creditLines: 1, unbookedCreditLines: 1, raisingCreditLines: 1, creditMembers: 1,
-          creditBookings: 0, applicationReversals: 1, restoreLinks: 0 }] };
+          creditBookings: 0, applicationReversals: 1, restoreLinks: 0, unbalancedLots: 0 }] };
       }
       if (sql.includes('AS "onRestoreBooking"')) {
         return { rows: [

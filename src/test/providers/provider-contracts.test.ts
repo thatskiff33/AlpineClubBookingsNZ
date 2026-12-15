@@ -4,7 +4,7 @@ import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import synthetic from "./fixtures/provider-contracts.json";
 import { StripeFake } from "./stripe-fake";
-import { BankTransaction, LineAmountTypes, ObjectSerializer } from "xero-node";
+import { BankTransaction, CreditNote, Invoice, LineAmountTypes, ObjectSerializer } from "xero-node";
 import { XeroFake } from "./xero-fake";
 import { xeroTransport } from "./xero-transport";
 import { invoiceWire, invoiceWireDueCents } from "./round-trip-harness";
@@ -101,6 +101,54 @@ const rejection = (promise: Promise<unknown>) =>
 
 /** Fixed expectations are authored separately in JSON; never regenerate from the fake. */
 describe(`provider fixture contracts (kind: ${provenance.kind}${provenance.capturedOn ? `, captured ${provenance.capturedOn}` : "; sandbox conformance unverified"})`, () => {
+  it.each(["invoice", "credit note"] as const)("refuses an unknown %s line tax before writing, then accepts a corrected same-key retry", async (kind) => {
+    const xero = new XeroFake();
+    const session = xeroTransport(xero);
+    const api = session.xero.accountingApi;
+    const contactID = xero.createContact("contact", "member-a").contactID;
+    const before = xero.snapshot();
+    const create = async (taxType: string, description = "Original line", taxAmount = 10.44) => {
+      const input = {
+        contact: { contactID }, reference: description, lineAmountTypes: LineAmountTypes.Inclusive,
+        lineItems: [{ description, quantity: 1, unitAmount: 80, taxType, taxAmount }],
+      };
+      if (kind === "invoice") {
+        return (await api.createInvoices(session.tenantId, { invoices: [{ ...input,
+          type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.AUTHORISED,
+        }] }, undefined, undefined, "document-key")).body.invoices![0]!;
+      }
+      return (await api.createCreditNotes(session.tenantId, { creditNotes: [{ ...input,
+        type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
+      }] }, undefined, undefined, "document-key")).body.creditNotes![0]!;
+    };
+    const read = async () => kind === "invoice"
+      ? (await api.getInvoice(session.tenantId, "invoice-1")).body.invoices
+      : (await api.getCreditNote(session.tenantId, "credit-1")).body.creditNotes;
+
+    expect(await rejection(create("OUTPUT9"))).toMatchObject({
+      statusCode: 400,
+      body: { ErrorNumber: 10, Type: "ValidationException", Elements: [{ ValidationErrors: [{
+        Message: "TaxType code 'OUTPUT9' does not exist or cannot be used for this type of transaction",
+      }] }] },
+    });
+    expect(xero.snapshot()).toEqual(before);
+    expect(await read()).toEqual([]);
+
+    const created = await create("OUTPUT2");
+    expect(created).toMatchObject({ reference: "Original line", total: 80,
+      lineItems: [{ description: "Original line", taxType: "OUTPUT2", taxAmount: 10.44 }],
+    });
+    const after = xero.snapshot();
+    expect(after.invoices).toHaveLength(kind === "invoice" ? 1 : 0);
+    expect(after.creditNotes).toHaveLength(kind === "credit note" ? 1 : 0);
+    expect(await read()).toEqual([created]);
+    // Tax and descriptive fields can change on a valid replay; the first document stays authoritative.
+    session.recalculateTaxNext();
+    expect(await create("OUTPUT2", "Replay line", 10.45)).toEqual(created);
+    expect(xero.snapshot()).toEqual(after);
+    expect(await read()).toEqual([created]);
+  });
+
   it("pins Xero partial payment, allocation refusal, allocation removal, void and payment deletion", () => {
     const xero = new XeroFake();
     const c = xero.createContact("contact", "member-a");

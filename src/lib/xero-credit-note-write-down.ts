@@ -34,6 +34,30 @@ export const BOOKING_INVOICE_LINK_MODELS = ["Payment", "Booking", "BookingModifi
  */
 export const NOT_A_CONVERGENCE_ROW = { outsideSpendConvergedAt: null } satisfies Prisma.MemberCreditWhereInput;
 
+/** The fields `convergePairKey` reads: a credit row as either reader loads it. */
+export interface ConvergePairRow {
+  memberId: string;
+  type: CreditType;
+  amountCents: number;
+  appliedToBookingId: string | null;
+  xeroCreditNoteId: string | null;
+  approvedById: string | null;
+  outsideSpendConvergedAt: Date | null;
+}
+
+/**
+ * A converge (#4338) writes two rows in one moment: the booking's release (a positive marked `BOOKING_APPLIED`
+ * row) and the note's write-down (a negative marked row stamped with the note, no approver). Both share this key,
+ * the member and that moment; any other row has none. The one pairing rule for the converge's own evidence check
+ * and the journal census (`INV-SSOT`).
+ */
+export function convergePairKey(row: ConvergePairRow): string | null {
+  if (!row.outsideSpendConvergedAt) return null;
+  const release = row.type === CreditType.BOOKING_APPLIED && row.amountCents > 0 && row.appliedToBookingId !== null;
+  const writeDown = row.type === CREDIT_NOTE_WRITE_DOWN_TYPE && row.amountCents < 0 && row.xeroCreditNoteId !== null && row.approvedById === null;
+  return release || writeDown ? JSON.stringify([row.memberId, row.outsideSpendConvergedAt.toISOString()]) : null;
+}
+
 /**
  * The member's write-down and restore rows for these notes: marked, stamped with a
  * note id, either sign. A restore (#4270) is a positive row, so a reader that took

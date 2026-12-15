@@ -117,7 +117,7 @@ import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "@/lib/member-credit";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
-import { bookingsCreditRowsWhere } from "@/lib/member-credit-booking-rows";
+import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
 type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
 
@@ -244,9 +244,9 @@ type BackPostBooking = Prisma.BookingGetPayload<{ select: typeof BOOKING_SELECT 
 /**
  * What the club kept on a cancellation, from the paid path's CANCELLED snapshot
  * (`cancelledSnapshotKept`, the reading the census plans a group child by). A
- * snapshot from before #3611 froze only the retained figure, from which the
- * kept figure is replayed with the booking's credit rows through the one
- * formula (`cancellationKeptCents`). Null where the snapshot holds neither.
+ * pre-#3611 snapshot froze only the retained figure: kept is replayed through
+ * `cancellationKeptCents`, the restore found by the one restore test (a restore
+ * before 8 Jul 2026 has no marker). Null where the snapshot holds neither.
  */
 async function cancellationKept(
   tx: Tx,
@@ -255,7 +255,7 @@ async function cancellationKept(
   const kept = cancelledSnapshotKept(booking.events[0]?.snapshot);
   if (kept === null || !("retainedAmountCents" in kept)) return kept;
   const restored = await tx.memberCredit.aggregate({
-    where: { restoredFromBookingId: booking.id },
+    where: cancellationCreditRestoreWhere(booking.id),
     _sum: { amountCents: true },
   });
   return {

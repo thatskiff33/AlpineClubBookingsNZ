@@ -152,6 +152,10 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   postUnjournaledBookingCreditApplications: vi.fn(async () => {}),
   postMemberCreditGrant: vi.fn(async () => null),
   postMemberCreditRestore: vi.fn(async () => null),
+  // #4517 (M5c): a repaired applied-credit row's posting is asserted in `xero-inbound-applied-credit-repair.test.ts`
+  // and runs on PostgreSQL in `member-money-credit-writers.realdb.test.ts`.
+  postMemberCreditApplication: vi.fn(async () => null),
+  postMemberCreditGiveBack: vi.fn(async () => null),
   postBookingReceipts: receiptDoors.postBookingReceipts,
   // #4516 (M4d): the organisation's late cash is a hand-back debt; here, that the delivery asks for it.
   postHandBackObligation: receiptDoors.postHandBackObligation,
@@ -744,7 +748,7 @@ describe("processStoredXeroInboundEvents", () => {
         amountCents: 0,
       },
     });
-    mocks.memberCreditCreate.mockResolvedValue({ id: "credit_1" });
+    mocks.memberCreditCreate.mockImplementation(async ({ data }) => ({ ...data, id: "credit_1" }));
     mocks.memberCreditFindMany.mockResolvedValue([]);
     mocks.memberCreditCreateMany.mockResolvedValue({ count: 1 });
     mocks.memberCreditFindUnique.mockResolvedValue(null);
@@ -7147,7 +7151,6 @@ describe("processStoredXeroInboundEvents", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } }) // current ledger
       .mockResolvedValue({ _sum: { amountCents: 0 } }); // post-offset total
     mocks.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 3000 });
-    mocks.memberCreditCreate.mockResolvedValue({});
     mocks.repairLegacyAppliedCreditNoteAllocationsForBooking.mockResolvedValue(0);
 
     const accountingApi = {

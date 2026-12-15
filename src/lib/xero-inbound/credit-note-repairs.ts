@@ -16,6 +16,7 @@ import { type DecidedFloorAlerts, decideXeroRefundedColumns, sendLastDecisionFlo
 import { decideUnprovenUnrefund } from "./unproven-unrefund";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
+import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
@@ -656,6 +657,23 @@ export async function resolveAppliedCreditPaymentsFromLocalProvenance(
   }));
 }
 
+/**
+ * #4517 (M5c): a Xero-mirrored applied-credit row, posted like the app's own (origin XERO): a negative row
+ * is an application (R10), a positive one a give-back. Under the member key the repair already holds, and
+ * before its Payment write. A door that cannot take the row skips it; the repair still commits.
+ */
+async function postRepairedAppliedCredit(
+  tx: Prisma.TransactionClient,
+  journal: BookingJournalContext,
+  input: { memberId: string; row: { id: string; amountCents: number }; bookingId: string },
+): Promise<void> {
+  const door = input.row.amountCents < 0 ? postMemberCreditApplication : postMemberCreditGiveBack;
+  await door(tx, journal, {
+    memberId: input.memberId, memberCreditId: input.row.id, cents: Math.abs(input.row.amountCents), bookingId: input.bookingId,
+    reason: "Xero credit note allocation mirrored", origin: "XERO",
+  });
+}
+
 export async function repairAccountCreditAllocationBusinessState(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
@@ -676,6 +694,9 @@ export async function repairAccountCreditAllocationBusinessState(
       skippedAllocations: 0,
     };
   }
+
+  // #4517 (M5c): the journal's posting context, once, before the per-target transactions (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
 
   let matchedPayments = 0;
   let createdAppliedCredits = 0;
@@ -888,7 +909,7 @@ export async function repairAccountCreditAllocationBusinessState(
             "Skipping account-credit allocation repair because multiple matching unlinked applied-credit rows exist locally"
           );
         } else if (restoredFromThisBooking === null) {
-          await tx.memberCredit.create({
+          const created = await tx.memberCredit.create({
             data: {
               memberId: creditLedgerMemberId,
               amountCents: expectedAmountCents,
@@ -899,6 +920,7 @@ export async function repairAccountCreditAllocationBusinessState(
             },
           });
           await syncBookingLedgerCredits({ bookingId: payment.bookingId, store: tx });
+          await postRepairedAppliedCredit(tx, journal, { memberId: creditLedgerMemberId, row: created, bookingId: payment.bookingId });
           createdAppliedCredits += 1;
         }
       }
@@ -966,7 +988,7 @@ export async function repairAccountCreditAllocationBusinessState(
           restoredCents: restoredFromThisBooking.amountCents,
         });
       } else if (ledgerDeltaCents !== 0) {
-        await tx.memberCredit.create({
+        const reconciled = await tx.memberCredit.create({
           data: {
             memberId: creditLedgerMemberId,
             amountCents: -ledgerDeltaCents,
@@ -977,6 +999,7 @@ export async function repairAccountCreditAllocationBusinessState(
           },
         });
         await syncBookingLedgerCredits({ bookingId: payment.bookingId, store: tx });
+        await postRepairedAppliedCredit(tx, journal, { memberId: creditLedgerMemberId, row: reconciled, bookingId: payment.bookingId });
         if (ledgerDeltaCents > 0) createdAppliedCredits += 1;
         else updatedAppliedCredits += 1;
       }
