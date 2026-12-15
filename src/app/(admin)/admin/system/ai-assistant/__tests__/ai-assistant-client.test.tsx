@@ -17,9 +17,13 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
-vi.mock("@/hooks/use-admin-area-edit-access", () => ({
+vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-admin-area-edit-access")>()),
   useAdminAreaEditAccess: () => true,
+  useFullAdminEditAccess: () => true,
 }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 vi.mock("@/lib/access-roles", () => ({
   isFullAdmin: () => true,
@@ -129,7 +133,7 @@ describe("AiAssistantClient key card", () => {
     render(<AiAssistantClient initialKeyState="not_configured" keySetAt={null} />);
 
     const input = screen.getByLabelText(/API key/i) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "sk-ant-secret" } });
+    fireEvent.change(input, { target: { value: "sk-ant-FAKE-test-only" } });
     fireEvent.click(screen.getByRole("button", { name: "Save API key" }));
 
     await waitFor(() =>
@@ -142,6 +146,7 @@ describe("AiAssistantClient key card", () => {
       (url as string).includes("/integrations/credentials"),
     );
     const body = JSON.parse((credCall![1] as RequestInit).body as string);
+    // The assistant's own row, never AI Diagnostics' dedicated one (ALP-908).
     expect(body).toMatchObject({ provider: "anthropic", key: "api_key" });
   });
 });
@@ -251,9 +256,9 @@ describe("AiAssistantClient action failures", () => {
     );
     render(<AiAssistantClient initialKeyState="not_configured" keySetAt={null} />);
     fireEvent.change(screen.getByLabelText(/API key/i), {
-      target: { value: "sk-ant-secret" },
+      target: { value: "sk-ant-FAKE-test-only" },
     });
-    const alert = document.getElementById("anthropic-api-key-save-error");
+    const alert = document.getElementById("assistant-anthropic-api-key-save-error");
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const save = screen.getByRole("button", { name: "Save API key" });

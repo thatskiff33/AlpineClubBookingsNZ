@@ -40,7 +40,11 @@
  * documented step ADR-007 §3 calls for, and this endpoint is what tells them so.
  */
 
-import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
+import {
+  ANTHROPIC_API_KEY_CREDENTIAL_KEY,
+  ANTHROPIC_KEY_SLOTS,
+  type AnthropicKeyState,
+} from "@/lib/anthropic-key-slots";
 import {
   getIntegrationCredentialValue,
   providerNeedsReentry,
@@ -60,13 +64,13 @@ import { loadEffectiveModuleFlagsStrict } from "@/lib/module-settings";
  * provider, so the two keys are stored as distinct encrypted rows and can never
  * be confused for one another.
  */
-export const DIAGNOSTICS_PROVIDER = "anthropic-diagnostics" satisfies IntegrationCredentialNamespace;
+export const DIAGNOSTICS_PROVIDER = ANTHROPIC_KEY_SLOTS.diagnostics;
 
 export const DIAGNOSTICS_CREDENTIAL_KEYS = {
-  apiKey: "api_key",
+  apiKey: ANTHROPIC_API_KEY_CREDENTIAL_KEY,
 } as const;
 
-/** The one write-capturable Diagnostics credential key (wizard + API allowlist). */
+/** The one write-capturable Diagnostics credential key (the key card's API allowlist). */
 export const DIAGNOSTICS_WRITABLE_CREDENTIAL_KEYS = [
   DIAGNOSTICS_CREDENTIAL_KEYS.apiKey,
 ] as const;
@@ -91,7 +95,7 @@ export async function getOperationalDiagnosticsApiKey(): Promise<
 }
 
 /** Canonical setup state for the dedicated diagnostics key (metadata only). */
-export type DiagnosticsKeyState = "not_configured" | "saved" | "needs_reentry";
+export type DiagnosticsKeyState = AnthropicKeyState;
 
 export interface DiagnosticsSetupState {
   state: DiagnosticsKeyState;

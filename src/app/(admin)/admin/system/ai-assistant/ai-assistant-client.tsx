@@ -1,9 +1,6 @@
 "use client";
-import { useEffectiveIsFullAdmin } from "@/hooks/use-effective-is-full-admin";
-import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
 import {
   Card,
   CardContent,
@@ -13,11 +10,11 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
 import { Spinner } from "@/components/ui/spinner";
 import { AdminViewOnlyNotice } from "@/components/admin/view-only-action";
+import { AnthropicApiKeyCard } from "@/components/admin/anthropic-api-key-card";
 import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
@@ -25,13 +22,12 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import { amountFieldLabel } from "@/lib/amount-field-copy";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
-import type { AiAssistantKeyState } from "@/lib/ai-assistant-config";
+import type { AnthropicKeyState } from "@/lib/anthropic-key-slots";
 import { formatCents } from "@/lib/utils";
 import { AI_ASSISTANT_MAX_MONTHLY_BUDGET_CENTS } from "@/config/ai-spend";
 import { centsToDollars, parseDollarsToCents } from "./budget";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 
-const CREDENTIALS_URL = "/api/admin/integrations/credentials";
 const USAGE_URL = "/api/admin/ai-assistant/usage";
 const SETTINGS_URL = "/api/admin/ai-assistant/settings";
 
@@ -85,176 +81,20 @@ const STATUS_FILL: Record<BudgetStatus, string> = {
   exhausted: "bg-danger",
 };
 
-function StatusPill({
-  tone,
-  children,
-}: {
-  tone: "success" | "warning" | "danger" | "muted";
-  children: React.ReactNode;
-}) {
-  const toneClass = {
-    success: "bg-success-muted text-success",
-    warning: "bg-warning-muted text-warning",
-    danger: "bg-danger-muted text-danger",
-    muted: "bg-muted text-muted-foreground",
-  }[tone];
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${toneClass}`}
-    >
-      {children}
-    </span>
-  );
-}
-
 export function AiAssistantClient({
   initialKeyState,
   keySetAt,
 }: {
-  initialKeyState: AiAssistantKeyState;
+  initialKeyState: AnthropicKeyState;
   keySetAt: string | null;
 }) {
   return (
     <div className="space-y-6">
-      <KeyCard initialKeyState={initialKeyState} initialKeySetAt={keySetAt} />
+      <AnthropicApiKeyCard slot="assistant" initialState={initialKeyState} keySetAt={keySetAt} />
       <BudgetCard />
       <SpendCurrencyCard />
       <UsageCard />
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Anthropic API key (write-only, Full Admin)
-// ---------------------------------------------------------------------------
-
-function KeyCard({
-  initialKeyState,
-  initialKeySetAt,
-}: {
-  initialKeyState: AiAssistantKeyState;
-  initialKeySetAt: string | null;
-}) {
-  // When the key was last set is a real INSTANT (CT-4, #2870).
-  const clubTime = useClubTime();
-  const { data: session } = useSession();
-  const canWrite = useEffectiveIsFullAdmin();
-
-  const [keyState, setKeyState] = useState<AiAssistantKeyState>(initialKeyState);
-  const [setAt, setSetAt] = useState<string | null>(initialKeySetAt);
-  const [value, setValue] = useState("");
-  const [saving, setSaving] = useState(false);
-  // A refused save is an action failure: focused, and re-announced on repeat (#4975).
-  const saveFailure = useActionFailure();
-  const { fail: failSave, clear: clearSaveFailure } = saveFailure;
-  const [success, setSuccess] = useState("");
-
-  const onSave = useCallback(async () => {
-    clearSaveFailure();
-    setSuccess("");
-    const trimmed = value.trim();
-    if (!trimmed) {
-      failSave("Enter your Anthropic API key to save it.");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetchWithRecentAuth(CREDENTIALS_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          provider: "anthropic",
-          key: "api_key",
-          value: trimmed,
-        }),
-      });
-      if (!res.ok) {
-        failSave(await apiErrorMessageFromResponse(res, "Could not store the API key."));
-        return;
-      }
-      setValue("");
-      setKeyState("saved");
-      setSetAt(new Date().toISOString());
-      setSuccess("Saved. The key is write-only and never shown again.");
-    } catch {
-      failSave("Could not store the API key.");
-    } finally {
-      setSaving(false);
-    }
-  }, [clearSaveFailure, failSave, value]);
-
-  return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle headingLevel={2}>Anthropic API key</CardTitle>
-          {keyState === "saved" ? (
-            <StatusPill tone="success">Saved</StatusPill>
-          ) : keyState === "needs_reentry" ? (
-            <StatusPill tone="danger">Re-enter required</StatusPill>
-          ) : (
-            <StatusPill tone="muted">Not configured</StatusPill>
-          )}
-        </div>
-        <CardDescription>
-          Write-only. Enter a key to set or replace it; the stored key is never
-          displayed. Enabling the module without a key is harmless — the
-          assistant simply stays off until a key is saved.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {keyState === "needs_reentry" ? (
-          <div
-            role="alert"
-            className="rounded-md border border-danger bg-danger-muted px-3 py-2 text-sm text-danger"
-          >
-            The stored Anthropic key could not be decrypted (the app encryption
-            key changed). The assistant is off until you re-enter the key below.
-          </div>
-        ) : null}
-
-        {session?.user && !canWrite ? (
-          <AdminViewOnlyNotice canEdit={false}>
-            Only a Full Admin can set the Anthropic API key.
-          </AdminViewOnlyNotice>
-        ) : null}
-
-        <div className="grid gap-2">
-          <Label htmlFor="anthropic-api-key">
-            API key{" "}
-            {setAt ? (
-              <span className="text-xs font-normal text-muted-foreground">
-                (last set {clubTime.instantDateTime(requireInstant(setAt))})
-              </span>
-            ) : null}
-          </Label>
-          <Input
-            id="anthropic-api-key"
-            type="password"
-            autoComplete="new-password"
-            placeholder="sk-ant-…"
-            value={value}
-            disabled={!canWrite || saving}
-            onChange={(event) => setValue(event.target.value)}
-          />
-        </div>
-
-        <FocusedActionError
-          id="anthropic-api-key-save-error"
-          error={saveFailure.error}
-          attentionKey={saveFailure.attentionKey}
-        />
-        {success ? (
-          <p role="status" className="text-sm text-success">
-            {success}
-          </p>
-        ) : null}
-
-        <Button onClick={onSave} disabled={!canWrite || saving}>
-          {saving ? "Saving…" : "Save API key"}
-        </Button>
-      </CardContent>
-    </Card>
   );
 }
 
