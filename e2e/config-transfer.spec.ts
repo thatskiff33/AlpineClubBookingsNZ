@@ -1,5 +1,5 @@
 import { expect, test } from "./helpers/accessibility";
-import { answerConfirmItsYou, storageStatePath } from "./helpers/auth";
+import { answerConfirmItsYou, proveRecentAuth, storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { getAdminPage } from "../src/lib/admin-hubs";
 
@@ -16,8 +16,12 @@ test.describe.configure({ mode: "serial" });
 test.use({ storageState: storageStatePath(E2E_ADMIN.email) });
 
 test("export → re-upload → dry-run → apply round trip", async ({ page }) => {
-  // Applying an import is a listed step-up route (src/lib/step-up-routes.ts);
-  // the stored admin sign-in is stale.
+  // Exporting a bundle and applying an import are both listed step-up routes
+  // (src/lib/step-up-routes.ts), and the stored admin sign-in is stale (flake
+  // invariant 11). The export proves first, below, because the test then waits
+  // for a download, which never runs a locator handler. If the proof has aged
+  // by the Apply step, this handler answers "Confirm it's you" there, because
+  // the test waits on the result with a web-first assertion.
   await answerConfirmItsYou(page, E2E_ADMIN.email);
   await page.goto("/admin/config-transfer");
   await expect(
@@ -35,6 +39,9 @@ test("export → re-upload → dry-run → apply round trip", async ({ page }) =
   if (!(await siteContent.isChecked())) await siteContent.click();
   await expect(siteContent).toBeChecked();
 
+  // Prove first: the download wait below is not a locator action, so a
+  // "Confirm it's you" dialog the export opened would never be answered.
+  await proveRecentAuth(page, E2E_ADMIN.email);
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: /export bundle/i }).click();
   const download = await downloadPromise;

@@ -1244,7 +1244,9 @@ every member who already holds an app or a passkey.
   (one minute of five) is reused, so at least four fifths of the window remain
   when it returns; a test that runs longer calls it again.
   A spec that waits for the listed request's response proves first, so the
-  response it waits for is not the refusal.
+  response it waits for is not the refusal. So does a browser flow that waits
+  on an event after the click (`waitForEvent`, `waitForResponse`,
+  `waitForURL`): an event wait never runs the `answerConfirmItsYou` handler.
 - **Officers only.** Both helpers refuse any email outside the closed
   `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN and the Membership Officer).
   Never install one for a member: a member never sees the dialog on member
