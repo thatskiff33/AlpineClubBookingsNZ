@@ -395,9 +395,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const lot = await removedReceiptGrant();
     const recovery = await import("@/lib/own-money-receipt-recovery");
     const xeroCheck = await import("@/lib/xero-own-money-overpayment");
-    // The merge lands while Xero is being checked, after the owner was read; it takes no credit-ledger key.
-    // The re-read under the key refuses here; the lot's guarded claim covers the narrower window
-    // between that re-read and the claim, which no hook in this suite can reach.
+    // A direct row update stands in for a merge landing while Xero is being checked, after the owner was read.
+    // A real merge now takes both members' credit-ledger keys before it moves a row (#4517, M5c), so it cannot
+    // land after the re-read under the key; the re-read refuses here, and the lot's guarded claim stays a second fence.
     const spy = vi.spyOn(xeroCheck, "assertNoLiveOwnMoneyReceipts").mockImplementationOnce(async () => {
       await db.memberCredit.update({ where: { id: lot.id }, data: { memberId: SECOND_APPROVER } });
     });

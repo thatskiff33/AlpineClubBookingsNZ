@@ -33,10 +33,28 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   // #4517 (M5c): the credit transfer's journal half and its try-lock run on PostgreSQL (`member-money-credit-writers.realdb.test.ts`).
   postMemberCreditMergeTransfer: journalDoors.postMemberCreditMergeTransfer,
 }));
+const creditKeys = vi.hoisted(() => ({ tryLock: vi.fn(async (): Promise<void> => undefined) }));
 vi.mock("@/lib/member-credit-ledger-lock", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-credit-ledger-lock")),
-  tryLockMemberCreditLedgers: vi.fn(async () => undefined),
+  tryLockMemberCreditLedgers: creditKeys.tryLock,
 }));
+// #4517 (L4): a case can make the per-attempt lodge try-lock report a lodge that appeared since the prefix.
+const widenedLodges = vi.hoisted(() => ({ extra: [] as string[] }));
+vi.mock("@/lib/bed-allocation-lifecycle", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/bed-allocation-lifecycle");
+  return {
+    ...real,
+    lockPartnerShareLodgesAppearedSincePrefix: async (...args: Parameters<typeof real.lockPartnerShareLodgesAppearedSincePrefix>) =>
+      [...new Set([...(await real.lockPartnerShareLodgesAppearedSincePrefix(...args)), ...widenedLodges.extra])].sort(),
+  };
+});
+beforeEach(() => {
+  creditKeys.tryLock.mockReset();
+  creditKeys.tryLock.mockResolvedValue(undefined);
+  widenedLodges.extra = [];
+});
+import { MemberCreditLedgerBusyError } from "@/lib/member-credit-ledger-lock";
+import { MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS } from "@/lib/adult-member-hosting-queue-participants";
 import {
   buildMemberMergePreviewToken,
   executeMemberMerge,
@@ -2139,6 +2157,52 @@ describe("member-photo reconciliation at execute time (MP1, #189)", () => {
       (auditLog as { create: ReturnType<typeof vi.fn> }).create,
       "parent_partner_overlap",
     );
+  });
+
+  it("409s merge_credit_ledger_busy, not a drift code, when a credit key stays busy for the whole budget (#4517)", async () => {
+    let now = 1_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    creditKeys.tryLock.mockImplementation(async () => {
+      now += MEMBER_MERGE_PARTICIPANT_LOCK_TIMEOUT_MS;
+      throw new MemberCreditLedgerBusyError(LOSER_ID);
+    });
+    try {
+      const { client, auditLog } = makeClient();
+      await expect(executeMemberMerge({
+        masterId: MASTER_ID, loserId: LOSER_ID, actorMemberId: ACTOR_ID, previewToken: validToken(),
+        confirmationText: "MERGE Dup Person", db: client as never,
+      })).rejects.toMatchObject({ statusCode: 409, code: "merge_credit_ledger_busy" });
+      expectRefusedAudit((auditLog as { create: AuditCreateSpy }).create, "merge_credit_ledger_busy");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("still refuses partner_share_lodge_drift when only a busy credit key retried the attempt (#4517, #2672)", async () => {
+    // A lodge appeared after the prefix. The first attempt keeps the prefix; a busy credit key retries it. That
+    // retry must not adopt the widened lodge set, or the sweep's drift refusal would turn into a merge.
+    const UNLOCKED_LODGE_ID = "lodge-appeared-mid-merge";
+    widenedLodges.extra = [UNLOCKED_LODGE_ID];
+    creditKeys.tryLock.mockRejectedValueOnce(new MemberCreditLedgerBusyError(MASTER_ID));
+    const bedAllocation = {
+      ...defaultDelegate(),
+      findMany: vi.fn((args: unknown) => {
+        const where = (args as { where?: Record<string, unknown> }).where ?? {};
+        if (where.isSecondOccupant !== true) return Promise.resolve([]);
+        return Promise.resolve([{
+          id: "alloc-in-unlocked-lodge", bookingId: "booking-x", bookingGuestId: "guest-x", bedId: "bed-x", roomId: "room-x",
+          stayDate: new Date("2099-08-01"), bookingGuest: { memberId: MASTER_ID, firstName: "Pat", lastName: "Pine" },
+          room: { lodgeId: UNLOCKED_LODGE_ID },
+        }]);
+      }),
+    };
+    const { client } = makeClient({ bedAllocation });
+    await expect(executeMemberMerge({
+      masterId: MASTER_ID, loserId: LOSER_ID, actorMemberId: ACTOR_ID, previewToken: validToken(),
+      confirmationText: "MERGE Dup Person", db: client as never,
+    })).rejects.toMatchObject({ statusCode: 409, code: "partner_share_lodge_drift" });
+    expect(creditKeys.tryLock).toHaveBeenCalledTimes(2);
+    expect(bedAllocation.deleteMany).not.toHaveBeenCalled();
   });
 
   it("409s partner_share_lodge_drift when step 3b finds a bed-night in a lodge it never locked", async () => {

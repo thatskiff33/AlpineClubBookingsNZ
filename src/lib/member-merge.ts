@@ -1891,13 +1891,14 @@ export async function executeMemberMerge(params: {
     let refreshedHostingPlan: Awaited<ReturnType<typeof buildMemberMergeHostingCoveragePlan>>;
     let hostingParticipantProof: HostingCoverageQueueParticipantProof;
     try {
-      let participantAttempt = 0;
+      // Set once an attempt gets past the credit keys: only a retry after a Member or booking wait adopts.
+      let retryAdoptsWidenedLodges = false;
       const prepared = await withMemberMergeParticipantRows(tx, async () => {
-        participantAttempt += 1;
         // Try-lock on every attempt: the officer-race cases need that read
-        // on the first one. Only a retry adopts the new ids. The first
-        // attempt keeps the opening prefix, so a guest committed while the
-        // lifecycle keys were taken is still drift at step 3b (#2672).
+        // on the first one. Only a retry after a Member or booking wait adopts
+        // the new ids. Until then the attempt keeps the opening prefix, so a
+        // guest committed while the lifecycle keys were taken is still drift
+        // at step 3b (#2672), even when a busy credit key (#4517) retried it.
         let lodgeIdsThisAttempt = coveredPartnerShareLodgeIds;
         try {
           const widened = await lockPartnerShareLodgesAppearedSincePrefix(
@@ -1906,7 +1907,7 @@ export async function executeMemberMerge(params: {
             clubTodayForMerge,
             coveredPartnerShareLodgeIds,
           );
-          if (participantAttempt > 1) lodgeIdsThisAttempt = widened;
+          if (retryAdoptsWidenedLodges) lodgeIdsThisAttempt = widened;
         } catch (error) {
           if (error instanceof UnlockedPartnerShareLodgeError) {
             throw partnerShareLodgeDrift(error.lodgeIds);
@@ -1914,6 +1915,7 @@ export async function executeMemberMerge(params: {
           throw error;
         }
         await tryLockMemberCreditLedgers([masterId, loserId], tx); // #4517: after the lodge keys, before any move; busy retries
+        retryAdoptsWidenedLodges = true;
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(
