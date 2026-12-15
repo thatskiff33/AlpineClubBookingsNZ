@@ -100,9 +100,10 @@ export function approvalProblems(approval: CreditApproval | undefined): string |
 }
 
 /**
- * R11 debit (#4517, M5c): "posts the approved write-down against its documented counterpart". The design row names no
- * account, so this is the lane's choice, a stated limit: the deduction reverses the goodwill an R11 grant debits. One
- * constant, so a different counterpart is a one-line re-map.
+ * R11 debit (#4517, M5c), the "documented counterpart" of design R11's second branch: the account a deduction is
+ * written down against when no grant leg of its lot can be reversed (an R09 or restore lot, or a grant the journal
+ * never took). The design row names no account, so this is the lane's choice, a stated limit. One constant, so a
+ * different counterpart is a one-line re-map. `creditDeductionCounterpart` decides per lot.
  */
 export const CREDIT_DEDUCTION_COUNTERPART_ACCOUNT = "GOODWILL" as const satisfies MemberMoneyAmountLeg["account"];
 
@@ -112,6 +113,23 @@ export const CREDIT_DEDUCTION_COUNTERPART_ACCOUNT = "GOODWILL" as const satisfie
  * same control account an R22 outside spend credits. One constant, so a different account is a one-line re-map.
  */
 export const CONVERTED_CREDIT_FUNDING_ACCOUNT = "EXTERNAL_CONTROL" as const satisfies MemberMoneyAmountLeg["account"];
+
+/**
+ * Design R11: "Debit reverses identified grant legs or posts the approved write-down against its documented
+ * counterpart." Per lot, from the account its posted R11 grant debited (`grantDebit`, null when the lot has no
+ * posted R11 grant):
+ * - goodwill, or a converted Xero document's `CONVERTED_CREDIT_FUNDING_ACCOUNT`: that grant leg is reversed;
+ * - the member's own money (an `OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT`): the bank leg is not reversed, because no cash
+ *   leaves; the money stays on its Xero overpayment ("the money stays on the document",
+ *   `reserveNotedCreditDeduction`), so it is written down against that document's control account
+ *   (`CONVERTED_CREDIT_FUNDING_ACCOUNT`), the lane's choice;
+ * - anything else: `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`.
+ */
+export function creditDeductionCounterpart(grantDebit: MemberMoneyAmountLeg["account"] | null | undefined): MemberMoneyAmountLeg["account"] {
+  if (grantDebit === "GOODWILL" || grantDebit === CONVERTED_CREDIT_FUNDING_ACCOUNT) return grantDebit;
+  if (grantDebit && (Object.values(OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT) as string[]).includes(grantDebit)) return CONVERTED_CREDIT_FUNDING_ACCOUNT;
+  return CREDIT_DEDUCTION_COUNTERPART_ACCOUNT;
+}
 
 export type CreditGrantFunding =
   | { kind: "GOODWILL" }
@@ -340,12 +358,12 @@ export function planCreditRestore(input: CreditCommon & {
   };
 }
 
-/** Dr MEMBER_CREDIT per slice, Cr `counterpart`: the write-down legs R22 and an R11 deduction share. Never booked. */
-function writeDownLegs(memberId: string, slices: readonly CreditLotSlice[], counterpart: MemberMoneyAmountLeg["account"], evidence: MemberMoneyEvidence): MemberMoneyAmountLeg[] {
+/** Dr MEMBER_CREDIT per slice, Cr that slice's counterpart: the write-down legs R22 and an R11 deduction share. Never booked. */
+function writeDownLegs<S extends CreditLotSlice>(memberId: string, slices: readonly S[], counterpart: (slice: S) => MemberMoneyAmountLeg["account"], evidence: MemberMoneyEvidence): MemberMoneyAmountLeg[] {
   const debtor = member(memberId);
   return slices.flatMap((slice): MemberMoneyAmountLeg[] => [
     { type: "amount", account: "MEMBER_CREDIT", side: "DEBIT", amountCents: slice.cents, debtor, creditLotId: slice.creditLotId, evidence },
-    { type: "amount", account: counterpart, side: "CREDIT", amountCents: slice.cents, evidence: { ...evidence, creditLotId: slice.creditLotId } },
+    { type: "amount", account: counterpart(slice), side: "CREDIT", amountCents: slice.cents, evidence: { ...evidence, creditLotId: slice.creditLotId } },
   ]);
 }
 
@@ -362,18 +380,23 @@ export function planCreditOutsideSpend(input: CreditCommon & {
   refuse(sliceProblems(input.slices, "an outside spend"));
   const eventKey = memberMoneyEventKeys.credit(input.memberCreditId);
   return { kind: "ADJUSTMENT", eventKey, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId ?? null,
-    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, "EXTERNAL_CONTROL", { ...input.evidence, rule: "R22" }) };
+    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, () => "EXTERNAL_CONTROL", { ...input.evidence, rule: "R22" }) };
+}
+
+/** One lot a deduction takes from, with the account that lot's posted R11 grant debited (null: none posted). */
+export interface CreditDeductionSlice extends CreditLotSlice {
+  grantDebit?: MemberMoneyAmountLeg["account"] | null;
 }
 
 /**
- * R11 debit (#4517, M5c): an officer-approved deduction, written down from the caller's lot slices against its
- * documented counterpart (`CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`). Like a grant it needs a person's approval. A
- * cancelled deduction is the exact reverse of this batch, so it can never return more than was taken.
+ * R11 debit (#4517, M5c): an officer-approved deduction, written down from the caller's lot slices, each against
+ * `creditDeductionCounterpart` of its lot's grant leg. Like a grant it needs a person's approval. A cancelled
+ * deduction is the exact reverse of this batch, so it can never return more than was taken.
  */
 export function planCreditDeduction(input: CreditCommon & {
   /** The negative `ADMIN_ADJUSTMENT` row recording the deduction. */
   memberCreditId: string;
-  slices: readonly CreditLotSlice[];
+  slices: readonly CreditDeductionSlice[];
   approval: CreditOfficerApproval;
 }): MemberMoneyPlan {
   const problems = sliceProblems(input.slices, "a credit deduction");
@@ -383,7 +406,7 @@ export function planCreditDeduction(input: CreditCommon & {
   const eventKey = memberMoneyEventKeys.credit(input.memberCreditId);
   const evidence: MemberMoneyEvidence = { ...input.evidence, rule: "R11", deduction: true, approval: { ...input.approval } };
   return { kind: "ADJUSTMENT", eventKey, origin: input.origin, reason: input.reason, actorMemberId: input.actorMemberId ?? input.approval.approverId,
-    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, CREDIT_DEDUCTION_COUNTERPART_ACCOUNT, evidence) };
+    source: creditSource(input.memberCreditId, eventKey), legs: writeDownLegs(input.memberId, input.slices, (slice) => creditDeductionCounterpart(slice.grantDebit), evidence) };
 }
 
 /** One lot a member merge moves: the merged-away member's journal remaining on it, now the survivor's row. */

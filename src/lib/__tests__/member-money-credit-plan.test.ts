@@ -9,6 +9,7 @@ import { memberMoneyEventKeys, MemberMoneyPlanError, type MemberMoneyPlan } from
 import {
   CONVERTED_CREDIT_FUNDING_ACCOUNT,
   CREDIT_DEDUCTION_COUNTERPART_ACCOUNT,
+  creditDeductionCounterpart,
   CREDIT_RESTORE_LINK_VERSION,
   OWN_MONEY_RECEIPT_JOURNAL_ACCOUNT,
   planCreditApplication,
@@ -215,6 +216,22 @@ describe("M5c: R11 conversion and deduction, and the merge's credit transfer (#4
     ]);
     expect(refusal(() => planCreditDeduction({ ...common, origin: "OFFICER", memberCreditId: "d1", approval: { ...approval, requesterId: "" },
       slices: [{ creditLotId: "lot-a", cents: 1 }] }))).toEqual(["an R11 deduction needs its approval: the request, its requester, its approver and the reason"]);
+  });
+
+  it("reverses the identified grant leg of each lot a deduction takes from, never goodwill for a non-goodwill grant (design R11)", () => {
+    const plan = planCreditDeduction({ ...common, origin: "OFFICER", memberCreditId: "d2", approval, slices: [
+      { creditLotId: "converted", cents: 10, grantDebit: "EXTERNAL_CONTROL" },
+      { creditLotId: "goodwill", cents: 20, grantDebit: "GOODWILL" },
+      { creditLotId: "own-bank", cents: 30, grantDebit: "BANK" },
+      { creditLotId: "own-stripe", cents: 40, grantDebit: "STRIPE_CLEARING" },
+      { creditLotId: "cancelled", cents: 50, grantDebit: null },
+    ] });
+    expect(legs(plan).filter(([, side]) => side === "CREDIT").map(([account, , cents]) => [account, cents])).toEqual([
+      ["EXTERNAL_CONTROL", 10], ["GOODWILL", 20], ["EXTERNAL_CONTROL", 30], ["EXTERNAL_CONTROL", 40], [CREDIT_DEDUCTION_COUNTERPART_ACCOUNT, 50],
+    ]);
+    // Own money is never taken back out of the bank: no cash leaves when credit is deducted.
+    expect(creditDeductionCounterpart("BANK")).not.toBe("BANK");
+    expect(creditDeductionCounterpart("STRIPE_CLEARING")).not.toBe("STRIPE_CLEARING");
   });
 
   it("moves each lot's remaining from the merged-away member to the survivor on the same lot, with no booking, once per merge", () => {

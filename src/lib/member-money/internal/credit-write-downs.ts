@@ -1,7 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { signedCredit } from "./credit-caps";
-import type { CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
+import type { CreditDeductionSlice, CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
   activePosting,
@@ -68,6 +68,22 @@ export type CreditDeductionLots =
   | { kind: "noteless" };
 
 /**
+ * Each slice with the account its lot's posted R11 grant debited, so the deduction reverses that identified grant
+ * leg (design R11, `creditDeductionCounterpart`). A lot with no posted R11 grant (R09, a restore, never posted) has none.
+ */
+async function withGrantDebits(db: Db, slices: readonly CreditLotSlice[]): Promise<CreditDeductionSlice[]> {
+  const events = await db.memberMoneyEvent.findMany({
+    where: { eventKey: { in: slices.map((slice) => memberMoneyEventKeys.credit(slice.creditLotId)) } },
+    select: { eventKey: true, kind: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, evidence: true } } } } },
+  });
+  const debits = new Map(events.flatMap((event) => {
+    const leg = event.kind === "CREDIT_GRANT" ? event.journal?.lines.find((line) => (line.evidence as { rule?: unknown } | null)?.rule === "R11") : undefined;
+    return leg ? [[event.eventKey, leg.account] as const] : [];
+  }));
+  return slices.map((slice) => ({ ...slice, grantDebit: debits.get(memberMoneyEventKeys.credit(slice.creditLotId)) ?? null }));
+}
+
+/**
  * R11 debit (#4517, M5c): one row of an officer's approved deduction, written down from the lots that row
  * names (`CreditDeductionLots`) against its documented counterpart. Skipped when the journal cannot fund it.
  */
@@ -87,7 +103,7 @@ export async function postMemberCreditDeduction(
   if ("skip" in drawn) return skipped(drawn.skip, input.memberCreditId);
   await postMemberMoneyEvent(db, posting, planCreditDeduction({
     memberId: input.memberId, memberCreditId: input.memberCreditId, origin: "OFFICER", reason: input.reason,
-    approval: input.approval, slices: drawn.slices,
+    approval: input.approval, slices: await withGrantDebits(db, drawn.slices),
   }));
   return null;
 }

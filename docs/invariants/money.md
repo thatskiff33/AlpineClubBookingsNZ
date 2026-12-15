@@ -1314,7 +1314,8 @@ grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
 approved R11 grant debits `GOODWILL`, own money as `BANK` or
 `STRIPE_CLEARING`, or a converted Xero document as
 `CONVERTED_CREDIT_FUNDING_ACCOUNT`, never revenue or GST; an R11 deduction
-credits `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT`. A system approval is allowed
+credits, per lot, `creditDeductionCounterpart` of the account that lot's grant
+debited, never a bank account. A system approval is allowed
 only for `age-up`. An R09 credit debits the receivable or the refund debt,
 never both, once. A row the door cannot take whole posts no event, so
 `credit:<id>` or `credit-restore:<id>` stays unused for back-post, and its

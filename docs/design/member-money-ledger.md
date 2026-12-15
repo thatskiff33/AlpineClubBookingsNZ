@@ -1573,9 +1573,15 @@ Both modules and the census decide a skip with the same pure rules
   choice, re-mappable through the one constant.
 - An approved deduction posts each reserve row from the lots it came from: a
   noted line's exact reserved shares (even when several lots share a note), a converted document's lots, or the other lots in
-  `CREDIT_LOT_USE_ORDER`. R11 says a debit "posts the approved write-down
-  against its documented counterpart" and names no account, so
-  `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT` (`GOODWILL`) is the lane's choice too.
+  `CREDIT_LOT_USE_ORDER`. R11 says a "Debit reverses identified grant legs or
+  posts the approved write-down against its documented counterpart", so each
+  lot is credited by `creditDeductionCounterpart` of the account its posted R11
+  grant debited: a goodwill or converted-document grant leg is reversed; an
+  own-money lot's bank leg is not, since no cash leaves and the money stays on
+  its Xero overpayment, so it goes to `CONVERTED_CREDIT_FUNDING_ACCOUNT`; a lot
+  with no posted R11 grant (R09, a restore) goes to
+  `CREDIT_DEDUCTION_COUNTERPART_ACCOUNT` (`GOODWILL`). The last two accounts
+  are the lane's choices, since R11 names neither.
 - A cancelled deduction, an undone outside spend and an own-money withdrawal
   reverse whole posted batches, sourced to the undoing row
   (`reverses:<row>`); a deduction restore row so sourced is not an unposted

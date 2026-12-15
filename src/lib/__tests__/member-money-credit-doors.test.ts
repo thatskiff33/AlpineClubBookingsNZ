@@ -116,7 +116,7 @@ interface JournalEvent {
     id: string;
     reversedBy: { id: string } | null;
     applications: Application[];
-    lines: Array<{ id: string; account: string; side: string; bookingId: string; memberId: string }>;
+    lines: Array<{ id: string; account: string; side: string; bookingId: string; memberId: string; evidence?: { rule: string } }>;
   };
 }
 
@@ -535,6 +535,16 @@ describe("M5c credit doors (#4517)", () => {
     posted.mockClear();
     expect(await postMemberCreditDeduction(db, journal, { ...input, memberCreditId: "d4", cents: 450, lots: { kind: "reserved", slices: [{ creditLotId: "noted", cents: 401 }, { creditLotId: "plain-b", cents: 49 }] } })).toBe("over remaining");
     expect(posted).not.toHaveBeenCalled();
+  });
+
+  it("credits the account each lot's posted R11 grant debited, so a converted document's lot is never written down against goodwill", async () => {
+    lot("m1", "converted", 300);
+    state.credits[state.credits.length - 1]!.xeroCashCreditId = "cash-9";
+    state.events.push({ eventKey: memberMoneyEventKeys.credit("converted"), kind: "CREDIT_GRANT", origin: "OFFICER", journal: { id: "j-conv", reversedBy: null, applications: [],
+      lines: [{ id: "conv-debit", account: "EXTERNAL_CONTROL", side: "DEBIT", bookingId: "", memberId: "m1", evidence: { rule: "R11" } }] } });
+    expect(await postMemberCreditDeduction(db, journal, { memberId: "m1", memberCreditId: "d9", cents: 300, lots: { kind: "cash", xeroCashCreditId: "cash-9" }, approval: officer, reason: "r" })).toBeNull();
+    const plan = posted.mock.calls[0]![2];
+    expect(plan.kind !== "ZERO" && plan.legs.filter((leg) => leg.side === "CREDIT").map((leg) => leg.account)).toEqual(["EXTERNAL_CONTROL"]);
   });
 
   it("walks past a restore row the journal carries by its reversal, instead of blocking on it as an unposted lot", async () => {
