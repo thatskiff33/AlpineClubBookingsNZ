@@ -6,6 +6,7 @@
 import { BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
 
 import { deserializeRefundPlan } from "@/lib/group-settlement-refund-plan";
+import { isCancellationCreditRestoreRow } from "@/lib/member-credit-booking-rows";
 import { CARD_REFUND_PAID_ANOTHER_WAY_TASK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -69,9 +70,13 @@ export async function findUnbackedOrganiserChildRefundMirrors(
         where: { paymentId: payment.id, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
         _sum: { amountCents: true },
       }),
-      db.memberCredit.aggregate({
-        where: { sourceBookingId: payment.booking.id, amountCents: { gt: 0 }, restoredFromBookingId: null },
-        _sum: { amountCents: true },
+      // Rows, not an aggregate: `isCancellationCreditRestoreRow` says which
+      // is a restore. Its query form cannot be negated here: under SQL `NOT`
+      // a null marker compares as unknown, which would drop every unmarked
+      // row, genuine account credit included.
+      db.memberCredit.findMany({
+        where: { sourceBookingId: payment.booking.id, amountCents: { gt: 0 } },
+        select: { amountCents: true, type: true, description: true, restoredFromBookingId: true },
       }),
       db.manualRefundTask.aggregate({
         where: { paymentId: payment.id, ...CARD_REFUND_PAID_ANOTHER_WAY_TASK_WHERE },
@@ -81,7 +86,12 @@ export async function findUnbackedOrganiserChildRefundMirrors(
     // A #3653 per-child plan reads as an empty legacy plan, by its shape.
     const legacyCents = deserializeRefundPlan(group.settlement?.refundPlan).get(payment.booking.id) ?? 0;
     const providerRefundCents = refunds._sum.amountCents ?? 0;
-    const accountCreditCents = Math.max(0, credits._sum.amountCents ?? 0);
+    // A cancellation's restore gives back credit the member spent on the
+    // booking; it is not account credit standing in for a refund of the
+    // organiser's card money, marked or (before 8 Jul 2026) unmarked.
+    const accountCreditCents = credits
+      .filter((credit) => !isCancellationCreditRestoreRow(credit))
+      .reduce((sum, credit) => sum + credit.amountCents, 0);
     let remaining = payment.refundedAmountCents - providerRefundCents;
     if (remaining <= 0) continue;
     const legacyCancelPlanCents =

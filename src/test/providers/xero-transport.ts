@@ -337,10 +337,10 @@ export function xeroTransport(fake: XeroFake) {
     createInvoices: (...[, body, , , idempotencyKey]: Args<"createInvoices">) => call("Invoices", () => {
       const input = one(body.invoices);
       if (String(input.type) !== "ACCREC" || String(input.status) !== "AUTHORISED") throw new Error("Only authorised ACCREC invoices are modelled");
+      const stored = withLineTax(ObjectSerializer.serialize(input, "Invoice"), takeRecalculate());
       const invoice = fake.createInvoice(key(idempotencyKey), input.contact?.contactID ?? "", linesTotalCents(input), input.reference);
-      const recalculate = takeRecalculate();
       // A replay returns the original document, so only the first request's fields are kept.
-      if (!invoiceInputs.has(invoice.invoiceID)) invoiceInputs.set(invoice.invoiceID, withLineTax(ObjectSerializer.serialize(input, "Invoice"), recalculate));
+      if (!invoiceInputs.has(invoice.invoiceID)) invoiceInputs.set(invoice.invoiceID, stored);
       return { Invoices: invoices().filter(i => i.InvoiceID === invoice.invoiceID) };
     }, "createInvoices"),
     updateInvoice: (...[, id, body]: Args<"updateInvoice">) => call("Invoices", () => {
@@ -403,10 +403,10 @@ export function xeroTransport(fake: XeroFake) {
       call("Payments", () => ({ Payments: fake.snapshot().payments.filter(p => p.paymentID === id).map(paymentWire) })),
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
+      const stored = withLineTax(ObjectSerializer.serialize(input, "CreditNote"), takeRecalculate());
       const note = fake.createCreditNote(key(idempotencyKey), input.contact?.contactID ?? "", linesTotalCents(input));
-      const recalculate = takeRecalculate();
       // #5473: a note's lines hold tax as an invoice's do; a replay keeps the first request's.
-      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, withLineTax(ObjectSerializer.serialize(input, "CreditNote"), recalculate));
+      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, stored);
       return { CreditNotes: notes().filter(n => n.CreditNoteID === note.creditNoteID) };
     }, "createCreditNotes"),
     updateCreditNote: (...[, id, body]: Args<"updateCreditNote">) => call("CreditNotes", () => {

@@ -9,11 +9,11 @@ import {
   auditWorkflows,
   checkWorkingTree,
   classifyRunScript,
-  parseWorkflowYaml,
   readsRepositoryHistory,
   SUITE_HISTORY_EXPLANATION,
   tokenizeShellCommands,
 } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 /*
   HEADROOM, NOT COVER FOR A SLOW TEST.

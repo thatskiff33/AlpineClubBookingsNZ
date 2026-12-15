@@ -31,7 +31,7 @@ describe("the refund credit note's resolve dialog (#4421)", () => {
     expect(screen.getByText(/for \$200\.00, for the booking's Xero contact \(the member's, or the organisation's\), and not allocated to\s+another invoice/)).toBeDefined()
     expect(screen.getByLabelText("Xero credit note number").getAttribute("placeholder")).toBe("CN-0123")
 
-    fireEvent.change(screen.getByLabelText("Xero credit note number"), { target: { value: "  CN-0123 " } })
+    fireEvent.change(screen.getByLabelText("Xero credit note number"), { target: { value: "CN-0123" } })
     expect(resolveButton).toHaveProperty("disabled", false)
     fireEvent.click(resolveButton)
 
@@ -62,6 +62,23 @@ describe("the refund credit note's resolve dialog (#4421)", () => {
     expect(numberField.getAttribute("aria-describedby")).toBe(alert.id)
     expect(numberField.getAttribute("aria-invalid")).toBe("true")
     expect(screen.getByRole("button", { name: "Resolve" })).toHaveProperty("disabled", false)
+  })
+
+  it("submits padding unchanged and keeps the actionable refusal beside the editable input", async () => {
+    const refusal = "The credit note number starts or ends with a space. Remove it and try again."
+    const submit = vi.fn(async () => refusal)
+    render(<Harness submit={submit} />)
+    fireEvent.click(screen.getByText("open"))
+    const field = await screen.findByLabelText("Xero credit note number")
+    fireEvent.change(field, { target: { value: "CN-0123 " } })
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "  Checked the refund in Xero  " } })
+    fireEvent.click(screen.getByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ creditNoteNumber: "CN-0123 ", reason: "Checked the refund in Xero" }))
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(refusal))
+    expect(field).toHaveProperty("value", "CN-0123 ")
+    expect(field).toHaveProperty("disabled", false)
+    fireEvent.change(field, { target: { value: "CN-0123" } })
+    expect(field).toHaveProperty("value", "CN-0123")
   })
 
   it("closes without sending anything when cancelled", async () => {

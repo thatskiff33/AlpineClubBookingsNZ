@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 import { TransientActionsApiError } from "./require-test-shards.mjs";
 import { artifactsCanExist, classifyArtifactWait, parseArtifactWaitArgs, waitForRunArtifacts } from "./wait-for-run-artifacts.mjs";

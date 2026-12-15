@@ -144,6 +144,7 @@ let inbound: typeof import("@/lib/xero-inbound/invoice-paid-effects");
 let groupCancel: typeof import("@/lib/group-cancel");
 let core: typeof import("@/lib/organiser-child-refund");
 let executor: typeof import("@/lib/organiser-child-refund-executor");
+let readBack: typeof import("@/lib/organiser-child-refund-read-back");
 let groupSync: typeof import("@/lib/booking-ledger-group-settlement-sync");
 let census: typeof import("@/lib/booking-ledger-projection-census-store");
 
@@ -266,6 +267,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       groupCancel = await import("@/lib/group-cancel");
       core = await import("@/lib/organiser-child-refund");
       executor = await import("@/lib/organiser-child-refund-executor");
+      readBack = await import("@/lib/organiser-child-refund-read-back");
       groupSync = await import("@/lib/booking-ledger-group-settlement-sync");
       census = await import("@/lib/booking-ledger-projection-census-store");
 
@@ -393,7 +395,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
       expect((await ledgerAndColumns(child!)).balance.settledCents).toBe(CHILD_CENTS - 2_000);
 
       stripe.setStatus(refundId, "failed");
-      expect((await executor.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(1);
+      expect((await readBack.reconcilePendingOrganiserChildRefunds(stripe)).reversed).toBe(1);
 
       const refunds = (await lines(child!)).filter((line) => line.kind === "CARD_REFUND").map((line) => line.amountCents);
       expect(refunds.sort((a, b) => a - b)).toEqual([-2_000, 2_000]);
