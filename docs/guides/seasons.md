@@ -31,12 +31,11 @@ inspect the windows but not change them. Dates are NZ date-only lodge nights.
    season as a card with its type badge (WINTER/SUMMER), an Active/Inactive
    badge, and its date range.
 
-   ![Seasons page: Summer 2026-27 and Winter 2026 season cards with type and Active badges, and the "add seasons in Fees → Hut Fees" notice](../images/admin/admin-seasons.png)
+   ![Seasons page showing the Winter 2026 and Summer 2026-27 season cards in date order with type and Active badges, a gap warning between them, and the notice "To add a season or change its nightly rates, use Admin → Fees & booking rules → Fees → Hut fees"](../images/admin/admin-seasons.png)
 
    The cards are in **date order, earliest first** — the schedule as it actually
-   runs. *The screenshot above was captured before that ordering and before the
-   gap warnings described below, so it shows neither; it will be refreshed with
-   the next capture run.*
+   runs. The screenshot above shows that order, and one of the gap warnings
+   described below.
 
 2. If the club runs more than one lodge, use the lodge selector to switch which
    lodge's seasons you see.

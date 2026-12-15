@@ -6986,7 +6986,7 @@ member presses Allow on /connect/authorize -> ACTIVE + one single-use code (5 mi
 app exchanges the code (PKCE verifier) -> ACTIVE, listed: one access token (1 hour) + one refresh token
 app renews with a refresh token -> ACTIVE: that refresh token used, a new pair issued
 ACTIVE -> REVOKED (member-revoked): member disconnects on Profile -> Connected AI apps
-ACTIVE -> REVOKED (admin-revoked): officer disconnects on Admin -> Help & system -> AI app connections
+ACTIVE -> REVOKED (admin-revoked): officer disconnects on Admin → Help & system → AI app connections
 ACTIVE -> REVOKED (app-revoked): app presents either token to /api/mcp/oauth/revoke
 ACTIVE -> REVOKED (code-reuse): a used code is presented again, or the code's usedAt claim is lost
 ACTIVE -> REVOKED (refresh-reuse): a used refresh token is presented again, or its usedAt claim is lost
