@@ -1,11 +1,10 @@
 schema = 1
 
+[environment]
+packages = ["postgresql", "gh"]
+
 [setup]
 run = '''
-as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; } &&
-as_root apt-get update &&
-{ as_root apt-get check || as_root apt-get --fix-broken --no-remove install -y; } &&
-as_root apt-get --no-remove install -y postgresql gh &&
 git config --global user.name "thatskiff33-agents" &&
 git config --global user.email "318094810+thatskiff33-agents@users.noreply.github.com" &&
 git config --global pull.rebase true &&
