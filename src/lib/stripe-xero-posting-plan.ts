@@ -26,6 +26,7 @@
 import type { StripeBalanceClass } from "@/lib/stripe-balance-classification";
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import type { XeroSpendReceiveKind } from "@/lib/xero-bank-transactions";
+import { formatCentsPlain } from "@/lib/utils";
 import { firstOpenXeroDocumentDate } from "@/lib/xero-period-lock-guard";
 import type { MappedXeroTaxCategory } from "@/lib/xero-tax-categories";
 
@@ -164,7 +165,7 @@ export function planStripeFeeTax(input: {
   } else {
     claimed = 0;
   }
-  if (!Number.isSafeInteger(claimed) || claimed < 0 || claimed > fee) return { ok: false, problem: `its input GST of ${claimed} cents does not fit inside the fee of ${fee} cents` };
+  if (!Number.isSafeInteger(claimed) || claimed < 0 || claimed > fee) return { ok: false, problem: `its input GST of ${formatCentsPlain(claimed)} does not fit inside the fee of ${formatCentsPlain(fee)}` };
   if (claimed > 0 && !input.registered) return { ok: false, problem: "the journal claims input GST on a fee dated in a period the club is not GST-registered for" };
   return claimed > 0
     ? { ok: true, category: "SALES_TAX_ON_EXPENSES", taxAmountCents: claimed, claimsInputGst: true }

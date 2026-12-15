@@ -49,6 +49,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { formatDateOnly } from "@/lib/date-only";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
+import { formatCentsPlain } from "@/lib/utils";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { classifyStripeBalanceTransaction, readStripeClassificationIds, STRIPE_TRANSACTION_TYPES } from "@/lib/stripe-balance-classification";
@@ -407,7 +408,7 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const evidence = await prisma.stripeBalanceTransactionEvidence.findUniqueOrThrow({ where: { id: posting.stripeId } });
   const stripeDate = calendarDateOfDateOnlyInstant(requireInstant(posting.stripeDate));
   const feeCents = stripeFeeCentsOf(evidence);
-  if (feeCents !== posting.amountCents) throw new Error(`Stripe balance transaction ${evidence.id}'s fee is ${feeCents} cents, not the ${posting.amountCents} queued.`);
+  if (feeCents !== posting.amountCents) throw new Error(`Stripe balance transaction ${evidence.id}'s fee is ${formatCentsPlain(feeCents)}, not the ${formatCentsPlain(posting.amountCents)} queued.`);
   if (!contactId) throw new Error("No Stripe supplier contact is chosen for Stripe fee postings, so nothing was sent to Xero.");
   const [bankAccountCode, feesAccountCode] = [await requiredCode("stripeBankAccount", "Stripe Bank Account"), await requiredCode("stripeFees", "Stripe Fees")];
 
