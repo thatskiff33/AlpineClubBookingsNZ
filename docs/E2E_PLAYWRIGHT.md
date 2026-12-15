@@ -1225,13 +1225,6 @@ every member who already holds an app or a passkey.
   the admin page is created. It answers the dialog with the stored
   authenticator code whenever it opens, for the rest of the test, and does
   nothing if it never opens.
-  Playwright runs that answer only inside a locator action or a web-first
-  assertion. A wait that is neither (a download, a response, `expect.poll`)
-  straight after the click leaves the dialog open until the test times out, and
-  only when the sign-in is stale, so the spec passes early in a run and fails
-  late. Put a web-first assertion on what the answered request changes before
-  such a wait: `config-transfer.spec.ts` waits for the export button to return
-  from "Exporting…" before it awaits the download.
 - **A direct request** (`page.request`, a context's `request`, or
   `playwright.request.newContext`) calls `proveRecentAuth(target, email)` just
   before the listed call. It accepts a page or a request context, so the module
@@ -1240,7 +1233,9 @@ every member who already holds an app or a passkey.
   (one minute of five) is reused, so at least four fifths of the window remain
   when it returns; a test that runs longer calls it again.
   A spec that waits for the listed request's response proves first, so the
-  response it waits for is not the refusal.
+  response it waits for is not the refusal. So does a browser flow that waits
+  on an event after the click (`waitForEvent`, `waitForResponse`,
+  `waitForURL`): an event wait never runs the `answerConfirmItsYou` handler.
 - **Officers only.** Both helpers refuse any email outside the closed
   `CONFIRM_ITS_YOU_OFFICERS` set (E2E_ADMIN and the Membership Officer).
   Never install one for a member: a member never sees the dialog on member

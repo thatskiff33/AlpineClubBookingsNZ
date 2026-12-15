@@ -465,9 +465,8 @@ export async function routeReauthPrivately(page: Page): Promise<void> {
  * this attempt's private IP bucket, and nothing else on the page is changed.
  *
  * Playwright runs the handler only inside a locator action or a web-first
- * assertion. After a click into a listed route, a wait that is neither (a
- * download, a response, `expect.poll`) leaves the dialog open and unanswered:
- * put a web-first assertion on what the answered request changes before it.
+ * assertion, never during an event wait (`waitForEvent`, `waitForResponse`,
+ * `waitForURL`): call `proveRecentAuth` before a click such a wait follows.
  */
 export async function answerConfirmItsYou(page: Page, email: string): Promise<void> {
   const secret = storedOfficerSecret(email);
