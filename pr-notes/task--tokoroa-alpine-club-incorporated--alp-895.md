@@ -19,4 +19,3 @@ None
 - F2 (Low, INV-SSOT, remaining inline envelope copies in `bed-allocation.ts`, `booking-exception-approval.ts`, `booking-edit-guest-ranges.ts`): queued separately by the lane.
 - F3 (Nit): FIXED in d6d0a60df1. `deriveStayEnvelopeFromNights` moved into `src/lib/booking-guest-stay-ranges.ts` beside its inverse `expandStayEnvelopeToNightKeys` (that module imports only `club-time` and `date-only`, so no import cycle); `booking-guest-stay-envelope.ts` deleted; INV-MOD-004 cites the new home.
 - F4 (Nit): FIXED in ba0bdee918. `EDIT_DOOR_BOOKING_INCLUDE` now loads nights `orderBy: { stayDate: "asc" }`, with a comment. The PR description's Single Source Of Truth reason is corrected: an `orderBy` keeps each price on its own row, so it is kept as defence in depth, while the envelope stays derived by date.
-
