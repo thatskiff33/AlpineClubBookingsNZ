@@ -561,7 +561,7 @@ deliberately distinct:
 
 | Blocker | Meaning | Operator action |
 | --- | --- | --- |
-| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin > Club settings > Modules. | Switch the module on. |
+| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin → Club settings → Modules. | Switch the module on. |
 | `module_flags_unreadable` | The module settings could not be **read**, so whether the module is on is unknown (`moduleEnabled: null`). | Do **not** switch anything on — it may already be on. Investigate the settings read: a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet. |
 
 Every state except `verified` blocks readiness, and every diagnostics tool call is

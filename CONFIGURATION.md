@@ -112,7 +112,7 @@ seed / boot self-heal (see below), after which the DB is authoritative.
 ### DB-first identity (admin-editable)
 
 The club **name**, **short name**, **hut-leader label**, and **Facebook URL** are
-DB-first: an admin edits them under **Admin > Website > Club Identity** (no redeploy). Each field resolves through a per-field fallback chain —
+DB-first: an admin edits them under **Admin → Website → Club Identity** (no redeploy). Each field resolves through a per-field fallback chain —
 **database (`ClubIdentitySettings`) → `config/club.json` → hard default** — so an
 empty/absent row keeps working from the file config, and clearing a field in the
 admin UI restores the configured default. The Facebook URL resolves
@@ -160,16 +160,16 @@ provenance skip, and still exits non-zero, because a partial run is not a
 success.
 
 The **lodge display name** is not stored in club identity: it always resolves
-from the **default lodge**'s `Lodge.name` (edit it under Club Identity > Lodge
-details, or Admin > Lodge > Lodges for multi-lodge clubs). The lodge also carries
+from the **default lodge**'s `Lodge.name` (edit it under Club Identity → Lodge
+details, or Admin → Lodge → Lodges for multi-lodge clubs). The lodge also carries
 an admin-editable **address** (shown on the public contact page and via the
 `{{lodge-name}}` / `{{lodge-address}}` content tokens).
 
-Email club-name precedence is `EmailMessageSetting.clubName` (Admin > Messages & email > Email Messages) → `ClubIdentitySettings.name` → `config/club.json`. Email template
+Email club-name precedence is `EmailMessageSetting.clubName` (Admin → Messages & email → Email Messages) → `ClubIdentitySettings.name` → `config/club.json`. Email template
 default subjects keep the config-derived lodge name as their stable search key;
 the live lodge name is substituted at send time.
 
-**Email identity is admin-managed, DB-first (Admin > Messages & email > Email Messages).** The
+**Email identity is admin-managed, DB-first (Admin → Messages & email → Email Messages).** The
 sender **display name** (`emailFromName`), the **support address**
 (`supportEmail`, used for body/footer support links), and the **contact-form
 recipient** (`contactEmail`, which falls back to `supportEmail`) all resolve from
@@ -181,7 +181,7 @@ envelope / Return-Path sender **address** and must be a provider-verified (SES)
 address in production; the DB `supportEmail` is never used as the sender address.
 The now-dead `NEXT_PUBLIC_CONTACT_EMAIL` build arg was deleted at the same time.
 **Upgrade note:** a deployment that previously routed the contact form via the
-`CONTACT_EMAIL` env var must set the DB `contactEmail` under Admin > Messages & email > Email Messages; if left unset it falls back to `club.json`'s `contactEmail`, then to
+`CONTACT_EMAIL` env var must set the DB `contactEmail` under Admin → Messages & email → Email Messages; if left unset it falls back to `club.json`'s `contactEmail`, then to
 the support address, per the precedence above (via the boot self-heal chain),
 so removing the env var causes no hard break. As a safety net, if any of the
 removed vars (`EMAIL_FROM_NAME`, `SUPPORT_EMAIL`, `CONTACT_EMAIL`,
@@ -190,7 +190,7 @@ warning naming it (scope `ignored-email-env`) so an operator knows the value is
 ignored and identity is admin-managed.
 
 Split-booking confirmations depend on the `{{provisionalGuestsNote}}` token in
-the **booking-confirmed** body (Admin > Messages & email > Email Messages): it renders the
+the **booking-confirmed** body (Admin → Messages & email → Email Messages): it renders the
 provisional non-member portion story on a split parent and nothing otherwise
 (the `{{paymentNote}}` precedent). An operator who overrides the
 booking-confirmed body must keep this token, or split-parent confirmations
@@ -452,7 +452,7 @@ the pattern so an operator can clean each one up by name.
 | `publicUrl`                                        | yes      | Canonical public origin with no trailing slash.                                                                  |
 | `emailFromName`                                    | yes      | Display name for outbound email sender headers.                                                                  |
 | `lodgeTravelNote`                                  | no       | Email reminder travel/location note.                                                                             |
-| `hutLeaderLabel`                                   | no       | User-facing label for the hut-leader **role** (e.g. `Lodge Leader`, `Warden`, `Duty Manager`), rendered wherever `{{hut-leader}}` appears — it is the role name, never a specific person. Defaults to `Hut Leader`. Who currently holds the role is assigned separately under Admin > Lodge > Hut Leaders. |
+| `hutLeaderLabel`                                   | no       | User-facing label for the hut-leader **role** (e.g. `Lodge Leader`, `Warden`, `Duty Manager`), rendered wherever `{{hut-leader}}` appears — it is the role name, never a specific person. Defaults to `Hut Leader`. Who currently holds the role is assigned separately under Admin → Lodge → Hut Leaders. |
 | `socialLinks.facebook`                             | no       | Facebook URL used by public pages/footer. Must be an http(s) URL, like `publicUrl`. DB-first: admin-editable as **Facebook URL** under Club Identity (`ClubIdentitySettings.facebookUrl`); this file value is the seed/fallback. |
 | `beds[].id`                                        | yes      | Stable bed or lodge identifier.                                                                                  |
 | `beds[].name`                                      | yes      | User-facing bed/lodge name.                                                                                      |
@@ -515,7 +515,7 @@ the pattern so an operator can clean each one up by name.
 > `{{hut-fees}}` embed had been re-sourced onto `MembershipTypeSeasonRate`.
 
 When the bed allocation module is effectively enabled and at least one active
-bed exists in Admin -> Lodge -> Rooms & Beds, booking capacity is the
+bed exists in Admin → Lodge → Rooms & Beds, booking capacity is the
 active bed count from that configurator — unless a per-lodge capacity is set
 below that count, which caps it (the lower of the two applies, so a lodge may
 have more beds than it is allowed to sleep). If the module is disabled, or the
@@ -613,7 +613,7 @@ fork's brand colours (or a fork-specific seed path) live in this public reposito
 ## Website Page Content
 
 Public website pages are database-backed (`PageContent`) and edited in
-Admin > Website > Page Content. The website header menu is generated from each page's
+Admin → Website → Page Content. The website header menu is generated from each page's
 menu title and menu order; pages with an empty menu title stay out of the
 menu.
 
@@ -626,7 +626,7 @@ menu.
   booking terms, and FAQ carry no club-specific lodge name or geography and
   instead resolve the installing club's own identity through the text tokens
   below (`{{club-name}}`, `{{lodge-name}}`, `{{lodge-capacity}}`). Each club
-  edits the wording in Admin > Website > Page Content.
+  edits the wording in Admin → Website → Page Content.
 - The home route (`/`) renders the `home` page record. `/contact`, `/join`,
   and `/join/apply` are code-backed routes that render their matching record;
   `/booking-requests` and `/school-bookings` are also code-backed routes (in the
@@ -635,7 +635,7 @@ menu.
   including `/privacy`, `/terms`, and `/faq`, are served by the dynamic catch-all
   route.
 - Admin-created pages can be hidden from the public site with the
-  **Hide**/**Publish** toggle in Admin > Website > Page Content (no permanent delete):
+  **Hide**/**Publish** toggle in Admin → Website → Page Content (no permanent delete):
   hidden pages drop out of the menu and return a 404 on the catch-all route.
   System pages (`home`, `404`) and the built-in starter pages above cannot be
   hidden. For most of them that is because code routes, the footer, and the
@@ -651,7 +651,7 @@ menu.
   admin-authored pages served by the catch-all are built once and then handed to
   every visitor from a cache, instead of being rebuilt from scratch on every
   visit. What this means in practice:
-  - **An edit appears immediately.** Saving in Admin > Website > Page Content clears the
+  - **An edit appears immediately.** Saving in Admin → Website → Page Content clears the
     cached copy, exactly as before. So do the Hide/Publish toggle, a theme or
     logo change, a site banner change, a module switch, a lodge capacity or
     bed-allocation change, and an Image Manager upload, delete or folder change.
@@ -687,7 +687,7 @@ menu.
     loses its address.** A page in that position is no longer advertised anywhere
     — the site menu drops it, and a Book Now button pointing at it reverts to the
     normal booking flow — so nothing links to a dead address, but nothing tells
-    you it is there either. Admin > Website > Page Content still lists it with its address,
+    you it is there either. Admin → Website → Page Content still lists it with its address,
     and this query names them outright:
 
     ```sql
@@ -705,7 +705,7 @@ menu.
     The list is `NON_WEBSITE_ROOT_SEGMENTS` in
     `src/lib/public-website-paths.ts`; read it there if you are on a later
     release, because it grows whenever the application claims a new top-level
-    address. Renaming the page in Admin > Website > Page Content is the whole fix — the
+    address. Renaming the page in Admin → Website → Page Content is the whole fix — the
     content, header and menu title come with it.
 
     **`booking-requests` and `school-bookings` are a different, tighter rule
@@ -771,7 +771,7 @@ menu.
   shows the joining fee plus the first year's subscription as one total per
   publicly listed membership type and age tier; it appears only while both the
   **Joining fees** and **Annual membership fees** toggles are on. Each defaults
-  hidden until its family is enabled in Admin > Website > Page Content — hut fees use the
+  hidden until its family is enabled in Admin → Website → Page Content — hut fees use the
   **Hut fees** toggle, joining fees the **Joining fees** toggle, and annual fees
   their own dedicated **Annual membership fees** double-opt-in (which also
   governs the `{{membership-types}}` alias); annual fees additionally require
@@ -799,7 +799,7 @@ menu.
   are resolved server-side
   from the current club/runtime settings (`{{hut-leader}}` renders the
   configured hut-leader **role label**, default `Hut Leader` — the role name,
-  never a specific person; who holds the role is managed under Admin > Lodge > Hut Leaders. `{{hut-leader-lower}}` renders its lower-cased form for mid-sentence
+  never a specific person; who holds the role is managed under Admin → Lodge → Hut Leaders. `{{hut-leader-lower}}` renders its lower-cased form for mid-sentence
   prose). The `dataHash`
   parameter is the Snow.nz widget hash. Photo token `path` parameters are
   normalised relative to
@@ -824,14 +824,14 @@ menu.
   image library. Those images are served publicly from `/api/images/[id]`; the
   picker can delete those database records, while branding files are managed by
   deployment/repository asset updates and filesystem images are managed through
-  Admin > Website > Image Manager.
+  Admin → Website → Image Manager.
 - Database-backed image-library uploads accept PNG, JPEG, GIF, WebP, AVIF, and
   SVG files up to 2MB. The server validates the stored content type from the
   file bytes rather than trusting the browser-declared type or filename. SVG is
   allowed only through the `/api/images/[id]` serving route, which adds
   `Content-Security-Policy` and `X-Content-Type-Options: nosniff` response
   headers.
-- Admin > Website > Image Manager uploads filesystem images into the shared
+- Admin → Website → Image Manager uploads filesystem images into the shared
   `public/images` tree/volume and serves them from `/api/images/uploaded/...`.
   Those uploads accept PNG, JPEG, GIF, WebP, and AVIF files up to 10MB per file.
   A single upload batch is capped at 25 files and an 80MB total request body; a
@@ -859,7 +859,7 @@ menu.
 ### Configurable "Book Now" button
 
 The public website header's **Book Now** button is configured on the same
-Admin > Website > Page Content panel (`PublicContentSettings`):
+Admin → Website → Page Content panel (`PublicContentSettings`):
 
 - **Show the button** — off hides it entirely (desktop and mobile). **Off
   everywhere since #2430.** A fresh install ships with it off (the column
@@ -899,7 +899,7 @@ Admin > Website > Page Content panel (`PublicContentSettings`):
 ## Website Site Content
 
 Shared public website chrome is database-backed (`SiteContent`) and edited in
-Admin > Website > Site Content. This is separate from `PageContent`: page records still
+Admin → Website → Site Content. This is separate from `PageContent`: page records still
 own per-page header/body content and menu entries, while site content owns
 reusable layout fragments that are not routable pages.
 
@@ -933,7 +933,7 @@ reusable layout fragments that are not routable pages.
 
 ## Website Site Banners
 
-Admin > Website > Site Banners manages site-wide notification banners stored as
+Admin → Website → Site Banners manages site-wide notification banners stored as
 `SiteBanner` records. Banners are plain text only and render above the public
 website, public-auth, and signed-in member headers while active and while the
 current New Zealand date-only value falls inside the inclusive display window.
@@ -953,7 +953,7 @@ current New Zealand date-only value falls inside the inclusive display window.
 
 Lodge opening, closing, and day-to-day instructions for hut leaders are
 database-backed (`LodgeInstruction`, one row per document) and edited in
-Admin > Lodge > Lodge Instructions. They are protected content, deliberately separate
+Admin → Lodge → Lodge Instructions. They are protected content, deliberately separate
 from `PageContent`: they never appear in the public menu or the dynamic
 public page route.
 
@@ -971,7 +971,7 @@ public page route.
 
 ## Lodge Settings
 
-Admin > Club settings > Setup includes lodge-wide settings stored in the singleton
+Admin → Club settings → Setup includes lodge-wide settings stored in the singleton
 `LodgeSettings` row:
 
 - Capacity: optional per-lodge maximum sleeping capacity. Leave blank to use the
@@ -998,7 +998,7 @@ how-to.
 
 ### 1. Open the Lodges page
 
-Multi-lodge is **core** — there is no module to enable (ADR-005). **Admin > Lodge > Lodges**
+Multi-lodge is **core** — there is no module to enable (ADR-005). **Admin → Lodge → Lodges**
 is always available; every club starts with one seeded lodge and
 adds more with **Add lodge** as needed. Adding a lodge does **not** by itself
 change anything members see — member-facing screens only gain a lodge dimension
@@ -1012,7 +1012,7 @@ code, and travel note (the door code and travel note are used in that lodge's
 confirmation and pre-arrival emails; the name and address are also public — the
 contact page and the `{{lodge-name}}` / `{{lodge-address}}` content tokens read
 them). The club's original lodge already exists as the seeded default lodge. For
-a single-lodge club, the same fields are editable under **Admin > Website > Club Identity >
+a single-lodge club, the same fields are editable under **Admin → Website → Club Identity →
 Lodge details** without opening the multi-lodge management UI.
 
 ### 3. Run the setup wizard
@@ -1042,7 +1042,7 @@ table in [`docs/CAPACITY_MODEL.md`](docs/CAPACITY_MODEL.md)):
 1. With the Bed Allocation module on and at least one active bed: the active
    bed count, capped by the lodge's capacity when that is lower.
 2. Otherwise, the lodge's own **capacity** on its `LodgeSettings` (set it on
-   Add lodge, in the setup wizard, on the lodge hub, or under Admin > Club settings > Setup).
+   Add lodge, in the setup wizard, on the lodge hub, or under Admin → Club settings → Setup).
 3. Otherwise **0**, for every lodge including the default. `club.json` is not
    read at runtime (#1982): the default lodge's capacity is copied into the
    database from the config bed total once, by the boot-time self-heal.
@@ -1066,7 +1066,7 @@ you can also manage a member's STAFF grants from their member page.
 A hut-leader assignment belongs to one lodge. A hut leader's PIN works only at
 that lodge's kiosk and surfaces only that lodge's roster, chore sign-off, and
 guest lists — it does nothing at another lodge's kiosk. Assign hut leaders per
-lodge in Admin > Lodge > Hut Leaders; each assignment carries its lodge, and PIN
+lodge in Admin → Lodge → Hut Leaders; each assignment carries its lodge, and PIN
 matching is scoped to the kiosk's bound lodge.
 
 ### 7. Per-lodge policy overrides ("replace, not merge")
@@ -1481,7 +1481,7 @@ Xero contact-group rules, and committee assignment are separate axes:
   date-only `applyFrom` changeover for mid-season moves between membership
   types.
 - Admin member detail pages show access roles separately from seasonal
-  membership type. The Admin > Members > Members list also shows the current seasonal
+  membership type. The Admin → Members → Members list also shows the current seasonal
   Membership Type beside Access. Changing the seasonal type requires a preview
   and admin reason; the preview counts future confirmed bookings, drafts,
   waitlist records, and subscription history before the save is audited.
@@ -1888,8 +1888,8 @@ fields are copied into postal fields before the member or application is saved.
 
 When the same person ends up with two member records (for example one from an old
 import and one from a new application, or a duplicated Book-on-Behalf contact), a
-**Full Admin** can merge them from **Admin > Members > Members > (open the record you want
-to keep) > "Merge a duplicate into this member"**. Only Full Admins see the
+**Full Admin** can merge them from **Admin → Members → Members → (open the record you want
+to keep) → "Merge a duplicate into this member"**. Only Full Admins see the
 action; scoped admins cannot merge.
 
 - **Who is kept.** The record you open is the **master** and survives. You pick
@@ -2052,7 +2052,7 @@ Full operator walkthrough: [`docs/guides/environment-role.md`](docs/guides/envir
 
 ## Module Controls And Admin Modules
 
-Optional modules are activated from Admin > Club settings > Modules and stored in the
+Optional modules are activated from Admin → Club settings → Modules and stored in the
 `ClubModuleSettings` database table. There are no module `FEATURE_*`
 environment variables. Admin Modules do not store secrets, tokens, tenant ids,
 bank account details, or provider credentials; Stripe, Xero, email, cron, and
@@ -2145,7 +2145,7 @@ database table as booleans only.
 
 ## Login And Security (Password Policy)
 
-Admin > Club settings > Login & Security (`/admin/settings/security`) sets the club-wide password
+Admin → Club settings → Login & Security (`/admin/settings/security`) sets the club-wide password
 complexity policy, stored in the `LoginSecuritySetting` singleton (one row,
 `id = "default"`). The page is gated by the `support` admin permission area
 (view to read, edit to change), and every save is written to the audit log under
@@ -2432,7 +2432,7 @@ invalid app, email, or recovery-code attempts lock the two-factor challenge for
 **Stripe credentials are DB-only (#2082).** The Stripe secret key, publishable
 key, and webhook signing secret live **only** in the encrypted
 `IntegrationCredential` store and are captured in-app through the **guided setup
-wizard at Admin > Club settings > Integrations > Stripe** (Full Admin only) — it links you to the
+wizard at Admin → Club settings → Stripe Setup** (Full Admin only) — it links you to the
 Stripe API-keys page (use test mode while you set up), captures the keys
 write-only, verifies the connection by reading your Stripe account and showing
 its display name (the right-account confirmation), and walks you through the
@@ -2628,7 +2628,7 @@ It reads three existing variables:
 **Xero credentials are DB-only (#2079).** The Xero OAuth client id/secret, the
 webhook signing key, and the connection's tokens live **only** in the encrypted
 `IntegrationCredential` store and are captured in-app through the **guided setup
-wizard at Admin > Finance > Xero Setup** (#2080; Full Admin only) — it walks you through
+wizard at Admin → Finance → Xero Setup** (#2080; Full Admin only) — it walks you through
 creating the Xero app with copy-paste-exact values, entering the credentials, and
 the OAuth connect, then confirms the connected organisation name. The redirect
 URI is **derived from `NEXTAUTH_URL`** (`{origin}/api/admin/xero/callback`) and
@@ -2765,7 +2765,7 @@ unconfirmed until the owner's sandbox capture, `docs/TESTING.md`). The app
 asks for it since #4997. Add it to the Xero developer app's allowed scopes
 before deploying: Xero is expected to refuse a connect that asks for a scope
 the app is not allowed (also unconfirmed).
-A connection made before keeps its old grant, and **Admin > Club settings > Setup**'s
+A connection made before keeps its old grant, and **Admin → Club settings → Setup**'s
 Operational Xero step says "Reconnect Xero" until it is reconnected.
 
 Before reconnecting, update the Xero developer app allowed scopes to include the
@@ -2804,7 +2804,7 @@ read `MemberAccessRole` rows.
 | `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`       | The whole budget for setting up a mail connection, in milliseconds (#5407): the DNS lookup, the TCP connect, the server's greeting and the STARTTLS upgrade together. Default `30000` (the mail library's own is two minutes); accepted `1000` to `600000`. Applies to every provider (AWS SES is reached through its SMTP endpoint). A value outside the range, or not a whole number, is ignored with a warning in the setup readiness checks and the default is used, so a mistyped timeout never stops the club's mail. |
 | `EMAIL_SMTP_GREETING_TIMEOUT_MS`         | A cap on waiting for the server's greeting (and for the STARTTLS upgrade) inside the setup budget above, in milliseconds. Default `30000`, equal to the setup budget and to the mail library's own, so it changes nothing unless set lower; accepted `1000` to `600000`; same fallback. Each of those waits gets the smaller of this cap and what is left of the setup budget, so the cap only matters when it is lower than `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`. A value you set above it has no effect, and the setup readiness checks warn about it; lowering only the connection timeout needs no greeting change. |
 | `EMAIL_SMTP_SOCKET_TIMEOUT_MS`           | How long an open mail connection may sit idle waiting for the server, in milliseconds. Default `120000` (the library's own is ten minutes); accepted `1000` to `600000`; same fallback. Together these keep a stuck send well inside the hour the recovery of a lost booking-bumped notice assumes. A socket timeout after the message body has been sent but before the server's final reply marks the send failed, and the email retry sends it again (for a message whose body is kept for retry), as with any transport error after sending, so the recipient can get it twice. |
-| `EMAIL_FROM`                             | Envelope / Return-Path sender address (bootstrap; must be a provider-verified SES address in production). The ONLY email-identity env var besides transport secrets — from display name, support address, and contact-form recipient are admin-managed DB-first (Admin > Messages & email > Email Messages). |
+| `EMAIL_FROM`                             | Envelope / Return-Path sender address (bootstrap; must be a provider-verified SES address in production). The ONLY email-identity env var besides transport secrets — from display name, support address, and contact-form recipient are admin-managed DB-first (Admin → Messages & email → Email Messages). |
 | `SES_SNS_TOPIC_ARN`                      | SNS topic ARN for SES bounce/complaint webhooks (required for full SES feedback handling when `USE_AWS_SES=true`).                                           |
 | `SES_SNS_ALLOW_UNSAFE_MISSING_TOPIC_ARN` | Local/dev escape hatch only; never enable for deployed SES feedback ingestion.                                                                               |
 | `SES_SNS_ALLOW_SIGNATURE_V1`             | Temporarily permit legacy SNS SignatureVersion 1 (SHA1). Default rejects v1; enable SignatureVersion 2 on the SNS topic and leave this unset in production.   |
@@ -2965,7 +2965,7 @@ needs outbound HTTPS to the provider's token endpoint
 | `ADDY_API_KEY`    | Addy API key for server-side address search.    |
 | `ADDY_API_SECRET` | Addy API secret for server-side address search. |
 
-Address autocomplete is also controlled by Admin > Club settings > Modules and defaults off.
+Address autocomplete is also controlled by Admin → Club settings → Modules and defaults off.
 The server-side `/api/address-autocomplete/**` proxy is unavailable while the
 module is disabled, before any Addy call can run. If the module is enabled but
 either Addy credential is missing, Admin Setup reports the module as blocked.
@@ -3021,7 +3021,7 @@ credentials remain build-time settings.
 | Variable                              | Description                                                                 |
 | ------------------------------------- | --------------------------------------------------------------------------- |
 | `CRON_ENABLED`                        | Enables scheduled jobs in a runtime. Blue/green web slots set this `false`. |
-| `CRON_LEADER_RUNTIME_STATUS_URL`      | Optional internal URL Admin > Help & system > System Health uses to query the cron leader's runtime status (Compose defaults to the `app` service). |
+| `CRON_LEADER_RUNTIME_STATUS_URL`      | Optional internal URL Admin → Help & system → System Health uses to query the cron leader's runtime status (Compose defaults to the `app` service). |
 | `WAITLIST_OFFER_HOURS`                | Waitlist offer expiry window; defaults to 48 hours.                         |
 | `GROUP_SETTLEMENT_REAP_HOURS`         | Stale organiser-pays group settlement window; defaults to 48 hours (clamped to the group's check-in, 2-hour floor). |
 | `GROUP_CANCEL_RESUME_GRACE_MINUTES`   | Grace before the group-settlement-reaper resumes a crash-interrupted organiser-cancel cleanup (#1236); defaults to 15 minutes. |

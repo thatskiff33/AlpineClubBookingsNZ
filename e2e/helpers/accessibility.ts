@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { accessibilityAllowlist } from "./accessibility-allowlist";
+import { TOAST_SELECTOR } from "./toast-selector";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -56,15 +57,54 @@ async function settleTitle(page: Page) {
     .catch(() => undefined);
 }
 
+// settleAnimations sees only what is moving when it looks. A toast runs on its
+// own clock: it can start to fade in (the response it reports lands) or out
+// (its four seconds end, or a newer toast covers it) after that look, while axe
+// is measuring, and axe then reports its text at the half-faded colours. No
+// wait before the scan can close that gap, so while an audit runs toasts follow
+// the rule sonner itself ships for `prefers-reduced-motion`: an arriving toast
+// shows its settled colours at once and is audited, and a leaving or covered
+// one is invisible at once, which axe skips. Sonner unmounts a toast on a
+// timer, not on `transitionend`, so its lifetime is unchanged; that is why
+// this is safe for toasts and is not applied to the rest of the page. A
+// constructed sheet adds no element, so nothing a journey selects or counts
+// can see it.
+const TOASTS_HOLD_STILL =
+  `${TOAST_SELECTOR}, ${TOAST_SELECTOR} > * { transition: none !important; animation: none !important; }`;
+async function holdToastsStill(page: Page) {
+  const sheet = await page.evaluateHandle((css) => {
+    const held = new CSSStyleSheet();
+    held.replaceSync(css);
+    document.adoptedStyleSheets.push(held);
+    return held;
+  }, TOASTS_HOLD_STILL);
+  return async () => {
+    // A navigation during the audit took the sheet away with its document.
+    await sheet.evaluate((held) => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((current) => current !== held);
+    }).catch(() => undefined);
+    await sheet.dispose().catch(() => undefined);
+  };
+}
+
+async function analyzeSettledPage(page: Page) {
+  const releaseToasts = await holdToastsStill(page);
+  try {
+    await settleAnimations(page);
+    return await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .analyze();
+  } finally {
+    await releaseToasts();
+  }
+}
+
 async function scanPage(page: Page) {
   const url = page.url();
   try {
     await page.waitForLoadState("domcontentloaded");
     await settleTitle(page);
-    await settleAnimations(page);
-    const result = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
-      .analyze();
+    const result = await analyzeSettledPage(page);
     const pathname = new URL(url).pathname;
     const violations = result.violations.filter((violation) =>
       (violation.impact === "serious" || violation.impact === "critical") &&
