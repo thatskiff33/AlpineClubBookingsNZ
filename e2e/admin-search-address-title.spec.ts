@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./helpers/accessibility";
 import { adminHref, adminUrlPattern } from "./helpers/admin-url";
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
+import type { BookingRequestPendingCounts } from "@/lib/admin-booking-request-pending-counts";
 import {
   BOOKING_REQUEST_PENDING_COUNTS_PATH,
   buildBookingRequestsHref,
@@ -131,16 +132,21 @@ const COUNTS_WITH_WORK_ON_CHANGES_ONLY = {
   lockedPeriodChangeRequests: 1,
   policyExceptionRequests: 0,
   publicBookingRequests: 0,
-};
+} satisfies BookingRequestPendingCounts;
+
+/** An address as the router writes it: path and query, no origin. */
+function pathAndSearch(href: string) {
+  const url = new URL(href);
+  return `${url.pathname}${url.search}`;
+}
 
 test("Booking Requests blanks its page title when a bare link selects a tab (ALP-903, until fixed)", async ({
   page,
 }, testInfo) => {
-  // Reproduced on Next 16.5.0: five runs of five, every run blank after the
-  // `tab=approvals` move, four of five after the `tab=changes` move too
-  // (docs/E2E_PLAYWRIGHT.md, flake invariant 9). The last assertion states
-  // that defect rather than `test.fail` marking the test, so any other failure
-  // (the page, a step, the teardown audit) still fails the suite.
+  // What the probe has shown, and on which runs, is recorded once, in flake
+  // invariant 9 of docs/E2E_PLAYWRIGHT.md. The last assertion states the
+  // defect rather than `test.fail` marking the test, so any other failure (the
+  // page, a step, the teardown audit) still fails the suite.
   await recordTitle(page);
 
   await test.step("the recorder reports a title that is gone for less than a frame", async () => {
@@ -182,12 +188,21 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
   const countsHeld = new Promise<void>((resolve) => {
     releaseCounts = resolve;
   });
+  // Resolved by the route handler itself, so the spec knows the read is held
+  // without racing the handler against the address change.
+  let countsRequested!: () => void;
+  const firstCountsRead = new Promise<void>((resolve) => {
+    countsRequested = resolve;
+  });
   let countsReads = 0;
   await page.route(
     (url) => url.pathname === BOOKING_REQUEST_PENDING_COUNTS_PATH,
     async (route) => {
       countsReads += 1;
-      if (countsReads === 1) await countsHeld;
+      if (countsReads === 1) {
+        countsRequested();
+        await countsHeld;
+      }
       await route.fulfill({ json: COUNTS_WITH_WORK_ON_CHANGES_ONLY });
     },
   );
@@ -197,9 +212,11 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
   const softNavigations: Array<Promise<unknown>> = [];
   page.on("request", (request) => {
     if (request.headers()["rsc"] !== "1") return;
-    softNavigations.push(
-      request.response().then((response) => response?.finished()),
-    );
+    // Caught at once, so a request that fails before the step awaits it
+    // cannot surface as an unhandled rejection; the await below still sees it.
+    const delivered = request.response().then((response) => response?.finished());
+    delivered.catch(() => undefined);
+    softNavigations.push(delivered);
   });
 
   await test.step("first move: the Approvals panel names its tab in the address", async () => {
@@ -209,7 +226,8 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
     await expect(
       page.getByRole("tab", { name: /^Approvals/, selected: true }),
     ).toBeVisible();
-    expect(countsReads, "the counts read is still held").toBe(1);
+    await firstCountsRead;
+    expect(countsReads, "only the held counts read has been made").toBe(1);
   });
 
   await test.step("second move: the counts arrive and the page selects the tab with work", async () => {
@@ -250,11 +268,17 @@ test("Booking Requests blanks its page title when a bare link selects a tab (ALP
   ).toBeVisible();
   await expect(page).toHaveTitle(/\S/);
 
-  // The defect under test, as the product behaves today. The fix that keeps the
-  // title makes this fail: then assert `expect(record.blanks).toEqual([])`,
-  // rename the test and update flake invariant 9.
+  // The defect under test, as the product behaves today: the title is blank at
+  // the address the first move wrote. Only a blank there counts, so a blank at
+  // the bare address (hydration, streamed metadata) cannot keep this green once
+  // the router's blank is gone. The second move's blank is in the attachment;
+  // it is not asserted because it does not happen on every run.
+  //
+  // The fix that keeps the title makes this fail. Then replace it with the
+  // exact check `expect(record.blanks).toEqual([])` (no blank anywhere, the
+  // bare address included), rename the test and update flake invariant 9.
   expect(
-    record.blanks.length,
-    "ALP-903: the page title is expected to go blank while the page rewrites its own address; if it no longer does, flip this assertion",
-  ).toBeGreaterThan(0);
+    record.blanks.filter((blank) => pathAndSearch(blank.href) === approvalsHref),
+    "ALP-903: the page title is expected to go blank at `?tab=approvals` as the page rewrites its own address; if it no longer does, flip this assertion",
+  ).not.toEqual([]);
 });
