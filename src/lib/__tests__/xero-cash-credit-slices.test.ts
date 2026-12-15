@@ -189,7 +189,7 @@ describe("a draw while cents are on their way back (#5204)", () => {
 describe("planning after a cancel restored credit on a captured booking (#5204)", () => {
   const tx = (slices: Row[], restore: { id: string } | null, restoredCents = 0) => ({
     memberCreditCashAllocation: { findMany: vi.fn(async () => slices) },
-    memberCredit: { findUnique: vi.fn(async () => restore) },
+    memberCredit: { findFirst: vi.fn(async () => restore) },
     memberCreditCashReturn: { aggregate: vi.fn(async () => ({ _sum: { amountCents: restoredCents } })) },
   }) as unknown as Prisma.TransactionClient;
 
@@ -245,7 +245,7 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     noteAllocations: [], cashSlices: [{ memberCreditId: "lot_1", xeroCashCreditId: "doc_1", amountCents: 6_000 }], mintSlices: [], mintTotalCents: 0, coveredCents: 6_000, ...overrides,
   });
   /** The rows the hand-back reads, its slice held at 60.00, and the return operation it queues. */
-  const ledger = (restore: { id: string } | null, memberCredit: Record<string, unknown> = { findUnique: vi.fn(async () => restore) }) => {
+  const ledger = (restore: { id: string } | null, memberCredit: Record<string, unknown> = { findFirst: vi.fn(async () => restore) }) => {
     const slices = [row({ heldCents: 6_000, xeroAllocationId: null })];
     const db = {
       memberCredit,
@@ -295,7 +295,7 @@ describe("the hand-back a cancel before the first plan could not make (#5204)", 
     await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [restoreLot], plan({ cashSlices: [] }))).resolves.toBe(0);
     // A restore whose credit another booking has used since has nothing free to hand back.
     await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [], plan())).resolves.toBe(0);
-    expect(restored.db.memberCredit.findUnique).toHaveBeenCalledTimes(1);
+    expect(restored.db.memberCredit.findFirst).toHaveBeenCalledTimes(1);
     const none = ledger(null);
     await expect(handBackRestoreAheadOfFirstPlan(none.tx, "b1", false, [restoreLot], plan())).resolves.toBe(0);
     expect(restored.slices[0]!.returningCents + none.slices[0]!.returningCents).toBe(0);

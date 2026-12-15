@@ -17,7 +17,7 @@ import { decideUnprovenUnrefund } from "./unproven-unrefund";
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
-import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
+import { buildBookingAppliedCreditDescription, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
@@ -802,17 +802,24 @@ export async function repairAccountCreditAllocationBusinessState(
       }
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
       // #3792 (INV-PAY-019): a cancelled booking whose applied credit was
-      // already given back has a restore row (`restoredFromBookingId`, written
-      // only by restoreCreditFromBooking, on every cancel path). Its member
+      // already given back has a restore row (written only by
+      // restoreCreditFromBooking, on every cancel path; recognised by
+      // `cancellationCreditRestoreWhere`, so a restore written before the
+      // 8 Jul 2026 marker counts too - Sekreton ALP-916). Its member
       // ledger is settled: a provider allocation change must neither credit
       // the member again (paid twice) nor debit them (charged for a cancelled
       // stay). Every BOOKING_APPLIED amount write below is refused for it and
       // an operator is alerted instead. A live booking has no restore row, so
       // a genuine Xero change still reaches the member's ledger.
-      const restoredFromThisBooking = await tx.memberCredit.findUnique({
-        where: { restoredFromBookingId: payment.bookingId },
+      // Normally one row; a reinstated and re-cancelled booking can carry a
+      // pre-marker restore and a marked one, so the alert reports their sum.
+      const restoreRows = await tx.memberCredit.findMany({
+        where: cancellationCreditRestoreWhere(payment.bookingId),
         select: { amountCents: true },
       });
+      const restoredFromThisBooking = restoreRows.length === 0
+        ? null
+        : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
 
       const existingAppliedCredits = await tx.memberCredit.findMany({
         where: {

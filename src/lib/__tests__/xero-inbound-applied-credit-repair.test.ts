@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cancellationRestoreRow, memberCreditReads } from "./support/cancellation-restore-rows";
+import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
 const h = vi.hoisted(() => {
   const memberCreditFindMany = vi.fn();
@@ -8,8 +9,11 @@ const h = vi.hoisted(() => {
   const memberCreditUpdate = vi.fn();
   const memberCreditUpdateMany = vi.fn();
   const memberCreditAggregate = vi.fn();
-  // #3792: the restore-row read of the sync guard.
-  const memberCreditFindUnique = vi.fn();
+  // #3792: the restore-row read of the sync guard, a `findMany` on
+  // `cancellationCreditRestoreWhere` (ALP-916), routed here by its shape.
+  const memberCreditFindRestores = vi.fn();
+  const isRestoreRead = (args: { where?: { OR?: Array<Record<string, unknown>> } }) =>
+    args?.where?.OR?.some((branch) => "restoredFromBookingId" in branch) ?? false;
   const allocationAggregate = vi.fn();
   // #5204: the booking's overpayment slices, and the cents a cancel's restore handed back from them.
   const cashSliceFindMany = vi.fn();
@@ -28,12 +32,11 @@ const h = vi.hoisted(() => {
   const createAuditLog = vi.fn();
   const tx = {
     memberCredit: {
-      findMany: memberCreditFindMany,
+      findMany: vi.fn((args) => (isRestoreRead(args) ? memberCreditFindRestores(args) : memberCreditFindMany(args))),
       create: memberCreditCreate,
       update: memberCreditUpdate,
       updateMany: memberCreditUpdateMany,
       aggregate: memberCreditAggregate,
-      findUnique: memberCreditFindUnique,
     },
     memberCreditNoteAllocation: { aggregate: allocationAggregate },
     memberCreditCashAllocation: { findMany: cashSliceFindMany },
@@ -56,7 +59,7 @@ const h = vi.hoisted(() => {
     memberCreditUpdate,
     memberCreditUpdateMany,
     memberCreditAggregate,
-    memberCreditFindUnique,
+    memberCreditFindRestores,
     allocationAggregate,
     cashSliceFindMany,
     cashReturnAggregate,
@@ -127,7 +130,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     h.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 3000 });
     h.memberCreditCreate.mockResolvedValue({});
     h.repairPrecise.mockResolvedValue(0);
-    h.memberCreditFindUnique.mockResolvedValue(null);
+    h.memberCreditFindRestores.mockResolvedValue([]);
     h.auditLogFindFirst.mockResolvedValue(null);
     h.createAuditLog.mockResolvedValue(undefined);
     h.cashSliceFindMany.mockResolvedValue([]);
@@ -259,8 +262,8 @@ describe("provider-aware inbound applied-credit repair", () => {
     });
     // #3792: a live booking has no restore row, so the de-allocation still
     // credits the member and nothing is alerted.
-    expect(h.memberCreditFindUnique).toHaveBeenCalledWith({
-      where: { restoredFromBookingId: "booking-1" },
+    expect(h.memberCreditFindRestores).toHaveBeenCalledWith({
+      where: cancellationCreditRestoreWhere("booking-1"),
       select: { amountCents: true },
     });
     expect(h.notifyXeroSyncError).not.toHaveBeenCalled();
@@ -279,7 +282,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
       .mockResolvedValue({ _sum: { amountCents: -3000 } });
-    h.memberCreditFindUnique.mockResolvedValue({ amountCents: 3000 });
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 3000 }]);
 
     const result = await repairAccountCreditAllocationBusinessState("cn-1", []);
 
@@ -319,7 +322,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
       .mockResolvedValue({ _sum: { amountCents: -3000 } });
     // A 50% cancellation tier restored $15 of the $30 applied.
-    h.memberCreditFindUnique.mockResolvedValue({ amountCents: 1500 });
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 1500 }]);
 
     await repairAccountCreditAllocationBusinessState("cn-1", []);
 
@@ -344,7 +347,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
       .mockResolvedValue({ _sum: { amountCents: -3000 } });
-    h.memberCreditFindUnique.mockResolvedValue({ amountCents: 3000 });
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 3000 }]);
 
     const result = await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }]);
 
@@ -366,7 +369,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     h.memberCreditFindMany.mockResolvedValue([]);
     h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
     h.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: -3000 } });
-    h.memberCreditFindUnique.mockResolvedValue({ amountCents: 3000 });
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 3000 }]);
 
     await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 3000 }]);
 
@@ -382,7 +385,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
       .mockResolvedValueOnce({ _sum: { amountCents: -3000 } })
       .mockResolvedValue({ _sum: { amountCents: -3000 } });
-    h.memberCreditFindUnique.mockResolvedValue({ amountCents: 3000 });
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 3000 }]);
     h.auditLogFindFirst.mockResolvedValue({ id: "audit-1" });
 
     await repairAccountCreditAllocationBusinessState("cn-1", []);
@@ -400,8 +403,8 @@ describe("provider-aware inbound applied-credit repair", () => {
 
     await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }]);
 
-    expect(h.memberCreditFindUnique).toHaveBeenCalledWith({
-      where: { restoredFromBookingId: "booking-1" },
+    expect(h.memberCreditFindRestores).toHaveBeenCalledWith({
+      where: cancellationCreditRestoreWhere("booking-1"),
       select: { amountCents: true },
     });
     expect(h.notifyXeroSyncError).not.toHaveBeenCalled();
@@ -431,7 +434,7 @@ describe("provider-aware inbound applied-credit repair", () => {
     const withUnmarkedRestore = (applied: Array<Record<string, unknown>> = [appliedRow]) => {
       const reads = memberCreditReads([...applied, cancellationRestoreRow({ bookingId: "booking-1", marked: false })]);
       h.memberCreditFindMany.mockImplementation(reads.findMany);
-      h.memberCreditFindUnique.mockImplementation(reads.findUnique);
+      h.memberCreditFindRestores.mockImplementation(reads.findMany);
     };
 
     it("refuses to credit a de-allocation, and alerts an operator", async () => {
