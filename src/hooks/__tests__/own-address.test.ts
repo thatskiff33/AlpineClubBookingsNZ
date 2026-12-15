@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+
+import { beforeEach, describe, expect, it } from "vitest";
+import { replaceOwnSearch, searchOf } from "@/hooks/own-address";
+import { ownAddressWrites, startAt } from "@/test/own-address";
+
+beforeEach(() => {
+  startAt("/admin/payments");
+});
+
+describe("replaceOwnSearch", () => {
+  it("writes the query onto the browser's own path, keeping the hash and history state", () => {
+    startAt("/finance/payments#row-3");
+    window.history.replaceState({ __NA: true, kept: 1 }, "", window.location.href);
+    const writes = ownAddressWrites();
+    replaceOwnSearch(new URLSearchParams({ status: "SUCCEEDED", page: "2" }));
+    expect(window.location.pathname).toBe("/finance/payments");
+    expect(window.location.search).toBe("?status=SUCCEEDED&page=2");
+    expect(window.location.hash).toBe("#row-3");
+    expect(window.history.state).toEqual({ __NA: true, kept: 1 });
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not add a history entry, so Back leaves the page as before", () => {
+    const before = window.history.length;
+    replaceOwnSearch("tab=changes");
+    expect(window.history.length).toBe(before);
+  });
+
+  it("drops the `?` when the query is empty", () => {
+    startAt("/admin/payments?page=2");
+    replaceOwnSearch("");
+    expect(window.location.href).toBe(`${window.location.origin}/admin/payments`);
+  });
+
+  it.each([
+    ["the same query", "/admin/payments?tab=a&page=2", "tab=a&page=2"],
+    ["the same query, encoded differently", "/admin/payments?q=a%20b", "q=a+b"],
+    ["no query", "/admin/payments", new URLSearchParams()],
+  ])("writes nothing when the address already has %s", (_label, href, params) => {
+    startAt(href);
+    const writes = ownAddressWrites();
+    replaceOwnSearch(params);
+    expect(writes.spy).not.toHaveBeenCalled();
+  });
+
+  it("writes the same parameters in another order, as the caller's order is the address", () => {
+    startAt("/admin/payments?page=2&tab=a");
+    const writes = ownAddressWrites();
+    replaceOwnSearch("tab=a&page=2");
+    expect(writes.addresses()).toEqual(["/admin/payments?tab=a&page=2"]);
+  });
+});
+
+describe("searchOf", () => {
+  it.each([
+    ["/admin/payments", ""],
+    ["/admin/payments?", ""],
+    ["/admin/payments?b=1&a=2", "b=1&a=2"],
+    ["/admin/payments?q=a%20b#top", "q=a+b"],
+    ["?tab=x", "tab=x"],
+  ])("reads the query of %s", (href, expected) => {
+    expect(searchOf(href)).toBe(expected);
+  });
+});

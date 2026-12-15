@@ -4,16 +4,12 @@ import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
+import { ownAddressWrites, startAt } from "@/test/own-address";
 
-// One router for every render, as Next's is.
-const navigation = vi.hoisted(() => {
-  const replace = vi.fn();
-  return { pathname: "/", search: "", replace, router: { replace } };
-});
+// Next keeps `useSearchParams` in step with the browser's address, including
+// after a native `replaceState` (src/hooks/own-address.ts).
 vi.mock("next/navigation", () => ({
-  useRouter: () => navigation.router,
-  usePathname: () => navigation.pathname,
-  useSearchParams: () => new URLSearchParams(navigation.search),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 function Harness({ target }: { target: string }) {
@@ -24,51 +20,54 @@ function Harness({ target }: { target: string }) {
 const PAYMENTS = adminHref("payments");
 
 beforeEach(() => {
-  navigation.replace.mockReset();
-  navigation.pathname = PAYMENTS;
-  navigation.search = "";
+  startAt(PAYMENTS);
 });
 
-// #5295: a replace to the address already shown is still a soft navigation,
-// which drops the page's <title> until the server streams it back (#5155).
+// #5295: writing the address already shown used to be a soft navigation,
+// which dropped the page's <title> until the server streamed it back (#5155).
 describe("useAdminListUrlSync", () => {
   it.each([
-    ["with no query", "", PAYMENTS],
-    ["with a query", "status=SUCCEEDED&page=2", `${PAYMENTS}?status=SUCCEEDED&page=2`],
-  ])("replaces nothing when the address shown is already the target, %s", (_label, search, target) => {
-    navigation.search = search;
+    ["with no query", PAYMENTS, PAYMENTS],
+    ["with a query", `${PAYMENTS}?status=SUCCEEDED&page=2`, `${PAYMENTS}?status=SUCCEEDED&page=2`],
+  ])("writes nothing when the address shown is already the target, %s", (_label, shown, target) => {
+    startAt(shown);
+    const writes = ownAddressWrites();
     render(<Harness target={target} />);
-    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(writes.spy).not.toHaveBeenCalled();
   });
 
   // The Finance pages have moved into a hub: whichever of the two addresses the
-  // browser shows, it is the page's own, and the target is in served form.
+  // browser shows, it is the page's own, and it keeps that path.
   it.each([
     ["the old address", getAdminPage("payments").oldPath],
     ["the hub address", getAdminPage("payments").hubPath],
-  ])("treats %s as already there", (_label, pathname) => {
+  ])("treats %s as already there, and keeps its path when the query changes", (_label, pathname) => {
     expect(getAdminPage("payments").moved).toBe(true);
-    navigation.pathname = pathname;
-    render(<Harness target={PAYMENTS} />);
-    expect(navigation.replace).not.toHaveBeenCalled();
-  });
-
-  it("replaces once to a different target, and again when the target changes", () => {
-    const view = render(<Harness target={`${PAYMENTS}?page=2`} />);
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
-    expect(navigation.replace).toHaveBeenLastCalledWith(`${PAYMENTS}?page=2`, { scroll: false });
+    startAt(pathname);
+    const writes = ownAddressWrites();
+    const view = render(<Harness target={PAYMENTS} />);
+    expect(writes.spy).not.toHaveBeenCalled();
 
     view.rerender(<Harness target={`${PAYMENTS}?page=2`} />);
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
+    expect(writes.addresses()).toEqual([`${pathname}?page=2`]);
+  });
+
+  it("writes once to a different target, and again when the target changes", () => {
+    const writes = ownAddressWrites();
+    const view = render(<Harness target={`${PAYMENTS}?page=2`} />);
+    expect(writes.addresses()).toEqual([`${PAYMENTS}?page=2`]);
+
+    view.rerender(<Harness target={`${PAYMENTS}?page=2`} />);
+    expect(writes.spy).toHaveBeenCalledTimes(1);
 
     view.rerender(<Harness target={`${PAYMENTS}?page=3`} />);
-    expect(navigation.replace).toHaveBeenCalledTimes(2);
-    expect(navigation.replace).toHaveBeenLastCalledWith(`${PAYMENTS}?page=3`, { scroll: false });
+    expect(writes.addresses()).toEqual([`${PAYMENTS}?page=2`, `${PAYMENTS}?page=3`]);
   });
 
   it("rewrites the same query in another order to the target's order, once", () => {
-    navigation.search = "page=2&status=SUCCEEDED";
+    startAt(`${PAYMENTS}?page=2&status=SUCCEEDED`);
+    const writes = ownAddressWrites();
     render(<Harness target={`${PAYMENTS}?status=SUCCEEDED&page=2`} />);
-    expect(navigation.replace).toHaveBeenCalledTimes(1);
+    expect(writes.addresses()).toEqual([`${PAYMENTS}?status=SUCCEEDED&page=2`]);
   });
 });
