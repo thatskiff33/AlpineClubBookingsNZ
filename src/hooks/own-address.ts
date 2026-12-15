@@ -28,36 +28,44 @@ export function replaceOwnSearch(params: URLSearchParams | string): void {
   // page's first effects run before it (children first), so a list writing its
   // defaults on mount (Payments' date range) would reach the browser's own
   // `replaceState`: the router would not hear of it. Every effect of one commit
-  // runs before a microtask, so by then the patch is in place.
-  if (routerHearsHistory()) writeOwnSearch(query);
-  else queueMicrotask(() => writeOwnSearch(query));
+  // runs before a microtask, so by then the patch is in place. Always deferred:
+  // whether Next has patched cannot be told from the function, as another
+  // wrapper (Sentry's history breadcrumbs) may sit there first.
+  queueMicrotask(() => writeOwnSearch(query));
 }
 
 function writeOwnSearch(query: string): void {
   const { pathname, search, hash } = window.location;
   if (new URLSearchParams(search).toString() === query) return;
-  // Unpatched still (no Next router): keep the state whole, markers included,
-  // so the entry stays one Next can restore on Back or Forward.
-  const state = routerHearsHistory() ? stateForRouter() : window.history.state;
-  window.history.replaceState(state, "", `${pathname}${query ? `?${query}` : ""}${hash}`);
+  const url = `${pathname}${query ? `?${query}` : ""}${hash}`;
+  const state: unknown = window.history.state;
+  if (!carriesRouterMarker(state)) {
+    // No Next router state on this entry: keep whatever state there is.
+    window.history.replaceState(state, "", url);
+    return;
+  }
+  window.history.replaceState(withoutRouterMarkers(state), "", url);
+  // Next's patch copies its markers back as it tells the router. If nothing
+  // did, no router is listening: put them back, so Back and Forward still
+  // restore this entry rather than reload the page.
+  if (!carriesRouterMarker(window.history.state)) window.history.replaceState(state, "", url);
 }
 
-/** Whether something (Next's router) has patched `history.replaceState`. */
-function routerHearsHistory(): boolean {
-  return window.history.replaceState !== History.prototype.replaceState;
+function carriesRouterMarker(state: unknown): state is Record<string, unknown> {
+  if (state === null || typeof state !== "object") return false;
+  const marked = state as Record<string, unknown>;
+  return Boolean(marked.__NA || marked._N);
 }
 
 /**
- * The current entry's history state without the router's own markers. Next's
- * patched `replaceState` treats state carrying `__NA` (or the old router's
- * `_N`) as its own write and passes it straight through, so `usePathname` and
+ * The history state without the router's own markers. Next's patched
+ * `replaceState` treats state carrying `__NA` (or the old router's `_N`) as its
+ * own write and passes it straight through, so `usePathname` and
  * `useSearchParams` would never hear of the new address. Without them, it
  * copies its markers and tree back in itself (`copyNextJsInternalHistoryState`)
  * and tells the router; any other state is kept.
  */
-function stateForRouter(): Record<string, unknown> | null {
-  const state: unknown = window.history.state;
-  if (state === null || typeof state !== "object") return null;
+function withoutRouterMarkers(state: Record<string, unknown>): Record<string, unknown> {
   const rest: Record<string, unknown> = { ...state };
   delete rest.__NA;
   delete rest._N;

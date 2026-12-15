@@ -25,14 +25,26 @@ function followHistory(): void {
   for (const method of ["replaceState", "pushState"] as const) {
     const original = history[method].bind(history);
     // As Next's patch does: state carrying the router's own marker is taken
-    // for the router's write and not reported back to it.
-    history[method] = (...args: Parameters<History["replaceState"]>) => {
-      const [data] = args;
-      original(...args);
-      if (data?.__NA || data?._N) return;
+    // for the router's write and not reported back to it; any other state gets
+    // the current entry's marker and tree copied in, and the router is told.
+    history[method] = (data: unknown, unused: string, url?: string | URL | null) => {
+      const marked = data as Record<string, unknown> | null | undefined;
+      if (marked?.__NA || marked?._N) return original(data, unused, url);
+      original(withRouterState(marked), unused, url);
       listeners.forEach((listener) => listener());
     };
   }
+}
+
+/** Next's `copyNextJsInternalHistoryState`, into a copy so a spy's recorded call stays as made. */
+function withRouterState(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...(data ?? {}) };
+  const current = window.history.state as Record<string, unknown> | null;
+  if (current?.__NA) copy.__NA = current.__NA;
+  if (current?.__PRIVATE_NEXTJS_INTERNALS_TREE) {
+    copy.__PRIVATE_NEXTJS_INTERNALS_TREE = current.__PRIVATE_NEXTJS_INTERNALS_TREE;
+  }
+  return copy;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -91,4 +103,13 @@ export function ownAddressWrites(): {
       return `${parsed.pathname}${parsed.search}`;
     });
   return { spy, pushes, addresses, last: () => addresses().at(-1) };
+}
+
+/**
+ * Resolves once a `replaceOwnSearch` called before it has written: the writer
+ * always waits one microtask (src/hooks/own-address.ts). Await it before
+ * asserting a write, or that none happened.
+ */
+export function ownAddressSettled(): Promise<void> {
+  return new Promise((resolve) => queueMicrotask(resolve));
 }

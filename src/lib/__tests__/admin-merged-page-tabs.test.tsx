@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
-import { ownAddressWrites, startAt } from "@/test/own-address";
+import { ownAddressSettled, ownAddressWrites, startAt } from "@/test/own-address";
 
 // ---------------------------------------------------------------------------
 // The tabs that hold a merged page (S1 #4796), on their real pages.
@@ -141,7 +141,8 @@ describe("Family Groups' Suggestions tab", () => {
     const tab = await screen.findByRole("tab", { name: "Suggestions" });
     const writes = ownAddressWrites();
     fireEvent.mouseDown(tab);
-    expect(writes.addresses()).toContain(`${adminHref("family-groups")}?q=smith&tab=suggestions`);
+    await ownAddressSettled();
+    expect(writes.addresses()).toEqual([`${adminHref("family-groups")}?q=smith&tab=suggestions`]);
   });
 });
 
@@ -222,6 +223,7 @@ describe("Cancellation Requests' Settings tab", () => {
     const tab = await screen.findByRole("tab", { name: "Requests" });
     const writes = ownAddressWrites();
     fireEvent.mouseDown(tab);
-    expect(writes.addresses()).toContain(`${adminHref("membership-cancellations")}?x=1`);
+    await ownAddressSettled();
+    expect(writes.addresses()).toEqual([`${adminHref("membership-cancellations")}?x=1`]);
   });
 });

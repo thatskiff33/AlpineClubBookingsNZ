@@ -10,7 +10,7 @@ import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { refundAppealCeilingParts } from "@/lib/manual-refund-task-settlement-rules";
 import { htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
-import { ownAddressWrites, startAt } from "@/test/own-address";
+import { ownAddressSettled, ownAddressWrites, startAt } from "@/test/own-address";
 
 const mocks = vi.hoisted(() => ({
   // One router for every render, as Next's is (#5295); built on first use.
@@ -606,6 +606,7 @@ describe("Admin waitlist page", () => {
     await screen.findByText("Jane Doe");
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await ownAddressSettled();
     let nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.pathname).toBe(adminHref("waitlist"));
     expect(nextPath.searchParams.get("page")).toBe("3");
@@ -615,6 +616,7 @@ describe("Admin waitlist page", () => {
     fireEvent.change(await screen.findByLabelText("Page size"), {
       target: { value: "50" },
     });
+    await ownAddressSettled();
     nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.searchParams.get("page")).toBeNull();
     expect(nextPath.searchParams.get("pageSize")).toBe("50");
@@ -627,6 +629,7 @@ describe("Admin waitlist page", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
+    await ownAddressSettled();
     nextPath = parseRouterPath(writes.last()!);
     expect(nextPath.searchParams.get("from")).toBe("2026-08-01");
     expect(nextPath.searchParams.get("to")).toBe("2026-08-05");
