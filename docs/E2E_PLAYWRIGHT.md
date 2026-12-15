@@ -154,7 +154,7 @@ this contract test.
 
 The required `Playwright E2E` check runs this suite on every push and on every
 pull request that `scripts/ci/e2e-scope.mjs` marks as needing the browser
-suite, as its own step before shard 1, in about a minute; a failure there
+suite, as its own step before shard 1, in about 40 seconds; a failure there
 fails the check. A local run is still worth doing before pushing any change to
 `e2e/helpers/accessibility.ts`, its allowlist or the Playwright config, for
 faster feedback: broken instrumentation would leave the journeys green.
@@ -173,7 +173,8 @@ palette with the app's `globals.css`, then checks at 320 × 256 that their
 buttons, close button, search box and last items stay reachable. Run it
 locally before changing `src/components/ui/dialog.tsx`, `command.tsx`,
 `select.tsx`, `src/components/confirm-dialog.tsx` or `src/app/globals.css`.
-CI does not run it; `dialog-viewport-cap.test.tsx` is the CI guard.
+It is part of the same contract suite, so `Playwright E2E` runs it too;
+`dialog-viewport-cap.test.tsx` guards the same cap in the unit suite.
 
 Run real journeys against a prepared local stack via
 `E2E_PRESERVE_AUTH_STATE=1 pnpm run test:e2e:run --project=mobile --no-deps` (setup storage states must
@@ -519,7 +520,7 @@ A run used to take ~29 minutes: each of the two E2E jobs built the app image
 | --- | --- |
 | `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Its `next build` skips Next's own type check (the `SKIP_BUILD_TYPECHECK` build argument, #5675), because the required `Typecheck` and `Production build` jobs check the same types ([below](#the-test-image-skips-nexts-type-check-5675)). Nothing is carried between runs but the Docker layer cache, which is exported after the upload and only on a push (to `main` or an `epic/**` branch; #5675): the matrix shards wait for this whole job to end, so on a pull request no step follows the upload |
 | `E2E seeded database` | in parallel: migrates, runs the single-lodge seeds and dumps the result with its club day (`scripts/e2e-stack.sh snapshot`). It holds **no secrets**: the dump is downloadable from a public repository, so Stripe test credentials are seeded on each runner after the restore |
-| `Playwright E2E` | **required check.** First runs the accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`, about a minute, while it would otherwise wait for the artifacts; [why](#accessibility-and-mobile-checks-4466)), then runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
+| `Playwright E2E` | **required check.** First runs the accessibility fixture contract (`pnpm run test:e2e:a11y-fixture`, about 40 seconds, while it would otherwise wait for the artifacts; [why](#accessibility-and-mobile-checks-4466)), then runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
 | `E2E shard (2/4)` to `(4/4)` | the other three quarters of the `chromium` spec files, each on its own stack (four shards since #5671) |
 | `E2E multi-lodge` | **required check.** Runs the `multi-lodge` project itself, on the restored database plus the second-lodge seed |
 
@@ -1418,9 +1419,10 @@ For a spec this means:
   mid-fade.
 
 The proof is in the fixture's contract suite (`pnpm run test:e2e:a11y-fixture`,
-which `Playwright E2E` runs; see [Accessibility and mobile checks](#accessibility-and-mobile-checks-4466)). `accessibility.pw.ts` starts each of the three fades on
-a synthetic toast straight after the fixture's look for movement, and keeps a
-control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
+which `Playwright E2E` runs before shard 1; see
+[Accessibility and mobile checks](#accessibility-and-mobile-checks-4466)).
+`accessibility.pw.ts` starts each of the three fades on a synthetic toast
+straight after the fixture's look for movement, and keeps a control that an unreadable settled toast is still reported. `toast-audit.pw.ts`
 does the same to the app's real toaster for a toast arriving and leaving:
 without the hold 48 of 50 runs failed with the `color-contrast` report above,
 and with it 50 of 50 passed (14 Dec 2026); a rerun on 15 Dec gave 50 of 50
