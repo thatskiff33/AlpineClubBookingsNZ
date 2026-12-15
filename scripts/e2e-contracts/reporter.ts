@@ -6,7 +6,9 @@ export default class AccessibilityReporter implements Reporter {
   onTestEnd(test: TestCase, result: TestResult) {
     if (test.expectedStatus !== "failed") return;
     const report = result.attachments.find((attachment) => attachment.name === "axe-report");
-    if (!report?.body?.toString().includes('"id": "image-alt"') ||
+    const rule = test.annotations.find((entry) => entry.type === "expected-axe-rule")?.description ?? "image-alt";
+    const scans: Array<{ result?: { violations: Array<{ id: string }> } }> = JSON.parse(report?.body?.toString() ?? "[]");
+    if (!scans.some((scan) => scan.result?.violations.some(({ id }) => id === rule)) ||
         !result.errors.some((error) => error.message?.includes("Serious/critical WCAG"))) {
       this.invalidEvidence = true;
     }
