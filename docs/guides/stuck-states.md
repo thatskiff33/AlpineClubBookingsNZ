@@ -149,6 +149,12 @@ cannot, and is settled with **Paid another way**. A bank close queues each
 joiner's Xero refund credit note itself, except for a joiner with no Xero
 invoice. Never a new dashboard refund.
 
+A per-joiner refund that Stripe accepted and failed later is taken back out and
+asked for again once, no sooner than about a day after it was first made. If
+Stripe accepts that one and later fails it too, the app stops asking: finance
+is emailed and the refund is listed below straight away, for **Try the card
+again** or **Paid another way** (ALP-889).
+
 **A refund Stripe accepted and failed later** (#4104). Stripe can accept a card
 refund as pending and report it failed days later, for example when the card
 has been closed. The app then takes it back out of the refunded total and owes

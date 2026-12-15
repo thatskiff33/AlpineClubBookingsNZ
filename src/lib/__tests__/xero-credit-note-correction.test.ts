@@ -36,6 +36,20 @@ beforeEach(async () => {
 afterEach(() => { resetXeroClientForTests(); resetXeroRateLimitStateForTests(); vi.unstubAllEnvs(); });
 
 describe("#5241 Xero credit deduction correction", () => {
+  it.each(['bad"reference', "bad\\reference", "reference "])("refuses unsafe invoice reference %j before lookup or mutation", async (reference) => {
+    const lookup = vi.spyOn(session.xero.accountingApi, "getInvoices");
+    const create = vi.spyOn(session.xero.accountingApi, "createInvoices");
+    const allocate = vi.spyOn(session.xero.accountingApi, "createCreditNoteAllocation");
+    const beforeMutation = vi.fn();
+    await expect(correctXeroCreditNote({ ...correction(2500), reference, beforeMutation })).rejects.toThrow("Invalid credit correction reference");
+    expect(lookup).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(allocate).not.toHaveBeenCalled();
+    expect(beforeMutation).not.toHaveBeenCalled();
+    expect(fake.snapshot().invoices).toHaveLength(0);
+    expect(fake.snapshot().allocations).toHaveLength(0);
+  });
+
   it("voids a whole unused note and a retry is already complete", async () => {
     await expect(correctXeroCreditNote(correction(10000, "VOID"))).resolves.toEqual({ xeroInvoiceId: null, xeroAllocationId: null });
     await correctXeroCreditNote(correction(10000, "VOID"));

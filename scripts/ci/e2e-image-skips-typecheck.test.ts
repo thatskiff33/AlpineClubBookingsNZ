@@ -7,7 +7,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { SKIP_BUILD_TYPECHECK_ENV_VAR, SKIP_BUILD_TYPECHECK_ON } from "../../src/lib/skip-build-typecheck";
-import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
+import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 
 /*
   #5675 step 3. The E2E test image's `next build` skips Next's own type check,

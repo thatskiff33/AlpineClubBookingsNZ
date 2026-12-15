@@ -13,12 +13,18 @@
  *   recorded `pending` is read back from Stripe, so a missed or unsubscribed
  *   event is caught within a run or two.
  *
- * An organiser child's refund (no transaction of its own) is not read here:
- * `reconcilePendingOrganiserChildRefunds` owns it (`INV-PAY-114`).
+ * An organiser child's refund (no transaction of its own) has its own writer,
+ * `recordOrganiserChildRefundStatus` (`INV-PAY-114`): the webhook hands it a
+ * refusal of one it already holds, at any recorded status, or of one whose row
+ * is not written yet but whose metadata names its debt (ALP-889), and the
+ * cron's `reconcilePendingOrganiserChildRefunds` reads its pending ones back
+ * (`organiser-child-refund-read-back.ts`).
  */
 import type Stripe from "stripe";
 
 import logger from "@/lib/logger";
+import { isOrganiserChildRefundRow } from "@/lib/organiser-child-refund-row";
+import { isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { EXCLUDED_LEDGER_REFUND_STATUSES, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { findPaymentTransactionByIntentId, recordStripeRefundsAgainstTransaction } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
@@ -41,14 +47,42 @@ export type RefusedCardRefundOutcome = "not-refused" | "not-a-card-payment" | "r
  * - owing it would owe it twice whenever the door lives. A door with no row
  * persisted before its call that crashes there leaves no debt, as the same
  * crash before the call would (`docs/CONCURRENCY_AND_LOCKING.md`).
+ *
+ * ALP-889: an organiser child's refund refused BEFORE the executor has written
+ * its row is written refused too, against the payment of the debt its
+ * `organiserChildRefundKey` names (`recordFirstSeenOrganiserChildRefusal`), so
+ * the executor's record of Stripe's replayed first answer finds it refused and
+ * keeps the debt owed. One that names no debt here, or a debt on another card
+ * payment, is not written.
  */
 export async function recordRefusedCardRefund(refund: Stripe.Refund): Promise<RefusedCardRefundOutcome> {
   if (!isRefusedRefundStatus(refund.status)) return "not-refused";
   const known = await prisma.paymentRefund.findUnique({
     where: { stripeRefundId: refund.id },
-    select: { paymentId: true, paymentTransactionId: true, stripePaymentIntentId: true },
+    select: {
+      paymentId: true,
+      paymentTransactionId: true,
+      stripePaymentIntentId: true,
+      payment: { select: { booking: { select: { organiserSettled: true } } } },
+    },
   });
-  if (known && !known.paymentTransactionId) return "not-a-card-payment";
+  if (known && !known.paymentTransactionId) {
+    if (!isOrganiserChildRefundRow(known, known.payment.booking)) return "not-a-card-payment";
+    // ALP-889: an organiser child's refund out of the combined payment, which
+    // the cron reads back only while pending - one Stripe fails after it was
+    // recorded `succeeded` is seen here alone. Loaded on use: the executor
+    // brings Stripe and the recovery runner, which this module's readers of
+    // its read-back bounds need not load.
+    const { recordOrganiserChildRefundStatus } = await import("@/lib/organiser-child-refund-executor");
+    await recordOrganiserChildRefundStatus(known, refund);
+    return "recorded";
+  }
+  if (!known && isOrganiserChildRefundKey(refund.metadata?.organiserChildRefundKey ?? "")) {
+    // ALP-889: refused before its own row exists. Written refused against its
+    // debt's payment, so the debt stays owed when the refund's record arrives.
+    const { recordFirstSeenOrganiserChildRefusal } = await import("@/lib/organiser-child-refund-executor");
+    if (await recordFirstSeenOrganiserChildRefusal(refund)) return "recorded";
+  }
   const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? known?.stripePaymentIntentId ?? null;
   const target =
     known?.paymentTransactionId

@@ -621,7 +621,10 @@ Nothing is sent to the member and nothing is raised in Xero until you answer:
   invoice for a note to credit, the app refuses and says so: use the next
   answer with a note you made in Xero.
 - **Yes, it has gone → Yes, I already recorded it in Xero myself.** Type the
-  number of the credit note you made in Xero (for example `CN-0123`). The app
+  number of the credit note you made in Xero (for example `CN-0123`), exactly
+  as Xero shows it. A number pasted with a space before or after it is
+  refused with "The credit note number starts or ends with a space. Remove it
+  and try again."; the app does not tidy the number for you. The app
   reads it from Xero and checks that it is a sales credit note, **approved or
   paid**, for exactly this amount, for the **same contact** as the booking's
   invoice, and not allocated to another invoice. It also refuses a note the app
@@ -922,7 +925,9 @@ credit note yourself in Xero instead (#4421):
    unallocated to any other invoice, and approve it.
 2. On the failed job, choose **Resolve (fixed in Xero)**. The box shows the
    amount the note must be for. Type the credit note's number as Xero shows it
-   (for example `CN-0123`) and a short reason, then **Resolve**.
+   (for example `CN-0123`) and a short reason, then **Resolve**. A number
+   pasted with a space before or after it is refused, and the box says so:
+   remove the space and resolve again.
 3. The box stays open while the app reads the note from Xero and checks it is
    approved or paid, for that amount and that contact, and not allocated to
    another invoice. It then records the note against the job and keeps track of

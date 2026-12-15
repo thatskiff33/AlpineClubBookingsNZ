@@ -567,8 +567,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   close the held row owes nothing the payment holds, so no close is offered;
   it keeps the health check's payment recovery red until stage 3.
 - Pinned by `card-refund-failed-later.test.ts`,
-  `card-refund-failed-later-after-paid-another-way.realdb.test.ts` and
-  `card-refund-reversal-bank-cash-floor.realdb.test.ts`.
+  `card-refund-failed-later-after-paid-another-way.realdb.test.ts`,
+  `card-refund-reversal-bank-cash-floor.realdb.test.ts` and, for a group
+  joiner's debt, `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-002
 
@@ -2098,11 +2099,11 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **Only Stripe evidence raises a child's mirror**: the Xero
     credit-note repair never takes it past the child's recorded refunds.
     Except by `INV-PAY-153`.
-  - **A pending refund that fails** is taken back out by the payments cron
-    and its debt reopened, marked for the recovery audit, due after Stripe's
-    key window.
+  - **A later refusal** reverses a recorded refund once (webhook; cron while
+    pending). Keyed debts reopen once, after Stripe's key window; then
+    dead ([INV-PAY-056]). Refused before its row: written refused.
   - `pnpm run payments:audit-organiser-child-refunds` lists unbacked mirrors,
-    read-only. Home: `organiser-child-refund.ts` and its executor; proven by
+    read-only. Home: `organiser-child-refund.ts`, its executor; proven by
     `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-123

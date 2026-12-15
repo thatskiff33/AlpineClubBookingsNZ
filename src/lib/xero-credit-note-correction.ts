@@ -6,6 +6,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
 import { xeroLineTax, xeroNamedLineTaxType, xeroOffsettingRendering } from "@/lib/xero-tax-rendering";
+import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
 
 type Session = { xero: XeroClient; tenantId: string };
 export interface XeroCreditNoteCorrectionInput {
@@ -52,10 +53,19 @@ async function readNote({ xero, tenantId }: Session, noteId: string): Promise<Cr
   return note;
 }
 
+/** Xero's filter for the correction's reference; a reference that cannot be searched for exactly is refused before any call. */
+function correctionReferenceWhere(reference: string): string {
+  try {
+    return xeroWhereEquals("Reference", reference);
+  } catch (error) {
+    throw error instanceof XeroWhereValueError ? new Error("Invalid credit correction reference", { cause: error }) : error;
+  }
+}
+
 async function findInvoices({ xero, tenantId }: Session, reference: string): Promise<Invoice[]> {
-  if (!reference || /["\\\r\n]/.test(reference)) throw new Error("Invalid credit correction reference");
+  const where = correctionReferenceWhere(reference);
   const response = await callXeroApi(() => xero.accountingApi.getInvoices(
-    tenantId, undefined, `Reference=="${reference}"`, undefined, undefined, undefined, undefined, undefined, 1, false,
+    tenantId, undefined, where, undefined, undefined, undefined, undefined, undefined, 1, false,
   ), meter("getInvoices", "INVOICE"));
   return response.body.invoices ?? [];
 }
