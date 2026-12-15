@@ -187,6 +187,8 @@ let repair: typeof import("@/lib/xero-refund-note-link-repair");
         await until(async () => (await lockWaiters()) === 2, "the repair to queue behind the void");
       } finally {
         holder.release();
+        // A schedule that timed out still lets both writers finish before the next fixture.
+        await Promise.allSettled([holder.committed, voided, applied]);
       }
       await holder.committed;
       await voided;
@@ -208,6 +210,8 @@ let repair: typeof import("@/lib/xero-refund-note-link-repair");
         await until(async () => (await lockWaiters()) === 2, "the void to queue on the Payment row");
       } finally {
         holder.release();
+        // A schedule that timed out still lets both writers finish before the next fixture.
+        await Promise.allSettled([holder.committed, voided, applied]);
       }
       await holder.committed;
       await expect(applied).resolves.toMatchObject({ appliedPayments: 1, deactivatedLinks: 1, skippedPayments: [] });

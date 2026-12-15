@@ -14,7 +14,12 @@
 // `advisory-lock-guard.test.ts` pins the other literal writes of the pointer.
 // The eligibility rule itself stays in `xero-refund-note-status.ts`.
 import type { Prisma } from "@prisma/client";
-import { mayRecordAsCanonicalRefundNote } from "@/lib/xero-refund-note-status";
+import {
+  isPerDeltaRefundNoteLink,
+  isRefundCreditNoteLinkCancelledInXero,
+  mayRecordAsCanonicalRefundNote,
+  REFUND_CREDIT_NOTE_LINK_WHERE,
+} from "@/lib/xero-refund-note-status";
 
 /**
  * #4279: a completion's request that its note become the payment's one
@@ -45,4 +50,31 @@ export async function adoptCanonicalRefundNote(
   if (!(await mayRecordAsCanonicalRefundNote(adoption.paymentId, adoption.creditNoteId, db))) return false;
   await db.payment.update({ where: { id: adoption.paymentId }, data: { xeroRefundCreditNoteId: adoption.creditNoteId } });
   return true;
+}
+
+/**
+ * #4046, ALP-923: where a payment's pointer goes when the note it names stops
+ * being live - the newest other active refund note that may be its one note
+ * (never a per-refund note, #3880, nor a voided one, `INV-ADDPAY-041`), or
+ * null. The one choice for the funnel's release after a void and the #2901
+ * link repair's repoint, read on the caller's transaction under its Payment row.
+ */
+export async function newestLiveCanonicalRefundNoteId(
+  paymentId: string,
+  db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
+  excludingCreditNoteId?: string,
+): Promise<string | null> {
+  const links = await db.xeroObjectLink.findMany({
+    where: {
+      ...REFUND_CREDIT_NOTE_LINK_WHERE,
+      localId: paymentId,
+      active: true,
+      ...(excludingCreditNoteId !== undefined ? { xeroObjectId: { not: excludingCreditNoteId } } : {}),
+    },
+    select: { id: true, xeroObjectId: true, metadata: true, createdAt: true },
+  });
+  const newest = [...links]
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))
+    .find((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata) && !isPerDeltaRefundNoteLink(link.metadata));
+  return newest?.xeroObjectId ?? null;
 }

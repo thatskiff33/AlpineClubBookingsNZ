@@ -129,10 +129,9 @@ import {
 } from "@/lib/xero-resolved-in-xero-fences";
 import {
   isIncludedRefundCreditNoteStatus,
-  neverCanonicalRefundNoteIds,
   readRefundCreditNoteLinkStatus,
 } from "@/lib/xero-refund-note-status";
-import { adoptCanonicalRefundNote } from "@/lib/xero-refund-note-adoption";
+import { adoptCanonicalRefundNote, newestLiveCanonicalRefundNoteId } from "@/lib/xero-refund-note-adoption";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
@@ -813,14 +812,8 @@ export async function applyStripeRefundNoteLinkRepairs(
             payment.xeroRefundCreditNoteId &&
             deactivatedNoteIds.has(payment.xeroRefundCreditNoteId)
           ) {
-            const remainingActive = await tx.xeroObjectLink.findMany({
-              where: { ...REFUND_NOTE_LINK_WHERE(payment.id), active: true },
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              select: { xeroObjectId: true },
-            });
-            const neverCanonical = await neverCanonicalRefundNoteIds(payment.id, tx);
-            const newest = remainingActive.find((link) => !neverCanonical.has(link.xeroObjectId));
-            const adopted = newest !== undefined && (await adoptCanonicalRefundNote({ paymentId: payment.id, creditNoteId: newest.xeroObjectId }, tx));
+            const newest = await newestLiveCanonicalRefundNoteId(payment.id, tx);
+            const adopted = newest !== null && (await adoptCanonicalRefundNote({ paymentId: payment.id, creditNoteId: newest }, tx));
             if (!adopted) await tx.payment.update({ where: { id: payment.id }, data: { xeroRefundCreditNoteId: null } });
           }
 

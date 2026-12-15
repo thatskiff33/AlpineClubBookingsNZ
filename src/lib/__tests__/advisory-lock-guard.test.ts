@@ -1888,12 +1888,13 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // lock-only statements: the one `XeroObjectLink` row it is about to re-write
   // (`SELECT 1 … FOR UPDATE`), then its Payment row
   // (`SELECT 1 … FOR NO KEY UPDATE NOWAIT`), and re-reads both through Prisma
-  // under them. Order: link, then Payment. The writers that hold a Payment
-  // row while they write its refund-note links take Payment first (the
-  // refund-note create's record, the outbox enqueue's existing-note branch
-  // inside a group cancel or an edit review, and, since ALP-923, the #2901
-  // repair apply), so the Payment lock never waits: 55P03 defers the heal
-  // with no write. Keyed on immutable cuids; no advisory lock. See
+  // under them. Order: link, then Payment. Every writer that holds a Payment
+  // row while it writes its refund-note links takes Payment first (among them
+  // the refund-note create's record, the outbox enqueue's existing-note branch
+  // inside a group cancel or an edit review, an explicit void (#4200), a
+  // repair's Payment-first completion (#4279) and, since ALP-923, the #2901
+  // link repair's apply), so the Payment lock never waits: 55P03 defers the
+  // heal with no write. Keyed on immutable cuids; no advisory lock. See
   // docs/CONCURRENCY_AND_LOCKING.md -> "Refund-note link heal (#4161)".
   "src/lib/xero-hardening-canonical-links.ts": 2,
   // #4195, #4223 (`keepStoredRefundNoteVoid`): every refund-note link write,

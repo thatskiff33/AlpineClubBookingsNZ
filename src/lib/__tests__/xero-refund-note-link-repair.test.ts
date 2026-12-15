@@ -395,7 +395,7 @@ vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountEditNotesOfBoo
 // ALP-923: the real adoption rule, spied so a test can make it refuse.
 vi.mock("@/lib/xero-refund-note-adoption", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/xero-refund-note-adoption");
-  return { adoptCanonicalRefundNote: vi.fn(actual.adoptCanonicalRefundNote) };
+  return { ...actual, adoptCanonicalRefundNote: vi.fn(actual.adoptCanonicalRefundNote) };
 });
 
 import {
