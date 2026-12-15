@@ -108,9 +108,7 @@ async function holdToastsStill(page: Page) {
 }
 
 async function analyzeSettledPage(page: Page) {
-  // LANE MUTATION PROBE (ALP-919 CI proof, undone in the next commit): no toast hold.
-  const releaseToasts = async () => {};
-  void holdToastsStill;
+  const releaseToasts = await holdToastsStill(page);
   try {
     await settleAnimations(page);
     return await new AxeBuilder({ page })

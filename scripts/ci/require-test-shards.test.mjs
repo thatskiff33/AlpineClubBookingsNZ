@@ -925,9 +925,14 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     // MUTATION: dropping the step, giving it `continue-on-error` or an `if:`
     // other than the scope's (`always()`, or none, which runs it on a
     // docs-only pull request with no pnpm or browser installed) fails here.
+    // So does giving it an `env:` (a PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH there
+    // would swap Playwright's own Chromium for a path the runner may not have)
+    // or changing its five-minute bound.
     expect(contract).toBeDefined();
     expect(contract.if).toBe(scopeIf);
     expect(contract["continue-on-error"]).toBeUndefined();
+    expect(contract.env).toBeUndefined();
+    expect(Number(contract["timeout-minutes"])).toBe(5);
     expect(browsers?.if).toBe(scopeIf);
     expect(browsers["continue-on-error"]).toBeUndefined();
     const at = (step) => steps.indexOf(step);
