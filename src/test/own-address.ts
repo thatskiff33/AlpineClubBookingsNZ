@@ -24,8 +24,12 @@ function followHistory(): void {
   history.__followed = true;
   for (const method of ["replaceState", "pushState"] as const) {
     const original = history[method].bind(history);
+    // As Next's patch does: state carrying the router's own marker is taken
+    // for the router's write and not reported back to it.
     history[method] = (...args: Parameters<History["replaceState"]>) => {
+      const [data] = args;
       original(...args);
+      if (data?.__NA || data?._N) return;
       listeners.forEach((listener) => listener());
     };
   }
@@ -48,10 +52,14 @@ export const addressNavigation = {
   },
 };
 
-/** Puts jsdom's address bar at `href` (a path with any query and hash). */
+/**
+ * Puts jsdom's address bar at `href` (a path with any query and hash), with the
+ * history state a hydrated Next page has, router marker included.
+ */
 export function startAt(href: string): void {
   followHistory();
-  window.history.replaceState(null, "", href);
+  window.history.replaceState({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: {} }, "", href);
+  listeners.forEach((listener) => listener());
 }
 
 /** The query of jsdom's address bar, without its `?`. */

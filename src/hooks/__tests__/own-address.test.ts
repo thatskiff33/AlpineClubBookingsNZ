@@ -11,14 +11,32 @@ beforeEach(() => {
 describe("replaceOwnSearch", () => {
   it("writes the query onto the browser's own path, keeping the hash and history state", () => {
     startAt("/finance/payments#row-3");
-    window.history.replaceState({ __NA: true, kept: 1 }, "", window.location.href);
+    window.history.replaceState({ kept: 1 }, "", window.location.href);
     const writes = ownAddressWrites();
     replaceOwnSearch(new URLSearchParams({ status: "SUCCEEDED", page: "2" }));
     expect(window.location.pathname).toBe("/finance/payments");
     expect(window.location.search).toBe("?status=SUCCEEDED&page=2");
     expect(window.location.hash).toBe("#row-3");
-    expect(window.history.state).toEqual({ __NA: true, kept: 1 });
+    expect(window.history.state).toEqual({ kept: 1 });
     expect(writes.spy).toHaveBeenCalledTimes(1);
+  });
+
+  // Next's patched `replaceState` passes state carrying its marker straight
+  // through, so the router (and `useSearchParams`) would never see the move.
+  it("leaves the router's markers for the router to copy back, so it hears of the write", () => {
+    startAt("/admin/payments");
+    window.history.replaceState(
+      { __NA: true, _N: true, __PRIVATE_NEXTJS_INTERNALS_TREE: { tree: [] }, kept: 1 },
+      "",
+      window.location.href,
+    );
+    const writes = ownAddressWrites();
+    replaceOwnSearch("page=2");
+    expect(writes.spy).toHaveBeenCalledTimes(1);
+    expect(writes.spy.mock.calls[0][0]).toEqual({
+      __PRIVATE_NEXTJS_INTERNALS_TREE: { tree: [] },
+      kept: 1,
+    });
   });
 
   it("does not add a history entry, so Back leaves the page as before", () => {
