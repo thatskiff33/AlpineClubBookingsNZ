@@ -4053,9 +4053,10 @@ pnpm run --silent bookings:audit-stay-range-drift --json > ~/stay-range-drift.js
 ```
 
 The first line gives the counts and the last line is always "Nothing was
-changed." Zero drifted means there is nothing to do. The full list holds
-booking references and ids: write it outside the checkout, keep it off the
-public repository and issues, and delete it once the decision is made. It
+changed." `--json` prints the same result as JSON alone. Zero drifted means
+there is nothing to do. The full list holds booking references and ids: write
+it outside the checkout, keep it off the public repository and issues, and
+delete it once the decision is made. It
 reads in ONE read-only `RepeatableRead` snapshot held for up to 120 seconds, so
 do not run it while a migration runs.
 

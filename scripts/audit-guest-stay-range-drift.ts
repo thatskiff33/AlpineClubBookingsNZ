@@ -30,7 +30,7 @@ function printUsage() {
   console.log(`Usage:
   pnpm run --silent bookings:audit-stay-range-drift              # full report, with booking references
   pnpm run --silent bookings:audit-stay-range-drift --summary    # counts only
-  pnpm run --silent bookings:audit-stay-range-drift --json       # report plus every drifted guest as JSON
+  pnpm run --silent bookings:audit-stay-range-drift --json       # the result as JSON alone
 
 This audit is read-only. It never writes and never calls Xero/Stripe/SES.
 It writes no file: redirect its output to keep one, to a path outside this
@@ -40,7 +40,7 @@ migration runs.
 
 Options:
   --summary   Print the counts alone.
-  --json      Emit machine-readable JSON after the report.
+  --json      Print the result as JSON alone, so the output parses.
   --help, -h  Show this help.
 `);
 }
@@ -52,12 +52,12 @@ async function main() {
     return;
   }
   const result = await auditGuestStayRangeDrift();
-  console.log(formatGuestStayRangeDriftReport(result, { summaryOnly: args.summary }));
-
-  if (args.json) {
-    console.log("");
-    console.log(JSON.stringify(result, null, 2));
-  }
+  // JSON alone, so a redirected `--json` file parses.
+  console.log(
+    args.json
+      ? JSON.stringify(result, null, 2)
+      : formatGuestStayRangeDriftReport(result, { summaryOnly: args.summary }),
+  );
 }
 
 main()

@@ -1,5 +1,7 @@
 import type { Guest, NewGuest } from "@/components/edit-booking/types";
-import { eachNightKey, shiftDateKey } from "@/components/edit-booking/stay-nights";
+import { eachNightKey } from "@/components/edit-booking/stay-nights";
+import { formatDateOnly } from "@/lib/date-only";
+import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 
 /** One guest's stay as the booking editor sends it: dates, or a night set. */
 export type GuestStayFields = { stayStart?: string; stayEnd?: string; nights?: string[] };
@@ -63,12 +65,16 @@ export function buildEditGuestStays(args: {
       ...existing.flatMap((entry) => entry.nights),
       ...added.flatMap((entry) => entry.nights),
     ].filter(Boolean);
-    if (allNights.length === 0) return { checkIn, checkOut, existing, added };
-    // `.reduce()` with no seed starts from the array's own first element, so the
-    // non-empty check above is the only place that fact needs to be true.
-    const firstNight = allNights.reduce((a, b) => (b < a ? b : a));
-    const lastNight = allNights.reduce((a, b) => (b > a ? b : a));
-    return { checkIn: firstNight, checkOut: shiftDateKey(lastNight, 1), existing, added };
+    // The envelope around every night (INV-DATE-012); no night keeps the
+    // booking's own dates.
+    const envelope = deriveStayEnvelopeFromNightKeys(allNights);
+    if (envelope === null) return { checkIn, checkOut, existing, added };
+    return {
+      checkIn: formatDateOnly(envelope.stayStart),
+      checkOut: formatDateOnly(envelope.stayEnd),
+      existing,
+      added,
+    };
   }
 
   if (rangeMode) {

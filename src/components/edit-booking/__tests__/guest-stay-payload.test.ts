@@ -58,6 +58,18 @@ describe("buildEditGuestStays", () => {
     expect(stays.checkOut).toBe("2026-08-14");
   });
 
+  it("grid mode finds the envelope by date, not by list position (INV-DATE-012)", () => {
+    // Nights read back out of order, as stored rows can be (#5821): the last
+    // element is not the latest night, and the envelope must still cover it.
+    const stays = build({
+      multiDateRangesEnabled: true,
+      existingGuestNights: { "bg-gap": ["2026-08-12", "2026-08-14", "2026-08-11"] },
+      addedGuests: [{ ...added, nights: ["2026-08-13"] }],
+    });
+    expect(stays.checkIn).toBe("2026-08-11");
+    expect(stays.checkOut).toBe("2026-08-15");
+  });
+
   it("grid mode wins over per-guest dates", () => {
     const stays = build({ multiDateRangesEnabled: true, perGuestDatesEnabled: true });
     expect(stays.existing?.[0]).toEqual({ guestId: "bg-gap", nights: ["2026-08-10", "2026-08-12"] });

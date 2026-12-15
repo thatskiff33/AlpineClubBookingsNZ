@@ -14,7 +14,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * `stay-envelope-from-nights.ts`. Before #5821 a booking edit wrote a guest's
  * `stayStart`/`stayEnd` from the FIRST and LAST element of an unordered night
  * list, so nights read back as 10, 12, 11 stored the range 10 to 12 and left
- * night 12 outside it with no error. Eleven further copies of the rule were
+ * night 12 outside it with no error. The other copies of the rule were
  * routed at the helper afterwards; each sorted its input, but a copy that
  * forgets to is the same defect again.
  *
@@ -23,8 +23,9 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *
  *  - `parse-plus-one`: `addDaysDateOnly(parseDateOnly(x), 1)`;
  *  - `set-utc-date-plus-one`: `d.setUTCDate(d.getUTCDate() + 1)`;
- *  - `shift-last-element`: `addDaysDateOnly`, `addCalendarDays` or `addDays`
- *    applied to a last element (`.at(-1)`, `[xs.length - 1]`), to a variable
+ *  - `shift-last-element`: a day shift (`addDaysDateOnly`, `addCalendarDays`,
+ *    `addDays`, or a local wrapper: `shiftDateKey`, `shiftDateOnly`,
+ *    `shiftDateOnlyKey`, `nightAfter`) applied to a last element (`.at(-1)`, `[xs.length - 1]`), to a variable
  *    assigned or destructured from one or from a min/max `reduce`, or to
  *    `parseDateOnly` of such a variable through one more variable; or such a
  *    variable's `getTime()` plus one day in milliseconds.
@@ -44,6 +45,13 @@ type Spelling = "parse-plus-one" | "set-utc-date-plus-one" | "shift-last-element
 type AllowedHit = { file: string; spelling: Spelling; why: string };
 
 const ALLOWED: readonly AllowedHit[] = [
+  {
+    file: "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx",
+    spelling: "shift-last-element",
+    why:
+      "the range dialog's default from nights the page has just sorted, kept in calendar-date " +
+      "arithmetic on purpose (CT-4, #2870); it stores no range, the server derives that",
+  },
   {
     file: "src/app/api/admin/hut-leaders/eligible-members/route.ts",
     spelling: "shift-last-element",
@@ -71,7 +79,8 @@ const ALLOWED: readonly AllowedHit[] = [
   },
 ];
 
-const ADD_DAYS = String.raw`(?:addDaysDateOnly|addCalendarDays|addDays)\(\s*(?:parseDateOnly\(\s*)?`;
+/** The shared day shifts plus the local wrappers around them. */
+const ADD_DAYS = String.raw`(?:addDaysDateOnly|addCalendarDays|addDays|shiftDateKey|shiftDateOnlyKey|shiftDateOnly|nightAfter)\(\s*(?:parseDateOnly\(\s*)?`;
 const LAST_ELEMENT = String.raw`(?:\.at\(\s*-1\s*\)|\[\s*[\w$.]+\.length\s*-\s*1\s*\])`;
 /** `xs.reduce((a, b) => (a > b ? a : b))`, the min or max of a list. */
 const PICKING_REDUCE = String.raw`\.reduce\(\s*\(\s*[\w$]+\s*,\s*[\w$]+\s*\)\s*=>\s*\(?\s*[\w$]+\s*[<>]=?\s*[\w$]+\s*\?\s*[\w$]+\s*:\s*[\w$]+\s*\)?\s*\)`;
@@ -200,6 +209,9 @@ describe("stay-envelope derivation census", () => {
       "const latest = stayDates.reduce((a, b) => (a > b ? a : b));\nconst to = addDaysDateOnly(latest, 1);",
       "const latest = dates.reduce((a, b) => (a > b ? a : b));\n" +
         "const to = new Date(latest.getTime() + 24 * 60 * 60 * 1000);",
+      // A local wrapper around the day shift (#5821 review, ALP-918).
+      "const lastNight = allNights.reduce((a, b) => (b > a ? b : a));\nreturn shiftDateKey(lastNight, 1);",
+      "const last = stayDates[stayDates.length - 1];\nconst to = nightAfter(last);",
     ]) {
       expect(findEnvelopeSpellings(source), source).toEqual(["shift-last-element"]);
     }
