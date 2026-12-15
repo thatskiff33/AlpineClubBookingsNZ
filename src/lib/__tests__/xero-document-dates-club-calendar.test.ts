@@ -110,6 +110,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     bookingModification: { findUnique: mocks.bookingModificationFindUnique },
     member: { findUnique: mocks.memberFindUnique },
+    // An entrance fee works out its legacy reference before the contact step
+    // (`xero-entrance-fee-invoices.ts`); these adult members are in no family.
+    familyGroupMember: { findMany: async () => [] },
     season: { findFirst: mocks.seasonFindFirst },
     groupBookingSettlement: {
       findUnique: mocks.settlementFindUnique,

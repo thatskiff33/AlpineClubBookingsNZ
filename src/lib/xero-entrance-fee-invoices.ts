@@ -219,6 +219,26 @@ export function buildEntranceFeeLineItem(
   return applyHutFeeLineCodes(lineItem, { itemCode, accountCode, accountCodeExplicitlyConfigured });
 }
 
+/**
+ * #1931 (E5): the reference the OLD classifier would have produced when its
+ * label differs (label-flipped cohorts), or null, for the dual-read below.
+ * Both references are checked first, so one Xero cannot search for exactly
+ * throws before the contact step or an operation row, with nothing found or
+ * created (`xero-where.ts`).
+ */
+async function searchableEntranceFeeLegacyReference(
+  memberId: string,
+  categoryLabel: string,
+  reference: string,
+): Promise<string | null> {
+  const legacyCategoryLabel = await deriveLegacyEntranceFeeCategoryLabel(memberId);
+  const legacyReference =
+    legacyCategoryLabel !== categoryLabel ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}` : null;
+  assertXeroWhereValue("Reference", reference);
+  if (legacyReference) assertXeroWhereValue("Reference", legacyReference);
+  return legacyReference;
+}
+
 export async function createXeroEntranceFeeInvoice(
   memberId: string,
   options?: CreateXeroEntranceFeeInvoiceOptions
@@ -343,19 +363,7 @@ export async function createXeroEntranceFeeInvoice(
   let operationClaim = queuedOperation;
 
   try {
-    // #1931 (E5): the reference the OLD classifier would have produced when its
-    // label differs (label-flipped cohorts), read below as well.
-    const legacyCategoryLabel =
-      await deriveLegacyEntranceFeeCategoryLabel(memberId);
-    const legacyReference =
-      legacyCategoryLabel !== categoryLabel
-        ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}`
-        : null;
-    // Refused before the contact step or an operation row: a reference Xero
-    // cannot be searched for exactly fails here, with nothing found or created
-    // (`xero-where.ts`).
-    assertXeroWhereValue("Reference", reference);
-    if (legacyReference) assertXeroWhereValue("Reference", legacyReference);
+    const legacyReference = await searchableEntranceFeeLegacyReference(memberId, categoryLabel, reference);
 
     if (!xero || !tenantId) {
       ({ xero, tenantId } = await getAuthenticatedXeroClient());
