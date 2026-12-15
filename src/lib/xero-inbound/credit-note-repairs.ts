@@ -801,25 +801,15 @@ export async function repairAccountCreditAllocationBusinessState(
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
-      // #3792 (INV-PAY-019): a cancelled booking whose applied credit was
-      // already given back has a restore row (written only by
-      // restoreCreditFromBooking, on every cancel path; recognised by
-      // `cancellationCreditRestoreWhere`, so a restore written before the
-      // 8 Jul 2026 marker counts too - Sekreton ALP-916). Its member
-      // ledger is settled: a provider allocation change must neither credit
-      // the member again (paid twice) nor debit them (charged for a cancelled
-      // stay). Every BOOKING_APPLIED amount write below is refused for it and
-      // an operator is alerted instead. A live booking has no restore row, so
-      // a genuine Xero change still reaches the member's ledger.
-      // Normally one row; a reinstated and re-cancelled booking can carry a
-      // pre-marker restore and a marked one, so the alert reports their sum.
-      const restoreRows = await tx.memberCredit.findMany({
-        where: cancellationCreditRestoreWhere(payment.bookingId),
-        select: { amountCents: true },
-      });
-      const restoredFromThisBooking = restoreRows.length === 0
-        ? null
-        : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
+      // #3792 (INV-PAY-019): a cancelled booking whose applied credit was given
+      // back has a restore row, marked or written before the 8 Jul 2026 marker
+      // (`cancellationCreditRestoreWhere`, ALP-916; a re-cancel may leave one of
+      // each, summed). Its member ledger is settled: a provider allocation change
+      // must neither credit the member again nor debit them. Every BOOKING_APPLIED
+      // amount write below is refused for it and an operator alerted instead. A
+      // live booking has none, so a genuine Xero change still reaches the ledger.
+      const restoreRows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(payment.bookingId), select: { amountCents: true } });
+      const restoredFromThisBooking = restoreRows.length === 0 ? null : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
 
       const existingAppliedCredits = await tx.memberCredit.findMany({
         where: {
