@@ -7774,7 +7774,7 @@ they already hold (`INV-LOCK-001`, `INV-LOCK-003`):
   a transaction-level advisory lock taken inside it), pauses 50 ms and retries
   within the participant budget, else refuses `merge_credit_ledger_busy` (also
   when the pause itself spends the budget). A retry caused only by a busy key keeps
-  the lodges the preview's prefix locked, so a lodge that appeared since is still
+  the lodges the opening prefix locked, so a lodge that appeared since is still
   `partner_share_lodge_drift` (#2672). So
   merge never waits on a credit writer, and a writer that queues on merge's key
   while holding a `Member` key share is freed when that attempt rolls back. The

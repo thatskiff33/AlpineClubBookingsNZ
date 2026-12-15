@@ -1301,8 +1301,8 @@ debits, and booking debits less credits, never go below zero. An application,
 a restore, or a batch reversing an application names its booking on every
 credit leg. Only a grant, an application's give-back, a restore, a reversal
 or a member merge's `TRANSFER` puts credit on a lot; a `TRANSFER` moves lot
-credit from the merged-away member to the survivor, with no booking, and
-changes no lot's total. Before its first write, and only while the caller's
+credit from the merged-away member to the survivor in untagged legs
+(`planCreditMergeTransfer`), changing no lot's total. Before its first write, and only while the caller's
 transaction holds each credited member's `lockMemberCreditLedger` (derived only
 in `member-credit-ledger-lock.ts`), the store refuses either cap as
 `C5_credit_lot_cap`. It also refuses a grant or restore onto a lot with a

@@ -822,6 +822,18 @@ async function clean(): Promise<void> {
     const { tryLockMemberCreditLedgers, MemberCreditLedgerBusyError } = await import("@/lib/member-credit-ledger-lock");
     expect(compareOrdinal(keeper, loser)).toBeLessThan(0);
     const merging = runMerge();
+    // Count only probes taken after the merge has rolled back an attempt. Before that the merge is still in its
+    // opening phase, holds no credit key, and a free key would prove nothing. Its backend's last statement shows it.
+    let rolledBack = false;
+    for (let poll = 0; poll < 100 && !rolledBack; poll += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const [seen] = await prisma.$queryRaw<{ backends: number }[]>`
+        SELECT count(*)::int AS backends FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND query IN ('ROLLBACK TO SAVEPOINT member_merge_participants_attempt', 'RELEASE SAVEPOINT member_merge_participants_attempt')`;
+      rolledBack = (seen?.backends ?? 0) > 0;
+    }
+    expect(rolledBack, "the merge rolled back an attempt on the busy credit key").toBe(true);
     let advisoryWaits = 0;
     let keeperKeyFree = 0;
     for (let sample = 0; sample < 25; sample += 1) {
@@ -829,7 +841,8 @@ async function clean(): Promise<void> {
       const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
         SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
       advisoryWaits += row?.waiting ?? 0;
-      // A third session tries the keeper's key and lets it go at once: a rolled-back attempt released it.
+      // A third session tries the keeper's key and lets it go at once: every probe here follows a rolled-back
+      // attempt, so a free key means the rollback released it rather than keeping it across retries.
       keeperKeyFree += await prisma.$transaction(async (tx) => {
         try { await tryLockMemberCreditLedgers([keeper], tx); return 1; } catch (error) { if (error instanceof MemberCreditLedgerBusyError) return 0; throw error; }
       });
