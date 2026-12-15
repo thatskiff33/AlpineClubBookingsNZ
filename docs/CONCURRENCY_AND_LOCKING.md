@@ -68,6 +68,13 @@ Guarded row claims and leases:
 
 [AI app connections and settings (ALP-653)](#ai-app-connection-writers-alp-653).
 
+Lock-free Stripe writers, each claimed by a unique key
+([one section](#stripe-balance-evidence-and-the-clearing-report-no-lock-the-primary-key-and-a-guarded-status-5069)):
+the evidence sweep and payout-head status writer (#5069); the journal's fee
+and payout postings, `postStripeProviderFacts` (#4520); and the Xero fee and
+payout poster, `enqueueStripeXeroPostings` and its outbox handler
+`runStripeXeroPostingOperation` (#4997).
+
 **Writer classes.**
 
 | Writer class | Read |
@@ -1165,7 +1172,12 @@ records the date it is about to send under with an `updateMany` on its own
 `RUNNING` claim (a lost claim sends nothing), calls Xero outside any
 transaction, re-reads the payout status and the switch after the claim, and
 writes every outcome under that claim (`INV-INT-029`). Switch-off against send:
-a run that claimed before the switch-off sends; one claimed after cancels.
+a run that claimed before the switch-off sends; one claimed after cancels,
+unless an earlier run recorded a send whose answer was lost, when it looks the
+reference up first and adopts what Xero holds (the same holds for a payout
+Stripe failed after a lost reply). A pass queues nothing while 200 poster
+operations are `PENDING` (a plain count, no lock: an overshoot is at most one
+pass's limit).
 Retry against Resolve in Xero on a held payout: the existing guarded Retry and
 resolve claims (`manuallyResolvedAt: null`) decide. Neighbours reconciled: M8's
 sweep and payout-head status writer (#5767) feed it and do not change; #5777

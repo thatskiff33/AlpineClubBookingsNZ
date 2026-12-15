@@ -6,8 +6,10 @@
  *
  * Xero is the stateful fake (`src/test/providers/xero-transport.ts`) reached
  * through `setXeroClientForTests`, so the real reader, `callXeroApi` and the
- * link funnel run unchanged. Only the organisation read (not modelled by the
- * fake) and the usage meter are stubbed. Ordinary Vitest runs skip the file;
+ * link funnel run unchanged. Only the connected-organisation read (stubbed
+ * from before the fake modelled `getOrganisations`, #4997, and kept so this
+ * proof does not depend on the fake's organisation fields) and the usage meter
+ * are stubbed. Ordinary Vitest runs skip the file;
  * `scripts/ci/kept-change-realdb.sh` runs it on a disposable loopback database.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

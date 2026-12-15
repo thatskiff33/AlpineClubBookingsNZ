@@ -5412,7 +5412,10 @@ once its payout's transfer is `SUCCEEDED`. The worker claims `RUNNING`, then:
 switched off -> `CANCELLED` (`POSTING_SWITCHED_OFF`, never re-sent when switched
 on again); dated before a start date moved past it -> `CANCELLED`
 (`BEFORE_POSTING_START_DATE`); a payout Stripe failed
-before its transfer -> `CANCELLED` (`PAYOUT_FAILED_BEFORE_SEND`); a payout or
+before its transfer -> `CANCELLED` (`PAYOUT_FAILED_BEFORE_SEND`). Each of these
+three cancels with no Xero call when no earlier run sent anything; after a send
+whose answer was lost the worker looks the reference up first and a match goes
+`SUCCEEDED` (adopted), so only "Xero holds nothing" cancels. A payout or
 return dated on or before Xero's lock -> `FAILED` (`XERO_PERIOD_LOCKED`) with
 no Xero call, so the scan never re-drives it: Retry returns it to `PENDING`,
 where the worker re-reads the lock and the payout, and Resolve in Xero closes it

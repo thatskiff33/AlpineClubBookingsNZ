@@ -1408,10 +1408,10 @@ and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
   transferred as one opposite transfer. A manual payout is not posted.
 - **Once.** The insert-only `StripeXeroPosting` row, unique on kind and Stripe
   id, is inserted with its operation in one transaction and is the only claim.
-  The Xero key is the fact's key plus the document date; the reference is
-  `<Stripe id> <Stripe date>`. Each run looks the document up by that exact
-  reference before creating one and adopts what it finds, never by amount or
-  date.
+  The Xero key is the fact's key, the document date and a body hash; the
+  reference is `<Stripe id> <Stripe date>`. Each run looks the document up by
+  that exact reference before creating one, or before cancelling one an
+  earlier run sent, and adopts what it finds, never by amount or date.
 - **Locks.** A fee on or before Xero's lock is sent dated the first open day
   (`firstOpenXeroDocumentDate`), re-dated after a definite lock refusal only,
   at most three times, else `XERO_PERIOD_LOCK_UNEXPLAINED`. A payout or return
@@ -1423,5 +1423,5 @@ and a locked period re-dates a fee but holds a payout (owner, 11 Nov 2026).
 - **Outside transactions.** No Xero call in a transaction; no advisory lock.
 
 Pinned by `stripe-xero-posting-plan.test.ts`,
-`xero-period-lock-guard.test.ts` and
+`xero-stripe-provider-postings.test.ts`, `xero-period-lock-guard.test.ts` and
 `xero-stripe-provider-postings.realdb.test.ts`.

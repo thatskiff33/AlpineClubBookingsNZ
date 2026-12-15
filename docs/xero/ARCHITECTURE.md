@@ -1771,17 +1771,25 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   opposite transfer; none for a payout never sent or resolved in Xero.
 - **Queue.** The payments cron's `stripe-xero-postings` task, after M8's
   sweep, inserts one `StripeXeroPosting` row (unique on kind and Stripe id)
-  and its outbox operation per fact, in one short transaction. Queue types
+  and its outbox operation per fact, in one short transaction. It queues no
+  fee while `stripeBankAccount`, `stripeFees` or the Stripe contact is unset,
+  and no payout or return while `stripeBankAccount` or
+  `memberReceiptsBankAccount` is; those facts wait for the first pass after
+  it is set. While 200 poster operations are `PENDING` it queues nothing, so
+  a far-back start date cannot crowd other invoices out of the outbox. Queue types
   `STRIPE_FEE_POSTING`, `STRIPE_PAYOUT_TRANSFER` and
   `STRIPE_PAYOUT_RETURN_TRANSFER`, anchored on the posting record
   (`localModel` `StripeXeroPosting`); the payload names only the queue type
   and the date a run sent under, never a Stripe id (`INV-INT-026`).
 - **Keys and reference.** One correlation key per fact
   (`stripe-fee:<txn>:v1`, `stripe-payout:<po>:v1`,
-  `stripe-payout-return:<po>:<txn>:v1`); the Xero key adds `:<document date>`.
+  `stripe-payout-return:<po>:<txn>:v1`); the Xero key adds `:<document date>`
+  and a short hash of the body's accounts, contact, tax and amount, so a remap
+  after a refusal is a new request.
   The reference is `<Stripe id> <Stripe date>`, the same on a re-dated fee.
   Before any create, and before a payout's lock check, the handler looks the
-  reference up and adopts a single live match whose accounts and amount agree; a deleted, duplicated or
+  reference up and adopts a single live match whose accounts, amount and (for
+  a fee) tax agree; a deleted, duplicated or
   different match stops the operation as `XERO_REFERENCE_CONFLICT`.
 - **Locked periods.** A fee on or before Xero's effective lock is dated the
   first open day and says so on its line ("Stripe fee, re-dated after Xero
@@ -1801,7 +1809,10 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
   on again never re-sends it (issue #4997, section 5), so the treasurer enters
   it by hand. A fee or payout dated before a start date moved past it:
   `BEFORE_POSTING_START_DATE`. A payout Stripe failed before its transfer:
-  `PAYOUT_FAILED_BEFORE_SEND`.
+  `PAYOUT_FAILED_BEFORE_SEND`. With no earlier send these cancel without a
+  Xero call. After an earlier send whose answer was lost, the handler looks
+  the reference up first: a match is adopted as `SUCCEEDED` (so a returned
+  payout still gets its return), and only "Xero holds nothing" cancels.
 - **Record.** The `XeroObjectLink` (roles `STRIPE_FEE_SPEND_MONEY`,
   `STRIPE_FEE_RECEIVE_MONEY`, `STRIPE_PAYOUT_TRANSFER`,
   `STRIPE_PAYOUT_RETURN_TRANSFER`) freezes the Stripe and document dates,
