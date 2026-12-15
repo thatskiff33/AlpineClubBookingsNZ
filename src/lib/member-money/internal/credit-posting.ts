@@ -9,7 +9,7 @@ import { restoredBookingIdOf } from "../../member-credit-booking-rows";
 import { CREDIT_LOT_USE_ORDER } from "../../xero-applied-credit-plan";
 import { creditLotWhere, findFundingLotsForNote, fundingLotWhere } from "../../xero-applied-credit-slice-lookup";
 import { memberMoneyApplicationTotals } from "./application-state";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { lockMemberMoneyPaymentRows, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { postedCreditCents, restoreLinkProblems, signedCredit } from "./credit-caps";
 import { creditRowClass, type CreditRowClass, type CensusRow } from "./credit-row-class";
@@ -277,7 +277,10 @@ async function drawApplication(db: Db, memberId: string, bookingId: string, cent
   if (debtorSkip) return { skip: debtorSkip };
   const drawn = slicesFromLots(await cachedCreditRead(cache.lots, memberId, () => lotFacts(db, memberId)), cents);
   if ("skip" in drawn) return drawn;
-  if (mode === "post") await lockMemberMoneyPayment(db, bookingId);
+  // The Payment row first, so the live charge and collections below are read under it (`INV-LOCK-002`). A booking
+  // with no unique Payment row keeps its pre-M5c outcome: the checks below may still skip, and a post they allow
+  // is refused by the store's own lock (`lockMemberMoneyPayment`), never here.
+  if (mode === "post") await lockMemberMoneyPaymentRows(db, bookingId);
   const liveChargeCents = await cachedCreditRead(cache.live, bookingId, () => readBookingLiveChargeCents(db, bookingId));
   const block = applicationCollectionSkip({
     unjournaledGiveBack: await cachedCreditRead(cache.giveBack, bookingId, () => bookingHasUnjournaledGiveBack(db, bookingId)),

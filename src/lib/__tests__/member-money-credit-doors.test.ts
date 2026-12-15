@@ -305,6 +305,16 @@ describe("credit doors", () => {
     expect(posted.mock.calls[0]![3]).toEqual({ liveChargeCents: 1_000 });
   });
 
+  it("keeps a collection skip for a booking with no Payment row, instead of refusing it at the early lock", async () => {
+    charge("b-no-payment");
+    lot("m1", "funded", 500);
+    state.live.set("b-no-payment", 50);
+    paymentLock.mockResolvedValueOnce(0);
+    expect(await postMemberCreditApplication(db, journal, { memberId: "m1", memberCreditId: "a1", cents: 100, bookingId: "b-no-payment", reason: "apply" })).toBe("over the live charge");
+    expect(posted).not.toHaveBeenCalled();
+    expect(paymentLock).toHaveBeenCalled();
+  });
+
   it("spends a later posted lot when a journaled give-back sits ahead of it", async () => {
     charge("b-handed");
     state.credits.push(credit({ id: "handed", memberId: "m1", amountCents: 500, type: "BOOKING_APPLIED", appliedToBookingId: "b-handed" }));
