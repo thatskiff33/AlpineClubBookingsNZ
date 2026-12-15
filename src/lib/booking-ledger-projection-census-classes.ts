@@ -223,7 +223,7 @@ export function unallocatedAppliedCreditCents(row: BookingLedgerCensusRow): numb
 export function isAllocatingCredit(row: BookingLedgerCensusRow, credit: Credit): boolean {
   return (
     isIssuedFromBooking(row, credit) &&
-    credit.restoredFromBookingId === null &&
+    !isCancellationCreditRestoreRow(credit) &&
     ((credit.type === "CANCELLATION_REFUND" && credit.description === cancellationCreditDescription(row.booking.id)) ||
       credit.type === "BOOKING_MODIFICATION_REFUND")
   );
