@@ -268,6 +268,8 @@ const mockReconcilePendingOrganiserChildRefunds = vi.fn().mockResolvedValue({ ch
 vi.mock("@/lib/organiser-child-refund-executor", () => ({
   processOrganiserChildRefundOperation: (...args: unknown[]) =>
     mockProcessOrganiserChildRefundOperation(...args),
+}));
+vi.mock("@/lib/organiser-child-refund-read-back", () => ({
   reconcilePendingOrganiserChildRefunds: (...args: unknown[]) =>
     mockReconcilePendingOrganiserChildRefunds(...args),
 }));
