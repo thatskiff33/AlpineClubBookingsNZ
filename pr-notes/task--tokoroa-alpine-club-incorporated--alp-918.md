@@ -10,6 +10,19 @@ The census also recognises a last element taken by a min/max `reduce`, destructu
 The report's `--json` prints the result as JSON alone, so a redirected file parses.
 Mutation probes: re-adding `addDaysDateOnly(parseDateOnly(k), 1)` and `d.setUTCDate(d.getUTCDate() + 1)` to `booking-exception-approval.ts` failed the census with `parse-plus-one` and `set-utc-date-plus-one`; both were removed by edit.
 
+One known exception is not routed: `resolveBookingDateEnvelope` in `booking-create-guests.ts` unions the requested check-in/check-out, each guest's stay range and each guest's nights with a min/max loop. It is a union of ranges, not a night-set envelope, and feeding an inverted range in as its end nights would make an invalid request look valid instead of letting the create path refuse it. The census header names it.
+
+Review round (independent Opus review at 87eb28e4b2, dates and INV-SSOT; lane's choices, not owner decisions):
+
+1. FIXED (9c77a28187): the census imports `escapeRegExp` from `@/lib/escape-regexp`; the local copy (CodeQL js/incomplete-sanitization) is gone.
+2. FIXED (9c77a28187): a property read off the last element (`.at(-1)!.stayDate`, `[xs.length - 1].stayDate`, `.at(-1)?.stayDate ?? x`), `.pop()` and `.slice(-1)[0]` are recognised, one test case each; the six allowed hits and the stale-entry check are unchanged. Probe: without the property chain the `.at(-1)!.stayDate` case fails.
+3. REJECTED, named as the one exception (above, census header, helper header): routing it is not clean, for the reason given.
+4. FIXED (1070aa834a): the key form parses with `requireCalendarDate`, and the Date form throws on an invalid `Date`; a unit case each (`"2026-02-30"` among unordered keys).
+5. FIXED (a5f6c81449): page size is an option (default 500, positive integer); a real-database case pages by 2 and asserts the exact drifted guests and no repeated guest. Probe: dropping `skip: 1` fails it.
+6. FIXED (a5f6c81449): a real-database case wraps the client so the audit's own guest reads report `transaction_read_only = on` and `repeatable read`. Probe: opening a plain `$transaction` instead fails it.
+7. REJECTED (double count, harmless: it can only over-report, and only in a test-only helper); the allow-list key's limit (file and spelling, not line) is now stated in the census header (9c77a28187).
+8. FIXED (this round's last commit): the changelog fragment is `alp-918-guest-stay-range-drift-report.feature.md`.
+
 - None — no material deviation; the choices above are the lane's.
 
 ## Concurrency And Lock Impact

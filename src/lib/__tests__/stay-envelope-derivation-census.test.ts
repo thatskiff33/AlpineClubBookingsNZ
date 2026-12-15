@@ -34,7 +34,15 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  *    variable's `getTime()` plus one day in milliseconds.
  *
  * The last spelling is a heuristic: it sees the shapes the tree has used, not
- * every possible one, and review stays the backstop. A hit that is NOT a
+ * every possible one, and review stays the backstop.
+ *
+ * ONE KNOWN EXCEPTION, which this census does not see (a min/max loop):
+ * `resolveBookingDateEnvelope` in `booking-create-guests.ts`. It is not a
+ * night-set envelope but the UNION of half-open ranges: the requested
+ * check-in/check-out, each guest's stay range, and each guest's explicit
+ * nights. Feeding the ranges in as their end nights would turn an inverted
+ * (invalid) range into a valid-looking one instead of passing it on for the
+ * create path to refuse, so it keeps its own loop. A hit that is NOT a
  * night-set envelope goes in {@link ALLOWED} with the reason; an entry that no
  * longer matches fails, so the list cannot go stale. An entry is keyed by file
  * and spelling, not by line: it allows that many hits of that spelling

@@ -6,7 +6,8 @@
  * nights arrive in any order (`INV-MOD-004`): before #5821 an edit took the
  * first and last element as read and could store a range that left a night
  * outside it. `stay-envelope-derivation-census.test.ts` fails an inline copy
- * anywhere else in `src/`.
+ * elsewhere in `src/` in the spellings it knows; it names the one exception,
+ * `resolveBookingDateEnvelope`, a union of ranges rather than a night set.
  */
 import { dateOnlyInstantOf, requireCalendarDate } from "@/lib/club-time";
 import { addDaysDateOnly } from "@/lib/date-only";
