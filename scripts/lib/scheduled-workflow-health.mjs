@@ -45,13 +45,17 @@ const DAY_OF_MONTH_INTERVAL_MS = 31 * DAY_MS;
  *
  * The allowance has a floor because GitHub starts this repository's scheduled
  * runs hours after their `cron` time, and by no less on a short interval. The
- * run lists read on 13 Dec 2026 show the nightly clock canary (`0 14 * * *`)
- * starting 10.5 to 17 hours late from 8 to 13 Dec, and never more than 32.5
- * hours between two of its starts since 1 Nov; the hourly board's own
- * scheduled starts 14 to 16 hours apart from 11 to 13 Dec; and the six-hourly
- * branch sync's 17 to 19 hours apart on 12 and 13 Dec. An allowance of one
- * interval alone would have the last two read overdue every day, and a warning
- * that is always on is one nobody reads. A day covers every figure above and
+ * nightly clock canary (`0 14 * * *`) started 10.5 to 17 hours late from 8 to
+ * 13 Dec 2026, and never more than 32.5 hours between two of its starts since
+ * 1 Nov; the hourly board's own scheduled starts came 14 to 16 hours apart
+ * from 11 to 13 Dec; and the six-hourly branch sync's 17 to 19 hours apart on
+ * 12 and 13 Dec. These are `run_started_at` of the runs whose `event` is
+ * `schedule`, picked out with no `event` filter in the request, from
+ * `actions/workflows/<file>/runs?created=<from>..<to>&per_page=100` (both
+ * pages for the canary, 1 Nov to 13 Dec; 11 to 13 Dec for the other two),
+ * re-read on 15 Dec 2026 UTC. An allowance of one interval alone would have
+ * the last two read overdue every day, and a warning that is always on is one
+ * nobody reads. A day covers every figure above and
  * still catches a schedule that has stopped within about a day of its limit.
  */
 const LATE_START_ALLOWANCE_MS = DAY_MS;
@@ -63,8 +67,9 @@ const LATE_START_ALLOWANCE_MS = DAY_MS;
  * completed scheduled run", even if an older one exists. Exposed are the
  * scheduled workflows that also run on push to the default branch,
  * `scorecard.yml` and `clock-rollover-canary.yml`; a busy push history can
- * carry a weekly one's last scheduled run off this page. On 15 Dec 2026
- * `scorecard.yml`'s newest 100 went back to 29 Oct 2026 and held one.
+ * carry a weekly one's last scheduled run off this page. On 15 Dec 2026 UTC
+ * `scorecard.yml` had only 97 completed runs on the default branch (96 push,
+ * 1 schedule, created 29 Oct to 15 Dec 2026), so the page was not yet full.
  */
 export const RUN_PAGE_SIZE = 100;
 /** The `event` GitHub gives a run the schedule started. */
