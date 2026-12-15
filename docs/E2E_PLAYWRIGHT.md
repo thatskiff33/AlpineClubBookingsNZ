@@ -1202,26 +1202,29 @@ its retry. The fixture keeps reports until the next test's teardown, so an
 audit that fails as a `beforeAll` page closes lands on the first test; its
 report now names the hook's line and `page close`.
 
-`e2e/admin-search-address-title.spec.ts` asserts the title's removal
-(Sekreton ALP-903, Next 16.5.0). It watches the title with a MutationObserver from before
-the first script, opens Booking Requests bare and holds the pending counts until
-the page has written `?tab=approvals`, so the two moves stay apart. The
-`<title>` element left the document at the first move (to `tab=approvals`), and
-a non-empty title returned. Likely the router takes it out when it commits a
-move and puts one back when the page's metadata arrives, so whether the title
-is seen empty in between depends on timing. In runs the ALP-903 implementer made in its
-sandbox, on production builds with retries off, the title was seen empty after
-the `tab=approvals` move in 5 of 5 runs on a build of commit `ae49b43410`, and
-in 86 of 90 (three batches of 30) on a build whose application code is main's
-at `b6937f8ff5`; after the `tab=changes` move, in 4 of 5 and 88 of 90. At least
-one move showed it in every run. The removal at `tab=approvals` happened in
-all 60 runs that recorded it. So the spec asserts the removal at that address,
-which does not depend on timing, and attaches the blanks. Writing the second
-address with `history.replaceState` instead removed nothing and blanked
-nothing at that move in 3 hand runs. Until the product keeps the title,
-the spec's last assertion requires the removal, so the fix has to flip it.
-Open such a page on a named tab, or wait for the address it settles
-on, before the three assertions below.
+`e2e/admin-search-address-title.spec.ts` watches the title with a
+MutationObserver from before the first script, opens Booking Requests bare and
+holds the pending counts until the page has written `?tab=approvals`, so the
+two moves stay apart. Written with `router.replace` (Next 16.5.0), each move was
+a soft navigation: the `<title>` element left the document at the first move
+(to `tab=approvals`) and a non-empty title returned. In runs the ALP-903
+implementer made in its sandbox, on production builds with retries off, the
+title was seen empty after the `tab=approvals` move in 5 of 5 runs on a build of
+commit `ae49b43410`, and in 86 of 90 (three batches of 30) on a build whose
+application code is main's at `b6937f8ff5`; after the `tab=changes` move, in 4
+of 5 and 88 of 90. The removal at `tab=approvals` happened in all 60 runs that
+recorded it.
+
+Since Sekreton ALP-924 a page that changes only its own query writes it with
+`replaceOwnSearch` (`src/hooks/own-address.ts`), a native
+`history.replaceState` that Next applies to its router without fetching the
+page, and `own-address-writer-census.test.ts` lists every other address writer
+with its reason. The spec now requires no navigation request (an `rsc: 1`
+request that is not a prefetch), no blank title and no removal across both
+moves. Its 30-run count (`--repeat-each=30 --retries=0` on a production build)
+is still to be recorded here: the ALP-924 sandbox (4 GB) could not build or
+serve the app. Until it is, open a page that moves itself on a named tab, or
+wait for the address it settles on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
