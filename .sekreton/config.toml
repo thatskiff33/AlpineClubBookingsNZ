@@ -1,10 +1,12 @@
 schema = 1
 
-[environment]
-packages = ["postgresql", "gh"]
-
+# System packages (postgresql, gh) are installed by the first setup step, not
+# an `[environment] packages` list: that list cannot install on a sandbox image
+# whose packages are already inconsistent, and its failure skips the rest of
+# setup. The script's header has the detail.
 [setup]
 run = '''
+bash scripts/ci/sekreton-system-packages.sh &&
 git config --global user.name "thatskiff33-agents" &&
 git config --global user.email "318094810+thatskiff33-agents@users.noreply.github.com" &&
 git config --global pull.rebase true &&
