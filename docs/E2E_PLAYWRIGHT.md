@@ -1221,10 +1221,15 @@ Since Sekreton ALP-924 a page that changes only its own query writes it with
 page, and `own-address-writer-census.test.ts` lists every other address writer
 with its reason. The spec now requires no navigation request (an `rsc: 1`
 request that is not a prefetch), no blank title and no removal across both
-moves. Its 30-run count (`--repeat-each=30 --retries=0` on a production build)
-is still to be recorded here: the ALP-924 sandbox (4 GB) could not build or
-serve the app. Until it is, open a page that moves itself on a named tab, or
-wait for the address it settles on, before the three assertions below.
+moves. `e2e/admin-own-address-history.spec.ts` wraps `history.replaceState`
+and `pushState` before hydration, as Sentry's history breadcrumbs do in
+production, opens Payments and Booking Requests by a full load, and requires
+each written entry to keep Next's `__NA` marker, Back and Forward to restore it
+in the same document with its address and selected tab, Next's route
+announcer to stay silent through the page's own moves, and focus to stay on
+the tab it was on. A page that moves itself still settles after the first
+assertion can pass: open it on a named tab, or wait for the address it settles
+on, before the three assertions below.
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
