@@ -1,7 +1,10 @@
 "use client";
 
 import { FocusedActionError } from "@/components/focused-action-error";
-import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
+import {
+  useActionAttention,
+  useActionFocusReturn,
+} from "@/hooks/use-scroll-to-feedback";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -161,6 +164,7 @@ export function SetupPageClient({
   const [loadError, setLoadError] = useState("");
   const [finishMessage, setFinishMessage] = useState("");
   const successRef = useRef<HTMLDivElement>(null);
+  const refreshFocusReturn = useActionFocusReturn();
   // Only action failures request attention; background loads use loadError.
   function setError(value: string) {
     setErrorMessage(value);
@@ -207,9 +211,12 @@ export function SetupPageClient({
 
   // The admin's own Refresh retires the last action's error (it described the
   // old data); the attention key is untouched, so clearing never takes focus.
+  // Refresh is disabled while it reloads, and a browser drops focus from a
+  // disabled control; hand it back once the reload settles (#5442).
   function refreshSetup() {
+    refreshFocusReturn.capture();
     setErrorMessage("");
-    void loadSetup();
+    void loadSetup().finally(refreshFocusReturn.release);
   }
 
   const allChecks = useMemo(
