@@ -1,27 +1,7 @@
 schema = 1
 
 [environment]
-# The project needs two packages: postgresql and gh. The rest are here only
-# because the sandbox image ships dbus-x11 one security update behind the dbus
-# packages it depends on. While a package is in that state apt-get refuses to
-# pull in dependencies, so "postgresql" alone fails with "Depends: postgresql-16
-# but it is not going to be installed". Naming dbus-x11 finishes its upgrade in
-# the same call, and naming postgresql's dependencies means apt has none left
-# to pull in. Once `apt-get install -s postgresql` succeeds on a fresh sandbox,
-# cut this back to ["postgresql", "gh"]; the versioned names (Ubuntu 24.04's)
-# must go before the image moves to a release with a different PostgreSQL.
-packages = [
-  "postgresql",
-  "gh",
-  "dbus-x11",
-  "postgresql-16",
-  "postgresql-client-16",
-  "postgresql-common",
-  "postgresql-client-common",
-  "libpq5",
-  "libllvm17t64",
-  "libjson-perl",
-]
+packages = ["postgresql", "gh"]
 
 [setup]
 run = '''
