@@ -48,7 +48,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type StripeXeroPostingKind } from "@prisma/client";
 import { z } from "zod";
 import { loadClubTaxSchedule } from "@/lib/club-tax-settings";
-import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant, startOfClubDay, type ClubTimeZone } from "@/lib/club-time";
+import { calendarDateOfDateOnlyInstant, dateOnlyInstantOf, requireCalendarDate, requireInstant, startOfClubDay, type CalendarDate, type ClubTimeZone } from "@/lib/club-time";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { formatDateOnly } from "@/lib/date-only";
@@ -72,6 +72,7 @@ import {
   stripeFeeCentsOf,
   stripeFeeDocumentMatches,
   stripeFeeEligibility,
+  stripeFeeTaxCategoriesNeeded,
   stripePayoutEligibility,
   stripeTransferMatches,
   stripeXeroCancelReason,
@@ -111,7 +112,8 @@ import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/l
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
 import { buildXeroPayloadHash, completeXeroSyncOperation, failXeroSyncOperation, startXeroSyncOperation } from "@/lib/xero-sync";
 import { xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
-import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
+import { xeroTaxCategoryLabel } from "@/lib/xero-tax-categories";
+import { assertXeroLineTaxSentToJudgedOrganisation, loadXeroTaxCategoryMappings, mappedTaxTypeFor, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { xeroTaxRenderingOf } from "@/lib/xero-tax-rendering";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 
@@ -201,19 +203,37 @@ const ID_ROW = z.object({ id: z.string() });
  */
 export const STRIPE_XERO_POSTING_BACKLOG_LIMIT = 200;
 
-/** What one kind of posting needs before any of it is queued: its accounts mapped and, for fees, the Stripe contact chosen. */
-async function missingPrerequisites(stripeContactId: string | null): Promise<{ fees: string[]; transfers: string[] }> {
+/**
+ * What one kind of posting needs before any of it is queued: its accounts
+ * mapped and, for fees, the Stripe contact chosen and the tax categories a fee
+ * from the start may need (`stripeFeeTaxCategoriesNeeded`) mapped in the
+ * connected Xero organisation. Only the mapping's presence is checked here; a
+ * rate Xero no longer accepts is still held at send (`xero-tax-category-hold.ts`).
+ */
+async function missingPrerequisites(stripeContactId: string | null, postFrom: CalendarDate): Promise<{ fees: string[]; transfers: string[] }> {
   const unset = async (key: PosterAccountKey) => ((await getResolvedAccountMapping(key, prisma, { throwOnReadError: true })).code ? [] : [`${MAPPING_LABELS[key]} account mapping (${key})`]);
-  const [stripeBank, fees, payoutBank] = await Promise.all([unset("stripeBankAccount"), unset("stripeFees"), unset("memberReceiptsBankAccount")]);
+  const [stripeBank, fees, payoutBank, schedule, treatment, taxMappings] = await Promise.all([
+    unset("stripeBankAccount"), unset("stripeFees"), unset("memberReceiptsBankAccount"), loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), loadXeroTaxCategoryMappings(),
+  ]);
+  const taxCategories = stripeFeeTaxCategoriesNeeded(schedule, postFrom, treatment)
+    .filter((category) => mappedTaxTypeFor(taxMappings, category) === null)
+    .map((category) => `${xeroTaxCategoryLabel(category)} tax category mapping`);
   return {
-    fees: [...stripeBank, ...fees, ...(stripeContactId ? [] : ["Stripe supplier contact"])],
+    fees: [...stripeBank, ...fees, ...(stripeContactId ? [] : ["Stripe supplier contact"]), ...taxCategories],
     transfers: [...stripeBank, ...payoutBank],
   };
 }
 
+/** Poster operations waiting in the outbox, fees apart from transfers, so fees held at send never block a payout. */
+async function pendingPostingsByKind(): Promise<{ fees: number; transfers: number }> {
+  const rows = await prisma.xeroSyncOperation.groupBy({ by: ["queueType"], where: { status: "PENDING", queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } }, _count: { _all: true } });
+  const count = (type: string) => rows.find((row) => row.queueType === type)?._count._all ?? 0;
+  return { fees: count(XERO_OUTBOX_STRIPE_FEE_TYPE), transfers: count(XERO_OUTBOX_STRIPE_PAYOUT_TYPE) + count(XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE) };
+}
+
 export type StripeXeroEnqueueResult =
   | { outcome: "disabled" }
-  /** As many poster operations as `STRIPE_XERO_POSTING_BACKLOG_LIMIT` already wait: nothing more is queued. */
+  /** Fees and transfers each have `STRIPE_XERO_POSTING_BACKLOG_LIMIT` operations waiting: nothing more is queued. */
   | { outcome: "backlogged"; pending: number }
   | {
       outcome: "queued";
@@ -224,6 +244,8 @@ export type StripeXeroEnqueueResult =
       skipped: Array<{ id: string; reason: string }>;
       /** A kind queued nothing this pass because a setting it needs is unset; its facts wait for a pass after it is set. */
       waiting: Array<{ kind: "fees" | "transfers"; missing: string[] }>;
+      /** A kind queued nothing this pass because its own backlog is at the limit. */
+      backlogged: Array<{ kind: "fees" | "transfers"; pending: number }>;
       /** More candidates than this pass finished: they wait for the next one. */
       truncated: boolean;
     };
@@ -238,11 +260,13 @@ export type StripeXeroEnqueueResult =
 export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: number } = {}): Promise<StripeXeroEnqueueResult> {
   const postingSwitch = await readStripeXeroPostingSwitch();
   if (!postingSwitch.enabled) return { outcome: "disabled" };
-  const pending = await prisma.xeroSyncOperation.count({ where: { status: "PENDING", queueType: { in: [...STRIPE_XERO_QUEUE_TYPES] } } });
-  if (pending >= STRIPE_XERO_POSTING_BACKLOG_LIMIT) return { outcome: "backlogged", pending };
-  const [zone, format, missing] = await Promise.all([readClubTimeZoneOutsideRequest(), getClubFormat(), missingPrerequisites(postingSwitch.stripeContactId)]);
-  const baseCurrency = clubChargeCurrencyCodeOrThrow(format);
+  const pending = await pendingPostingsByKind();
+  const backlogged = (["fees", "transfers"] as const).filter((kind) => pending[kind] >= STRIPE_XERO_POSTING_BACKLOG_LIMIT).map((kind) => ({ kind, pending: pending[kind] }));
+  if (backlogged.length === 2) return { outcome: "backlogged", pending: pending.fees + pending.transfers };
   const { postFrom } = postingSwitch;
+  const [zone, format, missing] = await Promise.all([readClubTimeZoneOutsideRequest(), getClubFormat(), missingPrerequisites(postingSwitch.stripeContactId, requireCalendarDate(postFrom))]);
+  const baseCurrency = clubChargeCurrencyCodeOrThrow(format);
+  const feesReady = missing.fees.length === 0 && pending.fees < STRIPE_XERO_POSTING_BACKLOG_LIMIT;
   const startAt = startOfClubDay(requireCalendarDate(postFrom), zone);
   const waiting = ([["fees", missing.fees], ["transfers", missing.transfers]] as const).filter(([, names]) => names.length > 0).map(([kind, names]) => ({ kind, missing: names }));
 
@@ -261,7 +285,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
   const disputeCategories = Prisma.join(STRIPE_DISPUTE_REPORTING_CATEGORIES);
   const excluded: string[] = [];
   let feesTruncated = false;
-  while (missing.fees.length === 0 && room() > 0) {
+  while (feesReady && room() > 0) {
     const notThese = excluded.length === 0 ? Prisma.empty : Prisma.sql`AND e.id NOT IN (${Prisma.join(excluded)})`;
     const page = decodeRawRows(await prisma.$queryRaw`
       SELECT e.id FROM "StripeBalanceTransactionEvidence" e
@@ -298,7 +322,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
   }
 
   // Payouts: each paid payout arriving on or after the start, with no posting record.
-  const transfersReady = missing.transfers.length === 0;
+  const transfersReady = missing.transfers.length === 0 && pending.transfers < STRIPE_XERO_POSTING_BACKLOG_LIMIT;
   const payoutPage = transfersReady && room() > 0 ? decodeRawRows(await prisma.$queryRaw`
     SELECT p.id FROM "StripePayout" p
     WHERE p.status = 'PAID' AND p.automatic AND lower(p.currency) = lower(${baseCurrency}::text) AND p."arrivalDate" >= ${dateOnlyInstantOf(requireCalendarDate(postFrom))}
@@ -341,7 +365,7 @@ export async function enqueueStripeXeroPostings({ limit = 200 }: { limit?: numbe
     }, "payoutReturns");
   }
 
-  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, truncated: feesTruncated || payoutsTruncated || returnsTruncated };
+  return { outcome: "queued", queued, alreadyClaimed, skipped, waiting, backlogged, truncated: feesTruncated || payoutsTruncated || returnsTruncated };
 }
 
 /** The club day of a Stripe instant: the date in the reference (`INV-CONFIG-002`). */
@@ -391,9 +415,9 @@ async function readLockDay(forceRefresh: boolean): Promise<string | null> {
 type PosterAccountKey = "stripeBankAccount" | "stripeFees" | "memberReceiptsBankAccount";
 
 /** A mapped account code the poster cannot run without, named by the mapping registry's own label. */
-async function requiredCode(key: PosterAccountKey): Promise<string> {
+async function requiredCode(key: PosterAccountKey, why = ""): Promise<string> {
   const { code } = await getResolvedAccountMapping(key, prisma, { throwOnReadError: true });
-  if (!code) throw new Error(`The ${MAPPING_LABELS[key]} account mapping (${key}) is not set, so nothing was sent to Xero. Set it on the Xero setup screen, then press Retry.`);
+  if (!code) throw new Error(`The ${MAPPING_LABELS[key]} account mapping (${key}) is not set, so nothing was sent to Xero.${why} Set it on the Xero setup screen, then press Retry.`);
   return code;
 }
 
@@ -454,8 +478,9 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   const evidence = await prisma.stripeBalanceTransactionEvidence.findUniqueOrThrow({ where: { id: posting.stripeId } });
   const feeCents = stripeFeeCentsOf(evidence);
   if (feeCents !== posting.amountCents) throw new Error(`Stripe balance transaction ${evidence.id}'s fee is ${formatCentsPlain(feeCents)}, not the ${formatCentsPlain(posting.amountCents)} queued.`);
-  const bankAccountCode = await requiredCode("stripeBankAccount");
-  const feesAccountCode = await requiredCode("stripeFees");
+  // Only the bank account is read before the lookup (the matcher needs it), so a switched-off fee whose
+  // fee account or tax category was unmapped since is still adopted or cancelled, never failed or held.
+  const bankAccountCode = await requiredCode("stripeBankAccount", cancel ? " Looking up an earlier send, which must come before this posting is cancelled, needs it." : "");
 
   // GST: registration and M8's treatment on the STRIPE date, never the document date.
   const [schedule, chosen, journalGst] = await Promise.all([loadClubTaxSchedule(prisma), readStripeFeeTaxTreatment(), readStripeFeeInputGstCents(prisma, evidence.id)]);
@@ -466,11 +491,6 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
   });
   if (!tax.ok) throw new Error(`Stripe balance transaction ${evidence.id} was not sent to Xero: ${tax.problem}.`);
   const rendering = xeroTaxRenderingOf(clubTax);
-  // An unregistered Stripe date sends no tax type, so no mapping is read (the same rule as the rendering above).
-  const lineTax = clubTax.registered
-    ? await resolveXeroCategoryLineTax({ kind: "instant", at: requireInstant(evidence.stripeCreatedAt) }, tax.category)
-    : { lineTax: {} as { taxType?: string }, judged: null };
-  const taxType = lineTax.lineTax.taxType ?? null;
 
   const reference = stripeXeroReference(evidence.id, stripeDate);
   const correlationKey = stripeXeroCorrelationKeys.fee(evidence.id);
@@ -491,16 +511,26 @@ async function postFee(claim: XeroOperationClaim, payload: StripeXeroPostingPayl
     await cancelOperation(claim, cancel);
     return;
   }
+  // Adopting after a switch-off sends nothing, so an account or tax category unmapped since is recorded as null, not required.
+  const adoptOnly = existing !== null && cancel !== null;
+  const feesAccountCode = adoptOnly ? (await getResolvedAccountMapping("stripeFees", prisma, { throwOnReadError: true })).code ?? null : await requiredCode("stripeFees");
+  // An unregistered Stripe date sends no tax type, so no mapping is read (the same rule as the rendering above).
+  const lineTax = clubTax.registered && !adoptOnly
+    ? await resolveXeroCategoryLineTax({ kind: "instant", at: requireInstant(evidence.stripeCreatedAt) }, tax.category)
+    : { lineTax: {} as { taxType?: string }, judged: null };
+  const taxType = lineTax.lineTax.taxType ?? null;
   let created = existing;
   let sentBody: unknown = null;
   for (let redates = 0; !created; ) {
     if (!contactId) throw new Error("No Stripe supplier contact is chosen for Stripe fee postings, so nothing was sent to Xero.");
     if (!(await checkpointDocumentDate(claim, payload.queueType, plan.documentDate, plan.redated ? lockDay : null))) return;
+    // Null only when adopting, which never reaches here; the read keeps the type honest.
+    const accountCode = feesAccountCode ?? (await requiredCode("stripeFees"));
     const body: XeroSpendReceiveInput = {
       kind: plan.kind, contactId, bankAccountCode, date: plan.documentDate, reference, rendering,
-      lines: [{ description: plan.description, accountCode: feesAccountCode, amountCents: plan.amountCents, taxCategory: tax.category, mappedTaxType: taxType, taxAmountCents: tax.taxAmountCents }],
+      lines: [{ description: plan.description, accountCode, amountCents: plan.amountCents, taxCategory: tax.category, mappedTaxType: taxType, taxAmountCents: tax.taxAmountCents }],
     };
-    const keyed = { kind: plan.kind, contactId, bankAccountCode, accountCode: feesAccountCode, taxCategory: tax.category, taxType, amountCents: plan.amountCents, taxAmountCents: tax.taxAmountCents };
+    const keyed = { kind: plan.kind, contactId, bankAccountCode, accountCode, taxCategory: tax.category, taxType, amountCents: plan.amountCents, taxAmountCents: tax.taxAmountCents };
     try {
       const { tenantId } = await getAuthenticatedXeroClient();
       assertXeroLineTaxSentToJudgedOrganisation(lineTax, tenantId);

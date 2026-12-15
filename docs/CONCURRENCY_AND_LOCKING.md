@@ -1175,9 +1175,9 @@ writes every outcome under that claim (`INV-INT-029`). Switch-off against send:
 a run that claimed before the switch-off sends; one claimed after cancels,
 unless an earlier run recorded a send whose answer was lost, when it looks the
 reference up first and adopts what Xero holds (the same holds for a payout
-Stripe failed after a lost reply). A pass queues nothing while 200 poster
-operations are `PENDING` (a plain count, no lock: an overshoot is at most one
-pass's limit).
+Stripe failed after a lost reply). A pass queues no fee while 200 fee
+operations are `PENDING`, and no transfer while 200 transfer operations are (a
+plain count per kind, no lock: an overshoot is at most one pass's limit).
 Retry against Resolve in Xero on a held payout: the existing guarded Retry and
 resolve claims (`manuallyResolvedAt: null`) decide. Neighbours reconciled: M8's
 sweep and payout-head status writer (#5767) feed it and do not change; #5777

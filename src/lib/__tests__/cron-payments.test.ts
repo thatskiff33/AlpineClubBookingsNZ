@@ -260,8 +260,11 @@ describe("POST /api/cron/payments", () => {
   it.each([
     [{ outcome: "backlogged", pending: 200 }, /^200 Stripe fee and payout postings already wait in the Xero outbox/],
     [{ outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: false,
-      waiting: [{ kind: "fees", missing: ["Stripe Fees account mapping (stripeFees)"] }] }, /^Stripe fees were not queued: Stripe Fees account mapping \(stripeFees\) not set\./],
-    [{ outcome: "queued", queued: { fees: 2, payouts: 0, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: true, waiting: [] }, /stopped at its limit/],
+      waiting: [{ kind: "fees", missing: ["Stripe Fees account mapping (stripeFees)", "Exempt tax category mapping"] }], backlogged: [] },
+    /^Stripe fees were not queued: Stripe Fees account mapping \(stripeFees\) and Exempt tax category mapping not set\./],
+    [{ outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: false, waiting: [],
+      backlogged: [{ kind: "fees", pending: 200 }] }, /^200 Stripe fees already wait in the Xero outbox, so this run queued no more of them\./],
+    [{ outcome: "queued", queued: { fees: 2, payouts: 0, payoutReturns: 0 }, alreadyClaimed: 0, skipped: [], truncated: true, waiting: [], backlogged: [] }, /stopped at its limit/],
   ])("records a Xero poster pass that met a backlog, an unset setting or its limit as a warning (#4997)", async (pass, warning) => {
     mockEnqueueStripeXeroPostings.mockResolvedValueOnce(pass);
     const { POST } = await import("@/app/api/cron/payments/route");

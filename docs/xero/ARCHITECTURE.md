@@ -1772,11 +1772,14 @@ typing it in and Stripe clearing in Xero comes back down. `INV-INT-053`.
 - **Queue.** The payments cron's `stripe-xero-postings` task, after M8's
   sweep, inserts one `StripeXeroPosting` row (unique on kind and Stripe id)
   and its outbox operation per fact, in one short transaction. It queues no
-  fee while `stripeBankAccount`, `stripeFees` or the Stripe contact is unset,
-  and no payout or return while `stripeBankAccount` or
-  `memberReceiptsBankAccount` is; those facts wait for the first pass after
-  it is set. While 200 poster operations are `PENDING` it queues nothing, so
-  a far-back start date cannot crowd other invoices out of the outbox. Queue types
+  fee while `stripeBankAccount`, `stripeFees`, the Stripe contact, or a tax
+  category a fee from the start date needs (Exempt; Sales tax on expenses
+  under input GST) is unset, and no payout or return while
+  `stripeBankAccount` or `memberReceiptsBankAccount` is; those facts wait for
+  the first pass after it is set. While 200 fee operations are `PENDING` it
+  queues no fee, and while 200 transfer operations are it queues no transfer,
+  so a far-back start date cannot crowd other invoices out of the outbox and
+  fees held at send never block a payout. Queue types
   `STRIPE_FEE_POSTING`, `STRIPE_PAYOUT_TRANSFER` and
   `STRIPE_PAYOUT_RETURN_TRANSFER`, anchored on the posting record
   (`localModel` `StripeXeroPosting`); the payload names only the queue type

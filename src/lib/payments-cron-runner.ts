@@ -202,7 +202,9 @@ function stripeProviderPostingsSummary(run: StripeProviderPostingsResult) {
 function stripeXeroPostingsSummary(run: StripeXeroEnqueueResult) {
   if (run.outcome === "disabled") return run;
   if (run.outcome === "backlogged") return { ...run, warning: `${run.pending} Stripe fee and payout postings already wait in the Xero outbox, so this run queued no more.` };
-  const warnings = run.waiting.map((wait) => `Stripe ${wait.kind === "fees" ? "fees" : "payouts and payout returns"} were not queued: ${wait.missing.join(" and ")} not set.`);
+  const kindName = (kind: "fees" | "transfers") => (kind === "fees" ? "fees" : "payouts and payout returns");
+  const warnings = run.waiting.map((wait) => `Stripe ${kindName(wait.kind)} were not queued: ${wait.missing.join(" and ")} not set.`);
+  for (const wait of run.backlogged) warnings.push(`${wait.pending} Stripe ${kindName(wait.kind)} already wait in the Xero outbox, so this run queued no more of them.`);
   if (run.truncated) warnings.push("The pass stopped at its limit; later Stripe fees and payouts wait for the next run.");
   const summary = { ...run, skipped: run.skipped.slice(0, 20), skippedCount: run.skipped.length };
   return warnings.length > 0 ? { ...summary, warning: warnings.join(" ") } : summary;

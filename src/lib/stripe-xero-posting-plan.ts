@@ -28,6 +28,8 @@
  *   (`INV-CONFIG-008`).
  */
 import { createHash } from "node:crypto";
+import type { ClubTaxSchedule } from "@/lib/club-tax-settings";
+import { compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import type { StripeBalanceClass } from "@/lib/stripe-balance-classification";
 import type { StripeFeeTaxTreatment } from "@/lib/stripe-fee-tax-treatment";
 import {
@@ -181,6 +183,24 @@ export function planStripeFeeTax(input: {
   return claimed > 0
     ? { ok: true, category: "SALES_TAX_ON_EXPENSES", taxAmountCents: claimed, claimsInputGst: true }
     : { ok: true, category: "EXEMPT", taxAmountCents: 0, claimsInputGst: false };
+}
+
+/**
+ * The tax categories the club must map before any fee is queued (#4997): a fee
+ * on a GST-registered Stripe date on or after the start needs Exempt, and under
+ * input GST also Sales tax on expenses (`planStripeFeeTax`). A schedule with no
+ * registered period from the start on needs none. Checked at enqueue so fees
+ * are not queued only to wait in the outbox; the send still holds a fee whose
+ * mapping is cleared later, or whose journal R16 claims GST under STRIPE_FEES.
+ */
+export function stripeFeeTaxCategoriesNeeded(schedule: ClubTaxSchedule, postFrom: CalendarDate, treatment: StripeFeeTaxTreatment): MappedXeroTaxCategory[] {
+  // A period is in force from the start on unless the next one begins on or before the start.
+  const registeredFromStart = schedule.some((period, index) => {
+    const next = schedule[index + 1];
+    return period.gstRegistered && (!next || compareCalendarDates(next.effectiveFrom, postFrom) > 0);
+  });
+  if (!registeredFromStart) return [];
+  return treatment === "INPUT_GST" ? ["EXEMPT", "SALES_TAX_ON_EXPENSES"] : ["EXEMPT"];
 }
 
 export interface StripeFeeDocumentPlan {

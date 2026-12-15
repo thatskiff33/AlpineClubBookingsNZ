@@ -19,6 +19,8 @@ const h = vi.hoisted(() => {
     codes: {} as Record<string, string | null>,
     claimHeld: true,
     pendingPosterOps: 0,
+    pendingFeeOps: 0,
+    taxMapped: { EXEMPT: "EXEMPTEXPENSES", SALES_TAX_ON_EXPENSES: "INPUT2" } as Record<string, string | null>,
     lockDays: [] as Array<string | null>,
     feePages: [] as string[][],
     payoutPage: [] as string[],
@@ -50,7 +52,11 @@ const h = vi.hoisted(() => {
     },
     xeroSyncOperation: {
       updateMany: vi.fn<(args: { where: unknown; data: Record<string, unknown> }) => Promise<{ count: number }>>(async () => ({ count: state.claimHeld ? 1 : 0 })),
-      count: vi.fn(async () => state.pendingPosterOps),
+      // Transfers' backlog is `pendingPosterOps`, fees' is `pendingFeeOps`: the pass counts each kind apart.
+      groupBy: vi.fn(async () => [
+        { queueType: "STRIPE_FEE_POSTING", _count: { _all: state.pendingFeeOps } },
+        { queueType: "STRIPE_PAYOUT_TRANSFER", _count: { _all: state.pendingPosterOps } },
+      ]),
     },
     unrecognisedStripePayment: { findMany: vi.fn(async () => []) },
     stripeDispute: { findMany: vi.fn(async () => []) },
@@ -87,7 +93,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
-vi.mock("@/lib/club-tax-settings", () => ({ loadClubTaxSchedule: vi.fn(async () => ({})) }));
+vi.mock("@/lib/club-tax-settings", () => ({ loadClubTaxSchedule: vi.fn(async () => [{ gstRegistered: true, effectiveFrom: "2010-10-01" }]) }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({})) }));
 vi.mock("@/lib/stripe-charge-currency", () => ({ clubChargeCurrencyCodeOrThrow: () => "NZD" }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
@@ -118,6 +124,8 @@ vi.mock("@/lib/xero-sync", () => ({
 vi.mock("@/lib/xero-tax-category-mappings", () => ({
   resolveXeroCategoryLineTax: h.resolveXeroCategoryLineTax,
   assertXeroLineTaxSentToJudgedOrganisation: vi.fn(),
+  loadXeroTaxCategoryMappings: vi.fn(async () => ({ tenantId: "tenant-1", rows: [] })),
+  mappedTaxTypeFor: (_mappings: unknown, category: string) => h.state.taxMapped[category] ?? null,
 }));
 
 const poster = await import("@/lib/xero-stripe-provider-postings");
@@ -173,6 +181,8 @@ beforeEach(() => {
     codes: { stripeBankAccount: "606", stripeFees: "404", memberReceiptsBankAccount: "090" },
     claimHeld: true,
     pendingPosterOps: 0,
+    pendingFeeOps: 0,
+    taxMapped: { EXEMPT: "EXEMPTEXPENSES", SALES_TAX_ON_EXPENSES: "INPUT2" },
     lockDays: [null],
     feePages: [],
     payoutPage: [],
@@ -238,6 +248,35 @@ describe("a reason to cancel after an earlier send whose answer was lost", () =>
     await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
     expect(cancelWrites()[0]![0]).toMatchObject({ data: { lastErrorCode: "POSTING_SWITCHED_OFF" } });
     expect(h.createXeroSpendReceive).not.toHaveBeenCalled();
+  });
+});
+
+describe("a switched-off fee whose fee account or tax category was unmapped since", () => {
+  it("is still cancelled after the lookup, reading neither", async () => {
+    feePosting();
+    h.state.settings = { postFrom: null, stripeContactId: null };
+    h.state.codes.stripeFees = null;
+    await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
+    expect(cancelWrites()[0]![0]).toMatchObject({ data: { lastErrorCode: "POSTING_SWITCHED_OFF" } });
+    expect(h.resolveXeroCategoryLineTax).not.toHaveBeenCalled();
+    expect(h.failXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("is still adopted when Xero holds it", async () => {
+    feePosting();
+    h.state.settings = { postFrom: null, stripeContactId: null };
+    h.state.codes.stripeFees = null;
+    h.findXeroSpendReceiveByReference.mockResolvedValue([spendDoc()]);
+    await poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1");
+    expect(completed()).toMatchObject({ responsePayload: { adopted: true, accountCode: null, taxType: null } });
+    expect(h.resolveXeroCategoryLineTax).not.toHaveBeenCalled();
+  });
+
+  it("says the lookup needs the Stripe Bank Account when that is what was unmapped", async () => {
+    feePosting();
+    h.state.settings = { postFrom: null, stripeContactId: null };
+    h.state.codes.stripeBankAccount = null;
+    await expect(poster.runStripeXeroPostingOperation(claim, { ...FEE, sentDocumentDate: "2026-10-30" }, "post-1")).rejects.toThrow(/Looking up an earlier send/);
   });
 });
 
@@ -466,13 +505,39 @@ describe("the enqueue pass", () => {
     expect(h.rawQueries).toHaveLength(0);
   });
 
-  it(`queues nothing while ${poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT} poster operations already wait`, async () => {
+  it(`queues nothing while fees and transfers each have ${poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT} operations waiting`, async () => {
+    h.state.pendingFeeOps = poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT;
     h.state.pendingPosterOps = poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT;
-    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "backlogged", pending: poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT });
-    expect(h.prisma.xeroSyncOperation.count).toHaveBeenCalledWith({ where: { status: "PENDING", queueType: { in: ["STRIPE_FEE_POSTING", "STRIPE_PAYOUT_TRANSFER", "STRIPE_PAYOUT_RETURN_TRANSFER"] } } });
+    expect(await poster.enqueueStripeXeroPostings()).toEqual({ outcome: "backlogged", pending: 2 * poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT });
+    expect(h.prisma.xeroSyncOperation.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: { status: "PENDING", queueType: { in: ["STRIPE_FEE_POSTING", "STRIPE_PAYOUT_TRANSFER", "STRIPE_PAYOUT_RETURN_TRANSFER"] } } }));
     expect(h.rawQueries).toHaveLength(0);
     h.state.pendingPosterOps = poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT - 1;
     expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ outcome: "queued" });
+  });
+
+  it("still queues payouts while fees held at send fill the fees' backlog, and says the fees wait", async () => {
+    h.state.pendingFeeOps = poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT;
+    paidPayout("po_1");
+    h.state.payoutPage = ["po_1"];
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({
+      outcome: "queued", queued: { fees: 0, payouts: 1, payoutReturns: 0 },
+      backlogged: [{ kind: "fees", pending: poster.STRIPE_XERO_POSTING_BACKLOG_LIMIT }],
+    });
+    expect(h.rawQueries.some((query) => query.sql.includes('"StripeBalanceTransactionEvidence" e\n      WHERE'))).toBe(false);
+  });
+
+  it("queues no fee while a tax category a fee from the start needs is unmapped, and still queues payouts", async () => {
+    h.state.taxMapped.EXEMPT = null;
+    paidPayout("po_1");
+    h.state.payoutPage = ["po_1"];
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({
+      queued: { fees: 0, payouts: 1, payoutReturns: 0 }, waiting: [{ kind: "fees", missing: ["Exempt tax category mapping"] }],
+    });
+    // Input GST also needs Sales tax on expenses; the default treatment does not.
+    h.state.taxMapped = { EXEMPT: "EXEMPTEXPENSES", SALES_TAX_ON_EXPENSES: null };
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ waiting: [] });
+    h.readStripeFeeTaxTreatment.mockResolvedValue("INPUT_GST");
+    expect(await poster.enqueueStripeXeroPostings()).toMatchObject({ waiting: [{ kind: "fees", missing: ["Sales tax on expenses tax category mapping"] }] });
   });
 
   it("queues no fee while the Stripe Fees account or the Stripe contact is unset, and still queues payouts", async () => {

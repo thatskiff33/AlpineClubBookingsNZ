@@ -11,6 +11,7 @@ import {
   stripeFeeCentsOf,
   stripeFeeDocumentMatches,
   stripeFeeEligibility,
+  stripeFeeTaxCategoriesNeeded,
   stripePayoutEligibility,
   stripeTransferMatches,
   stripeXeroCancelReason,
@@ -18,6 +19,8 @@ import {
   stripeXeroIdempotencyKey,
   stripeXeroReference,
 } from "@/lib/stripe-xero-posting-plan";
+import type { ClubTaxSchedule } from "@/lib/club-tax-settings";
+import { requireCalendarDate } from "@/lib/club-time";
 import { readStripeFeeComponents, stripeFeeTaxComponentCents } from "@/lib/stripe-fee-tax-treatment";
 
 // #4997: the Stripe fee and payout poster's pure rules.
@@ -309,5 +312,27 @@ describe("a fee's date across runs and lock refusals", () => {
     expect(redateStripeFeeAfterLockRefusal({ redates: MAX_STRIPE_FEE_REDATES - 1, refusedDate: "2026-11-01", refreshedLockDay: "2026-11-05", feeCents: 210, stripeDate: "2026-10-30" }).stop).toBe(false);
     expect(redateStripeFeeAfterLockRefusal({ redates: 0, refusedDate: "2026-11-01", refreshedLockDay: "2026-10-31", feeCents: 210, stripeDate: "2026-10-30" })).toMatchObject({ stop: true, code: "XERO_PERIOD_LOCK_UNEXPLAINED" });
     expect(redateStripeFeeAfterLockRefusal({ redates: 0, refusedDate: "2026-11-01", refreshedLockDay: null, feeCents: 210, stripeDate: "2026-10-30" })).toMatchObject({ stop: true, message: expect.stringContaining("none read") });
+  });
+});
+
+describe("the tax categories a fee must have mapped before it is queued", () => {
+  const period = (effectiveFrom: string, gstRegistered: boolean) => ({ gstRegistered, effectiveFrom: requireCalendarDate(effectiveFrom) }) as ClubTaxSchedule[number];
+  const start = requireCalendarDate("2026-10-01");
+
+  it("needs Exempt when a registered period runs from the start on, and Sales tax on expenses too under input GST", () => {
+    const schedule = [period("2010-10-01", true)];
+    expect(stripeFeeTaxCategoriesNeeded(schedule, start, "STRIPE_FEES")).toEqual(["EXEMPT"]);
+    expect(stripeFeeTaxCategoriesNeeded(schedule, start, "INPUT_GST")).toEqual(["EXEMPT", "SALES_TAX_ON_EXPENSES"]);
+  });
+
+  it("needs nothing when no period from the start on is registered", () => {
+    expect(stripeFeeTaxCategoriesNeeded([period("2010-10-01", false)], start, "INPUT_GST")).toEqual([]);
+    // A registered period that ended on or before the start does not count.
+    expect(stripeFeeTaxCategoriesNeeded([period("2010-10-01", true), period("2026-10-01", false)], start, "STRIPE_FEES")).toEqual([]);
+  });
+
+  it("counts a registered period that starts after the start, or one in force on it", () => {
+    expect(stripeFeeTaxCategoriesNeeded([period("2010-10-01", false), period("2027-04-01", true)], start, "STRIPE_FEES")).toEqual(["EXEMPT"]);
+    expect(stripeFeeTaxCategoriesNeeded([period("2010-10-01", true), period("2026-10-02", false)], start, "STRIPE_FEES")).toEqual(["EXEMPT"]);
   });
 });
