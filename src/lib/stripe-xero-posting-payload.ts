@@ -1,0 +1,97 @@
+/**
+ * #4997 (the interim Stripe fee and payout poster): the three outbox queue
+ * types, their stored request and the Xero link roles. A leaf, so the payload
+ * registry, the retry and the error-code reader name the types without taking
+ * the poster (`xero-stripe-provider-postings.ts`).
+ *
+ * The stored request names the queue type and, once a run has chosen one, the
+ * document date it sent: nothing else. The Stripe fact is read from the
+ * `StripeXeroPosting` row the operation's `localId` names, so no Stripe id sits
+ * in a payload (`INV-INT-026`).
+ */
+import { isCalendarDate } from "@/lib/club-time";
+import { asRecord } from "@/lib/xero-json";
+
+export const XERO_OUTBOX_STRIPE_FEE_TYPE = "STRIPE_FEE_POSTING" as const;
+export const XERO_OUTBOX_STRIPE_PAYOUT_TYPE = "STRIPE_PAYOUT_TRANSFER" as const;
+export const XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE = "STRIPE_PAYOUT_RETURN_TRANSFER" as const;
+
+export const STRIPE_XERO_QUEUE_TYPES = [
+  XERO_OUTBOX_STRIPE_FEE_TYPE,
+  XERO_OUTBOX_STRIPE_PAYOUT_TYPE,
+  XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE,
+] as const;
+export type StripeXeroQueueType = (typeof STRIPE_XERO_QUEUE_TYPES)[number];
+
+/** The operation's and the link's `localModel`: the posting record. */
+export const STRIPE_XERO_POSTING_LOCAL_MODEL = "StripeXeroPosting";
+
+/** `XeroObjectLink.role` of each document, the marker Ledger M13 adopts by. */
+export const STRIPE_XERO_POSTING_ROLES = {
+  feeSpend: "STRIPE_FEE_SPEND_MONEY",
+  feeReceive: "STRIPE_FEE_RECEIVE_MONEY",
+  payout: "STRIPE_PAYOUT_TRANSFER",
+  payoutReturn: "STRIPE_PAYOUT_RETURN_TRANSFER",
+} as const;
+
+export interface StripeXeroPostingPayload {
+  queueType: StripeXeroQueueType;
+  /**
+   * The document date a run chose and sent under, `YYYY-MM-DD`. A later run
+   * sends the same date and key after an answer that proved nothing (a
+   * timeout), and changes it only after Xero definitely refused the date.
+   */
+  sentDocumentDate?: string;
+}
+
+export function isStripeXeroQueueType(value: unknown): value is StripeXeroQueueType {
+  return (STRIPE_XERO_QUEUE_TYPES as readonly unknown[]).includes(value);
+}
+
+export function readStripeXeroPostingPayload(value: unknown): StripeXeroPostingPayload | null {
+  const payload = asRecord(value);
+  if (!payload || !isStripeXeroQueueType(payload.queueType)) return null;
+  const sent = payload.sentDocumentDate;
+  if (sent === undefined) return { queueType: payload.queueType };
+  return isCalendarDate(sent) ? { queueType: payload.queueType, sentDocumentDate: sent } : null;
+}
+
+export function isStripeXeroPostingPayload(payload: { queueType?: unknown } | null | undefined): payload is StripeXeroPostingPayload {
+  return isStripeXeroQueueType(payload?.queueType);
+}
+
+/** What Retry calls a failed or held posting; it goes back to the outbox, which re-reads the lock and the payout first. */
+export function stripeXeroPostingRetryLabel(op: { queueType?: string | null }): string | null {
+  if (op.queueType === XERO_OUTBOX_STRIPE_FEE_TYPE) return "Stripe fee posting";
+  if (op.queueType === XERO_OUTBOX_STRIPE_PAYOUT_TYPE) return "Stripe payout transfer";
+  if (op.queueType === XERO_OUTBOX_STRIPE_PAYOUT_RETURN_TYPE) return "Stripe payout return transfer";
+  return null;
+}
+
+/**
+ * Why a posting operation ended without a document, as `lastErrorCode`.
+ * `XERO_PERIOD_LOCKED`: a payout or return dated on or before Xero's lock,
+ * held, never re-dated (owner, 11 Nov 2026). `XERO_PERIOD_LOCK_UNEXPLAINED`: Xero
+ * kept refusing a fee for a lock the app could not read. `POSTING_SWITCHED_OFF`
+ * and `PAYOUT_FAILED_BEFORE_SEND` cancel an operation that sent nothing.
+ */
+export const STRIPE_XERO_POSTING_CODES = {
+  periodLocked: "XERO_PERIOD_LOCKED",
+  lockUnexplained: "XERO_PERIOD_LOCK_UNEXPLAINED",
+  switchedOff: "POSTING_SWITCHED_OFF",
+  payoutFailed: "PAYOUT_FAILED_BEFORE_SEND",
+  referenceConflict: "XERO_REFERENCE_CONFLICT",
+} as const;
+export type StripeXeroPostingCode = (typeof STRIPE_XERO_POSTING_CODES)[keyof typeof STRIPE_XERO_POSTING_CODES];
+
+/** A posting the handler stopped, with the code the operation records (`namedXeroErrorCode`). */
+export class StripeXeroPostingStop extends Error {
+  override readonly name = "StripeXeroPostingStop";
+  constructor(readonly code: StripeXeroPostingCode, message: string) {
+    super(message);
+  }
+}
+
+export function isStripeXeroPostingStop(error: unknown): error is StripeXeroPostingStop {
+  return error instanceof StripeXeroPostingStop;
+}
