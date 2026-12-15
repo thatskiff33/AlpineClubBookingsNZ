@@ -969,6 +969,37 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         expect(rearmed).toMatchObject({ status: "PENDING", attempts: 0 });
         expect(organiserChildRefundWasRearmed(rearmed.allocationPlan)).toBe(true);
         expect(core.organiserChildRefundWasReopened(rearmed.allocationPlan)).toBe(true);
+
+        // The other order: a re-armed debt never reopened, whose refund Stripe
+        // makes and then fails late. The reopen adds its mark to the re-armed
+        // slice rather than writing a fresh one, so the recovery audit for the
+        // retry still says an officer re-armed it. A second debt, as the first
+        // is reopened already and would go dead (5000 captured, 2000 dead).
+        const second = await reserveFor(target, `${P}-l-mod-3`, 1_000);
+        const secondRearmedAt = new Date();
+        await prisma.paymentRecoveryOperation.update({
+          where: { id: second!.id },
+          data: { ...rearmedPaymentRecoveryOperationData(secondRearmedAt), allocationPlan: organiserChildRefundRearmedPlan(second!.allocationPlan, secondRearmedAt) },
+        });
+        const rearmedRefundId = await run(second!.id);
+        stripe.setStatus(rearmedRefundId, "failed");
+        expect(await statusSync.recordRefusedCardRefund(await stripe.retrieveRefund(rearmedRefundId))).toBe("recorded");
+        const reopenedRearmed = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: second!.id } });
+        expect(reopenedRearmed).toMatchObject({ status: "PENDING", attempts: 0 });
+        expect(core.organiserChildRefundWasReopened(reopenedRearmed.allocationPlan)).toBe(true);
+        expect(organiserChildRefundWasRearmed(reopenedRearmed.allocationPlan)).toBe(true);
+
+        forgetKey(reopenedRearmed.idempotencyKey);
+        const recoveredRefundId = await run(second!.id);
+        expect(recoveredRefundId).not.toBe(rearmedRefundId);
+        const recovered = { action: "booking.payment.refund_recovered", targetId: L.child };
+        await settledAuditCount(recovered);
+        const audit = (await prisma.auditLog.findMany({ where: recovered })).find(
+          (row) => (row.metadata as { stripeRefundId?: string } | null)?.stripeRefundId === recoveredRefundId,
+        );
+        expect(audit?.metadata).toMatchObject({ attempts: 1, reopened: true, rearmed: true });
+        // A reopen is not a dead debt: no further alert.
+        expect(alert).toHaveBeenCalledTimes(1);
       } finally {
         alert.mockRestore();
       }

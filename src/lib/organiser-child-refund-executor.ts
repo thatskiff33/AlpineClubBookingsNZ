@@ -26,13 +26,12 @@ import logger from "@/lib/logger";
 import { ORGANISER_PAID_SETTLEMENT_STATUSES } from "@/lib/group-organiser-paid";
 import {
   findCombinedCardSettlementForChild,
-  organiserChildRefundAllocationPlan,
   organiserChildRefundedCents,
   organiserChildRefundMade,
   organiserChildRefundWasReopened,
   planOrganiserCancelChildRefunds,
 } from "@/lib/organiser-child-refund";
-import { organiserChildRefundWasRearmed } from "@/lib/organiser-child-refund-rearm";
+import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed } from "@/lib/organiser-child-refund-rearm";
 import { isOrganiserChildRefundRow } from "@/lib/organiser-child-refund-row";
 import {
   alertExhaustedPaymentRecoveryOperation,
@@ -552,11 +551,13 @@ export async function recordOrganiserChildRefundStatus(
     //
     // The restart is why the allocation carries the reopen's marker: the
     // recovery's audit must still say an earlier refund failed, and the
-    // next late failure must find the debt already reopened (above).
+    // next late failure must find the debt already reopened (above). The
+    // mark is added to the existing slice, so an officer's earlier "Try the
+    // card again" mark (`rearmedAt`) survives the reopen.
     const reopened = await tx.paymentRecoveryOperation.updateMany({
       where: { id: owed.id, status: PaymentRecoveryOperationStatus.SUCCEEDED },
       data: {
-        allocationPlan: organiserChildRefundAllocationPlan(key, owed.amountCents, refund.id),
+        allocationPlan: organiserChildRefundMarkedPlan(owed.allocationPlan, { reopenedAfterRefundId: refund.id }),
         // PENDING, not FAILED: owed and claimable again, not a terminal
         // failure (`INV-PAY-056` keeps that one route).
         status: PaymentRecoveryOperationStatus.PENDING,
