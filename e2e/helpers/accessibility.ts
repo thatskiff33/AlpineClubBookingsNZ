@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { accessibilityAllowlist } from "./accessibility-allowlist";
 import { TOAST_SELECTOR } from "./toast-selector";
+import { describeFailure, type AuditOrigin, type AxeFailureReport } from "./axe-failure-summary";
 
 export { expect };
 // Named, not `export type *`: Semgrep's TypeScript parser skips that form, and
@@ -12,19 +13,8 @@ export type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, 
 // Instrument browser.newContext as well as the default page: many journeys
 // create their own contexts in beforeAll (and keep them between tests).
 const pages = new Set<Page>();
-const reports: Array<{
-  url: string;
-  raisedBy: AuditOrigin;
-  result?: Awaited<ReturnType<AxeBuilder["analyze"]>>;
-  error?: string;
-}> = [];
+const reports: AxeFailureReport[] = [];
 const pendingScans = new WeakMap<Page, Promise<void>>();
-
-// Where an audit was raised. Reports wait for the next test's teardown, so an
-// audit raised as a `beforeAll` page closes fails the file's first test, which
-// may open no page at all (ALP-903). `trigger` is the action the audit ran
-// before; `at` is the spec or helper line that took it (null at teardown).
-type AuditOrigin = { trigger: string; at: string | null };
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CALLER_DIRS = ["e2e", "scripts/e2e-contracts"].map((dir) => path.join(REPO_ROOT, dir) + path.sep);
@@ -42,10 +32,6 @@ function auditOrigin(trigger: string): AuditOrigin {
     }
   }
   return { trigger, at: null };
-}
-
-function describeOrigin({ url, raisedBy }: (typeof reports)[number]) {
-  return `${url} (audited before ${raisedBy.trigger}${raisedBy.at ? ` at ${raisedBy.at}` : ""})`;
 }
 
 async function scan(page: Page, origin: AuditOrigin) {
@@ -144,7 +130,7 @@ async function scanPage(page: Page, origin: AuditOrigin) {
       (violation.impact === "serious" || violation.impact === "critical") &&
       !accessibilityAllowlist.some((entry) => entry.rule === violation.id && entry.page === pathname),
     );
-    if (violations.length) reports.push({ url, raisedBy: origin, result });
+    if (violations.length) reports.push({ url, raisedBy: origin, violations, fullResult: result });
   } catch (error) {
     // A concurrent navigation invalidates axe's execution context. The next
     // settled interaction/teardown audits the destination again.
@@ -233,13 +219,24 @@ export const test = base.extend<{ accessibilityAudit: void }, { browser: Browser
     for (const page of pages) await scan(page, { trigger: "teardown", at: null });
     const failures = reports.splice(0);
     if (failures.length) {
+      // `axe-report` holds only what failed; read it first. axe's full result,
+      // "needs review" entries included, goes in a second attachment.
+      const trimmed = failures.map(({ url, raisedBy, violations, error }) => ({ url, raisedBy, violations, error }));
       await testInfo.attach("axe-report", {
-        body: JSON.stringify(failures, null, 2),
+        body: JSON.stringify(trimmed, null, 2),
         contentType: "application/json",
       });
+      const fullResults = failures.flatMap(({ url, raisedBy, fullResult }) =>
+        fullResult ? [{ url, raisedBy, result: fullResult }] : []);
+      if (fullResults.length) {
+        await testInfo.attach("axe-full-result", {
+          body: JSON.stringify(fullResults, null, 2),
+          contentType: "application/json",
+        });
+      }
       expect(
-        failures,
-        `Serious/critical WCAG violations or axe errors; see axe-report attachment. Raised on: ${failures.map(describeOrigin).join("; ")}`,
+        trimmed,
+        ["Serious/critical WCAG violations or axe errors; see axe-report attachment.", ...failures.flatMap(describeFailure)].join("\n"),
       ).toEqual([]);
     }
   }, { auto: true }],

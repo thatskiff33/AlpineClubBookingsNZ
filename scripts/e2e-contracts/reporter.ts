@@ -14,6 +14,8 @@ function namesOrigin(report: string | undefined, file: string, trigger: string) 
   return Boolean(at && report?.includes(`"at": "${at}"`) && report.includes(`"trigger": "${trigger}"`));
 }
 
+const FULL_RESULT_KEYS = ["result", "incomplete", "passes", "inapplicable"];
+
 // Expected failures must come from axe, rather than an unrelated test error.
 export default class AccessibilityReporter implements Reporter {
   private invalidEvidence = false;
@@ -21,9 +23,28 @@ export default class AccessibilityReporter implements Reporter {
     if (test.expectedStatus !== "failed") return;
     const report = result.attachments.find((attachment) => attachment.name === "axe-report")?.body?.toString();
     const rule = test.annotations.find((entry) => entry.type === "expected-axe-rule")?.description ?? "image-alt";
-    const scans: Array<{ result?: { violations: Array<{ id: string }> } }> = JSON.parse(report ?? "[]");
-    if (!scans.some((scan) => scan.result?.violations.some(({ id }) => id === rule)) ||
-        !result.errors.some((error) => error.message?.includes("Serious/critical WCAG"))) {
+    const scans: Array<Record<string, unknown> & { violations?: Array<{ id: string }> }> = JSON.parse(report ?? "[]");
+    const messages = result.errors.map((error) => error.message ?? "");
+    if (!scans.some((scan) => scan.violations?.some(({ id }) => id === rule)) ||
+        !messages.some((message) => message.includes("Serious/critical WCAG"))) {
+      this.invalidEvidence = true;
+    }
+    // `axe-report` holds only what failed, so a reader goes straight to the
+    // failing node: axe's full result (its "needs review" entries included)
+    // belongs in `axe-full-result`. The failure message names the rule on its
+    // own line ("<url> (audited before <trigger>[ at <line>]) <rule> (<impact>):
+    // <target>"), not only inside the printed diff.
+    if (scans.some((scan) => FULL_RESULT_KEYS.some((key) => key in scan)) ||
+        !messages.some((message) => message.includes(` ${rule} (`))) {
+      this.invalidEvidence = true;
+    }
+    // `axe-full-result` must carry axe's whole result: the expected rule among
+    // its violations, and the "needs review" list the trimmed report leaves out.
+    const full = result.attachments.find((attachment) => attachment.name === "axe-full-result")?.body?.toString();
+    const fullResults: Array<{ result?: { violations?: Array<{ id: string }>; incomplete?: unknown } }> =
+      JSON.parse(full ?? "[]");
+    if (!fullResults.some(({ result: axe }) =>
+      axe?.violations?.some(({ id }) => id === rule) && Array.isArray(axe.incomplete))) {
       this.invalidEvidence = true;
     }
     // The beforeAll case: the report must name the line and the action that
