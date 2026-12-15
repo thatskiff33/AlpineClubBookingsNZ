@@ -312,7 +312,7 @@ export function DiagnosticsBudgetCard({
             onValueChange={setDraft}
             readOnly={!canEdit}
             data-testid="budget-input"
-            className="w-32 rounded-md border border-border bg-background px-3 py-1.5 tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60"
+            className="w-32 rounded-md border border-border bg-background px-3 py-1.5 tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
         <button
