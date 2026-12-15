@@ -2849,6 +2849,11 @@ describe("M5c credit writers keep the member credit key before rows, payments an
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
     inOrder(review, ["await resolveAdjustmentReviewJournal(decision)", "prisma.$transaction(", "await lockMemberCreditLedger(memberId, tx);",
       "await postApprovedAdjustment(tx, journal,"], "adjustment review");
+    // The own-money withdrawal's grant reversal: context before the transaction, under the member key, after the row it reverses for.
+    const recoverySource = source("src/lib/own-money-receipt-recovery.ts");
+    const recovery = recoverySource.slice(recoverySource.indexOf("await assertNoLiveOwnMoneyReceipts(payload);"));
+    inOrder(recovery, ["await resolveBookingMoneyPostingContext()", "prisma.$transaction(", "await lockMemberCreditLedger(owner.memberId, tx);",
+      "await writeNotelessCreditDeduction(tx,", "await postMemberCreditGrantReversal(tx, journal,", "await createAuditLog("], "own-money withdrawal");
   });
 });
 

@@ -77,7 +77,7 @@ Guarded row claims and leases:
 | Both tiers, `lock(1)` then per-lodge | [Capture, approvals, Internet Banking](#capture-confirm-pending-approvals-and-the-internet-banking-switch) · [waitlist offer window restart (#5433)](#the-waitlist-offer-windows-restart-5433) · [compensating transaction (#2623)](#a-compensating-transaction-gets-its-own-budget-its-own-guard-and-an-operator-door-2623) · [group settlement (#3672)](#group-settlement-initiation-its-combined-invoice-and-joiner-payers-3672) · [race harness (#1881)](#the-postgresql-race-harness-ci-wiring-and-its-probes-1881) |
 | Member-night guard, per-member key | [Across lodges](#member-night-guard--per-member-lock-across-lodges) |
 | Narrow row or table lock | [Lock raw, read typed (#2289)](#lock-raw-read-typed-2289) · [held-party guests (#3029)](#held-party-guest-rows-before-a-dietary-rebuild-3029) · [ledger back-post (#3583)](#booking-ledger-back-post-3583) · [kept late-capture task (#3635)](#kept-late-capture-task-row-3635) · [capture-receipt manifest (#4525)](#capture-receipt-manifest-the-captures-paymenttransaction-row-4525) · [induction baseline (#2361)](#trusted-legacy-induction-baseline-2361) · [promo codes (#3827)](#promo-code-rows-on-create-and-modification-3827) · [bunk pairing, club theme (#2322)](#bunk-pairing-room-row-and-the-club-theme-logo-writer-2322) · [login throttle (#4609)](#login-throttle-claim-4609) · [member photo (#171)](#member-photo-writer-epic-171) · [Alpine Central Server (#4436)](#alpine-central-server-connection-and-version-recorder-4436) · [other lodges (#4485)](#owned-lodge-list-other-lodges-and-central-lodge-link-writers-4485) · [message board (#4586)](#message-board-posts-and-their-images-4586-4588) · [deletion-request release (#2627)](#deletion-request-approval-release-2627) · [adding one (#2623)](#adding-a-row-lock-update-this-inventory-2623) |
-| Member merge (E11 #1937) | [Key order](#merges-key-order-policy-set-lodges-lifecycle-partner-links) · [Member-row fence](#merges-member-row-fence-xero-contacts-and-account-deletion) · [re-read and window](#merges-re-read-guard-matrix-and-transaction-window) · [participant-row wait (#2623 T6)](#member-merge-the-fences-blocking-counterpart-one-savepoint-and-a-bounded-wait-2623-t6-4876) · [bed-allocation cohort (#2595)](#merges-partner-share-prefix-what-it-holds-where-and-why-no-global-key-2595) · [guest-row derivation (#2672)](#merges-guest-row-derivation-and-why-the-date-filter-is-gone-2672) · [evidence and cost](#merges-derivation-against-real-postgresql-and-what-it-costs) · [two checks](#merges-rejected-alternative-and-its-two-checks) · [deadlock analysis](#merges-deadlock-analysis-for-its-edge-set-2672) · [tests and sweep](#merges-tests-its-double-bed-sweep-and-two-consequences) · [no Payment-row wait (#4823)](#member-merge-never-waits-for-a-payment-row-4823) · [booking row first (#4840)](#a-booking-writer-takes-the-booking-row-before-a-member-key-share-4840) · [one Member row at a time (#4855)](#merge-never-holds-a-member-row-while-waiting-for-another-4855) · [one duplicate booking at a time (#4860)](#merge-never-holds-one-of-the-duplicates-bookings-while-waiting-for-another-4860) |
+| Member merge (E11 #1937) | [Key order](#merges-key-order-policy-set-lodges-lifecycle-partner-links) · [Member-row fence](#merges-member-row-fence-xero-contacts-and-account-deletion) · [re-read and window](#merges-re-read-guard-matrix-and-transaction-window) · [participant-row wait (#2623 T6)](#member-merge-the-fences-blocking-counterpart-one-savepoint-and-a-bounded-wait-2623-t6-4876) · [bed-allocation cohort (#2595)](#merges-partner-share-prefix-what-it-holds-where-and-why-no-global-key-2595) · [guest-row derivation (#2672)](#merges-guest-row-derivation-and-why-the-date-filter-is-gone-2672) · [evidence and cost](#merges-derivation-against-real-postgresql-and-what-it-costs) · [two checks](#merges-rejected-alternative-and-its-two-checks) · [deadlock analysis](#merges-deadlock-analysis-for-its-edge-set-2672) · [tests and sweep](#merges-tests-its-double-bed-sweep-and-two-consequences) · [no Payment-row wait (#4823)](#member-merge-never-waits-for-a-payment-row-4823) · [booking row first (#4840)](#a-booking-writer-takes-the-booking-row-before-a-member-key-share-4840) · [one Member row at a time (#4855)](#merge-never-holds-a-member-row-while-waiting-for-another-4855) · [one duplicate booking at a time (#4860)](#merge-never-holds-one-of-the-duplicates-bookings-while-waiting-for-another-4860) · [credit-key try-lock (#4517)](#m5c-credit-writers-and-member-merges-credit-transfer-4517) |
 
 **Lock families.** Most keys have a row in
 [one table](#every-lock-family-in-one-table); the two contact-home keys are in
@@ -99,7 +99,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 | --- | --- |
 | Per-owner hosting coverage | [The key (#2576)](#same-owner-coverage-takes-a-per-owner-key-2576) · [drain and incidents](#same-owner-coverage-the-drain-and-incident-reconciliation) · [across accounts](#same-owner-coverage-across-accounts-the-participant-fence-3039) · [claims and lease](#same-owner-coverage-drain-claims-and-the-owner-notification-lease) |
 | Per-trip hosting coverage | [Group Trip (#3039)](#group-trip-coverage-takes-a-per-trip-key-above-the-owner-key-3039) · [cover-invalidation revision (#5239)](#the-trips-cover-invalidation-revision-rides-the-trip-key-5239) |
-| Per-member credit ledger | [Global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) · [credit restoration (#1636)](#credit-restoration-exactly-once-is-now-structural-1636) |
+| Per-member credit ledger | [Global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) · [credit restoration (#1636)](#credit-restoration-exactly-once-is-now-structural-1636) · [M5c credit writers (#4517)](#m5c-credit-writers-and-member-merges-credit-transfer-4517) |
 | Membership application and applicant | [Approval mapping (E10)](#composition-application-approval-mapping-e10-1936) |
 | Roster date | [Roster writers (#2586)](#composition-roster-date-writers-2586) |
 | Minimum-stay policy set | [Composition (#2363)](#composition-minimum-stay-policy-set-2363) |
@@ -1991,7 +1991,10 @@ skipped, the savepoint is rolled back — releasing the Member rows and every ro
 the moves wrote — and merge waits for that row alone (`FOR UPDATE`, in a second
 savepoint, under `set_config('lock_timeout', <what is left of the 10s>, true)`),
 rolls that back too and tries again. The deadline is read from a monotonic clock before each
-attempt, so the loop either takes every row or spends the budget; it cannot spin.
+attempt, so the loop either takes every row or spends the budget; it cannot spin. A busy
+credit-ledger key (#4517, M5c) is the one retry with no row wait: the attempt rolls back
+and pauses 50 ms, so it polls that key at most once per 50 ms until the budget is gone, and a
+budget spent by that pause refuses `merge_credit_ledger_busy`, never participant drift.
 Rolling back to a savepoint restores the `lock_timeout` in force before it, so the
 rest of the merge transaction's locks (sorted coverage-owner keys, the loser
 delete) keep their own unmapped failure semantics, including a `lock_timeout` an
@@ -7755,17 +7758,24 @@ they already hold (`INV-LOCK-001`, `INV-LOCK-003`):
   `Payment` write follows (`INV-LOCK-002`).
 - **The mirror (#4270)** keeps the member key alone. Its write-down and undo post
   no application, so they take no `Payment` row.
-- **Credit-note repairs** take the member key before the `Payment` row. An application
-  locks `Payment` before checking collections and passes that live-charge reading to the
-  store. A competing receipt cannot turn a skip into a rollback. A give-back takes the
-  same row in the store. Both precede the repair's own payment update.
+- **Credit-note repairs** take the member key before the `Payment` row. A give-back takes the
+  booking's `Payment` row in the store. Both precede the repair's own payment update.
+- **Every credit application** (`postMemberCreditApplication`: `applyCreditToBooking`,
+  the R01 after-charge posters, and the repairs above) locks the booking's `Payment` row
+  before it checks collections, under the member key its caller already holds, and passes
+  that live-charge reading to the store, so a competing receipt cannot turn a skip into a
+  rollback. A booking with no unique `Payment` row is not refused there: the checks may
+  still skip, and a post they allow is refused by the store's own lock, as before M5c.
 - **Member merge** takes no blocking credit key. First in each participant
   attempt, after its lodge keys and before any row move or `Member` lock, it tries
   both members' keys, sorted. A busy key throws `MemberCreditLedgerBusyError`;
   the wrapper rolls the attempt back to its savepoint, which releases the keys
   and every moved row (checked against PostgreSQL: a rolled-back savepoint drops
   a transaction-level advisory lock taken inside it), pauses 50 ms and retries
-  within the participant budget, else refuses `merge_credit_ledger_busy`. So
+  within the participant budget, else refuses `merge_credit_ledger_busy` (also
+  when the pause itself spends the budget). A retry caused only by a busy key keeps
+  the lodges the preview's prefix locked, so a lodge that appeared since is still
+  `partner_share_lodge_drift` (#2672). So
   merge never waits on a credit writer, and a writer that queues on merge's key
   while holding a `Member` key share is freed when that attempt rolls back. The
   keys then stay held to commit, so `postMemberCreditMergeTransfer`, after the
@@ -7773,8 +7783,9 @@ they already hold (`INV-LOCK-001`, `INV-LOCK-003`):
 
 Proved in `member-money-credit-writers.realdb.test.ts` (an approval queued
 behind a credit-key holder; a real merge racing a holder of the merged-away
-member's key, sampling `pg_locks` for an advisory wait and updating the moved
-lot row from the holder) and pinned in `advisory-lock-guard.test.ts`.
+member's key, sampling `pg_locks` for an advisory wait, probing from a third
+session that the first sorted key is released between attempts, and updating
+the moved lot row from the holder) and pinned in `advisory-lock-guard.test.ts`.
 
 ## The M3c bank-transfer binding doors and the confirmation bridge (#4628)
 
