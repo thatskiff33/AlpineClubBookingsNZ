@@ -16,6 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseDateOnly } from "@/lib/date-only";
 import {
+  deriveStayEnvelopeFromNights,
   expandStayEnvelopeToNightKeys,
   getEarliestCurrentBedNightDate,
   getExplicitGuestBedNightKeys,
@@ -82,6 +83,33 @@ describe("expandStayEnvelopeToNightKeys", () => {
     expect(
       expandStayEnvelopeToNightKeys(parseDateOnly("2026-07-13"), parseDateOnly("2026-07-10")),
     ).toEqual([]);
+  });
+});
+
+describe("deriveStayEnvelopeFromNights", () => {
+  it("bounds the stay by date, whatever order the nights arrive in", () => {
+    // Nights {10, 12, 15} as a database may return them: neither end first.
+    const nights = ["2026-07-12", "2026-07-15", "2026-07-10"].map(parseDateOnly);
+    const envelope = deriveStayEnvelopeFromNights(nights);
+    expect(envelope).toEqual({
+      stayStart: parseDateOnly("2026-07-10"),
+      stayEnd: parseDateOnly("2026-07-16"),
+    });
+    // The round trip: the envelope covers every night it was derived from.
+    expect(expandStayEnvelopeToNightKeys(envelope!.stayStart, envelope!.stayEnd)).toEqual(
+      expect.arrayContaining(["2026-07-10", "2026-07-12", "2026-07-15"]),
+    );
+  });
+
+  it("gives one night a one-night envelope", () => {
+    expect(deriveStayEnvelopeFromNights([parseDateOnly("2026-07-10")])).toEqual({
+      stayStart: parseDateOnly("2026-07-10"),
+      stayEnd: parseDateOnly("2026-07-11"),
+    });
+  });
+
+  it("returns null, never an invented range, for no nights (#2800)", () => {
+    expect(deriveStayEnvelopeFromNights([])).toBeNull();
   });
 });
 

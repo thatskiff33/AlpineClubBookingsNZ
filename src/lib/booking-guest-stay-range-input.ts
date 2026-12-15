@@ -1,5 +1,5 @@
+import { deriveStayEnvelopeFromNights } from "@/lib/booking-guest-stay-ranges";
 import {
-  addDaysDateOnly,
   formatDateOnly,
   isDateOnlyString,
   parseDateOnly,
@@ -192,22 +192,16 @@ export function normalizeGuestStayRange(
       );
       byKey.set(formatDateOnly(normalized), normalized);
     });
-    // Both ends of the selected nights; reading them is what says at least one
-    // was selected, and the envelope stays half-open over exactly those nights
-    // (#2800, INV-DATE).
+    // The envelope of the selected nights, from the one definition the writers
+    // share (INV-MOD-004); none selected means no envelope (#2800, INV-DATE).
     const sorted = [...byKey.values()].sort((a, b) => a.getTime() - b.getTime());
-    const firstNight = sorted[0];
-    const lastNight = sorted.at(-1);
-    if (firstNight === undefined || lastNight === undefined) {
+    const envelope = deriveStayEnvelopeFromNights(sorted);
+    if (envelope === null) {
       throw new BookingGuestStayRangeValidationError(
         `${label}: select at least one night.`
       );
     }
-    return {
-      stayStart: firstNight,
-      stayEnd: addDaysDateOnly(lastNight, 1),
-      nights: sorted,
-    };
+    return { ...envelope, nights: sorted };
   }
 
   const hasStayStart = hasDateValue(guest.stayStart);

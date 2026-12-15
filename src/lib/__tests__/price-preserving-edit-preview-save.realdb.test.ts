@@ -162,7 +162,7 @@ async function guestName(): Promise<string> {
   return `${guest.firstName} ${guest.lastName}`;
 }
 
-/** The booking's money, and every night's price, as stored. */
+/** The booking's money, each guest's stay dates, and every night's date and price, as stored. */
 async function storedMoney() {
   const row = await prisma.booking.findUniqueOrThrow({
     where: { id: BOOKING_ID },
@@ -175,7 +175,9 @@ async function storedMoney() {
     finalPriceCents: row.finalPriceCents,
     guests: row.guests.map((guest) => ({
       priceCents: guest.priceCents,
-      nights: guest.nights.map((night) => [night.priceCents, night.priceSource]),
+      stayStart: guest.stayStart,
+      stayEnd: guest.stayEnd,
+      nights: guest.nights.map((night) => [night.stayDate, night.priceCents, night.priceSource]),
     })),
   };
 }
