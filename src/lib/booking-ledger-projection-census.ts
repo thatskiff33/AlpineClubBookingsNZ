@@ -62,7 +62,6 @@ import {
   creditAppliedComponents,
   explainResidual,
   ibSettlementEvidence,
-  isCancellationRestoreFor,
   isCoverageName,
   isGroupSettlementOffLedger,
   liveOwedComponents,
@@ -86,6 +85,7 @@ import {
 } from "@/lib/booking-ledger-projection-census-group";
 import { reviewAdjustmentEvidence, type ReviewAdjustmentEvidence } from "@/lib/booking-ledger-projection-census-review-adjustments";
 import { HAND_BACK_CENSUS_CLASSES } from "@/lib/member-money";
+import { isCancellationCreditRestoreOf } from "@/lib/member-credit-booking-rows";
 
 /**
  * The six identities of design §6, identity 1 in its corrected §5.3 form, and
@@ -641,7 +641,7 @@ function sourceDrift(row: BookingLedgerCensusRow, line: CensusLedgerLine, review
       if (line.kind !== "CREDIT_ISSUED") return null;
       // The row this line posts (`credit:<id>`): only the marker is unique, so
       // a booking restored twice before 8 Jul 2026 can hold two unmarked rows.
-      const restore = row.credits.find((credit) => line.postingKey === creditKey(credit.id) && isCancellationRestoreFor(row, credit));
+      const restore = row.credits.find((credit) => line.postingKey === creditKey(credit.id) && isCancellationCreditRestoreOf(credit, row.booking.id));
       if (!restore) return "a restore line with no restore row";
       return line.amountCents === -restore.amountCents ? null : `restore row holds ${restore.amountCents}, line ${line.amountCents}`;
     }

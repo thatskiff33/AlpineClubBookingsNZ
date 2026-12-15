@@ -120,8 +120,7 @@ export type CreditRestoreEvidence = {
  * Readers: `cancelledBookingKeptCreditCents` below, the booking ledger's credit
  * line shape (`booking-ledger-credit-posting.ts`), the cancellation settlement
  * breakdown (`payment-status-display.ts`), the booking-ledger census's restore
- * lookup (`isCancellationRestoreFor` in
- * `booking-ledger-projection-census-classes.ts`), the organiser child-refund
+ * lookups (through `isCancellationCreditRestoreOf` below), the organiser child-refund
  * audit (`organiser-child-refund-audit.ts`), and - as a query, through
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
  * against the restore (`edit-financial-review-account-credit.ts`), the
@@ -162,16 +161,33 @@ export function restoredBookingIdOf(row: {
 }
 
 /**
+ * IS THIS ROW `bookingId`'S CANCELLATION RESTORE? - the row form of
+ * `cancellationCreditRestoreWhere` below, the same rule (`INV-SSOT`): a row
+ * `isCancellationCreditRestoreRow` accepts whose `restoredBookingIdOf` is the
+ * booking. A marker naming another booking wins over the source, in both forms.
+ * Reader: the booking-ledger census's restore lookups
+ * (`booking-ledger-projection-census.ts`, `-classes.ts`).
+ */
+export function isCancellationCreditRestoreOf(
+  row: CreditRestoreEvidence & { sourceBookingId: string | null },
+  bookingId: string,
+): boolean {
+  return isCancellationCreditRestoreRow(row) && restoredBookingIdOf(row) === bookingId;
+}
+
+/**
  * `isCancellationCreditRestoreRow` as a query, for ONE booking's restore rows:
  * the marker naming the booking, or - for a restore written before the marker
- * existed - type `CANCELLATION_REFUND`, the booking as source and the restore
- * description. Built from the same constants, so the two cannot drift.
+ * existed, so carrying none - type `CANCELLATION_REFUND`, the booking as source
+ * and the restore description. Built from the same constants, and asking the
+ * same as `isCancellationCreditRestoreOf` above, so the two cannot drift.
  */
 export function cancellationCreditRestoreWhere(bookingId: string) {
   return {
     OR: [
       { restoredFromBookingId: bookingId },
       {
+        restoredFromBookingId: null,
         sourceBookingId: bookingId,
         type: CANCELLATION_REFUND_CREDIT_TYPE,
         description: { startsWith: RESTORED_CREDIT_PREFIX },

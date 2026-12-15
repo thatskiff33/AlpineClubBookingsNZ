@@ -29,7 +29,7 @@ import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { deriveCardAppliedCreditDoublePayFinding } from "@/lib/card-applied-credit-double-pay";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 import { internetBankingSettlementEvidence, type InternetBankingSettlementEvidence } from "@/lib/internet-banking-settlement-evidence";
-import { isCancellationCreditRestoreRow, isCreditAppliedToBooking, isCreditIssuedFromBooking, restoredBookingIdOf } from "@/lib/member-credit-booking-rows";
+import { isCancellationCreditRestoreOf, isCancellationCreditRestoreRow, isCreditAppliedToBooking, isCreditIssuedFromBooking } from "@/lib/member-credit-booking-rows";
 import { isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { isCancelCardShortfallTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
@@ -190,11 +190,6 @@ export function sumKinds(lines: readonly CensusLedgerLine[], kinds: readonly Led
 }
 
 type Credit = BookingLedgerCensusRow["credits"][number];
-
-/** Whether `credit` is this booking's cancellation restore, marked or (before 8 Jul 2026) not; the id half alone also names an ordinary credit's source. */
-export function isCancellationRestoreFor(row: BookingLedgerCensusRow, credit: Credit): boolean {
-  return isCancellationCreditRestoreRow(credit) && restoredBookingIdOf(credit) === row.booking.id;
-}
 
 /** Credit applied to the booking by its rows: `deriveBookingAppliedCreditCents`'s sum, unfloored. */
 function appliedRowsCents(row: BookingLedgerCensusRow): number {
@@ -664,7 +659,7 @@ function knownDefectHistory(row: BookingLedgerCensusRow): ResidualComponent[] {
     row.payment?.source === "INTERNET_BANKING" &&
     receipts > 0 &&
     applied > 0 &&
-    !row.credits.some((credit) => isCancellationRestoreFor(row, credit)) &&
+    !row.credits.some((credit) => isCancellationCreditRestoreOf(credit, bookingId)) &&
     row.credits.some(
       (credit) =>
         credit.type === "CANCELLATION_REFUND" &&
