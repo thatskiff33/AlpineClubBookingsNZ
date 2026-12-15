@@ -79,6 +79,19 @@ async function loadNotFoundContent() {
   }
 }
 
+/**
+ * Draws no `<main>` of its own, on purpose (Sekreton ALP-914). For an address
+ * the website group serves, the production build (the default bundler,
+ * Turbopack, on Next 16.5.0) draws this screen as that group's not-found
+ * fallback, INSIDE the group layout's `<main id="main-content">`: wrapping it
+ * in another would nest two main landmarks. That placement is the bundler's,
+ * not a documented rule, so `e2e/unmatched-url-status.spec.ts` counts the one
+ * `<main>` in a browser and fails if a build ever draws this screen outside
+ * the layout. The served HTML cannot show it: that response is an empty shell,
+ * and the browser draws the screen from the page data sent with it. Not
+ * checked: an address no route group serves, where this screen would sit
+ * directly under the root layout with no `<main>`.
+ */
 export default async function NotFound() {
   const content = await loadNotFoundContent();
 
