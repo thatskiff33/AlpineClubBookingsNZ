@@ -120,6 +120,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 import {
   REOPEN_ALREADY_OPEN_MESSAGE,
   REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE,
+  REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE,
   REOPEN_EDIT_REVIEW_RETIRED_MESSAGE,
   REOPEN_NOTE_REQUIRED_MESSAGE,
   REOPEN_ONLY_DISMISSED_MESSAGE,
@@ -547,6 +548,14 @@ describe("reopening a cancellation's own dismissed hand-back (ALP-907, INV-PAY-1
     }
   });
 
+  it("refuses one cent over the boundary: what is promised leaves a cent less than its amount free", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 2251 } });
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it("refuses when a live superseded capture holds back the cash, as the appeal's approval nets it (#4872)", async () => {
     mocks.findUnique.mockResolvedValue(dismissedCancellationHandBack());
     mocks.heldBackCents = 2500;
@@ -694,6 +703,18 @@ describe("reopening a dismissed refund APPEAL hand-back (#3827, D-3813-7, INV-PA
     await expect(reopen()).rejects.toMatchObject({ message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
+
+  // ALP-907 review (`INV-SSOT`, #4872): measured by the approval's own ceiling (`refundAppealApprovalCeiling`), so a
+  // live superseded capture's hold-back comes off it too. Before, this branch left the hold-back out and reopened
+  // past the ceiling the approval would have refused at. MUTATION: dropping the hold-back from the helper fails this.
+  it("refuses past the approval's ceiling when a live superseded capture holds back the cash (#4872)", async () => {
+    mocks.findUnique.mockResolvedValue(dismissedAppeal({ amountCents: 20000, refundedAmountCents: 10000 }));
+    mocks.heldBackCents = 1;
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+    expect(mocks.heldBackRead).toHaveBeenCalledWith(tx, "pay-1");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
 });
 
 /**
@@ -735,6 +756,16 @@ describe("reopening a dismissed hand-back on a joiner the organiser paid for by 
       await expect(reopen()).resolves.toMatchObject({ status: ManualRefundTaskStatus.OPEN });
       expect(mocks.updateMany).toHaveBeenCalledTimes(1);
     }
+  });
+
+  // ALP-907: the cancellation's own on the group child, once an appeal took its cash, is refused naming the organiser.
+  it("refuses the cancellation's own past the cash still free, naming the organiser", async () => {
+    mocks.findUnique.mockResolvedValue({ ...dismissedOnGroupChild("", "CANCELLED"), occurrenceKey: null });
+    mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 5000 } }); // $60.00 free, $50.00 promised: $10.00 left
+
+    await expect(reopen()).rejects.toMatchObject({ status: 409, message: REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE });
+    expect(REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE).toContain("group organiser");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -881,6 +912,20 @@ describe("reopening a dispute-loss hand-back (#5197)", () => {
         await expect(lateWin()).rejects.toMatchObject({ status: 409, message: LATE_WIN_REOPEN_NOT_WON_MESSAGE });
       }
       expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    // ALP-907: a cancellation's own dismissed for a lost dispute is capped like an officer's reopen. An appeal approved
+    // since took its cash, so the late win's reopen is refused before the claim; `settleLateWinHandBacks` lists it as
+    // not reopened, and no marker is written.
+    it("refuses a cancellation's own once an open appeal hand-back has taken its cash: no claim, no marker", async () => {
+      mocks.findUnique.mockResolvedValue({ ...LOST_EDIT, occurrenceKey: null, amountCents: 4000, raisedAmountCents: 4000, payment: { ...LOST_EDIT.payment, amountCents: 5000 } });
+      mocks.disputes = [dispute("WON")];
+      mocks.aggregate.mockResolvedValue({ _sum: { amountCents: 3000 } }); // the appeal's open hand-back
+
+      await expect(lateWin()).rejects.toMatchObject({ status: 409, message: REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE });
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.restoreHandBackObligation).not.toHaveBeenCalled();
+      expect(mocks.alertCooldownUpsert).not.toHaveBeenCalled();
     });
 
     it("keeps the officer's other rules: a machine's dismissal is refused", async () => {

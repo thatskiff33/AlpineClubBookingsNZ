@@ -5,7 +5,7 @@ import { BookingEventType, BookingStatus, ManualRefundTaskKind, ManualRefundTask
 import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import {
-  refundableCashForRefundAppeal,
+  refundAppealApprovalCeiling,
   refundableCashNetOfOpenHandBacks,
 } from "@/lib/edit-refund-hand-back";
 import {
@@ -22,7 +22,7 @@ import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
 import { editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
@@ -143,6 +143,15 @@ export const REOPEN_ALREADY_OPEN_MESSAGE =
  */
 export const REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE =
   "This refund can no longer be put back on the queue: since it was dismissed, the money it would return has been refunded or promised back another way. Check the booking's payments before raising anything further.";
+
+/** ALP-907 (`INV-PAY-137`): the same refusal on a booking whose bank transfer refund goes to the group organiser. */
+export const REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE =
+  "This refund can no longer be put back on the queue: since it was dismissed, the money it would return to the group organiser has been refunded or promised back another way. Check the group booking's payments before raising anything further.";
+
+/** The reopen's cash refusal, naming the organiser where the refund would go to them (`bankTransferRefundPayee`). */
+export function reopenExceedsCashMessage(booking: Parameters<typeof bankTransferRefundPayee>[0]): string {
+  return bankTransferRefundPayee(booking) === "organiser" ? REOPEN_EXCEEDS_CASH_ORGANISER_MESSAGE : REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE;
+}
 
 export const REOPEN_RACED_MESSAGE =
   "This item changed while you were putting it back — refresh and try again.";
@@ -418,7 +427,7 @@ async function reopenInTransaction(
   // #3827 (`INV-PAY-117`, `INV-PAY-118`): never promise back more cash than the payment still has free.
   const ceiling = await reopenCashCeiling(tx, task);
   if (ceiling !== null && (task.amountCents ?? 0) > ceiling) {
-    throw new ManualBookingPaymentError(REOPEN_EDIT_REFUND_EXCEEDS_CASH_MESSAGE, 409);
+    throw new ManualBookingPaymentError(reopenExceedsCashMessage(task.booking), 409);
   }
 
   /*
@@ -484,27 +493,26 @@ async function reopenInTransaction(
  * refund debt hold without `lock(1)`; an edit's reads the payment as the task read found it. The task is DISMISSED
  * here, so every OPEN sum below leaves it out.
  * - An edit's: the refundable cash net of the other open non-cancellation hand-backs.
- * - An approved appeal's (D-3813-7): the appeal's own ceiling, every open hand-back of any kind, the late-cash credit
- *   and (#4124) the card refunds still owed.
- * - A cancellation's own (ALP-907): the same ceiling less a live superseded capture's hold-back, exactly as an appeal's
- *   approval reads it (#4872). Its dismissal freed its amount for an appeal, so an appeal approved since may have
- *   promised that cash; reopening it then would promise the same money twice. Its Payment row was taken above with
- *   every dispute-loss hand-back's. On a payment that shows no capture an appeal's and an edit's ceilings read 0, so
- *   nothing can have promised its cash: left uncapped, as before.
+ * - An approved appeal's (D-3813-7) and a cancellation's own (ALP-907): an appeal's approval ceiling
+ *   (`refundAppealApprovalCeiling`): every open hand-back of any kind, the late-cash credit, (#4124) the card refunds
+ *   still owed and (#4872) a live superseded capture's hold-back. A cancellation's dismissal freed its amount for an
+ *   appeal, so an appeal approved since may have promised that cash; reopening it would promise the same money twice.
+ *   Its Payment row was taken above with every dispute-loss hand-back's. On a payment that shows no capture an
+ *   appeal's and an edit's ceilings read 0, so nothing can have promised its cash: left uncapped, as before.
  */
 async function reopenCashCeiling(tx: Prisma.TransactionClient, task: ReopenTask): Promise<number | null> {
   if (isEditRefundHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
   if (isRefundRequestHandBackTask(task)) {
-    if (task.payment) await lockPaymentForRefundedTotal(tx, task.payment.id);
-    return refundableCashForRefundAppeal(tx, task.payment);
+    if (!task.payment) return 0;
+    await lockPaymentForRefundedTotal(tx, task.payment.id);
+    return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
   }
   if (isNonCancellationHandBackTask(task)) return refundableCashNetOfOpenHandBacks(tx, task.payment);
   if (isCancellationOwnHandBack(task) && task.payment) {
     // No capture: no appeal or edit can have promised this payment's cash (their ceilings read 0), so nothing to cap.
     const fresh = await tx.payment.findUnique({ where: { id: task.payment.id }, select: { status: true, amountCents: true } });
     if (!hasCapturedPayment(fresh)) return null;
-    const appealCeiling = await refundableCashForRefundAppeal(tx, task.payment);
-    return Math.max(0, appealCeiling - (await readSupersededCaptureHeldBack(tx, task.payment.id)).totalCents);
+    return (await refundAppealApprovalCeiling(tx, task.payment)).ceilingCents;
   }
   return null;
 }

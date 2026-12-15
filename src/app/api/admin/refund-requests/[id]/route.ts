@@ -18,15 +18,13 @@ import {
   composeOptionalEmailLine,
 } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
-import { raiseRefundRequestHandBack, refundAppealHandedBackParts, totalRefundAppealHandedBackCents } from "@/lib/edit-refund-hand-back";
-import { getRemainingRefundableCentsNetOf } from "@/lib/booking-payment-state";
+import { raiseRefundRequestHandBack, refundAppealApprovalCeiling } from "@/lib/edit-refund-hand-back";
 import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import {
   lockPaymentForRefundedTotal,
   planStripeRefundAllocation,
   refundPaymentTransactions,
 } from "@/lib/payment-transactions";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { inlineRefundAfterAttempt } from "@/lib/refused-card-refund-retry";
 import { NO_CARD_REFUND_OWED, queueUnmadeRefundRequestCardRefund, refundRequestCardRefundAnswer } from "@/lib/refund-request-card-refund";
 import { buildRefundRequestRefundMetadata, buildRefundRequestRefundStripeKeyPrefix } from "@/lib/payment-recovery-keys";
@@ -166,26 +164,13 @@ export async function PUT(
       // writer holding it without `lock(1)` (a hand-back's completion, a refund's
       // record, a failed-later debt) lands between them (`RefundAppealHandedBack`).
       await lockPaymentForRefundedTotal(tx, payment.id);
-      // #4872: a live superseded capture is not cash this appeal can approve against.
-      const heldBack = await readSupersededCaptureHeldBack(tx, payment.id);
-      const handedBack = await refundAppealHandedBackParts(tx, {
-        id: payment.id,
-        bookingId: booking.id,
-      });
-      const lockedPayment = await tx.payment.findUnique({
-        where: { id: payment.id },
-        select: {
-          id: true,
-          source: true,
-          status: true,
-          amountCents: true,
-          refundedAmountCents: true,
-        },
-      });
-      const maxRefundable = getRemainingRefundableCentsNetOf(
-        lockedPayment,
-        totalRefundAppealHandedBackCents(handedBack) + heldBack.totalCents,
-      );
+      // #4872: less a live superseded capture's hold-back too (`refundAppealApprovalCeiling`, the reopen's figure).
+      const {
+        ceilingCents: maxRefundable,
+        handedBack,
+        heldBack,
+        payment: lockedPayment,
+      } = await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId: booking.id });
       // #3956 (`INV-PAY-123`): a joiner's booking the group organiser paid for
       // by card has no transaction of its own to plan a refund from - the money
       // sits in the organiser's combined payment, so its appeal is refunded out

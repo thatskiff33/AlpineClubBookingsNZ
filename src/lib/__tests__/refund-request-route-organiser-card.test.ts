@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   refundRequestFindFirst: vi.fn(),
   refundRequestCreate: vi.fn(),
   organiserCardAppealCeilingFor: vi.fn(),
-  refundAppealHandedBackCents: vi.fn(),
+  refundAppealApprovalCeiling: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -32,7 +32,7 @@ vi.mock("@/lib/organiser-child-refund", () => ({
   organiserCardAppealCeilingFor: (...args: unknown[]) => mocks.organiserCardAppealCeilingFor(...args),
 }));
 vi.mock("@/lib/edit-refund-hand-back", () => ({
-  refundAppealHandedBackCents: (...args: unknown[]) => mocks.refundAppealHandedBackCents(...args),
+  refundAppealApprovalCeiling: (...args: unknown[]) => mocks.refundAppealApprovalCeiling(...args),
 }));
 
 import { POST } from "@/app/api/bookings/[id]/refund-request/route";
@@ -56,7 +56,7 @@ describe("POST /api/bookings/[id]/refund-request on a booking the group organise
     mocks.auth.mockResolvedValue({ user: { id: "member-1", role: "MEMBER", accessRoles: [{ role: "USER" }] } });
     mocks.refundRequestFindFirst.mockResolvedValue(null);
     mocks.refundRequestCreate.mockResolvedValue({ id: "rr-1" });
-    mocks.refundAppealHandedBackCents.mockResolvedValue(0);
+    mocks.refundAppealApprovalCeiling.mockResolvedValue({ ceilingCents: 9_000 });
     mocks.bookingFindUnique.mockResolvedValue({
       id: "booking-1",
       memberId: "member-1",
